@@ -15,39 +15,6 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub enum LInstruction {
-    Query {
-        shape: super::QueryShape,
-        kind: super::QueryType,
-        team: VarRef,
-        x: VarRef,
-        y: VarRef,
-        width: VarRef,
-        height: VarRef,
-    },
-    SpawnUnit {
-        unit: VarRef,
-        x: VarRef,
-        y: VarRef,
-        rotation: VarRef,
-        team: VarRef,
-        result: VarRef,
-        effect: VarRef,
-    },
-    SpawnBullet {
-        result: VarRef,
-        from: VarRef,
-        index: VarRef,
-        x: VarRef,
-        y: VarRef,
-        rotation: VarRef,
-        team: VarRef,
-        owner: VarRef,
-        damage: VarRef,
-        velocity: VarRef,
-        lifetime: VarRef,
-        aim_x: VarRef,
-        aim_y: VarRef,
-    },
     SpawnWave {
         natural: VarRef,
         x: VarRef,
@@ -66,8 +33,6 @@ pub enum LInstruction {
         unit: VarRef,
         duration: VarRef,
     },
-    WeatherSense { result: VarRef, weather: VarRef },
-    WeatherSet { weather: VarRef, state: VarRef },
     Effect {
         effect: Option<super::EffectEntryRef>,
         x: VarRef,
@@ -80,61 +45,6 @@ pub enum LInstruction {
         flag: VarRef,
         value: VarRef,
     },
-    SetRule {
-        rule: super::LogicRule,
-        value: VarRef,
-        p1: VarRef,
-        p2: VarRef,
-        p3: VarRef,
-        p4: VarRef,
-    },
-    Message {
-        kind: super::MessageType,
-        duration: VarRef,
-        out_success: VarRef,
-    },
-    Cutscene {
-        action: super::CutsceneAction,
-        params: [VarRef; 4],
-    },
-    Explosion {
-        team: VarRef,
-        x: VarRef,
-        y: VarRef,
-        radius: VarRef,
-        damage: VarRef,
-        air: VarRef,
-        ground: VarRef,
-        pierce: VarRef,
-        effect: VarRef,
-    },
-    SetProp { property: VarRef, target: VarRef, value: VarRef },
-    PlaySound {
-        positional: bool,
-        id: VarRef,
-        volume: VarRef,
-        pitch: VarRef,
-        pan: VarRef,
-        x: VarRef,
-        y: VarRef,
-        limit: VarRef,
-    },
-    PlayMusic { name: VarRef, interrupt: VarRef },
-    SetMarker {
-        control: super::LMarkerControl,
-        id: VarRef,
-        p1: VarRef,
-        p2: VarRef,
-        p3: VarRef,
-    },
-    MakeMarker {
-        kind: VarRef,
-        id: VarRef,
-        x: VarRef,
-        y: VarRef,
-        replace: VarRef,
-    },
-    LocalePrint { name: VarRef },
     UnitLocate(Rc<super::unit_locate::UnitLocateInstruction>),
     GetFlag {
         result: VarRef,
@@ -274,49 +184,6 @@ pub struct LogicAccess {
 /// Implemented by the live world. Permission checks here correspond to
 /// LReadable/LWritable/LPrintable/Senseable, not a second simulation model.
 pub trait LogicHost {
-    fn query(
-        &mut self,
-        _shape: super::QueryShape,
-        _kind: super::QueryType,
-        _team: &VarRef,
-        _x: &VarRef,
-        _y: &VarRef,
-        _width: &VarRef,
-        _height: &VarRef,
-        _result: &mut super::LogicSequence,
-        _access: LogicAccess,
-    ) {
-    }
-    fn spawn_unit(
-        &mut self,
-        _unit: &VarRef,
-        _x: &VarRef,
-        _y: &VarRef,
-        _rotation: &VarRef,
-        _team: &VarRef,
-        _result: &mut LVar,
-        _effect: &VarRef,
-        _access: LogicAccess,
-    ) {
-    }
-    fn spawn_bullet(
-        &mut self,
-        _result: &mut LVar,
-        _from: &VarRef,
-        _index: &VarRef,
-        _x: &VarRef,
-        _y: &VarRef,
-        _rotation: &VarRef,
-        _team: &VarRef,
-        _owner: &VarRef,
-        _damage: &VarRef,
-        _velocity: &VarRef,
-        _lifetime: &VarRef,
-        _aim_x: &VarRef,
-        _aim_y: &VarRef,
-        _access: LogicAccess,
-    ) {
-    }
     fn spawn_wave(
         &mut self,
         natural: &VarRef,
@@ -332,10 +199,6 @@ pub trait LogicHost {
         result: &mut LVar,
     );
     fn status(&mut self, clear: bool, effect: &VarRef, unit: &VarRef, duration: &VarRef);
-    fn weather_sense(&mut self, _weather: &VarRef, result: &mut LVar, _access: LogicAccess) {
-        result.setbool(false);
-    }
-    fn weather_set(&mut self, _weather: &VarRef, _state: &VarRef, _access: LogicAccess) {}
     fn effect(
         &mut self,
         effect: i32,
@@ -346,96 +209,6 @@ pub trait LogicHost {
         data: Option<LogicObject>,
     );
     fn set_objective_flag(&mut self, name: &[u16], value: bool) -> Result<(), LogicExecutionError>;
-    fn set_rule(
-        &mut self,
-        _rule: super::LogicRule,
-        _value: &VarRef,
-        _p1: &VarRef,
-        _p2: &VarRef,
-        _p3: &VarRef,
-        _p4: &VarRef,
-        _access: LogicAccess,
-    ) {
-    }
-    fn message(
-        &mut self,
-        _kind: super::MessageType,
-        _duration: &VarRef,
-        out_success: &mut LVar,
-        _text: &[u16],
-        _access: LogicAccess,
-    ) {
-        out_success.setnum(1.0);
-    }
-    fn cutscene(
-        &mut self,
-        _action: super::CutsceneAction,
-        _params: &[VarRef; 4],
-        _access: LogicAccess,
-    ) {
-    }
-    fn explosion(
-        &mut self,
-        _team: &VarRef,
-        _x: &VarRef,
-        _y: &VarRef,
-        _radius: &VarRef,
-        _damage: &VarRef,
-        _air: &VarRef,
-        _ground: &VarRef,
-        _pierce: &VarRef,
-        _effect: &VarRef,
-        _access: LogicAccess,
-    ) {
-    }
-    fn set_prop(
-        &mut self,
-        _property: &VarRef,
-        _target: &VarRef,
-        _value: &VarRef,
-        _access: LogicAccess,
-    ) {
-    }
-    fn play_sound(
-        &mut self,
-        _positional: bool,
-        _id: &VarRef,
-        _volume: &VarRef,
-        _pitch: &VarRef,
-        _pan: &VarRef,
-        _x: &VarRef,
-        _y: &VarRef,
-        _limit: &VarRef,
-        _access: LogicAccess,
-    ) {
-    }
-    fn play_music(&mut self, _name: &VarRef, _interrupt: &VarRef, _access: LogicAccess) {}
-    fn set_marker(
-        &mut self,
-        _control: super::LMarkerControl,
-        _id: &VarRef,
-        _p1: &VarRef,
-        _p2: &VarRef,
-        _p3: &VarRef,
-        _text: &mut Vec<u16>,
-        _access: LogicAccess,
-    ) {
-    }
-    fn make_marker(
-        &mut self,
-        _kind: &VarRef,
-        _id: &VarRef,
-        _x: &VarRef,
-        _y: &VarRef,
-        _replace: &VarRef,
-        _access: LogicAccess,
-    ) {
-    }
-    fn locale_print(&mut self, name: &VarRef, output: &mut Vec<u16>, _access: LogicAccess) {
-        if let Some(LogicObject::String(name)) = name.borrow().obj() {
-            output.extend_from_slice(name);
-        }
-    }
     fn unit_locate(
         &mut self,
         instruction: &super::unit_locate::UnitLocateInstruction,

@@ -26,8 +26,9 @@ use crate::{
     game::{
         FogControl, GameState, State, StateChangeEvent,
         event_type::{
-            BlockDestroyEvent, BuildingBulletDestroyEvent, PlayEvent, Trigger, UnitCreateEvent,
-            UnitDestroyEvent, UnitDrownEvent, WorldLoadEvent,
+            BlockDestroyEvent, BuildingBulletDestroyEvent, GameOverEvent, PlayEvent,
+            SectorCaptureEvent, Trigger, UnitCreateEvent, UnitDestroyEvent, UnitDrownEvent,
+            WaveEvent, WorldLoadEvent,
         },
     },
     net::Net,
@@ -727,6 +728,51 @@ pub fn register_logic_unit_destroyed(events: &SimulationEventBus) {
                     &mut context.planets[stats].campaign_stats.units_destroyed
                 };
                 let count = counts.entry(unit_type).or_default();
+                *count = count.wrapping_add(1);
+            }
+            Ok(())
+        },
+    ));
+}
+
+/// Logic's campaign counters are updated by the same events as the Java
+/// implementation.  These listeners run only on the authoritative campaign
+/// simulation; clients must never mutate persistent planet statistics.
+pub fn register_logic_campaign_stats(events: &SimulationEventBus) {
+    events.on(&EventListener::<SimulationEvents, SectorCaptureEvent>::new(
+        |_, context, _| {
+            if context.state.is_campaign() && !context.net.client() {
+                let planet = context.state.get_planet() as usize;
+                let stats = context.planets[planet]
+                    .stat_parent
+                    .map_or(planet, |parent| parent as usize);
+                let count = &mut context.planets[stats].campaign_stats.sectors_captured;
+                *count = count.wrapping_add(1);
+            }
+            Ok(())
+        },
+    ));
+    events.on(&EventListener::<SimulationEvents, WaveEvent>::new(
+        |_, context, _| {
+            if context.state.is_campaign() && !context.net.client() {
+                let planet = context.state.get_planet() as usize;
+                let stats = context.planets[planet]
+                    .stat_parent
+                    .map_or(planet, |parent| parent as usize);
+                let count = &mut context.planets[stats].campaign_stats.waves_lasted;
+                *count = count.wrapping_add(1);
+            }
+            Ok(())
+        },
+    ));
+    events.on(&EventListener::<SimulationEvents, GameOverEvent>::new(
+        |_, context, _| {
+            if context.state.is_campaign() && !context.net.client() {
+                let planet = context.state.get_planet() as usize;
+                let stats = context.planets[planet]
+                    .stat_parent
+                    .map_or(planet, |parent| parent as usize);
+                let count = &mut context.planets[stats].campaign_stats.sectors_lost;
                 *count = count.wrapping_add(1);
             }
             Ok(())

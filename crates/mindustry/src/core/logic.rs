@@ -1762,9 +1762,30 @@ impl Logic {
         }
     }
 
-    fn announce_game_over(&mut self, winner: TeamId) {
+    fn announce_game_over(
+        &mut self,
+        winner: TeamId,
+        services: &mut RuntimeServices<'_>,
+    ) -> io::Result<()> {
         self.state.game_over = true;
         self.events.push(LogicEvent::GameOver { winner });
+        let mut frame = UnitFrameContext {
+            state: &mut self.state,
+            paths: &mut self.pathfinder,
+            fog: &mut self.fog,
+            players: &mut self.players,
+            effects: &mut self.effects,
+            spawner: &mut self.spawner,
+            unit_physics: &mut self.physics,
+            services,
+        };
+        frame.fire_event(
+            &mut self.world,
+            &mut self.units,
+            &mut crate::game::event_type::GameOverEvent { winner },
+            None,
+            None,
+        )
     }
 
     fn check_game_state(
@@ -1780,7 +1801,7 @@ impl Logic {
             && !self.spawner.is_spawning(self.network_client);
         if self.state.is_campaign() {
             if no_player_core && !self.state.game_over {
-                self.announce_game_over(self.state.rules.wave_team);
+                self.announce_game_over(self.state.rules.wave_team, services)?;
             }
             if self.state.rules.waves
                 && self.spawner.count_spawns()
@@ -1822,7 +1843,7 @@ impl Logic {
                 }
             }
         } else if !rules.attack_mode && no_player_core && !self.state.game_over {
-            self.announce_game_over(self.state.rules.wave_team);
+            self.announce_game_over(self.state.rules.wave_team, services)?;
         } else if rules.attack_mode {
             let alive: Vec<_> = self
                 .state
@@ -1840,10 +1861,10 @@ impl Logic {
                 })
                 .collect();
             if (alive.len() <= 1 || (!rules.pvp && no_player_core)) && !self.state.game_over {
-                self.announce_game_over(alive.first().copied().unwrap_or(0));
+                self.announce_game_over(alive.first().copied().unwrap_or(0), services)?;
             }
         } else if !self.state.game_over && rules.waves && wave_complete {
-            self.announce_game_over(self.state.rules.default_team);
+            self.announce_game_over(self.state.rules.default_team, services)?;
         }
         Ok(())
     }

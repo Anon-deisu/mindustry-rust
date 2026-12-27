@@ -518,6 +518,7 @@ impl Application {
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_destroyed(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_created(&simulation_events);
+        mindustry::core::simulation_events::register_logic_campaign_stats(&simulation_events);
         mindustry::core::simulation_events::register_native_control(&simulation_events);
         simulation_events.on(&ui.menus.texture_listener());
         simulation_events.on(&ui.research_dialog.unlock_listener());
