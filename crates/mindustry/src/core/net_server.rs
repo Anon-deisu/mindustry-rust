@@ -479,6 +479,22 @@ impl NetServer {
         }
         Ok(Some(player_id))
     }
+    /// Fires PlayerConnect after the world/assets transfer has been started.
+    ///
+    /// NetServer.connect_packet creates the canonical player before the transfer,
+    /// while the original server raises PlayerConnect after sendWorldAndAssets.
+    /// Callers therefore invoke this immediately after their transfer call.
+    pub fn player_connect(
+        logic: &mut Logic,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+        player: EntityId,
+    ) -> io::Result<()> {
+        fire_network_event(
+            logic,
+            services,
+            &mut crate::game::event_type::PlayerConnect { player },
+        )
+    }
     pub fn assign_team(&mut self, logic: &mut Logic) -> io::Result<TeamId> {
         let players = logic
             .players

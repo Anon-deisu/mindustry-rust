@@ -1065,7 +1065,7 @@ impl super::Application {
                 }
                 NetEvent::ConnectPacket { connection, packet } => {
                     let mods = self.mods.mod_strings();
-                    if self
+                    if let Some(player) = self
                         .net_server
                         .connect_packet(
                             &mut self.net,
@@ -1076,9 +1076,11 @@ impl super::Application {
                             &Version::custom(),
                             &mods,
                         )?
-                        .is_some()
                     {
                         self.send_network_world(connection, WorldRequest::Initial)?;
+                        self.with_simulation(|logic, services| {
+                            NetServer::player_connect(logic, services, player)
+                        })?;
                     }
                 }
                 NetEvent::Rpc {
