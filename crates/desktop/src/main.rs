@@ -1895,7 +1895,7 @@ impl Application {
         let keyboard_captured = self.ui.has_dialog()
             || self.ui.config.has_keyboard_focus()
             || self.ui.chat.shown;
-        let mouse_captured = {
+        let (mouse_captured, placement_shortcut_actions) = {
             let unlock = mindustry::ctype::RuntimeUnlockContext {
                 state: &self.logic.state,
                 network_client: self.logic.network_client,
@@ -1956,15 +1956,34 @@ impl Application {
                 &mut self.desktop_input.handler.block,
                 &context,
             );
-            keyboard_captured
-                || self.ui.placement.has_mouse(
-                    self.input.pointer,
-                    self.desktop_input.handler.block.as_ref(),
+            let shortcut_actions = if keyboard_captured {
+                Vec::new()
+            } else {
+                self.ui.placement.shortcut_update(
+                    &self.input,
+                    &self.bindings,
+                    [cursor[0], cursor[1]],
+                    self.local_player_id,
+                    false,
+                    &mut self.desktop_input.handler.block,
                     &context,
                 )
-                || self.ui.config.has_config_mouse(self.input.pointer)
-                || self.ui.inventory.has_mouse(self.input.pointer)
+            };
+            (
+                keyboard_captured
+                    || self.ui.placement.has_mouse(
+                        self.input.pointer,
+                        self.desktop_input.handler.block.as_ref(),
+                        &context,
+                    )
+                    || self.ui.config.has_config_mouse(self.input.pointer)
+                    || self.ui.inventory.has_mouse(self.input.pointer),
+                shortcut_actions,
+            )
         };
+        if !placement_shortcut_actions.is_empty() {
+            self.dispatch_ui_actions(placement_shortcut_actions, event_loop);
+        }
         let scene_has_field =
             self.native_text_focus() || self.ui.config.has_keyboard_focus() || self.ui.chat.shown;
         let scene_has_dialog = self.ui.has_dialog();

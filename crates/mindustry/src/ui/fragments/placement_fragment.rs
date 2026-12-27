@@ -10,7 +10,7 @@ use crate::ui::{
 use crate::{
     ContentId,
     core::Logic,
-    ctype::{ContentRef, UnlockContext},
+    ctype::{ContentKey, ContentRef, ContentType, ContentValue, UnlockContext},
     entities::{Unit, UnitRef, abilities::Ability, units::UnitControllerKind},
     graphics::{
         Pal,
@@ -20,6 +20,7 @@ use crate::{
     type_::{Category, UnitEntityKind},
     world::{
         Block, BlockKind, BuildingRef, TILE_SIZE, Tile,
+        build::Build,
         blocks::{payloads::Payload, production::beam_drill::wall_drop},
         meta::VisibilityContext,
         modules::ItemModule,
@@ -370,6 +371,136 @@ impl PlacementFragment {
             }
         }
         false
+    }
+
+    /// Handles the two placement shortcuts that depend on the world cursor.
+    /// The desktop host dispatches the returned actions after this update, so
+    /// content dialogs open through the same path as mouse driven info buttons.
+    pub fn shortcut_update<U: UnlockContext>(
+        &mut self,
+        input: &InputState,
+        bindings: &KeyBindings,
+        cursor_world: [f32; 2],
+        player_id: crate::EntityId,
+        scene_has_dialog: bool,
+        selected: &mut Option<ContentRef>,
+        context: &PlacementContext<'_, U>,
+    ) -> Vec<UiAction> {
+        if scene_has_dialog {
+            return Vec::new();
+        }
+        let logic = context.logic;
+        let player = logic.players.player(player_id);
+        if input.tap(bindings, Binding::Pick) && context.player_is_builder {
+            if let Some(tile) = logic.world.tile_world(cursor_world[0], cursor_world[1]) {
+                let mut picked = tile.build.as_ref().and_then(|reference| {
+                    let build = logic
+                        .world
+                        .resolve_building_ref(&logic.units, reference, None);
+                    if logic.fog.building_in_fog(
+                        build,
+                        player.team,
+                        &logic.world,
+                        &logic.state.rules,
+                        logic.state.is_campaign(),
+                    ) {
+                        return None;
+                    }
+                    logic
+                        .world
+                        .construction
+                        .states
+                        .get(&build.id)
+                        .map(|state| state.current.clone())
+                        .or_else(|| Some(build.block.clone()))
+                });
+                if picked.is_none() {
+                    if let Some(unit_reference) = &player.unit {
+                        let unit = logic.units.resolve_ref(&logic.world, unit_reference, None);
+                        for plan in &unit.plans {
+                            let plan = plan.borrow();
+                            let Some(reference) = plan.block.as_ref() else {
+                                continue;
+                            };
+                            if !plan.breaking
+                                && Build::bounds(
+                                    logic.world.resolve_block(reference),
+                                    plan.x,
+                                    plan.y,
+                                )
+                                .contains(cursor_world[0], cursor_world[1])
+                            {
+                                picked = Some(reference.clone());
+                                break;
+                            }
+                        }
+                    }
+                }
+                if picked.is_none() && logic.state.is_editor() {
+                    for reference in [&tile.block, &tile.overlay, &tile.floor] {
+                        if !logic.world.resolve_block(reference).is_air() {
+                            picked = Some(reference.clone());
+                            break;
+                        }
+                    }
+                }
+                if let Some(reference) = picked {
+                    let block = logic.world.resolve_block(&reference);
+                    if logic.state.is_editor()
+                        || (context.visible(block) && context.unlocked(block))
+                    {
+                        *selected = Some(reference.clone());
+                        self.remember(selected.as_ref());
+                        if context.visible(block) {
+                            self.set_category(block.category, context);
+                        }
+                        return Vec::new();
+                    }
+                }
+            }
+        }
+        if !input.tap(bindings, Binding::BlockInfo) {
+            return Vec::new();
+        }
+        if let Some(Hover::Unit(reference)) = self.hovered(logic, player_id, cursor_world, false) {
+            let unit = logic.units.resolve_ref(&logic.world, &reference, None);
+            let definition = logic.units.unit_type(unit.type_id);
+            if definition.unlockable.unlocked_now_host(context.unlock) {
+                return vec![UiAction::ShowContentInfo(ContentValue::Other(ContentKey {
+                    content_type: ContentType::Unit,
+                    id: unit.type_id,
+                }))];
+            }
+        }
+        let block = self
+            .menu_hover_block
+            .as_ref()
+            .or(selected.as_ref())
+            .cloned()
+            .or_else(|| {
+                self.hovered(logic, player_id, cursor_world, false)
+                    .and_then(|hover| match hover {
+                        Hover::Building(reference) => {
+                            let build = logic
+                                .world
+                                .resolve_building_ref(&logic.units, &reference, None);
+                            logic
+                                .world
+                                .construction
+                                .states
+                                .get(&build.id)
+                                .map(|state| state.current.clone())
+                                .or_else(|| Some(build.block.clone()))
+                        }
+                        _ => None,
+                    })
+            });
+        if let Some(reference) = block {
+            if context.unlocked(logic.world.resolve_block(&reference)) {
+                return vec![UiAction::ShowBlockInfo(reference)];
+            }
+        }
+        Vec::new()
     }
     pub fn picked<U: UnlockContext>(
         &mut self,
