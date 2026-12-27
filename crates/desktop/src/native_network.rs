@@ -1496,6 +1496,16 @@ impl super::Application {
                 let ids = packet.read(|input| type_io::read_shorts(input))?;
                 self.send_network_world(connection, WorldRequest::Assets(ids))
             }
+            RpcId::RequestBlockSnapshot => {
+                let position = packet.read(|input| input.read_i32())?;
+                self.net_server.request_block_snapshot(
+                    &mut self.net,
+                    &self.logic,
+                    connection,
+                    position,
+                    &self.content,
+                )
+            }
             RpcId::RequestWorld => {
                 packet.read(|_| Ok(()))?;
                 self.send_network_world(connection, WorldRequest::Requested)

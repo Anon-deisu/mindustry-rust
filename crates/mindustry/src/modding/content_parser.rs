@@ -104,6 +104,11 @@ impl ContentParser {
                     .map_err(|error| error.to_string())?;
                 let mut value = Item::new(id, name, Color::BLACK);
                 metadata(&mut value.unlockable, asset, origin, &mut fields)?;
+                // `type: Item` is accepted by Java's reflective parser as an
+                // unknown constructor marker (and ignored).  Strip it before
+                // the typed Rust field pass, which has no reflective unknown
+                // field fallback.
+                fields.retain(|(key, _)| key != "type");
                 world.items.push(value);
                 asset.content = Some(PatchTarget::Other(ContentKey {
                     content_type: ContentType::Item,
@@ -144,6 +149,9 @@ impl ContentParser {
                     .map_err(|error| error.to_string())?;
                 let mut value = StatusEffect::new(id, name);
                 metadata(&mut value.unlockable, asset, origin, &mut fields)?;
+                // StatusEffect declarations may carry the same optional
+                // `type: StatusEffect` marker as Java content files.
+                fields.retain(|(key, _)| key != "type");
                 units.status_effects.push(value);
                 asset.content = Some(PatchTarget::Other(ContentKey {
                     content_type: ContentType::Status,
@@ -249,7 +257,7 @@ impl ContentParser {
                     .map_err(|error| error.to_string())?;
                 let mut value = TeamEntry::new(id, name, team.id);
                 metadata(&mut value.unlockable, asset, origin, &mut fields)?;
-                fields.retain(|(key, _)| key != "team");
+                fields.retain(|(key, _)| key != "team" && key != "type");
                 registry.bind_team_entry(value);
                 asset.content = Some(PatchTarget::Other(ContentKey {
                     content_type: ContentType::Team,
@@ -339,6 +347,24 @@ impl ContentParser {
                 if let Some(index) = fields.iter().position(|(key, _)| key == "team") {
                     fields.remove(index);
                 }
+            }
+            // Java's existing-content parsers either strip `type` explicitly
+            // (UnitType) or let reflective readFields ignore it.  The typed
+            // Rust pass reports unknown fields, so discard constructor markers
+            // before deferred reads.  `template` is likewise constructor-only
+            // for a newly declared UnitType and is ignored on overrides.
+            if matches!(
+                content_type,
+                ContentType::Item
+                    | ContentType::Liquid
+                    | ContentType::Status
+                    | ContentType::Weather
+                    | ContentType::Unit
+                    | ContentType::Team
+            ) {
+                fields.retain(|(key, _)| {
+                    key != "type" && (content_type != ContentType::Unit || key != "template")
+                });
             }
             return Ok(PendingContent {
                 key,

@@ -390,6 +390,12 @@ impl PatchObject for UnitType {
             "weapons" => Field::Weapons(&mut self.weapons),
             "engines" => Field::Engines(&mut self.engines),
             "immunities" => Field::ContentSet(&mut self.immunities, ContentType::Status),
+            // UnitType.mineItems is a Seq<Item> in the Java content model;
+            // retain the same name lookup and array append semantics as other
+            // content sequences instead of treating it as an opaque field.
+            "mineItems" => Field::ContentVec(&mut self.mine_items, ContentType::Item),
+            "targetFlags" => Field::BlockFlags(&mut self.target_flags),
+            "treadRects" => Field::Rects(&mut self.tread_rects),
             "healColor" => Field::Color(&mut self.heal_color),
             "lightColor" => Field::Color(&mut self.light_color),
             "shieldColor" => Field::OptionalColor(&mut self.shield_color),

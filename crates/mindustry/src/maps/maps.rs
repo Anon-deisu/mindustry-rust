@@ -168,7 +168,11 @@ pub fn write_map<H: crate::io::save_runtime::SaveRuntimeHooks>(
             ),
         },
     )?;
-    refresh_attributes(map, &runtime.logic.world);
+    // Maps.saveMap only refreshes preview metadata on a non-headless client;
+    // headless saves retain the newly-created map's empty teams/spawn cache.
+    if runtime.client.is_some() {
+        refresh_attributes(map, &runtime.logic.world);
+    }
     Ok(())
 }
 

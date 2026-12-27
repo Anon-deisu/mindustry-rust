@@ -523,7 +523,12 @@ impl LExecutor {
                 host.radar(&mut instruction.borrow_mut(), bound.as_ref(), self.access());
             }
             LInstruction::SetRate { amount } => {
-                if let Some(rate) = host.instruction_rate(amount.borrow().numi(), self.access()) {
+                // Java's SetRateI is a LogicBuild instruction. Standalone
+                // LogicScript executions have no owning build and therefore
+                // must not mutate their synthetic @ipt variable.
+                if self.processor.is_some()
+                    && let Some(rate) = host.instruction_rate(amount.borrow().numi(), self.access())
+                {
                     self.ipt.borrow_mut().numval = rate as f64;
                     self.rate_change = Some(rate);
                 }

@@ -78,8 +78,11 @@ impl ForceFieldAbility {
         // Force fields scale the damage taken, not the stored shield or its regen cap.
         self.max
     }
-    pub fn created(&self, unit: &mut impl AbilityUnit, world: &impl AbilityWorld) {
-        unit.set_shield(self.scaled_max(unit, world));
+    pub fn created(&self, unit: &mut impl AbilityUnit, _world: &impl AbilityWorld) {
+        // ForceFieldAbility.created uses the configured maximum directly. The
+        // campaign unit-health rule only scales damage received by the shield;
+        // it does not scale the stored shield capacity (unlike ShieldArc).
+        unit.set_shield(self.max);
     }
     pub fn update<W: AbilityWorld>(
         &mut self,

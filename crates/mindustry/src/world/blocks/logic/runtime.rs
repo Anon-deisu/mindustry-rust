@@ -1649,6 +1649,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 output,
                 self.world,
                 &self.frame.state.rules,
+                self.frame.players,
                 self.globals,
             ),
             LogicObject::Content { kind: 0, id } => sense_content(
@@ -1906,6 +1907,7 @@ impl WorldLogicHost<'_, '_, '_> {
                     output,
                     self.world,
                     &self.frame.state.rules,
+                    self.frame.players,
                     self.globals,
                 );
                 return;

@@ -19,6 +19,7 @@ use crate::{
     world::{
         blocks::{Attributes, payloads::PayloadContent},
         blocks::defense::turrets::TurretCoolant,
+        meta::BlockFlag,
         consumers::{
             Consumer, ConsumerRef, ConsumeCoolant, ConsumeLiquid, ConsumeLiquidFilter,
             ConsumeLiquidFlammable, RequirementArray, RequirementRef,
@@ -45,6 +46,8 @@ pub(crate) enum Field<'a> {
     AttributeId(&'a mut usize),
     OptionalAttributeId(&'a mut Option<usize>),
     Bool(&'a mut bool),
+    OptionalBlockFlag(&'a mut Option<BlockFlag>),
+    Rect(&'a mut crate::arc::math::geom::Rect),
     UnitSort(&'a mut UnitSort),
     UnitKind(&'a mut UnitEntityKind),
     Controller(&'a mut ControllerSelection),
@@ -78,6 +81,8 @@ pub(crate) enum Field<'a> {
     F32Vec(&'a mut Vec<f32>),
     I32Vec(&'a mut Vec<i32>),
     BoolVec(&'a mut Vec<bool>),
+    BlockFlags(&'a mut Vec<Option<BlockFlag>>),
+    Rects(&'a mut Vec<crate::arc::math::geom::Rect>),
     ItemStacks(&'a mut Vec<ItemStack>),
     OptionalItemStacks(&'a mut Option<Vec<ItemStack>>),
     OptionalLiquidStack(&'a mut Option<LiquidStack>),
@@ -111,6 +116,8 @@ pub(crate) enum Stored {
     Usize(usize),
     OptionalUsize(Option<usize>),
     Bool(bool),
+    OptionalBlockFlag(Option<BlockFlag>),
+    Rect(crate::arc::math::geom::Rect),
     UnitSort(UnitSort),
     UnitKind(UnitEntityKind),
     Controller(ControllerSelection),
@@ -134,6 +141,8 @@ pub(crate) enum Stored {
     F32Vec(Vec<f32>),
     I32Vec(Vec<i32>),
     BoolVec(Vec<bool>),
+    BlockFlags(Vec<Option<BlockFlag>>),
+    Rects(Vec<crate::arc::math::geom::Rect>),
     ItemStacks(Vec<ItemStack>),
     OptionalItemStacks(Option<Vec<ItemStack>>),
     OptionalLiquidStack(Option<LiquidStack>),
@@ -557,6 +566,14 @@ impl<'a> Field<'a> {
                 let index = index(name, values.len())?;
                 Ok(Self::Bool(&mut values[index]))
             }
+            Self::BlockFlags(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::OptionalBlockFlag(&mut values[index]))
+            }
+            Self::Rects(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::Rect(&mut values[index]))
+            }
             Self::Attributes(values) => {
                 let index = registry.attribute_id(name);
                 values.resize(registry.attribute_count());
@@ -594,6 +611,8 @@ impl<'a> Field<'a> {
                 | Self::F32Vec(_)
                 | Self::I32Vec(_)
                 | Self::BoolVec(_)
+                | Self::BlockFlags(_)
+                | Self::Rects(_)
                 | Self::Attributes(_)
         )
     }
@@ -608,6 +627,8 @@ impl<'a> Field<'a> {
             Self::Usize(v) | Self::AttributeId(v) => Stored::Usize(**v),
             Self::OptionalAttributeId(v) => Stored::OptionalUsize(**v),
             Self::Bool(v) => Stored::Bool(**v),
+            Self::OptionalBlockFlag(v) => Stored::OptionalBlockFlag(**v),
+            Self::Rect(v) => Stored::Rect(**v),
             Self::UnitSort(v) => Stored::UnitSort(**v),
             Self::UnitKind(v) => Stored::UnitKind(**v),
             Self::Controller(v) => Stored::Controller(**v),
@@ -639,6 +660,8 @@ impl<'a> Field<'a> {
             Self::F32Vec(v) => Stored::F32Vec((**v).clone()),
             Self::I32Vec(v) => Stored::I32Vec((**v).clone()),
             Self::BoolVec(v) => Stored::BoolVec((**v).clone()),
+            Self::BlockFlags(v) => Stored::BlockFlags((**v).clone()),
+            Self::Rects(v) => Stored::Rects((**v).clone()),
             Self::ItemStacks(v) => Stored::ItemStacks((**v).clone()),
             Self::OptionalItemStacks(v) => Stored::OptionalItemStacks((**v).clone()),
             Self::OptionalLiquidStack(v) => Stored::OptionalLiquidStack(**v),
@@ -697,6 +720,8 @@ impl<'a> Field<'a> {
             (Self::Usize(v) | Self::AttributeId(v), Stored::Usize(p)) => *v = p,
             (Self::OptionalAttributeId(v), Stored::OptionalUsize(p)) => *v = p,
             (Self::Bool(v), Stored::Bool(p)) => *v = p,
+            (Self::OptionalBlockFlag(v), Stored::OptionalBlockFlag(p)) => *v = p,
+            (Self::Rect(v), Stored::Rect(p)) => *v = p,
             (Self::UnitSort(v), Stored::UnitSort(p)) => *v = p,
             (Self::UnitKind(v), Stored::UnitKind(p)) => *v = p,
             (Self::Controller(v), Stored::Controller(p)) => *v = p,
@@ -735,6 +760,8 @@ impl<'a> Field<'a> {
             (Self::F32Vec(v), Stored::F32Vec(p)) => *v = p,
             (Self::I32Vec(v), Stored::I32Vec(p)) => *v = p,
             (Self::BoolVec(v), Stored::BoolVec(p)) => *v = p,
+            (Self::BlockFlags(v), Stored::BlockFlags(p)) => *v = p,
+            (Self::Rects(v), Stored::Rects(p)) => *v = p,
             (Self::ItemStacks(v), Stored::ItemStacks(p)) => *v = p,
             (Self::OptionalItemStacks(v), Stored::OptionalItemStacks(p)) => *v = p,
             (Self::OptionalLiquidStack(v), Stored::OptionalLiquidStack(p)) => *v = p,
@@ -778,6 +805,14 @@ impl<'a> Field<'a> {
                 };
             }
             Self::Bool(v) => *v = boolean(value)?,
+            Self::OptionalBlockFlag(v) => {
+                *v = if matches!(value, Jval::Null) {
+                    None
+                } else {
+                    Some(block_flag(value)?)
+                };
+            }
+            Self::Rect(v) => *v = rect(value)?,
             Self::UnitSort(v) => *v = unit_sort(value)?,
             Self::UnitKind(v) => *v = unit_kind(value)?,
             Self::Controller(v) => *v = ControllerSelection::Always(controller(value)?),
@@ -906,6 +941,24 @@ impl<'a> Field<'a> {
                     .iter()
                     .map(boolean)
                     .collect::<Result<_, _>>()?
+            }
+            Self::BlockFlags(v) => {
+                *v = array(value)?
+                    .iter()
+                    .map(|value| {
+                        if matches!(value, Jval::Null) {
+                            Ok(None)
+                        } else {
+                            block_flag(value).map(Some)
+                        }
+                    })
+                    .collect::<Result<_, String>>()?
+            }
+            Self::Rects(v) => {
+                *v = array(value)?
+                    .iter()
+                    .map(rect)
+                    .collect::<Result<_, String>>()?
             }
             Self::ItemStacks(v) => {
                 *v = array(value)?
@@ -1097,6 +1150,18 @@ impl<'a> Field<'a> {
             }
             Self::BoolVec(target) => {
                 target.extend(values.iter().map(boolean).collect::<Result<Vec<_>, _>>()?)
+            }
+            Self::BlockFlags(target) => {
+                target.extend(values.iter().map(|value| {
+                    if matches!(value, Jval::Null) {
+                        Ok(None)
+                    } else {
+                        block_flag(value).map(Some)
+                    }
+                }).collect::<Result<Vec<_>, String>>()?)
+            }
+            Self::Rects(target) => {
+                target.extend(values.iter().map(rect).collect::<Result<Vec<_>, String>>()?)
             }
             Self::ItemStacks(target) => target.extend(
                 values
@@ -1877,6 +1942,45 @@ fn array(value: &Jval) -> Result<&[Jval], String> {
         _ => Err("Expected array".into()),
     }
 }
+fn block_flag(value: &Jval) -> Result<BlockFlag, String> {
+    Ok(match string(value)?.as_str() {
+        "core" => BlockFlag::Core,
+        "storage" => BlockFlag::Storage,
+        "generator" => BlockFlag::Generator,
+        "turret" => BlockFlag::Turret,
+        "factory" => BlockFlag::Factory,
+        "repair" => BlockFlag::Repair,
+        "battery" => BlockFlag::Battery,
+        "reactor" => BlockFlag::Reactor,
+        "extinguisher" => BlockFlag::Extinguisher,
+        "drill" => BlockFlag::Drill,
+        "shield" => BlockFlag::Shield,
+        "launchPad" => BlockFlag::LaunchPad,
+        "unitCargoUnloadPoint" => BlockFlag::UnitCargoUnloadPoint,
+        "unitAssembler" => BlockFlag::UnitAssembler,
+        "hasFogRadius" => BlockFlag::HasFogRadius,
+        "steamVent" => BlockFlag::SteamVent,
+        "blockRepair" => BlockFlag::BlockRepair,
+        "synced" => BlockFlag::Synced,
+        name => return Err(format!("Unknown BlockFlag: '{name}'")),
+    })
+}
+fn rect(value: &Jval) -> Result<crate::arc::math::geom::Rect, String> {
+    match value {
+        Jval::Array(values) if values.len() == 4 => Ok(crate::arc::math::geom::Rect::new(
+            number(&values[0])? as f32,
+            number(&values[1])? as f32,
+            number(&values[2])? as f32,
+            number(&values[3])? as f32,
+        )),
+        Jval::Object(_) => {
+            let mut value_out = crate::arc::math::geom::Rect::default();
+            assign_inline(&mut value_out, value, &ContentRegistry::new())?;
+            Ok(value_out)
+        }
+        _ => Err("Rect must be an array of four numbers or an object".into()),
+    }
+}
 fn item_stack(value: &Jval, registry: &ContentRegistry) -> Result<ItemStack, String> {
     if let Jval::String(text) = value {
         let (name, amount) = text
@@ -2044,6 +2148,17 @@ impl PatchObject for Color {
             "b" => Field::F32(&mut self.b),
             "a" => Field::F32(&mut self.a),
             _ => return Err(format!("Unknown Color field '{name}'")),
+        })
+    }
+}
+impl PatchObject for crate::arc::math::geom::Rect {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        Ok(match name {
+            "x" => Field::F32(&mut self.x),
+            "y" => Field::F32(&mut self.y),
+            "width" => Field::F32(&mut self.width),
+            "height" => Field::F32(&mut self.height),
+            _ => return Err(format!("Unknown Rect field '{name}'")),
         })
     }
 }

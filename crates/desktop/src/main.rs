@@ -1860,6 +1860,7 @@ impl Application {
         event_loop: &ActiveEventLoop,
     ) -> Result<(), Box<dyn Error>> {
         if !self.logic.state.is_game() {
+            self.ui.inventory.snapshot_requests.clear();
             return Ok(());
         }
         self.desktop_input.double_tap_mine = self.ui.settings.settings.get_bool("doubletapmine");
@@ -1908,6 +1909,15 @@ impl Application {
             );
             Ok(())
         })?;
+        if self.net.client() {
+            let requests = std::mem::take(&mut self.ui.inventory.snapshot_requests);
+            for position in requests {
+                self.net.send_rpc(&mindustry::net::rpc::RpcPacket::new(
+                    mindustry::net::rpc_schema::RpcId::RequestBlockSnapshot,
+                    |output| output.write_i32(position),
+                )?)?;
+            }
+        }
         let camera = &self.camera;
         let cursor = self
             .camera
@@ -2028,6 +2038,16 @@ impl Application {
             &mut self.ui.settings.settings,
             self.native_launch.renderer.is_cutscene(),
         );
+        // DesktopInput.update toggles the multiplayer player list from its
+        // binding before the remaining command/input phases.  Keep that
+        // shortcut on the same frame and honor scene keyboard/dialog focus.
+        if self.net.active()
+            && self.input.tap(&self.bindings, mindustry::input::Binding::PlayerList)
+            && (!scene_has_field || self.ui.players.shown)
+            && !scene_has_dialog
+        {
+            self.ui.players.toggle();
+        }
         self.camera.x = position.x;
         self.camera.y = position.y;
         let command_view = self.camera.view(size.width, size.height);
@@ -2445,18 +2465,19 @@ impl Application {
             self.camera.update(delta * 60.0);
         }
         self.update_native_launch(self.logic.time.delta)?;
-        let native = self.native.as_mut().unwrap();
-        native
+        let weather_alpha = self.native_launch.renderer.weather_alpha;
+        let native_pre = self.native.as_mut().unwrap();
+        native_pre
             .renderer
             .sync_planet_meshes(&mut self.planet_renderer)?;
-        let size = native.window.inner_size();
+        let size = native_pre.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
         let pixelator = if !self.logic.state.is_menu()
             && self.ui.settings.settings.get_bool("pixelate")
         {
-            let ui_scale = native.window.scale_factor() as f32 * self.ui_scale;
+            let ui_scale = native_pre.window.scale_factor() as f32 * self.ui_scale;
             let settings = &self.ui.settings.settings;
             let bounds = if self.desktop_input.handler.logic_cutscene {
                 [1.5 * ui_scale, (6.0 * ui_scale + 0.5).floor()]
@@ -2517,14 +2538,14 @@ impl Application {
                     &mut flyer,
                     def,
                     &self.logic.world,
-                    &native.renderer,
+                    &native_pre.renderer,
                     &mut self.draw_list,
                     delta * 60.0,
                 );
                 UnitRenderer::draw_flying(
                     &flyer,
                     def,
-                    &native.renderer,
+                    &native_pre.renderer,
                     &mut self.draw_list,
                     self.menu_renderer.time,
                     self.ui.settings.settings.get_bool("linear"),
@@ -2557,8 +2578,8 @@ impl Application {
                 );
             }
             if self.map_render_dirty {
-                native.renderer.prepare_world(&self.logic.world)?;
-                self.blocks.reload(&self.logic.world, &native.renderer);
+                native_pre.renderer.prepare_world(&self.logic.world)?;
+                self.blocks.reload(&self.logic.world, &native_pre.renderer);
                 self.map_render_dirty = false;
             }
             let view = world_view;
@@ -2576,9 +2597,9 @@ impl Application {
                     .settings
                     .settings
                     .get_float_or("minzoomingamemultiplier", 1.0)
-            } * native.window.scale_factor() as f32
+            } * native_pre.window.scale_factor() as f32
                 * self.ui_scale;
-            native.renderer.append_environment(
+            native_pre.renderer.append_environment(
                 self.logic.state.rules.env,
                 self.logic.state.rules.fog,
                 [
@@ -2594,15 +2615,15 @@ impl Application {
                 },
                 &mut self.draw_list,
             );
-            native
+            native_pre
                 .renderer
                 .begin_logic_payload_frame(&self.logic.world, &self.logic.units);
             let payload_lod = self.blocks.lod;
-            let payload_ui_scale = native.window.scale_factor() as f32 * self.ui_scale;
+            let payload_ui_scale = native_pre.window.scale_factor() as f32 * self.ui_scale;
             self.blocks.draw_world_fog(
                 &mut self.logic.world,
                 &mut self.logic.units,
-                &mut native.renderer,
+                &mut native_pre.renderer,
                 view,
                 &mut self.draw_list,
                 &self.logic.fog,
@@ -2649,13 +2670,13 @@ impl Application {
                 delta * 60.0,
                 self.logic.state.is_paused(),
                 true,
-                |name| RegionSource::region(&native.renderer, name),
+                |name| RegionSource::region(&native_pre.renderer, name),
                 |team| Team::get(team as i32).color,
                 &mut self.draw_list,
             );
             self.logic.world.defense = defense;
             if !self.ui.settings.settings.get_bool("hidedisplays") {
-                native.renderer.process_displays(
+                native_pre.renderer.process_displays(
                     &mut self.logic.world,
                     &mut self.logic.units,
                     &self.blocks.logic_draw_requests,
@@ -2663,17 +2684,17 @@ impl Application {
                     size.height,
                 )?;
             }
-            native.renderer.draw_displays(
+            native_pre.renderer.draw_displays(
                 &mut self.logic.world,
                 &mut self.logic.units,
                 &self.blocks.logic_draw_requests,
                 &mut self.draw_list,
                 !self.ui.settings.settings.get_bool("hidedisplays"),
             );
-            let command_white = RegionSource::region(&native.renderer, "white");
-            let command_block_select = RegionSource::region(&native.renderer, "block-select");
-            let command_download = native.renderer.icon_region("download");
-            let command_upload = native.renderer.icon_region("upload");
+            let command_white = RegionSource::region(&native_pre.renderer, "white");
+            let command_block_select = RegionSource::region(&native_pre.renderer, "block-select");
+            let command_download = native_pre.renderer.icon_region("download");
+            let command_upload = native_pre.renderer.icon_region("upload");
             mindustry::input::command_selection_render::draw_commanded(
                 &mut self.draw_list,
                 &self.desktop_input.handler,
@@ -2687,10 +2708,10 @@ impl Application {
                     upload: &command_upload,
                 },
             );
-            let draw_ui_scale = native.window.scale_factor() as f32 * self.ui_scale;
+            let draw_ui_scale = native_pre.window.scale_factor() as f32 * self.ui_scale;
             native_draw_group::draw_entities(
                 &mut self.logic,
-                &mut native.renderer,
+                &mut native_pre.renderer,
                 &self.blocks.lod,
                 &mut self.draw_list,
                 &mut self.lights,
@@ -2702,13 +2723,13 @@ impl Application {
                 &mut self.blocks.random,
                 &self.ui.bundle,
                 [size.width, size.height],
-                self.native_launch.renderer.weather_alpha,
+                weather_alpha,
             )?;
             builder_plan_textures = native_builder_plan::draw_building_plans(
                 &self.logic,
                 &self.desktop_input.handler,
                 self.local_player_id,
-                &mut native.renderer,
+                &mut native_pre.renderer,
                 mindustry::graphics::schematic_renderer::PlanRenderOptions {
                     player_team: Some(self.logic.player_team),
                     bridge_opacity: self.blocks.bridge_opacity,
@@ -2784,7 +2805,7 @@ impl Application {
                             x,
                             y,
                             self.blocks.laser_opacity,
-                            &native.renderer,
+                            &native_pre.renderer,
                             &self.blocks.lod,
                             &mut self.draw_list,
                         );
@@ -2802,7 +2823,7 @@ impl Application {
                             x,
                             y,
                             self.blocks.laser_opacity,
-                            &native.renderer,
+                            &native_pre.renderer,
                             &self.blocks.lod,
                             &mut self.draw_list,
                         );
@@ -2823,7 +2844,7 @@ impl Application {
                             x,
                             y,
                             self.blocks.laser_opacity,
-                            &native.renderer,
+                            &native_pre.renderer,
                             &self.blocks.lod,
                             &mut self.draw_list,
                         );
@@ -2837,13 +2858,14 @@ impl Application {
                             x,
                             y,
                             self.blocks.laser_opacity,
-                            &native.renderer,
+                            &native_pre.renderer,
                             &self.blocks.lod,
                             &mut self.draw_list,
                         );
                     }
                 }
             }
+            let _native_released = native_pre;
             self.append_native_power_configuration();
             let command_cursor =
                 self.camera
@@ -2861,6 +2883,31 @@ impl Application {
             );
             self.append_native_item_selection();
             self.append_native_launch();
+            // Weather callbacks are deferred in world command order. Resolve
+            // them before the camera projection so their generated world-space
+            // primitives receive the same projection as every other command.
+            let native = self.native.as_mut().unwrap();
+            native.renderer.resolve_weather_requests(
+                &self.logic.world,
+                &self.logic.weather,
+                mindustry::type_::weather::render::WeatherView {
+                    camera: world_view,
+                    screen_width: size.width as f32,
+                    screen_height: size.height as f32,
+                    min_scale: (if self.desktop_input.handler.logic_cutscene {
+                        1.5
+                    } else {
+                        1.5 / self
+                            .ui
+                            .settings
+                            .settings
+                            .get_float_or("minzoomingamemultiplier", 1.0)
+                    }) * native.window.scale_factor() as f32 * self.ui_scale,
+                    time: self.logic.world.time,
+                },
+                weather_alpha,
+                &mut self.draw_list,
+            );
             if pixelator.is_some() {
                 self.camera
                     .project_view(&mut self.draw_list, size.width, size.height, world_view);
@@ -2870,27 +2917,6 @@ impl Application {
             }
         }
         let native = self.native.as_mut().unwrap();
-        native.renderer.resolve_weather_requests(
-            &self.logic.world,
-            &self.logic.weather,
-            mindustry::type_::weather::render::WeatherView {
-                camera: world_view,
-                screen_width: size.width as f32,
-                screen_height: size.height as f32,
-                min_scale: (if self.desktop_input.handler.logic_cutscene {
-                    1.5
-                } else {
-                    1.5 / self
-                        .ui
-                        .settings
-                        .settings
-                        .get_float_or("minzoomingamemultiplier", 1.0)
-                }) * native.window.scale_factor() as f32 * self.ui_scale,
-                time: self.logic.world.time,
-            },
-            self.native_launch.renderer.weather_alpha,
-            &mut self.draw_list,
-        );
         if self.logic.state.is_game() {
             native
                 .renderer
@@ -3546,3 +3572,4 @@ fn main() -> Result<(), Box<dyn Error>> {
     event_loop.run_app(&mut launcher)?;
     launcher.result()
 }
+

@@ -3,7 +3,10 @@
 //! build/mining sensors require their corresponding live component integration.
 use super::{GlobalVars, LAccess, LVar, LogicObject};
 use crate::{
-    core::World, entities::unit_world::UnitWorld, game::Team, world::blocks::payloads::Payload,
+    core::World,
+    entities::{PlayerWorld, unit_world::UnitWorld},
+    game::Team,
+    world::blocks::payloads::Payload,
 };
 pub fn sense(
     units: &UnitWorld,
@@ -12,6 +15,7 @@ pub fn sense(
     output: &mut LVar,
     world: &World,
     rules: &crate::game::Rules,
+    players: &PlayerWorld,
     _globals: &GlobalVars,
 ) {
     let unit = units.resolve_ref(world, reference, None);
@@ -86,6 +90,43 @@ pub fn sense(
             });
             return;
         }
+        LAccess::Name => {
+            let name = match &unit.controller {
+                crate::entities::units::unit_controller::UnitControllerKind::Player(id) => {
+                    players.players.get(id).and_then(|player| player.name.clone())
+                }
+                _ => None,
+            };
+            output.setobj(name.map(|name| LogicObject::string(&name)));
+            return;
+        }
+        LAccess::SelectedBlock => {
+            let block = match &unit.controller {
+                crate::entities::units::unit_controller::UnitControllerKind::Player(id) => {
+                    players
+                        .players
+                        .get(id)
+                        .and_then(|player| player.selected_block.clone())
+                }
+                _ => None,
+            };
+            output.setobj(block.map(LogicObject::Block));
+            return;
+        }
+        LAccess::PingText => {
+            let text = match &unit.controller {
+                crate::entities::units::unit_controller::UnitControllerKind::Player(id) => {
+                    players.players.get(id).and_then(|player| {
+                        (player.ping_time > 0.0)
+                            .then(|| player.ping_text.clone())
+                            .flatten()
+                    })
+                }
+                _ => None,
+            };
+            output.setobj(text.map(|text| LogicObject::string(&text)));
+            return;
+        }
         LAccess::Building | LAccess::Breaking => {
             output.setobj(
                 unit.build_plan()
@@ -116,6 +157,30 @@ pub fn sense(
         LAccess::Range => (def.max_range / 8.0) as f64,
         LAccess::ShootX => World::conv(unit.aim_x) as f64,
         LAccess::ShootY => World::conv(unit.aim_y) as f64,
+        LAccess::CameraX | LAccess::CameraY | LAccess::CameraWidth | LAccess::CameraHeight => 0.0,
+        LAccess::SelectedRotation => match &unit.controller {
+            crate::entities::units::unit_controller::UnitControllerKind::Player(id) => players
+                .players
+                .get(id)
+                .map_or(0.0, |player| player.selected_rotation as f64),
+            _ => 0.0,
+        },
+        LAccess::PingX => match &unit.controller {
+            crate::entities::units::unit_controller::UnitControllerKind::Player(id) => players
+                .players
+                .get(id)
+                .filter(|player| player.ping_time > 0.0)
+                .map_or(f64::NAN, |player| World::conv(player.ping_x) as f64),
+            _ => f64::NAN,
+        },
+        LAccess::PingY => match &unit.controller {
+            crate::entities::units::unit_controller::UnitControllerKind::Player(id) => players
+                .players
+                .get(id)
+                .filter(|player| player.ping_time > 0.0)
+                .map_or(f64::NAN, |player| World::conv(player.ping_y) as f64),
+            _ => f64::NAN,
+        },
         LAccess::Armor => {
             (if unit.armor_override >= 0.0 {
                 unit.armor_override

@@ -959,6 +959,45 @@ impl NetServer {
         }
         Ok(())
     }
+    /// Sends one team-authorized building snapshot to the requesting client.
+    /// Source: NetServer.requestBlockSnapshot; this is an unreliable, low-priority
+    /// request and must never expose another team's building state.
+    pub fn request_block_snapshot(
+        &mut self,
+        net: &mut Net,
+        logic: &Logic,
+        connection: ConnectionId,
+        position: i32,
+        registry: &crate::content::ContentRegistry,
+    ) -> io::Result<()> {
+        let Some(player_id) = net.connections.get(&connection).and_then(|session| session.player) else {
+            return Ok(());
+        };
+        let Some(building) = logic.world.build_at(position) else {
+            return Ok(());
+        };
+        if building.team != logic.players.player(player_id).team {
+            return Ok(());
+        }
+        let writer = crate::io::entity_save::EntityWriter {
+            world: &logic.world,
+            units: &logic.units,
+            registry,
+            fog: logic.state.rules.fog,
+        };
+        let mut data = Writes::new(Vec::with_capacity(1024));
+        data.write_i32(building.pos())?;
+        data.write_i16(logic.world.resolve_block(&building.block).id)?;
+        crate::io::building_sync::write_building_sync(&writer, building, &mut data)?;
+        let bytes = data.into_inner();
+        net.send_rpc_to(
+            connection,
+            &RpcPacket::new(RpcId::BlockSnapshot, |output| {
+                output.write_i16(1)?;
+                type_io::write_bytes(output, &bytes)
+            })?,
+        )
+    }
     pub fn write_block_snapshots(
         &mut self,
         net: &mut Net,
