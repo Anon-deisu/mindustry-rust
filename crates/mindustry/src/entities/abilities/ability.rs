@@ -13,7 +13,11 @@ use super::{
     MoveEffectAbility, MoveEffectUnit, MoveEffectWorld, SpawnDeathAbility, SpawnDeathWorld,
 };
 use super::{StatusFieldAbility, StatusFieldUnit, StatusFieldWorld};
-use crate::{ContentId, EntityId, TeamId, TilePosition, arc::graphics::Color, entities::UnitRef};
+use crate::{
+    ContentId, EntityId, TeamId, TilePosition,
+    arc::{graphics::Color, math::Rand},
+    entities::UnitRef,
+};
 
 static NEXT_ABILITY_IDENTITY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
 
@@ -285,7 +289,7 @@ impl Ability {
     }
     pub fn draw(
         &self,
-        unit: &impl AbilityUnit,
+        unit: &impl MoveEffectUnit,
         draw: &mut crate::graphics::draw::DrawList,
         animate_shields: bool,
         time: f32,
@@ -300,6 +304,12 @@ impl Ability {
             }
             Self::ShieldArc(ability) => {
                 ability.draw(unit, draw, animate_shields, regions, shield_color)
+            }
+            Self::MoveLightning(ability) => {
+                // MoveLightningAbility.draw jitters its heat sprite each frame,
+                // matching Mathf.range() in the Java renderer.
+                let mut random = Rand::new((unit.id() as i64) ^ i64::from(time.to_bits()));
+                ability.draw(unit, &mut random, draw, regions);
             }
             _ => {}
         }

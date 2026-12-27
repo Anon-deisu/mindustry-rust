@@ -1484,7 +1484,10 @@ impl Ui {
                 .map(UiAction::PlayerListCommand)
                 .collect();
         }
-        if self.chat.shown {
+        if (!self.menu.visible || event != UiInput::KeyEnter)
+            && (self.chat.shown
+                || (self.chat.network_active && event == UiInput::KeyEnter))
+        {
             return self
                 .chat
                 .input(event, &self.bundle)

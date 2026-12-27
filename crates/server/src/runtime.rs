@@ -377,8 +377,11 @@ impl ServerRuntime {
                 NetEvent::Rpc { connection, packet } => {
                     let connection = connection.expect("Server packet has a connection");
                     if let Err(error) = self.handle_rpc(connection, &packet) {
+                        let validation = Net::is_validation_error(&error);
                         self.network.handle_server_error(connection, &error)?;
-                        messages.push(error.to_string());
+                        if !validation {
+                            messages.push(error.to_string());
+                        }
                     }
                 }
                 NetEvent::StreamBegin { .. }

@@ -36,17 +36,9 @@ impl RpcPacket {
     }
     pub fn read<T>(&self, read: impl FnOnce(&mut Reads<&[u8]>) -> io::Result<T>) -> io::Result<T> {
         let mut input = Reads::new(self.data.as_slice());
-        let result = read(&mut input)?;
-        if input.position() as usize != self.data.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "RPC {} has {} unread argument bytes",
-                    self.schema().signature,
-                    self.data.len() - input.position() as usize
-                ),
-            ));
-        }
-        Ok(result)
+        // CallGenerator's handled() reads the declared fields from DATA and
+        // does not reject extra bytes. Keep delivery compatible with that
+        // generated behavior.
+        read(&mut input)
     }
 }

@@ -162,7 +162,10 @@ impl ForceFieldAbility {
                 self.radius,
                 world.unit_shield_color(unit),
                 None,
-                Some(ShieldEffectData::Integer(self.sides)),
+                Some(ShieldEffectData::ForceField {
+                    sides: self.sides,
+                    rotation: self.rotation,
+                }),
             );
             world.sound(&self.break_sound, x, y, 1.0, 1.0);
         }

@@ -6,7 +6,7 @@ use super::{
     type_io::array_length,
 };
 use crate::modding::{
-    data::{Asset, DataAssetType, ImageAsset, PatchAsset},
+    data::{Asset, DataAsset, DataAssetType, ImageAsset, PatchAsset},
     data_asset_cache::DataAssetCache,
 };
 use std::io::{self, Read, Write};
@@ -45,7 +45,10 @@ pub fn read_data_patches<R: Read>(
                 input.read_i16()?;
                 let length = array_length(input.read_i32()?)?;
                 let bytes = input.read_bytes(length)?;
-                assets.push(Asset::Image(ImageAsset::new(&name, cache.add(&bytes)?)));
+                // Save12 only installs images whose paths pass DataAsset.validPath.
+                if DataAsset::valid_path(&name) {
+                    assets.push(Asset::Image(ImageAsset::new(&name, cache.add(&bytes)?)));
+                }
             }
         }
         return Ok(assets);
@@ -76,7 +79,11 @@ pub fn read_data_patches<R: Read>(
             input.read_exact(&mut hash)?;
             asset.base_mut().set_hash(hash);
         }
-        assets.push(asset);
+        // SaveVersion.readDataPatches reads every asset body, then skips assets
+        // with unsafe paths instead of exposing them to DataManager.
+        if DataAsset::valid_path(&path) {
+            assets.push(asset);
+        }
     }
     Ok(assets)
 }

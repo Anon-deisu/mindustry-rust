@@ -285,8 +285,8 @@ impl EnergyFieldAbility {
                     world.colored_effect(
                         unit,
                         &self.hit_effect,
-                        hit.x,
-                        hit.y,
+                        rx,
+                        ry,
                         angle,
                         self.color,
                         None,

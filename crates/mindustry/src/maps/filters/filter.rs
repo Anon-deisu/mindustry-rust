@@ -443,11 +443,43 @@ impl Filter {
             output.push(input);
         }
         for (index, input) in output.into_iter().enumerate() {
-            let tile = world.tiles.geti(index);
-            let (x, y) = (tile.x as i32, tile.y as i32);
-            if !world.resolve_block(&tile.block).synthetic()
-                && !world.resolve_block(&input.block).synthetic()
-            {
+            let (x, y, old_block_synthetic) = {
+                let tile = world.tiles.geti(index);
+                (
+                    tile.x as i32,
+                    tile.y as i32,
+                    world.resolve_block(&tile.block).synthetic(),
+                )
+            };
+            // GenerateFilter.apply updates the floor and validated overlay first,
+            // then the block, and finally packed tile data. setBlock can recreate
+            // a building and clear fields, so keep this order identical in the
+            // editor path as well.
+            let new_block_synthetic = world.resolve_block(&input.block).synthetic();
+            let apply_floor = world.resolve_block(&input.floor).is_floor();
+            let overlay = if apply_floor {
+                let has_surface = world
+                    .floor(&input.floor)
+                    .unwrap()
+                    .has_surface(world.resolve_block(&input.floor));
+                let needs_surface = world.floor(&input.overlay).unwrap().needs_surface;
+                let is_ore = matches!(
+                    world.blocks.class(&input.overlay),
+                    crate::world::BlockClass::OreBlock
+                );
+                if !has_surface && needs_surface && is_ore {
+                    world.block_ref(Blocks::AIR)
+                } else {
+                    input.overlay.clone()
+                }
+            } else {
+                input.overlay.clone()
+            };
+            if apply_floor {
+                world.set_floor_ref(x, y, input.floor.clone());
+                world.set_overlay_ref(x, y, overlay);
+            }
+            if !old_block_synthetic && !new_block_synthetic {
                 world.set_block_ref(
                     x,
                     y,
@@ -463,8 +495,6 @@ impl Filter {
                 .tiles
                 .geti_mut(index)
                 .set_packed_data(input.packed_data);
-            world.set_floor_ref(x, y, input.floor);
-            world.set_overlay_ref(x, y, input.overlay);
         }
         Ok(())
     }

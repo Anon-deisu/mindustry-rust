@@ -105,27 +105,36 @@ pub fn read_server_packet(
     };
     let player = logic.players.player(player_id).reference.clone();
     match packet {
-        ServerPacket::Text(packet_type, contents) => NetServer::server_packet(
-            logic,
-            services,
-            &player,
-            packet_key(packet_type.as_deref())?,
-            contents.as_deref(),
-        ),
-        ServerPacket::Binary(packet_type, contents) => NetServer::server_binary_packet(
-            logic,
-            services,
-            &player,
-            packet_key(packet_type.as_deref())?,
-            &Rc::new(RefCell::new(contents)),
-        ),
-        ServerPacket::LogicData(channel, value) => NetServer::client_logic_data(
-            logic,
-            services,
-            &player,
-            packet_key(channel.as_deref())?,
-            &Rc::new(RefCell::new(value)),
-        ),
+        ServerPacket::Text(packet_type, contents) => {
+            let Some(packet_type) = packet_key(packet_type.as_deref()) else {
+                return Ok(());
+            };
+            NetServer::server_packet(logic, services, &player, packet_type, contents.as_deref())
+        }
+        ServerPacket::Binary(packet_type, contents) => {
+            let Some(packet_type) = packet_key(packet_type.as_deref()) else {
+                return Ok(());
+            };
+            NetServer::server_binary_packet(
+                logic,
+                services,
+                &player,
+                packet_type,
+                &Rc::new(RefCell::new(contents)),
+            )
+        }
+        ServerPacket::LogicData(channel, value) => {
+            let Some(channel) = packet_key(channel.as_deref()) else {
+                return Ok(());
+            };
+            NetServer::client_logic_data(
+                logic,
+                services,
+                &player,
+                channel,
+                &Rc::new(RefCell::new(value)),
+            )
+        }
         ServerPacket::DebugStatus => {
             services
                 .net_server
@@ -134,7 +143,7 @@ pub fn read_server_packet(
     }
 }
 
-/// ObjectMap.get(key)/containsKey(key) reject null before dispatching a listener.
-pub fn packet_key(key: Option<&str>) -> io::Result<&str> {
-    key.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "key cannot be null."))
+/// A null ObjectMap key has no listener and is ignored by the generated body.
+pub fn packet_key(key: Option<&str>) -> Option<&str> {
+    key
 }

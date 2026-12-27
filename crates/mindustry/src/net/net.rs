@@ -29,6 +29,10 @@ pub const PACKET_ID_ASSET_STREAM: u8 = 5;
 pub const PACKET_ID_TEXTURE_STREAM: u8 = 6;
 
 enum ReceivedPacket {
+    /// A registered packet received by the wrong endpoint. Java's
+    /// `handleClientReceived`/`handleServerReceived` silently drops these after
+    /// `Packet.allow(...)` rather than treating them as a protocol failure.
+    Ignored,
     StreamBegin(StreamBegin),
     StreamChunk(StreamChunk),
     Connect(ConnectPacket),
@@ -137,11 +141,13 @@ impl Net {
     }
     /// Validation failures are rejected actions; other handler failures close the
     /// transport after the second error within two seconds, as ArcConnection does.
-    pub fn handle_server_error(&mut self, id: ConnectionId, error: &io::Error) -> io::Result<bool> {
-        if error
+    pub fn is_validation_error(error: &io::Error) -> bool {
+        error
             .get_ref()
             .is_some_and(|error| error.is::<super::validate_exception::ValidateException>())
-        {
+    }
+    pub fn handle_server_error(&mut self, id: ConnectionId, error: &io::Error) -> io::Result<bool> {
+        if Self::is_validation_error(error) {
             return Ok(false);
         }
         let connection = self.connections.get_mut(&id).ok_or_else(|| {
@@ -545,6 +551,7 @@ impl Net {
         events: &mut Vec<NetEvent>,
     ) -> io::Result<()> {
         match packet {
+            ReceivedPacket::Ignored => {}
             ReceivedPacket::StreamBegin(begin) => {
                 if !matches!(
                     begin.type_id as u8,
@@ -602,7 +609,15 @@ impl Net {
                             "RPC has no registered connection",
                         )
                     })?;
-                    if connection.has_connected || schema.priority == PRIORITY_HIGH {
+                    // Every generated server handler starts with
+                    // `if(con.player == null || con.kicked) return`.  Keep the
+                    // same admission gate here, including for high priority
+                    // handshake packets; connect_packet installs the canonical
+                    // player before any such packet can be valid.
+                    if (connection.has_connected || schema.priority == PRIORITY_HIGH)
+                        && connection.player.is_some()
+                        && !connection.kicked
+                    {
                         events.push(NetEvent::Rpc {
                             connection: Some(sender),
                             packet,
@@ -633,13 +648,24 @@ fn decode_received(frame: Frame, server: bool) -> io::Result<ReceivedPacket> {
     };
     let mut input = Reads::new(payload.as_slice());
     let packet = match id {
-        PACKET_ID_STREAM_BEGIN if !server => {
+        PACKET_ID_STREAM_BEGIN => {
+            if server {
+                return Ok(ReceivedPacket::Ignored);
+            }
             ReceivedPacket::StreamBegin(StreamBegin::read(&mut input)?)
         }
-        PACKET_ID_STREAM_CHUNK if !server => {
+        PACKET_ID_STREAM_CHUNK => {
+            if server {
+                return Ok(ReceivedPacket::Ignored);
+            }
             ReceivedPacket::StreamChunk(StreamChunk::read(&mut input)?)
         }
-        PACKET_ID_CONNECT if server => ReceivedPacket::Connect(ConnectPacket::read(&mut input)?),
+        PACKET_ID_CONNECT => {
+            if !server {
+                return Ok(ReceivedPacket::Ignored);
+            }
+            ReceivedPacket::Connect(ConnectPacket::read(&mut input)?)
+        }
         0..=6 => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -650,10 +676,7 @@ fn decode_received(frame: Frame, server: bool) -> io::Result<ReceivedPacket> {
             let id = RpcId::from_packet_id(id)?;
             let schema = id.schema();
             if !schema.allow(server) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("Invalid RPC {} for endpoint", schema.signature),
-                ));
+                return Ok(ReceivedPacket::Ignored);
             }
             return Ok(ReceivedPacket::Rpc(RpcPacket { id, data: payload }));
         }

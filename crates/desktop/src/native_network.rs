@@ -804,6 +804,11 @@ impl super::Application {
         self.ui.hud.network_active = self.net.active();
         self.ui.hud.network_server = self.net.server();
         self.ui.hud.player_admin = self.logic.players.player(self.local_player_id).admin;
+        self.ui.chat.sync(
+            self.net.active(),
+            self.ui.hud.shown(),
+            self.logic.players.player(self.local_player_id).admin,
+        );
         self.ui.hud.waiting_for_players = NetServer::is_waiting_for_players(&mut self.logic);
         self.ui.update_menus(
             self.net.active(),
@@ -1088,8 +1093,11 @@ impl super::Application {
                     packet,
                 } => {
                     if let Err(error) = self.receive_server_rpc(connection, packet) {
+                        let validation = Net::is_validation_error(&error);
                         self.net.handle_server_error(connection, &error)?;
-                        self.ui.show_error_message(error.to_string());
+                        if !validation {
+                            self.ui.show_error_message(error.to_string());
+                        }
                     }
                 }
                 NetEvent::Rpc {
@@ -2090,20 +2098,26 @@ fn receive_client_rpc(
         RpcId::ClientPacketReliable | RpcId::ClientPacketUnreliable => {
             let (packet_type, contents) = packet
                 .read(|input| Ok((type_io::read_string(input)?, type_io::read_string(input)?)))?;
+            let Some(packet_type) = mindustry::net::custom_packet_calls::packet_key(packet_type.as_deref()) else {
+                return Ok(());
+            };
             client.client_packet(
                 logic,
                 net,
-                mindustry::net::custom_packet_calls::packet_key(packet_type.as_deref())?,
+                packet_type,
                 contents.as_deref(),
             )?;
         }
         RpcId::ClientBinaryPacketReliable | RpcId::ClientBinaryPacketUnreliable => {
             let (packet_type, contents) = packet
                 .read(|input| Ok((type_io::read_string(input)?, type_io::read_bytes(input)?)))?;
+            let Some(packet_type) = mindustry::net::custom_packet_calls::packet_key(packet_type.as_deref()) else {
+                return Ok(());
+            };
             client.client_binary_packet(
                 logic,
                 net,
-                mindustry::net::custom_packet_calls::packet_key(packet_type.as_deref())?,
+                packet_type,
                 contents,
             )?;
         }

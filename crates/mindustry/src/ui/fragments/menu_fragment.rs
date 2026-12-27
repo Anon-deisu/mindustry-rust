@@ -292,7 +292,11 @@ impl MenuFragment {
             let main = self.main_buttons();
             let width = 230.0 * s;
             let height = 70.0 * s;
-            let left = self.width / 10.0 * s;
+            // Core's desktop layout reserves `graphics.getWidth() / 10f` in
+            // screen coordinates.  Unlike the fixed 230/70 button sizes,
+            // this value is already a pixel width and must not be scaled a
+            // second time on high-DPI displays.
+            let left = self.width / 10.0;
             let main_height = main.len() as f32 * height;
             let submenu_height = self.submenu_top + self.submenu.len() as f32 * height;
             scroll_max = [
