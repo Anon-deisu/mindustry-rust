@@ -133,7 +133,7 @@ impl EditorTool {
                 let air = world.block_ref(Blocks::AIR);
                 for (x, y) in brush_tiles(editor, world, x, y) {
                     if mode == 0 {
-                        EditorTile::set_overlay(editor, world, x, y, air.clone(), false);
+                        EditorTile::set_overlay(editor, world, x, y, air.clone(), false, access, frame);
                     } else {
                         EditorTile::set_block(
                             editor,
@@ -157,7 +157,7 @@ impl EditorTool {
                 if world.resolve_block(&block).is_floor() {
                     for (x, y) in brush_tiles(editor, world, x, y) {
                         if world.rng.chance(0.012) {
-                            EditorTile::set_floor(editor, world, x, y, block.clone(), false);
+                            EditorTile::set_floor(editor, world, x, y, block.clone(), false, access, frame);
                         }
                     }
                 } else {
@@ -393,7 +393,7 @@ fn fill(
                         frame,
                     )?;
                 } else {
-                    EditorTile::set_overlay(editor, world, x, y, air.clone(), false);
+                    EditorTile::set_overlay(editor, world, x, y, air.clone(), false, access, frame);
                 }
             }
             3 => {
@@ -430,7 +430,7 @@ fn fill(
             }
             4 => {
                 if world.tiles.getn(x, y).overlay != block {
-                    EditorTile::set_overlay(editor, world, x, y, block.clone(), false);
+                    EditorTile::set_overlay(editor, world, x, y, block.clone(), false, access, frame);
                 }
             }
             _ => {
@@ -451,9 +451,9 @@ fn fill(
                 }
                 let drawn = editor.draw_block.clone();
                 if is_overlay {
-                    EditorTile::set_overlay(editor, world, x, y, drawn, false);
+                    EditorTile::set_overlay(editor, world, x, y, drawn, false, access, frame);
                 } else if is_floor {
-                    EditorTile::set_floor(editor, world, x, y, drawn, false);
+                    EditorTile::set_floor(editor, world, x, y, drawn, false, access, frame);
                     if !world
                         .resolve_block(&world.tiles.getn(x, y).overlay)
                         .is_overlay()
@@ -462,7 +462,7 @@ fn fill(
                             .unwrap()
                             .supports_overlay
                     {
-                        EditorTile::set_overlay(editor, world, x, y, air.clone(), false);
+                        EditorTile::set_overlay(editor, world, x, y, air.clone(), false, access, frame);
                     }
                 } else {
                     let team = editor.draw_team;

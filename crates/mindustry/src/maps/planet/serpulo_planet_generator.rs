@@ -1594,7 +1594,13 @@ impl SerpuloPlanetGenerator {
                     .unwrap()
                     .has_surface(world.resolve_block(&tile.floor))
             {
-                world.set_overlay(tile.x as i32, tile.y as i32, Blocks::AIR);
+                world.set_overlay_ref_with_context(
+                    tile.x as i32,
+                    tile.y as i32,
+                    world.block_ref(Blocks::AIR),
+                    access,
+                    frame,
+                );
             }
         }
         place_launch_loadout(spawn.x, spawn.y, world, combat, access, frame)?;
@@ -1603,7 +1609,13 @@ impl SerpuloPlanetGenerator {
             .map(|&index| (rooms[index].x, rooms[index].y))
             .collect();
         for &(x, y) in &enemy_positions {
-            world.set_overlay(x, y, Blocks::SPAWN);
+            world.set_overlay_ref_with_context(
+                x,
+                y,
+                world.block_ref(Blocks::SPAWN),
+                access,
+                frame,
+            );
         }
         let difficulty =
             frame.services.planets[key.planet as usize].sectors[key.id as usize].threat;

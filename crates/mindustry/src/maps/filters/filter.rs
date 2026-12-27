@@ -102,6 +102,9 @@ impl Filter {
                 FilterKind::SpawnPath(SpawnPathFilter::new(registry.block_reference(Blocks::AIR)))
             }
             "logic" => FilterKind::Logic(LogicFilter::default()),
+            "mindustry.maps.filters.RandomItemFilter" => {
+                FilterKind::RandomItem(RandomItemFilter::default())
+            }
             _ => unreachable!(),
         })
     }
@@ -162,84 +165,79 @@ impl Filter {
     ) -> Result<Value, String> {
         let mut object = JsonObject::new();
         object.insert("class".into(), self.class_tag().into());
-        object.insert("seed".into(), self.seed.into());
-        macro_rules! floats { ($filter:ident, $($field:ident => $key:literal),* $(,)?) => { $(object.insert($key.into(), float_value($filter.$field));)* }; }
-        macro_rules! blocks { ($filter:ident, $($field:ident => $key:literal),* $(,)?) => { $(object.insert($key.into(), block_store.resolve(&$filter.$field).name.as_str().into());)* }; }
-        match &self.kind {
-            FilterKind::Noise(filter) => {
-                floats!(filter, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", tilt=>"tilt");
-                blocks!(filter, floor=>"floor", block=>"block", target=>"target");
+        if self.seed != 0 {
+            object.insert("seed".into(), self.seed.into());
+        }
+        // Arc Json.writeFields compares each field with a no-argument
+        // prototype. Keep the same omission behavior for map genfilters.
+        let prototype = Self::default_type(self.class_tag(), registry);
+        macro_rules! floats { ($filter:ident, $default:ident, $($field:ident => $key:literal),* $(,)?) => { $(if $filter.$field.to_bits() != $default.$field.to_bits() { object.insert($key.into(), float_value($filter.$field)); })* }; }
+        macro_rules! blocks { ($filter:ident, $default:ident, $($field:ident => $key:literal),* $(,)?) => { $(if $filter.$field != $default.$field { object.insert($key.into(), block_store.resolve(&$filter.$field).name.as_str().into()); })* }; }
+        match (&self.kind, &prototype.kind) {
+            (FilterKind::Noise(filter), FilterKind::Noise(default)) => {
+                floats!(filter, default, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", tilt=>"tilt");
+                blocks!(filter, default, floor=>"floor", block=>"block", target=>"target");
             }
-            FilterKind::Scatter(filter) => {
-                floats!(filter, chance=>"chance");
-                blocks!(filter, floor_onto=>"flooronto", floor=>"floor", block=>"block");
+            (FilterKind::Scatter(filter), FilterKind::Scatter(default)) => {
+                floats!(filter, default, chance=>"chance");
+                blocks!(filter, default, floor_onto=>"flooronto", floor=>"floor", block=>"block");
             }
-            FilterKind::Terrain(filter) => {
-                floats!(filter, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", magnitude=>"magnitude", circle_scale=>"circleScl", tilt=>"tilt");
-                blocks!(filter, floor=>"floor", block=>"block");
+            (FilterKind::Terrain(filter), FilterKind::Terrain(default)) => {
+                floats!(filter, default, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", magnitude=>"magnitude", circle_scale=>"circleScl", tilt=>"tilt");
+                blocks!(filter, default, floor=>"floor", block=>"block");
             }
-            FilterKind::Distort(filter) => {
-                floats!(filter, scale=>"scl", magnitude=>"mag");
+            (FilterKind::Distort(filter), FilterKind::Distort(default)) => {
+                floats!(filter, default, scale=>"scl", magnitude=>"mag");
             }
-            FilterKind::RiverNoise(filter) => {
-                floats!(filter, scale=>"scl", threshold=>"threshold", threshold2=>"threshold2", octaves=>"octaves", falloff=>"falloff");
-                blocks!(filter, floor=>"floor", floor2=>"floor2", block=>"block", target=>"target");
+            (FilterKind::RiverNoise(filter), FilterKind::RiverNoise(default)) => {
+                floats!(filter, default, scale=>"scl", threshold=>"threshold", threshold2=>"threshold2", octaves=>"octaves", falloff=>"falloff");
+                blocks!(filter, default, floor=>"floor", floor2=>"floor2", block=>"block", target=>"target");
             }
-            FilterKind::Ore(filter) => {
-                floats!(filter, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", tilt=>"tilt");
-                blocks!(filter, ore=>"ore", target=>"target");
+            (FilterKind::Ore(filter), FilterKind::Ore(default)) => {
+                floats!(filter, default, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", tilt=>"tilt");
+                blocks!(filter, default, ore=>"ore", target=>"target");
             }
-            FilterKind::OreMedian(filter) => {
-                floats!(filter, radius=>"radius", percentile=>"percentile");
+            (FilterKind::OreMedian(filter), FilterKind::OreMedian(default)) => {
+                floats!(filter, default, radius=>"radius", percentile=>"percentile");
             }
-            FilterKind::Median(filter) => {
-                floats!(filter, radius=>"radius", percentile=>"percentile");
+            (FilterKind::Median(filter), FilterKind::Median(default)) => {
+                floats!(filter, default, radius=>"radius", percentile=>"percentile");
             }
-            FilterKind::Blend(filter) => {
-                floats!(filter, radius=>"radius");
-                blocks!(filter, block=>"block", floor=>"floor", ignore=>"ignore");
+            (FilterKind::Blend(filter), FilterKind::Blend(default)) => {
+                floats!(filter, default, radius=>"radius");
+                blocks!(filter, default, block=>"block", floor=>"floor", ignore=>"ignore");
             }
-            FilterKind::Mirror(filter) => {
-                floats!(filter, axis_x=>"axisX", axis_y=>"axisY");
-                object.insert("angle".into(), filter.angle.into());
-                object.insert("rotate".into(), filter.rotate.into());
+            (FilterKind::Mirror(filter), FilterKind::Mirror(default)) => {
+                floats!(filter, default, axis_x=>"axisX", axis_y=>"axisY");
+                if filter.angle != default.angle { object.insert("angle".into(), filter.angle.into()); }
+                if filter.rotate != default.rotate { object.insert("rotate".into(), filter.rotate.into()); }
             }
-            FilterKind::Clear(filter) => {
-                blocks!(filter, target=>"target", replace=>"replace", ignore=>"ignore");
+            (FilterKind::Clear(filter), FilterKind::Clear(default)) => {
+                blocks!(filter, default, target=>"target", replace=>"replace", ignore=>"ignore");
             }
-            FilterKind::CoreSpawn(filter) => {
-                object.insert("amount".into(), filter.amount.into());
+            (FilterKind::CoreSpawn(filter), FilterKind::CoreSpawn(default)) => {
+                if filter.amount != default.amount { object.insert("amount".into(), filter.amount.into()); }
             }
-            FilterKind::EnemySpawn(filter) => {
-                object.insert("amount".into(), filter.amount.into());
+            (FilterKind::EnemySpawn(filter), FilterKind::EnemySpawn(default)) => {
+                if filter.amount != default.amount { object.insert("amount".into(), filter.amount.into()); }
             }
-            FilterKind::SpawnPath(filter) => {
-                object.insert("radius".into(), filter.radius.into());
-                blocks!(filter, block=>"block");
+            (FilterKind::SpawnPath(filter), FilterKind::SpawnPath(default)) => {
+                if filter.radius != default.radius { object.insert("radius".into(), filter.radius.into()); }
+                blocks!(filter, default, block=>"block");
             }
-            FilterKind::Logic(filter) => {
-                object.insert(
-                    "code".into(),
-                    filter
-                        .code
-                        .as_ref()
-                        .map_or(Value::Null, |code| code.clone().into()),
-                );
-                object.insert("loop".into(), filter.looping.into());
+            (FilterKind::Logic(filter), FilterKind::Logic(default)) => {
+                if filter.code != default.code {
+                    object.insert("code".into(), filter.code.as_ref().map_or(Value::Null, |code| code.clone().into()));
+                }
+                if filter.looping != default.looping { object.insert("loop".into(), filter.looping.into()); }
             }
-            FilterKind::RandomItem(filter) => {
-                floats!(filter, chance=>"chance");
-                object.insert(
-                    "drops".into(),
-                    Value::Array(
-                        filter
-                            .drops
-                            .iter()
-                            .map(|stack| stack.to_json(registry))
-                            .collect::<Result<_, _>>()?,
-                    ),
-                );
+            (FilterKind::RandomItem(filter), FilterKind::RandomItem(default)) => {
+                floats!(filter, default, chance=>"chance");
+                if filter.drops != default.drops {
+                    object.insert("drops".into(), Value::Array(filter.drops.iter().map(|stack| stack.to_json(registry)).collect::<Result<_, _>>()?));
+                }
             }
+            _ => unreachable!("filter prototype kind mismatch"),
         }
         Ok(Value::Object(object))
     }
@@ -476,8 +474,8 @@ impl Filter {
                 input.overlay.clone()
             };
             if apply_floor {
-                world.set_floor_ref(x, y, input.floor.clone());
-                world.set_overlay_ref(x, y, overlay);
+                world.set_floor_ref_with_context(x, y, input.floor.clone(), access, frame);
+                world.set_overlay_ref_with_context(x, y, overlay, access, frame);
             }
             if !old_block_synthetic && !new_block_synthetic {
                 world.set_block_ref(
@@ -620,7 +618,7 @@ impl Filter {
                 .map_err(|error| error.to_string())?,
             FilterKind::EnemySpawn(filter) => {
                 let spawn = world.block_ref(Blocks::SPAWN);
-                filter.apply(world, &spawn);
+                filter.apply(world, &spawn, access, frame);
             }
             FilterKind::SpawnPath(filter) => {
                 let spawn = world.block_ref(Blocks::SPAWN);

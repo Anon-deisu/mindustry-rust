@@ -16,7 +16,7 @@ use crate::{
     type_::{
         CellLiquid, Item, Liquid, StatusEffect, TeamEntry, UnitType, Weather,
         unit::{ErekirUnitType, MissileUnitType, NeoplasmUnitType, TankUnitType},
-        weather::{ParticleWeather, RainWeather},
+        weather::{MagneticStorm, ParticleWeather, RainWeather, SolarFlare},
     },
 };
 use std::path::Path;
@@ -233,6 +233,10 @@ impl ContentParser {
                     }
                     Some("RainWeather") | Some("rain") | Some("rainWeather") => {
                         RainWeather::new(id, name)
+                    }
+                    Some("SolarFlare") | Some("solarFlare") => SolarFlare::new(id, name),
+                    Some("MagneticStorm") | Some("magneticStorm") => {
+                        MagneticStorm::new(id, name)
                     }
                     Some("Weather") | Some("weather") => Weather::new(id, name),
                     Some(value) => return Err(format!("Invalid weather type: '{value}'")),

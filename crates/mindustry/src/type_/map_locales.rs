@@ -57,6 +57,23 @@ impl MapLocales {
         }
         result
     }
+    pub fn get_with_bundle(
+        &self,
+        locale: &str,
+        key: &str,
+        bundle: Option<&crate::ui::Bundle>,
+    ) -> String {
+        if let Some(value) = self.0.get(locale).and_then(|properties| properties.get(key)) {
+            return value.clone();
+        }
+        if let Some(value) = self.0.get("en").and_then(|properties| properties.get(key)) {
+            return value.clone();
+        }
+        match bundle.and_then(|bundle| bundle.get(key)) {
+            Some(value) => value.to_owned(),
+            None => format!("???{key}???"),
+        }
+    }
     pub fn current_locale<'a>(configured: &'a str, system_language: &'a str) -> &'a str {
         if configured == "default" {
             system_language

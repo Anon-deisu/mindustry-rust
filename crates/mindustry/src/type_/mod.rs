@@ -51,4 +51,4 @@ pub use unit_type::{
 };
 pub use weapon::Weapon;
 pub use weapons::{BuildWeapon, MineWeapon, PointDefenseWeapon, RepairBeamWeapon};
-pub use weather::{Weather, WeatherEntry, WeatherKind};
+pub use weather::{MagneticStorm, SolarFlare, Weather, WeatherEntry, WeatherKind};

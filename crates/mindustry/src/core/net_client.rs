@@ -389,6 +389,70 @@ impl NetClient {
         logic.state.rules = packet.read(|input| type_io::read_rules(input, registry))?;
         Ok(())
     }
+
+    // Source: core/src/mindustry/logic/LExecutor.java:checkMapArea
+    pub fn set_map_area(&mut self, logic: &mut Logic, packet: &RpcPacket) -> io::Result<()> {
+        let (x, y, width, height) = packet.read(|input| {
+            Ok((
+                input.read_i32()?,
+                input.read_i32()?,
+                input.read_i32()?,
+                input.read_i32()?,
+            ))
+        })?;
+        let x = x.max(0);
+        let y = y.max(0);
+        let width = logic.world.width().min(width);
+        let height = logic.world.height().min(height);
+        let full = x == 0
+            && y == 0
+            && width == logic.world.width()
+            && height == logic.world.height();
+        if logic.state.rules.limit_map_area
+            && logic.state.rules.limit_x == x
+            && logic.state.rules.limit_y == y
+            && logic.state.rules.limit_width == width
+            && logic.state.rules.limit_height == height
+        {
+            return Ok(());
+        }
+        let previous = if logic.state.rules.limit_map_area {
+            (
+                logic.state.rules.limit_x,
+                logic.state.rules.limit_y,
+                logic.state.rules.limit_width,
+                logic.state.rules.limit_height,
+            )
+        } else {
+            (-1, -1, 0, 0)
+        };
+        if full {
+            if logic.state.rules.limit_map_area {
+                logic.state.rules.limit_map_area = false;
+                logic.world.check_map_area(
+                    previous.0,
+                    previous.1,
+                    previous.2,
+                    previous.3,
+                    &logic.state.rules,
+                );
+            }
+            return Ok(());
+        }
+        logic.state.rules.limit_map_area = true;
+        logic.state.rules.limit_x = x;
+        logic.state.rules.limit_y = y;
+        logic.state.rules.limit_width = width;
+        logic.state.rules.limit_height = height;
+        logic.world.check_map_area(
+            previous.0,
+            previous.1,
+            previous.2,
+            previous.3,
+            &logic.state.rules,
+        );
+        Ok(())
+    }
     pub fn ping_response(&mut self, time: i64) {
         self.ping = now_millis().wrapping_sub(time);
     }

@@ -1117,6 +1117,13 @@ impl Ui {
         self.set_game_state(state.is_menu(), state.is_paused());
         self.paused_dialog.sync(state);
     }
+    pub fn sync_world_size(&mut self, world: &crate::core::World) {
+        // ChatFragment.checkPing uses the same tile bounds as World.tiles.in.
+        // Keep the bounds tied to the live world so they follow map loads and
+        // map/editor resizes instead of retaining the initial empty grid.
+        self.chat
+            .set_world_size(world.width(), world.height());
+    }
     pub fn has_dialog(&self) -> bool {
         self.content_info.shown
             || self.database.shown
@@ -1164,6 +1171,11 @@ impl Ui {
             || self.planet_dialog.loadouts.shown
     }
     pub fn input_game(&mut self, event: UiInput, logic: &mut crate::core::Logic) -> Vec<UiAction> {
+        // Input can arrive in the same frame as a map load or resize. Sync the
+        // dimensions here as well as in the per-frame world sync so a ping submitted by this
+        // event is checked against the current World immediately.
+        self.chat
+            .set_world_size(logic.world.width(), logic.world.height());
         if let Some(actions) = self.input_overlay(&event) {
             return actions;
         }

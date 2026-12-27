@@ -543,7 +543,7 @@ impl EnvironmentRuntime {
         };
         // Release the actual config borrow before callbacks can reach the same object.
         match operation {
-            1 => RemoveOre::place_ended_on_tile(world, tile),
+            1 => RemoveOre::place_ended_on_tile(world, tile, access, frame),
             2 => {
                 RemoveWall::place_ended_on_tile(world, tile, combat, access, frame, detached_unit)?
             }

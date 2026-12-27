@@ -183,6 +183,68 @@ impl LAssembler {
         let f = &s.fields;
         // LStatements.build argument order determines the variable IDs used on the wire.
         Ok(match s.opcode.as_str() {
+            "query" => {
+                let kind = super::QueryType::from_name(&f[1]).unwrap();
+                LInstruction::Query {
+                    shape: super::QueryShape::from_name(&f[0]).unwrap(),
+                    kind,
+                    team: self.var(&f[2]),
+                    x: self.var(&f[3]),
+                    y: self.var(&f[4]),
+                    w: self.var(&f[5]),
+                    h: self.var(&f[6]),
+                }
+            },
+            "spawn" => LInstruction::Spawn {
+                unit_type: self.var(&f[0]),
+                x: self.var(&f[1]),
+                y: self.var(&f[2]),
+                rotation: self.var(&f[3]),
+                team: self.var(&f[4]),
+                result: self.var(&f[5]),
+                effect: self.var(&f[6]),
+            },
+            "setrule" => {
+                let rule = super::LogicRule::from_name(&f[0]).unwrap();
+                if matches!(rule, super::LogicRule::Ban | super::LogicRule::Unban) {
+                    return Err(AssembleError::UnimplementedInstruction(format!("setrule {}", f[0])));
+                }
+                LInstruction::SetRule {
+                    rule,
+                    value: self.var(&f[1]),
+                    p1: self.var(&f[2]),
+                    p2: self.var(&f[3]),
+                    p3: self.var(&f[4]),
+                    p4: self.var(&f[5]),
+                }
+            },
+            "playsound" => LInstruction::PlaySound {
+                positional: self.var(&f[0]),
+                id: self.var(&f[1]),
+                volume: self.var(&f[2]),
+                pitch: self.var(&f[3]),
+                pan: self.var(&f[4]),
+                x: self.var(&f[5]),
+                y: self.var(&f[6]),
+                limit: self.var(&f[7]),
+            },
+            "setmarker" => LInstruction::SetMarker {
+                control: super::LMarkerControl::from_name(&f[0]).unwrap(),
+                id: self.var(&f[1]),
+                p1: self.var(&f[2]),
+                p2: self.var(&f[3]),
+                p3: self.var(&f[4]),
+            },
+            "makemarker" => LInstruction::MakeMarker {
+                kind: self.var(&f[0]),
+                id: self.var(&f[1]),
+                x: self.var(&f[2]),
+                y: self.var(&f[3]),
+                replace: self.var(&f[4]),
+            },
+            "localeprint" => LInstruction::LocalePrint {
+                value: self.var(&f[0]),
+            },
             "spawnwave" => LInstruction::SpawnWave {
                 natural: self.var(&f[2]),
                 x: self.var(&f[0]),

@@ -33,7 +33,12 @@ impl NativeMinimapState {
 /// be submitted directly to the overlay list. Texture and quad markers are
 /// atlas dependent; named texture markers still resolve through Sprite while
 /// unsupported dynamic holders remain absent instead of becoming placeholders.
-fn draw_minimap_marker(marker: &ObjectiveMarker, draw: &mut DrawList, global_time: f32) {
+fn draw_minimap_marker(
+    marker: &ObjectiveMarker,
+    draw: &mut DrawList,
+    global_time: f32,
+    logic: &mindustry::core::Logic,
+) {
     draw.z = marker.common.draw_layer;
     match &marker.kind {
         MarkerKind::ShapeText(value) => {
@@ -76,7 +81,43 @@ fn draw_minimap_marker(marker: &ObjectiveMarker, draw: &mut DrawList, global_tim
             draw.line([value.pos.x, value.pos.y], [value.end_pos.x, value.end_pos.y]);
         }
         MarkerKind::Texture(value) => {
-            if let TextureReference::String(name) = &value.texture.value {
+            let texture_name = match &value.texture.value {
+                TextureReference::String(name) => Some(name.clone()),
+                TextureReference::Content(content) => {
+                    let (kind, id, block_name) = match content {
+                        mindustry::ctype::ContentValue::Block(reference) => {
+                            let block = logic.world.resolve_block(reference);
+                            (mindustry::ctype::ContentType::Block, block.id, Some(block.name.clone()))
+                        }
+                        mindustry::ctype::ContentValue::Other(key) => {
+                            (key.content_type, key.id, None)
+                        }
+                    };
+                    block_name
+                        .map(|name| format!("block-{name}-full"))
+                        .or_else(|| logic.world.processors.registry.name(kind, id).map(str::to_owned))
+                }
+                TextureReference::Building(position) => {
+                    let building = logic.world.build_at(*position);
+                    building.and_then(|building| match logic.world.processors.states.get(&building.id) {
+                        Some(mindustry::world::blocks::logic::runtime::LogicState::Canvas(_)) =>
+                            Some(format!("canvas-{}", building.object_id)),
+                        Some(mindustry::world::blocks::logic::runtime::LogicState::Display(state)) => {
+                            let root = logic.world.processors.states.get(&state.root.id());
+                            root.and_then(|state| match state {
+                                mindustry::world::blocks::logic::runtime::LogicState::Display(display) => display.buffer.as_ref(),
+                                mindustry::world::blocks::logic::runtime::LogicState::TileableDisplay(display) => display.buffer.as_ref(),
+                                _ => None,
+                            }).map(|buffer| format!("display-buffer-{}", buffer.id))
+                        }
+                        Some(mindustry::world::blocks::logic::runtime::LogicState::TileableDisplay(state)) =>
+                            state.buffer.as_ref().map(|buffer| format!("display-buffer-{}", buffer.id)),
+                        _ => None,
+                    })
+                }
+                TextureReference::None => None,
+            };
+            if let Some(name) = texture_name {
                 let width = if value.width == 0.0 { 16.0 } else { value.width };
                 let height = if value.height == 0.0 { 16.0 } else { value.height };
                 draw.color = value.color;
@@ -295,6 +336,10 @@ impl Application {
     }
     pub(super) fn draw_native_minimap(&mut self)->Result<(),Box<dyn Error>> {
         if !self.logic.state.is_game() {return Ok(());}
+        // Primitive::Minimap stores an index into the renderer-owned submission
+        // table. The DrawList is rebuilt every frame, so retain only this
+        // frame's submissions before assigning the first index.
+        self.native.as_mut().unwrap().renderer.clear_minimap_submissions();
         let(screen,scale,world,_)=self.minimap_screen();
         let full=self.ui.minimapfrag.shown();
         if !full && !self.mini_visible() {return Ok(());}
@@ -331,7 +376,7 @@ impl Application {
                     running_objectives:&running_objectives,
                 };
                 self.native.as_mut().unwrap().renderer.prepare_minimap_entities(&context, |marker, _, draw| {
-                    draw_minimap_marker(marker, draw, global_time);
+                    draw_minimap_marker(marker, draw, global_time, &self.logic);
                 })
             };
             if !full {self.draw_list.push_clip([bounds.x,bounds.y,bounds.width,bounds.height]);}

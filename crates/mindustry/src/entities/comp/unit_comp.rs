@@ -86,11 +86,14 @@ pub struct Unit {
     pub walk_time: f32,
     pub walk_extension: f32,
     pub tread_time: f32,
+    pub tank_last_deep_floor: Option<crate::ctype::ContentRef>,
+    pub tank_last_slowdown: f32,
     pub(crate) walked: bool,
     pub(crate) is_mech: bool,
     pub vel: Vec2,
     pub elevation: f32,
     pub hit_size: f32,
+    pub can_boost: bool,
     pub drag: f32,
     pub delta_x: f32,
     pub delta_y: f32,
@@ -200,11 +203,14 @@ impl Unit {
             walk_time: 0.0,
             walk_extension: 0.0,
             tread_time: 0.0,
+            tank_last_deep_floor: None,
+            tank_last_slowdown: 1.0,
             walked: false,
             is_mech: entity_kind == crate::type_::UnitEntityKind::Mech,
             vel: Vec2::new(0.0, 0.0),
             elevation: if def.flying { 1.0 } else { 0.0 },
             hit_size: def.hit_size,
+            can_boost: def.can_boost,
             drag: def.drag,
             delta_x: 0.0,
             delta_y: 0.0,
@@ -336,11 +342,14 @@ impl Unit {
             walk_time: 0.0,
             walk_extension: 0.0,
             tread_time: 0.0,
+            tank_last_deep_floor: None,
+            tank_last_slowdown: 1.0,
             walked: false,
             is_mech: entity_kind == crate::type_::UnitEntityKind::Mech,
             vel: Vec2::ZERO,
             elevation: 0.0,
             hit_size: 0.0,
+            can_boost: false,
             drag: 0.0,
             delta_x: 0.0,
             delta_y: 0.0,
@@ -457,6 +466,7 @@ impl Unit {
     }
     pub fn set_type(&mut self, def: &UnitType) {
         self.type_id = def.id;
+        self.can_boost = def.can_boost;
         self.max_health = def.health;
         self.drag = def.drag;
         self.shield_comp.armor = def.armor;
@@ -661,7 +671,7 @@ impl Unit {
         !self.vel.is_zero_margin(0.01)
     }
     pub fn can_shoot(&self) -> bool {
-        !self.disarmed
+        !self.disarmed && !(self.can_boost && self.is_flying())
     }
     pub fn within(&self, x: f32, y: f32, radius: f32) -> bool {
         Mathf::dst2(self.x, self.y, x, y) < radius * radius
@@ -709,6 +719,20 @@ impl Unit {
         );
     }
     pub fn floor_speed_multiplier(&self, def: &UnitType, world: &crate::core::World) -> f32 {
+        if self.entity_kind == crate::type_::UnitEntityKind::Tank {
+            let air = world.block_ref(crate::content::Blocks::AIR);
+            let floor_ref = if self.is_flying() || def.hovering {
+                &air
+            } else {
+                world
+                    .tile_world(self.x, self.y)
+                    .filter(|tile| tile.block == air)
+                    .map_or(&air, |tile| &tile.floor)
+            };
+            return world.floor(floor_ref).unwrap().speed_multiplier.powf(def.floor_multiplier)
+                * self.speed_multiplier
+                * self.tank_last_slowdown;
+        }
         if self.entity_kind == crate::type_::UnitEntityKind::WaterCrawl {
             let air = world.block_ref(crate::content::Blocks::AIR);
             let floor = if self.is_flying() {

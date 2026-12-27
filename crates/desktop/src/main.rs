@@ -1591,6 +1591,7 @@ impl Application {
         self.ui.paused_dialog.network_server = network_server;
         self.ui.paused_dialog.save_autosave = save_autosave;
         self.ui.menu.content_errors = content_errors;
+        self.sync_native_chat_world_size();
     }
     fn with_ui_simulation<R>(
         &mut self,
@@ -2295,6 +2296,11 @@ impl Application {
                     );
                 }
                 mindustry::input::DesktopInputEvent::HideInventory => self.ui.inventory.hide(),
+                mindustry::input::DesktopInputEvent::LineConfirmed => {
+                    self.fire_native_ui_event(
+                        &mut mindustry::game::event_type::LineConfirmEvent,
+                    )?;
+                }
                 _ => {}
             }
         }
@@ -2428,8 +2434,11 @@ impl Application {
         audio.sync_world_ambient(
             &self.logic.world,
             &state.env_attrs,
+            &self.logic.units,
+            state,
             state.is_game(),
             state.is_playing(),
+            state.is_paused(),
             &mut self.sound,
         );
         audio.update(delta);
@@ -2505,6 +2514,7 @@ impl Application {
             return Ok(());
         }
         self.update_input(delta, event_loop)?;
+        self.sync_native_player_list();
         self.sync_native_modal_pause()?;
         self.update_native_campaign(delta)?;
         self.update_simulation_with_capture_save(delta)?;
@@ -2546,6 +2556,7 @@ impl Application {
             self.fog_renderer.handle_event(event);
         }
         self.ui.sync_game(&self.logic.state);
+        self.ui.sync_world_size(&self.logic.world);
         self.visual_effects.consume(
             &mut self.logic,
             &mut self.audio,
@@ -3002,6 +3013,7 @@ impl Application {
             native.renderer.resolve_weather_requests(
                 &self.logic.world,
                 &self.logic.weather,
+                &self.file_tree,
                 mindustry::type_::weather::render::WeatherView {
                     camera: world_view,
                     screen_width: size.width as f32,
@@ -3019,7 +3031,7 @@ impl Application {
                 },
                 weather_alpha,
                 &mut self.draw_list,
-            );
+            )?;
             if pixelator.is_some() {
                 self.camera
                     .project_view(&mut self.draw_list, size.width, size.height, world_view);
@@ -3386,11 +3398,18 @@ impl ApplicationHandler for Application {
                         NonZeroU32::new(size.width).unwrap(),
                         NonZeroU32::new(size.height).unwrap(),
                     );
+                    let scale = native.window.scale_factor() as f32 * self.ui_scale;
                     self.ui.resize(
                         size.width as f32,
                         size.height as f32,
-                        native.window.scale_factor() as f32 * self.ui_scale,
+                        scale,
                     );
+                    drop(native);
+                    if let Err(error) = self
+                        .fire_native_ui_event(&mut mindustry::game::event_type::ResizeEvent)
+                    {
+                        self.fail(event_loop, error);
+                    }
                 }
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
@@ -3400,6 +3419,11 @@ impl ApplicationHandler for Application {
                     size.height as f32,
                     scale_factor as f32 * self.ui_scale,
                 );
+                if let Err(error) = self
+                    .fire_native_ui_event(&mut mindustry::game::event_type::ResizeEvent)
+                {
+                    self.fail(event_loop, error);
+                }
             }
             WindowEvent::CursorMoved { position, .. } => self.pointer_motion(position, event_loop),
             WindowEvent::CursorLeft { .. } => self.leave_native_tooltips(),

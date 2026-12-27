@@ -3,6 +3,7 @@ use super::{
     ConditionOp, LAccess, LAssembler, LVar, LogicExecutionError, LogicObject, LogicOp, VarRef,
     logic_op::java_round,
 };
+use super::l_var::LogicSequence;
 use crate::{
     TeamId,
     arc::{graphics::Color, math::Rand, util::Time},
@@ -15,6 +16,57 @@ use std::{
 
 #[derive(Clone, Debug)]
 pub enum LInstruction {
+    Query {
+        shape: super::QueryShape,
+        kind: super::QueryType,
+        team: VarRef,
+        x: VarRef,
+        y: VarRef,
+        w: VarRef,
+        h: VarRef,
+    },
+    Spawn {
+        unit_type: VarRef,
+        x: VarRef,
+        y: VarRef,
+        rotation: VarRef,
+        team: VarRef,
+        result: VarRef,
+        effect: VarRef,
+    },
+    SetRule {
+        rule: super::LogicRule,
+        value: VarRef,
+        p1: VarRef,
+        p2: VarRef,
+        p3: VarRef,
+        p4: VarRef,
+    },
+    PlaySound {
+        positional: VarRef,
+        id: VarRef,
+        volume: VarRef,
+        pitch: VarRef,
+        pan: VarRef,
+        x: VarRef,
+        y: VarRef,
+        limit: VarRef,
+    },
+    SetMarker {
+        control: super::LMarkerControl,
+        id: VarRef,
+        p1: VarRef,
+        p2: VarRef,
+        p3: VarRef,
+    },
+    MakeMarker {
+        kind: VarRef,
+        id: VarRef,
+        x: VarRef,
+        y: VarRef,
+        replace: VarRef,
+    },
+    LocalePrint { value: VarRef },
     SpawnWave {
         natural: VarRef,
         x: VarRef,
@@ -184,6 +236,62 @@ pub struct LogicAccess {
 /// Implemented by the live world. Permission checks here correspond to
 /// LReadable/LWritable/LPrintable/Senseable, not a second simulation model.
 pub trait LogicHost {
+    fn query(
+        &mut self,
+        shape: super::QueryShape,
+        kind: super::QueryType,
+        team: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        w: &VarRef,
+        h: &VarRef,
+    ) -> Vec<LogicObject>;
+    fn spawn(
+        &mut self,
+        unit_type: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        rotation: &VarRef,
+        team: &VarRef,
+        effect: &VarRef,
+    ) -> Result<Option<LogicObject>, LogicExecutionError>;
+    fn set_rule(
+        &mut self,
+        rule: super::LogicRule,
+        value: &VarRef,
+        p1: &VarRef,
+        p2: &VarRef,
+        p3: &VarRef,
+        p4: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
+    fn play_sound(
+        &mut self,
+        positional: &VarRef,
+        id: &VarRef,
+        volume: &VarRef,
+        pitch: &VarRef,
+        pan: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        limit: &VarRef,
+    );
+    fn set_marker(
+        &mut self,
+        control: super::LMarkerControl,
+        id: &VarRef,
+        p1: &VarRef,
+        p2: &VarRef,
+        p3: &VarRef,
+    );
+    fn make_marker(
+        &mut self,
+        kind: &VarRef,
+        id: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        replace: &VarRef,
+    );
+    fn locale_print(&self, value: &VarRef) -> Vec<u16>;
     fn spawn_wave(
         &mut self,
         natural: &VarRef,
@@ -432,6 +540,85 @@ impl LExecutor {
         delta: f32,
     ) -> Result<(), LogicExecutionError> {
         match instruction {
+            LInstruction::Query {
+                shape,
+                kind,
+                team,
+                x,
+                y,
+                w,
+                h,
+            } => {
+                let values = host.query(shape, kind, &team, &x, &y, &w, &h);
+                if let Some(result) = &self.query_result {
+                    let mut sequence = match result.borrow().obj() {
+                        Some(LogicObject::Sequence(sequence)) => sequence.clone(),
+                        _ => Rc::new(LogicSequence {
+                            ordered: false,
+                            items: Vec::new(),
+                        }),
+                    };
+                    Rc::make_mut(&mut sequence).items = values.into_iter().map(Some).collect();
+                    result
+                        .borrow_mut()
+                        .setconst(Some(LogicObject::Sequence(sequence)));
+                }
+            }
+            LInstruction::Spawn {
+                unit_type,
+                x,
+                y,
+                rotation,
+                team,
+                result,
+                effect,
+            } => {
+                result.borrow_mut().setobj(host.spawn(
+                    &unit_type,
+                    &x,
+                    &y,
+                    &rotation,
+                    &team,
+                    &effect,
+                )?);
+            }
+            LInstruction::SetRule {
+                rule,
+                value,
+                p1,
+                p2,
+                p3,
+                p4,
+            } => host.set_rule(rule, &value, &p1, &p2, &p3, &p4)?,
+            LInstruction::PlaySound {
+                positional,
+                id,
+                volume,
+                pitch,
+                pan,
+                x,
+                y,
+                limit,
+            } => host.play_sound(&positional, &id, &volume, &pitch, &pan, &x, &y, &limit),
+            LInstruction::SetMarker {
+                control,
+                id,
+                p1,
+                p2,
+                p3,
+            } => host.set_marker(control, &id, &p1, &p2, &p3),
+            LInstruction::MakeMarker {
+                kind,
+                id,
+                x,
+                y,
+                replace,
+            } => host.make_marker(&kind, &id, &x, &y, &replace),
+            LInstruction::LocalePrint { value } => {
+                let text = host.locale_print(&value);
+                let amount = text.len().min(Self::MAX_TEXT_BUFFER - self.text_buffer.len());
+                self.text_buffer.extend_from_slice(&text[..amount]);
+            }
             LInstruction::SpawnWave { natural, x, y } => {
                 host.spawn_wave(&natural, &x, &y)?;
             }

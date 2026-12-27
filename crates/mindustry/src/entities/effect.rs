@@ -29,6 +29,10 @@ pub(crate) mod lines;
 pub use explosion_effect::ExplosionEffect;
 pub mod particle_effect;
 pub use particle_effect::ParticleEffect;
+pub mod noise_effect;
+pub use noise_effect::NoiseEffect;
+pub mod seq_effect;
+pub use seq_effect::SeqEffect;
 pub mod payload_transfer;
 pub mod shockwave_dust;
 pub mod triangle_effect;
@@ -550,6 +554,26 @@ impl EffectSystem {
             InlineEffect::Wave(effect) => self.register(effect.into_effect(name)),
             InlineEffect::Triangle(effect) => self.register(effect.into_effect(name)),
             InlineEffect::Explosion(effect) => self.register(effect.into_effect(name)),
+            InlineEffect::Noise { effect, mut base } => {
+                base.name = name.to_owned();
+                self.register(effect.into_effect(base))
+            }
+            InlineEffect::Seq { children, mut base } => {
+                let mut effects = Vec::with_capacity(children.len());
+                for child in children {
+                    let source = crate::modding::patch_fields::inline_effect_source(&child);
+                    let id = if let Some(source) = source {
+                        self.register_inline(&child, &source)?
+                    } else {
+                        self.find(&child)
+                            .ok_or_else(|| format!("Unknown Effect '{child}'"))?
+                            .id
+                    };
+                    effects.push(self.definitions[&id].clone());
+                }
+                base.name = name.to_owned();
+                self.register(SeqEffect::into_effect(base, effects))
+            }
             InlineEffect::Multi(children) => {
                 let mut ids = Vec::with_capacity(children.len());
                 for child in children {

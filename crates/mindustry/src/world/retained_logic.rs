@@ -123,6 +123,58 @@ fn scan_variables<const N: usize>(graph: &mut Graph, owner: Node, variables: &[V
 
 fn scan_instruction(graph: &mut Graph, owner: Node, instruction: &LInstruction) {
     match instruction {
+        LInstruction::Query {
+            shape: _,
+            kind: _,
+            team,
+            x,
+            y,
+            w,
+            h,
+        } => {
+            for variable in [team, x, y, w, h] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::Spawn { unit_type, x, y, rotation, team, result, effect } => {
+            for variable in [unit_type, x, y, rotation, team, result, effect] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::SetRule {
+            rule: _,
+            value,
+            p1,
+            p2,
+            p3,
+            p4,
+        } => {
+            for variable in [value, p1, p2, p3, p4] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::PlaySound { positional: _, id, volume, pitch, pan, x, y, limit } => {
+            for variable in [id, volume, pitch, pan, x, y, limit] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::SetMarker {
+            control: _,
+            id,
+            p1,
+            p2,
+            p3,
+        } => {
+            for variable in [id, p1, p2, p3] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::MakeMarker { kind, id, x, y, replace } => {
+            for variable in [kind, id, x, y, replace] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::LocalePrint { value } => scan_variable(graph, owner, value),
         LInstruction::Effect {
             effect: _,
             x,

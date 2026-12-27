@@ -169,6 +169,15 @@ impl SectorLoader {
             Ok(())
         };
         runtime.logic.world.begin_map_load();
+        with_frame(runtime, |world, _combat, access, frame| {
+            frame.fire_event(
+                world,
+                access,
+                &mut crate::game::event_type::WorldLoadBeginEvent,
+                None,
+                None,
+            )
+        })?;
         runtime.logic.world.resize(size, size);
         if let Some(preset_id) = preset_id {
             let generator = {

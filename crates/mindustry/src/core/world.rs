@@ -1956,10 +1956,32 @@ impl World {
         let tile = self.tiles.getn(x, y).object_ref();
         self.set_floor_on_tile(&tile, floor);
     }
+    pub fn set_floor_ref_with_context(
+        &mut self,
+        x: i32,
+        y: i32,
+        floor: ContentRef,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) {
+        let tile = self.tiles.getn(x, y).object_ref();
+        self.set_floor_on_tile_with_context(&tile, floor, access, frame);
+    }
     pub fn set_floor_on_tile(&mut self, source: &crate::world::TileRef, floor: ContentRef) {
+        if self.set_floor_on_tile_raw(source, floor).is_some() {
+            crate::world::blocks::environment::EnvironmentRuntime::floor_changed_on_tile(
+                self, source,
+            );
+        }
+    }
+    fn set_floor_on_tile_raw(
+        &mut self,
+        source: &crate::world::TileRef,
+        floor: ContentRef,
+    ) -> Option<ContentRef> {
         let tile = self.resolve_tile_mut(source);
         if tile.floor == floor {
-            return;
+            return None;
         }
         let previous = tile.floor.clone();
         tile.floor = floor.clone();
@@ -1977,11 +1999,22 @@ impl World {
                 current: floor,
             });
         }
-        if self.resolve_tile(source).floor != previous {
-            crate::world::blocks::environment::EnvironmentRuntime::floor_changed_on_tile(
-                self, source,
-            );
+        Some(previous)
+    }
+    pub fn set_floor_on_tile_with_context(
+        &mut self,
+        source: &crate::world::TileRef,
+        floor: ContentRef,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) {
+        if self.set_floor_on_tile_raw(source, floor).is_none() {
+            return;
         }
+        if let Some(reference) = self.resolve_tile(source).build.clone() {
+            self.building_proximity_updated_ref(&reference, access, frame);
+        }
+        crate::world::blocks::environment::EnvironmentRuntime::floor_changed_on_tile(self, source);
     }
     pub fn set_overlay(&mut self, x: i32, y: i32, id: ContentId) {
         self.set_overlay_ref(x, y, self.block_ref(id));
@@ -1990,10 +2023,28 @@ impl World {
         let tile = self.tiles.getn(x, y).object_ref();
         self.set_overlay_on_tile(&tile, overlay);
     }
+    pub fn set_overlay_ref_with_context(
+        &mut self,
+        x: i32,
+        y: i32,
+        overlay: ContentRef,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) {
+        let tile = self.tiles.getn(x, y).object_ref();
+        self.set_overlay_on_tile_with_context(&tile, overlay, access, frame);
+    }
     pub fn set_overlay_on_tile(&mut self, tile: &crate::world::TileRef, overlay: ContentRef) {
+        self.set_overlay_on_tile_raw(tile, overlay);
+    }
+    fn set_overlay_on_tile_raw(
+        &mut self,
+        tile: &crate::world::TileRef,
+        overlay: ContentRef,
+    ) -> Option<ContentRef> {
         let tile = self.tiles.resolve_mut(tile);
         if tile.overlay == overlay {
-            return;
+            return None;
         }
         let previous = tile.overlay.clone();
         tile.overlay = overlay.clone();
@@ -2001,9 +2052,26 @@ impl World {
         if !self.generating {
             self.events.push(WorldEvent::OverlayChanged {
                 tile: position,
-                previous,
+                previous: previous.clone(),
                 current: overlay,
             });
+        }
+        Some(previous)
+    }
+    pub fn set_overlay_on_tile_with_context(
+        &mut self,
+        tile: &crate::world::TileRef,
+        overlay: ContentRef,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) {
+        if self.set_overlay_on_tile_raw(tile, overlay).is_none() {
+            return;
+        }
+        if !self.generating {
+            if let Some(reference) = self.resolve_tile(tile).build.clone() {
+                self.building_proximity_updated_ref(&reference, access, frame);
+            }
         }
     }
     pub fn rebuild_proximity(
@@ -2145,6 +2213,59 @@ impl World {
                 y += sy;
             }
         }
+    }
+    /// Java `World.raycastEach`: visits the same inclusive Bresenham path as
+    /// `raycast`, stopping when the consumer returns true.
+    pub fn raycast_each(
+        x1: i32,
+        y1: i32,
+        x2: i32,
+        y2: i32,
+        consumer: impl FnMut(i32, i32) -> bool,
+    ) {
+        let _ = Self::raycast(x1, y1, x2, y2, consumer);
+    }
+    /// Java `World.raycastEachWorld` coordinate conversion wrapper.
+    pub fn raycast_each_world(
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+        consumer: impl FnMut(i32, i32) -> bool,
+    ) {
+        Self::raycast_each(
+            Self::to_tile(x1),
+            Self::to_tile(y1),
+            Self::to_tile(x2),
+            Self::to_tile(y2),
+            consumer,
+        );
+    }
+    /// Java `World.raycastEachNoDiagonal` wrapper.
+    pub fn raycast_each_no_diagonal(
+        start_x: i32,
+        start_y: i32,
+        end_x: i32,
+        end_y: i32,
+        consumer: impl FnMut(i32, i32) -> bool,
+    ) {
+        Self::raycast_no_diagonal(start_x, start_y, end_x, end_y, consumer);
+    }
+    /// Java `World.raycastEachNoDiagonalWorld` coordinate conversion wrapper.
+    pub fn raycast_each_no_diagonal_world(
+        x1: f32,
+        y1: f32,
+        x2: f32,
+        y2: f32,
+        consumer: impl FnMut(i32, i32) -> bool,
+    ) {
+        Self::raycast_each_no_diagonal(
+            Self::to_tile(x1),
+            Self::to_tile(y1),
+            Self::to_tile(x2),
+            Self::to_tile(y2),
+            consumer,
+        );
     }
     pub fn raycast_no_diagonal(
         mut x: i32,

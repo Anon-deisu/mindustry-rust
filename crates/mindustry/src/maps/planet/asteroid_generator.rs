@@ -92,7 +92,15 @@ impl AsteroidGenerator {
         500
     }
 
-    pub fn asteroid(&mut self, world: &mut World, ax: i32, ay: i32, radius: i32) {
+    pub fn asteroid(
+        &mut self,
+        world: &mut World,
+        ax: i32,
+        ay: i32,
+        radius: i32,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
         let random = self
             .rand
             .as_mut()
@@ -123,7 +131,7 @@ impl AsteroidGenerator {
                         ) * self.mag
                         < self.thresh
                 {
-                    world.set_floor_ref(x, y, floor.clone());
+                    world.set_floor_ref_with_context(x, y, floor.clone(), access, frame);
                 }
             }
         }
@@ -170,7 +178,7 @@ impl AsteroidGenerator {
             world.set_floor(tile.x as i32, tile.y as i32, Blocks::EMPTY);
         }
         let radius = self.rand.as_mut().unwrap().random_int(30, 50);
-        self.asteroid(world, sx, sy, radius);
+        self.asteroid(world, sx, sy, radius, access, frame);
 
         let amount = self.rand.as_mut().unwrap().random_int(self.min, self.max);
         for _ in 0..amount {
@@ -178,7 +186,7 @@ impl AsteroidGenerator {
             let radius = random.random(self.rad_min, self.rad_max);
             let ax = random.random(radius, width as f32 - radius);
             let ay = random.random(radius, height as f32 - radius);
-            self.asteroid(world, ax as i32, ay as i32, radius as i32);
+            self.asteroid(world, ax as i32, ay as i32, radius as i32, access, frame);
         }
         let smalls = self
             .rand
@@ -192,7 +200,7 @@ impl AsteroidGenerator {
             let radius = random.random_int(1, 8) as f32;
             let ax = random.random(radius, width as f32 - radius);
             let ay = random.random(radius, height as f32 - radius);
-            self.asteroid(world, ax as i32, ay as i32, radius as i32);
+            self.asteroid(world, ax as i32, ay as i32, radius as i32, access, frame);
         }
 
         let (seed, floor_octaves, floor_persistence, floor_scale, floor_magnitude) =

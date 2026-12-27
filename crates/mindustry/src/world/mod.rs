@@ -19,6 +19,7 @@ pub mod edges;
 pub mod meta;
 pub mod modules;
 pub mod tile;
+pub mod cached_tile;
 pub mod tile_gen;
 pub mod tiles;
 pub use tile_gen::TileGen;
@@ -34,6 +35,7 @@ pub use building::Building;
 pub use directional_item_buffer::DirectionalItemBuffer;
 pub use item_buffer::ItemBuffer;
 pub use tile::{Tile, TileKind, TileRef};
+pub use cached_tile::CachedTile;
 pub use tiles::Tiles;
 
 pub const TILE_SIZE: f32 = 8.0;

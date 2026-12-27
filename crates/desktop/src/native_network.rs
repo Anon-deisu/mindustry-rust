@@ -1630,6 +1630,26 @@ impl super::Application {
                     &location_packet(Some(actor), x, y, text.as_deref())?,
                 )
             }
+            RpcId::SetPlayerTeamEditor => {
+                let team = packet.read(|input| input.read_u8())?;
+                let actor = self.net.connections[&connection].player.ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::NotConnected, "Editor team change has no player")
+                })?;
+                if self.logic.state.is_editor() {
+                    self.logic.players.player_mut(actor).set_team(
+                        team,
+                        &mut self.logic.world,
+                        &mut self.logic.units,
+                    );
+                }
+                self.net.forward_rpc(
+                    connection,
+                    &RpcPacket::new(RpcId::SetPlayerTeamEditor, |out| {
+                        out.write_i32(actor)?;
+                        out.write_u8(team)
+                    })?,
+                )
+            }
             _ => Err(unhandled_rpc(&packet)),
         }
     }
@@ -2386,6 +2406,17 @@ fn receive_client_rpc(
             client.client_plan_snapshot_received(logic, &packet, context.registry)?
         }
         RpcId::SetRules => client.apply_rules(logic, &packet, context.registry)?,
+        RpcId::SetMapArea => client.set_map_area(logic, &packet)?,
+        RpcId::SetPlayerTeamEditor => {
+            let (player, team) = packet.read(|input| Ok((input.read_i32()?, input.read_u8()?)))?;
+            if logic.state.is_editor() {
+                logic.players.player_mut(player).set_team(
+                    team,
+                    &mut logic.world,
+                    &mut logic.units,
+                );
+            }
+        }
         RpcId::GameOver => {
             let winner = packet.read(|input| input.read_u8())?;
             client.game_over(logic, *context.local_player, winner, |delay, winner| {

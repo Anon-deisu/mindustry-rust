@@ -717,6 +717,338 @@ pub struct WorldLogicHost<'a, 'frame, 'services> {
     pub current: Option<ProcessorView>,
 }
 impl LogicHost for WorldLogicHost<'_, '_, '_> {
+    fn query(
+        &mut self,
+        shape: crate::logic::QueryShape,
+        kind: crate::logic::QueryType,
+        team: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        w: &VarRef,
+        h: &VarRef,
+    ) -> Vec<LogicObject> {
+        let team = team.borrow().team();
+        let x = x.borrow().numf_world();
+        let y = y.borrow().numf_world();
+        let w = w.borrow().numf_world();
+        let h = h.borrow().numf_world();
+        let rect = match shape {
+            crate::logic::QueryShape::Circle => crate::arc::math::Rect::new(
+                x - w,
+                y - w,
+                w * 2.0,
+                w * 2.0,
+            ),
+            crate::logic::QueryShape::Rect => {
+                crate::arc::math::Rect::new(x, y, w, h)
+            }
+        };
+        match kind {
+            crate::logic::QueryType::Unit => self
+                .units
+                .units_in_rect(self.world, team, rect)
+                .into_iter()
+                .filter(|reference| {
+                    let unit = self.units.group_unit(reference);
+                    shape != crate::logic::QueryShape::Circle
+                        || crate::arc::math::Mathf::within(
+                            unit.x,
+                            unit.y,
+                            x,
+                            y,
+                            w + unit.hit_size / 2.0,
+                        )
+                })
+                .map(LogicObject::Unit)
+                .collect(),
+            crate::logic::QueryType::Building => self
+                .world
+                .buildings
+                .values()
+                .filter(|building| {
+                    team.is_none_or(|team| building.team == team)
+                        && (team.is_some() || self.frame.state.teams.present.contains(&building.team))
+                })
+                .filter(|building| {
+                    let size = self.world.resolve_block(&building.block).size as f32
+                        * crate::world::TILE_SIZE;
+                    let hitbox = crate::arc::math::Rect::new(
+                        building.x - size / 2.0,
+                        building.y - size / 2.0,
+                        size,
+                        size,
+                    );
+                    shape != crate::logic::QueryShape::Circle
+                        && hitbox.overlaps(rect)
+                        || shape == crate::logic::QueryShape::Circle
+                            && crate::arc::math::Mathf::within(
+                                building.x,
+                                building.y,
+                                x,
+                                y,
+                                w + size / 2.0,
+                            )
+                })
+                .map(|building| LogicObject::Building(building.object_ref()))
+                .collect(),
+            crate::logic::QueryType::Bullet => Vec::new(),
+        }
+    }
+    fn spawn(
+        &mut self,
+        unit_type: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        rotation: &VarRef,
+        team: &VarRef,
+        effect: &VarRef,
+    ) -> Result<Option<LogicObject>, LogicExecutionError> {
+        if self.frame.services.net.client() {
+            return Ok(None);
+        }
+        let Some(LogicObject::Content { kind, id }) = unit_type.borrow().obj().cloned() else {
+            return Ok(None);
+        };
+        if kind != ContentType::Unit as u8 {
+            return Ok(None);
+        }
+        let team = team.borrow().team().unwrap_or(self.frame.state.rules.default_team);
+        let definition = self.units.unit_type(id);
+        if definition.internal || !self.units.can_create_payload_unit(self.frame.state, team, id) {
+            return Ok(None);
+        }
+        let x = x.borrow().numf_world() + self.world.rng.range(0.01);
+        let y = y.borrow().numf_world() + self.world.rng.range(0.01);
+        let rotation = rotation.borrow().numf();
+        let mut context = crate::entities::unit_creation::UnitCreateContext {
+            world: self.world,
+            frame: self.frame,
+        };
+        let reference = self
+            .units
+            .spawn_ref(id, team, x, y, rotation, &mut context)?;
+        if effect.borrow().bool() {
+            context.frame.emit_plain_effect(
+                &context.world.timers,
+                "spawn",
+                x,
+                y,
+                0.0,
+                crate::arc::graphics::Color::WHITE,
+            );
+        }
+        Ok(Some(LogicObject::Unit(reference)))
+    }
+    fn set_rule(
+        &mut self,
+        rule: crate::logic::LogicRule,
+        value: &VarRef,
+        p1: &VarRef,
+        p2: &VarRef,
+        p3: &VarRef,
+        p4: &VarRef,
+    ) -> Result<(), LogicExecutionError> {
+        if self.frame.services.net.client() {
+            return Ok(());
+        }
+        let value = value.borrow().num();
+        let p1_team = p1.borrow().team();
+        let p1 = p1.borrow().num();
+        let p2 = p2.borrow().num();
+        let p3 = p3.borrow().num();
+        let p4 = p4.borrow().num();
+        if rule == crate::logic::LogicRule::MapArea {
+            let x = p1 as i32;
+            let y = p2 as i32;
+            let width = p3 as i32;
+            let height = p4 as i32;
+            if self.map_area_matches(x, y, width, height) {
+                return Ok(());
+            }
+            self.apply_map_area(x, y, width, height);
+            return crate::net::call::set_map_area(
+                &mut self.frame.services.net,
+                x,
+                y,
+                width,
+                height,
+                || Ok(()),
+            )
+            .map_err(Into::into);
+        }
+        match rule {
+            crate::logic::LogicRule::CurrentWaveTime => self.frame.state.wavetime = value as f32 * 60.0,
+            crate::logic::LogicRule::WaveTimer => self.frame.state.rules.wave_timer = value != 0.0,
+            crate::logic::LogicRule::Waves => self.frame.state.rules.waves = value != 0.0,
+            crate::logic::LogicRule::Wave => self.frame.state.wave = (value as i32).max(1),
+            crate::logic::LogicRule::WaveSpacing => self.frame.state.rules.wave_spacing = value as f32 * 60.0,
+            crate::logic::LogicRule::WaveSending => self.frame.state.rules.wave_sending = value != 0.0,
+            crate::logic::LogicRule::AttackMode => self.frame.state.rules.attack_mode = value != 0.0,
+            crate::logic::LogicRule::EnemyCoreBuildRadius => self.frame.state.rules.enemy_core_build_radius = value as f32 * 8.0,
+            crate::logic::LogicRule::DropZoneRadius => self.frame.state.rules.drop_zone_radius = value as f32 * 8.0,
+            crate::logic::LogicRule::UnitCap => self.frame.state.rules.unit_cap = (value as i32).max(0),
+            crate::logic::LogicRule::Lighting => self.frame.state.rules.lighting = value != 0.0,
+            crate::logic::LogicRule::CanGameOver => self.frame.state.rules.can_game_over = value != 0.0,
+            crate::logic::LogicRule::AmbientLight => self.frame.state.rules.ambient_light = crate::arc::graphics::Color::from_double(value),
+            crate::logic::LogicRule::UnitLight => self.frame.state.rules.unit_light = value != 0.0,
+            crate::logic::LogicRule::SolarMultiplier => self.frame.state.rules.solar_multiplier = (value as f32).max(0.0),
+            crate::logic::LogicRule::DragMultiplier => self.frame.state.rules.drag_multiplier = (value as f32).max(0.0),
+            crate::logic::LogicRule::PauseDisabled => self.frame.state.rules.pause_disabled = value != 0.0,
+            crate::logic::LogicRule::MusicVolume => self.frame.state.rules.music_volume = (value as f32).clamp(0.0, 1.0),
+            crate::logic::LogicRule::BuildSpeed
+            | crate::logic::LogicRule::UnitHealth
+            | crate::logic::LogicRule::UnitBuildSpeed
+            | crate::logic::LogicRule::UnitMineSpeed
+            | crate::logic::LogicRule::UnitCost
+            | crate::logic::LogicRule::UnitDamage
+            | crate::logic::LogicRule::BlockHealth
+            | crate::logic::LogicRule::BlockDamage
+            | crate::logic::LogicRule::RtsMinWeight
+            | crate::logic::LogicRule::RtsMinSquad => {
+                let Some(team) = p1_team else { return Ok(()); };
+                let team_rule = self.frame.state.rules.teams.get_mut(team);
+                match rule {
+                    crate::logic::LogicRule::BuildSpeed => team_rule.build_speed_multiplier = (value as f32).clamp(0.001, 50.0),
+                    crate::logic::LogicRule::UnitHealth => team_rule.unit_health_multiplier = (value as f32).max(0.001),
+                    crate::logic::LogicRule::UnitBuildSpeed => team_rule.unit_build_speed_multiplier = (value as f32).clamp(0.0, 50.0),
+                    crate::logic::LogicRule::UnitMineSpeed => team_rule.unit_mine_speed_multiplier = (value as f32).max(0.0),
+                    crate::logic::LogicRule::UnitCost => team_rule.unit_cost_multiplier = (value as f32).max(0.0),
+                    crate::logic::LogicRule::UnitDamage => team_rule.unit_damage_multiplier = (value as f32).max(0.0),
+                    crate::logic::LogicRule::BlockHealth => team_rule.block_health_multiplier = (value as f32).max(0.001),
+                    crate::logic::LogicRule::BlockDamage => team_rule.block_damage_multiplier = (value as f32).max(0.0),
+                    crate::logic::LogicRule::RtsMinWeight => team_rule.rts_min_weight = value as f32,
+                    crate::logic::LogicRule::RtsMinSquad => team_rule.rts_min_squad = value as i32,
+                    _ => unreachable!(),
+                }
+            }
+            crate::logic::LogicRule::MapArea => unreachable!(),
+            crate::logic::LogicRule::Ban | crate::logic::LogicRule::Unban => {}
+        }
+        crate::net::call::set_rules(
+            self.frame.services.net,
+            &self.frame.state.rules,
+            self.frame.services.registry,
+            &self.world.blocks,
+        )?;
+        Ok(())
+    }
+    fn play_sound(
+        &mut self,
+        positional: &VarRef,
+        id: &VarRef,
+        volume: &VarRef,
+        pitch: &VarRef,
+        pan: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        _limit: &VarRef,
+    ) {
+        if self.frame.services.headless {
+            return;
+        }
+        let Some(LogicObject::String(id)) = id.borrow().obj().cloned() else {
+            return;
+        };
+        let mut name = String::from_utf16_lossy(&id);
+        if let Some(stripped) = name.strip_prefix("@sfx-") {
+            name = stripped.to_owned();
+        }
+        if positional.borrow().bool() {
+            self.combat.events.push(crate::entities::CombatEvent::Sound {
+                name,
+                x: x.borrow().numf_world(),
+                y: y.borrow().numf_world(),
+                pitch: pitch.borrow().numf(),
+                volume: volume.borrow().numf(),
+            });
+        } else {
+            self.combat.events.push(crate::entities::CombatEvent::SoundGlobal {
+                name,
+                pitch: pitch.borrow().numf(),
+                volume: volume.borrow().numf(),
+                pan: pan.borrow().numf(),
+            });
+        }
+    }
+    fn set_marker(
+        &mut self,
+        control: crate::logic::LMarkerControl,
+        id: &VarRef,
+        p1: &VarRef,
+        p2: &VarRef,
+        p3: &VarRef,
+    ) {
+        let id = id.borrow().numi();
+        if control == crate::logic::LMarkerControl::Remove {
+            self.frame.state.markers.remove(id);
+            return;
+        }
+        if !self.frame.state.markers.has(id) {
+            return;
+        }
+        self.frame.state.markers.control(
+            id,
+            control,
+            p1.borrow().num_or_nan(),
+            p2.borrow().num_or_nan(),
+            p3.borrow().num_or_nan(),
+        );
+    }
+    fn make_marker(
+        &mut self,
+        kind: &VarRef,
+        id: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        replace: &VarRef,
+    ) {
+        let id = id.borrow().numi();
+        if self.frame.state.markers.has(id) && !replace.borrow().bool() {
+            return;
+        }
+        let Some(LogicObject::String(kind)) = kind.borrow().obj().cloned() else {
+            return;
+        };
+        let kind = String::from_utf16_lossy(&kind);
+        let marker = match kind.as_str() {
+            "shapeText" => crate::game::MarkerKind::ShapeText(Default::default()),
+            "point" => crate::game::MarkerKind::Point(Default::default()),
+            "shape" => crate::game::MarkerKind::Shape(Default::default()),
+            "text" => crate::game::MarkerKind::Text(Default::default()),
+            "line" => crate::game::MarkerKind::Line(Default::default()),
+            "texture" => crate::game::MarkerKind::Texture(Default::default()),
+            "quad" => crate::game::MarkerKind::Quad(Default::default()),
+            "light" => crate::game::MarkerKind::Light(Default::default()),
+            _ => return,
+        };
+        let mut marker = crate::game::ObjectiveMarker::new(marker);
+        marker.control(
+            crate::logic::LMarkerControl::Pos,
+            x.borrow().num(),
+            y.borrow().num(),
+            f64::NAN,
+        );
+        self.frame.state.markers.add(id, marker);
+    }
+    fn locale_print(&self, value: &VarRef) -> Vec<u16> {
+        let Some(LogicObject::String(key)) = value.borrow().obj().cloned() else {
+            return Vec::new();
+        };
+        let key = String::from_utf16_lossy(&key);
+        let locale = self.frame.services.settings.get_string_or("locale", "en");
+        let empty_bundle = crate::ui::Bundle::default();
+        let bundle = self
+            .frame
+            .services
+            .announcement_text
+            .map_or(&empty_bundle, |source| source.bundle);
+        let text = self
+            .frame
+            .state
+            .map_locales
+            .get_with_bundle(locale, &key, Some(bundle));
+        text.encode_utf16().collect()
+    }
     fn spawn_wave(
         &mut self,
         natural: &VarRef,
@@ -1307,7 +1639,13 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         match layer {
             TileLayer::Ore => {
                 if (block.is_overlay() || block.is_air()) && &tile.overlay != reference {
-                    self.world.set_overlay_ref(x, y, reference.clone());
+                    self.world.set_overlay_ref_with_context(
+                        x,
+                        y,
+                        reference.clone(),
+                        &mut crate::entities::UnitCombatAccess::new(self.units),
+                        self.frame,
+                    );
                 }
             }
             TileLayer::Floor => {
@@ -1316,7 +1654,13 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     && !block.is_air()
                     && &tile.floor != reference
                 {
-                    self.world.set_floor_ref(x, y, reference.clone());
+                    self.world.set_floor_ref_with_context(
+                        x,
+                        y,
+                        reference.clone(),
+                        &mut crate::entities::UnitCombatAccess::new(self.units),
+                        self.frame,
+                    );
                 }
             }
             TileLayer::Block => {
@@ -1672,6 +2016,85 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
     }
 }
 impl WorldLogicHost<'_, '_, '_> {
+    /// Java LExecutor.checkMapArea(..., false), with the same normalization
+    /// against the live world dimensions.
+    fn map_area_matches(&self, x: i32, y: i32, width: i32, height: i32) -> bool {
+        let x = x.max(0);
+        let y = y.max(0);
+        let width = self.world.width().min(width);
+        let height = self.world.height().min(height);
+        let full = x == 0 && y == 0 && width == self.world.width() && height == self.world.height();
+        if self.frame.state.rules.limit_map_area {
+            self.frame.state.rules.limit_x == x
+                && self.frame.state.rules.limit_y == y
+                && self.frame.state.rules.limit_width == width
+                && self.frame.state.rules.limit_height == height
+        } else {
+            full
+        }
+    }
+
+    /// Java LExecutor.checkMapArea(..., true). Bounds are normalized before
+    /// mutating Rules and the previous area is handed to World.checkMapArea so
+    /// auto-reset blocks retain the original transition behavior.
+    fn apply_map_area(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        let x = x.max(0);
+        let y = y.max(0);
+        let width = self.world.width().min(width);
+        let height = self.world.height().min(height);
+        let full = x == 0 && y == 0 && width == self.world.width() && height == self.world.height();
+        if self.frame.state.rules.limit_map_area {
+            if self.frame.state.rules.limit_x == x
+                && self.frame.state.rules.limit_y == y
+                && self.frame.state.rules.limit_width == width
+                && self.frame.state.rules.limit_height == height
+            {
+                return;
+            }
+            if full {
+                let previous = (
+                    self.frame.state.rules.limit_x,
+                    self.frame.state.rules.limit_y,
+                    self.frame.state.rules.limit_width,
+                    self.frame.state.rules.limit_height,
+                );
+                self.frame.state.rules.limit_map_area = false;
+                self.world.check_map_area(
+                    previous.0,
+                    previous.1,
+                    previous.2,
+                    previous.3,
+                    &self.frame.state.rules,
+                );
+                return;
+            }
+        } else if full {
+            return;
+        }
+        let previous = if self.frame.state.rules.limit_map_area {
+            (
+                self.frame.state.rules.limit_x,
+                self.frame.state.rules.limit_y,
+                self.frame.state.rules.limit_width,
+                self.frame.state.rules.limit_height,
+            )
+        } else {
+            (-1, -1, 0, 0)
+        };
+        self.frame.state.rules.limit_map_area = true;
+        self.frame.state.rules.limit_x = x;
+        self.frame.state.rules.limit_y = y;
+        self.frame.state.rules.limit_width = width;
+        self.frame.state.rules.limit_height = height;
+        self.world.check_map_area(
+            previous.0,
+            previous.1,
+            previous.2,
+            previous.3,
+            &self.frame.state.rules,
+        );
+    }
+
     fn sense_building(
         &self,
         reference: &BuildingRef,

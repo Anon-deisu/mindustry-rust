@@ -252,6 +252,28 @@ pub struct PayloadRuntime {
     pub events: Vec<super::update::PayloadEvent>,
 }
 impl PayloadRuntime {
+    /// UnitBlock subclasses use their concrete shouldConsume override for
+    /// ambient loops. Falling back to Building.should_consume() keeps a unit
+    /// factory audible while it has no plan or is already carrying a payload.
+    pub fn ambient_volume(
+        &self,
+        world: &World,
+        building: &Building,
+        units: &UnitWorld,
+        game: &GameState,
+    ) -> Option<f32> {
+        let definition = self.definitions.get(&building.block.object_id())?.borrow();
+        let PayloadDefinition::Units(_) = &*definition else {
+            return None;
+        };
+        let state = self.states.get(&building.id)?;
+        Some(if self.payload_should_consume(world, building, state, units, game) {
+            world.resolve_block(&building.block).ambient_sound_volume * building.efficiency
+        } else {
+            0.0
+        })
+    }
+
     /// Run the virtual Building.updatePayload hook for a carried building
     /// whose own subclass state is a payload block. The outer update has
     /// already removed this object from its holder, so retain it temporarily

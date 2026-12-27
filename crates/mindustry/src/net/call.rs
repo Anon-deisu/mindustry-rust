@@ -142,6 +142,27 @@ pub fn set_rules(
     }
     Ok(())
 }
+
+// Source: core/src/mindustry/logic/LExecutor.java:1913
+// The local body applies the area on the authoritative server, then the
+// generated remote call carries the same four tile bounds to connected peers.
+pub fn set_map_area(
+    net: &mut Net,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    local_body: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    net.generated_call(RpcId::SetMapArea, local_body, || {
+        RpcPacket::new(RpcId::SetMapArea, |out| {
+            out.write_i32(x)?;
+            out.write_i32(y)?;
+            out.write_i32(width)?;
+            out.write_i32(height)
+        })
+    })
+}
 pub fn send_message(
     net: &mut Net,
     message: &str,

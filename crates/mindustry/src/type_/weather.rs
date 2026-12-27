@@ -7,9 +7,13 @@ use crate::{
 
 pub mod particle_weather;
 pub mod rain_weather;
+pub mod solar_flare;
+pub mod magnetic_storm;
 pub mod render;
 pub use particle_weather::ParticleWeather;
 pub use rain_weather::RainWeather;
+pub use solar_flare::SolarFlare;
+pub use magnetic_storm::MagneticStorm;
 
 #[derive(Clone, Debug)]
 pub enum WeatherKind {

@@ -96,6 +96,21 @@ pub struct CargoRuntime {
     pub state_refs: RefCell<BTreeMap<u64, Weak<RefCell<CargoState>>>>,
 }
 impl CargoRuntime {
+    /// UnitCargoLoader overrides BuildingComp.shouldConsume with `unit ==
+    /// null`; use that state for its ambient construction loop.
+    pub fn ambient_volume(&self, world: &World, building: &Building) -> Option<f32> {
+        let definition = self.definitions.get(&building.block.object_id())?.borrow();
+        if !matches!(&*definition, CargoDefinition::Loader(_)) {
+            return None;
+        }
+        let state = self.states.get(&building.id)?.borrow();
+        Some(if state.should_consume(building) {
+            world.resolve_block(&building.block).ambient_sound_volume * building.efficiency
+        } else {
+            0.0
+        })
+    }
+
     /// Lookup follows the same subclass allocation when its Building is a payload
     /// or retired. The live map or owning BuildPayload holds the strong reference.
     pub fn state_ref(&self, reference: &BuildingRef) -> CargoStateRef {

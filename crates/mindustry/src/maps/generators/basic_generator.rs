@@ -64,7 +64,7 @@ impl BasicGenerator {
                 overlay: tile.overlay.clone(),
             };
             action(world, random, x, y, &mut output, combat, access, frame)?;
-            world.set_floor_on_tile(&original_tile, output.floor);
+            world.set_floor_on_tile_with_context(&original_tile, output.floor, access, frame);
             if output.block != world.resolve_tile(&original_tile).block {
                 world.set_block_on_tile(
                     &original_tile,
@@ -77,7 +77,7 @@ impl BasicGenerator {
                     None,
                 )?;
             }
-            world.set_overlay_on_tile(&original_tile, output.overlay);
+            world.set_overlay_on_tile_with_context(&original_tile, output.overlay, access, frame);
         }
         Ok(())
     }
@@ -136,7 +136,7 @@ impl BasicGenerator {
             // Bind the selected content at its original pass boundary.
             let block = world.block_ref(blocks[index]);
             let floor = world.block_ref(floors[index]);
-            world.set_floor_on_tile(&original_tile, floor);
+            world.set_floor_on_tile_with_context(&original_tile, floor, access, frame);
             if world.resolve_tile(&original_tile).block != block {
                 world.set_block_on_tile(
                     &original_tile,
@@ -149,7 +149,7 @@ impl BasicGenerator {
                     None,
                 )?;
             }
-            world.set_overlay_on_tile(&original_tile, overlay);
+            world.set_overlay_on_tile_with_context(&original_tile, overlay, access, frame);
         }
         Ok(())
     }
@@ -582,7 +582,12 @@ impl BasicGenerator {
         }
         for index in 0..blocks.len() {
             let original_tile = world.tiles.geti(index).object_ref();
-            world.set_floor_on_tile(&original_tile, world.block_ref(floors[index]));
+            world.set_floor_on_tile_with_context(
+                &original_tile,
+                world.block_ref(floors[index]),
+                access,
+                frame,
+            );
             world.set_block_on_tile(
                 &original_tile,
                 world.block_ref(blocks[index]),

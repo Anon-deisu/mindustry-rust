@@ -155,7 +155,11 @@ impl Rules {
         registry: &ContentRegistry,
         blocks: &BlockStore,
     ) -> Result<Value, String> {
-        self.to_json_with_attributes(registry, blocks, &AttributeRegistry::default())
+        // JsonIO uses the process-wide Attribute.all table.  The Rust
+        // registry owns that same table so mod declared attributes must be
+        // included when rules are persisted.
+        let attributes = registry.attributes();
+        self.to_json_with_attributes(registry, blocks, &attributes)
     }
     pub fn to_json_with_attributes(
         &self,
@@ -310,14 +314,16 @@ impl Rules {
     }
 
     pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
-        Self::from_json_with_attributes(value, registry, &AttributeRegistry::default())
+        let attributes = registry.attributes();
+        Self::from_json_with_attributes(value, registry, &attributes)
     }
     pub fn from_json_base(
         base: Self,
         value: &Value,
         registry: &ContentRegistry,
     ) -> Result<Self, String> {
-        Self::from_json_base_with_attributes(base, value, registry, &AttributeRegistry::default())
+        let attributes = registry.attributes();
+        Self::from_json_base_with_attributes(base, value, registry, &attributes)
     }
     pub fn from_json_with_attributes(
         value: &Value,
@@ -340,7 +346,8 @@ impl Rules {
         value: &Value,
         registry: &ContentRegistry,
     ) -> Result<(), String> {
-        self.read_json_fields_with_attributes(value, registry, &AttributeRegistry::default())
+        let attributes = registry.attributes();
+        self.read_json_fields_with_attributes(value, registry, &attributes)
     }
     fn read_json_fields_with_attributes(
         &mut self,

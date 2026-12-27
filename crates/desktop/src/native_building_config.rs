@@ -122,7 +122,8 @@ impl super::Application {
             }
             UiAction::ShowContentInfo(value) => self.show_native_content_info(&value)?,
             UiAction::ShowBlockInfo(reference) => {
-                self.show_native_content_info(&ContentValue::Block(reference))?
+                self.show_native_content_info(&ContentValue::Block(reference))?;
+                self.fire_native_ui_event(&mut mindustry::game::event_type::BlockInfoEvent)?;
             }
             action => return Ok(Some(action)),
         }

@@ -195,6 +195,7 @@ pub struct DrawCommand {
 /// submission point. Weather keeps the original entity handle and layer.
 #[derive(Clone, Debug)]
 pub enum WorldDrawKind {
+    NoiseEffect(std::rc::Rc<crate::entities::effect::NoiseEffect>),
     WeatherLayer {
         state: crate::entities::entity_pool::EntityHandle,
         layer: crate::type_::weather::render::WeatherDrawLayer,

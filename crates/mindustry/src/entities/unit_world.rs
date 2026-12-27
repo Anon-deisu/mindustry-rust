@@ -995,6 +995,9 @@ impl UnitWorld {
                     return Err(error);
                 }
             }
+            if unit.entity_kind == UnitEntityKind::Tank {
+                unit.update_tank_state(def, world);
+            }
             let mut mining = std::mem::take(&mut self.mining);
             if unit.entity_kind == UnitEntityKind::Mech {
                 self.weapon_events.extend(unit.update_mech(
@@ -1135,7 +1138,9 @@ impl UnitWorld {
                 .tile_world(unit.x, unit.y)
                 .filter(|tile| tile.block == air)
                 .map_or_else(|| air.clone(), |tile| tile.floor.clone());
-            let drown_floor = if let Some(crawl) = &unit.crawl {
+            let drown_floor = if unit.entity_kind == UnitEntityKind::Tank {
+                unit.tank_last_deep_floor.clone()
+            } else if let Some(crawl) = &unit.crawl {
                 crawl.last_deep_floor.clone()
             } else if let Some(legs) = &unit.legs {
                 legs.last_deep_floor.clone()

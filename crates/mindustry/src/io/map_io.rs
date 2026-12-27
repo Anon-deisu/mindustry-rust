@@ -201,7 +201,7 @@ pub fn generate_preview(
     // Original CachedTile is reused; only coordinates, block and present data
     // fields are changed while reading. Its floor remains the constructor air.
     let air = world.block_ref(crate::content::Blocks::AIR);
-    let mut cached = crate::world::Tile::with_blocks(0, 0, air.clone(), air.clone(), air.clone());
+    let mut cached = crate::world::CachedTile::new(air.clone());
     let mut team = crate::game::team::DERELICT;
     for (index, tile) in stored.tiles.array.iter().enumerate() {
         cached.set_coordinates(tile.x as i32, tile.y as i32);
@@ -633,6 +633,13 @@ pub fn install_stored_map(
     let opened_load = !world.is_generating();
     if opened_load {
         world.begin_map_load();
+        frame.fire_event(
+            world,
+            access,
+            &mut crate::game::event_type::WorldLoadBeginEvent,
+            None,
+            None,
+        )?;
     }
     world.resize(stored.tiles.width, stored.tiles.height);
     let result = (|| -> io::Result<()> {

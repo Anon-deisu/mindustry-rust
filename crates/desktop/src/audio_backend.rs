@@ -1194,8 +1194,11 @@ impl NativeAudio {
         &mut self,
         world: &mindustry::core::World,
         env_attrs: &mindustry::world::blocks::Attributes,
+        units: &mindustry::entities::UnitWorld,
+        game: &mindustry::game::GameState,
         is_game: bool,
         is_playing: bool,
+        is_paused: bool,
         sound: &mut SoundControl,
     ) {
         self.ambient_environment
@@ -1241,6 +1244,10 @@ impl NativeAudio {
                 .production
                 .ambient_volume(world, building, env_attrs)
                 .or_else(|| world.defense.repair_turret_ambient_volume(building, block))
+                .or_else(|| world.defense.force_projector_ambient_volume(building, block))
+                .or_else(|| world.defense.regen_projector_ambient_volume(building, block))
+                .or_else(|| world.cargo.ambient_volume(world, building))
+                .or_else(|| world.payloads.ambient_volume(world, building, units, game))
                 .or_else(|| mindustry::world::blocks::distribution::runtime::LogisticsRuntime::ambient_volume(world,building))
                 .unwrap_or_else(|| {
                     if building.should_consume() {
@@ -1278,7 +1285,13 @@ impl NativeAudio {
         }
         if let Some(thread) = &self.ambient_thread {
             thread.copy_output(&mut self.ambient_output);
-            sound.accept_ambient_data(&self.ambient_output);
+            // SoundControl.update_loops returns before consuming the worker
+            // output while paused. Keep that ordering here as well: feeding a
+            // paused frame's snapshot leaves stale loop accumulation queued
+            // and makes it play for one frame after resume.
+            if is_playing && !is_paused {
+                sound.accept_ambient_data(&self.ambient_output);
+            }
         }
     }
 

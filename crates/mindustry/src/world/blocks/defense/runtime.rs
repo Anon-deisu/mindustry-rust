@@ -307,6 +307,46 @@ impl DefenseRuntime {
         }
     }
 
+    /// ForceProjector overrides BuildingComp.shouldAmbientSound in Java. Its
+    /// loop is silent while the shield is broken or has not expanded yet;
+    /// using the generic enabled fallback keeps it audible during cooldown.
+    pub fn force_projector_ambient_volume(
+        &self,
+        building: &Building,
+        block: &Block,
+    ) -> Option<f32> {
+        let Some(DefenseState::Force { broken, buildup, radscl, hit, warmup, phase_heat }) = self.states.get(&building.id) else {
+            return None;
+        };
+        let definition = self.blocks.get(&building.block.object_id())?.borrow();
+        let DefenseBlock::Force(config) = &*definition else {
+            unreachable!("Force state must have a ForceProjector definition")
+        };
+        let radius = (config.radius + *phase_heat * config.phase_radius_boost) * *radscl;
+        Some(if !*broken && radius > 1.0 {
+            block.ambient_sound_volume * building.efficiency
+        } else {
+            0.0
+        })
+    }
+
+    /// RegenProjector only consumes, and therefore only emits its loop, when
+    /// it has a damaged target in range.
+    pub fn regen_projector_ambient_volume(
+        &self,
+        building: &Building,
+        block: &Block,
+    ) -> Option<f32> {
+        let Some(DefenseState::Regen(state)) = self.states.get(&building.id) else {
+            return None;
+        };
+        Some(if state.should_consume() {
+            block.ambient_sound_volume * building.efficiency
+        } else {
+            0.0
+        })
+    }
+
     pub fn load_drawers(world: &mut World, regions: &dyn crate::graphics::draw::RegionSource) {
         TurretRuntime::load_drawers(world, regions);
         for definition in world.defense.blocks.values() {

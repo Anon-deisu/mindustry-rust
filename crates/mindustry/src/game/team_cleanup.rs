@@ -168,7 +168,7 @@ pub fn time_destroy(
                         tile.worldy(),
                         range,
                     ) {
-                        world.set_floor_ref(x, y, floor.clone());
+                        world.set_floor_ref_with_context(x, y, floor.clone(), units, frame);
                     }
                 }
             }

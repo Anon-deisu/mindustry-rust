@@ -58,6 +58,34 @@ struct PreviewSubmission {
 }
 
 impl Application {
+    /// Refreshes the native player list from the canonical logic player group.
+    /// The fragment owns only a render snapshot, so it must be rebuilt after
+    /// the binding toggles it and before the next frame is drawn.
+    pub(super) fn sync_native_player_list(&mut self) {
+        let logic = &self.logic;
+        let local = logic.players.player(self.local_player_id);
+        let players: Vec<_> = logic.players.iter_group().collect();
+        self.ui.players.sync(
+            players,
+            local,
+            &logic.state,
+            &self.net,
+            |player| {
+                (
+                    !player.dead(&logic.world, &logic.units),
+                    hud_player_display(logic, player.id).icon.name.clone(),
+                )
+            },
+        );
+    }
+
+    /// Chat ping parsing needs tile bounds, which change with every map load.
+    pub(super) fn sync_native_chat_world_size(&mut self) {
+        self.ui
+            .chat
+            .set_world_size(self.logic.world.width(), self.logic.world.height());
+    }
+
     fn refresh_native_content_cursor(&self) {
         let visibility = super::visibility(&self.logic);
         let context = mindustry::ui::dialogs::database_context::DatabaseContext {

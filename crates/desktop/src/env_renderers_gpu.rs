@@ -126,8 +126,11 @@ impl EnvironmentGpu {
     }
 
     pub(super) fn texture_size(&self, path: &str) -> [f32; 2] {
-        let texture = self.textures.get(path).expect("Weather noise texture was preloaded");
-        [texture.width as f32, texture.height as f32]
+        self.loaded_texture_size(path).expect("Weather noise texture was preloaded")
+    }
+
+    pub(super) fn loaded_texture_size(&self, path: &str) -> Option<[f32; 2]> {
+        self.textures.get(path).map(|texture| [texture.width as f32, texture.height as f32])
     }
 
     pub(super) fn preload_weather_noise(

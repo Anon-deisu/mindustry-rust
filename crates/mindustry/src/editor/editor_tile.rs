@@ -24,9 +24,11 @@ impl EditorTile {
         y: i32,
         floor: ContentRef,
         in_game: bool,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
         if in_game || editor.is_loading() || world.is_generating() {
-            world.set_floor_ref(x, y, floor);
+            world.set_floor_ref_with_context(x, y, floor, access, frame);
             return;
         }
         let previous = world.tiles.getn(x, y).floor.clone();
@@ -37,7 +39,7 @@ impl EditorTile {
                 .has_surface(world.resolve_block(&previous))
                 || !world.floor(&floor).unwrap().needs_surface;
             if allowed {
-                Self::set_overlay(editor, world, x, y, floor, in_game);
+                Self::set_overlay(editor, world, x, y, floor, in_game, access, frame);
             }
             return;
         }
@@ -64,9 +66,11 @@ impl EditorTile {
         y: i32,
         overlay: ContentRef,
         in_game: bool,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
     ) {
         if in_game || editor.is_loading() || world.is_generating() {
-            world.set_overlay_ref(x, y, overlay);
+            world.set_overlay_ref_with_context(x, y, overlay, access, frame);
             return;
         }
         let tile = world.tiles.getn(x, y);
@@ -91,7 +95,7 @@ impl EditorTile {
             OperationType::Overlay,
             world.resolve_block(&tile.overlay).id as i32,
         ));
-        world.set_overlay_ref(x, y, overlay);
+        world.set_overlay_ref_with_context(x, y, overlay, access, frame);
         world.floor_changes = world.floor_changes.wrapping_add(1);
         let tile = world.tiles.getn_mut(x, y);
         if let Some(definition) = world.environment.definitions.get(&tile.overlay.object_id()) {

@@ -311,7 +311,7 @@ impl Menus {
         });
     }
     pub fn open_uri(&mut self, uri: Option<String>, bundle: &Bundle) {
-        if let Some(uri) = uri {
+        if let Some(uri) = uri.filter(|uri| is_web_link(uri)) {
             self.push(RemoteDialogKind::Confirm {
                 message: bundle.format("linkopen", &[&uri]),
                 command: MenuCommand::OpenUri(uri),
@@ -744,6 +744,44 @@ impl Menus {
             }
         }
         list.reset();
+    }
+}
+
+/// Matches Menus.openURI's source contract: only HTTP(S) URIs with a host
+/// reach the confirmation dialog.
+fn is_web_link(uri: &str) -> bool {
+    let Some((scheme, rest)) = uri.split_once("://") else {
+        return false;
+    };
+    if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() || authority.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    if host.starts_with('[') {
+        host.strip_prefix('[')
+            .and_then(|value| value.split_once(']'))
+            .is_some_and(|(value, suffix)| {
+                !value.is_empty()
+                    && (suffix.is_empty()
+                        || suffix
+                            .strip_prefix(':')
+                            .is_some_and(|port| !port.is_empty() && port.chars().all(|c| c.is_ascii_digit())))
+            })
+    } else {
+        let mut parts = host.split(':');
+        let host = parts.next().unwrap_or_default();
+        let port = parts.next();
+        let valid_port = match port {
+            None => true,
+            Some(port) => !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()),
+        };
+        !host.is_empty()
+            && parts.next().is_none()
+            && valid_port
     }
 }
 fn intersection_menu(a: Bounds, b: Bounds) -> Bounds {

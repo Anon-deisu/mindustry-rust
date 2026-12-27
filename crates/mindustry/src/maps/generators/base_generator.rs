@@ -528,7 +528,7 @@ impl BaseGenerator {
                                 .unwrap()
                                 .has_surface(world.resolve_block(&placed.floor))
                             {
-                                set_resource(world, bases, ex, ey, item);
+                                set_resource(world, bases, ex, ey, item, access, frame);
                             }
                             let rx = ex + random.with(world, |random| random.range_int(1));
                             let ry = ey + random.with(world, |random| random.range_int(1));
@@ -540,7 +540,7 @@ impl BaseGenerator {
                                 .unwrap()
                                 .has_surface(world.resolve_block(&floor))
                             {
-                                set_resource(world, bases, rx, ry, item);
+                                set_resource(world, bases, rx, ry, item, access, frame);
                             }
                         }
                     }
@@ -673,13 +673,21 @@ fn within_tiles(world: &World, from: (i32, i32), to: (i32, i32), radius: f32) ->
     let (from, to) = (tile_position(world, from), tile_position(world, to));
     Mathf::within(from.x, from.y, to.x, to.y, radius)
 }
-fn set_resource(world: &mut World, bases: &BaseRegistry, x: i32, y: i32, item: ContentId) {
+fn set_resource(
+    world: &mut World,
+    bases: &BaseRegistry,
+    x: i32,
+    y: i32,
+    item: ContentId,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+) {
     if let Some(ore) = bases.ores.get(&item) {
         let tile = world.tiles.getn(x, y).object_ref();
-        world.set_overlay_on_tile(&tile, ore.clone());
+        world.set_overlay_on_tile_with_context(&tile, ore.clone(), access, frame);
     } else if let Some(floor) = bases.ore_floors.get(&item) {
         let tile = world.tiles.getn(x, y).object_ref();
-        world.set_floor_on_tile(&tile, floor.clone());
+        world.set_floor_on_tile_with_context(&tile, floor.clone(), access, frame);
     }
 }
 fn sum_oil(world: &World, block: &Block, x: i32, y: i32) -> f32 {

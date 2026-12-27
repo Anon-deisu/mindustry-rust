@@ -539,7 +539,7 @@ impl ErekirPlanetGenerator {
         BasicGenerator::inverse_flood_fill(world, combat, access, frame, (spawn_x, spawn_y))?;
         BasicGenerator::blend(world, &red_stone_wall, &dense_red_stone, 4.0);
         BasicGenerator::erase(world, combat, access, frame, end_x, end_y, 6)?;
-        world.set_overlay_ref(end_x, end_y, spawn.clone());
+        world.set_overlay_ref_with_context(end_x, end_y, spawn.clone(), access, frame);
 
         BasicGenerator::pass(
             world,
@@ -671,7 +671,13 @@ impl ErekirPlanetGenerator {
                 }
                 vent_count += 1;
                 for (dx, dy) in SteamVent::OFFSETS {
-                    world.set_floor_ref(x + dx + 1, y + dy + 1, rhyolite_vent.clone());
+                    world.set_floor_ref_with_context(
+                        x + dx + 1,
+                        y + dy + 1,
+                        rhyolite_vent.clone(),
+                        access,
+                        frame,
+                    );
                 }
             }
         }
@@ -722,7 +728,13 @@ impl ErekirPlanetGenerator {
                         };
                     vent_count += 1;
                     for (dx, dy) in SteamVent::OFFSETS {
-                        world.set_floor_ref(x + dx + 1, y + dy + 1, vent.clone());
+                        world.set_floor_ref_with_context(
+                            x + dx + 1,
+                            y + dy + 1,
+                            vent.clone(),
+                            access,
+                            frame,
+                        );
                     }
                     let radius = self.base.rand.random_int(6, 14);
                     let radius_squared = radius * radius;
@@ -756,7 +768,13 @@ impl ErekirPlanetGenerator {
                                         } else {
                                             floor
                                         };
-                                        world.set_floor_ref(rx, ry, target.clone());
+                                        world.set_floor_ref_with_context(
+                                            rx,
+                                            ry,
+                                            target.clone(),
+                                            access,
+                                            frame,
+                                        );
                                         if world
                                             .resolve_block(&world.tiles.getn(rx, ry).block)
                                             .is_static()
@@ -784,7 +802,7 @@ impl ErekirPlanetGenerator {
                     .has_surface(world.resolve_block(&tile.floor))
             {
                 let (x, y) = (tile.x as i32, tile.y as i32);
-                world.set_overlay_ref(x, y, air.clone());
+                world.set_overlay_ref_with_context(x, y, air.clone(), access, frame);
             }
         }
         BasicGenerator::decoration(world, combat, access, frame, &mut self.base.rand, 0.017)?;

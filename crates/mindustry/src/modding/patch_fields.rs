@@ -8,7 +8,8 @@ use crate::{
     content::ContentRegistry,
     ctype::{ContentKey, ContentRef, ContentType, UnlockableContent},
     entities::effect::{
-        Effect, EffectContainer, ExplosionEffect, ParticleEffect, TriangleEffect, WaveEffect,
+        Effect, EffectContainer, ExplosionEffect, NoiseEffect, ParticleEffect, SeqEffect,
+        TriangleEffect, WaveEffect,
     },
     entities::unit_sorts::UnitSort,
     io::json_reader::Jval,
@@ -1402,6 +1403,8 @@ pub(crate) enum InlineEffect {
     Wave(WaveEffect),
     Triangle(TriangleEffect),
     Explosion(ExplosionEffect),
+    Noise { effect: NoiseEffect, base: Effect },
+    Seq { children: Vec<String>, base: Effect },
     Multi(Vec<String>),
     Wrap {
         effect: String,
@@ -1489,10 +1492,68 @@ pub(crate) fn parse_inline_effect(value: &Jval) -> Result<InlineEffect, String> 
     let default_particle = class.is_empty()
         || class == "ParticleEffect"
         || (!mapped_effect && !raw_type.contains('.'));
-    if matches!(class, "NoiseEffect" | "SeqEffect" | "SoundEffect") {
+    if class == "SoundEffect" {
         return Err(format!(
             "Effect class '{class}' has no native runtime representation"
         ));
+    }
+    if class == "NoiseEffect" {
+        let mut effect = NoiseEffect::default();
+        let mut base = NoiseEffect::base();
+        for (name, value) in object_fields.drain(..) {
+            if assign_effect_base(&mut base, name, value)? {
+                continue;
+            }
+            match name.as_str() {
+                "noisePath" => effect.noise_path = string(value)?,
+                "color" => effect.color = optional_color(value)?,
+                "noiseScl" => effect.noise_scl = number(value)? as f32,
+                "opacity" => effect.opacity = number(value)? as f32,
+                "baseSpeed" => effect.base_speed = number(value)? as f32,
+                "intensity" => effect.intensity = number(value)? as f32,
+                "windX" => effect.wind.x = number(value)? as f32,
+                "windY" => effect.wind.y = number(value)? as f32,
+                "layers" => effect.layers = integer(value)?,
+                "layerSpeedMul" => effect.layer_speed_mul = number(value)? as f32,
+                "layerAlphaMul" => effect.layer_alpha_mul = number(value)? as f32,
+                "layerSclMul" => effect.layer_scl_mul = number(value)? as f32,
+                "layerColorMul" => effect.layer_color_mul = number(value)? as f32,
+                _ => {}
+            }
+        }
+        // NoiseEffect keeps the inherited fields in its typed definition so
+        // callers can construct it directly, while `base` is the live Effect
+        // object that carries those fields through registration. Mirror the
+        // parsed base values before conversion; otherwise `into_effect` would
+        // restore NoiseEffect's defaults and discard mod supplied lifetime,
+        // clip, delay, layer and parent settings.
+        effect.lifetime = base.lifetime;
+        effect.clip = base.clip;
+        effect.start_delay = base.start_delay;
+        effect.base_rotation = base.base_rotation;
+        effect.follow_parent = base.follow_parent;
+        effect.rot_with_parent = base.rot_with_parent;
+        effect.layer = base.layer;
+        effect.layer_duration = base.layer_duration;
+        return Ok(InlineEffect::Noise { effect, base });
+    }
+    if class == "SeqEffect" {
+        let mut base = SeqEffect::base();
+        let children = object_fields
+            .iter()
+            .find(|(name, _)| *name == "effects")
+            .map(|(_, value)| array(value))
+            .transpose()?
+            .unwrap_or(&[]);
+        for (name, value) in object_fields.drain(..) {
+            if name != "effects" {
+                let _ = assign_effect_base(&mut base, name, value)?;
+            }
+        }
+        return Ok(InlineEffect::Seq {
+            children: children.iter().map(effect_reference).collect::<Result<_, _>>()?,
+            base,
+        });
     }
     let mut particle = default_particle.then(ParticleEffect::new);
     let mut wave = (class == "WaveEffect").then(WaveEffect::new);

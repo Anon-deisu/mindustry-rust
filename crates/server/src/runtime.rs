@@ -664,6 +664,26 @@ impl ServerRuntime {
                 })?;
                 self.network.forward_rpc(connection, &packet)
             }
+            RpcId::SetPlayerTeamEditor => {
+                let team = packet.read(|input| input.read_u8())?;
+                let player = self.network.connections[&connection].player.ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::NotConnected, "Editor team change has no player")
+                })?;
+                if self.logic.state.is_editor() {
+                    self.logic.players.player_mut(player).set_team(
+                        team,
+                        &mut self.logic.world,
+                        &mut self.logic.units,
+                    );
+                }
+                self.network.forward_rpc(
+                    connection,
+                    &mindustry::net::rpc::RpcPacket::new(RpcId::SetPlayerTeamEditor, |out| {
+                        out.write_i32(player)?;
+                        out.write_u8(team)
+                    })?,
+                )
+            }
             _ => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 format!(

@@ -238,8 +238,11 @@ impl Net {
         let targets = id.schema().targets;
         self.active
             && (targets == RpcLocation::Both
-                || (self.server() && targets == RpcLocation::Server)
-                || (self.client() && targets == RpcLocation::Client))
+                // `targets` names the endpoint that receives the packet;
+                // a server therefore transmits client-targeted RPCs and a
+                // client transmits server-targeted RPCs.
+                || (self.server() && targets == RpcLocation::Client)
+                || (self.client() && targets == RpcLocation::Server))
     }
     /// Generated Call builds and serializes its packet only after the local body,
     /// and does not touch serializers at all for an offline invocation.

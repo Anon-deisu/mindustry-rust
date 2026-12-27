@@ -35,6 +35,11 @@ pub const CLIENT_READ_BUFFER_SIZE: usize = 25_000;
 pub const CLIENT_WRITE_BUFFER_SIZE: usize = 16_384;
 pub const SERVER_READ_BUFFER_SIZE: usize = 16_384;
 pub const SERVER_WRITE_BUFFER_SIZE: usize = CLIENT_READ_BUFFER_SIZE + 16_000;
+/// `Vars.maxTcpSize` in the upstream client/server stream sender.
+///
+/// StreamChunk's short length is independent of this application chunk size;
+/// Arc sends each stream over TCP in 1100-byte pieces.
+pub const MAX_TCP_STREAM_CHUNK: usize = 1_100;
 pub const MULTICAST_GROUP: Ipv4Addr = Ipv4Addr::new(227, 2, 7, 7);
 pub const MULTICAST_PORT: u16 = 20_151;
 
@@ -302,7 +307,7 @@ impl Peer {
                 stream.started = true;
                 packet_frame(0, &stream.begin)?
             } else if stream.position < stream.data.len() {
-                let end = (stream.position + 1024).min(stream.data.len());
+                let end = (stream.position + MAX_TCP_STREAM_CHUNK).min(stream.data.len());
                 let chunk = StreamChunk {
                     id: stream.begin.id,
                     data: stream.data[stream.position..end].to_vec(),

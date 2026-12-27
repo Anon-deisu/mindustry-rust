@@ -94,6 +94,28 @@ pub(super) fn save_write_in_frame(
     landing_buildings: &mut LandingBuildings,
     events: &mut CampaignEvents,
 ) -> io::Result<()> {
+    // SaveIO fires SaveWriteEvent immediately before serializing the live
+    // world. This helper is shared by SaveRuntime and sector capture saves,
+    // so dispatching here keeps both write paths on the same event bus.
+    {
+        let mut frame = UnitFrameContext {
+            state: &mut logic.state,
+            paths: &mut logic.pathfinder,
+            fog: &mut logic.fog,
+            players: &mut logic.players,
+            effects: &mut logic.effects,
+            spawner: &mut logic.spawner,
+            unit_physics: &mut logic.physics,
+            services: &mut *services,
+        };
+        frame.fire_event(
+            &mut logic.world,
+            &mut logic.units,
+            &mut mindustry::game::event_type::SaveWriteEvent,
+            None,
+            None,
+        )?;
+    }
     if !logic.network_client && logic.state.is_campaign() {
         let planet = &services.planets[logic.state.rules.sector.unwrap().planet as usize];
         planet.save_stats(

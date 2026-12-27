@@ -10,12 +10,12 @@ use mindustry::{
     core::World,
     game::SchematicHandle,
     graphics::{
-        DrawList,
         draw::{RegionSource, TextureRegion},
         schematic_renderer::{
-            PlanRenderOptions, SCHEMATIC_PADDING, SchematicFrame, SchematicPreviewCache,
-            SchematicRenderer,
+            PlanRenderOptions, SchematicFrame, SchematicPreviewCache, SchematicRenderer,
+            SCHEMATIC_PADDING,
         },
+        DrawList,
     },
 };
 use std::{
@@ -230,6 +230,10 @@ impl TargetState {
                 renderer.gl.disable(glow::SCISSOR_TEST);
             }
         }
+        // The uniform was restored directly above; keep the renderer cache in
+        // sync so the next command cannot incorrectly skip its upload after a
+        // nested FBO pass changed the cached transform.
+        renderer.transform_cache = Some(Mat::from_values(self.transform));
         renderer.clips = self.clips;
     }
 }
@@ -262,6 +266,9 @@ impl Renderer {
             );
         }
         self.clips.clear();
+        // The FBO pass writes the uniform directly to identity above. The
+        // previous parent pass may have cached another matrix, so force the
+        // first command to publish its transform through the normal path.
         for command in &commands.commands {
             self.command(command)?;
         }
@@ -448,3 +455,4 @@ impl Renderer {
         Ok(())
     }
 }
+
