@@ -277,7 +277,7 @@ impl ObjectiveMarker {
                 );
                 if value.font_size != 0.0 {
                     let text = value.fetched_text.as_deref().unwrap_or(&value.text);
-                    draw.color = value.color;
+                    draw.color = Color::WHITE;
                     draw.text(
                         text,
                         [
@@ -344,7 +344,7 @@ impl ObjectiveMarker {
                         value.stroke * scale_factor,
                         value.color,
                         scale_factor,
-                        value.radius,
+                        value.radius + 1.0,
                     );
                 } else {
                     marker_arc(
@@ -353,7 +353,7 @@ impl ObjectiveMarker {
                         value.stroke * scale_factor,
                         value.color,
                         scale_factor,
-                        value.radius,
+                        value.radius + 1.0,
                     );
                 }
             }

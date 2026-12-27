@@ -230,21 +230,18 @@ pub fn draw_objective_markers(logic: &mut Logic, draw: &mut DrawList, camera_sca
     let global_time = logic.time.global_time;
     let running = logic.state.rules.objectives.running();
     for index in running {
-        let Some(reference) = logic.state.rules.objectives.get_ref(index as i32) else {
-            continue;
-        };
+        let reference = logic.state.rules.objectives.get_ref(index as i32).unwrap();
         let objective = reference.borrow();
         for marker in &objective.markers {
             if marker.common.world != -1 {
-                marker.draw_world(draw, marker.common.autoscale.then_some(scale_factor).unwrap_or(1.0), global_time);
+                marker.draw_world(draw, objective_marker_scale(marker.common.autoscale, scale_factor), global_time);
             }
         }
     }
     let marker_ids = logic.state.markers.world_markers.clone();
     for id in marker_ids {
-        if let Some(marker) = logic.state.markers.get(id) {
-            marker.draw_world(draw, marker.common.autoscale.then_some(scale_factor).unwrap_or(1.0), global_time);
-        }
+        let marker = logic.state.markers.get(id).unwrap();
+        marker.draw_world(draw, objective_marker_scale(marker.common.autoscale, scale_factor), global_time);
     }
     draw.reset();
 }
@@ -265,15 +262,13 @@ pub fn draw_objective_lights(
     let mut marker_draw = DrawList::new();
     let running = logic.state.rules.objectives.running();
     for index in running {
-        let Some(reference) = logic.state.rules.objectives.get_ref(index as i32) else {
-            continue;
-        };
+        let reference = logic.state.rules.objectives.get_ref(index as i32).unwrap();
         let objective = reference.borrow();
         for marker in &objective.markers {
             if marker.common.light != -1 {
                 marker.draw_light(
                     &mut marker_draw,
-                    marker.common.autoscale.then_some(scale_factor).unwrap_or(1.0),
+                    objective_marker_scale(marker.common.autoscale, scale_factor),
                     global_time,
                 );
             }
@@ -281,18 +276,21 @@ pub fn draw_objective_lights(
     }
     let marker_ids = logic.state.markers.light_markers.clone();
     for id in marker_ids {
-        if let Some(marker) = logic.state.markers.get(id) {
-            marker.draw_light(
-                &mut marker_draw,
-                marker.common.autoscale.then_some(scale_factor).unwrap_or(1.0),
-                global_time,
-            );
-        }
+        let marker = logic.state.markers.get(id).unwrap();
+        marker.draw_light(
+            &mut marker_draw,
+            objective_marker_scale(marker.common.autoscale, scale_factor),
+            global_time,
+        );
     }
     for request in &marker_draw.lights {
         lights.enqueue(lighting, request);
     }
     lights.add_commands(lighting, marker_draw);
+}
+
+fn objective_marker_scale(autoscale: bool, scale_factor: f32) -> f32 {
+    if autoscale { scale_factor } else { 1.0 }
 }
 
 fn entity_clip(logic: &Logic, entity: &DrawEntity, editor: bool) -> (f32, f32, f32) {
