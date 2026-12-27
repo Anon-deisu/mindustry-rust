@@ -807,6 +807,16 @@ impl DesktopInput {
                 if Self::release(input, bindings, Binding::Select)
                     || Self::release(input, bindings, Binding::BreakBlock)
                 {
+                    // Keep the mode and drag bounds before the release phase
+                    // clears them below.  The desktop deconstruction path also
+                    // removes this team's pending rebuild plans; those plans
+                    // must be removed with the same rectangle as the local
+                    // queue, before any schematic is reapplied.
+                    let was_breaking = self.mode == PlaceMode::Breaking;
+                    let released_select_x = self.select_x;
+                    let released_select_y = self.select_y;
+                    let released_cursor_x = self.cursor_x;
+                    let released_cursor_y = self.cursor_y;
                     if Self::release(input, bindings, Binding::BreakBlock)
                         && input.down(bindings, Binding::SchematicSelect)
                         && self.mode == PlaceMode::Breaking
@@ -875,12 +885,12 @@ impl DesktopInput {
                     // dispatch events that can mutate GameState or Settings.
                     drop(unlock_context);
                     drop(build_environment);
-                    if self.mode == PlaceMode::Breaking {
+                    if was_breaking {
                         self.handler.remove_team_plans(
-                            self.select_x,
-                            self.select_y,
-                            self.cursor_x,
-                            self.cursor_y,
+                            released_select_x,
+                            released_select_y,
+                            released_cursor_x,
+                            released_cursor_y,
                             player_team,
                             frame.state,
                             world,
