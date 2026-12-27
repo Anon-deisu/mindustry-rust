@@ -800,7 +800,10 @@ impl LogicDialog {
                 key: TextFieldKey::Enter,
                 ..
             }) => {
-                if let Page::Add { .. } = &self.page {
+                if matches!(self.page, Page::Clear) {
+                    // The native confirmation dialog accepts Enter as its default action.
+                    return self.activate(Hit::ConfirmClear);
+                } else if let Page::Add { .. } = &self.page {
                     if !self.search_editor.as_ref().unwrap().text_utf16().is_empty() {
                         if let Some((opcode, _)) = self.catalog(bundle).0.first() {
                             return self.activate(Hit::Instruction(opcode));
