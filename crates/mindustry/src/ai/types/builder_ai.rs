@@ -283,7 +283,7 @@ impl BuilderAI {
             self.last_plan = None;
         } else if (unit.build_plan_ref().is_none() || self.always_flee) && !hold {
             if self.base.timer_get(3, context.time, 40.0) {
-                self.enemy = context.find_target(
+                self.enemy = context.find_target_with_detached(
                     unit.team,
                     unit.x,
                     unit.y,
@@ -291,6 +291,7 @@ impl BuilderAI {
                     true,
                     true,
                     definition.target_under_blocks,
+                    Some(unit),
                 );
             }
             self.retreat_timer += context.delta;
@@ -377,18 +378,20 @@ impl BuilderAI {
                     let range =
                         (definition.build_range - definition.hit_size * 2.0).min(BUILD_RADIUS);
                     let tile = world.tile(plan.x, plan.y).unwrap();
+                    let block = world.resolve_block(&tile.block);
+                    let position = Vec2::new(tile.drawx(block), tile.drawy(block));
                     self.base.move_to(
                         unit,
                         definition,
                         context,
-                        Vec2::new(tile.worldx(), tile.worldy()),
+                        position,
                         range,
                         20.0,
                         unit.is_flying(),
                         None,
                         false,
                     );
-                    moving = !unit.within(tile.worldx(), tile.worldy(), range);
+                    moving = !unit.within(position.x, position.y, range);
                 } else if !unit.within(
                     plan.draw_x(world),
                     plan.draw_y(world),

@@ -130,7 +130,7 @@ impl RepairAI {
         }
         if !building && !hold_position {
             if self.base.timer_get(3, context.time, 40.0) {
-                self.avoid = context.find_target(
+                self.avoid = context.find_target_with_detached(
                     unit.team,
                     unit.x,
                     unit.y,
@@ -138,6 +138,7 @@ impl RepairAI {
                     true,
                     true,
                     definition.target_under_blocks,
+                    Some(unit),
                 );
             }
             self.retreat_timer += context.delta;

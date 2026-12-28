@@ -152,18 +152,20 @@ impl MinerAI {
                 }
                 if let Some(position) = self.ore {
                     let tile = world.tile_at(position).unwrap();
+                    let block = world.resolve_block(&tile.block);
+                    let center = Vec2::new(tile.drawx(block), tile.drawy(block));
                     self.base.move_to(
                         unit,
                         definition,
                         context,
-                        Vec2::new(tile.worldx(), tile.worldy()),
+                        center,
                         definition.mine_range / 2.0,
                         20.0,
                         unit.is_flying(),
                         None,
                         false,
                     );
-                    if unit.within(tile.worldx(), tile.worldy(), definition.mine_range)
+                    if unit.within(center.x, center.y, definition.mine_range)
                         && unit.valid_mine(Some(tile), true, definition, world)
                     {
                         unit.mine_tile = Some(position);

@@ -2,21 +2,32 @@ use super::*;
 use crate::{
     arc::math::{Rand, Rect},
     core::Logic,
+    entities::units::BuildPlan,
     game::{
         team::{CRUX, SHARDED},
         teams::BlockPlan,
     },
     io::type_io::Object,
     type_::{ControllerSelection, UnitEntityKind},
-    world::{Block, BlockClass, BlockStore},
+    world::{
+        Block, BlockClass, BlockStore, Definition,
+        blocks::environment::{AirBlock, EnvironmentBlock},
+    },
 };
 use builder_ai::{BuilderEnvironment, BuilderFallback};
 
 fn simulation() -> Logic {
     let mut blocks = BlockStore::new();
-    blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+    let mut air = Block::new(0, "air");
+    let floor = AirBlock::new(&mut air);
+    let air = blocks.declare(air, BlockClass::AirBlock);
     blocks.declare(Block::new(1, "processor"), BlockClass::Block);
-    Logic::new(World::new(blocks, 0, 0), Vec::new(), 2)
+    let mut world = World::new(blocks, 0, 0);
+    world.environment.definitions.insert(
+        air.object_id(),
+        Definition::new(air, EnvironmentBlock::Air(floor)),
+    );
+    Logic::new(world, Vec::new(), 2)
 }
 
 fn view(logic: &Logic) -> AiContext<'_> {
@@ -122,6 +133,86 @@ fn hold_position_rebuilds_first_reachable_plan_and_rotates_it_to_tail() {
         [10, 4, 2]
     );
     assert!(builder.last_plan.as_ref().unwrap().ptr_eq(&plans[2]));
+}
+
+#[test]
+fn builder_approaches_live_tile_center_not_plan_or_anchor() {
+    let mut logic = simulation();
+    logic.world.resize(4, 2);
+    let block = logic.world.blocks.current_mut(1);
+    block.size = 2;
+    block.offset = 4.0;
+    let mut definition = UnitType::new(0, "builder");
+    definition.can_boost = true;
+    definition.boost_when_building = false;
+    definition.build_speed = 1.0;
+    definition.build_range = definition.hit_size * 2.0 + 18.0;
+    let mut unit = Unit::new_loaded(3, &definition, SHARDED, UnitEntityKind::Unit);
+    let plan = BuildPlan::new(2, 0, 0, logic.world.block(1));
+    unit.add_build(plan, true, &definition, &logic.world);
+    let mut builder = BuilderAI::new(
+        AIController::new(3, 0.0, &mut Rand::new(0)),
+        false,
+        370.0,
+        false,
+    );
+    let environment = BuilderEnvironment {
+        players: &logic.players,
+        valid_place: &|_, _, _, _, _| true,
+    };
+    // Empty tile at (16, 0) is in range, even though the plan has an offset.
+    builder.update_movement(&mut unit, &definition, &view(&logic), &environment, false);
+    assert_eq!(unit.vel.len2(), 0.0);
+    assert_eq!(unit.elevation, 0.0);
+
+    // Once occupied, the same tile's Position is (20, 4), outside the range.
+    logic.world.tiles.getn_mut(2, 0).block = logic.world.block_ref(1);
+    builder.update_movement(&mut unit, &definition, &view(&logic), &environment, false);
+    assert!(unit.vel.x > 0.0 && unit.vel.y > 0.0);
+    assert!(unit.elevation > 0.0);
+}
+
+#[test]
+fn retreat_queries_resolve_changed_team_before_tree_refresh() {
+    let mut logic = simulation();
+    let mut support = UnitType::new(0, "support");
+    support.flying = true;
+    support.targetable = false;
+    logic.units.unit_types.insert(0, support.into());
+    logic
+        .units
+        .unit_types
+        .insert(1, UnitType::new(1, "enemy").into());
+    for (id, kind) in [(3, 0), (4, 1)] {
+        let mut unit =
+            Unit::new_loaded(id, logic.units.unit_type(kind), CRUX, UnitEntityKind::Unit);
+        unit.added = true;
+        logic.units.unit_group.add(unit.unit_ref());
+        logic.units.units.insert(id, unit);
+    }
+    logic
+        .units
+        .update_team_index(Rect::new(-100.0, -100.0, 200.0, 200.0), &[CRUX, SHARDED]);
+
+    // The old team's tree still contains this unit until the next updateTeamStats.
+    // UnitWorld temporarily removes it from the live map for the controller tick.
+    let mut unit = logic.units.units.remove(&3).unwrap();
+    unit.team = SHARDED;
+    let definition = logic.units.unit_type(0);
+    let context = view(&logic);
+    let target = Some(WeaponTargetRef::Unit(logic.units.units[&4].unit_ref()));
+    let mut rng = Rand::new(0);
+    let mut repair = RepairAI::new(AIController::new(3, 0.0, &mut rng));
+    repair.update_movement(&mut unit, definition, &context, false);
+    assert_eq!(repair.avoid, target);
+
+    let mut builder = BuilderAI::new(AIController::new(3, 0.0, &mut rng), false, 370.0, false);
+    let environment = BuilderEnvironment {
+        players: &logic.players,
+        valid_place: &|_, _, _, _, _| unreachable!(),
+    };
+    builder.update_movement(&mut unit, definition, &context, &environment, false);
+    assert_eq!(builder.enemy, target);
 }
 
 #[test]
