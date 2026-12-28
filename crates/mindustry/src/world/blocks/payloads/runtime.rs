@@ -670,15 +670,19 @@ impl PayloadRuntime {
         state: &PayloadState,
         blocks: &BlockStore,
     ) -> Option<f32> {
-        match &*self.definitions.get(&building.block.object_id())?.borrow() {
-            PayloadDefinition::Loader(block) if block.load_power_dynamic => {
-                let PayloadState::Loader(state) = state else {
-                    unreachable!()
-                };
-                Some(block.power_usage(state, blocks))
+        let definition = self.definitions.get(&building.block.object_id())?.borrow();
+        let (loader, state) = match (&*definition, state) {
+            (PayloadDefinition::Loader(loader), PayloadState::Loader(state)) => (loader, state),
+            (PayloadDefinition::Unloader(config), PayloadState::Unloader(state)) => {
+                (&config.loader, &state.loader)
             }
-            _ => None,
+            _ => return None,
+        };
+        if !loader.dynamic_power_active {
+            let power = blocks.resolve(&building.block).cons_power.as_ref()?;
+            return Some(power.power().requested_power(building, state.should_consume()));
         }
+        Some(loader.power_usage(state, blocks))
     }
     pub fn power_production(world: &World, position: TilePosition) -> Option<f32> {
         let building = world.build_at(position).unwrap();

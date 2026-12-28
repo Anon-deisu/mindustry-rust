@@ -28,6 +28,9 @@ pub fn handles(id: RpcId) -> bool {
             | RpcId::RequestItem
             | RpcId::RequestUnitPayload
             | RpcId::TransferInventory
+            | RpcId::PayloadDropped
+            | RpcId::PickedBuildPayload
+            | RpcId::PickedUnitPayload
     )
 }
 
@@ -122,6 +125,14 @@ fn request_item(
     let (Some(build), Some(item)) = (build, item) else {
         return Ok(());
     };
+    if frame.services.net.client() {
+        frame.services.net.send_rpc(&RpcPacket::new(RpcId::RequestItem, |out| {
+            out.write_i32(world.resolve_building_ref(units, &build, None).tile)?;
+            out.write_i16(item)?;
+            out.write_i32(amount)
+        })?)?;
+        return Ok(());
+    }
     let (pteam, px, py, pdead) = {
         let p = frame.players.player(player);
         (p.team, p.x, p.y, p.dead(world, units))
@@ -152,16 +163,9 @@ fn request_item(
         .units
         .remove(&pref.id())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "player unit missing"))?;
-    crate::net::item_transfer_calls::take_body(
-        world,
-        units,
-        frame,
-        Some(&build),
-        Some(item),
-        amount,
-        Some(&pref),
-        Some(&mut unit),
-    );
+    crate::net::item_transfer_calls::take_items(
+        world, units, combat, frame, &build, item, amount, &mut unit,
+    )?;
     units.units.insert(unit.id, unit);
     frame.fire_event(
         world,
@@ -189,6 +193,12 @@ fn transfer_inventory(
     let Some(build) = build else {
         return Ok(());
     };
+    if frame.services.net.client() {
+        frame.services.net.send_rpc(&RpcPacket::new(RpcId::TransferInventory, |out| {
+            out.write_i32(world.resolve_building_ref(units, &build, None).tile)
+        })?)?;
+        return Ok(());
+    }
     let (pteam, px, py, pdead) = {
         let p = frame.players.player(player);
         (p.team, p.x, p.y, p.dead(world, units))
@@ -242,18 +252,8 @@ fn transfer_inventory(
         .units
         .remove(&pref.id())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "player unit missing"))?;
-    crate::net::item_transfer_calls::transfer_body(
-        world,
-        units,
-        combat,
-        frame,
-        Some(&pref),
-        Some(item),
-        accepted,
-        px,
-        py,
-        Some(&build),
-        Some(&mut unit),
+    crate::net::item_transfer_calls::transfer_item_to(
+        world, units, combat, frame, &mut unit, item, accepted, px, py, &build,
     )?;
     units.units.insert(unit.id, unit);
     frame.fire_event(
@@ -310,8 +310,34 @@ fn request_unit_payload(
         .units
         .remove(&pref.id())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "carrier unit missing"))?;
+    let packet = if frame.services.net.transmits(RpcId::PickedUnitPayload) {
+        Some(RpcPacket::new(RpcId::PickedUnitPayload, |out| {
+            player_serialization::write_unit_reference_with_detached(
+                out,
+                Some(&pref),
+                world,
+                units,
+                frame.services.player_units,
+                Some(&carrier),
+            )?;
+            player_serialization::write_unit_reference(
+                out,
+                Some(&target),
+                world,
+                units,
+                frame.services.player_units,
+            )
+        })?)
+    } else {
+        None
+    };
     let result = units.pickup_unit_payload_ref(world, &mut carrier, &target, frame);
     units.units.insert(carrier.id, carrier);
+    if result.is_ok() {
+        if let Some(packet) = packet {
+            frame.services.net.send_rpc(&packet)?;
+        }
+    }
     result
 }
 
@@ -384,10 +410,31 @@ fn request_build_payload(
         units.units.insert(carrier.id, carrier);
         return Ok(());
     }
+    let packet = if frame.services.net.transmits(RpcId::PickedBuildPayload) {
+        Some(RpcPacket::new(RpcId::PickedBuildPayload, |out| {
+            player_serialization::write_unit_reference_with_detached(
+                out,
+                Some(&pref),
+                world,
+                units,
+                frame.services.player_units,
+                Some(&carrier),
+            )?;
+            out.write_i32(btile)?;
+            out.write_bool(whole)
+        })?)
+    } else {
+        None
+    };
     let result = units
         .pickup_build_payload(world, &mut carrier, bid, whole, combat, frame)
         .map_err(io::Error::other);
     units.units.insert(carrier.id, carrier);
+    if result.is_ok() {
+        if let Some(packet) = packet {
+            frame.services.net.send_rpc(&packet)?;
+        }
+    }
     result
 }
 
@@ -432,6 +479,22 @@ fn request_drop_payload(
     } else {
         (x, y)
     };
+    let packet = if frame.services.net.transmits(RpcId::PayloadDropped) {
+        Some(RpcPacket::new(RpcId::PayloadDropped, |out| {
+            player_serialization::write_unit_reference_with_detached(
+                out,
+                Some(&pref),
+                world,
+                units,
+                frame.services.player_units,
+                Some(&carrier),
+            )?;
+            out.write_f32(cx)?;
+            out.write_f32(cy)
+        })?)
+    } else {
+        None
+    };
     let old = (carrier.x, carrier.y);
     carrier.x = cx;
     carrier.y = cy;
@@ -440,6 +503,11 @@ fn request_drop_payload(
     carrier.x = old.0;
     carrier.y = old.1;
     units.units.insert(carrier.id, carrier);
+    if result.is_ok() {
+        if let Some(packet) = packet {
+            frame.services.net.send_rpc(&packet)?;
+        }
+    }
     result.map(|_| ())
 }
 
@@ -453,11 +521,30 @@ pub fn read_call(
 ) -> io::Result<()> {
     // Client-originated Both RPCs omit Player; server forwarding writes the
     // authoritative caller as the first field, matching CallGenerator.
-    let player = match connection {
-        Some(connection) => player_from_connection(frame, Some(connection))?,
-        None => packet.read(|input| input.read_i32())?,
+    let request = matches!(
+        packet.id,
+        RpcId::RequestBuildPayload
+            | RpcId::RequestDropPayload
+            | RpcId::RequestItem
+            | RpcId::RequestUnitPayload
+            | RpcId::TransferInventory
+    );
+    let player = if request {
+        match connection {
+            Some(connection) => player_from_connection(frame, Some(connection))?,
+            None => packet.read(|input| input.read_i32())?,
+        }
+    } else {
+        0
     };
-    let input_offset = connection.is_none();
+    let input_offset = request && connection.is_none();
+    // A forwardable request is delivered to peer clients for the generated
+    // body, but its `called = server` nested Call is intentionally not run on
+    // an active client.  The authoritative server has already emitted the
+    // state update through TakeItems/TransferItemTo.
+    if request && connection.is_none() && frame.services.net.client() {
+        return Ok(());
+    }
     match packet.id {
         RpcId::RequestItem => {
             let (build, item, amount) = packet.read(|i| {
@@ -554,6 +641,104 @@ pub fn read_call(
                 Ok((i.read_f32()?, i.read_f32()?))
             })?;
             request_drop_payload(frame, world, units, combat, player, x, y)
+        }
+        RpcId::PickedUnitPayload => {
+            let (carrier, target) = packet.read(|i| {
+                Ok((
+                    player_serialization::read_unit_reference(
+                        i,
+                        world,
+                        units,
+                        &frame.state.rules,
+                        frame.services.player_units,
+                    )?,
+                    player_serialization::read_unit_reference(
+                        i,
+                        world,
+                        units,
+                        &frame.state.rules,
+                        frame.services.player_units,
+                    )?,
+                ))
+            })?;
+            let (Some(carrier), Some(target)) = (carrier, target) else {
+                return Ok(());
+            };
+            let mut carrier_unit = units
+                .units
+                .remove(&carrier.id())
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "payload carrier missing"))?;
+            let result = units.pickup_unit_payload_ref(world, &mut carrier_unit, &target, frame);
+            units.units.insert(carrier_unit.id, carrier_unit);
+            result
+        }
+        RpcId::PickedBuildPayload => {
+            let (carrier, build, whole) = packet.read(|i| {
+                Ok((
+                    player_serialization::read_unit_reference(
+                        i,
+                        world,
+                        units,
+                        &frame.state.rules,
+                        frame.services.player_units,
+                    )?,
+                    building(world, i)?,
+                    i.read_bool()?,
+                ))
+            })?;
+            let (Some(carrier), Some(build)) = (carrier, build) else {
+                return Ok(());
+            };
+            let mut carrier_unit = units
+                .units
+                .remove(&carrier.id())
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "payload carrier missing"))?;
+            let building_id = world.resolve_building_ref(units, &build, None).id;
+            let result = units
+                .pickup_build_payload(
+                    world,
+                    &mut carrier_unit,
+                    building_id,
+                    whole,
+                    combat,
+                    frame,
+                )
+                .map_err(io::Error::other);
+            units.units.insert(carrier_unit.id, carrier_unit);
+            result
+        }
+        RpcId::PayloadDropped => {
+            let (carrier, x, y) = packet.read(|i| {
+                Ok((
+                    player_serialization::read_unit_reference(
+                        i,
+                        world,
+                        units,
+                        &frame.state.rules,
+                        frame.services.player_units,
+                    )?,
+                    i.read_f32()?,
+                    i.read_f32()?,
+                ))
+            })?;
+            let Some(carrier) = carrier else {
+                return Ok(());
+            };
+            let mut carrier_unit = units
+                .units
+                .remove(&carrier.id())
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "payload carrier missing"))?;
+            let old = (carrier_unit.x, carrier_unit.y);
+            carrier_unit.x = x;
+            carrier_unit.y = y;
+            let definition = units.unit_type_ref(carrier_unit.type_id);
+            let result = units
+                .drop_last_carried_payload(world, combat, &mut carrier_unit, &definition, frame)
+                .map(|_| ());
+            carrier_unit.x = old.0;
+            carrier_unit.y = old.1;
+            units.units.insert(carrier_unit.id, carrier_unit);
+            result
         }
         _ => unreachable!(),
     }

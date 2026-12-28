@@ -202,7 +202,6 @@ pub fn generate_preview(
     // fields are changed while reading. Its floor remains the constructor air.
     let air = world.block_ref(crate::content::Blocks::AIR);
     let mut cached = crate::world::CachedTile::new(air.clone());
-    let mut team = crate::game::team::DERELICT;
     for (index, tile) in stored.tiles.array.iter().enumerate() {
         cached.set_coordinates(tile.x as i32, tile.y as i32);
         let block = resolve_block(&header, registry, tile.block);
@@ -210,7 +209,16 @@ pub fn generate_preview(
         let y = floors.height as i32 - 1 - tile.y as i32;
         if !stored.linked_building_tiles.contains(&index) {
             cached.block = world.block_ref(block);
-            let color = map_color_for(world, &cached.block, &air, &air, team);
+            // CachedTile.team() is derelict whenever this tile has no build.
+            // Do not carry a previous building's team into the next tile's
+            // synthetic block color.
+            let color = map_color_for(
+                world,
+                &cached.block,
+                &air,
+                &air,
+                crate::game::team::DERELICT,
+            );
             if color != 255 {
                 preview_set(&mut walls, x, y, color);
                 preview_set(
@@ -241,7 +249,7 @@ pub fn generate_preview(
         if let Some(building) = stored.buildings.get(&index) {
             if world.block(block).has_building() {
                 let mut input = Reads::new(building.data.as_slice());
-                team = if document.version <= 3 {
+                let team = if document.version <= 3 {
                     input.read_u16()?;
                     let packed = input.read_u8()?;
                     if packed >> 4 == 8 {

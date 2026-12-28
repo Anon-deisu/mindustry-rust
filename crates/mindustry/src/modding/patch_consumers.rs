@@ -14,6 +14,11 @@ use crate::{
 #[derive(Clone)]
 pub(crate) struct Snapshot {
     consumers: Vec<ConsumerRef>,
+    /// PayloadLoader's ConsumePowerDynamic is stored as a regular power
+    /// consumer in the native representation. Keep its object identity so a
+    /// `remove: powerDynamic` patch can remove exactly that consumer and keep
+    /// the loader's requested-power dispatch in sync.
+    dynamic_power: Option<ConsumerRef>,
     has_items: bool,
     has_liquids: bool,
     has_power: bool,
@@ -22,8 +27,22 @@ pub(crate) struct Snapshot {
 
 pub(crate) fn snapshot(world: &World, reference: &ContentRef) -> Snapshot {
     let block = world.resolve_block(reference);
+    let dynamic_power = world
+        .payloads
+        .definitions
+        .get(&reference.object_id())
+        .and_then(|definition| {
+            let definition = definition.borrow();
+            let active = matches!(
+                &*definition,
+                crate::world::blocks::payloads::PayloadDefinition::Loader(config)
+                    if config.dynamic_power_active
+            );
+            active.then(|| block.cons_power.clone()).flatten()
+        });
     Snapshot {
         consumers: block.consume_builder.clone(),
+        dynamic_power,
         has_items: block.has_items,
         has_liquids: block.has_liquids,
         has_power: block.has_power,
@@ -41,8 +60,9 @@ pub(crate) fn restore(
     if block.content.is_patch_content() {
         return;
     }
+    let dynamic_power = snapshot.dynamic_power.clone();
     block.consume_builder = snapshot.consumers;
-    reinitialize(world, reference, registry);
+    reinitialize(world, reference, registry, dynamic_power.as_ref());
     let block = world.blocks.resolve_mut(reference);
     block.has_items = snapshot.has_items;
     block.has_liquids = snapshot.has_liquids;
@@ -60,19 +80,24 @@ pub(crate) fn apply(
     // DataPatcher's special consumes branch resets only this capability before
     // parsing. Consumer.apply or outputsPower restore it in reinitialization.
     block.has_power = false;
-    if let Err(error) = read(block, value, registry) {
+    if let Err(error) = read_with_dynamic_power(block, value, registry, previous.dynamic_power.as_ref()) {
         // This restoration is the original DataPatcher resetCons exception path.
         restore(world, reference, previous, registry);
         return Err(error);
     }
-    reinitialize(world, reference, registry);
+    reinitialize(world, reference, registry, previous.dynamic_power.as_ref());
     Ok(())
 }
 
 /// Preserve BaseTurret's virtual reinitializeConsumers before the base arrays
 /// are rebuilt. Coolant is the same original consumer, even after a patch has
 /// removed it from consumeBuilder.
-fn reinitialize(world: &mut World, reference: &ContentRef, registry: &ContentRegistry) {
+fn reinitialize(
+    world: &mut World,
+    reference: &ContentRef,
+    registry: &ContentRegistry,
+    dynamic_power: Option<&ConsumerRef>,
+) {
     let block = world.blocks.resolve_mut(reference);
     let turrets = &world.defense.turrets;
     if let Some(config) = turrets.blocks.get(&reference.object_id()) {
@@ -92,6 +117,20 @@ fn reinitialize(world: &mut World, reference: &ContentRef, registry: &ContentReg
         &world.items[..registry.count(ContentType::Item)],
         &world.liquids[..registry.count(ContentType::Liquid)],
     );
+    if let Some(dynamic_power) = dynamic_power {
+        let definition = world
+            .payloads
+            .definitions
+            .get(&reference.object_id())
+            .cloned();
+        if let Some(definition) = definition {
+            let mut definition = definition.borrow_mut();
+            if let crate::world::blocks::payloads::PayloadDefinition::Loader(config) = &mut *definition
+            {
+                config.dynamic_power_active = block.has_consumer(dynamic_power);
+            }
+        }
+    }
 }
 
 pub(crate) fn read(
@@ -99,7 +138,7 @@ pub(crate) fn read(
     value: &Jval,
     registry: &ContentRegistry,
 ) -> Result<(), String> {
-    for warning in read_declared(block, value, registry)? {
+    for warning in read_declared_with_dynamic_power(block, value, registry, None)? {
         eprintln!("{warning}");
     }
     Ok(())
@@ -109,6 +148,27 @@ pub(crate) fn read_declared(
     block: &mut Block,
     value: &Jval,
     registry: &ContentRegistry,
+) -> Result<Vec<String>, String> {
+    read_declared_with_dynamic_power(block, value, registry, None)
+}
+
+fn read_with_dynamic_power(
+    block: &mut Block,
+    value: &Jval,
+    registry: &ContentRegistry,
+    dynamic_power: Option<&ConsumerRef>,
+) -> Result<(), String> {
+    for warning in read_declared_with_dynamic_power(block, value, registry, dynamic_power)? {
+        eprintln!("{warning}");
+    }
+    Ok(())
+}
+
+fn read_declared_with_dynamic_power(
+    block: &mut Block,
+    value: &Jval,
+    registry: &ContentRegistry,
+    dynamic_power: Option<&ConsumerRef>,
 ) -> Result<Vec<String>, String> {
     let mut warnings = Vec::new();
     let Jval::Object(entries) = value else {
@@ -126,6 +186,12 @@ pub(crate) fn read_declared(
                     Some(first) => first.to_lowercase().collect::<String>() + chars.as_str(),
                     None => String::new(),
                 };
+                if normalized == "powerDynamic" {
+                    if dynamic_power.is_some_and(|consumer| block.has_consumer(consumer)) {
+                        block.remove_consumer_ref(dynamic_power.unwrap());
+                    }
+                    continue;
+                }
                 let family = match remove_family(if kind == "all" || normalized != "all" {
                     &normalized
                 } else {

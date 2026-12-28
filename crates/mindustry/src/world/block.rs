@@ -483,6 +483,12 @@ impl Block {
             self.cons_power = None;
         }
     }
+    pub fn remove_consumer_ref(&mut self, target: &ConsumerRef) {
+        self.consume_builder.retain(|consumer| !consumer.ptr_eq(target));
+        if !self.consume_builder.iter().any(ConsumerRef::is_power) {
+            self.cons_power = None;
+        }
+    }
     fn initialize_consumer_arrays(&mut self) {
         self.consumers = self.consume_builder.clone();
         self.optional_consumers = self

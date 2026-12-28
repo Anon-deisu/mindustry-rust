@@ -529,7 +529,7 @@ impl super::Application {
                             .logic
                             .state
                             .teams
-                            .cores(self.logic.state.rules.wave_team)
+                            .cores(rules.wave_team)
                             .is_empty()
                     {
                         let team = Team::get(i32::from(rules.wave_team));

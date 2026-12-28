@@ -67,7 +67,7 @@ impl PayloadRuntime {
                 stats.add_percent(Stat::BUILD_SPEED, config.producer.build_speed);
             }
             PayloadDefinition::Loader(config)
-                if config.load_power_dynamic && config.base_power_use != 0.0 =>
+                if config.dynamic_power_active && config.base_power_use != 0.0 =>
             {
                 stats.add_number(
                     Stat::POWER_USE,

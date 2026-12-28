@@ -20,6 +20,12 @@ pub struct PayloadLoader {
     pub max_power_consumption: f32,
     pub load_power_dynamic: bool,
     pub base_power_use: f32,
+    /// Whether `init` actually installed the ConsumePowerDynamic consumer.
+    ///
+    /// `loadPowerDynamic` is an init-time switch in Java.  Keeping the
+    /// installed consumer state separate prevents a later field mutation (or
+    /// a consumer removal patch) from silently changing requested power.
+    pub dynamic_power_active: bool,
 }
 impl PayloadLoader {
     pub fn new(block: &mut Block) -> Self {
@@ -46,6 +52,7 @@ impl PayloadLoader {
             max_power_consumption: 40.0,
             load_power_dynamic: true,
             base_power_use: 0.0,
+            dynamic_power_active: false,
         }
     }
     /// Dynamic requestedPower is dispatched through power_usage; inherited
@@ -58,6 +65,7 @@ impl PayloadLoader {
                 .map_or(0.0, |consumer| consumer.power().usage);
             let power = ConsumePower::new(0.0, 0.0, false);
             block.add_consumer(Consumer::Power(power));
+            self.dynamic_power_active = true;
         }
     }
     pub fn outputs_items(&self) -> bool {

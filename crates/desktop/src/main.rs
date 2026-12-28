@@ -15,6 +15,7 @@ mod effects;
 mod fog_gpu;
 mod font;
 mod inspection;
+mod intel_gpu_check;
 mod launch_render;
 mod light_gpu;
 mod load_renderer_gpu;
@@ -54,6 +55,7 @@ mod ui_actions;
 use audio_backend::NativeAudio;
 use camera::Camera;
 use desktop_launcher::DesktopConfig;
+use glow::HasContext;
 use glutin::{
     context::PossiblyCurrentContext,
     prelude::*,
@@ -279,6 +281,14 @@ impl Application {
             .await?;
         let data_directory = settings.settings.get_data_directory();
         fs::create_dir_all(&data_directory)?;
+        let intel_marker = data_directory.join("was_intel_gpu");
+        let vendor = unsafe { loading.gl.get_parameter_string(glow::VENDOR) };
+        intel_gpu_check::init(&vendor, &intel_marker);
+        if intel_gpu_check::was_intel(&intel_marker) && loading.gl.version().major < 3 {
+            eprintln!(
+                "[GL] Intel GPU detected. OpenGL 3 support is disabled on this launch."
+            );
+        }
         let launch_id_file = data_directory.join("launchid.dat");
         let failed_to_launch = launch_id_file.exists();
         if !failed_to_launch {
