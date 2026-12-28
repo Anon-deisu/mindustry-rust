@@ -4,10 +4,7 @@ use crate::{
     EntityId, TeamId,
     arc::{
         graphics::Color,
-        math::{
-            Mathf,
-            geom::{Geometry, Rect},
-        },
+        math::geom::{Geometry, Rect},
         util::strings,
     },
     core::World,
@@ -23,7 +20,7 @@ use crate::{
     world::{
         Block, Building, TILE_SIZE,
         blocks::{
-            defense::runtime::DefenseBlock,
+            defense::runtime::{DefenseBlock, DefenseRuntime},
             distribution::runtime::LogisticsBlock,
             logic::runtime::LogicDefinition,
             payloads::{PayloadDefinition, PayloadExtraDefinition},
@@ -330,25 +327,17 @@ impl BlockPlacement<'_> {
     fn highlight(
         &self,
         buildings: Vec<EntityId>,
-        mut color: Color,
+        color: Color,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        color.a = Mathf::absin(self.world.time, 4.0, 1.0);
-        let select = regions.region("block-select");
-        for id in buildings {
-            let building = &self.world.buildings[&id];
-            let block = self.world.resolve_block(&building.block);
-            Drawf::selected(
-                draw,
-                building.tile_x(),
-                building.tile_y(),
-                block.size,
-                block.offset,
-                color,
-                &select,
-            );
-        }
+        DefenseRuntime::draw_projector_targets(
+            self.world,
+            buildings.into_iter().map(|id| &self.world.buildings[&id]),
+            color,
+            regions,
+            draw,
+        );
     }
 
     fn draw_payload_neighbors(&self, regions: &impl RegionSource, draw: &mut DrawList) {

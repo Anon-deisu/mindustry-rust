@@ -1,0 +1,18 @@
+// The app links a Rust staticlib exporting mindustry_ios_main via ios_main!.
+IPHONEOS_DEPLOYMENT_TARGET = 15.0
+TARGETED_DEVICE_FAMILY = 1,2
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+CLANG_ENABLE_OBJC_ARC = YES
+ENABLE_USER_SCRIPT_SANDBOXING = YES
+GENERATE_INFOPLIST_FILE = NO
+INFOPLIST_FILE = $(SRCROOT)/../Info.plist
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+COMPRESS_PNG_FILES = NO
+MINDUSTRY_ASSETS = $(SRCROOT)/../../../target/assets
+RUST_TARGET[sdk=iphoneos*] = aarch64-apple-ios
+RUST_TARGET[sdk=iphonesimulator*][arch=arm64] = aarch64-apple-ios-sim
+RUST_TARGET[sdk=iphonesimulator*][arch=x86_64] = x86_64-apple-ios
+RUST_PROFILE[config=Debug] = debug
+RUST_PROFILE[config=Release] = release
+MINDUSTRY_CLIENT_LIBRARY = $(SRCROOT)/../../../target/$(RUST_TARGET)/$(RUST_PROFILE)/libmindustry_app.a
+OTHER_LDFLAGS = $(inherited) -ObjC "$(MINDUSTRY_CLIENT_LIBRARY)" -framework Foundation -framework CoreGraphics -framework UIKit -framework GLKit -framework OpenGLES -framework QuartzCore -framework Security -liconv

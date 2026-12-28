@@ -72,6 +72,7 @@ pub struct ServerRulesLoadEvent {
     pub from_save: bool,
 }
 pub struct ServerSaveHooks<'a> {
+    pub announcement_text: mindustry::ui::announcements::AnnouncementText<'a>,
     pub tree: &'a TechTree,
     pub planets: &'a mut Planets,
     pub presets: &'a mut SectorPresets,
@@ -160,7 +161,7 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
     ) -> io::Result<()> {
         let mut services = mindustry::core::runtime_context::RuntimeServices {
             announcements: None,
-            announcement_text: None,
+            announcement_text: Some(self.announcement_text),
             events: self.simulation_events.clone(),
             script_runtime: None,
             script_bundle: None,

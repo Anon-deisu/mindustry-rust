@@ -176,6 +176,13 @@ impl Menus {
     pub fn shown(&self) -> bool {
         !self.dialogs.is_empty()
     }
+    pub fn cancel_pointer(&mut self) {
+        self.frame.pressed = None;
+    }
+    pub fn editing_text(&self) -> bool {
+        matches!(self.dialogs.last().map(|dialog| &dialog.kind),
+            Some(RemoteDialogKind::TextInput { .. }))
+    }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
         for dialog in &mut self.dialogs {
@@ -348,7 +355,7 @@ impl Menus {
     pub fn console_text_input(&mut self) {
         self.push(RemoteDialogKind::TextInput {
             target: TextInputTarget::Console,
-            title: String::new(),
+            title: "@keybind.console.name".into(),
             message: String::new(),
             text: String::new(),
             max_length: 1000,
@@ -855,4 +862,58 @@ fn intersection_menu(a: Bounds, b: Bounds) -> Bounds {
         (a.x + a.width).min(b.x + b.width) - x,
         (a.y + a.height).min(b.y + b.height) - y,
     )
+}
+
+#[cfg(test)]
+mod mobile_tests {
+    use super::*;
+
+    #[test]
+    fn local_prompts_do_not_dispatch_a_network_text_result() {
+        let mut menus = Menus::default();
+        let bundle = Bundle::default();
+        menus.schematic_name();
+        assert!(menus.editing_text());
+        assert!(menus.input(UiInput::KeyEnter, &bundle).is_empty());
+        menus.input(UiInput::Text("first".into()), &bundle);
+        menus.input(UiInput::SelectAll, &bundle);
+        menus.input(UiInput::Text("铜线".into()), &bundle);
+        assert_eq!(
+            menus.input(UiInput::KeyEnter, &bundle),
+            [MenuCommand::SaveSchematic { name: "铜线".into(), confirmed: false }]
+        );
+        assert!(!menus.editing_text());
+        menus.confirm_schematic_replace("铜线".into());
+        assert_eq!(
+            menus.input(UiInput::KeyEnter, &bundle),
+            [MenuCommand::SaveSchematic { name: "铜线".into(), confirmed: true }]
+        );
+        menus.console_text_input();
+        menus.input(UiInput::Text("42*2".into()), &bundle);
+        assert_eq!(menus.input(UiInput::KeyEnter, &bundle), [MenuCommand::RunConsole("42*2".into())]);
+        menus.console_text_input();
+        assert!(menus.input(UiInput::KeyEscape, &bundle).is_empty());
+        assert!(!menus.shown());
+        menus.text_input(27, None, None, 3, None, false, false);
+        menus.input(UiInput::Text("abcd".into()), &bundle);
+        assert_eq!(
+            menus.input(UiInput::KeyEnter, &bundle),
+            [MenuCommand::TextInputResult { text_input_id: 27, text: Some("abc".into()) }]
+        );
+    }
+
+    #[test]
+    fn a_cancelled_press_cannot_overwrite_on_release() {
+        let mut menus = Menus::default();
+        let bundle = Bundle::default();
+        menus.confirm_schematic_replace("existing".into());
+        menus.dialogs[0].buttons.push((1, Bounds::new(5.0, 5.0, 10.0, 10.0), true));
+        menus.input(UiInput::PointerMoved { x: 10.0, y: 10.0 }, &bundle);
+        menus.input(UiInput::PointerDown, &bundle);
+        assert_eq!(menus.frame.pressed, Some(1));
+        menus.cancel_pointer();
+        assert!(menus.input(UiInput::PointerUp, &bundle).is_empty());
+        assert!(menus.shown());
+        assert!(menus.input(UiInput::KeyEscape, &bundle).is_empty());
+    }
 }

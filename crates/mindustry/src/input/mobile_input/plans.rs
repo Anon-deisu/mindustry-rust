@@ -11,7 +11,7 @@ use crate::{
         units::{BuildPlan, BuildPlanRef},
     },
     game::Schematic,
-    input::{InputHandler, PlaceMode, placement::Placement},
+    input::{Binding, InputHandler, PlaceMode, placement::Placement},
     world::{
         TILE_SIZE,
         build::{Build, BuildEnvironment},
@@ -66,12 +66,8 @@ impl MobileInput {
     }
 
     pub(super) fn tile_position(&self, ctx: &MobileContext<'_, '_, '_>, point: Vec2) -> (i32, i32) {
-        ctx.handler.tile_position(
-            ctx.world,
-            point.x,
-            point.y,
-            self.mode == PlaceMode::Breaking,
-        )
+        ctx.handler
+            .tile_position(ctx.world, point.x, point.y, !self.is_placing(ctx.handler))
     }
 
     pub(super) fn has_plan(&self, point: (i32, i32), ctx: &MobileContext<'_, '_, '_>) -> bool {
@@ -298,6 +294,7 @@ impl MobileInput {
         let block_replace = ctx.frame.services.settings.get_bool("blockreplace");
         let conveyor = ctx.frame.services.settings.get_bool("conveyorpathfinding");
         let swap = ctx.frame.services.settings.get_bool("swapdiagonal");
+        let diagonal = ctx.input.down(ctx.bindings, Binding::DiagonalPlacement);
         ctx.with_build(|handler, player, world, units, environment| {
             handler.update_line(
                 world,
@@ -308,7 +305,7 @@ impl MobileInput {
                 self.line_start_y,
                 x,
                 y,
-                false,
+                diagonal,
                 true,
                 swap,
                 conveyor,

@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
-    <application android:largeHeap="true">
+    <application android:largeHeap="true" android:enableOnBackInvokedCallback="false">
         <activity
             android:name="mindustry.android.AndroidLauncher"
             android:configChanges="uiMode|keyboard|keyboardHidden|orientation|screenSize|screenLayout"

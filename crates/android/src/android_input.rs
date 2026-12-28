@@ -35,19 +35,22 @@ impl Touch {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Contact {
-    id: i32,
-    position: [f32; 2],
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Motion {
+    Touch(TouchEvent),
+    /// The Android action ends the whole stream, not just the sampled ID.
+    CancelAll {
+        time_ns: u64,
+    },
 }
 
 /// Owned by the GL thread. Slots are Arc pointer indices, not Android IDs or
 /// the transient indices of the MotionEvent that delivered a sample.
 pub struct AndroidInput {
     height: i32,
-    contacts: [Option<Contact>; MAX_TOUCHES],
-    pending: VecDeque<TouchEvent>,
-    pub(crate) keys: VecDeque<KeyboardEvent>,
+    contacts: [Option<i32>; MAX_TOUCHES],
+    pending: VecDeque<Motion>,
+    keys: VecDeque<KeyboardEvent>,
     held_keys: [bool; Key::ALL.len()],
 }
 
@@ -74,39 +77,36 @@ impl AndroidInput {
             TouchPhase::Drag | TouchPhase::Up => self
                 .contacts
                 .iter()
-                .position(|slot| slot.is_some_and(|contact| contact.id == sample.pointer)),
+                .position(|slot| *slot == Some(sample.pointer)),
             TouchPhase::Cancel => {
-                // Android cancels the entire stream, including contacts absent
-                // from the final MotionEvent. Cancellation must not emit taps.
-                for (pointer, slot) in self.contacts.iter_mut().enumerate() {
-                    if let Some(contact) = slot.take() {
-                        self.pending.push_back(TouchEvent {
-                            phase: TouchPhase::Cancel,
-                            pointer,
-                            position: contact.position,
-                            time_ns: sample.time_ns,
-                        });
-                    }
+                // MobileDriver has the last coordinates and scene owner of
+                // every contact. Cancel it once after the preceding moves,
+                // before any following Down can reuse slot zero.
+                if self.contacts.iter().any(Option::is_some) {
+                    self.contacts.fill(None);
+                    self.pending.push_back(Motion::CancelAll {
+                        time_ns: sample.time_ns,
+                    });
                 }
                 return;
             }
         };
         // Arc ignores excess contacts and their subsequent move/up samples.
         let Some(pointer) = pointer else { return };
-        let position = [sample.x.trunc(), (self.height - 1 - sample.y as i32) as f32];
-        self.contacts[pointer] = (sample.phase != TouchPhase::Up).then_some(Contact {
-            id: sample.pointer,
-            position,
-        });
-        self.pending.push_back(TouchEvent {
+        let position = [
+            sample.x as i32 as f32,
+            (self.height - 1 - sample.y as i32) as f32,
+        ];
+        self.contacts[pointer] = (sample.phase != TouchPhase::Up).then_some(sample.pointer);
+        self.pending.push_back(Motion::Touch(TouchEvent {
             phase: sample.phase,
             pointer,
             position,
             time_ns: sample.time_ns,
-        });
+        }));
     }
 
-    pub fn drain(&mut self) -> impl Iterator<Item = TouchEvent> + '_ {
+    pub fn drain(&mut self) -> impl Iterator<Item = Motion> + '_ {
         self.pending.drain(..)
     }
 
@@ -116,18 +116,10 @@ impl AndroidInput {
         self.keys.clear();
     }
 
-    pub fn take_held_keys(&mut self) -> impl Iterator<Item = Key> + '_ {
-        self.held_keys
-            .iter_mut()
-            .zip(Key::ALL)
-            .filter_map(|(held, key)| (*held).then(|| {
-                *held = false;
-                key
-            }))
-    }
-
-    pub(crate) fn apply_key_event(&mut self, key: Key, down: bool) {
-        self.held_keys[key as usize] = down;
+    pub(crate) fn take_held_keys(&mut self) -> impl Iterator<Item = Key> + '_ {
+        Key::ALL
+            .into_iter()
+            .filter(|key| std::mem::take(&mut self.held_keys[*key as usize]))
     }
 
     pub fn key(&mut self, code: i32, down: bool, alt: bool) {
@@ -135,8 +127,22 @@ impl AndroidInput {
             .push_back(KeyboardEvent::Key(android_key(code, alt), down));
     }
 
+    pub fn text(&mut self, text: String) {
+        self.keys.push_back(KeyboardEvent::Text(text));
+    }
+
+    /// Commit held state only when the client receives the event. A focus
+    /// change between queueEvent and onDrawFrame may drop queued input.
+    pub(crate) fn next_key(&mut self) -> Option<KeyboardEvent> {
+        let event = self.keys.pop_front()?;
+        if let KeyboardEvent::Key(key, down) = event {
+            self.held_keys[key as usize] = down;
+        }
+        Some(event)
+    }
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum KeyboardEvent {
     Key(Key, bool),
     Text(String),
@@ -278,6 +284,13 @@ mod tests {
         }
     }
 
+    fn contact(motion: Motion) -> TouchEvent {
+        let Motion::Touch(event) = motion else {
+            panic!("expected a touch, got a stream cancellation")
+        };
+        event
+    }
+
     #[test]
     fn motion_actions_and_keyboard_codes_follow_the_android_backend() {
         let phases = (0..=6)
@@ -306,7 +319,7 @@ mod tests {
         input.post(sample(Down, 8, 55.0, 2.0, 3_000_000_099));
         input.set_surface_height(1080);
         input.post(sample(Up, 8, 55.0, 2.0, 3_000_000_120));
-        let events = input.drain().collect::<Vec<_>>();
+        let events = input.drain().map(contact).collect::<Vec<_>>();
         assert_eq!(
             events
                 .iter()
@@ -332,38 +345,29 @@ mod tests {
     }
 
     #[test]
-    fn cancel_releases_every_contact_at_its_last_position_without_an_up() {
+    fn cancel_ends_the_whole_stream_once_before_slot_reuse() {
         let mut input = AndroidInput::default();
         input.set_surface_height(240);
         input.post(sample(Down, 3, 20.0, 10.0, 1));
         input.post(sample(Down, 19, 1.0, 8.0, 2));
         input.post(sample(Drag, 3, 0.0, 100.0, 3));
-        assert_eq!(input.drain().count(), 3);
         input.post(sample(Cancel, 3, 0.0, 0.0, 4));
+        input.post(sample(Cancel, 19, 0.0, 0.0, 4));
         input.post(sample(Up, 19, 1.0, 7.0, 5));
         input.post(sample(Down, 9, 0.0, 0.0, 6));
+        let events = input.drain().collect::<Vec<_>>();
+        assert_eq!(events.len(), 5);
+        assert_eq!(contact(events[1]).pointer, 1);
+        assert_eq!(contact(events[2]).position, [0.0, 139.0]);
+        assert_eq!(events[3], Motion::CancelAll { time_ns: 4 });
         assert_eq!(
-            input.drain().collect::<Vec<_>>(),
-            [
-                TouchEvent {
-                    phase: Cancel,
-                    pointer: 0,
-                    position: [0.0, 139.0],
-                    time_ns: 4
-                },
-                TouchEvent {
-                    phase: Cancel,
-                    pointer: 1,
-                    position: [1.0, 231.0],
-                    time_ns: 4
-                },
-                TouchEvent {
-                    phase: Down,
-                    pointer: 0,
-                    position: [0.0, 239.0],
-                    time_ns: 6
-                },
-            ]
+            contact(events[4]),
+            TouchEvent {
+                phase: Down,
+                pointer: 0,
+                position: [0.0, 239.0],
+                time_ns: 6,
+            }
         );
     }
 
@@ -382,7 +386,35 @@ mod tests {
         input.post(sample(Up, 5, 11.0, 9.0, 4));
         assert_eq!(input.drain().count(), 0);
         input.post(sample(Down, 8, 0.0, 0.0, 5));
-        assert_eq!(input.drain().next().unwrap().pointer, 0);
+        assert_eq!(contact(input.drain().next().unwrap()).pointer, 0);
+    }
+
+    #[test]
+    fn focus_loss_releases_only_keys_previously_delivered_to_the_client() {
+        let mut input = AndroidInput::default();
+        input.key(29, true, false);
+        assert_eq!(input.next_key(), Some(KeyboardEvent::Key(Key::A, true)));
+        input.key(29, false, false);
+        input.key(30, true, false);
+        input.text("b".into());
+        input.clear();
+        assert_eq!(input.next_key(), None);
+        assert_eq!(input.take_held_keys().collect::<Vec<_>>(), [Key::A]);
+        assert_eq!(input.take_held_keys().count(), 0);
+
+        input.key(67, true, false);
+        input.key(67, false, false);
+        input.text("\u{8}".into());
+        assert_eq!(
+            input.next_key(),
+            Some(KeyboardEvent::Key(Key::Backspace, true))
+        );
+        assert_eq!(
+            input.next_key(),
+            Some(KeyboardEvent::Key(Key::Backspace, false))
+        );
+        assert_eq!(input.next_key(), Some(KeyboardEvent::Text("\u{8}".into())));
+        assert_eq!(input.take_held_keys().count(), 0);
     }
 
     #[test]

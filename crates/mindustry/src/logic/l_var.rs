@@ -61,6 +61,28 @@ impl PartialEq for LogicData {
 }
 
 impl LogicObject {
+    /// Only UnlockableContent implements both the logic-image and printchar
+    /// contracts. Unit commands and stances are MappableContent, not icons.
+    pub(crate) fn unlockable_key(&self) -> Option<crate::ctype::ContentKey> {
+        use crate::ctype::{ContentKey, ContentType};
+        let (content_type, id) = match self {
+            Self::Block(block) => (ContentType::Block, block.id()),
+            Self::Content { kind, id } => (ContentType::ALL[*kind as usize], *id),
+            _ => return None,
+        };
+        match content_type {
+            ContentType::Block
+            | ContentType::Item
+            | ContentType::Liquid
+            | ContentType::Unit
+            | ContentType::Status
+            | ContentType::Weather
+            | ContentType::Planet
+            | ContentType::Sector
+            | ContentType::Team => Some(ContentKey { content_type, id }),
+            _ => None,
+        }
+    }
     pub fn string(value: &str) -> Self {
         Self::String(value.encode_utf16().collect::<Vec<_>>().into())
     }

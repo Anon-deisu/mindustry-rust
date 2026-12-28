@@ -1,9 +1,10 @@
 // Source: android/src/mindustry/android/AndroidLauncher.java
 pub use crate::android_input::Touch;
-use crate::android_input::{AndroidInput, FrameClock, KeyboardEvent, android_key};
+use crate::android_input::{AndroidInput, FrameClock, KeyboardEvent, Motion};
 pub use mindustry::input::TouchPhase;
 use mindustry::input::mobile_input::{MobileClient, MobileDriver};
 use mindustry::input::{Key, MobileAction, MobileInput};
+pub use mindustry::ui::file_chooser::FileChooserRequest as FileChooserParams;
 use std::{
     collections::{BTreeMap, VecDeque},
     fs, io,
@@ -25,13 +26,6 @@ pub const CONFIGURATION: AndroidConfiguration = AndroidConfiguration {
     hide_status_bar: true,
     use_gl30: true,
 };
-#[derive(Clone, Debug)]
-pub struct FileChooserParams {
-    pub open: bool,
-    pub extensions: Vec<String>,
-    pub file_name: String,
-    pub allow_multiple: bool,
-}
 #[derive(Clone, Debug)]
 pub struct DocumentIntent {
     pub action: &'static str,
@@ -86,7 +80,7 @@ pub trait AndroidClient: MobileClient {
     fn set_data_directory(&mut self, directory: &Path) -> io::Result<()>;
     fn pause_client(&mut self) -> io::Result<()>;
     fn resume_client(&mut self) -> io::Result<()>;
-    fn restore_gl(&mut self) -> io::Result<()>;
+    fn restore_gl(&mut self, gl30: bool) -> io::Result<()>;
     fn resize_client(&mut self, width: i32, height: i32) -> io::Result<()>;
     fn render_client(
         &mut self,
@@ -126,7 +120,6 @@ pub trait AndroidHost {
     fn permission_granted(&self, permission: &str) -> io::Result<bool>;
     fn request_permissions(&mut self, permissions: &[&str], code: i32) -> io::Result<()>;
     fn start_document_activity(&mut self, intent: &DocumentIntent) -> io::Result<i32>;
-    fn consume_intent_data(&mut self) -> io::Result<()>;
     fn load_dex_jar_child_first(
         &mut self,
         jar: &Path,
@@ -147,12 +140,22 @@ enum Posted<H: AndroidHost> {
         files: Vec<ContentUri>,
     },
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActivityState {
+    Focused,
+    Unfocused,
+    Paused,
+    Disposed,
+}
+
 pub struct AndroidLauncher<H: AndroidHost> {
     pub host: H,
     pub double_scale_tablets: bool,
     pub client_loaded: bool,
     pub mobile: MobileDriver,
-    pub(crate) input: AndroidInput,
+    input: AndroidInput,
+    state: ActivityState,
     clock: FrameClock,
     chooser: Option<FileChooserParams>,
     permission_callback: Option<Box<dyn FnOnce(&mut H) -> io::Result<()>>>,
@@ -167,6 +170,7 @@ impl<H: AndroidHost> AndroidLauncher<H> {
             client_loaded: false,
             mobile: MobileDriver::default(),
             input: AndroidInput::default(),
+            state: ActivityState::Focused,
             clock: FrameClock::default(),
             chooser: None,
             permission_callback: None,
@@ -174,13 +178,18 @@ impl<H: AndroidHost> AndroidLauncher<H> {
             document_requests: BTreeMap::new(),
         }
     }
-    pub fn on_create(&mut self, intent: Option<IntentData>) -> io::Result<()> {
+    pub fn on_create(&mut self, intent: Option<IntentData>, gl30: bool) -> io::Result<()> {
         // AndroidLauncher.onCreate installs the uncaught exception handler on
         // the Activity thread, before the GL thread and this client exist.
         if self.double_scale_tablets && self.host.phone_type() == Some(0) {
             self.host.client().set_scale_addition(0.5);
         }
-        self.host.client().initialize_client(&CONFIGURATION)?;
+        self.host
+            .client()
+            .initialize_client(&AndroidConfiguration {
+                use_gl30: gl30,
+                ..CONFIGURATION
+            })?;
         if let Some(intent) = intent {
             self.posted.push_back(Posted::ClientLoadIntent(intent));
         }
@@ -229,28 +238,49 @@ impl<H: AndroidHost> AndroidLauncher<H> {
     pub fn on_client_load(&mut self) {
         self.client_loaded = true;
     }
-    pub fn on_focus_lost(&mut self, now_ns: u64) -> io::Result<()> {
+    pub fn on_focus_changed(&mut self, focused: bool, now_ns: u64) -> io::Result<()> {
+        match (self.state, focused) {
+            (ActivityState::Focused, false) => self.state = ActivityState::Unfocused,
+            (ActivityState::Unfocused, true) => {
+                self.state = ActivityState::Focused;
+                return Ok(());
+            }
+            _ => return Ok(()),
+        }
+        self.input.clear();
         if self.client_loaded {
             let client = self.host.client();
-            client.input_state().release_all();
             for key in self.input.take_held_keys() {
+                client.input_state().key_up(key);
                 client.key_client(key, false)?;
             }
             self.mobile.cancel(now_ns, client)?;
         }
-        self.input.clear();
         Ok(())
     }
     pub fn on_pause(&mut self, now_ns: u64) -> io::Result<()> {
-        self.on_focus_lost(now_ns)?;
+        if matches!(self.state, ActivityState::Paused | ActivityState::Disposed) {
+            return Ok(());
+        }
+        self.on_focus_changed(false, now_ns)?;
+        self.state = ActivityState::Paused;
         self.host.client().pause_client()
     }
     pub fn on_resume(&mut self) -> io::Result<()> {
+        if self.state != ActivityState::Paused {
+            return Ok(());
+        }
+        self.state = ActivityState::Focused;
         self.clock.resume();
         self.host.client().resume_client()
     }
     pub fn on_destroy(&mut self, now_ns: u64) -> io::Result<()> {
-        self.on_focus_lost(now_ns)?;
+        if self.state == ActivityState::Disposed {
+            return Ok(());
+        }
+        // AndroidGraphics.destroy invokes listener.pause before dispose.
+        self.on_pause(now_ns)?;
+        self.state = ActivityState::Disposed;
         self.host.client().dispose_client()
     }
     pub fn on_surface_changed(&mut self, width: i32, height: i32) -> io::Result<()> {
@@ -258,6 +288,9 @@ impl<H: AndroidHost> AndroidLauncher<H> {
         self.host.client().resize_client(width, height)
     }
     pub fn on_frame(&mut self, now_ns: u64) -> io::Result<()> {
+        if matches!(self.state, ActivityState::Paused | ActivityState::Disposed) {
+            return Ok(());
+        }
         let delta_seconds = self.clock.frame(now_ns);
         let tasks = self.posted.len();
         for _ in 0..tasks {
@@ -290,11 +323,9 @@ impl<H: AndroidHost> AndroidLauncher<H> {
         // AndroidGraphics.onDrawFrame: posted tasks, input, update, postUpdate.
         let client = self.host.client();
         if self.client_loaded {
-            let keyboard = self.input.keys.drain(..).collect::<Vec<_>>();
-            for event in keyboard {
+            while let Some(event) = self.input.next_key() {
                 match event {
                     KeyboardEvent::Key(key, down) => {
-                        self.input.apply_key_event(key, down);
                         if down {
                             client.input_state().key_down(key);
                         } else {
@@ -305,8 +336,11 @@ impl<H: AndroidHost> AndroidLauncher<H> {
                     KeyboardEvent::Text(text) => client.text_client(&text)?,
                 }
             }
-            for event in self.input.drain() {
-                self.mobile.touch(event, client)?;
+            for sample in self.input.drain() {
+                match sample {
+                    Motion::Touch(event) => self.mobile.touch(event, client)?,
+                    Motion::CancelAll { time_ns } => self.mobile.cancel(time_ns, client)?,
+                }
             }
             let delta_ticks = (delta_seconds * 60.0).clamp(0.0001, 4.0);
             self.mobile.update(now_ns, delta_ticks, client)?;
@@ -332,21 +366,22 @@ impl<H: AndroidHost> AndroidLauncher<H> {
         }
         Ok(())
     }
+    pub fn accepts_input(&self) -> bool {
+        self.client_loaded && self.state == ActivityState::Focused
+    }
     pub fn on_touch(&mut self, touch: Touch) {
-        if self.client_loaded {
+        if self.accepts_input() {
             self.input.post(touch);
         }
     }
-    pub fn on_key(&mut self, code: i32, down: bool, alt: bool) -> Key {
-        let key = android_key(code, alt);
-        if self.client_loaded {
-            self.input.keys.push_back(KeyboardEvent::Key(key, down));
+    pub fn on_key(&mut self, code: i32, down: bool, alt: bool) {
+        if self.accepts_input() {
+            self.input.key(code, down, alt);
         }
-        key
     }
     pub fn on_text(&mut self, text: String) {
-        if self.client_loaded {
-            self.input.keys.push_back(KeyboardEvent::Text(text));
+        if self.accepts_input() {
+            self.input.text(text);
         }
     }
     pub fn hide(&mut self) -> io::Result<()> {
@@ -462,10 +497,14 @@ impl<H: AndroidHost> AndroidLauncher<H> {
         self.permission_callback = Some(Box::new(callback));
     }
     pub fn on_new_intent(&mut self, intent: IntentData) -> io::Result<()> {
-        self.handle_intent(intent)
+        if self.client_loaded {
+            self.handle_intent(intent)
+        } else {
+            self.posted.push_back(Posted::ClientLoadIntent(intent));
+            Ok(())
+        }
     }
     fn handle_intent(&mut self, intent: IntentData) -> io::Result<()> {
-        self.host.consume_intent_data()?;
         if intent
             .scheme
             .as_deref()

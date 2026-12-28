@@ -10,6 +10,7 @@ use crate::ui::{
 };
 use crate::{
     ContentId,
+    arc::scene::ui::tooltip::{Tooltip, TooltipTarget},
     core::Logic,
     ctype::{ContentKey, ContentRef, ContentType, ContentValue, UnlockContext},
     entities::{Unit, UnitRef, abilities::Ability, units::UnitControllerKind},
@@ -103,7 +104,7 @@ enum ScrollGesture {
     Pan,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PlacementCommand {
     Unit(ContentId),
     Command(ContentId),
@@ -125,6 +126,7 @@ struct CommandPanel {
     height: f32,
     divider: Option<f32>,
     pressed: Option<PlacementCommand>,
+    tooltips: std::collections::HashMap<PlacementCommand, Tooltip>,
 }
 impl CommandPanel {
     fn update(&mut self, handler: &InputHandler, logic: &Logic) {
@@ -374,7 +376,6 @@ pub struct PlacementFragment {
     pointer: [f32; 2],
     pressed: Option<Hit>,
     mobile_input: bool,
-    mobile_platform: bool,
     shown: bool,
     margin_right: f32,
     margin_bottom: f32,
@@ -405,7 +406,6 @@ impl Default for PlacementFragment {
             pointer: [0.0, 0.0],
             pressed: None,
             mobile_input: false,
-            mobile_platform: false,
             shown: true,
             margin_right: 0.0,
             margin_bottom: 0.0,
@@ -424,7 +424,6 @@ impl PlacementFragment {
         pressed: Option<PlacementCommand>,
     ) {
         self.mobile_input = mobile_input;
-        self.mobile_platform = platform.mobile;
         self.shown = shown;
         self.margin_right = platform.margin_right;
         self.margin_bottom = platform.margin_bottom;
@@ -452,6 +451,39 @@ impl PlacementFragment {
     }
     pub fn command_panel_contains(&self, point: [f32; 2]) -> bool {
         self.command_panel.is_some() && self.frame().contains(point[0], point[1])
+    }
+    pub fn mobile_toolbar_shown(&self) -> bool {
+        self.shown && self.mobile_input && self.command_panel.is_none()
+    }
+    /// Arc's mobile Tooltip retains its listener while held. Preserve that
+    /// identity across the selection's count and checked-state updates.
+    pub fn command_tooltip_targets(&mut self, logic: &Logic, bundle: &Bundle) -> Vec<TooltipTarget> {
+        let frame = self.frame();
+        let Some(panel) = &mut self.command_panel else {
+            return Vec::new();
+        };
+        panel.tooltips.retain(|action, _| panel.cells.iter().any(|cell| cell.action == *action));
+        let mut targets = Vec::new();
+        for cell in &panel.cells {
+            if matches!(cell.action, PlacementCommand::Unit(_)) {
+                continue;
+            }
+            let tooltip = panel.tooltips.entry(cell.action).or_insert_with(|| {
+                let text = match cell.action {
+                    PlacementCommand::Command(id) => logic.world.unit_commands[id as usize].localized(bundle).to_owned(),
+                    PlacementCommand::Stance(id) => logic.world.unit_stances.all[id as usize].localized(bundle, &logic.world.items),
+                    PlacementCommand::Unit(_) => unreachable!(),
+                };
+                let tooltip = Tooltip::new(text);
+                tooltip.set_allow_mobile(true);
+                tooltip
+            });
+            targets.push(TooltipTarget {
+                tooltip: tooltip.clone(),
+                bounds: cell.screen_bounds(frame, self.scale),
+            });
+        }
+        targets
     }
     pub fn stance_checked(&self, id: ContentId) -> bool {
         self.command_panel
@@ -2026,5 +2058,104 @@ impl PlacementReason {
             Self::Banned => bundle.resolve("@banned").to_owned(),
             Self::Limit(limit) => bundle.format("block.limit", &[&limit.to_string()]),
         }
+    }
+}
+
+#[cfg(test)]
+mod mobile_tests {
+    use super::*;
+    use crate::{
+        ai::{UnitCommand, UnitStance, types::{ControllerState, command_ai::CommandAI}},
+        arc::math::Rand,
+        content::ContentRegistry,
+        core::World,
+        entities::units::ai_controller::AIController,
+        game::team::SHARDED,
+        type_::UnitType,
+        ui::fragments::menu_fragment::MenuPlatform,
+        world::{BlockClass, BlockStore},
+    };
+
+    fn fixture() -> (Logic, InputHandler, MenuPlatform, PlacementFragment) {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 1);
+        let platform = MenuPlatform {
+            mobile: true,
+            margin_bottom: 23.0,
+            margin_right: 15.0,
+            ..Default::default()
+        };
+        let mut panel = PlacementFragment::default();
+        panel.resize(1350.0, 1050.0, 1.5);
+        (logic, InputHandler::default(), platform, panel)
+    }
+
+    #[test]
+    fn command_panel_replaces_both_the_drawn_toolbar_and_grid_touch_focus() {
+        let (logic, mut handler, platform, mut panel) = fixture();
+        panel.set_mobile_input(true, true, platform, &handler, &logic, None);
+        assert!(panel.mobile_toolbar_shown());
+        assert_eq!(panel.desktop_toolbar_count(true), 0);
+        let toolbar = panel.toolbar_bounds(0);
+        assert_eq!(toolbar, Bounds::new(888.0, 23.0, 72.0, 72.0));
+        assert!(!panel.has_scroll_focus([900.0, 55.0]));
+        assert!(panel.has_scroll_focus([900.0, 123.0]));
+        panel.grid_rows[panel.current_category as usize] = 5;
+        assert_eq!(panel.toolbar_bounds(0).x, 870.0);
+        handler.command_mode = true;
+        panel.set_mobile_input(true, true, platform, &handler, &logic, None);
+        assert!(!panel.mobile_toolbar_shown());
+        assert!(!panel.has_scroll_focus([900.0, 123.0]));
+        assert!(panel.command_panel_contains([900.0, 55.0]));
+        assert_eq!(panel.command_at([900.0, 55.0]), None);
+        panel.set_mobile_input(true, false, platform, &handler, &logic, None);
+        assert!(!panel.command_panel_contains([900.0, 55.0]));
+        handler.command_mode = false;
+        panel.set_mobile_input(false, true, platform, &handler, &logic, None);
+        assert!(!panel.mobile_toolbar_shown());
+        assert_eq!(panel.desktop_toolbar_count(true), 4);
+    }
+
+    #[test]
+    fn command_and_stance_cells_track_the_live_selection_and_keep_mobile_tooltip_focus() {
+        let (mut logic, mut handler, platform, mut panel) = fixture();
+        let mut registry = ContentRegistry::new();
+        logic.world.unit_commands = UnitCommand::load_all(&mut registry).unwrap();
+        logic.world.unit_stances = UnitStance::load_all(&mut registry, &mut logic.world.unit_commands, &[]).unwrap();
+        let mut def = UnitType::new(0, "builder");
+        def.commands = vec![UnitCommand::MOVE, UnitCommand::REPAIR];
+        def.stances = vec![UnitStance::STOP, UnitStance::HOLD_FIRE];
+        for id in [1, 2] {
+            let mut unit = Unit::new(id, &def, SHARDED);
+            unit.controller = UnitControllerKind::Command;
+            unit.added = true;
+            let mut base = AIController::new(id, 0.0, &mut Rand::new(1));
+            base.bound_object = Some(unit.object_id);
+            let mut ai = CommandAI::new(base, &def);
+            if id == 1 {
+                ai.stances.set(UnitStance::HOLD_FIRE);
+            }
+            handler.command_units.borrow_mut().push(unit.unit_ref());
+            logic.units.ai.controllers.insert(id, ControllerState::Command(ai));
+            logic.units.units.insert(id, unit);
+        }
+        logic.units.unit_types.insert(def.id, std::sync::Arc::new(def));
+        handler.command_mode = true;
+        let bundle = Bundle::parse("command.move=move\ncommand.repair=repair\nstance.stop=stop\nstance.holdfire=hold").unwrap();
+        panel.set_mobile_input(true, true, platform, &handler, &logic, None);
+        let first = panel.command_tooltip_targets(&logic, &bundle);
+        assert_eq!(first.len(), 4);
+        assert_eq!(first[1].tooltip.text(), "hold");
+        let hit = [first[1].bounds.x + 1.0, first[1].bounds.y + 1.0];
+        assert_eq!(panel.command_at(hit), Some(PlacementCommand::Stance(UnitStance::HOLD_FIRE)));
+        assert!(panel.stance_checked(UnitStance::HOLD_FIRE));
+        assert_eq!(panel.command_panel.as_ref().unwrap().cells.last().unwrap().count, 2);
+        handler.command_units.borrow_mut().remove(0);
+        panel.set_mobile_input(true, true, platform, &handler, &logic, None);
+        let next = panel.command_tooltip_targets(&logic, &bundle);
+        assert!(first[1].tooltip.same_listener(&next[1].tooltip));
+        assert!(!panel.stance_checked(UnitStance::HOLD_FIRE));
+        assert_eq!(panel.command_panel.as_ref().unwrap().cells.last().unwrap().count, 1);
     }
 }

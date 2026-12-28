@@ -8,7 +8,7 @@ use crate::{
     arc::{graphics::Color, math::Vec3, settings::Settings},
     content::Planets,
     ctype::{ContentRef, ContentType, ContentValue},
-    game::Saves,
+    game::{Objective, Saves},
     graphics::{
         draw::{DrawList, FontKind, align},
         g3d::{PlanetParams, PlanetRenderer, PlanetScene},
@@ -87,6 +87,10 @@ enum SectorIcon {
     None,
     Symbol(&'static str),
     Content(ContentValue),
+}
+enum SelectionLine<'a> {
+    Text(String),
+    Requirement(&'a Objective),
 }
 const ICONS: &[&str] = &[
     "effect",
@@ -1171,31 +1175,37 @@ impl PlanetDialog {
             h,
         )
     }
-    fn selection_lines(&self, sector: &Sector, view: &CampaignView<'_>) -> Vec<String> {
+    fn selection_lines<'a>(
+        &self,
+        sector: &Sector,
+        view: &'a CampaignView<'_>,
+    ) -> Vec<SelectionLine<'a>> {
+        use SelectionLine::{Requirement, Text};
+
         let mut lines = Vec::new();
         let planet = &view.planets.all[sector.planet as usize];
         let preset = sector.preset.map(|id| &view.presets.all[id as usize]);
         if self.is_locked(sector, view) {
-            lines.push(view.bundle.resolve("@complete").into());
+            lines.push(Text(view.bundle.resolve("@complete").into()));
             let node = view.tree.get(preset.unwrap().tech_node.unwrap());
             lines.extend(
                 node.objectives
                     .iter()
                     .filter(|objective| !objective.complete(view))
-                    .map(|objective| format!("> {}", objective.display(view))),
+                    .map(Requirement),
             );
         } else if !sector.has_base(&view.logic.state) {
-            lines.push(format!(
+            lines.push(Text(format!(
                 "{} {}",
                 view.bundle.resolve("@sectors.threat"),
                 sector.display_threat(preset, |key| view
                     .bundle
                     .resolve(&format!("@{key}"))
                     .to_owned())
-            ));
+            )));
         }
         if sector.is_attacked(&view.logic.state, view.logic.network_client) {
-            lines.push(view.bundle.resolve("@sectors.underattack").into());
+            lines.push(Text(view.bundle.resolve("@sectors.underattack").into()));
         } else if sector.has_base(&view.logic.state)
             && planet.campaign_rules.sector_invasion
             && sector.near().iter().any(|key| {
@@ -1205,11 +1215,11 @@ impl PlanetDialog {
                     && preset.is_none_or(|preset| !preset.require_unlock)
             })
         {
-            lines.push(view.bundle.resolve("@sectors.vulnerable").into());
+            lines.push(Text(view.bundle.resolve("@sectors.vulnerable").into()));
         } else if !sector.has_base(&view.logic.state)
             && sector.has_enemy_base(&view.logic.state, preset)
         {
-            lines.push(view.bundle.resolve("@sectors.enemybase").into());
+            lines.push(Text(view.bundle.resolve("@sectors.enemybase").into()));
         }
         lines
     }
@@ -1718,6 +1728,7 @@ impl PlanetDialog {
         saves: &Saves,
         styles: &Styles,
         atlas: &impl crate::ui::menu_builder::MenuAssetSource,
+        content_icons: &crate::ui::fonts::ContentIcons,
     ) {
         if !self.shown {
             return;
@@ -1893,7 +1904,14 @@ impl PlanetDialog {
                 );
             }
             let lines = self.selection_lines(sector, view);
-            for (index, label) in lines.iter().enumerate() {
+            let line_count = lines.len();
+            for (index, line) in lines.into_iter().enumerate() {
+                let label = match line {
+                    SelectionLine::Text(label) => label,
+                    SelectionLine::Requirement(objective) => {
+                        format!("> {}", objective.display(view, content_icons))
+                    }
+                };
                 list.color = WHITE;
                 list.text(
                     label,
@@ -1908,7 +1926,7 @@ impl PlanetDialog {
                 );
             }
             if sector.has_save() && !sector.info.resources.is_empty() {
-                let y = p.y + p.height - (68.0 + lines.len() as f32 * 28.0) * self.scale;
+                let y = p.y + p.height - (68.0 + line_count as f32 * 28.0) * self.scale;
                 list.color = WHITE;
                 list.text(
                     view.bundle.resolve("@sectors.resources"),

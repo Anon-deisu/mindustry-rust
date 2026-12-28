@@ -1940,6 +1940,17 @@ impl UnitWorld {
             y: unit.y,
             volume: def.death_sound_volume,
         });
+        // UnitComp.destroy fires before shootOnDeath, abilities and remove().
+        // Listeners must see the detached unit itself, including its controller.
+        frame.fire_combat_event(
+            world,
+            self,
+            combat,
+            &mut crate::game::event_type::UnitDestroyEvent::new(unit.unit_ref()),
+            Some(unit),
+            None,
+            None,
+        )?;
         self.events.push(UnitEvent::Destroyed(id));
         self.events.push(UnitEvent::StatisticsDestroyed {
             unit: id,

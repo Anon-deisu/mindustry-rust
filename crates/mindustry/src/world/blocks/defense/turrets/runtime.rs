@@ -5,7 +5,7 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/LiquidTurret.java
 // Source: core/src/mindustry/world/blocks/defense/turrets/PowerTurret.java
 use super::{
-    Turret, TurretBuild, TurretDefinition,
+    TurretBuild, TurretDefinition,
     point_defense_turret::{PointDefenseBuild, PointDefenseTurret},
     turret::{TurretEvent, TurretSpecialState, TurretTargetId},
 };
@@ -383,9 +383,10 @@ impl TurretRuntime {
         world: &mut World,
         units: &mut UnitWorld,
         combat: &CombatWorld,
+        rules: &crate::game::Rules,
         reference: &crate::world::BuildingRef,
         target: Option<WeaponTargetRef>,
-        shooting: bool,
+        shooting: f64,
         delta: f32,
     ) -> bool {
         use crate::world::building_ref::{BuildingRefTarget, with_building_ref};
@@ -407,6 +408,7 @@ impl TurretRuntime {
                         world,
                         units,
                         combat,
+                        rules,
                         building,
                         &definition.borrow(),
                         &mut state,
@@ -431,6 +433,7 @@ impl TurretRuntime {
                         world,
                         units,
                         combat,
+                        rules,
                         building,
                         &definition.borrow(),
                         state,
@@ -447,19 +450,18 @@ impl TurretRuntime {
         world: &World,
         units: &UnitWorld,
         combat: &CombatWorld,
+        rules: &crate::game::Rules,
         building: &Building,
         config: &TurretDefinition,
         state: &mut TurretBuild,
         target: Option<&WeaponTargetRef>,
-        shooting: bool,
+        shooting: f64,
         delta: f32,
     ) {
-        if state.controlled() {
+        if !state.begin_logic_shoot(units, shooting) {
             return;
         }
-        state.logic_control_time = Turret::LOGIC_CONTROL_COOLDOWN;
-        state.logic_shooting = shooting;
-        let cheating = world.logistics.cheating_teams.contains(&building.team);
+        let cheating = rules.teams.get(building.team).cheat;
         let bullet = if target.is_some() && state.has_ammo(config, building, combat, cheating) {
             Some(state.peek_ammo(config, building).unwrap())
         } else {
@@ -468,33 +470,10 @@ impl TurretRuntime {
         if let Some((target, bullet)) = target.zip(bullet) {
             // Original control first gates player/ammo, then targetPosition
             // reads the same supplied object. No lookup occurs on gated paths.
-            let target = entity_target_snapshot(target, world, units, combat, None, Some(building), None);
-            let bullet = &combat.bullet_types[bullet as usize];
-            let offset = if config.accurate_delay && !config.move_while_charging {
-                Vec2::new(
-                    target.delta.x * config.shoot.base().first_shot_delay / delta,
-                    target.delta.y * config.shoot.base().first_shot_delay / delta,
-                )
-            } else {
-                Vec2::ZERO
-            };
-            state.target_pos = if config.predict_target && bullet.speed >= 0.01 {
-                Predict::intercept_moving(
-                    Vec2::new(building.x, building.y),
-                    Vec2::ZERO,
-                    target.position,
-                    target.delta,
-                    offset,
-                    true,
-                    bullet.speed,
-                    delta,
-                )
-            } else {
-                target.position
-            };
-            if state.target_pos.x == 0.0 && state.target_pos.y == 0.0 {
-                state.target_pos = target.position;
-            }
+            let target =
+                entity_target_snapshot(target, world, units, combat, None, Some(building), None);
+            let speed = combat.bullet_types[bullet as usize].speed;
+            state.aim_at(config, building, target, speed, delta);
         }
     }
     pub fn sense(&self, building: &Building, sensor: crate::logic::LAccess) -> Option<f64> {
@@ -1382,7 +1361,7 @@ pub(super) fn unit_in_fog(
 #[derive(Clone, Copy)]
 struct TargetSnapshot {
     position: Vec2,
-    delta: Vec2,
+    delta: Option<Vec2>,
     hit_size: f32,
     team: TeamId,
     valid: bool,
@@ -1412,7 +1391,7 @@ fn entity_target_snapshot(
             let bullet = combat.captured_bullet_ref(reference);
             TargetSnapshot {
                 position: Vec2::new(bullet.x, bullet.y),
-                delta: Vec2::new(bullet.delta_x, bullet.delta_y),
+                delta: Some(Vec2::new(bullet.delta_x, bullet.delta_y)),
                 hit_size: bullet.hit_size,
                 team: bullet.team,
                 valid: true,
@@ -1434,7 +1413,7 @@ fn entity_target_snapshot(
             };
             TargetSnapshot {
                 position: Vec2::new(unit.x, unit.y),
-                delta: Vec2::new(unit.delta_x, unit.delta_y),
+                delta: Some(Vec2::new(unit.delta_x, unit.delta_y)),
                 hit_size: unit.hit_size,
                 team: unit.team,
                 valid: valid
@@ -1447,7 +1426,7 @@ fn entity_target_snapshot(
             let building = resolve_building(reference);
             TargetSnapshot {
                 position: Vec2::new(building.x, building.y),
-                delta: Vec2::ZERO,
+                delta: None,
                 hit_size: world
                     .resolve_block(&world.resolve_tile(building.tile_ref()).block)
                     .size as f32
@@ -1462,7 +1441,7 @@ fn entity_target_snapshot(
             y_bits,
         } => TargetSnapshot {
             position: Vec2::new(f32::from_bits(*x_bits), f32::from_bits(*y_bits)),
-            delta: Vec2::ZERO,
+            delta: None,
             hit_size: 0.0,
             team: *team,
             valid: true,
@@ -1488,7 +1467,7 @@ impl TurretContext<'_, '_, '_> {
             )),
             TurretTargetId::Fire(id) => self.world.fires.by_id.get(id).map(|fire| TargetSnapshot {
                 position: Vec2::new(fire.x, fire.y),
-                delta: Vec2::ZERO,
+                delta: None,
                 hit_size: 0.0,
                 team: u8::MAX,
                 valid: fire.added,
@@ -1797,24 +1776,33 @@ impl TurretBuild {
         let bullet =
             &context.combat.bullet_types[self.peek_ammo(config, building).unwrap() as usize];
         let target = context.target(target, building.team, building).unwrap();
-        let offset = if config.accurate_delay && !config.move_while_charging {
-            Vec2::new(
-                target.delta.x * config.shoot.base().first_shot_delay / context.delta,
-                target.delta.y * config.shoot.base().first_shot_delay / context.delta,
-            )
-        } else {
-            Vec2::ZERO
+        self.aim_at(config, building, target, bullet.speed, context.delta);
+    }
+    fn aim_at(
+        &mut self,
+        config: &TurretDefinition,
+        building: &Building,
+        target: TargetSnapshot,
+        speed: f32,
+        delta: f32,
+    ) {
+        let offset = match target.delta {
+            Some(motion) if config.accurate_delay && !config.move_while_charging => {
+                let scale = config.shoot.base().first_shot_delay / delta;
+                Vec2::new(motion.x * scale, motion.y * scale)
+            }
+            _ => Vec2::ZERO,
         };
-        self.target_pos = if config.predict_target && bullet.speed >= 0.01 {
+        self.target_pos = if config.predict_target && speed >= 0.01 {
             Predict::intercept_moving(
                 Vec2::new(building.x, building.y),
                 Vec2::ZERO,
                 target.position,
-                target.delta,
+                target.delta.unwrap_or(Vec2::ZERO),
                 offset,
                 true,
-                bullet.speed,
-                context.delta,
+                speed,
+                delta,
             )
         } else {
             target.position
@@ -2589,6 +2577,76 @@ mod tests {
         runtime::DefenseRuntime,
         turrets::{BaseTurret, ItemTurret, ReloadTurret, item_turret::ItemEntry},
     };
+
+    #[test]
+    fn logic_shoot_checks_current_controller_and_leads_a_moving_bullet() {
+        use crate::{
+            content::UnitTypes,
+            core::Logic,
+            entities::{
+                bullet::{BasicBulletType, Bullet},
+                comp::block_unit_comp::BlockUnitComp,
+                pattern::{Pattern, ShootPattern},
+                units::unit_controller::UnitControllerKind,
+            },
+            type_::UnitType,
+            world::{BlockClass, BlockStore, blocks::defense::turrets::PowerTurret},
+        };
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut block = Block::new(1, "power-turret");
+        let mut config = PowerTurret::new(&mut block);
+        config.move_while_charging = false;
+        config.shoot = Pattern::Single(ShootPattern {
+            first_shot_delay: 2.0,
+            ..Default::default()
+        });
+        let reference = blocks.declare(block, BlockClass::PowerTurret);
+        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 0);
+        let world = &mut logic.world;
+        world
+            .defense
+            .turrets
+            .register(&reference, TurretDefinition::Power(config));
+        let building = Building::new(world.resolve_block(&reference), 1, (0, 0), 0);
+        let id = building.id;
+        let receiver = building.object_ref();
+        let mut turret = TurretBuild::default();
+        let proxy_id = turret.control_unit_id;
+        let mut proxy = BlockUnitComp::new(proxy_id, &UnitType::new(UnitTypes::BLOCK, "block"), 1);
+        proxy.unit.controller = UnitControllerKind::Player(7);
+        logic.units.block_units.insert(proxy_id, proxy);
+        turret.control_shoot(&logic.units, 1.0, 2.0, 1.0);
+        assert!(!turret.logic_controlled());
+        let proxy = logic.units.block_units.get_mut(&proxy_id).unwrap();
+        proxy.unit.controller = UnitControllerKind::Ai;
+        turret.control_shoot(&logic.units, 1.0, 2.0, 0.000005);
+        assert!(turret.logic_shooting);
+        assert_eq!(turret.target_pos, Vec2::new(8.0, 16.0));
+        world.buildings.insert(id, building);
+        world.defense.turrets.states.insert(id, turret);
+        logic
+            .combat
+            .allocate_definition(BasicBulletType::new(2.0, 1.0).into());
+        let mut bullet = Bullet::new(81, 0, 2);
+        bullet.x = 10.0;
+        bullet.delta_x = 1.0;
+        let target = WeaponTargetRef::Bullet(bullet.identity.clone());
+        logic.combat.bullets.insert(bullet.id, bullet);
+        TurretRuntime::control_shoot_target(
+            world,
+            &mut logic.units,
+            &logic.combat,
+            &logic.state.rules,
+            &receiver,
+            Some(target),
+            0.0000005,
+            1.0,
+        );
+        let turret = &world.defense.turrets.states[&id];
+        assert!(!turret.logic_shooting);
+        assert_eq!(turret.target_pos, Vec2::new(24.0, 0.0));
+    }
 
     #[test]
     fn status_promotes_usable_ammo_before_activation_and_reload_checks() {

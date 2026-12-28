@@ -61,15 +61,21 @@ impl MobileCamera {
 
 impl MobileInput {
     pub(super) fn pan(&mut self, delta: [f32; 2], ctx: &mut MobileContext<'_, '_, '_>) {
-        if ctx.scene.has_dialog || ctx.frame.services.settings.get_bool("keyboard") || ctx.locked()
-            || ctx.handler.command_rect || (self.line_mode && !self.detector.touched(1))
-            || ctx.handler.dropping_item || self.schematic_mode || !self.down || self.manual_shooting
+        if ctx.scene.has_dialog
+            || ctx.frame.services.settings.get_bool("keyboard")
+            || ctx.locked()
+            || ctx.handler.command_rect
+            || (self.line_mode && !self.detector.touched(1))
+            || ctx.handler.dropping_item
+            || self.schematic_mode
+            || !self.down
+            || self.manual_shooting
         {
             return;
         }
         let view = &mut ctx.camera.view;
         let scale = view.width / ctx.camera.screen_size[0];
-        let (dx,dy) = (delta[0] * scale, delta[1] * scale);
+        let (dx, dy) = (delta[0] * scale, delta[1] * scale);
         if self.selecting {
             self.shift_delta_x += dx;
             self.shift_delta_y += dy;
@@ -91,8 +97,13 @@ impl MobileInput {
             view.y -= dy;
             ctx.handler.spectating = None;
         }
-        view.x = view.x.clamp(-view.width / 4.0, ctx.world.unit_width() + view.width / 4.0);
-        view.y = view.y.clamp(-view.height / 4.0, ctx.world.unit_height() + view.height / 4.0);
+        view.x = view
+            .x
+            .clamp(-view.width / 4.0, ctx.world.unit_width() + view.width / 4.0);
+        view.y = view.y.clamp(
+            -view.height / 4.0,
+            ctx.world.unit_height() + view.height / 4.0,
+        );
     }
 
     pub(super) fn pan_stop(&mut self) {
@@ -100,7 +111,12 @@ impl MobileInput {
         self.shift_delta_y = 0.0;
     }
 
-    pub(super) fn zoom(&mut self, initial: f32, distance: f32, ctx: &mut MobileContext<'_, '_, '_>) {
+    pub(super) fn zoom(
+        &mut self,
+        initial: f32,
+        distance: f32,
+        ctx: &mut MobileContext<'_, '_, '_>,
+    ) {
         if ctx.frame.services.settings.get_bool("keyboard") {
             return;
         }
@@ -110,30 +126,50 @@ impl MobileInput {
         ctx.camera.set_scale(distance / initial * self.last_zoom);
     }
 
-    pub(super) fn update_camera(&mut self, ctx: &mut MobileContext<'_, '_, '_>, locked: bool, delta: f32) {
+    pub(super) fn update_camera(
+        &mut self,
+        ctx: &mut MobileContext<'_, '_, '_>,
+        locked: bool,
+        delta: f32,
+    ) {
         let player = ctx.frame.players.resolve_handle_mut(ctx.player);
         let input = ctx.input;
         let keys = ctx.bindings;
         let zoom = match keys.get(Binding::Zoom) {
             BindingValue::Key(Key::Scroll) => input.scroll,
             BindingValue::Key(_) => 0.0,
-            BindingValue::Axis(a,b) => input.tapped(b) as i32 as f32 - input.tapped(a) as i32 as f32,
+            BindingValue::Axis(a, b) => {
+                input.tapped(b) as i32 as f32 - input.tapped(a) as i32 as f32
+            }
         };
-        if !locked && !ctx.scene.has_keyboard && !ctx.scene.has_scroll && zoom.abs() > 0.0
+        if !locked
+            && !ctx.scene.has_keyboard
+            && !ctx.scene.has_scroll
+            && zoom.abs() > 0.0
             && !input.down(keys, Binding::RotatePlaced)
             && (input.down(keys, Binding::DiagonalPlacement)
-                || ((!player.is_builder(ctx.world, ctx.units) || !self.is_placing(ctx.handler)
-                    || !ctx.world.resolve_block(ctx.handler.block.as_ref().unwrap()).rotate)
+                || ((!player.is_builder(ctx.world, ctx.units)
+                    || !self.is_placing(ctx.handler)
+                    || !ctx
+                        .world
+                        .resolve_block(ctx.handler.block.as_ref().unwrap())
+                        .rotate)
                     && ctx.handler.select_plans.is_empty()))
         {
-            ctx.camera.set_scale(ctx.camera.target_scale * (1.0 + zoom / 4.0));
+            ctx.camera
+                .set_scale(ctx.camera.target_scale * (1.0 + zoom / 4.0));
         }
 
         if !ctx.frame.services.settings.get_bool("keyboard") {
             if !locked && !ctx.scene.has_keyboard {
                 let movement = &mut self.movement_scratch;
-                movement.set(input.axis(keys, Binding::MoveX), input.axis(keys, Binding::MoveY))
-                    .nor().scl(6.0 * delta);
+                movement
+                    .set(
+                        input.axis(keys, Binding::MoveX),
+                        input.axis(keys, Binding::MoveY),
+                    )
+                    .nor()
+                    .scl(6.0 * delta);
                 ctx.camera.view.x += movement.x;
                 ctx.camera.view.y += movement.y;
                 if !movement.is_zero() {
@@ -149,8 +185,10 @@ impl MobileInput {
                 player.shooting = false;
             }
             if player.shooting {
-                let can_shoot = ctx.handler.block.is_none() && !ctx.handler.dropping_item
-                    && !ctx.handler.command_mode && player.unit(ctx.world, ctx.units).is_some_and(|unit| {
+                let can_shoot = ctx.handler.block.is_none()
+                    && !ctx.handler.dropping_item
+                    && !ctx.handler.command_mode
+                    && player.unit(ctx.world, ctx.units).is_some_and(|unit| {
                         let def = ctx.units.unit_type(unit.type_id);
                         let rules = &ctx.frame.state.rules;
                         let editor = ctx.frame.state.is_editor();

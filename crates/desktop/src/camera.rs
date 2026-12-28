@@ -2,9 +2,13 @@
 // Source: Arc/arc-core/src/arc/graphics/Camera.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/Batch.java
 // Source: core/src/mindustry/ui/Fonts.java (getGlyph local integer positioning)
-use mindustry::graphics::{
-    Viewport,
-    draw::{DrawList, Primitive},
+use mindustry::{
+    arc::math::Vec2,
+    graphics::{
+        Viewport,
+        draw::{DrawList, Primitive},
+        pixelator::Pixelator,
+    },
 };
 
 pub struct Camera {
@@ -12,8 +16,8 @@ pub struct Camera {
     pub y: f32,
     pub scale: f32,
     pub target_scale: f32,
-    /// Camera.mat/inv retain the snapped projection after Pixelator restores
-    /// position. Input must unproject through that same last rendered view.
+    /// Camera.mat/inv retain the world projection after Pixelator and shake
+    /// restore position. Input unprojects through that same last drawn view.
     pub pixelated_view: Option<Viewport>,
 }
 impl Default for Camera {
@@ -73,6 +77,47 @@ impl Camera {
             width: width as f32 / self.scale,
             height: height as f32 / self.scale,
         }
+    }
+    /// Renderer.update adds world-unit shake after zoomLaunch, before Pixelator
+    /// saves and snaps the position. All world passes use this same projection.
+    pub fn begin_world_frame(
+        &mut self,
+        offset: Vec2,
+        screen: [u32; 2],
+        pixelate_bounds: Option<[f32; 2]>,
+        cutscene: bool,
+        land_scale: f32,
+    ) -> (Viewport, Option<Pixelator>) {
+        self.x += offset.x;
+        self.y += offset.y;
+        let mut view = self.display_view(screen[0], screen[1]);
+        let pixelator = pixelate_bounds.map(|bounds| {
+            let frame = Pixelator::draw_pixelate(
+                view,
+                self.target_scale,
+                bounds,
+                screen,
+                cutscene,
+                land_scale,
+            );
+            view = frame.view;
+            self.x = view.x;
+            self.y = view.y;
+            self.target_scale = frame.target_scale;
+            frame
+        });
+        self.pixelated_view =
+            (pixelator.is_some() || offset.x != 0.0 || offset.y != 0.0).then_some(view);
+        (view, pixelator)
+    }
+    pub fn end_world_frame(&mut self, pixelator: Option<&Pixelator>, offset: Vec2) {
+        if let Some(frame) = pixelator {
+            self.x = frame.previous_position[0];
+            self.y = frame.previous_position[1];
+            self.target_scale = frame.previous_scale;
+        }
+        self.x -= offset.x;
+        self.y -= offset.y;
     }
     pub fn world_point(&self, point: [f32; 2], width: u32, height: u32) -> [f32; 2] {
         if let Some(view) = self.pixelated_view {
@@ -223,5 +268,52 @@ impl Camera {
         for command in &mut list.commands {
             command.transform.mul_left(&correction);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shake_moves_the_current_projection_before_pixelation_then_restores_for_ui() {
+        let mut camera = Camera {
+            x: 10.5,
+            y: 20.25,
+            target_scale: 4.5,
+            ..Camera::default()
+        };
+        let screen = [802, 604];
+        let center = [401.0, 302.0];
+        let offset = Vec2::new(2.75, -1.5);
+        let (view, pixelator) = camera.begin_world_frame(offset, screen, None, false, 1.0);
+        assert_eq!([view.x, view.y], [13.25, 18.75]);
+        let mut list = DrawList::new();
+        list.rect(10.5, 20.25, 1.0, 1.0);
+        camera.project(&mut list, 802, 604);
+        camera.end_world_frame(pixelator.as_ref(), offset);
+        let Primitive::Quad(points) = &list.commands[0].primitive else {
+            unreachable!()
+        };
+        assert_eq!(points[0], [390.0, 308.0]);
+        assert_eq!([camera.x, camera.y], [10.5, 20.25]);
+        assert_eq!(camera.world_point(center, 802, 604), [13.25, 18.75]);
+
+        let (view, pixelator) =
+            camera.begin_world_frame(offset, screen, Some([1.5, 6.0]), true, 4.0);
+        assert_eq!([view.x, view.y], [13.0, 18.5]);
+        assert_eq!(
+            pixelator.as_ref().unwrap().previous_position,
+            [13.25, 18.75]
+        );
+        camera.end_world_frame(pixelator.as_ref(), offset);
+        assert_eq!(
+            [camera.x, camera.y, camera.target_scale],
+            [10.5, 20.25, 4.5]
+        );
+        assert_eq!(camera.world_point(center, 802, 604), [13.0, 18.5]);
+        let (view, _) = camera.begin_world_frame(Vec2::ZERO, screen, None, false, 1.0);
+        assert_eq!([view.x, view.y], [10.5, 20.25]);
+        assert_eq!(camera.world_point(center, 802, 604), [10.5, 20.25]);
     }
 }

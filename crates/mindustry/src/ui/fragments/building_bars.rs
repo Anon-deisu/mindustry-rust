@@ -22,6 +22,7 @@ use crate::{
 
 mod campaign;
 mod crafters;
+mod defense;
 mod diode;
 mod heat;
 mod mining;
@@ -39,7 +40,7 @@ enum BarKind {
     Mining(mining::MiningBarKind),
     Heat(heat::HeatBarKind),
     Campaign(campaign::CampaignBarKind),
-    TurretActivation,
+    Defense(defense::DefenseBarKind),
 }
 
 impl BarKind {
@@ -61,6 +62,7 @@ impl BarKind {
             Self::Mining(kind) => kind.clamp_initial(),
             Self::Heat(kind) => kind.clamp_initial(),
             Self::Campaign(kind) => kind.clamp_initial(),
+            Self::Defense(kind) => kind.clamp_initial(),
             _ => true,
         }
     }
@@ -164,38 +166,7 @@ impl BarKind {
             Self::Mining(kind) => mining::sample(kind, world, units, building, block, bundle),
             Self::Heat(kind) => heat::sample(kind, world, units, building, block, bundle),
             Self::Campaign(kind) => campaign::sample(kind, world, units, building, block, bundle),
-            Self::TurretActivation => {
-                let config = world.defense.base_turret_config(&building.block).unwrap();
-                let state = world
-                    .defense
-                    .base_turret_state(building.id)
-                    .or_else(|| {
-                        world
-                            .building_ref_parts(units)
-                            .find_payload(&building.reference)
-                            .and_then(|payload| payload.defense.as_deref())
-                            .and_then(|state| state.base_turret())
-                    })
-                    .unwrap();
-                let remaining = state.activation_timer;
-                let name = if remaining > 0.0 {
-                    bundle.format(
-                        "bar.activationtimer",
-                        &[&((remaining / 60.0).ceil() as i32).to_string()],
-                    )
-                } else {
-                    bundle.get("bar.activated").unwrap().to_owned()
-                };
-                Bar::new(
-                    name,
-                    if remaining > 0.0 {
-                        Pal::LIGHT_ORANGE
-                    } else {
-                        Pal::TECH_BLUE
-                    },
-                    1.0 - remaining / config.activation_time,
-                )
-            }
+            Self::Defense(kind) => defense::sample(kind, world, units, building, bundle),
         }
     }
 }
@@ -291,26 +262,11 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
             _ => {}
         }
     }
-    if let Some(handle) = world.defense.blocks.get(&building.block.object_id()) {
-        if matches!(
-            &*handle.borrow(),
-            crate::world::blocks::defense::runtime::DefenseBlock::TargetDummy(_)
-        ) {
-            kinds.retain(|(key, _)| key != "health");
-        }
-    }
-    if world
-        .defense
-        .base_turret_config(&building.block)
-        .is_some_and(|config| config.activation_time > 0.0)
-    {
-        put(
-            &mut kinds,
-            "activationtimer".to_owned(),
-            BarKind::TurretActivation,
-        );
-    }
-
+    apply_overrides(
+        &mut kinds,
+        defense::overrides(world, building),
+        BarKind::Defense,
+    );
     apply_overrides(
         &mut kinds,
         power::overrides(world, building),
@@ -431,6 +387,12 @@ impl BuildingBars {
                 }
                 BarKind::Special(power::PowerBarKind::DiodeFront) => {
                     diode::fraction(diode::Side::Front, world, units, building, block)
+                }
+                BarKind::Defense(defense::DefenseBarKind::Ammo) => {
+                    defense::ammo_fraction(world, units, building)
+                }
+                BarKind::Defense(defense::DefenseBarKind::Shield) => {
+                    defense::shield_fraction(world, units, building)
                 }
                 _ => {
                     let sampled = kind.sample(

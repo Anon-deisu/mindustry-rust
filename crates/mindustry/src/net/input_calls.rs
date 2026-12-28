@@ -375,41 +375,43 @@ pub fn call_input(
     call_input_detached(frame, world, units, combat, player, call, None)
 }
 
-/// InputHandler.pingLocation: one generated Call path supplies permission,
-/// network forwarding and the local ping presentation to native clients.
+/// MobileInput.tap sends a textless location ping. A client presents the
+/// marker only on receipt of the server's forwarded PingLocation.
 pub fn call_ping_location(
     frame: &mut UnitFrameContext<'_, '_>,
-    actor: Option<EntityId>,
+    actor: EntityId,
     x: f32,
     y: f32,
 ) -> io::Result<()> {
-    use crate::net::administration::{ActionType, PlayerAction};
-    let text: Option<&str> = None;
     if frame.services.net.server() {
-        let mut decision = action(actor, ActionType::PingLocation);
+        let mut decision = action(Some(actor), ActionType::PingLocation);
         decision.ping_x = x;
         decision.ping_y = y;
         if !allow_action(frame, &decision)? {
-            return Err(ValidateException::io(actor.unwrap(), "Player was not allowed to ping a location."));
+            return Err(ValidateException::io(
+                actor,
+                "Player was not allowed to ping a location.",
+            ));
         }
     }
-    if let (Some(actor), Some(local)) = (actor, frame.services.local_player_id)
+    if frame.services.net.invokes_locally(RpcId::PingLocation)
+        && let Some(local) = frame.services.local_player_id
         && frame.players.player(actor).team == frame.players.player(local).team
     {
         let player = frame.players.player_mut(actor);
         player.ping_x = x;
         player.ping_y = y;
         player.ping_time = 1.0;
-        player.ping_text = text.map(str::to_owned);
+        player.ping_text = None;
     }
     if frame.services.net.transmits(RpcId::PingLocation) {
         let packet = RpcPacket::new(RpcId::PingLocation, |output| {
             if frame.services.net.server() {
-                output.write_i32(actor.unwrap_or(-1))?;
+                output.write_i32(actor)?;
             }
             output.write_f32(x)?;
             output.write_f32(y)?;
-            type_io::write_string(output, text)
+            type_io::write_string(output, None)
         })?;
         frame.services.net.send_rpc(&packet)?;
     }

@@ -14,7 +14,7 @@ use crate::{
 };
 use mindustry::{
     arc::math::Vec2,
-    core::{State, Version},
+    core::State,
     game::{
         Gamemode, Rules, SaveExportRequest, Saves, Team,
         saves::{SaveBackend, SaveFrame, SavePreviewBackend},
@@ -179,7 +179,7 @@ impl super::Application {
                 hooks: &mut hooks,
                 custom_chunks: &mut self.custom_chunks,
                 entity_mapping: &self.entity_mapping,
-                build: Version::custom().build,
+                build: self.version.build,
                 mods: &mods,
                 sector_preset_name: sector_preset_name.as_deref(),
                 context_sector: None,

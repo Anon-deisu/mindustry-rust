@@ -16,6 +16,8 @@ use std::{
 // The view, scene callbacks, and UIApplicationMain all run on the main thread.
 // Keep the C ABI limited to scalars, the two repr(C) samples and UTF-8 strings.
 #[repr(i32)]
+#[expect(dead_code, reason = "MITick values are constructed by UIKit")]
+#[derive(Clone, Copy)]
 enum Tick {
     Connect,
     Draw,
@@ -25,6 +27,7 @@ enum Tick {
 }
 
 #[repr(i32)]
+#[expect(dead_code, reason = "MIMessage values are constructed by UIKit")]
 enum Message {
     KeyDown,
     KeyUp,
@@ -38,15 +41,18 @@ enum Message {
 #[repr(C)]
 struct Delegate {
     context: *const c_void,
-    tick: unsafe extern "C" fn(*const c_void, Tick, f64, Drawable),
+    tick: unsafe extern "C" fn(*const c_void, Tick, f64, Drawable) -> bool,
     touch: unsafe extern "C" fn(*const c_void, Touch),
     message: unsafe extern "C" fn(*const c_void, Message, i32, *const c_char),
 }
 
 unsafe extern "C" {
-    fn mi_application_main(callbacks: Delegate) -> i32;
+    fn mi_application_main(argc: i32, argv: *mut *mut c_char, callbacks: Delegate) -> i32;
     fn mi_log_crash(message: *const c_char);
     fn mi_is_pad() -> bool;
+    fn mi_machine() -> *const c_char;
+    fn mi_native_scale() -> f32;
+    fn mi_system_locale() -> *const c_char;
     fn mi_directory(index: i32) -> *const c_char;
     fn mi_export_name(
         title: *const c_char,
@@ -85,6 +91,24 @@ impl<C: IosClient> IosHost for UIKitHost<C> {
         } else {
             DeviceIdiom::Phone
         }
+    }
+
+    fn machine(&self) -> String {
+        unsafe { CStr::from_ptr(mi_machine()) }
+            .to_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn native_scale(&self) -> f32 {
+        unsafe { mi_native_scale() }
+    }
+
+    fn system_locale(&self) -> String {
+        unsafe { CStr::from_ptr(mi_system_locale()) }
+            .to_str()
+            .unwrap()
+            .to_owned()
     }
 
     fn assets_directory(&self) -> PathBuf {
@@ -203,15 +227,16 @@ unsafe extern "C" fn tick<C: IosClient>(
     kind: Tick,
     uptime: f64,
     drawable: Drawable,
-) {
+) -> bool {
     let application = unsafe { &*context.cast::<Application<C>>() };
     if let Err(error) = application.tick(kind, nanoseconds(uptime), drawable) {
-        application
-            .launcher
-            .borrow_mut()
-            .host
-            .show_error(&error.to_string());
+        let mut launcher = application.launcher.borrow_mut();
+        launcher.host.show_error(&error.to_string());
+        if matches!(kind, Tick::Connect) || !launcher.client_loaded {
+            return false;
+        }
     }
+    true
 }
 
 unsafe extern "C" fn touch<C: IosClient>(context: *const c_void, touch: Touch) {
@@ -240,8 +265,26 @@ unsafe extern "C" fn message<C: IosClient>(
 }
 
 /// Enter UIApplicationMain from the application's main thread. UIKit calls
-/// the supplied client only while the GLKView's ES3 context is current.
+/// the supplied client only while the GLKView's GLES context is current.
 pub fn run<C: IosClient>(client: C) -> i32 {
+    let mut args: Vec<_> = std::env::args_os()
+        .map(|arg| {
+            CString::new(arg.into_encoded_bytes())
+                .unwrap()
+                .into_bytes_with_nul()
+        })
+        .collect();
+    let mut argv: Vec<_> = args.iter_mut().map(|arg| arg.as_mut_ptr().cast()).collect();
+    argv.push(std::ptr::null_mut());
+    // The argument strings and the terminating null live for the entire run.
+    unsafe { run_from_main(client, args.len() as i32, argv.as_mut_ptr()) }
+}
+
+/// Entry for the Xcode target's C main.
+///
+/// # Safety
+/// Pass the main thread's original argc and argv, including argv[argc] == NULL.
+pub unsafe fn run_from_main<C: IosClient>(client: C, argc: i32, argv: *mut *mut c_char) -> i32 {
     std::panic::set_hook(Box::new(|info| {
         let message = CString::new(info.to_string()).unwrap();
         unsafe { mi_log_crash(message.as_ptr()) };
@@ -257,5 +300,5 @@ pub fn run<C: IosClient>(client: C) -> i32 {
         message: message::<C>,
     };
     // The delegate is installed only for this synchronous UIApplicationMain call.
-    unsafe { mi_application_main(delegate) }
+    unsafe { mi_application_main(argc, argv, delegate) }
 }

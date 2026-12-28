@@ -2,7 +2,6 @@
 // Source: core/src/mindustry/ui/dialogs/ModsDialog.java
 //! HTTP workers return owned bytes; Mods, settings and GPU resources stay on the app thread.
 use mindustry::{
-    core::Version,
     graphics::{draw::RegionSource, unit_icons::RgbaImage},
     modding::ModListing,
     ui::dialogs::mod_browser_dialog::{BrowserRelease, ModBrowserCommand},
@@ -100,7 +99,7 @@ impl super::Application {
             .cached_catalog()
             .map(|listings| listings.to_vec())
         {
-            self.ui.mods.set_updates(&listings, &Version::custom());
+            self.ui.mods.set_updates(&listings, &self.version);
         } else {
             self.mod_browser_command(ModBrowserCommand::FetchCatalog)?;
         }
@@ -316,7 +315,7 @@ impl super::Application {
                 repo: listing.repo.as_ref().unwrap().clone(),
                 is_java: listing.has_java,
                 release: listing
-                    .matching_game_release(&Version::custom())
+                    .matching_game_release(&self.version)
                     .map(|release| release.id.clone()),
                 force_enable: true,
             }
@@ -384,7 +383,7 @@ impl super::Application {
                 self.mod_catalog.fetching = false;
                 match result {
                     Ok(listings) => {
-                        self.ui.mods.set_updates(&listings, &Version::custom());
+                        self.ui.mods.set_updates(&listings, &self.version);
                         self.ui.mod_browser.set_catalog(listings);
                         let callbacks = std::mem::take(&mut self.mod_catalog.pending_dependencies);
                         for names in callbacks {
@@ -472,13 +471,13 @@ impl super::Application {
                                 &repo,
                                 &self.mods,
                                 &self.ui.settings.settings,
-                                &Version::custom(),
+                                &self.version,
                             );
                         } else {
                             self.ui.mods.operation_completed(
                                 &self.mods,
                                 &self.ui.settings.settings,
-                                &Version::custom(),
+                                &self.version,
                             );
                         }
                         self.ui

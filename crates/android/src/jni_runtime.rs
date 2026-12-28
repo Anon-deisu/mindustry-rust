@@ -14,12 +14,8 @@ use jni::{
     objects::{JIntArray, JObject, JObjectArray, JString},
     sys::{JNI_ERR, JNI_VERSION_1_6, jboolean, jfloat, jint, jlong},
 };
-use std::{
-    any::Any,
-    cell::RefCell,
-    io,
-    sync::Mutex,
-};
+use mindustry::input::Key;
+use std::{any::Any, cell::RefCell, io, sync::Mutex};
 
 /// Construct the game client with the current EGL context. The same instance
 /// supplies every MobileContext and renders the resulting world.
@@ -33,7 +29,9 @@ thread_local! {
     static LAUNCHER: RefCell<Option<Box<dyn Any>>> = const { RefCell::new(None) };
 }
 
-static CAUGHT_KEYS: Mutex<[bool; 189]> = Mutex::new([false; 189]);
+// The UI thread needs a synchronous key-consumption answer. Only a snapshot
+// crosses the thread boundary; it never borrows the GL-thread client.
+static CAUGHT_KEYS: Mutex<[bool; Key::ALL.len()]> = Mutex::new([false; Key::ALL.len()]);
 
 fn callback(mut env: JNIEnv, run: impl FnOnce(&mut JNIEnv) -> io::Result<()>) {
     if let Err(error) = run(&mut env) {
@@ -62,17 +60,7 @@ fn dispatch<C: AndroidApplication>(
     });
 }
 
-extern "system" fn catch_back(_: JNIEnv, _: JObject) -> jboolean {
-    let caught = CAUGHT_KEYS.lock().unwrap();
-    caught[mindustry::input::Key::Back as usize] as jboolean
-}
-
-extern "system" fn catch_key(
-    _: JNIEnv,
-    _: JObject,
-    code: jint,
-    alt: jboolean,
-) -> jboolean {
+extern "system" fn catch_key(_: JNIEnv, _: JObject, code: jint, alt: jboolean) -> jboolean {
     let caught = CAUGHT_KEYS.lock().unwrap();
     caught[android_key(code, alt != 0) as usize] as jboolean
 }
@@ -105,7 +93,14 @@ extern "system" fn configuration(_: JNIEnv, _: JObject) -> jint {
         | i32::from(CONFIGURATION.use_gl30) << 2
 }
 
-extern "system" fn create<C: AndroidApplication>(env: JNIEnv, activity: JObject, uri: JObject) {
+extern "system" fn create<C: AndroidApplication>(
+    env: JNIEnv,
+    activity: JObject,
+    uri: JObject,
+    width: jint,
+    height: jint,
+    gl30: jboolean,
+) {
     callback(env, |env| {
         let intent = (!uri.is_null())
             .then(|| intent_data(env, &uri))
@@ -114,7 +109,8 @@ extern "system" fn create<C: AndroidApplication>(env: JNIEnv, activity: JObject,
         let client = C::create(env, &activity)?;
         let host = JniAndroidHost::new(env, &activity, client).map_err(io::Error::other)?;
         let mut launcher = AndroidLauncher::new(host);
-        launcher.on_create(intent)?;
+        launcher.on_create(intent, gl30 != 0)?;
+        launcher.on_surface_changed(width, height)?;
         LAUNCHER.set(Some(Box::new(launcher)));
         Ok(())
     });
@@ -124,24 +120,33 @@ extern "system" fn resize<C: AndroidApplication>(env: JNIEnv, _: JObject, w: jin
     dispatch::<C>(env, |app, _| app.on_surface_changed(w, h));
 }
 
-extern "system" fn restore_gl<C: AndroidApplication>(env: JNIEnv, _: JObject) {
-    dispatch::<C>(env, |app, _| app.host.client.restore_gl());
+extern "system" fn restore_gl<C: AndroidApplication>(env: JNIEnv, _: JObject, gl30: jboolean) {
+    dispatch::<C>(env, |app, _| app.host.client.restore_gl(gl30 != 0));
 }
 
 extern "system" fn frame<C: AndroidApplication>(env: JNIEnv, _: JObject, time: jlong) {
     dispatch::<C>(env, |app, _| {
         app.on_frame(time as u64)?;
-        let mut caught = CAUGHT_KEYS.lock().unwrap();
-        for key in mindustry::input::Key::ALL {
-            caught[key as usize] = app.host.client.catch_key(key);
+        if app.accepts_input() {
+            let snapshot = Key::ALL.map(|key| app.host.client.catch_key(key));
+            *CAUGHT_KEYS.lock().unwrap() = snapshot;
         }
         Ok(())
     });
 }
 
-extern "system" fn focus_lost<C: AndroidApplication>(env: JNIEnv, _: JObject, time: jlong) {
-    dispatch::<C>(env, |app, _| app.on_focus_lost(time as u64));
-    CAUGHT_KEYS.lock().unwrap().fill(false);
+extern "system" fn focus<C: AndroidApplication>(
+    env: JNIEnv,
+    _: JObject,
+    focused: jboolean,
+    time: jlong,
+) {
+    dispatch::<C>(env, |app, _| {
+        app.on_focus_changed(focused != 0, time as u64)
+    });
+    if focused == 0 {
+        CAUGHT_KEYS.lock().unwrap().fill(false);
+    }
 }
 
 extern "system" fn pause<C: AndroidApplication>(env: JNIEnv, _: JObject, time: jlong) {
@@ -184,8 +189,7 @@ extern "system" fn key<C: AndroidApplication>(
     alt: jboolean,
 ) {
     dispatch::<C>(env, |app, _| {
-        let key = app.on_key(code, down != 0, alt != 0);
-        app.input.apply_key_event(key, down != 0);
+        app.on_key(code, down != 0, alt != 0);
         Ok(())
     });
 }
@@ -269,13 +273,12 @@ fn register<C: AndroidApplication>(env: &mut JNIEnv) -> JniResult<()> {
         "mindustry/android/AndroidLauncher",
         &[
             method!("nativeConfiguration", "()I", configuration),
-            method!("nativeCatchBack", "()Z", catch_back),
             method!("nativeCatchKey", "(IZ)Z", catch_key),
-            method!("nativeCreate", "(Landroid/net/Uri;)V", create::<C>),
-            method!("nativeRestoreGl", "()V", restore_gl::<C>),
+            method!("nativeCreate", "(Landroid/net/Uri;IIZ)V", create::<C>),
+            method!("nativeRestoreGl", "(Z)V", restore_gl::<C>),
             method!("nativeResize", "(II)V", resize::<C>),
             method!("nativeFrame", "(J)V", frame::<C>),
-            method!("nativeFocusLost", "(J)V", focus_lost::<C>),
+            method!("nativeFocus", "(ZJ)V", focus::<C>),
             method!("nativePause", "(J)V", pause::<C>),
             method!("nativeResume", "()V", resume::<C>),
             method!("nativeDestroy", "(J)V", destroy::<C>),

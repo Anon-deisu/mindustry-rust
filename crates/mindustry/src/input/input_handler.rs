@@ -114,6 +114,7 @@ impl InputHandler {
     pub const MAX_LENGTH: i32 = 100;
     pub const ITEM_TRANSFER_RANGE: f32 = 220.0;
     pub const PLAYER_SELECT_RANGE: f32 = 11.0;
+    pub const MOBILE_PLAYER_SELECT_RANGE: f32 = 17.0;
 
     /// Original InputHandler.inputLocks, including its two built-in live predicates.
     pub fn add_lock(&mut self, lock: impl Fn() -> bool + 'static) {
@@ -706,7 +707,18 @@ impl InputHandler {
         world: &World,
         units: &UnitWorld,
     ) -> bool {
-        (player.x - x).powi(2) + (player.y - y).powi(2) <= Self::PLAYER_SELECT_RANGE.powi(2)
+        self.can_tap_player_in_range(x, y, player, world, units, Self::PLAYER_SELECT_RANGE)
+    }
+    pub(super) fn can_tap_player_in_range(
+        &self,
+        x: f32,
+        y: f32,
+        player: &Player,
+        world: &World,
+        units: &UnitWorld,
+        range: f32,
+    ) -> bool {
+        (player.x - x).powi(2) + (player.y - y).powi(2) < range.powi(2)
             && !player.dead(world, units)
             && player.unit(world, units).unwrap().stack.amount > 0
             && self.block.is_none()
@@ -719,7 +731,18 @@ impl InputHandler {
         world: &World,
         units: &UnitWorld,
     ) -> bool {
-        if !self.can_tap_player(x, y, player, world, units) {
+        self.try_tap_player_in_range(x, y, player, world, units, Self::PLAYER_SELECT_RANGE)
+    }
+    pub(super) fn try_tap_player_in_range(
+        &mut self,
+        x: f32,
+        y: f32,
+        player: &Player,
+        world: &World,
+        units: &UnitWorld,
+        range: f32,
+    ) -> bool {
+        if !self.can_tap_player_in_range(x, y, player, world, units, range) {
             return false;
         }
         self.dropping_item = true;
@@ -750,13 +773,39 @@ impl InputHandler {
         frame: &mut UnitFrameContext<'_, '_>,
         paused: bool,
     ) -> std::io::Result<()> {
+        self.try_drop_items_in_range(
+            building,
+            x,
+            y,
+            player_handle,
+            world,
+            units,
+            combat,
+            frame,
+            paused,
+            Self::PLAYER_SELECT_RANGE,
+        )
+    }
+    pub(super) fn try_drop_items_in_range(
+        &mut self,
+        building: Option<EntityId>,
+        x: f32,
+        y: f32,
+        player_handle: &EntityHandle,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        paused: bool,
+        range: f32,
+    ) -> std::io::Result<()> {
         let player = frame.players.resolve_handle(player_handle);
         if player.dead(world, units) {
             return Ok(());
         }
         if !self.dropping_item
             || player.unit(world, units).unwrap().stack.amount <= 0
-            || self.can_tap_player(x, y, player, world, units)
+            || self.can_tap_player_in_range(x, y, player, world, units, range)
             || paused
         {
             self.dropping_item = false;

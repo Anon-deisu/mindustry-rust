@@ -234,10 +234,6 @@ impl<C: AndroidClient> AndroidHost for JniAndroidHost<C> {
             .i()
         })
     }
-    fn consume_intent_data(&mut self) -> io::Result<()> {
-        self.activity
-            .call(|env, activity| env.call_method(activity, "consumeIntent", "()V", &[])?.v())
-    }
     fn load_dex_jar_child_first(
         &mut self,
         jar: &Path,

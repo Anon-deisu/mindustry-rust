@@ -49,6 +49,11 @@ pub(crate) fn with_field<R>(
         }
     }
     let canonical = world.blocks.resolve_mut(reference);
+    if name == "clickSound"
+        && let Some(switch) = &mut canonical.switch
+    {
+        return operation(Field::SoundName(&mut switch.click_sound));
+    }
     if name == "replacement" && canonical.legacy.is_some() {
         return match &mut canonical.legacy {
             Some(crate::world::blocks::legacy::LegacyDefinition::UnitFactory { replacement }) => {
@@ -85,6 +90,9 @@ pub(crate) fn with_field<R>(
         return operation(definition.borrow_mut().block_field(canonical, name)?);
     }
     if let Some(definition) = world.logistics.definitions.get(&object_id).cloned() {
+        return operation(definition.borrow_mut().block_field(canonical, name)?);
+    }
+    if let Some(definition) = world.processors.definitions.get(&object_id).cloned() {
         return operation(definition.borrow_mut().block_field(canonical, name)?);
     }
     operation(canonical.field(name)?)

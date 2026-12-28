@@ -6,7 +6,7 @@ use mindustry::{
         TechTree,
         runtime_context::{self, RuntimeTechSaveContext},
     },
-    core::{Logic, Version, runtime_context::RuntimeServices},
+    core::{Logic, runtime_context::RuntimeServices},
     game::Saves,
     graphics::g3d::PlanetRenderer,
     input::InputHandler,
@@ -35,6 +35,7 @@ pub(super) struct CaptureSaveHost<'a> {
     pub custom_chunks: &'a mut CustomChunks,
     pub entity_mapping: &'a BTreeMap<i16, String>,
     pub maps: &'a [Map],
+    pub build: i32,
     pub mods: &'a Mods,
     pub input: &'a InputHandler,
     pub player_id: mindustry::EntityId,
@@ -103,7 +104,7 @@ impl CaptureSaveHost<'_> {
                             .unwrap()
                             .as_millis() as i64,
                         playtime: self.saves.get_total_playtime(),
-                        build: Version::custom().build,
+                        build: self.build,
                         mods: &mods,
                         sector_preset_name,
                         client: Some(SaveWriteClient {
@@ -183,6 +184,7 @@ impl crate::Application {
             custom_chunks: &mut self.custom_chunks,
             entity_mapping: &self.entity_mapping,
             maps: &self.ui.custom.list.maps,
+            build: self.version.build,
             mods: &self.mods,
             input: &self.desktop_input.handler,
             player_id: self.local_player_id,

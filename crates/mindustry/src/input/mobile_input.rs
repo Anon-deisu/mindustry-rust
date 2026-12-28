@@ -17,16 +17,13 @@ mod plans;
 mod tests;
 
 pub use self::action::MobileAction;
-pub use camera::MobileCamera;
-pub use gesture::{Gesture, GestureDetector, TouchEvent, TouchPhase};
-pub use host::*;
-pub use movement::{MobileTarget, PayloadTarget};
 use super::{DesktopInputEvent, InputHandler, InputState, KeyBindings, PlaceMode};
 use crate::{
     ContentId,
     arc::{
         events::EventListener,
         math::{Mathf, Vec2},
+        util::Interval,
     },
     core::{
         World,
@@ -35,12 +32,17 @@ use crate::{
     },
     ctype::{ContentRef, ContentValue},
     entities::{
-        CombatWorld, UnitRef, UnitWorld, comp::Player, entity_pool::EntityHandle, units::BuildPlanRef,
+        CombatWorld, UnitRef, UnitWorld, comp::Player, entity_pool::EntityHandle,
+        units::BuildPlanRef,
     },
     game::{GameState, Schematic, event_type::UnitDestroyEvent},
     ui::fragments::block_config_fragment::BlockConfigFragment,
     world::{BuildingRef, TILE_SIZE, build::BuildEnvironment, meta::VisibilityContext},
 };
+pub use camera::MobileCamera;
+pub use gesture::{Gesture, GestureDetector, TouchEvent, TouchPhase};
+pub use host::*;
+pub use movement::{MobileTarget, PayloadTarget};
 use std::{cell::Cell, io, rc::Rc};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -87,7 +89,13 @@ impl MobileContext<'_, '_, '_> {
     /// mutate Rules, so no BuildEnvironment survives their dispatch.
     pub fn with_build<R>(
         &mut self,
-        f: impl FnOnce(&mut InputHandler, &Player, &mut World, &mut UnitWorld, &BuildEnvironment<'_>) -> R,
+        f: impl FnOnce(
+            &mut InputHandler,
+            &Player,
+            &mut World,
+            &mut UnitWorld,
+            &BuildEnvironment<'_>,
+        ) -> R,
     ) -> R {
         f(
             self.handler,
@@ -109,7 +117,10 @@ impl MobileContext<'_, '_, '_> {
     }
 
     fn dead(&self) -> bool {
-        self.frame.players.resolve_handle(self.player).dead(self.world, self.units)
+        self.frame
+            .players
+            .resolve_handle(self.player)
+            .dead(self.world, self.units)
     }
 }
 
@@ -145,7 +156,7 @@ pub struct MobileInput {
     pub unit_tapped: Option<UnitRef>,
     pub building_tapped: Option<BuildingRef>,
     movement_scratch: Vec2,
-    last_control_tick: f64,
+    control_interval: Interval,
     destroy_watch: Option<DestroyWatch>,
 }
 
@@ -183,7 +194,7 @@ impl Default for MobileInput {
             unit_tapped: None,
             building_tapped: None,
             movement_scratch: Vec2::ZERO,
-            last_control_tick: 0.0,
+            control_interval: Interval::default(),
             destroy_watch: None,
         }
     }
@@ -202,21 +213,31 @@ impl DestroyWatch {
     fn install(events: &SimulationEventBus) -> Self {
         let fired = Rc::new(Cell::new(false));
         let signal = fired.clone();
-        let listener = EventListener::<SimulationEvents, UnitDestroyEvent>::new(move |_, ctx, event| {
-            let unit = ctx.unit(&event.unit);
-            if unit.is_player() && unit.local
-                && ctx.combat.as_ref().is_some_and(|scope| {
-                    ctx.units.unit_type(unit.type_id).weapons.iter().any(|weapon| {
-                        scope.combat.bullet_types[weapon.bullet as usize].kill_shooter
+        let listener =
+            EventListener::<SimulationEvents, UnitDestroyEvent>::new(move |_, ctx, event| {
+                let unit = ctx.unit(&event.unit);
+                if unit.is_player()
+                    && unit.local
+                    && ctx.combat.as_ref().is_some_and(|scope| {
+                        ctx.units
+                            .unit_type(unit.type_id)
+                            .weapons
+                            .iter()
+                            .any(|weapon| {
+                                scope.combat.bullet_types[weapon.bullet as usize].kill_shooter
+                            })
                     })
-                })
-            {
-                signal.set(true);
-            }
-            Ok(())
-        });
+                {
+                    signal.set(true);
+                }
+                Ok(())
+            });
         events.on(&listener);
-        Self { events: events.clone(), listener, fired }
+        Self {
+            events: events.clone(),
+            listener,
+            fired,
+        }
     }
 }
 
@@ -228,7 +249,9 @@ impl Drop for DestroyWatch {
 
 impl MobileInput {
     fn poll_destroyed(&mut self, ctx: &MobileContext<'_, '_, '_>) {
-        let watch = self.destroy_watch.get_or_insert_with(|| DestroyWatch::install(&ctx.frame.services.events));
+        let watch = self
+            .destroy_watch
+            .get_or_insert_with(|| DestroyWatch::install(&ctx.frame.services.events));
         if watch.fired.replace(false) {
             self.manual_shooting = false;
         }
@@ -251,11 +274,16 @@ impl MobileInput {
     }
 
     pub fn is_area_breaking(&self) -> bool {
-        self.mode == PlaceMode::Breaking && self.line_mode && self.drag_distance() >= 2.0 * TILE_SIZE
+        self.mode == PlaceMode::Breaking
+            && self.line_mode
+            && self.drag_distance() >= 2.0 * TILE_SIZE
     }
 
     fn drag_distance(&self) -> f32 {
-        self.cursor_world.dst_xy(self.line_start_x as f32 * TILE_SIZE, self.line_start_y as f32 * TILE_SIZE)
+        self.cursor_world.dst_xy(
+            self.line_start_x as f32 * TILE_SIZE,
+            self.line_start_y as f32 * TILE_SIZE,
+        )
     }
 
     pub fn reset(&mut self, handler: &mut InputHandler, player: &mut Player) {
@@ -274,7 +302,10 @@ impl MobileInput {
         handler.dropping_item = false;
         handler.command_rect = false;
         handler.line_plans.clear();
-        if matches!(self.mode, PlaceMode::SchematicSelect | PlaceMode::RebuildSelect) {
+        if matches!(
+            self.mode,
+            PlaceMode::SchematicSelect | PlaceMode::RebuildSelect
+        ) {
             self.mode = PlaceMode::None;
         }
     }
@@ -294,7 +325,11 @@ impl MobileInput {
 
     /// InputHandler.update runs before the mobile-specific mode, zoom and
     /// movement phases. Native hosts pass the same handler to UI and network.
-    fn update_handler(&mut self, ctx: &mut MobileContext<'_, '_, '_>, delta: f32) -> io::Result<()> {
+    fn update_handler(
+        &mut self,
+        ctx: &mut MobileContext<'_, '_, '_>,
+        delta: f32,
+    ) -> io::Result<()> {
         let player = ctx.frame.players.resolve_handle_mut(ctx.player);
         let handler = &mut *ctx.handler;
         if let Some(reference) = &handler.spectating {
@@ -312,7 +347,12 @@ impl MobileInput {
             handler.logic_cutscene_zoom = -1.0;
         }
         handler.item_deposit_cooldown -= delta / 60.0;
-        handler.validate_command_buildings(player.team, ctx.world, ctx.units, &ctx.frame.state.rules);
+        handler.validate_command_buildings(
+            player.team,
+            ctx.world,
+            ctx.units,
+            &ctx.frame.state.rules,
+        );
         if !handler.command_mode {
             handler.command_rect = false;
         }
@@ -323,7 +363,10 @@ impl MobileInput {
             handler.dropping_item = false;
         }
         if player.is_builder(ctx.world, ctx.units) {
-            player.unit_mut(ctx.world, ctx.units).unwrap().update_building = handler.is_building;
+            player
+                .unit_mut(ctx.world, ctx.units)
+                .unwrap()
+                .update_building = handler.is_building;
         }
         if handler.locked(ctx.scene.renderer_is_cutscene) {
             handler.block = None;
@@ -332,7 +375,8 @@ impl MobileInput {
         player.selected_rotation = handler.rotation;
         handler.was_shooting = player.shooting;
         handler.update_controlled_type(player, ctx.world, ctx.units, delta);
-        if dead && let Some(unit_type) = handler.controlled_type
+        if dead
+            && let Some(unit_type) = handler.controlled_type
             && ctx.units.unit_type(unit_type).player_controllable
         {
             let mut closest = None;
@@ -340,7 +384,10 @@ impl MobileInput {
             for i in 0..ctx.units.unit_group.size() {
                 let reference = ctx.units.unit_group.index(i);
                 let unit = ctx.units.resolve_ref(ctx.world, &reference, None);
-                if unit.team == player.team && unit.type_id == unit_type && !unit.dead && !unit.is_player()
+                if unit.team == player.team
+                    && unit.type_id == unit_type
+                    && !unit.dead
+                    && !unit.is_player()
                     && super::remote_control::player_controllable(ctx.world, ctx.units, &reference)
                 {
                     let distance = (unit.x - player.x).powi(2) + (unit.y - player.y).powi(2);
@@ -350,20 +397,29 @@ impl MobileInput {
                     }
                 }
             }
-            let tick = ctx.frame.state.tick;
             if let Some(unit) = closest
-                && (!ctx.frame.services.net.client() || tick - self.last_control_tick >= 70.0 || tick < self.last_control_tick)
+                && (!ctx.frame.services.net.client()
+                    || self.control_interval.get_first(70.0, ctx.world.time))
             {
-                self.last_control_tick = tick;
                 handler.recent_respawn_timer = 1.0;
-                super::remote_control::call_unit_control(ctx.frame, ctx.world, ctx.units, ctx.combat, Some(ctx.player.id()), Some(&unit))?;
+                super::remote_control::call_unit_control(
+                    ctx.frame,
+                    ctx.world,
+                    ctx.units,
+                    ctx.combat,
+                    Some(ctx.player.id()),
+                    Some(&unit),
+                )?;
             }
         }
         Ok(())
     }
 
     pub fn update(
-        &mut self, now_ns: u64, delta: f32, ctx: &mut MobileContext<'_, '_, '_>,
+        &mut self,
+        now_ns: u64,
+        delta: f32,
+        ctx: &mut MobileContext<'_, '_, '_>,
     ) -> io::Result<Vec<DesktopInputEvent>> {
         let mut events = Vec::new();
         self.update_state(ctx.handler, ctx.frame.state);
@@ -392,34 +448,43 @@ impl MobileInput {
             self.manual_shooting = false;
             self.payload_target = None;
         }
-        if locked || ctx.handler.block.is_some() || ctx.scene.has_field || self.has_schematic(ctx.handler) {
+        if locked
+            || ctx.handler.block.is_some()
+            || ctx.scene.has_field
+            || self.has_schematic(ctx.handler)
+        {
             ctx.handler.command_mode = false;
         }
         let team = ctx.frame.players.resolve_handle(ctx.player).team;
-        ctx.handler.validate_command_units(team, ctx.world, ctx.units);
+        ctx.handler
+            .validate_command_units(team, ctx.world, ctx.units);
         if !ctx.handler.command_mode {
             ctx.handler.command_buildings.clear();
             ctx.handler.command_units.borrow_mut().clear();
         }
         self.update_camera(ctx, locked, delta);
-        let pointer = if ctx.frame.services.settings.get_bool("keyboard") {
-            ctx.input.pointer
-        } else {
-            self.detector.position(0)
-        };
+        let pointer =
+            if self.detector.touched(0) && !ctx.frame.services.settings.get_bool("keyboard") {
+                self.detector.position(0)
+            } else {
+                ctx.input.pointer
+            };
         self.cursor_world = ctx.camera.world_point(pointer);
         if !dead && !ctx.frame.state.is_paused() && !locked {
             self.update_movement(ctx, self.cursor_world, delta)?;
         }
         self.update_modes(ctx, pointer, delta);
-        self.removals.retain(|plan| plan.borrow().anim_scale > 0.0001);
+        self.removals
+            .retain(|plan| plan.borrow().anim_scale > 0.0001);
         let player = ctx.frame.players.resolve_handle_mut(ctx.player);
         if player.shooting && !player.dead(ctx.world, ctx.units) {
             let unit = player.unit(ctx.world, ctx.units).unwrap();
             let def = ctx.units.unit_type(unit.type_id);
             let rules = &ctx.frame.state.rules;
             let editor = ctx.frame.state.is_editor();
-            if unit.actively_building(def, ctx.world, rules, editor) || unit.mining(def, ctx.world, rules, editor) {
+            if unit.actively_building(def, ctx.world, rules, editor)
+                || unit.mining(def, ctx.world, rules, editor)
+            {
                 player.shooting = false;
             }
         }
@@ -440,12 +505,19 @@ impl MobileInput {
         if block.is_some() {
             self.schematic_mode = false;
         }
-        if (!self.schematic_mode && matches!(self.mode, PlaceMode::SchematicSelect | PlaceMode::RebuildSelect))
+        if (!self.schematic_mode
+            && matches!(
+                self.mode,
+                PlaceMode::SchematicSelect | PlaceMode::RebuildSelect
+            ))
             || (!self.rebuild_mode && self.mode == PlaceMode::RebuildSelect)
         {
             self.mode = PlaceMode::None;
         }
-        if matches!(self.mode, PlaceMode::SchematicSelect | PlaceMode::RebuildSelect) {
+        if matches!(
+            self.mode,
+            PlaceMode::SchematicSelect | PlaceMode::RebuildSelect
+        ) {
             self.last_line_x = World::to_tile(self.cursor_world.x);
             self.last_line_y = World::to_tile(self.cursor_world.y);
             ctx.camera.auto_pan(pointer);
@@ -461,8 +533,8 @@ impl MobileInput {
                 ctx.camera.auto_pan(pointer);
                 self.cursor_world = ctx.camera.world_point(pointer);
             }
-            let (x,y) = self.tile_position(ctx, self.cursor_world);
-            if (self.last_line_x, self.last_line_y) != (x,y) && self.is_placing(ctx.handler) {
+            let (x, y) = self.tile_position(ctx, self.cursor_world);
+            if (self.last_line_x, self.last_line_y) != (x, y) && self.is_placing(ctx.handler) {
                 self.update_line(ctx, x, y);
             }
         } else {

@@ -68,7 +68,6 @@ pub struct LogicRuntime {
     pub unit_cache: HashMap<(crate::TeamId, ContentId), Vec<crate::entities::unit_ref::UnitRef>>,
     pub unit_timeouts: HashMap<EntityId, f32>,
     pub item_transfers: Vec<crate::logic::unit_control::LogicItemTransfer>,
-    pub emoji_codes: HashMap<(u8, ContentId), u16>,
     pub displays: Vec<EntityId>,
     /// Client presentation state written by privileged cutscene instructions.
     pub cutscene: LogicCutsceneState,
@@ -145,7 +144,6 @@ impl Default for LogicRuntime {
             unit_cache: HashMap::new(),
             unit_timeouts: HashMap::new(),
             item_transfers: Vec::new(),
-            emoji_codes: HashMap::new(),
             displays: Vec::new(),
             cutscene: LogicCutsceneState::default(),
             music_requests: Vec::new(),
@@ -248,6 +246,19 @@ impl LogicRuntime {
         };
         name.encode_utf16().collect()
     }
+    // MemoryBlock.sense and MemoryBuild.sense read the enclosing definition,
+    // while actual read/write bounds stay tied to the allocated memory arrays.
+    pub(crate) fn memory_capacity(&self, block: &ContentRef) -> f64 {
+        match self
+            .definitions
+            .get(&block.object_id())
+            .map(|definition| definition.borrow())
+            .as_deref()
+        {
+            Some(LogicDefinition::Memory(definition)) => definition.memory_capacity as f64,
+            _ => f64::NAN,
+        }
+    }
     /// Concrete LogicBlock-family Bullet collision overrides. A missing return
     /// value means this family does not override Building.collide.
     pub fn building_collides(&self, block: &Block) -> Option<bool> {
@@ -261,7 +272,7 @@ impl LogicRuntime {
             Some(LogicDefinition::Memory(_) | LogicDefinition::Message(_)) => {
                 Some(!block.privileged)
             }
-            _ if block.subclass.as_deref() == Some("SwitchBlock") => Some(!block.privileged),
+            _ if block.switch.is_some() => Some(!block.privileged),
             _ => None,
         }
     }
@@ -2642,7 +2653,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         }
         if kind == LAccess::Shoot {
             use crate::world::building_ref::{BuildingRefTarget, with_building_ref};
-            with_building_ref(self.world, self.units, reference, |target, world, _| {
+            with_building_ref(self.world, self.units, reference, |target, world, units| {
                 let turret = match target {
                     BuildingRefTarget::Live(id) => world.defense.turrets.states.get_mut(&id),
                     BuildingRefTarget::Payload(payload) => payload
@@ -2651,7 +2662,12 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                         .and_then(|state| state.turret.as_mut()),
                 };
                 if let Some(turret) = turret {
-                    turret.control_shoot(params[0].numf(), params[1].numf(), params[2].bool());
+                    turret.control_shoot(
+                        units,
+                        params[0].numf(),
+                        params[1].numf(),
+                        params[2].num(),
+                    );
                 }
             });
         }
@@ -2665,15 +2681,19 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                         reference.clone(),
                     ),
                 ),
+                Some(LogicObject::Bullet(reference)) => Some(
+                    crate::entities::units::weapon_mount::WeaponTargetRef::Bullet(reference.clone()),
+                ),
                 _ => None,
             };
             crate::world::blocks::defense::turrets::runtime::TurretRuntime::control_shoot_target(
                 self.world,
                 self.units,
                 self.combat,
+                &self.frame.state.rules,
                 reference,
                 target,
-                params[1].bool(),
+                params[1].num(),
                 self.runtime.delta,
             );
         }
@@ -3064,28 +3084,20 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         self.runtime.object_name(object, self.world, self.units)
     }
     fn emoji(&self, object: &LogicObject) -> Option<u16> {
-        match object {
-            LogicObject::Block(reference) => {
-                let name = &self.world.resolve_block(reference).name;
-                Some(
-                    self.frame
-                        .services
-                        .announcement_text
-                        .and_then(|text| text.icons.unicode(name))
-                        .map_or(0, |code| code as u16),
-                )
-            }
-            LogicObject::Content { kind, id } if matches!(kind, 0 | 4 | 5 | 6 | 7 | 9 | 13) => {
-                Some(
-                    self.runtime
-                        .emoji_codes
-                        .get(&(*kind, *id))
-                        .copied()
-                        .unwrap_or(0),
-                )
-            }
-            _ => None,
-        }
+        let key = object.unlockable_key()?;
+        let name = match object {
+            LogicObject::Block(reference) => &self.world.resolve_block(reference).name,
+            _ => self.frame.services.registry.name(key.content_type, key.id)?,
+        };
+        // Fonts.getUnicode uses the loaded icon table on both client and
+        // dedicated server, and returns zero for content without an icon.
+        Some(
+            self.frame
+                .services
+                .announcement_text
+                .and_then(|text| text.icons.unicode(name))
+                .map_or(0, |code| code as u16),
+        )
     }
     fn lookup_content(&self, kind: u8, id: i32) -> Option<LogicObject> {
         self.globals.lookup_content(kind, id)
@@ -3135,6 +3147,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     LAccess::Armor => block.armor as f64,
                     LAccess::Solid => f64::from(block.solid),
                     LAccess::Size => block.size as f64,
+                    LAccess::MemoryCapacity => self.runtime.memory_capacity(reference),
                     LAccess::ItemCapacity => block.item_capacity as f64,
                     LAccess::LiquidCapacity => block.liquid_capacity as f64,
                     LAccess::PowerCapacity => block
@@ -3805,10 +3818,7 @@ impl WorldLogicHost<'_, '_, '_> {
             LAccess::PayloadCount => {
                 payload_sequence.map_or(0.0, |payloads| payloads.total() as f64)
             }
-            LAccess::MemoryCapacity => match logic_state {
-                Some(LogicState::Memory(memory)) => memory.memory.len() as f64,
-                _ => f64::NAN,
-            },
+            LAccess::MemoryCapacity => self.runtime.memory_capacity(&base.block),
             LAccess::BufferSize => match logic_state {
                 Some(LogicState::Message(message)) => message.message.len() as f64,
                 Some(LogicState::Display(display)) => display.commands.len() as f64,
@@ -4091,8 +4101,8 @@ mod tests {
 
     #[test]
     fn cutscene_shake_is_global_and_uses_seconds_without_activating_pan() {
-        let asm = LAssembler::assemble("cutscene shake 5 0.25 0 0", true, &GlobalVars::new(1))
-            .unwrap();
+        let asm =
+            LAssembler::assemble("cutscene shake 5 0.25 0 0", true, &GlobalVars::new(1)).unwrap();
         let LInstruction::Cutscene { action, params } = &asm.instructions[0] else {
             unreachable!()
         };

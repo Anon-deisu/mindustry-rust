@@ -638,11 +638,34 @@ impl TurretBuild {
             (self.reload_counter / config.reload).clamp(0.0, 1.0)
         }
     }
-    pub fn control_shoot(&mut self, x: f32, y: f32, shooting: bool) {
-        if !self.controlled() {
+    /// Between turret updates a player can acquire or release the proxy.
+    /// Both control overloads test its current controller at the call site.
+    pub(super) fn begin_logic_shoot(
+        &mut self,
+        units: &crate::entities::UnitWorld,
+        shooting: f64,
+    ) -> bool {
+        if units
+            .block_units
+            .get(&self.control_unit_id)
+            .is_some_and(|proxy| proxy.unit.is_player())
+        {
+            return false;
+        }
+        self.logic_control_time = Turret::LOGIC_CONTROL_COOLDOWN;
+        self.logic_shooting =
+            shooting.abs() > f64::from(crate::arc::math::Mathf::FLOAT_ROUNDING_ERROR);
+        true
+    }
+    pub fn control_shoot(
+        &mut self,
+        units: &crate::entities::UnitWorld,
+        x: f32,
+        y: f32,
+        shooting: f64,
+    ) {
+        if self.begin_logic_shoot(units, shooting) {
             self.target_pos = Vec2::new(x * 8.0, y * 8.0);
-            self.logic_control_time = Turret::LOGIC_CONTROL_COOLDOWN;
-            self.logic_shooting = shooting;
         }
     }
     pub fn write_base(&self, output: &mut impl Write) -> std::io::Result<()> {

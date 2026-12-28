@@ -78,7 +78,7 @@ impl ServerRuntime {
         }
         settings.defaults("playerlimit", SettingValue::Int(30));
         settings.load()?;
-        let version = Version::custom();
+        let version = Version::load(&assets)?;
         let mut mods = mindustry::modding::mods::Mods::new(
             data_directory.join("mods"),
             data_directory.join("mods-cache"),
@@ -120,7 +120,7 @@ impl ServerRuntime {
             &mut loader.registry,
             &mut planets.all,
             Some(&assets),
-            -1,
+            version.build,
             None,
         )?;
         let mut logic = Logic::new(
@@ -815,7 +815,10 @@ impl ServerRuntime {
                     |server, net, logic| {
                         let mut services = mindustry::core::runtime_context::RuntimeServices {
                             announcements: None,
-                            announcement_text: None,
+                            announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
+                                bundle: &self.script_bundle,
+                                icons: &self.icons,
+                            }),
                             events: self.simulation_events.clone(),
                             script_runtime: Some(&mut self.scripts),
                             script_bundle: Some(&self.script_bundle),
@@ -1009,7 +1012,10 @@ impl ServerRuntime {
     ) -> io::Result<T> {
         let mut services = mindustry::core::runtime_context::RuntimeServices {
             announcements: None,
-            announcement_text: None,
+            announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
+                bundle: &self.script_bundle,
+                icons: &self.icons,
+            }),
             events: self.simulation_events.clone(),
             script_runtime: Some(&mut self.scripts),
             script_bundle: Some(&self.script_bundle),
@@ -1151,6 +1157,10 @@ impl ServerRuntime {
         ) -> io::Result<T>,
     ) -> io::Result<T> {
         let mut hooks = crate::save_hooks::ServerSaveHooks {
+            announcement_text: mindustry::ui::announcements::AnnouncementText {
+                bundle: &self.script_bundle,
+                icons: &self.icons,
+            },
             tree: &self.tree,
             planets: &mut self.planets,
             presets: &mut self.sector_presets,

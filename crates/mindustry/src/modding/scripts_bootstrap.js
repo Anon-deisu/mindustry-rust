@@ -211,6 +211,7 @@ var Call;
     // side receives only the hidden `NativeReceiver`; all field and method
     // access goes through the host provider for the current application scope.
     const hostMethodsFor = className => {
+        if (className === "arc.Input") return new Set(["mouseWorldX", "mouseWorldY"]);
         if (className === "arc.Settings") return new Set(["get", "has", "put", "remove", "getBool", "getInt", "getFloat", "getString"]);
         if (className === "arc.util.I18NBundle") return new Set(["get", "has"]);
         if (className === "mindustry.core.World") return new Set(["tile", "tileWorld", "buildWorld"]);

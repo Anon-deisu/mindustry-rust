@@ -4,12 +4,17 @@
 // Source: Arc/backends/backend-robovm/src/arc/backend/robovm/IOSGraphics.java
 // Source: core/src/mindustry/ClientLauncher.java
 // Source: core/src/mindustry/ui/FileChooser.java
+// Source: core/src/mindustry/core/Control.java
 use crate::ios_input::{IosInput, Touch, hid_key};
-use mindustry::arc::settings::Settings;
+pub use crate::startup::IosConfiguration;
+use crate::startup::Launch;
+use mindustry::arc::settings::SettingValue;
+use mindustry::core::State;
 use mindustry::input::{
-    Key, MobileAction,
+    Key, MobileAction, MobileContext,
     mobile_input::{MobileClient, MobileDriver},
 };
+use mindustry::ui::Ui;
 use mindustry::ui::file_chooser::FileChooser;
 pub use mindustry::ui::file_chooser::FileChooserParams;
 use std::{
@@ -28,16 +33,6 @@ pub enum DeviceIdiom {
 pub enum OrientationMask {
     All,
     Landscape,
-}
-
-pub struct IosConfiguration {
-    pub assets: PathBuf,
-    pub documents: PathBuf,
-    pub temporary: PathBuf,
-    pub settings: Settings,
-    pub scale_addition: f32,
-    pub use_gl30: bool,
-    pub script_optimization_level: i32,
 }
 
 #[repr(C)]
@@ -61,14 +56,14 @@ pub enum IosRequest {
     ShowKeyboard(bool),
 }
 
-/// The application owns the one simulation and draws into the current ES3
+/// The application owns the one simulation and draws into the current GLES
 /// framebuffer. ClientLoaded marks the point at which it can lend MobileContext.
 pub trait IosClient: MobileClient {
     fn initialize(&mut self, configuration: IosConfiguration) -> io::Result<()>;
     fn pause(&mut self) -> io::Result<()>;
     fn resume(&mut self) -> io::Result<()>;
     fn dispose(&mut self) -> io::Result<()>;
-    fn client_loaded(&self) -> bool;
+    fn ui(&mut self) -> &mut Ui;
     fn resize(&mut self, drawable: Drawable) -> io::Result<()>;
     fn render(
         &mut self,
@@ -77,7 +72,6 @@ pub trait IosClient: MobileClient {
     ) -> io::Result<Vec<IosRequest>>;
     fn key(&mut self, key: Key, down: bool) -> io::Result<()>;
     fn text(&mut self, text: &str) -> io::Result<()>;
-    fn localized(&self, key: &str) -> String;
     fn choose_result(&mut self, params: &FileChooserParams, files: &[PathBuf]) -> io::Result<()>;
     fn import_file(&mut self, file: &Path) -> io::Result<()>;
 }
@@ -86,6 +80,9 @@ pub trait IosHost {
     type Client: IosClient;
     fn client(&mut self) -> &mut Self::Client;
     fn device_idiom(&self) -> DeviceIdiom;
+    fn machine(&self) -> String;
+    fn native_scale(&self) -> f32;
+    fn system_locale(&self) -> String;
     fn assets_directory(&self) -> PathBuf;
     fn documents_directory(&self) -> PathBuf;
     fn local_storage_directory(&self) -> PathBuf;
@@ -103,6 +100,7 @@ enum Posted {
     Import(PathBuf),
     Chosen(FileChooserParams, Vec<PathBuf>),
     InstallLandscapeOverlay(u8),
+    FinishLaunch(u8),
 }
 
 #[derive(PartialEq, Eq)]
@@ -137,6 +135,8 @@ pub struct IosLauncher<H: IosHost> {
     forced: bool,
     overlay_installed: bool,
     overlay_visible: bool,
+    launch: Option<Launch>,
+    paused_by_scene: bool,
 }
 
 impl<H: IosHost> IosLauncher<H> {
@@ -153,62 +153,79 @@ impl<H: IosHost> IosLauncher<H> {
             forced: false,
             overlay_installed: false,
             overlay_visible: false,
+            launch: None,
+            paused_by_scene: false,
         }
     }
 
     pub fn create_application(&mut self, drawable: Drawable) -> io::Result<()> {
-        let documents = self.host.documents_directory();
-        let local = self.host.local_storage_directory();
-        let temporary = local.join("tmp");
-        fs::create_dir_all(&documents)?;
-        fs::create_dir_all(&local)?;
-        fs::create_dir_all(&temporary)?;
-        let mut settings = Settings::new();
-        settings.set_app_name("Mindustry");
-        settings.set_data_directory(local);
-        let config = IosConfiguration {
-            assets: self.host.assets_directory(),
-            documents,
-            temporary,
-            settings,
-            scale_addition: match self.host.device_idiom() {
-                DeviceIdiom::Pad => 0.5,
-                DeviceIdiom::Phone => -0.5,
-            },
-            use_gl30: drawable.gl30,
-            script_optimization_level: -1,
-        };
+        let (launch, config) = Launch::prepare(&self.host, drawable)?;
+        self.launch = Some(launch);
         self.host.client().initialize(config)
     }
 
     pub fn on_client_load(&mut self) {
-        if !self.client_loaded {
-            self.client_loaded = true;
-            self.posted.push_back(Posted::InstallLandscapeOverlay(2));
-        }
+        self.client_loaded = true;
+        let launch = self.launch.as_mut().unwrap();
+        let ui = self.host.client().ui();
+        launch.configure(ui);
+        self.drawable.unwrap().resize_ui(ui, launch.base_scale);
+        self.posted.push_back(Posted::InstallLandscapeOverlay(2));
+        self.posted.push_back(Posted::FinishLaunch(4));
     }
 
     pub fn scene_will_resign_active(&mut self, now_ns: u64) -> io::Result<()> {
         if matches!(self.scene, Scene::Active(_)) {
             self.scene = Scene::Paused;
-            for key in self.input.take_keys() {
-                let client = self.host.client();
-                client.input_state().key_up(key);
-                client.key(key, false)?;
-            }
-            self.input.cancel();
+            self.finish_launch()?;
             if self.client_loaded {
-                self.mobile.cancel(now_ns, self.host.client())?;
+                self.release_input(now_ns)?;
+                self.paused_by_scene = self.host.client().with_mobile_context(|ctx| {
+                    let pause = ctx.frame.state.is_playing() && background_pause(ctx);
+                    if pause {
+                        ctx.frame.set_state(ctx.world, ctx.units, State::Paused)?;
+                    }
+                    Ok(pause)
+                })?;
+                self.host.client().pause()?;
+                let prefs = &mut self.host.client().ui().settings.settings;
+                if prefs.modified() {
+                    prefs.force_save()?;
+                }
             }
-            self.host.client().pause()?;
         }
         Ok(())
+    }
+
+    fn release_input(&mut self, now_ns: u64) -> io::Result<()> {
+        let client = self.host.client();
+        for key in self.input.take_keys() {
+            client.input_state().key_up(key);
+            client.key(key, false)?;
+        }
+        self.input.cancel();
+        self.mobile.cancel(now_ns, client)
+    }
+
+    fn accepts_input(&self) -> bool {
+        self.client_loaded && !self.overlay_visible && matches!(self.scene, Scene::Active(_))
     }
 
     pub fn scene_did_become_active(&mut self) -> io::Result<()> {
         if self.scene == Scene::Paused {
             self.scene = Scene::Active(None);
-            self.host.client().resume()?;
+            if self.client_loaded {
+                if self.paused_by_scene {
+                    self.host.client().with_mobile_context(|ctx| {
+                        if ctx.frame.state.is_paused() && background_pause(ctx) {
+                            ctx.frame.set_state(ctx.world, ctx.units, State::Playing)?;
+                        }
+                        Ok(())
+                    })?;
+                    self.paused_by_scene = false;
+                }
+                self.host.client().resume()?;
+            }
         }
         Ok(())
     }
@@ -224,14 +241,23 @@ impl<H: IosHost> IosLauncher<H> {
 
     pub fn drawable_size_changed(&mut self, drawable: Drawable) -> io::Result<()> {
         if self.drawable != Some(drawable) {
-            self.host.client().resize(drawable)?;
             self.drawable = Some(drawable);
+            self.resize()?;
         }
         Ok(())
     }
 
+    fn resize(&mut self) -> io::Result<()> {
+        let drawable = self.drawable.unwrap();
+        let client = self.host.client();
+        if self.client_loaded {
+            drawable.resize_ui(client.ui(), self.launch.as_ref().unwrap().base_scale);
+        }
+        client.resize(drawable)
+    }
+
     pub fn touch(&mut self, touch: Touch) -> io::Result<()> {
-        if !self.client_loaded || !matches!(self.scene, Scene::Active(_)) {
+        if !self.accepts_input() {
             return Ok(());
         }
         if let Some(event) = self.input.touch(touch) {
@@ -241,6 +267,9 @@ impl<H: IosHost> IosLauncher<H> {
     }
 
     pub fn key(&mut self, usage: i32, down: bool) -> io::Result<()> {
+        if !self.accepts_input() {
+            return Ok(());
+        }
         if let Some(key) = hid_key(usage) {
             self.input.key(key, down);
             let client = self.host.client();
@@ -255,31 +284,24 @@ impl<H: IosHost> IosLauncher<H> {
     }
 
     pub fn insert_text(&mut self, text: &str) -> io::Result<()> {
-        self.host.client().text(text)
+        if self.accepts_input() {
+            self.host.client().text(text)?;
+        }
+        Ok(())
     }
 
     pub fn frame(&mut self, now_ns: u64) -> io::Result<()> {
-        if self.scene == Scene::Disposed {
-            return Ok(());
-        }
         let Some(delta_seconds) = self.scene.frame_delta(now_ns) else {
             return Ok(());
         };
-        if !self.client_loaded && self.host.client().client_loaded() {
-            self.on_client_load();
-        }
         if self.client_loaded {
-            self.process_posted()?;
+            self.process_posted(now_ns)?;
             let ticks = (delta_seconds * 60.0).clamp(0.0001, 4.0);
             self.mobile.update(now_ns, ticks, self.host.client())?;
         }
         let client = self.host.client();
         let requests = client.render(delta_seconds, &self.mobile.input)?;
-        let loaded = client.client_loaded();
         client.input_state().end_frame();
-        if loaded {
-            self.on_client_load();
-        }
         for request in requests {
             match request {
                 IosRequest::ClientLoaded => self.on_client_load(),
@@ -301,7 +323,7 @@ impl<H: IosHost> IosLauncher<H> {
         Ok(())
     }
 
-    fn process_posted(&mut self) -> io::Result<()> {
+    fn process_posted(&mut self, now_ns: u64) -> io::Result<()> {
         for _ in 0..self.posted.len() {
             match self.posted.pop_front().unwrap() {
                 Posted::Import(path) => self.host.client().import_file(&path)?,
@@ -313,10 +335,20 @@ impl<H: IosHost> IosLauncher<H> {
                         .push_back(Posted::InstallLandscapeOverlay(delay - 1));
                 }
                 Posted::InstallLandscapeOverlay(_) => self.overlay_installed = true,
+                Posted::FinishLaunch(delay) if delay > 1 => {
+                    self.posted.push_back(Posted::FinishLaunch(delay - 1));
+                }
+                Posted::FinishLaunch(_) => {
+                    self.resize()?;
+                    self.finish_launch()?;
+                }
             }
         }
         let visible = self.overlay_installed && self.forced && self.host.is_portrait();
         if self.overlay_visible != visible {
+            if visible {
+                self.release_input(now_ns)?;
+            }
             self.host.show_landscape_overlay(visible);
             self.overlay_visible = visible;
         }
@@ -324,14 +356,14 @@ impl<H: IosHost> IosLauncher<H> {
     }
 
     pub fn show_file_chooser(&mut self, params: FileChooserParams) {
+        let bundle = &self.host.client().ui().bundle;
+        let cancel = bundle.get("cancel").unwrap().to_owned();
         if params.open {
-            let title = self.host.client().localized("cancel");
             self.host
-                .present_document_browser(params.allow_multiple, &title);
+                .present_document_browser(params.allow_multiple, &cancel);
         } else {
-            let title = self.host.client().localized("filename");
-            let cancel = self.host.client().localized("cancel");
-            let accept = self.host.client().localized("ok");
+            let title = bundle.get("filename").unwrap().to_owned();
+            let accept = bundle.get("ok").unwrap().to_owned();
             self.host.ask_export_name(&title, &cancel, &accept);
         }
         self.chooser = Some(params);
@@ -358,10 +390,6 @@ impl<H: IosHost> IosLauncher<H> {
         self.posted.push_back(Posted::Chosen(params, files));
     }
 
-    pub fn cancel_document_browser(&mut self) {
-        self.chooser = None;
-    }
-
     pub fn cancel_file_chooser(&mut self) {
         self.chooser = None;
     }
@@ -377,6 +405,31 @@ impl<H: IosHost> IosLauncher<H> {
     pub fn open_url(&mut self, file: PathBuf) {
         self.posted.push_back(Posted::Import(file));
     }
+
+    fn finish_launch(&mut self) -> io::Result<()> {
+        let launch = self.launch.as_mut().unwrap();
+        if self.client_loaded {
+            let settings = &mut self.host.client().ui().settings.settings;
+            settings.put("lastBuild", SettingValue::Int(launch.version.build));
+            settings.put(
+                "lastBuildString",
+                SettingValue::String(launch.version.build_string()),
+            );
+        }
+        if let Some(marker) = launch.marker.take() {
+            fs::remove_file(marker)?;
+        }
+        Ok(())
+    }
+}
+
+fn background_pause(ctx: &MobileContext<'_, '_, '_>) -> bool {
+    ctx.frame
+        .services
+        .settings
+        .get_bool_or("backgroundpause", true)
+        && !ctx.frame.services.net.active()
+        && !ctx.frame.state.rules.pause_disabled
 }
 
 #[cfg(test)]

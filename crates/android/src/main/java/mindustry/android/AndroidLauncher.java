@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.opengl.GLSurfaceView;
 import android.os.Bundle;
 import android.telephony.TelephonyManager;
+import android.text.InputType;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -19,15 +20,14 @@ import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
-import android.text.InputType;
 import dalvik.system.DexClassLoader;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.HashMap;
-import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.egl.EGL10;
+import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.egl.EGLContext;
 import javax.microedition.khronos.egl.EGLDisplay;
 import javax.microedition.khronos.opengles.GL10;
@@ -40,13 +40,12 @@ public final class AndroidLauncher extends Activity
     }
 
     private native int nativeConfiguration();
-    private native boolean nativeCatchBack();
     private native boolean nativeCatchKey(int code, boolean alt);
-    private native void nativeCreate(Uri launch);
-    private native void nativeRestoreGl();
+    private native void nativeCreate(Uri launch, int width, int height, boolean gl30);
+    private native void nativeRestoreGl(boolean gl30);
     private native void nativeResize(int width, int height);
     private native void nativeFrame(long nowNs);
-    private native void nativeFocusLost(long nowNs);
+    private native void nativeFocus(boolean focused, long nowNs);
     private native void nativePause(long nowNs);
     private native void nativeResume();
     private native void nativeDestroy(long nowNs);
@@ -60,7 +59,9 @@ public final class AndroidLauncher extends Activity
     private GLSurfaceView surface;
     private int configuration;
     private int nextRequest = 43;
-    private volatile boolean created, running;
+    // Only the GL thread reads or writes these once the renderer is attached.
+    private boolean created, running, gl30;
+    private Uri launchUri;
     private final HashMap<String, ClassLoader> loaders = new HashMap<>();
 
     @Override
@@ -72,6 +73,7 @@ public final class AndroidLauncher extends Activity
             else System.exit(1);
         });
         super.onCreate(state);
+        launchUri = takeIntentData(getIntent());
         configuration = nativeConfiguration();
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         if ((configuration & 2) != 0) {
@@ -103,17 +105,17 @@ public final class AndroidLauncher extends Activity
                 };
             }
         };
+        surface.setEGLContextClientVersion(2);
         surface.setEGLConfigChooser(AndroidLauncher::chooseEglConfig);
         if ((configuration & 4) != 0) {
             surface.setEGLContextFactory(new GLSurfaceView.EGLContextFactory() {
                 @Override
-                public EGLContext createContext(EGL10 egl, EGLDisplay display,
-                                                javax.microedition.khronos.egl.EGLConfig config) {
+                public EGLContext createContext(EGL10 egl, EGLDisplay display, EGLConfig config) {
                     int[] attributes = {0x3098, 3, EGL10.EGL_NONE};
                     EGLContext context = egl.eglCreateContext(
                         display, config, EGL10.EGL_NO_CONTEXT, attributes);
-                    if (context != null && context != EGL10.EGL_NO_CONTEXT
-                        && egl.eglGetError() == EGL10.EGL_SUCCESS) {
+                    int result = egl.eglGetError();
+                    if (result == EGL10.EGL_SUCCESS && context != null && context != EGL10.EGL_NO_CONTEXT) {
                         return context;
                     }
                     attributes[1] = 2;
@@ -136,26 +138,23 @@ public final class AndroidLauncher extends Activity
         surface.requestFocus();
     }
 
-    private static javax.microedition.khronos.egl.EGLConfig chooseEglConfig(
-            EGL10 egl, EGLDisplay display) {
+    private static EGLConfig chooseEglConfig(EGL10 egl, EGLDisplay display) {
         int[] required = {
-                EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8,
-                EGL10.EGL_ALPHA_SIZE, 0, EGL10.EGL_DEPTH_SIZE, 16, EGL10.EGL_STENCIL_SIZE, 0,
-                EGL10.EGL_RENDERABLE_TYPE, 4, EGL10.EGL_SURFACE_TYPE, EGL10.EGL_WINDOW_BIT,
-                EGL10.EGL_NONE
+            EGL10.EGL_RED_SIZE, 4, EGL10.EGL_GREEN_SIZE, 4, EGL10.EGL_BLUE_SIZE, 4,
+            EGL10.EGL_RENDERABLE_TYPE, 4, EGL10.EGL_NONE
         };
         int[] count = new int[1];
         egl.eglChooseConfig(display, required, null, 0, count);
-        javax.microedition.khronos.egl.EGLConfig[] configs =
-            new javax.microedition.khronos.egl.EGLConfig[count[0]];
+        if (count[0] == 0) {
+            throw new IllegalArgumentException("No GLES2 EGL configurations");
+        }
+        EGLConfig[] configs = new EGLConfig[count[0]];
         egl.eglChooseConfig(display, required, configs, configs.length, count);
         int[] value = new int[1];
-        javax.microedition.khronos.egl.EGLConfig fallback = null;
-        for (javax.microedition.khronos.egl.EGLConfig config : configs) {
+        EGLConfig rgb565 = null;
+        for (EGLConfig config : configs) {
             egl.eglGetConfigAttrib(display, config, EGL10.EGL_DEPTH_SIZE, value);
             if (value[0] < 16) continue;
-            egl.eglGetConfigAttrib(display, config, EGL10.EGL_STENCIL_SIZE, value);
-            if (value[0] < 0) continue;
             egl.eglGetConfigAttrib(display, config, EGL10.EGL_RED_SIZE, value);
             int red = value[0];
             egl.eglGetConfigAttrib(display, config, EGL10.EGL_GREEN_SIZE, value);
@@ -165,11 +164,12 @@ public final class AndroidLauncher extends Activity
             egl.eglGetConfigAttrib(display, config, EGL10.EGL_ALPHA_SIZE, value);
             int alpha = value[0];
             if (red == 8 && green == 8 && blue == 8 && alpha == 0) return config;
-            if (fallback == null && red == 5 && green == 6 && blue == 5 && alpha == 0) {
-                fallback = config;
+            if (rgb565 == null && red == 5 && green == 6 && blue == 5 && alpha == 0) {
+                rgb565 = config;
             }
         }
-        return fallback;
+        if (rgb565 != null) return rgb565;
+        throw new IllegalArgumentException("No RGB888 or RGB565 framebuffer with a 16-bit depth buffer");
     }
 
     private void applyImmersiveMode() {
@@ -183,19 +183,23 @@ public final class AndroidLauncher extends Activity
 
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
-        if (!created) {
-            nativeCreate(getIntent().getData());
-            created = true;
-            running = true;
-        } else {
-            nativeRestoreGl();
-        }
+        // AndroidGraphics.setupGL selects the backend from the context that
+        // EGL actually created, even when GL30 was requested at startup.
+        gl30 = (configuration & 4) != 0 && gl.glGetString(GL10.GL_VERSION).startsWith("OpenGL ES 3.");
+        if (created) nativeRestoreGl(gl30);
     }
 
     @Override
     public void onSurfaceChanged(GL10 gl, int width, int height) {
         gl.glViewport(0, 0, width, height);
-        nativeResize(width, height);
+        if (!created) {
+            nativeCreate(launchUri, width, height, gl30);
+            launchUri = null;
+            created = true;
+            running = true;
+        } else {
+            nativeResize(width, height);
+        }
     }
 
     @Override
@@ -206,32 +210,26 @@ public final class AndroidLauncher extends Activity
     @Override
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused) {
-            applyImmersiveMode();
-        } else {
-            long time = System.nanoTime();
-            surface.queueEvent(() -> {
-                if (running) nativeFocusLost(time);
-            });
-        }
+        if (focused) applyImmersiveMode();
+        long time = System.nanoTime();
+        surface.queueEvent(() -> {
+            if (running) nativeFocus(focused, time);
+        });
     }
 
     @Override
     protected void onPause() {
         long time = System.nanoTime();
+        boolean finishing = isFinishing() || isChangingConfigurations();
         surface.queueEvent(() -> {
             if (running) {
-                if (isFinishing()) {
-                    nativeDestroy(time);
-                    created = false;
-                } else {
-                    nativePause(time);
-                }
                 running = false;
+                if (finishing) disposeClient(time);
+                else nativePause(time);
             }
         });
-        super.onPause();
         surface.onPause();
+        super.onPause();
     }
 
     @Override
@@ -248,8 +246,17 @@ public final class AndroidLauncher extends Activity
 
     @Override
     protected void onDestroy() {
-        if (running) surface.queueEvent(() -> nativeDestroy(System.nanoTime()));
+        // A stopped Activity can be destroyed without another onPause. Check
+        // creation on the same queue as the preceding pause/finish operation.
+        surface.queueEvent(() -> disposeClient(System.nanoTime()));
         super.onDestroy();
+    }
+
+    private void disposeClient(long time) {
+        if (!created) return;
+        nativeDestroy(time);
+        created = false;
+        running = false;
     }
 
     @Override
@@ -306,14 +313,12 @@ public final class AndroidLauncher extends Activity
                 nativeText(String.valueOf((char)unicode));
             }
         });
-        boolean caught = code == KeyEvent.KEYCODE_BACK ? nativeCatchBack()
-            : nativeCatchKey(code, alt);
-        return caught;
+        return code == 255 || (code == KeyEvent.KEYCODE_BACK && alt) || nativeCatchKey(code, alt);
     }
 
     @Override
     public void onBackPressed() {
-        if (nativeCatchBack()) {
+        if (nativeCatchKey(KeyEvent.KEYCODE_BACK, false)) {
             surface.queueEvent(() -> {
                 if (!running) return;
                 nativeKey(KeyEvent.KEYCODE_BACK, true, false);
@@ -327,13 +332,24 @@ public final class AndroidLauncher extends Activity
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        setIntent(intent);
-        Uri uri = intent.getData();
+        Uri uri = takeIntentData(intent);
         if (uri != null) {
             surface.queueEvent(() -> {
                 if (created) nativeIntent(uri);
+                else launchUri = uri;
             });
         }
+    }
+
+    // Consume the same Intent that supplied the URI on the Activity thread.
+    // A later intent must not be cleared when the client finally loads.
+    private Uri takeIntentData(Intent intent) {
+        Uri uri = intent.getData();
+        if (uri != null) {
+            intent.setAction(Intent.ACTION_MAIN).setData(null);
+            setIntent(intent);
+        }
+        return uri;
     }
 
     @Override
@@ -346,12 +362,16 @@ public final class AndroidLauncher extends Activity
         if (clip != null) {
             for (int i = 0; i < files.length; i++) files[i] = clip.getItemAt(i).getUri();
         }
-        surface.queueEvent(() -> nativeDocuments(request, ok, uri, files));
+        surface.queueEvent(() -> {
+            if (created) nativeDocuments(request, ok, uri, files);
+        });
     }
 
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
-        surface.queueEvent(() -> nativePermissions(request, results));
+        surface.queueEvent(() -> {
+            if (created) nativePermissions(request, results);
+        });
     }
 
     // Called by JniAndroidHost on the GL thread.
@@ -409,11 +429,6 @@ public final class AndroidLauncher extends Activity
         try (OutputStream output = getContentResolver().openOutputStream(Uri.parse(uri), mode)) {
             output.write(bytes);
         }
-    }
-
-    private void consumeIntent() {
-        Intent intent = getIntent();
-        runOnUiThread(() -> intent.setAction(Intent.ACTION_MAIN).setData(null));
     }
 
     private void loadJar(String jar, String optimized) {

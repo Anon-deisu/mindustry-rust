@@ -21,7 +21,7 @@ use mindustry::{
     arc::graphics::Color,
     content::{ContentRegistry, Planets, SectorPresets, TechTree},
     core::{
-        Logic, Version,
+        Logic,
         net_client::{NetClient, get_uuid},
         net_server::{AdminRequestResult, NetServer},
         runtime_context::{RuntimePlayerUnitResolver, RuntimeServices, UnitFrameContext},
@@ -217,6 +217,7 @@ impl NetworkReadHooks for DesktopReadHooks<'_> {
 struct DesktopClientContext<'a> {
     registry: &'a mut ContentRegistry,
     entity_mapping: &'a std::collections::BTreeMap<i16, String>,
+    build: i32,
     mods: &'a mindustry::modding::Mods,
     cache: &'a mut DataAssetCache,
     chunks: &'a mut CustomChunks,
@@ -372,6 +373,7 @@ impl DesktopClientContext<'_> {
             custom_chunks: self.chunks,
             entity_mapping: self.entity_mapping,
             maps: &self.ui.custom.list.maps,
+            build: self.build,
             mods: self.mods,
             input: self.input,
             player_id: *self.local_player,
@@ -1076,7 +1078,7 @@ impl super::Application {
                         self.local_player_id,
                         &address.to_string(),
                         &mut self.ui.settings.settings,
-                        &Version::custom(),
+                        &self.version,
                         &uuid,
                         &mods,
                         self.ui.menu.platform.mobile,
@@ -1140,13 +1142,14 @@ impl super::Application {
                 }
                 NetEvent::ConnectPacket { connection, packet } => {
                     let mods = self.mods.mod_strings();
+                    let version = self.version.clone();
                     if let Some(player) = self.with_simulation(|logic, services| {
                         NetServer::receive_connect_packet(
                             logic,
                             services,
                             connection,
                             packet,
-                            &Version::custom(),
+                            &version,
                             &mods,
                         )
                     })? {
@@ -1293,6 +1296,7 @@ impl super::Application {
             &mut DesktopClientContext {
                 registry: &mut self.content,
                 entity_mapping: &self.entity_mapping,
+                build: self.version.build,
                 mods: &self.mods,
                 cache: &mut self.asset_cache,
                 chunks: &mut self.custom_chunks,
@@ -1538,7 +1542,6 @@ impl super::Application {
     }
 
     fn network_host_data(&self) -> Host {
-        let version = Version::custom();
         let rules = &self.logic.state.rules;
         Host {
             name: self
@@ -1558,8 +1561,8 @@ impl super::Application {
                 self.logic.players.iter_group().count() as i32,
             ),
             player_limit: self.ui.settings.settings.get_int_or("playerlimit", 0),
-            version: version.build,
-            version_type: version.kind,
+            version: self.version.build,
+            version_type: self.version.kind.clone(),
             mode: rules.mode(),
             mode_name: rules.mode_name.clone(),
             ping: 0,

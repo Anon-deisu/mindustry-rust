@@ -32,7 +32,7 @@ pub(super) struct MobileUiState {
     console_messages: Vec<String>,
     console_history: Vec<String>,
     console_scroll: usize,
-    console_input_dialog: bool,
+    mobile_text_input: bool,
 }
 impl MobileUiState {
     // Arc ClickListener.touchDown/isVisualPressed: preserve taps shorter
@@ -54,6 +54,7 @@ pub(super) enum MobileButton {
     Schematics,
     PauseOrPlayers,
     ChatOrLibrary,
+    Respawn,
     ConsoleInput,
     ConsoleUp,
     ConsoleDown,
@@ -205,10 +206,19 @@ impl MobileLayout {
 }
 
 impl Application {
+    pub(super) fn cancel_mobile_buttons(&mut self) {
+        self.mobile_ui.press(None);
+        self.ui.hud.cancel_pointer();
+        self.ui.menus.cancel_pointer();
+        self.ui.tooltips.cancel_touch_focus();
+    }
+
     pub(super) fn sync_native_mobile_ui(&mut self) {
         let platform = self.ui.menu.platform;
         self.ui.hud.set_mobile_platform(platform);
-        if self.ui.settings.settings.get_bool("console") {
+        if !self.logic.state.is_game() || !self.ui.settings.settings.get_bool("console") {
+            self.ui.menu.console_shown = false;
+        } else {
             self.ui.hud.shown = true;
         }
         let pressed = match self.mobile_button {
@@ -224,7 +234,7 @@ impl Application {
         };
         self.ui.placement.set_mobile_input(
             self.mobile_input.is_some(),
-            self.ui.hud.shown() && self.logic.state.is_game() && !self.ui.menu.console_shown,
+            self.ui.hud.shown() && self.logic.state.is_game(),
             platform,
             &self.desktop_input.handler,
             &self.logic,
@@ -294,6 +304,11 @@ impl Application {
                 );
             }
         }
+        if let Some(native) = &self.mobile_input
+            && self.ui.placement.mobile_toolbar_shown()
+        {
+            self.add_mobile_toolbar(&mut layout, &native.input);
+        }
         if self.ui.menu.console_shown {
             for (index, (action, icon)) in [
                 (MobileButton::ConsoleInput, "chat"),
@@ -306,8 +321,8 @@ impl Application {
             .enumerate()
             {
                 let bounds = Bounds::new(
-                    left + index as f32 * 58.0 * scale,
-                    bottom,
+                    left + (index as f32 * 62.0 + 4.0) * scale,
+                    bottom + 4.0 * scale,
                     58.0 * scale,
                     58.0 * scale,
                 );
@@ -318,9 +333,9 @@ impl Application {
                     MobileButton::ConsoleDown => self.mobile_ui.console_scroll > 0,
                     _ => true,
                 };
-                layout
-                    .buttons
-                    .push(Control::new(action, bounds, icon).enabled(enabled));
+                let mut button = Control::new(action, bounds, icon).enabled(enabled);
+                button.style = "cleari";
+                layout.buttons.push(button);
             }
             return layout;
         }
@@ -329,45 +344,6 @@ impl Application {
         };
         let mobile = &native.input;
         let player = self.logic.players.player(self.local_player_id);
-        if self.ui.hud.shown() {
-            let button = |index, action, icon| {
-                Control::new(Input(action), self.ui.placement.toolbar_bounds(index), icon)
-            };
-            layout.buttons.push(
-                button(0, MobileAction::Break, "hammer").toggle(mobile.mode == PlaceMode::Breaking),
-            );
-            layout.buttons.push(
-                button(1, MobileAction::Diagonal, "diagonal")
-                    .toggle(settings.get_bool("swapdiagonal")),
-            );
-            let arrow = handler
-                .block
-                .as_ref()
-                .is_some_and(|block| self.logic.world.resolve_block(block).rotate);
-            let mut rotate = button(
-                2,
-                MobileAction::RotateOrCopy,
-                if arrow { "right" } else { "copy" },
-            )
-            .toggle(!arrow && mobile.schematic_mode);
-            if arrow {
-                rotate.rotation = handler.rotation as f32 * 90.0;
-            }
-            layout.buttons.push(rotate);
-            let repair = mobile.schematic_mode || mobile.rebuild_mode;
-            if !handler.select_plans.is_empty() || repair {
-                layout.buttons.push(
-                    button(
-                        3,
-                        MobileAction::Confirm,
-                        if repair { "wrench" } else { "ok" },
-                    )
-                    .toggle(mobile.rebuild_mode)
-                    .enabled(!player.dead(&self.logic.world, &self.logic.units)),
-                );
-            }
-        }
-
         if mobile.has_schematic(handler) {
             let can_save = mobile.last_schematic.as_ref().unwrap().file.is_none();
             layout.add_schematic(left, bottom, scale, can_save);
@@ -431,9 +407,45 @@ impl Application {
         layout
     }
 
+    fn add_mobile_toolbar(&self, layout: &mut MobileLayout, mobile: &mindustry::input::MobileInput) {
+        let handler = &self.desktop_input.handler;
+        let button = |index, action, icon| {
+            Control::new(MobileButton::Input(action), self.ui.placement.toolbar_bounds(index), icon)
+        };
+        layout.buttons.push(
+            button(0, MobileAction::Break, "hammer").toggle(mobile.mode == PlaceMode::Breaking),
+        );
+        layout.buttons.push(
+            button(1, MobileAction::Diagonal, "diagonal")
+                .toggle(self.ui.settings.settings.get_bool("swapdiagonal")),
+        );
+        let arrow = handler.block.as_ref().is_some_and(|block| self.logic.world.resolve_block(block).rotate);
+        let mut rotate = button(
+            2,
+            MobileAction::RotateOrCopy,
+            if arrow { "right" } else { "copy" },
+        ).toggle(!arrow && mobile.schematic_mode);
+        if arrow {
+            rotate.rotation = handler.rotation as f32 * 90.0;
+        }
+        layout.buttons.push(rotate);
+        let repair = mobile.schematic_mode || mobile.rebuild_mode;
+        if !handler.select_plans.is_empty() || repair {
+            let player = self.logic.players.player(self.local_player_id);
+            layout.buttons.push(
+                button(3, MobileAction::Confirm, if repair { "wrench" } else { "ok" })
+                    .toggle(mobile.rebuild_mode)
+                    .enabled(!player.dead(&self.logic.world, &self.logic.units)),
+            );
+        }
+    }
+
     pub(super) fn mobile_hit(&self, point: [f32; 2]) -> Option<MobileButton> {
         if !self.logic.state.is_game() || self.ui.has_dialog() {
             return None;
+        }
+        if self.ui.hud.mobile_player_hit(point, &self.logic) {
+            return Some(MobileButton::Respawn);
         }
         self.mobile_layout().hit(point).or_else(|| {
             self.ui
@@ -506,22 +518,13 @@ impl Application {
             list.color = WHITE;
             list.nine_patch("pane", bounds.rect(), scale);
         }
-        if layout.buttons.iter().any(|button| {
-            matches!(
-                button.action,
-                MobileButton::ConsoleInput
-                    | MobileButton::ConsoleUp
-                    | MobileButton::ConsoleDown
-                    | MobileButton::ConsoleFile
-                    | MobileButton::ConsoleClose
-            )
-        }) {
+        if self.ui.menu.console_shown {
             Self::draw_console(
                 &self.mobile_ui,
                 &self.ui,
                 list,
+                native.renderer.font_metrics(),
                 size.width as f32,
-                size.height as f32,
                 scale,
             );
         }
@@ -553,6 +556,7 @@ impl Application {
             MobileButton::Disabled => return Ok(actions),
             MobileButton::Input(action) => self.mobile_action(action)?,
             MobileButton::Placement(command) => self.mobile_command(command)?,
+            MobileButton::Respawn => self.clear_mobile_unit()?,
             MobileButton::Menu => actions = self.ui.paused_dialog.show(),
             MobileButton::Flip => {
                 if self.ui.settings.settings.get_bool("console") {
@@ -584,17 +588,20 @@ impl Application {
                 );
             }
             MobileButton::ChatOrLibrary => actions.push(UiAction::Database),
-            MobileButton::SaveSchematic => self.ui.menus.schematic_name(),
-            MobileButton::ConsoleInput => {
-                self.ui.menus.console_text_input();
-                self.mobile_ui.console_input_dialog = true;
+            MobileButton::SaveSchematic | MobileButton::ConsoleInput => {
+                if button == MobileButton::SaveSchematic {
+                    self.ui.menus.schematic_name();
+                } else {
+                    self.ui.menus.console_text_input();
+                }
+                self.mobile_ui.mobile_text_input = true;
                 self.native.as_ref().unwrap().window.set_ime_allowed(true);
             }
             MobileButton::ConsoleUp => {
                 self.mobile_ui.console_scroll += 1;
             }
             MobileButton::ConsoleDown => {
-                self.mobile_ui.console_scroll = self.mobile_ui.console_scroll.saturating_sub(1);
+                self.mobile_ui.console_scroll -= 1;
             }
             MobileButton::ConsoleFile => {
                 let request = mindustry::ui::file_chooser::FileChooser::open(["js"])
@@ -622,37 +629,28 @@ impl Application {
         mobile: &MobileUiState,
         ui: &mindustry::ui::Ui,
         list: &mut DrawList,
+        metrics: &impl TextMetrics,
         width: f32,
-        height: f32,
         scale: f32,
     ) {
-        let left = ui.menu.platform.margin_left;
-        let bottom = ui.menu.platform.margin_bottom;
-        let area = Bounds::new(
-            left + 4.0 * scale,
-            bottom + 58.0 * scale,
-            (width - left - ui.menu.platform.margin_right - 8.0 * scale).max(0.0),
-            (height - ui.menu.platform.margin_top - bottom - 126.0 * scale).max(0.0),
-        );
-        ui.styles.drawables["black6"].draw(list, area, scale, 1.0);
-        let line = 22.0 * scale;
-        let visible = (area.height / line) as usize;
-        let messages = &mobile.console_messages;
-        let start = mobile.console_scroll.min(messages.len());
-        let end = (start + visible).min(messages.len());
-        for (index, message) in messages[start..end].iter().enumerate() {
+        let left = ui.menu.platform.margin_left + 4.0 * scale;
+        let text_width = width - left - ui.menu.platform.margin_right - 4.0 * scale;
+        let mut y = ui.menu.platform.margin_bottom + 68.0 * scale;
+        for message in mobile.console_messages.iter().skip(mobile.console_scroll).take(30) {
+            let height = metrics.wrapped_height(message, FontKind::Default, scale, text_width);
+            list.color = Color { a: 0.7, ..Color::BLACK };
+            list.rect(left, y - 2.0, text_width + 4.0 * scale, height + 10.0 * scale);
+            y += height;
             list.color = WHITE;
             list.text_wrapped(
                 message,
-                [
-                    area.x + 4.0 * scale,
-                    area.y + area.height - index as f32 * line,
-                ],
-                area.width - 8.0 * scale,
+                [left + 2.0 * scale, y + 4.0 * scale],
+                text_width,
                 scale,
                 align::LEFT | align::TOP,
                 FontKind::Default,
             );
+            y += 10.0 * scale;
         }
     }
 
@@ -668,7 +666,7 @@ impl Application {
         }
         self.mobile_ui
             .console_messages
-            .insert(0, format!("[lightgray]> {text}").replace('[', "[["));
+            .insert(0, format!("[lightgray]> {}", text.replace('[', "[[")));
         if self
             .mobile_ui
             .console_history
@@ -692,7 +690,7 @@ impl Application {
             }
             let mut host = self.console_host(scripts.event_hub());
             let code = format!(
-                "var unit=Vars.player.unit();var player=Vars.player;var team=Vars.player.team();var core=Vars.player.core();var build=Vars.world.buildWorld(Core.input.mouseWorldX(),Core.input.mouseWorldY());var cursor=Vars.world.tileWorld(Core.input.mouseWorldX(),Core.input.mouseWorldY());\n{text}"
+                "var unit=Vars.player.unit();var player=Vars.player;var team=Vars.player.team();var core=Vars.player.core();var items=core===null?null:core.items;var build=Vars.world.buildWorld(Core.input.mouseWorldX(),Core.input.mouseWorldY());var cursor=Vars.world.tileWorld(Core.input.mouseWorldX(),Core.input.mouseWorldY());\n{text}"
             );
             Ok(scripts.run_console_with_runtime(&code, &mut host))
         })();
@@ -707,9 +705,9 @@ impl Application {
     }
 
     pub(super) fn sync_mobile_console_focus(&mut self) {
-        if self.mobile_ui.console_input_dialog && !self.ui.menus.shown() {
+        if self.mobile_ui.mobile_text_input && !self.ui.menus.editing_text() {
             self.native.as_ref().unwrap().window.set_ime_allowed(false);
-            self.mobile_ui.console_input_dialog = false;
+            self.mobile_ui.mobile_text_input = false;
         }
     }
 
@@ -792,6 +790,37 @@ impl Application {
                     &player,
                 ),
             }
+        })
+    }
+
+    fn clear_mobile_unit(&mut self) -> io::Result<()> {
+        let player = self.logic.players.player(self.local_player_id);
+        if player.dead(&self.logic.world, &self.logic.units) {
+            return Ok(());
+        }
+        let id = player.id;
+        self.with_input_simulation(|desktop, _, _, _, _, _, _, logic, services| {
+            let mut frame = UnitFrameContext {
+                state: &mut logic.state,
+                paths: &mut logic.pathfinder,
+                fog: &mut logic.fog,
+                players: &mut logic.players,
+                effects: &mut logic.effects,
+                spawner: &mut logic.spawner,
+                unit_physics: &mut logic.physics,
+                services,
+            };
+            mindustry::net::input_calls::call_unit_clear(
+                &mut frame,
+                &mut logic.world,
+                &mut logic.units,
+                &mut logic.combat,
+                Some(id),
+            )?;
+            desktop.handler.recent_respawn_timer = 1.0;
+            desktop.handler.controlled_type = None;
+            desktop.handler.dropping_item = false;
+            Ok(())
         })
     }
 

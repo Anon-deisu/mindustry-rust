@@ -346,6 +346,20 @@ impl HudFragment {
             height,
         )
     }
+    /// makeStatusTable's 120x80 player stack is actionable on mobile even
+    /// when the input backend is switched to keyboard and mouse.
+    pub fn mobile_player_hit(&self, point: [f32; 2], logic: &Logic) -> bool {
+        if !self.mobile || !self.shown() || logic.state.is_editor() || logic.state.is_menu() {
+            return false;
+        }
+        let skip = self.skip_bounds();
+        Bounds::new(
+            self.margin_left + 4.0 * self.scale,
+            skip.y + 4.0 * self.scale,
+            120.0 * self.scale,
+            80.0 * self.scale,
+        ).contains(point[0], point[1])
+    }
     fn draw_payloads(&self, list: &mut DrawList, logic: &Logic, unit: &crate::entities::Unit) {
         if unit.payload_used(&logic.world.blocks) <= 0.0 {
             return;
@@ -387,6 +401,10 @@ impl HudFragment {
             && !logic.state.is_editor()
             && !logic.state.is_menu()
             && self.skip_bounds().contains(point[0], point[1])
+    }
+    pub fn cancel_pointer(&mut self) {
+        self.pressed = false;
+        self.visual_pressed_until = 0;
     }
     pub fn input(&mut self, event: &UiInput, logic: &Logic) -> Vec<UiAction> {
         if let UiInput::PointerMoved { x, y } = event {

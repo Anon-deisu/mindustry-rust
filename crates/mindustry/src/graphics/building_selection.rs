@@ -139,41 +139,11 @@ pub fn draw_item_select(
     if world.production.draw_select(world, units, building, draw) {
         return true;
     }
-    if let Some(config) = world.defense.base_turret_config(&building.block) {
-        let color = crate::game::Team::get(building.team as i32).color;
-        if let Some(definition) = world.defense.turrets.blocks.get(&object_id) {
-            let turret = definition.borrow();
-            let state = world
-                .defense
-                .turrets
-                .states
-                .get(&building.id)
-                .or_else(|| {
-                    world
-                        .building_ref_parts(units)
-                        .find_payload(reference)
-                        .and_then(|payload| payload.defense.as_deref())
-                        .and_then(|state| state.turret.as_ref())
-                })
-                .unwrap();
-            let range = state.range(&turret, building, bullets);
-            crate::graphics::Drawf::dash_circle(draw, building.x, building.y, range, color);
-            if turret.draw_min_range {
-                let min_range = state.min_range(&turret, building, bullets);
-                crate::graphics::Drawf::dash_circle(draw, building.x, building.y, min_range, color);
-            }
-        } else {
-            crate::graphics::Drawf::dash_circle(draw, building.x, building.y, config.range, color);
-        }
+    if world
+        .defense
+        .draw_select(world, units, building, bullets, regions, draw)
+    {
         return true;
-    }
-    if let Some(definition) = world.defense.blocks.get(&object_id) {
-        let config = definition.borrow();
-        if let crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(config) = &*config
-        {
-            config.draw_select(building, draw);
-            return true;
-        }
     }
     if let Some(definition) = world.logistics.definitions.get(&object_id) {
         let config = definition.borrow();
@@ -278,6 +248,105 @@ pub fn draw_power_configure(
 #[cfg(test)]
 mod tests {
     use super::displayed_core_team;
+
+    #[test]
+    fn overdrive_selection_tracks_phase_range_and_highlights_only_boostable_allies() {
+        use crate::{
+            core::{Logic, World},
+            graphics::draw::{DrawList, Primitive, RegionSource, TextureRegion},
+            world::{
+                Block, BlockClass, BlockStore, Building, Definition,
+                blocks::{
+                    defense::{
+                        OverdriveProjector,
+                        runtime::{DefenseBlock, DefenseState},
+                    },
+                    environment::{AirBlock, EnvironmentBlock},
+                },
+            },
+        };
+
+        struct Regions;
+        impl RegionSource for Regions {
+            fn region(&self, name: &str) -> TextureRegion {
+                TextureRegion::new(name, 32.0, 32.0)
+            }
+            fn has_region(&self, name: &str) -> bool {
+                name == "block-select"
+            }
+            fn is_found(&self, region: &TextureRegion) -> bool {
+                self.has_region(&region.name)
+            }
+        }
+
+        let mut blocks = BlockStore::new();
+        let mut air = Block::new(0, "air");
+        let floor = AirBlock::new(&mut air);
+        let air = blocks.declare(air, BlockClass::AirBlock);
+        let mut base = Block::new(1, "overdrive");
+        let mut config = OverdriveProjector::new(&mut base);
+        config.range = 8.0;
+        config.phase_range_boost = 16.0;
+        let projector = blocks.declare(base, BlockClass::OverdriveProjector);
+        let target = blocks.declare(Block::new(2, "target"), BlockClass::Block);
+        let mut logic = Logic::new(World::new(blocks, 0, 0), vec![], 0);
+        let world = &mut logic.world;
+        world.environment.definitions.insert(
+            air.object_id(),
+            Definition::new(air, EnvironmentBlock::Air(floor)),
+        );
+        world
+            .defense
+            .register(&projector, DefenseBlock::Overdrive(config));
+        world.resize(5, 3);
+        for (x, team, reference) in [(1, 1, &projector), (2, 2, &target), (3, 1, &target)] {
+            let block = world.resolve_block(reference);
+            let mut building = Building::new(block, team, (0, 0), 0);
+            building.set_id(x);
+            building.set_tile(world.raw_tile(x, 1), block, 0);
+            let tile = world.tiles.getn_mut(x, 1);
+            tile.block = reference.clone();
+            tile.build = Some(building.object_ref());
+            world.buildings.insert(x, building);
+        }
+        let mut index = std::mem::take(&mut world.block_indexer);
+        index.world_loaded(world);
+        world.block_indexer = index;
+        for (phase_heat, count) in [(0.0, 0), (0.5, 4)] {
+            world.defense.states.insert(
+                1,
+                DefenseState::Overdrive {
+                    heat: 0.0,
+                    charge: 0.0,
+                    phase_heat,
+                    smooth_efficiency: 0.0,
+                    use_progress: 0.0,
+                },
+            );
+            let mut draw = DrawList::new();
+            assert!(super::draw_item_select(
+                world,
+                &logic.units,
+                &[],
+                &Regions,
+                &world.buildings[&1].reference,
+                &mut draw,
+            ));
+            let sprites = draw
+                .commands
+                .iter()
+                .filter_map(|command| match &command.primitive {
+                    Primitive::Sprite { region, center, .. } => Some((region.as_str(), *center)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(sprites, vec![("block-select", [24.0, 8.0]); count]);
+            assert!(matches!(
+                draw.commands[count].primitive,
+                Primitive::Polyline { .. }
+            ));
+        }
+    }
 
     #[test]
     fn core_edge_labels_match_overlay_team_selection() {

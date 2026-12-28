@@ -12,3 +12,4 @@ pub use android_launcher::{
 pub use jni;
 pub use jni_host::JniAndroidHost;
 pub use jni_runtime::AndroidApplication;
+pub use mindustry::input::mobile_input::{MobileClient, MobileDriver};

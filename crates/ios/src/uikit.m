@@ -8,10 +8,10 @@
 #import <QuartzCore/QuartzCore.h>
 #import <OpenGLES/ES2/gl.h>
 #import <GLKit/GLKit.h>
-#include <crt_externs.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <sys/utsname.h>
 
 typedef enum : int32_t { MIConnect, MIDraw, MIResignActive, MIBecomeActive, MITerminate } MITick;
 typedef enum : int32_t { MIBegan, MIMoved, MIEnded, MICancelled } MIPhase;
@@ -27,7 +27,7 @@ typedef struct {
 typedef struct { int32_t width, height, safeInsets[4]; bool gl30; } MIDrawable;
 typedef struct {
     const void *context;
-    void (*tick)(const void *, MITick, double, MIDrawable);
+    bool (*tick)(const void *, MITick, double, MIDrawable);
     void (*touch)(const void *, MITouch);
     void (*message)(const void *, MIMessage, int32_t, const char *);
 } MIDelegate;
@@ -47,6 +47,7 @@ static UIInterfaceOrientationMask orientations = UIInterfaceOrientationMaskAll;
 @property(nonatomic, strong) MIGameView *game;
 @property(nonatomic, strong) CADisplayLink *displayLink;
 @property(nonatomic, strong) UILabel *rotationPrompt;
+@property(nonatomic) BOOL initialized;
 - (void)terminate;
 @end
 
@@ -152,9 +153,9 @@ static MIDrawable drawable(GLKView *view) {
     };
 }
 
-static void tick(MITick kind, GLKView *view) {
+static bool tick(MITick kind, GLKView *view) {
     // UITouch.timestamp and systemUptime are both measured since boot.
-    client.tick(client.context, kind, NSProcessInfo.processInfo.systemUptime, drawable(view));
+    return client.tick(client.context, kind, NSProcessInfo.processInfo.systemUptime, drawable(view));
 }
 
 static NSString *copyDocument(NSURL *url) {
@@ -217,26 +218,32 @@ static void importDocument(NSURL *url) {
     self.game.contentScaleFactor = windowScene.screen.nativeScale;
     [self.game bindDrawable];
     glViewport(0, 0, (GLsizei)self.game.drawableWidth, (GLsizei)self.game.drawableHeight);
-    tick(MIConnect, self.game);
+    self.initialized = tick(MIConnect, self.game);
+    if (!self.initialized) return;
     [self scene:scene openURLContexts:options.URLContexts];
-    [self.game display];
     self.displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(drawFrame:)];
     self.displayLink.preferredFramesPerSecond = 60;
+    [self.game display];
     [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 - (void)drawFrame:(CADisplayLink *)link {
     [self.game display];
 }
 - (void)glkView:(GLKView *)view drawInRect:(CGRect)rect {
-    tick(MIDraw, view);
+    if (self.initialized && !tick(MIDraw, view)) {
+        self.initialized = NO;
+        [self.displayLink invalidate];
+    }
 }
 - (void)sceneWillResignActive:(UIScene *)scene {
+    if (!self.initialized) return;
     self.displayLink.paused = YES;
     [EAGLContext setCurrentContext:self.game.context];
     tick(MIResignActive, self.game);
     glFinish();
 }
 - (void)sceneDidBecomeActive:(UIScene *)scene {
+    if (!self.initialized) return;
     [EAGLContext setCurrentContext:self.game.context];
     tick(MIBecomeActive, self.game);
     self.displayLink.paused = NO;
@@ -247,7 +254,8 @@ static void importDocument(NSURL *url) {
 - (void)terminate {
     [self.displayLink invalidate];
     [EAGLContext setCurrentContext:self.game.context];
-    tick(MITerminate, self.game);
+    if (self.initialized) tick(MITerminate, self.game);
+    self.initialized = NO;
     glFinish();
     [EAGLContext setCurrentContext:nil];
     currentScene = nil;
@@ -283,7 +291,7 @@ static void importDocument(NSURL *url) {
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     application.idleTimerDisabled = YES;
     NSString *library = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES).firstObject;
-    directories = @[NSBundle.mainBundle.bundlePath,
+    directories = @[[NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"assets"],
         NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject,
         [library stringByAppendingPathComponent:@"local"]];
     return YES;
@@ -312,12 +320,12 @@ static void uncaughtException(NSException *exception) {
     NSLog(@"%@\n%@", exception, exception.callStackSymbols);
 }
 
-int32_t mi_application_main(MIDelegate delegate) {
+int32_t mi_application_main(int32_t argc, char **argv, MIDelegate delegate) {
     NSCAssert(NSThread.isMainThread, @"UIKit and EAGL application must start on the main thread");
     @autoreleasepool {
         client = delegate;
         NSSetUncaughtExceptionHandler(&uncaughtException);
-        int result = UIApplicationMain(*_NSGetArgc(), *_NSGetArgv(), nil, NSStringFromClass(MIApplication.class));
+        int result = UIApplicationMain(argc, argv, nil, NSStringFromClass(MIApplication.class));
         client = (MIDelegate){0};
         return result;
     }
@@ -329,6 +337,29 @@ void mi_log_crash(const char *message) {
 
 bool mi_is_pad(void) {
     return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
+}
+
+const char *mi_machine(void) {
+    static struct utsname device;
+    uname(&device);
+    return device.machine;
+}
+
+float mi_native_scale(void) {
+    return (float)currentScene.game.contentScaleFactor;
+}
+
+const char *mi_system_locale(void) {
+    static NSString *identifier;
+    NSLocale *language = [NSLocale localeWithLocaleIdentifier:NSLocale.preferredLanguages.firstObject];
+    if ([language.languageCode isEqualToString:@"zh"]) {
+        identifier = [language.scriptCode isEqualToString:@"Hant"] ? @"zh_TW" : @"zh_CN";
+    } else {
+        NSString *country = language.countryCode;
+        identifier = country ? [NSString stringWithFormat:@"%@_%@", language.languageCode, country]
+                             : language.languageCode;
+    }
+    return identifier.UTF8String;
 }
 
 const char *mi_directory(int32_t index) {

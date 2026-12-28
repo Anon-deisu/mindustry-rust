@@ -266,9 +266,9 @@ impl RegenProjectorBuild {
         &self,
         building: &Building,
         block: &RegenProjector,
-        targets: &[(&Building, &Block)],
-        selection_region: &TextureRegion,
-        time: f32,
+        world: &crate::core::World,
+        units: &crate::entities::UnitWorld,
+        regions: &dyn RegionSource,
         draw: &mut DrawList,
     ) {
         Drawf::dash_square(
@@ -278,18 +278,14 @@ impl RegenProjectorBuild {
             building.y,
             block.range as f32 * 8.0,
         );
-        let mut color = block.base_color;
-        color.a = Mathf::absin(time, 4.0, 1.0);
-        for (target, definition) in targets {
-            Drawf::selected(
-                draw,
-                target.tile_x(),
-                target.tile_y(),
-                definition.size,
-                definition.offset,
-                color,
-                selection_region,
-            );
-        }
+        super::runtime::DefenseRuntime::draw_projector_targets(
+            world,
+            self.targets
+                .iter()
+                .map(|reference| world.resolve_building_ref(units, reference, None)),
+            block.base_color,
+            regions,
+            draw,
+        );
     }
 }

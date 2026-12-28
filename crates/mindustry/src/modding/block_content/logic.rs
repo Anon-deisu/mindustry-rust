@@ -6,9 +6,13 @@ use crate::{
     core::World,
     ctype::ContentRef,
     io::json_reader::Jval,
-    modding::{block_content_fields::assign_declared, patch_fields::Field},
+    modding::{
+        block_content_fields::assign_declared,
+        patch_blocks::BlockPatch,
+        patch_fields::{Field, PatchObject},
+    },
     world::{
-        BlockClass,
+        Block, BlockClass,
         blocks::logic::{SwitchBlock, TileableLogicDisplay, runtime::LogicDefinition},
     },
 };
@@ -57,84 +61,90 @@ pub(super) fn read_field(
     registry: &ContentRegistry,
     warnings: &mut Vec<String>,
 ) -> Result<bool, String> {
-    if let Some(switch) = &mut world.blocks.resolve_mut(reference).switch {
-        match name {
-            "clickSound" => assign_declared(
-                Field::SoundName(&mut switch.click_sound),
-                value,
-                registry,
-                warnings,
-            )?,
-            "onRegion" => return Err(format!("Unmapped SwitchBlock field '{name}'")),
-            _ => return Ok(false),
+    if world.blocks.resolve(reference).switch.is_some() {
+        if name == "onRegion" {
+            return Err(format!("Unmapped SwitchBlock field '{name}'"));
         }
-        return Ok(true);
+        return Ok(false);
     }
     let mut definition = world.processors.definitions[&reference.object_id()].borrow_mut();
-    let field = match (&mut *definition, name) {
-        (LogicDefinition::Canvas(config), "padding") => Field::F32(&mut config.padding),
-        (LogicDefinition::Canvas(config), "canvasSize") => Field::I32(&mut config.canvas_size),
-        (LogicDefinition::Canvas(config), "bitsPerPixel") => {
-            Field::Usize(&mut config.bits_per_pixel)
-        }
-        (LogicDefinition::Canvas(config), "palette") => {
-            // Java stores packed RGBA8888 pixels in signed ints.
-            let mut palette = Vec::new();
-            assign_declared(Field::I32Vec(&mut palette), value, registry, warnings)?;
-            config.palette = palette.into_iter().map(|pixel| pixel as u32).collect();
-            return Ok(true);
-        }
+    match (&mut *definition, name) {
         (LogicDefinition::Canvas(config), "colorToIndex") => {
             config.color_to_index = color_index(value, registry, warnings)?;
-            return Ok(true);
         }
         (
             LogicDefinition::Canvas(_),
             "side1" | "side2" | "corner1" | "corner2" | "previewPixmap" | "previewTexture"
             | "tempBlend",
         ) => return Err(format!("Unmapped CanvasBlock field '{name}'")),
-        (LogicDefinition::Processor(config), "maxInstructionScale") => {
-            Field::I32(&mut config.max_instruction_scale)
-        }
-        (LogicDefinition::Processor(config), "instructionsPerTick") => {
-            Field::I32(&mut config.instructions_per_tick)
-        }
-        (LogicDefinition::Processor(config), "maxInstructionsPerTick") => {
-            Field::I32(&mut config.max_instructions_per_tick)
-        }
-        (LogicDefinition::Processor(config), "range") => Field::F32(&mut config.range),
-        (LogicDefinition::Memory(config), "memoryCapacity") => {
-            Field::Usize(&mut config.memory_capacity)
-        }
-        // @NoPatch only applies to DataPatcher, not declaration reads.
-        (LogicDefinition::Message(config), "maxTextLength") => {
-            Field::Usize(&mut config.max_text_length)
-        }
-        (LogicDefinition::Message(config), "maxNewlines") => Field::I32(&mut config.max_newlines),
-        (LogicDefinition::TileableDisplay(config), "maxDisplayDimensions") => {
-            Field::I32(&mut config.max_display_dimensions)
-        }
-        (LogicDefinition::TileableDisplay(config), "frameSize") => {
-            Field::I32(&mut config.frame_size)
-        }
         (LogicDefinition::TileableDisplay(_), "tileRegion" | "backRegion") => {
             return Err(format!("Unmapped TileableLogicDisplay field '{name}'"));
         }
-        (
-            LogicDefinition::Display(display)
-            | LogicDefinition::TileableDisplay(TileableLogicDisplay { display, .. }),
-            _,
-        ) => match name {
-            "maxSides" => Field::I32(&mut display.max_sides),
-            "displaySize" => Field::I32(&mut display.display_size),
-            "scaleFactor" => Field::F32(&mut display.scale_factor),
-            "backgroundColor" => Field::Color(&mut display.background_color),
-            _ => return Ok(false),
-        },
+        // @NoPatch only applies to DataPatcher, not declaration reads.
+        (LogicDefinition::Message(config), "maxTextLength") => {
+            assign_declared(
+                Field::Usize(&mut config.max_text_length),
+                value,
+                registry,
+                warnings,
+            )?;
+        }
         _ => return Ok(false),
-    };
-    assign_declared(field, value, registry, warnings)?;
+    }
     Ok(true)
+}
+
+// Deferred declarations and DataPatcher resolve the same objects and fields.
+impl BlockPatch for LogicDefinition {
+    fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
+        Ok(match (self, name) {
+            (LogicDefinition::Canvas(config), "padding") => Field::F32(&mut config.padding),
+            (LogicDefinition::Canvas(config), "canvasSize") => Field::I32(&mut config.canvas_size),
+            (LogicDefinition::Canvas(config), "bitsPerPixel") => {
+                Field::Usize(&mut config.bits_per_pixel)
+            }
+            (LogicDefinition::Canvas(config), "palette") => Field::PackedInts(&mut config.palette),
+            (LogicDefinition::Processor(config), "maxInstructionScale") => {
+                Field::I32(&mut config.max_instruction_scale)
+            }
+            (LogicDefinition::Processor(config), "instructionsPerTick") => {
+                Field::I32(&mut config.instructions_per_tick)
+            }
+            (LogicDefinition::Processor(config), "maxInstructionsPerTick") => {
+                Field::I32(&mut config.max_instructions_per_tick)
+            }
+            (LogicDefinition::Processor(config), "range") => Field::F32(&mut config.range),
+            (LogicDefinition::Memory(config), "memoryCapacity") => {
+                Field::Usize(&mut config.memory_capacity)
+            }
+            (LogicDefinition::Message(_), "maxTextLength") => {
+                return Err("Field 'maxTextLength' cannot be edited (@NoPatch)".into());
+            }
+            (LogicDefinition::Message(config), "maxNewlines") => {
+                Field::I32(&mut config.max_newlines)
+            }
+            (LogicDefinition::TileableDisplay(config), "maxDisplayDimensions") => {
+                Field::I32(&mut config.max_display_dimensions)
+            }
+            (LogicDefinition::TileableDisplay(config), "frameSize") => {
+                Field::I32(&mut config.frame_size)
+            }
+            (LogicDefinition::Light(config), "brightness") => Field::F32(&mut config.brightness),
+            (LogicDefinition::Light(config), "radius") => Field::F32(&mut config.radius),
+            (
+                LogicDefinition::Display(display)
+                | LogicDefinition::TileableDisplay(TileableLogicDisplay { display, .. }),
+                _,
+            ) => match name {
+                "maxSides" => Field::I32(&mut display.max_sides),
+                "displaySize" => Field::I32(&mut display.display_size),
+                "scaleFactor" => Field::F32(&mut display.scale_factor),
+                "backgroundColor" => Field::Color(&mut display.background_color),
+                _ => return base.field(name),
+            },
+            _ => return base.field(name),
+        })
+    }
 }
 
 // Arc Json.readValue reflects IntIntMap fields, unlike the ObjectIntMap key/value
@@ -244,6 +254,108 @@ mod tests {
             .created(&build.reference, &reference, false);
         world.buildings.insert(build.id, build);
         (world, reference)
+    }
+
+    #[test]
+    fn patch_updates_live_logic_definitions_and_restores_them_in_place() {
+        use crate::{
+            content::{Blocks, SectorPresets},
+            core::ContentLoader,
+            modding::{
+                data::PatchAsset,
+                data_patcher::{DataPatcher, PatchContext},
+            },
+        };
+        let mut loader = ContentLoader::new();
+        let mut base = loader.create_base_content().unwrap();
+        let memory = base.world.block_ref(Blocks::MEMORY_CELL);
+        let definition = |block| {
+            base.world.processors.definitions[&base.world.block_ref(block).object_id()].clone()
+        };
+        let message = definition(Blocks::MESSAGE);
+        let processor = definition(Blocks::MICRO_PROCESSOR);
+        let tile = definition(Blocks::TILE_LOGIC_DISPLAY);
+        let canvas = definition(Blocks::CANVAS);
+        let values = || {
+            let LogicDefinition::Message(msg) = &*message.borrow() else {
+                unreachable!()
+            };
+            let LogicDefinition::Processor(cpu) = &*processor.borrow() else {
+                unreachable!()
+            };
+            let LogicDefinition::TileableDisplay(panel) = &*tile.borrow() else {
+                unreachable!()
+            };
+            let LogicDefinition::Canvas(canvas) = &*canvas.borrow() else {
+                unreachable!()
+            };
+            (
+                msg.max_newlines,
+                msg.max_text_length,
+                cpu.instructions_per_tick,
+                panel.frame_size,
+                panel.display.display_size,
+                canvas.palette.clone(),
+            )
+        };
+        let original = values();
+        let mut context = PatchContext {
+            world: &mut base.world,
+            units: None,
+            combat: None,
+            registry: &mut loader.registry,
+            planets: &mut base.planets,
+            sector_presets: &mut SectorPresets {
+                all: vec![],
+                submissions: Default::default(),
+            },
+            headless: true,
+            editor: false,
+            planet: None,
+            world_lifecycle: None,
+            content_array_fix: Default::default(),
+        };
+        let mut patcher = DataPatcher::default();
+        let mut patches = vec![PatchAsset::new(
+            "block.memory-cell.memoryCapacity: 99\n\
+             block.message.maxNewlines: 5\n\
+             block.message.maxTextLength: 17\n\
+             block.micro-processor.instructionsPerTick: 3\n\
+             block.tile-logic-display.frameSize: 4\n\
+             block.tile-logic-display.displaySize: 38\n\
+             block.canvas.palette: [-1, 10, 20, 30]\n\
+             block.canvas.palette.1: -2"
+                .into(),
+            || "logic".into(),
+        )];
+        let report = patcher.apply(&mut patches, &mut [], &mut context).unwrap();
+        assert!(report.unimplemented.is_empty(), "{report:?}");
+        assert_eq!(report.warnings.len(), 1, "{report:?}");
+        assert!(report.warnings[0].contains("@NoPatch"));
+        assert_eq!(
+            values(),
+            (
+                5,
+                original.1,
+                3,
+                4,
+                38,
+                vec![u32::MAX, u32::MAX - 1, 20, 30]
+            )
+        );
+        assert_eq!(context.world.processors.memory_capacity(&memory), 99.0);
+        let build = Building::new(context.world.resolve_block(&memory), 1, (0, 0), 0);
+        context
+            .world
+            .processors
+            .created(&build.reference, &memory, false);
+        patcher.unapply(&mut context).unwrap();
+        assert_eq!(values(), original);
+        assert_eq!(context.world.processors.memory_capacity(&memory), 64.0);
+        let LogicState::Memory(state) = &context.world.processors.states[&build.id] else {
+            unreachable!()
+        };
+        assert_eq!(state.memory.len(), 99);
     }
 
     #[test]

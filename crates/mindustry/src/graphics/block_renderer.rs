@@ -5,7 +5,7 @@
 // Source: core/src/mindustry/world/blocks/environment/StaticWall.java
 //! World terrain, building visibility and block draw dispatch.
 use super::{
-    Drawf, Layer, Lod,
+    Drawf, Layer, Lod, Pal,
     cache_layer::CacheLayer,
     draw::{DrawList, RegionSource},
     floor_renderer::{FloorRenderer, Viewport},
@@ -17,7 +17,8 @@ use crate::{
         math::{Mathf, Rand, geom::Rect},
     },
     core::{World, WorldEvent},
-    game::{Rules, Team, fog_control::FogControl},
+    entities::CombatWorld,
+    game::{GameState, Rules, Team, fog_control::FogControl},
     world::{Block, Building, TILE_SIZE, Tile},
 };
 use std::collections::BTreeSet;
@@ -53,6 +54,7 @@ pub struct BlockRenderer {
     darkness_base: Option<(DarknessBase, bool)>,
     dark_events: BTreeSet<(i32, i32)>,
     environment_lights: BTreeSet<usize>,
+    tile_with_consumer_view: Vec<crate::EntityId>,
     restore_visibility: bool,
     pub floor: FloorRenderer,
     pub lod: Lod,
@@ -71,6 +73,7 @@ impl Default for BlockRenderer {
             darkness_base: None,
             dark_events: BTreeSet::new(),
             environment_lights: BTreeSet::new(),
+            tile_with_consumer_view: Vec::new(),
             restore_visibility: false,
             floor: FloorRenderer::new(),
             lod: Lod::default(),
@@ -309,6 +312,8 @@ impl BlockRenderer {
         rules: &Rules,
         editor: bool,
         animate_shields: bool,
+        bundle: &crate::ui::Bundle,
+        ui_scale: f32,
         emit: &mut impl FnMut(
             &World,
             &crate::entities::UnitWorld,
@@ -340,8 +345,11 @@ impl BlockRenderer {
             rules,
             editor,
             animate_shields,
+            bundle,
+            ui_scale,
             payload_draw,
             rules.default_team,
+            None,
             |_, _| true,
         )
     }
@@ -353,13 +361,14 @@ impl BlockRenderer {
         view: Viewport,
         draw: &mut DrawList,
         fog: &FogControl,
-        rules: &Rules,
+        game: &GameState,
+        combat: &CombatWorld,
         player_team: crate::TeamId,
-        campaign: bool,
         delta: f32,
-        paused: bool,
-        editor: bool,
+        draw_status: bool,
         animate_shields: bool,
+        bundle: &crate::ui::Bundle,
+        ui_scale: f32,
         emit: &mut impl FnMut(
             &World,
             &crate::entities::UnitWorld,
@@ -373,6 +382,9 @@ impl BlockRenderer {
             &mut DrawList,
         ) -> Result<(), String>,
     ) -> Result<(), String> {
+        let rules = &game.rules;
+        let campaign = game.is_campaign();
+        let paused = game.is_paused();
         let visible = |world: &World, build: &Building| {
             !world
                 .defense
@@ -395,10 +407,13 @@ impl BlockRenderer {
             delta,
             paused,
             rules,
-            editor,
+            game.is_editor(),
             animate_shields,
+            bundle,
+            ui_scale,
             payload_draw,
             player_team,
+            draw_status.then_some((game, combat)),
             visible,
         )
     }
@@ -414,6 +429,8 @@ impl BlockRenderer {
         rules: &Rules,
         editor: bool,
         animate_shields: bool,
+        bundle: &crate::ui::Bundle,
+        ui_scale: f32,
         payload_draw: &mut impl FnMut(
             &mut World,
             &mut crate::entities::UnitWorld,
@@ -433,8 +450,11 @@ impl BlockRenderer {
             rules,
             editor,
             animate_shields,
+            bundle,
+            ui_scale,
             payload_draw,
             rules.default_team,
+            None,
             |_, _| true,
         )
     }
@@ -450,6 +470,8 @@ impl BlockRenderer {
         rules: &Rules,
         editor: bool,
         animate_shields: bool,
+        bundle: &crate::ui::Bundle,
+        ui_scale: f32,
         payload_draw: &mut impl FnMut(
             &mut World,
             &mut crate::entities::UnitWorld,
@@ -458,10 +480,13 @@ impl BlockRenderer {
             &mut DrawList,
         ) -> Result<(), String>,
         player_team: crate::TeamId,
+        status: Option<(&GameState, &CombatWorld)>,
         visible: impl Fn(&World, &Building) -> bool,
     ) -> Result<(), String> {
         use crate::world::blocks::distribution::runtime::LogisticsRuntime;
         self.logic_draw_requests.clear();
+        self.tile_with_consumer_view.clear();
+        let status = status.filter(|_| self.lod.l2);
         let mut bounds = view.bounds();
         bounds.grow(TILE_SIZE * 2.0);
         let mut hitbox = Rect::default();
@@ -589,12 +614,27 @@ impl BlockRenderer {
                 )
                 });
             payload_result?;
-            let tile = world.tiles.geti(tile_index);
-            let block = world.blocks.resolve(&block_id);
             if !handled {
-                Self::draw_default_tile(world, tile, regions, draw);
+                Self::draw_default_tile(world, world.tiles.geti(tile_index), regions, draw);
+            }
+            if let Some(id) = build_id {
+                crate::world::blocks::defense::runtime::DefenseRuntime::draw_visible_overlay(
+                    world,
+                    units,
+                    id,
+                    regions,
+                    draw,
+                    self.lod,
+                    delta,
+                    paused,
+                    animate_shields,
+                    bundle,
+                    ui_scale,
+                );
             }
             draw.reset();
+            let tile = world.tiles.geti(tile_index);
+            let block = world.blocks.resolve(&block_id);
             if block.custom_shadow && !world.environment.draws_own_shadow(&block_id) {
                 draw.z = Layer::BLOCK - 1.0;
                 draw.color = Self::SHADOW_COLOR;
@@ -613,6 +653,9 @@ impl BlockRenderer {
                     building.was_visible = true;
                 }
                 let building = &world.buildings[&id];
+                if status.is_some() && building.team == player_team && block.has_consumers {
+                    self.tile_with_consumer_view.push(id);
+                }
                 if building.health < building.max_health
                     && world
                         .defense
@@ -644,10 +687,47 @@ impl BlockRenderer {
             draw.reset();
             draw.z = Layer::BLOCK;
         }
+        if let Some((game, combat)) = status {
+            for &id in &self.tile_with_consumer_view {
+                let building = &world.buildings[&id];
+                let block = world.resolve_block(&building.block);
+                if building.was_visible && block.enable_draw_status && !block.consumers.is_empty() {
+                    let status = crate::world::meta::block_status::building_status(
+                        world, units, combat, building, game,
+                    );
+                    self.draw_status(building, block, status, draw);
+                }
+            }
+            draw.z = Layer::BLOCK;
+        }
         if rules.lighting && rules.ambient_light.a > 0.0001 {
             self.draw_environment_lights(world, rules, bounds, draw);
         }
         Ok(())
+    }
+    /// BuildingComp.drawStatus: Fill.square uses a rotated white atlas region.
+    fn draw_status(
+        &self,
+        building: &Building,
+        block: &Block,
+        status: crate::world::meta::BlockStatus,
+        draw: &mut DrawList,
+    ) {
+        let scale = if block.size > 1 { 1.0 } else { 0.64 };
+        let half = block.size as f32 * TILE_SIZE / 2.0;
+        let inset = TILE_SIZE * scale / 2.0;
+        let x = building.x + half - inset;
+        let y = building.y - half + inset;
+        draw.z = Layer::POWER + 1.0;
+        for (radius, color) in [(2.5, Pal::GRAY), (1.5, status.color())] {
+            let size = radius * scale * 2.0;
+            draw.color = Color {
+                a: self.lod.alpha2,
+                ..color
+            };
+            draw.sprite("white", x, y, size, size, 45.0);
+        }
+        draw.color = Color::WHITE;
     }
     fn index_environment_light(&mut self, world: &World, tile: &Tile) {
         let index = tile.array(world.width());
@@ -1071,6 +1151,199 @@ fn sprite(
 ) {
     let r = regions.region(name);
     draw.sprite(name, x, y, r.width * r.scale, r.height * r.scale, rotation);
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+    use crate::{
+        core::Logic,
+        graphics::draw::{Primitive, TextureRegion},
+        world::{
+            BlockClass, BlockStore,
+            consumers::{ConsumePower, Consumer},
+            meta::BlockStatus,
+        },
+    };
+
+    struct Regions;
+    impl RegionSource for Regions {
+        fn region(&self, name: &str) -> TextureRegion {
+            TextureRegion::new(name, 32.0, 32.0)
+        }
+        fn has_region(&self, name: &str) -> bool {
+            matches!(name, "white" | "consumer")
+        }
+        fn is_found(&self, region: &TextureRegion) -> bool {
+            self.has_region(&region.name)
+        }
+    }
+
+    #[test]
+    fn wall_hit_only_decays_in_the_visible_unpaused_block_pass() {
+        use crate::world::blocks::defense::{
+            Wall,
+            runtime::{DefenseBlock, DefenseState},
+        };
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut block = Block::new(1, "flash-wall");
+        block.clip_size = TILE_SIZE;
+        let mut wall = Wall::new(&mut block);
+        wall.flash_hit = true;
+        wall.init(&mut block);
+        let reference = blocks.declare(block, BlockClass::Wall);
+        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 0);
+        let world = &mut logic.world;
+        world.defense.register(&reference, DefenseBlock::Wall(wall));
+        world.resize(11, 1);
+        for (id, x) in [(1, 0), (2, 1), (3, 10)] {
+            let block = world.blocks.resolve(&reference);
+            let mut building = Building::new(block, 1, (0, 0), 0);
+            building.set_id(id);
+            building.set_tile(world.raw_tile(x, 0), block, 0);
+            let tile = world.tiles.getn_mut(x, 0);
+            tile.block = reference.clone();
+            tile.build = Some(building.object_ref());
+            world.buildings.insert(id, building);
+            world
+                .defense
+                .states
+                .insert(id, DefenseState::Wall { bits: 0, hit: 1.0 });
+        }
+        let mut renderer = BlockRenderer::new();
+        for paused in [true, false] {
+            let mut draw = DrawList::new();
+            renderer
+                .draw_blocks_visible(
+                    world,
+                    &mut logic.units,
+                    &mut Regions,
+                    Viewport {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 16.0,
+                        height: 16.0,
+                    },
+                    &mut draw,
+                    1.0,
+                    paused,
+                    &logic.state.rules,
+                    false,
+                    true,
+                    &crate::ui::Bundle::default(),
+                    1.0,
+                    &mut |_, _, _, _, _| Ok(()),
+                    1,
+                    None,
+                    |_, building| building.id != 2,
+                )
+                .unwrap();
+            let flashes = draw
+                .commands
+                .iter()
+                .filter(|command| command.blend == crate::graphics::draw::BlendMode::Additive)
+                .map(|command| command.color.a)
+                .collect::<Vec<_>>();
+            assert_eq!(flashes, [0.5]);
+            let hits = [1, 2, 3].map(|id| {
+                let DefenseState::Wall { hit, .. } = &world.defense.states[&id] else {
+                    unreachable!()
+                };
+                *hit
+            });
+            assert_eq!(hits, [if paused { 1.0 } else { 0.9 }, 1.0, 1.0]);
+        }
+    }
+
+    #[test]
+    fn status_pass_filters_by_team_visibility_and_lod_and_uses_live_efficiency() {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut block = Block::new(1, "consumer");
+        block.clip_size = 16.0;
+        block.add_consumer(Consumer::Power(ConsumePower::new(1.0, 0.0, false)));
+        block.init_consumers(&[], &[]);
+        let reference = blocks.declare(block, BlockClass::Block);
+        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 0);
+        let world = &mut logic.world;
+        world.resize(3, 1);
+        for (x, team) in [(0, 1), (1, 2), (2, 1)] {
+            let block = world.blocks.resolve(&reference);
+            let mut building = Building::new(block, team, (0, 0), 0);
+            building.set_id(x + 1);
+            building.efficiency = 0.5;
+            building.set_tile(world.raw_tile(x, 0), block, 0);
+            let tile = world.tiles.getn_mut(x, 0);
+            tile.block = reference.clone();
+            tile.build = Some(building.object_ref());
+            world.buildings.insert(building.id, building);
+        }
+        let mut renderer = BlockRenderer::new();
+        let mut render = |world: &mut World, enabled: bool, scale: f32, tick: f64| {
+            renderer.lod.update(scale * 100.0, 100.0);
+            logic.state.tick = tick;
+            let mut draw = DrawList::new();
+            renderer
+                .draw_blocks_visible(
+                    world,
+                    &mut logic.units,
+                    &mut Regions,
+                    Viewport {
+                        x: 8.0,
+                        y: 0.0,
+                        width: 32.0,
+                        height: 16.0,
+                    },
+                    &mut draw,
+                    1.0,
+                    false,
+                    &logic.state.rules,
+                    false,
+                    true,
+                    &crate::ui::Bundle::default(),
+                    1.0,
+                    &mut |_, _, _, _, _| Ok(()),
+                    1,
+                    enabled.then_some((&logic.state, &logic.combat)),
+                    |_, building| building.id != 3,
+                )
+                .unwrap();
+            draw.commands
+                .into_iter()
+                .filter(|command| command.z == Layer::POWER + 1.0)
+                .collect::<Vec<_>>()
+        };
+        assert!(render(world, false, 1.0, 0.0).is_empty());
+        assert!(render(world, true, 0.7, 0.0).is_empty());
+        let visible = render(world, true, 0.9, 0.0);
+        assert_eq!(visible.len(), 2);
+        let alpha = (0.9 - Lod::THRESHOLD2) / Lod::FADE;
+        for (command, size, color) in [
+            (&visible[0], 5.0 * 0.64, Pal::GRAY),
+            (&visible[1], 3.0 * 0.64, BlockStatus::Active.color()),
+        ] {
+            let Primitive::Sprite {
+                center,
+                size: actual,
+                rotation,
+                ..
+            } = &command.primitive
+            else {
+                unreachable!()
+            };
+            assert_eq!(*center, [4.0 - 4.0 * 0.64, -4.0 + 4.0 * 0.64]);
+            assert_eq!(*actual, [size; 2]);
+            assert_eq!(*rotation, 45.0);
+            assert_eq!(command.color, Color { a: alpha, ..color });
+        }
+        assert_eq!(
+            render(world, true, 1.1, 15.0)[1].color,
+            BlockStatus::NoInput.color()
+        );
+        world.blocks.resolve_mut(&reference).enable_draw_status = false;
+        assert!(render(world, true, 1.0, 0.0).is_empty());
+    }
 }
 
 #[cfg(test)]

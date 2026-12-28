@@ -38,6 +38,8 @@ impl Application {
             self.ui.editor.block_tooltip_targets()
         } else if in_game && !self.ui.menu.platform.mobile {
             self.ui.placement.consumption_tooltip_targets()
+        } else if in_game {
+            self.ui.placement.command_tooltip_targets(&self.logic, &self.ui.bundle)
         } else {
             Vec::new()
         };

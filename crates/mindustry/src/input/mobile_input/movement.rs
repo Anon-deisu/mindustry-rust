@@ -102,38 +102,15 @@ impl MobileInput {
         let ty = ctx
             .units
             .unit_type(player.unit(ctx.world, ctx.units).unwrap().type_id);
-        let mut enemy = None;
-        let (mut distance, mut priority) = (0.0, -99_999.0);
-        if player.team != DERELICT {
-            for reference in ctx.units.enemy_units_in_rect(
-                ctx.world,
-                player.team,
-                Rect::new(point.x - 20.0, point.y - 20.0, 40.0, 40.0),
-                None,
-            ) {
-                let other = ctx.units.resolve_ref(ctx.world, &reference, None);
-                let definition = ctx.units.unit_type(other.type_id);
-                if other.dead
-                    || other.team == DERELICT
-                    || !other.targetable(definition, player.team)
-                    || ctx.targeting(ctx.units.last_delta).unit_in_fog(other, player.team)
-                {
-                    continue;
-                }
-                let current = Mathf::dst2(point.x, point.y, other.x, other.y)
-                    - other.hit_size * other.hit_size;
-                if current < 20.0 * 20.0
-                    && (enemy.is_none() || current < distance || definition.target_priority > priority)
-                    && definition.target_priority >= priority
-                {
-                    enemy = Some(reference);
-                    distance = current;
-                    priority = definition.target_priority;
-                }
-            }
-        }
+        let enemy = ctx.targeting(ctx.units.last_delta).closest_enemy(
+            player.team,
+            point.x,
+            point.y,
+            20.0,
+            |other, _| !other.dead,
+        );
         let target = if ty.can_attack
-            && let Some(unit) = enemy
+            && let Some(WeaponTargetRef::Unit(unit)) = enemy
         {
             MobileTarget::Unit(unit)
         } else if let Some(build) = ctx.world.build_world(point.x, point.y)
@@ -195,16 +172,15 @@ impl MobileInput {
             if let Some(build) = ctx.world.build_world(point.x, point.y)
                 && build.team == player.team
             {
-                let can_pickup_building = unit
+                if unit
                     .can_pickup_building(ty, ctx.world, build.id)
-                    .map_err(io::Error::other)?;
-                let can_pickup_payload = !can_pickup_building
-                    && ctx
+                    .map_err(io::Error::other)?
+                    || ctx
                         .world
                         .building_payload(build.id)
                         .map_err(io::Error::other)?
-                        .is_some_and(|payload| unit.can_pickup_payload(ty, payload, ctx.world));
-                if can_pickup_building || can_pickup_payload {
+                        .is_some_and(|payload| unit.can_pickup_payload(ty, payload, ctx.world))
+                {
                     self.payload_target = Some(PayloadTarget::Building(build.object_ref()));
                     return Ok(());
                 }
@@ -371,33 +347,16 @@ fn auto_target(
     range: f32,
     delta: f32,
 ) -> Option<MobileTarget> {
-    let targeting = ctx.targeting(delta);
-    let target = if ty.can_attack {
-        targeting
-            .closest_enemy(unit.team, unit.x, unit.y, range, |other, _| {
-                other.check_target(ty.target_air, ty.target_ground)
-            })
-            .or_else(|| {
-                ctx.world
-                    .block_indexer
-                    .find_enemy_tile(
-                        ctx.world,
-                        unit.team,
-                        unit.x,
-                        unit.y,
-                        range,
-                        ctx.frame.state.rules.core_capture,
-                        |building| ctx.world.resolve_block(&building.block).priority,
-                        |_| ty.target_ground && ty.target_buildings_mobile,
-                        |building| targeting.building_discovered(building, unit.team),
-                        None,
-                    )
-                    .map(|id| WeaponTargetRef::Building(ctx.world.buildings[&id].object_ref()))
-            })
-    } else {
-        None
-    };
-    if let Some(target) = target {
+    if ty.can_attack
+        && let Some(target) = ctx.targeting(delta).find_target_filtered(
+            unit.team,
+            unit.x,
+            unit.y,
+            range,
+            |other, _| other.check_target(ty.target_air, ty.target_ground),
+            |_| ty.target_ground && ty.target_buildings_mobile,
+        )
+    {
         return Some(match target {
             WeaponTargetRef::Unit(unit) => MobileTarget::Unit(unit),
             WeaponTargetRef::Building(build) => MobileTarget::Building(build),
@@ -559,23 +518,18 @@ fn accepts_payload(
     reference: &UnitRef,
     build: &BuildingRef,
 ) -> io::Result<bool> {
-    let (carrier, occupied) = ctx.units.take_group_unit(reference);
+    let (mut carrier, occupied) = ctx.units.take_group_unit(reference);
     let index = carrier.payloads.len() - 1;
-    let result = ctx
-        .world
-        .check_payload_accept_readonly_ref(
-            build,
-            build,
-            &carrier.payloads[index],
-            ctx.units,
-            &ctx.frame.state,
-            Some(&carrier),
-        )
-        .map(|(decision, _)| {
-            ctx.world
-                .finish_payload_accept(&decision, ctx.units, &ctx.frame.state, &[&carrier])
-                .0
-        });
+    // Building.acceptPayload may display a rejection on the actual payload or
+    // fire cannotUpgrade, even when the subsequent drop request is suppressed.
+    let result = ctx.world.accept_carrier_payload_ref(
+        build,
+        build,
+        &mut carrier,
+        index,
+        ctx.units,
+        ctx.frame,
+    );
     ctx.units.restore_updated_unit(carrier, occupied);
     result.map_err(io::Error::other)
 }
@@ -789,6 +743,7 @@ mod tests {
         content::{Blocks, UnitTypes},
         entities::{UnitCombatAccess, unit_creation::UnitCreateContext, units::BuildPlan},
         game::team::{CRUX, SHARDED},
+        input::{TouchEvent, TouchPhase},
     };
 
     fn spawn(
@@ -814,11 +769,11 @@ mod tests {
         Ok(unit)
     }
 
-    fn make_dagger_ai(ctx: &mut MobileContext<'_, '_, '_>) {
-        use crate::type_::{ControllerFactory, ControllerSelection};
-        std::sync::Arc::get_mut(ctx.units.unit_types.get_mut(&UnitTypes::DAGGER).unwrap())
-            .unwrap()
-            .controller = ControllerSelection::Always(ControllerFactory::Ground);
+    fn control_mega(ctx: &mut MobileContext<'_, '_, '_>) -> io::Result<UnitRef> {
+        let carrier = spawn(ctx, UnitTypes::MEGA, SHARDED, 80.0)?;
+        ctx.frame
+            .set_player_unit(ctx.world, ctx.units, ctx.player, Some(carrier.clone()))?;
+        Ok(carrier)
     }
 
     #[test]
@@ -901,6 +856,46 @@ mod tests {
     }
 
     #[test]
+    fn manual_building_selection_is_distinct_from_mobile_auto_targeting() -> io::Result<()> {
+        with_mobile_context(|ctx| {
+            let mut mobile = MobileInput::default();
+            ctx.world.set_block(
+                14,
+                10,
+                Blocks::COPPER_WALL,
+                CRUX,
+                0,
+                ctx.combat,
+                &mut UnitCombatAccess::new(ctx.units),
+                ctx.frame,
+            )?;
+            let wall = MobileTarget::Building(ctx.world.build(14, 10).unwrap().object_ref());
+            // Alpha ignores buildings when acquiring, but a direct tap can select one.
+            mobile.update(0, 1.0, ctx)?;
+            assert!(mobile.target.is_none());
+            let down = TouchEvent {
+                phase: TouchPhase::Down,
+                pointer: 0,
+                position: [384.0, 240.0],
+                time_ns: 1,
+            };
+            mobile.touch(down, ctx)?;
+            mobile.touch(
+                TouchEvent {
+                    phase: TouchPhase::Up,
+                    time_ns: 80_000_001,
+                    ..down
+                },
+                ctx,
+            )?;
+            mobile.update(83_333_335, 1.0, ctx)?;
+            assert_eq!(mobile.target.as_ref(), Some(&wall));
+            assert!(ctx.frame.players.resolve_handle(ctx.player).shooting);
+            Ok(())
+        })
+    }
+
+    #[test]
     fn manual_shooting_tracks_the_finger_but_a_boosted_mech_cannot_fire() -> io::Result<()> {
         with_mobile_context(|ctx| {
             let mut mobile = MobileInput::default();
@@ -944,10 +939,26 @@ mod tests {
             ctx.handler.is_building = false;
             mobile.update(33_333_334, 1.0, ctx)?;
             assert!(ctx.frame.players.resolve_handle(ctx.player).shooting);
+            ctx.world.set_overlay(12, 10, Blocks::ORE_COPPER);
             let mine = ctx.world.raw_tile(12, 10).pos();
-            ctx.units.group_unit_mut(&reference).mine_tile = Some(mine);
+            assert!(ctx.handler.try_begin_mine(
+                Some(mine),
+                ctx.frame.players.resolve_handle(ctx.player),
+                ctx.world,
+                ctx.units,
+                false,
+                false,
+            ));
             mobile.update(50_000_001, 1.0, ctx)?;
             assert!(!ctx.frame.players.resolve_handle(ctx.player).shooting);
+            mobile.update(66_666_668, 1.0, ctx)?;
+            let unit = ctx.units.group_unit(&reference);
+            assert_eq!(unit.mine_tile, Some(mine));
+            assert!(
+                unit.mounts
+                    .iter()
+                    .all(|mount| !mount.shoot && !mount.rotate)
+            );
             Ok(())
         })
     }
@@ -956,9 +967,7 @@ mod tests {
     fn healing_retains_a_damaged_friendly_building_until_repaired() -> io::Result<()> {
         with_mobile_context(|ctx| {
             let mut mobile = MobileInput::default();
-            let healer = spawn(ctx, UnitTypes::MEGA, SHARDED, 80.0)?;
-            ctx.frame
-                .set_player_unit(ctx.world, ctx.units, ctx.player, Some(healer))?;
+            control_mega(ctx)?;
             let id = ctx
                 .world
                 .set_block(
@@ -992,10 +1001,7 @@ mod tests {
     fn payload_pursuit_tracks_the_same_unit_through_pickup_and_drop_calls() -> io::Result<()> {
         with_mobile_context(|ctx| {
             let mut mobile = MobileInput::default();
-            make_dagger_ai(ctx);
-            let carrier = spawn(ctx, UnitTypes::MEGA, SHARDED, 80.0)?;
-            ctx.frame
-                .set_player_unit(ctx.world, ctx.units, ctx.player, Some(carrier.clone()))?;
+            let carrier = control_mega(ctx)?;
             let ally = spawn(ctx, UnitTypes::DAGGER, SHARDED, 96.0)?;
             let old_id = ally.id();
             mobile.begin_payload_or_shooting(ctx, Vec2::new(96.0, 80.0))?;
@@ -1014,6 +1020,141 @@ mod tests {
             assert!(!ctx.units.group_unit(&carrier).has_payload());
             assert_ne!(ally.id(), old_id);
             assert_eq!(ctx.units.unit_ref(ally.id()), Some(ally));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn dragging_the_firing_finger_does_not_pan_or_cancel_an_existing_pickup() -> io::Result<()> {
+        with_mobile_context(|ctx| {
+            let mut mobile = MobileInput::default();
+            control_mega(ctx)?;
+            let ally = spawn(ctx, UnitTypes::DAGGER, SHARDED, 120.0)?;
+            let pickup = TouchEvent {
+                phase: TouchPhase::Down,
+                pointer: 0,
+                position: [400.0, 240.0],
+                time_ns: 0,
+            };
+            mobile.touch(pickup, ctx)?;
+            mobile.update(300_000_000, 1.0, ctx)?;
+            assert!(
+                matches!(&mobile.payload_target, Some(PayloadTarget::Unit(unit)) if unit == &ally)
+            );
+            mobile.touch(
+                TouchEvent {
+                    phase: TouchPhase::Up,
+                    time_ns: 350_000_000,
+                    ..pickup
+                },
+                ctx,
+            )?;
+            let fire = TouchEvent {
+                phase: TouchPhase::Down,
+                pointer: 0,
+                position: [240.0, 320.0],
+                time_ns: 400_000_000,
+            };
+            mobile.touch(fire, ctx)?;
+            mobile.update(700_000_000, 1.0, ctx)?;
+            assert!(mobile.manual_shooting);
+            ctx.units.group_unit_mut(&ally).x = 124.0;
+            let drag = TouchEvent {
+                phase: TouchPhase::Drag,
+                position: [200.0, 360.0],
+                time_ns: 716_000_000,
+                ..fire
+            };
+            mobile.touch(drag, ctx)?;
+            mobile.update(drag.time_ns, 1.0, ctx)?;
+            assert_eq!(ctx.camera.position(), Vec2::new(80.0, 80.0));
+            assert_eq!(mobile.target_pos, Vec2::new(124.0, 80.0));
+            assert!(mobile.movement.x > 0.0);
+            let player = ctx.frame.players.resolve_handle(ctx.player);
+            assert!(player.shooting);
+            assert_eq!(
+                Vec2::new(player.mouse_x, player.mouse_y),
+                Vec2::new(20.0, 140.0)
+            );
+            mobile.touch(
+                TouchEvent {
+                    phase: TouchPhase::Up,
+                    time_ns: 720_000_000,
+                    ..drag
+                },
+                ctx,
+            )?;
+            mobile.update(733_000_000, 1.0, ctx)?;
+            assert!(
+                !mobile.manual_shooting && !ctx.frame.players.resolve_handle(ctx.player).shooting
+            );
+            assert!(
+                matches!(mobile.payload_target, Some(PayloadTarget::Unit(unit)) if unit == ally)
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn rejected_reconstructor_drop_flashes_the_ban_on_the_carried_unit() -> io::Result<()> {
+        with_mobile_context(|ctx| {
+            let mut mobile = MobileInput::default();
+            let carrier = control_mega(ctx)?;
+            let ally = spawn(ctx, UnitTypes::DAGGER, SHARDED, 81.0)?;
+            mobile.begin_payload_or_shooting(ctx, Vec2::new(81.0, 80.0))?;
+            mobile.update_movement(ctx, Vec2::ZERO, 1.0)?;
+            ctx.frame.state.rules.banned_units.insert(UnitTypes::MACE);
+            ctx.world.set_block(
+                10,
+                10,
+                Blocks::ADDITIVE_RECONSTRUCTOR,
+                SHARDED,
+                0,
+                ctx.combat,
+                &mut UnitCombatAccess::new(ctx.units),
+                ctx.frame,
+            )?;
+            mobile.begin_payload_or_shooting(ctx, Vec2::new(80.0, 80.0))?;
+            mobile.update_movement(ctx, Vec2::ZERO, 1.0)?;
+            let Some(Payload::Unit(payload)) = ctx.units.group_unit(&carrier).payloads.last()
+            else {
+                panic!("the reconstructor must reject a banned upgrade");
+            };
+            assert_eq!(payload.unit.reference, ally);
+            assert_eq!(payload.overlay.borrow().region.as_deref(), Some("cancel"));
+            assert!(mobile.payload_target.is_none());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn building_pickup_and_drop_move_the_original_wall_to_the_player_position() -> io::Result<()> {
+        with_mobile_context(|ctx| {
+            let mut mobile = MobileInput::default();
+            let carrier = control_mega(ctx)?;
+            ctx.world.set_block(
+                10,
+                10,
+                Blocks::COPPER_WALL,
+                SHARDED,
+                0,
+                ctx.combat,
+                &mut UnitCombatAccess::new(ctx.units),
+                ctx.frame,
+            )?;
+            let wall = ctx.world.build(10, 10).unwrap().object_ref();
+            mobile.begin_payload_or_shooting(ctx, Vec2::new(80.0, 80.0))?;
+            mobile.update_movement(ctx, Vec2::ZERO, 1.0)?;
+            assert!(ctx.world.build(10, 10).is_none());
+            assert!(matches!(ctx.units.group_unit(&carrier).payloads.last(),
+                Some(Payload::Build(payload)) if payload.build.reference == wall));
+            ctx.units.group_unit_mut(&carrier).x = 96.0;
+            ctx.frame.players.resolve_handle_mut(ctx.player).x = 96.0;
+            ctx.units.update_physics(ctx.world.get_quad_bounds());
+            mobile.begin_payload_or_shooting(ctx, Vec2::new(96.0, 80.0))?;
+            mobile.update_movement(ctx, Vec2::ZERO, 1.0)?;
+            assert_eq!(ctx.world.build(12, 10).unwrap().reference, wall);
+            assert!(!ctx.units.group_unit(&carrier).has_payload());
             Ok(())
         })
     }

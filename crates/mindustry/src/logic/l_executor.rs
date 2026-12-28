@@ -1296,18 +1296,13 @@ impl LExecutor {
             );
             if kind == 10 {
                 let packed = match p1.obj() {
-                    // DisplayCmd is the source's numeric graphics protocol.
-                    Some(LogicObject::Block(reference)) => {
-                        (reference.id() as i32) << 5 | crate::ctype::ContentType::Block as i32
-                    }
-                    Some(LogicObject::Content { kind, id }) => {
-                        (*id as i32) << 5 | (*kind as i32 & 31)
-                    }
                     Some(LogicObject::Building(reference)) => host
                         .display_root_index(reference)
                         .map(|index| index << 5 | 30)
                         .unwrap_or(-1),
-                    _ => -1,
+                    object => object.and_then(LogicObject::unlockable_key).map_or(-1, |key| {
+                        (key.id as i32) << 5 | (key.content_type as i32 & 31)
+                    }),
                 };
                 num1 = packed & 1023;
                 num4 = packed >> 10;

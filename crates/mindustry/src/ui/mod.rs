@@ -802,6 +802,7 @@ impl Ui {
         saves: &crate::game::Saves,
         metrics: &impl element::TextMetrics,
         atlas: &impl crate::ui::menu_builder::MenuAssetSource,
+        icons: &fonts::ContentIcons,
     ) {
         let view = dialogs::research_dialog::CampaignView {
             logic,
@@ -813,11 +814,11 @@ impl Ui {
         list.z = crate::graphics::Layer::MAX + 1.0;
         if self.planet_dialog.shown {
             self.planet_dialog
-                .draw(list, &view, saves, &self.styles, atlas);
+                .draw(list, &view, saves, &self.styles, atlas, icons);
         }
         if self.research_dialog.shown {
             self.research_dialog
-                .draw(list, &view, &self.styles, metrics);
+                .draw(list, &view, &self.styles, metrics, icons);
         }
         if self.planet_dialog.campaign_rules.shown {
             let id = self.planet_dialog.campaign_rules.planet.unwrap();

@@ -169,7 +169,8 @@ impl super::Application {
                 }
                 ResearchCommand::Closed => self.ui.planet_dialog.setup(),
                 ResearchCommand::Spend(node) => {
-                    let outcome = research_dialog::spend(
+                    let mut outcome = research_dialog::spend(
+                        self.ui.research_dialog.last_node.unwrap(),
                         node,
                         &mut self.tech_tree,
                         &mut self.logic,
@@ -179,12 +180,8 @@ impl super::Application {
                         &self.content,
                         &self.ui.bundle,
                     )?;
-                    for mut event in outcome.unlocks {
-                        self.fire_campaign_event(&mut event)?;
-                    }
-                    let completed = outcome.research.is_some();
-                    if completed {
-                        self.ui.research_dialog.hover_node = None;
+                    for event in &mut outcome.unlocks {
+                        self.fire_campaign_event(event)?;
                     }
                     self.ui.research_dialog.refresh(
                         &CampaignView {
@@ -194,7 +191,7 @@ impl super::Application {
                             tree: &self.tech_tree,
                             bundle: &self.ui.bundle,
                         },
-                        Some(&outcome.used_items),
+                        Some(&outcome),
                     );
                     if let Some(mut event) = outcome.research {
                         if let Some(audio) = &mut self.audio {

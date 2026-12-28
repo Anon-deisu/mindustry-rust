@@ -69,7 +69,7 @@ use mindustry::{
     audio::{MusicFrame, SoundControl},
     content::ContentRegistry,
     core::{ContentLoader, Logic, State, Version},
-    game::{Gamemode, Team, Waves},
+    game::{Gamemode, Waves},
     graphics::{
         BlockRenderer, MenuRenderer, UnitRenderer,
         draw::{DrawList, RegionSource},
@@ -112,6 +112,7 @@ struct NativeWindow {
 }
 struct Application {
     config: DesktopConfig,
+    version: Version,
     ui: Ui,
     native: Option<NativeWindow>,
     input: InputState,
@@ -346,7 +347,7 @@ impl Application {
         loading
             .stage_settings("mods", &mut settings.settings)
             .await?;
-        let version = Version::custom();
+        let version = loading.version.clone();
         let mut mods = mindustry::modding::Mods::new(
             data_directory.join("mods"),
             data_directory.join("mods-cache"),
@@ -381,7 +382,7 @@ impl Application {
         } = loader.create_base_content()?;
         let mut ui = Ui::new(
             bundle,
-            Version::custom().combined(),
+            version.combined(),
             world.block_ref(mindustry::content::Blocks::STONE),
             settings,
         );
@@ -397,7 +398,7 @@ impl Application {
             &mut loader.registry,
             &mut planets.all,
             Some(&config.assets),
-            Version::custom().build,
+            version.build,
             Some(&ui.bundle),
         )?;
         let loadouts = mindustry::content::Loadouts::load(&loader.registry, &world)?;
@@ -485,7 +486,7 @@ impl Application {
                         presets: &mut sector_presets,
                         assets: Some(&config.assets),
                         file_tree: Some(file_tree.as_ref()),
-                        build: Version::custom().build,
+                        build: version.build,
                     },
                 ),
                 Some(&mut logic.combat),
@@ -597,6 +598,7 @@ impl Application {
         let visual_effects = effects::VisualEffects::new(&mut logic);
         let native_minimap = native_minimap::NativeMinimapState::default();
         let simulation_events = mindustry::core::simulation_events::SimulationEventBus::new();
+        visual_effects.register_camera_events(&simulation_events);
         let audio_wave_events = std::rc::Rc::new(std::cell::Cell::<u32>::new(0));
         let wave_events = std::rc::Rc::clone(&audio_wave_events);
         simulation_events.on(&mindustry::arc::events::EventListener::<
@@ -637,6 +639,7 @@ impl Application {
         let network_state = native_network::NativeNetworkState::new(&mut campaign_events);
         let mut application = Box::new(Self {
             config,
+            version,
             ui,
             native: None,
             input: InputState::default(),
@@ -1006,7 +1009,7 @@ impl Application {
             mindustry::entities::application_tasks::ApplicationTask::FinishLaunch {
                 remaining_posts: 4,
                 path: self.launch_id_file.clone(),
-                version: Version::custom(),
+                version: self.version.clone(),
             },
         );
         self.last_frame = Instant::now();
@@ -2063,6 +2066,7 @@ impl Application {
         event_loop: &ActiveEventLoop,
     ) -> Result<(), Box<dyn Error>> {
         if self.ui.menu.platform.mobile {
+            self.sync_mobile_touch_focus();
             self.sync_native_mobile_ui();
         }
         if !self.logic.state.is_game() {
@@ -2849,35 +2853,29 @@ impl Application {
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
-        let pixelator =
-            if !self.logic.state.is_menu() && self.ui.settings.settings.get_bool("pixelate") {
+        let settings = &self.ui.settings.settings;
+        // Renderer shakes and decays even while paused, but not in the menu.
+        let shake_offset = if self.logic.state.is_menu() {
+            mindustry::arc::math::Vec2::ZERO
+        } else {
+            self.visual_effects
+                .camera_offset(self.logic.time.delta, settings)
+        };
+        let pixelate_bounds =
+            (!self.logic.state.is_menu() && settings.get_bool("pixelate")).then(|| {
                 let ui_scale = native_pre.window.scale_factor() as f32 * self.ui_scale;
-                let settings = &self.ui.settings.settings;
-                let bounds = Camera::scale_bounds(
+                Camera::scale_bounds(
                     ui_scale,
                     settings,
                     self.desktop_input.handler.logic_cutscene,
-                );
-                let frame = mindustry::graphics::pixelator::Pixelator::draw_pixelate(
-                    self.camera.display_view(size.width, size.height),
-                    self.camera.target_scale,
-                    bounds,
-                    [size.width, size.height],
-                    self.native_launch.renderer.is_cutscene(),
-                    self.native_launch.renderer.land_scale(self.camera.scale),
-                );
-                self.camera.x = frame.view.x;
-                self.camera.y = frame.view.y;
-                self.camera.target_scale = frame.target_scale;
-                self.camera.pixelated_view = Some(frame.view);
-                Some(frame)
-            } else {
-                self.camera.pixelated_view = None;
-                None
-            };
-        let world_view = pixelator.as_ref().map_or_else(
-            || self.camera.view(size.width, size.height),
-            |frame| frame.view,
+                )
+            });
+        let (world_view, pixelator) = self.camera.begin_world_frame(
+            shake_offset,
+            [size.width, size.height],
+            pixelate_bounds,
+            self.native_launch.renderer.is_cutscene(),
+            self.native_launch.renderer.land_scale(self.camera.scale),
         );
         let lighting = mindustry::graphics::light_renderer::Lighting {
             lighting: self.logic.state.is_game() && self.logic.state.rules.lighting,
@@ -3001,13 +2999,14 @@ impl Application {
                 view,
                 &mut self.draw_list,
                 &self.logic.fog,
-                &self.logic.state.rules,
+                &self.logic.state,
+                &self.logic.combat,
                 self.logic.player_team,
-                self.logic.state.is_campaign(),
                 delta * 60.0,
-                self.logic.state.is_paused(),
-                self.logic.state.is_editor(),
+                self.ui.settings.settings.get_bool("blockstatus"),
                 self.ui.settings.settings.get_bool("animatedwater"),
+                &self.ui.bundle,
+                payload_ui_scale,
                 &mut |world, units, event| {
                     self.visual_effects.emit_environment(
                         event,
@@ -3046,17 +3045,6 @@ impl Application {
                 view,
                 effects_enabled,
             );
-            let mut defense = std::mem::take(&mut self.logic.world.defense);
-            defense.draw(
-                &mut self.logic.world,
-                delta * 60.0,
-                self.logic.state.is_paused(),
-                true,
-                |name| RegionSource::region(&native_pre.renderer, name),
-                |team| Team::get(team as i32).color,
-                &mut self.draw_list,
-            );
-            self.logic.world.defense = defense;
             if !self.ui.settings.settings.get_bool("hidedisplays") {
                 native_pre.renderer.process_displays(
                     &mut self.logic.world,
@@ -3276,14 +3264,10 @@ impl Application {
             size.height,
             lighting.ambient_light,
         )?;
-        // World commands now retain the snapped projection. Pixelator's native
-        // blit executes at Layer.end; UI command generation uses the restored
-        // actual camera, as UI.draw follows Renderer.draw in the original loop.
-        if let Some(frame) = &pixelator {
-            self.camera.x = frame.previous_position[0];
-            self.camera.y = frame.previous_position[1];
-            self.camera.target_scale = frame.previous_scale;
-        }
+        // Pixelator restores the shaken position at Layer.end, then Renderer
+        // subtracts its offset before UI.draw. World commands retain world_view.
+        self.camera
+            .end_world_frame(pixelator.as_ref(), shake_offset);
         let planet_presented = self.draw_context_ui(delta * 60.0)?;
         let native = self.native.as_mut().unwrap();
         let fog = if self.logic.state.is_game() && self.logic.state.rules.fog {
@@ -3754,7 +3738,7 @@ impl ApplicationHandler for Application {
             if let Err(error) = mindustry::entities::application_tasks::finish_launch(
                 &mut self.ui.settings.settings,
                 &self.launch_id_file,
-                &Version::custom(),
+                &self.version,
             ) {
                 self.error = Some(error.to_string());
             }
@@ -3922,7 +3906,7 @@ fn advanced_launch_unlocked(logic: &Logic) -> bool {
 fn main() -> Result<(), Box<dyn Error>> {
     if std::env::args().any(|arg| arg == "--help") {
         println!(
-            "Mindustry Rust native desktop\n\n--assets <directory>  Official staged assets (default: assets beside executable; development fallback: target/assets)\n--locale <code>       Bundle locale\n-width <pixels> -height <pixels> -maximized <true|false>\n-gl <major.minor> -coreGl -compatibilityGl -antialias\n--hidden --frames <count> --capture <png>  Render inspection\n--capture-loading <directory>  Observe real loading frames (PNG + task JSON)"
+            "Mindustry Rust native desktop\n\n--assets <directory>  Official staged assets (default: assets beside executable; development fallback: target/assets)\n--locale <code>       Bundle locale\n-width <pixels> -height <pixels> -maximized <true|false>\n-gl <major.minor> -coreGl -compatibilityGl -antialias\n-testMobile           Mobile UI and touch controls (left mouse simulates a finger)\n--input-script <path> Playback: <frame> touch <id> down|move|up|cancel <x> <y> in physical window pixels\n--hidden --frames <count> --capture <png>  Render inspection\n--capture-loading <directory>  Observe real loading frames (PNG + task JSON)"
         );
         return Ok(());
     }

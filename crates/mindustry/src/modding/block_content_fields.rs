@@ -231,6 +231,16 @@ pub(crate) fn assign_declared(
                 .collect::<Result<_, _>>()?;
             Ok(())
         }
+        Field::PackedInts(target) => {
+            let Jval::Array(values) = value else {
+                return Err("Expected integer array".into());
+            };
+            *target = values
+                .iter()
+                .map(|v| declared_int(v, registry).map(|v| v as u32))
+                .collect::<Result<_, _>>()?;
+            Ok(())
+        }
         Field::F32(target) => {
             *target = declared_float(value)?;
             Ok(())

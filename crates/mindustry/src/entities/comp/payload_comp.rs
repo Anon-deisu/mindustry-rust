@@ -663,7 +663,7 @@ impl UnitWorld {
                 let x = World::to_tile(carrier.x - block.offset);
                 let y = World::to_tile(carrier.y - block.offset);
                 if world.tile(x, y).is_none()
-                    || !Build::valid_place(
+                    || !Build::valid_place_with_detached(
                         &environment.context(world, self),
                         &payload.build.block,
                         payload.build.team,
@@ -672,6 +672,7 @@ impl UnitWorld {
                         payload.build.rotation,
                         false,
                         true,
+                        Some(carrier),
                     )
                 {
                     carrier.payloads.push(Payload::Build(payload));

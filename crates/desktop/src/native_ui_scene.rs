@@ -926,6 +926,7 @@ impl Application {
             &self.saves,
             native.renderer.font_metrics(),
             &native.renderer,
+            native.renderer.content_icons(),
         );
         self.ui.draw_launch_loadout(
             &mut self.draw_list,

@@ -10,7 +10,7 @@ use crate::{
     arc::graphics::Color,
     core::World,
     entities::UnitWorld,
-    graphics::draw::{DrawList, TextureRegion},
+    graphics::draw::{DrawList, RegionSource, TextureRegion},
     world::{Block, Building},
 };
 
@@ -252,6 +252,133 @@ impl DefenseRuntime {
             }
         }
     }
+    pub(crate) fn draw_projector_targets<'a>(
+        world: &World,
+        targets: impl IntoIterator<Item = &'a Building>,
+        mut color: Color,
+        regions: &dyn RegionSource,
+        draw: &mut DrawList,
+    ) {
+        color.a = crate::arc::math::Mathf::absin(world.time, 4.0, 1.0);
+        let select = regions.region("block-select");
+        for target in targets {
+            let block = world.resolve_block(&target.block);
+            crate::graphics::Drawf::selected(
+                draw,
+                target.tile_x(),
+                target.tile_y(),
+                block.size,
+                block.offset,
+                color,
+                &select,
+            );
+        }
+    }
+    pub fn draw_select(
+        &self,
+        world: &World,
+        units: &UnitWorld,
+        building: &Building,
+        bullets: &[crate::entities::bullet::BulletDefinition],
+        regions: &dyn RegionSource,
+        draw: &mut DrawList,
+    ) -> bool {
+        use crate::graphics::Drawf;
+        let key = building.block.object_id();
+        if !self.handles(&building.block) {
+            return false;
+        }
+        let color = crate::game::Team::get(building.team as i32).color;
+        let live = world
+            .buildings
+            .get(&building.id)
+            .is_some_and(|other| other.reference == building.reference);
+        let payload = || {
+            world
+                .building_ref_parts(units)
+                .find_payload(&building.reference)
+                .unwrap()
+                .defense
+                .as_deref()
+                .unwrap()
+        };
+        if let Some(definition) = self.turrets.blocks.get(&key) {
+            let turret = definition.borrow();
+            let state = if live {
+                &self.turrets.states[&building.id]
+            } else {
+                payload().turret.as_ref().unwrap()
+            };
+            let range = state.range(&turret, building, bullets);
+            Drawf::dash_circle(draw, building.x, building.y, range, color);
+            if turret.draw_min_range {
+                let min_range = state.min_range(&turret, building, bullets);
+                Drawf::dash_circle(draw, building.x, building.y, min_range, color);
+            }
+            return true;
+        }
+        if let Some(config) = self.base_turret_config(&building.block) {
+            Drawf::dash_circle(draw, building.x, building.y, config.range, color);
+            return true;
+        }
+        let config = self.blocks[&key].borrow();
+        let state = if live {
+            &self.states[&building.id]
+        } else {
+            payload().defense.as_ref().unwrap()
+        };
+        let projector = |range, color, overdrive: bool, draw: &mut DrawList| {
+            let targets = world.block_indexer.each_block(
+                world,
+                Some(building.team),
+                building.x,
+                building.y,
+                range,
+                |other| !overdrive || world.resolve_block(&other.block).can_overdrive,
+            );
+            Self::draw_projector_targets(
+                world,
+                targets.into_iter().map(|id| &world.buildings[&id]),
+                color,
+                regions,
+                draw,
+            );
+            Drawf::dash_circle(draw, building.x, building.y, range, color);
+        };
+        match (&*config, state) {
+            (DefenseBlock::Mend(mend), DefenseState::Mend { phase_heat, .. }) => projector(
+                mend.range + phase_heat * mend.phase_range_boost,
+                mend.base_color,
+                false,
+                draw,
+            ),
+            (DefenseBlock::Overdrive(boost), DefenseState::Overdrive { phase_heat, .. }) => {
+                projector(
+                    boost.range + phase_heat * boost.phase_range_boost,
+                    boost.base_color,
+                    true,
+                    draw,
+                )
+            }
+            (DefenseBlock::RepairTurret(config), _) => config.draw_select(building, draw),
+            (DefenseBlock::RepairTower(config), _) => config.draw_select(building, draw),
+            (_, DefenseState::Radar(state)) => {
+                state.draw_select(building, world.resolve_block(&building.block), draw);
+            }
+            (DefenseBlock::BaseShield(config), DefenseState::BaseShield(state)) => {
+                state.draw_select(building, config, color, draw);
+            }
+            (DefenseBlock::Shockwave(config), DefenseState::Shockwave(state)) => {
+                state.draw_select(building, config, draw);
+            }
+            (DefenseBlock::Regen(config), DefenseState::Regen(state)) => {
+                state.draw_select(building, config, world, units, regions, draw);
+            }
+            (_, DefenseState::TargetDummy(state)) => state.draw_select(building, color, draw),
+            _ => return false,
+        }
+        true
+    }
     /// Full draw overrides which replace Building.draw; additive overlays retain their separate pass.
     pub fn draw_building(
         world: &World,
@@ -489,33 +616,6 @@ impl DefenseRuntime {
         };
         Some(state.in_fog_to(viewer))
     }
-    pub fn draw_target_dummy(
-        &self,
-        world: &World,
-        units: &UnitWorld,
-        id: EntityId,
-        regions: &dyn crate::graphics::draw::RegionSource,
-        display: &impl super::target_dummy::TargetDummyDisplay,
-        ui_scale: f32,
-        lod: &crate::graphics::Lod,
-        draw: &mut DrawList,
-    ) -> bool {
-        let building = &world.buildings[&id];
-        let Some(definition) = self.blocks.get(&building.block.object_id()) else {
-            return false;
-        };
-        let config = definition.borrow();
-        let DefenseBlock::TargetDummy(config) = &*config else {
-            return false;
-        };
-        let DefenseState::TargetDummy(state) = &self.states[&id] else {
-            unreachable!()
-        };
-        Self::draw_target_dummy_fields(
-            world, units, building, config, state, regions, display, ui_scale, lod, draw,
-        );
-        true
-    }
     pub fn draw_target_dummy_fields(
         world: &World,
         units: &UnitWorld,
@@ -558,7 +658,7 @@ impl DefenseRuntime {
             definition.ground_layer,
             definition.hit_size,
             flying_layer,
-            Some(&tether),
+            regions.is_found(&tether).then_some(&tether),
             &end,
             crate::game::Team::get(building.team as i32).color,
             lod,
@@ -1128,207 +1228,187 @@ impl DefenseRuntime {
             super::super::tile_bitmask::VALUES[bits]
         ))
     }
-    /// Draws subclass overlays using the same canonical Building moved out only for this call.
-    pub fn draw(
-        &mut self,
+    /// Only the tile that passed the renderer's viewport and fog checks runs
+    /// its draw callbacks. In particular WallBuild.draw decays hit while visible.
+    pub(crate) fn draw_visible_overlay(
         world: &mut World,
+        units: &UnitWorld,
+        id: EntityId,
+        regions: &dyn RegionSource,
+        draw: &mut DrawList,
+        lod: crate::graphics::Lod,
         delta: f32,
         paused: bool,
         animate_shields: bool,
-        mut region: impl FnMut(&str) -> TextureRegion,
-        mut team_color: impl FnMut(TeamId) -> Color,
+        display: &impl super::target_dummy::TargetDummyDisplay,
+        ui_scale: f32,
+    ) {
+        let building = &world.buildings[&id];
+        let Some(definition) = world.defense.blocks.get(&building.block.object_id()) else {
+            return;
+        };
+        let block = world.blocks.resolve(&building.block);
+        if !block.draw_dynamic {
+            return;
+        }
+        let config = definition.borrow();
+        if let DefenseBlock::TargetDummy(config) = &*config {
+            let DefenseState::TargetDummy(state) = &world.defense.states[&id] else {
+                unreachable!()
+            };
+            Self::draw_target_dummy_fields(
+                world, units, building, config, state, regions, display, ui_scale, &lod, draw,
+            );
+            return;
+        }
+        Self::draw_overlay_fields(
+            building,
+            block,
+            &config,
+            world.defense.states.get_mut(&id).unwrap(),
+            regions,
+            world.time,
+            lod,
+            delta,
+            paused,
+            animate_shields,
+            draw,
+        );
+    }
+    fn draw_overlay_fields(
+        building: &Building,
+        block: &Block,
+        config: &DefenseBlock,
+        state: &mut DefenseState,
+        regions: &dyn RegionSource,
+        time: f32,
+        lod: crate::graphics::Lod,
+        delta: f32,
+        paused: bool,
+        animate_shields: bool,
         draw: &mut DrawList,
     ) {
-        for (&id, state) in &mut self.states {
-            let Some(base) = world.buildings.remove(&id) else {
-                continue;
-            };
-            let definition = &self.blocks[&base.block.object_id()];
-            let configuration = definition.borrow();
-            let block = world.blocks.resolve(&base.block);
-            let base = match (&*configuration, state) {
-                (DefenseBlock::Wall(config), DefenseState::Wall { bits, hit }) => {
-                    let mut build = WallBuild {
-                        base,
-                        autotile_bits: *bits,
-                        hit: *hit,
-                    };
-                    build.draw(config, block, delta, paused, draw);
-                    *hit = build.hit;
-                    build.base
-                }
-                (DefenseBlock::Thruster(config), DefenseState::Wall { bits, hit }) => {
-                    let mut build = WallBuild {
-                        base,
-                        autotile_bits: *bits,
-                        hit: *hit,
-                    };
-                    build.draw(&config.wall, block, delta, paused, draw);
-                    *hit = build.hit;
-                    build.base
-                }
-                (DefenseBlock::ShockMine(config), DefenseState::ShockMine(state)) => {
-                    state.draw_overlay(
-                        &base,
-                        config,
-                        &region(&format!("{}-team-top", block.name)),
-                        team_color(base.team),
-                        draw,
-                    );
-                    base
-                }
-                (
-                    DefenseBlock::ShieldWall(config),
-                    DefenseState::ShieldWall {
-                        bits,
-                        hit,
-                        shield,
-                        radius,
-                        break_timer,
-                    },
-                ) => {
-                    let color = team_color(base.team);
-                    let build = ShieldWallBuild {
-                        wall: WallBuild {
-                            base,
-                            autotile_bits: *bits,
-                            hit: *hit,
-                        },
-                        shield: *shield,
-                        shield_radius: *radius,
-                        break_timer: *break_timer,
-                    };
-                    build.draw(
-                        config,
-                        block,
-                        &region(&format!("{}-glow", block.name)),
-                        color,
-                        world.time,
-                        animate_shields,
-                        draw,
-                    );
-                    build.wall.base
-                }
-                (
-                    DefenseBlock::Mend(config),
-                    DefenseState::Mend {
-                        heat,
-                        charge,
-                        phase_heat,
-                        smooth_efficiency,
-                    },
-                ) => {
-                    let build = MendBuild {
-                        base,
-                        heat: *heat,
-                        charge: *charge,
-                        phase_heat: *phase_heat,
-                        smooth_efficiency: *smooth_efficiency,
-                    };
-                    build.draw(
-                        config,
-                        block,
-                        &region(&format!("{}-top", block.name)),
-                        world.time,
-                        1.0,
-                        true,
-                        draw,
-                    );
-                    build.base
-                }
-                (
-                    DefenseBlock::Overdrive(config),
-                    DefenseState::Overdrive {
-                        heat,
-                        charge,
-                        phase_heat,
-                        smooth_efficiency,
-                        use_progress,
-                    },
-                ) => {
-                    let build = OverdriveBuild {
-                        base,
-                        heat: *heat,
-                        charge: *charge,
-                        phase_heat: *phase_heat,
-                        smooth_efficiency: *smooth_efficiency,
-                        use_progress: *use_progress,
-                    };
-                    build.draw(
-                        config,
-                        block,
-                        &region(&format!("{}-top", block.name)),
-                        world.time,
-                        1.0,
-                        true,
-                        draw,
-                    );
-                    build.base
-                }
-                (
-                    DefenseBlock::Force(config),
-                    DefenseState::Force {
-                        broken,
-                        buildup,
-                        radscl,
-                        hit,
-                        warmup,
-                        phase_heat,
-                    },
-                ) => {
-                    let color = team_color(base.team);
-                    let build = ForceBuild {
-                        base,
-                        broken: *broken,
-                        buildup: *buildup,
-                        radscl: *radscl,
-                        hit: *hit,
-                        warmup: *warmup,
-                        phase_heat: *phase_heat,
-                    };
-                    build.draw_overlay(
-                        config,
-                        &region(&format!("{}-top", block.name)),
-                        color,
-                        animate_shields,
-                        draw,
-                    );
-                    build.base
-                }
-                (DefenseBlock::Door(_), DefenseState::Door(_))
-                | (DefenseBlock::AutoDoor(_), DefenseState::AutoDoor(_))
-                | (DefenseBlock::RepairTurret(_), DefenseState::RepairTurret(_))
-                | (DefenseBlock::BuildTurret(_), DefenseState::BuildTurret(_))
-                | (DefenseBlock::TargetDummy(_), DefenseState::TargetDummy(_))
-                | (DefenseBlock::Radar(_), DefenseState::Radar(_))
-                | (DefenseBlock::Regen(_), DefenseState::Regen(_)) => base,
-                (DefenseBlock::BaseShield(config), DefenseState::BaseShield(state)) => {
-                    state.draw_shield(&base, config, team_color(base.team), animate_shields, draw);
-                    base
-                }
-                (DefenseBlock::Shockwave(config), DefenseState::Shockwave(state)) => {
-                    state.draw_overlay(
-                        &base,
-                        config,
-                        &region(&format!("{}-heat", block.name)),
-                        world.time,
-                        draw,
-                    );
-                    base
-                }
-                (DefenseBlock::RepairTower(config), DefenseState::RepairTower(state)) => {
-                    state.draw_overlay(
-                        &base,
-                        config,
-                        &region(&format!("{}-glow", block.name)),
-                        world.time,
-                        draw,
-                    );
-                    base
-                }
-                _ => unreachable!("defense configuration and state must match"),
-            };
-            world.buildings.insert(id, base);
+        let team_color = crate::game::Team::get(building.team as i32).color;
+        match (config, state) {
+            (DefenseBlock::Wall(config), DefenseState::Wall { hit, .. }) => {
+                WallBuild::draw_fields(building, config, block, hit, delta, paused, draw)
+            }
+            (DefenseBlock::Thruster(config), DefenseState::Wall { hit, .. }) => {
+                WallBuild::draw_fields(building, &config.wall, block, hit, delta, paused, draw)
+            }
+            (DefenseBlock::ShieldWall(config), DefenseState::ShieldWall { hit, radius, .. }) => {
+                ShieldWallBuild::draw_fields(
+                    building,
+                    config,
+                    block,
+                    *hit,
+                    *radius,
+                    &regions.region(&format!("{}-glow", block.name)),
+                    team_color,
+                    time,
+                    animate_shields,
+                    draw,
+                )
+            }
+            (
+                DefenseBlock::Mend(config),
+                DefenseState::Mend {
+                    heat, phase_heat, ..
+                },
+            ) => MendBuild::draw_fields(
+                building,
+                config,
+                block,
+                *heat,
+                *phase_heat,
+                &regions.region(&format!("{}-top", block.name)),
+                time,
+                lod.alpha2,
+                lod.l2,
+                draw,
+            ),
+            (
+                DefenseBlock::Overdrive(config),
+                DefenseState::Overdrive {
+                    heat, phase_heat, ..
+                },
+            ) => {
+                OverdriveBuild::draw_fields(
+                    building,
+                    config,
+                    block,
+                    *heat,
+                    *phase_heat,
+                    &regions.region(&format!("{}-top", block.name)),
+                    time,
+                    lod.alpha2,
+                    lod.l2,
+                    draw,
+                );
+            }
+            (
+                DefenseBlock::Force(config),
+                DefenseState::Force {
+                    buildup,
+                    broken,
+                    radscl,
+                    hit,
+                    phase_heat,
+                    ..
+                },
+            ) => {
+                ForceBuild::draw_overlay_fields(
+                    building,
+                    config,
+                    *buildup,
+                    *broken,
+                    *radscl,
+                    *hit,
+                    *phase_heat,
+                    &regions.region(&format!("{}-top", block.name)),
+                    team_color,
+                    animate_shields,
+                    draw,
+                );
+            }
+            (DefenseBlock::ShockMine(config), DefenseState::ShockMine(state)) => {
+                state.draw_overlay(
+                    building,
+                    config,
+                    &regions.region(&format!("{}-team-top", block.name)),
+                    team_color,
+                    draw,
+                );
+            }
+            (DefenseBlock::BaseShield(config), DefenseState::BaseShield(state)) => {
+                state.draw_shield(building, config, team_color, animate_shields, draw);
+            }
+            (DefenseBlock::Shockwave(config), DefenseState::Shockwave(state)) => {
+                state.draw_overlay(
+                    building,
+                    config,
+                    &regions.region(&format!("{}-heat", block.name)),
+                    time,
+                    draw,
+                );
+            }
+            (DefenseBlock::RepairTower(config), DefenseState::RepairTower(state)) => {
+                state.draw_overlay(
+                    building,
+                    config,
+                    &regions.region(&format!("{}-glow", block.name)),
+                    time,
+                    draw,
+                );
+            }
+            (DefenseBlock::Door(_), DefenseState::Door(_))
+            | (DefenseBlock::AutoDoor(_), DefenseState::AutoDoor(_))
+            | (DefenseBlock::RepairTurret(_), DefenseState::RepairTurret(_))
+            | (DefenseBlock::BuildTurret(_), DefenseState::BuildTurret(_))
+            | (DefenseBlock::TargetDummy(_), DefenseState::TargetDummy(_))
+            | (DefenseBlock::Radar(_), DefenseState::Radar(_))
+            | (DefenseBlock::Regen(_), DefenseState::Regen(_)) => {}
+            _ => unreachable!("Defense configuration and state must match"),
         }
     }
     fn draw_payload_dynamic(
@@ -1391,28 +1471,7 @@ impl DefenseRuntime {
         }
         let config = world.defense.blocks[&building.block.object_id()].borrow();
         let state = state.defense.as_mut().unwrap();
-        let team_color = crate::game::Team::get(building.team as i32).color;
-        match (&*config, state) {
-            (DefenseBlock::Wall(config), DefenseState::Wall { hit, .. }) => {
-                WallBuild::draw_fields(building, config, block, hit, delta, paused, draw)
-            }
-            (DefenseBlock::Thruster(config), DefenseState::Wall { hit, .. }) => {
-                WallBuild::draw_fields(building, &config.wall, block, hit, delta, paused, draw)
-            }
-            (DefenseBlock::ShieldWall(config), DefenseState::ShieldWall { hit, radius, .. }) => {
-                ShieldWallBuild::draw_fields(
-                    building,
-                    config,
-                    block,
-                    *hit,
-                    *radius,
-                    &regions.region(&format!("{}-glow", block.name)),
-                    team_color,
-                    world.time,
-                    animate_shields,
-                    draw,
-                )
-            }
+        match (&*config, &mut *state) {
             (DefenseBlock::Door(_), DefenseState::Door(state)) => state.draw(
                 building,
                 &regions.region(&block.name),
@@ -1425,115 +1484,6 @@ impl DefenseRuntime {
                 &regions.region(&format!("{}-open", block.name)),
                 draw,
             ),
-            (
-                DefenseBlock::Mend(config),
-                DefenseState::Mend {
-                    heat, phase_heat, ..
-                },
-            ) => MendBuild::draw_fields(
-                building,
-                config,
-                block,
-                *heat,
-                *phase_heat,
-                &regions.region(&format!("{}-top", block.name)),
-                world.time,
-                lod.alpha2,
-                lod.l2,
-                draw,
-            ),
-            (
-                DefenseBlock::Overdrive(config),
-                DefenseState::Overdrive {
-                    heat, phase_heat, ..
-                },
-            ) => {
-                crate::graphics::BlockRenderer::draw_building_default(
-                    building, block, regions, draw,
-                );
-                OverdriveBuild::draw_fields(
-                    building,
-                    config,
-                    block,
-                    *heat,
-                    *phase_heat,
-                    &regions.region(&format!("{}-top", block.name)),
-                    world.time,
-                    lod.alpha2,
-                    lod.l2,
-                    draw,
-                );
-            }
-            (
-                DefenseBlock::Force(config),
-                DefenseState::Force {
-                    buildup,
-                    broken,
-                    radscl,
-                    hit,
-                    phase_heat,
-                    ..
-                },
-            ) => {
-                crate::graphics::BlockRenderer::draw_building_default(
-                    building, block, regions, draw,
-                );
-                ForceBuild::draw_overlay_fields(
-                    building,
-                    config,
-                    *buildup,
-                    *broken,
-                    *radscl,
-                    *hit,
-                    *phase_heat,
-                    &regions.region(&format!("{}-top", block.name)),
-                    team_color,
-                    animate_shields,
-                    draw,
-                );
-            }
-            (DefenseBlock::ShockMine(config), DefenseState::ShockMine(state)) => {
-                crate::graphics::BlockRenderer::draw_building_default(
-                    building, block, regions, draw,
-                );
-                state.draw_overlay(
-                    building,
-                    config,
-                    &regions.region(&format!("{}-team-top", block.name)),
-                    team_color,
-                    draw,
-                );
-            }
-            (DefenseBlock::BaseShield(config), DefenseState::BaseShield(state)) => {
-                crate::graphics::BlockRenderer::draw_building_default(
-                    building, block, regions, draw,
-                );
-                state.draw_shield(building, config, team_color, animate_shields, draw);
-            }
-            (DefenseBlock::Shockwave(config), DefenseState::Shockwave(state)) => {
-                crate::graphics::BlockRenderer::draw_building_default(
-                    building, block, regions, draw,
-                );
-                state.draw_overlay(
-                    building,
-                    config,
-                    &regions.region(&format!("{}-heat", block.name)),
-                    world.time,
-                    draw,
-                );
-            }
-            (DefenseBlock::RepairTower(config), DefenseState::RepairTower(state)) => {
-                crate::graphics::BlockRenderer::draw_building_default(
-                    building, block, regions, draw,
-                );
-                state.draw_overlay(
-                    building,
-                    config,
-                    &regions.region(&format!("{}-glow", block.name)),
-                    world.time,
-                    draw,
-                );
-            }
             (DefenseBlock::RepairTurret(config), DefenseState::RepairTurret(state)) => {
                 let target = state.target.as_ref().map(|reference| {
                     crate::world::blocks::units::repair_turret_render::beam_target(
@@ -1594,7 +1544,40 @@ impl DefenseRuntime {
                 };
                 state.draw(config, &mut context, regions, draw, random);
             }
+            (
+                DefenseBlock::Overdrive(_)
+                | DefenseBlock::Force(_)
+                | DefenseBlock::ShockMine(_)
+                | DefenseBlock::BaseShield(_)
+                | DefenseBlock::Shockwave(_)
+                | DefenseBlock::RepairTower(_),
+                _,
+            ) => {
+                crate::graphics::BlockRenderer::draw_building_default(
+                    building, block, regions, draw,
+                );
+            }
+            (
+                DefenseBlock::Wall(_)
+                | DefenseBlock::Thruster(_)
+                | DefenseBlock::ShieldWall(_)
+                | DefenseBlock::Mend(_),
+                _,
+            ) => {}
             _ => unreachable!("Defense payload retains its original subclass state"),
         }
+        Self::draw_overlay_fields(
+            building,
+            block,
+            &config,
+            state,
+            regions,
+            world.time,
+            lod,
+            delta,
+            paused,
+            animate_shields,
+            draw,
+        );
     }
 }

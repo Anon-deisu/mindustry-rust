@@ -166,7 +166,7 @@ pub(super) struct StartupLoader {
     pub mods_count: Option<usize>,
     pub save_slots: Option<usize>,
     username: String,
-    version: GameVersion,
+    pub(super) version: GameVersion,
     version_string: String,
     cores: usize,
     gles: bool,
@@ -186,11 +186,14 @@ impl StartupLoader {
         display: Rc<NativeDisplay>,
         gl: Rc<glow::Context>,
         assets: &Path,
-        native_only: bool,
+        existing_version: Option<&GameVersion>,
         next_frame: Rc<Cell<Instant>>,
         cancelled: Rc<Cell<bool>>,
     ) -> Result<Self, Box<dyn Error>> {
-        let version = GameVersion::custom();
+        let version = match existing_version {
+            Some(version) => version.clone(),
+            None => GameVersion::load(assets)?,
+        };
         let gl_version = gl.version();
         let (gles, gl_major, gl_minor) = (
             gl_version.is_embedded,
@@ -202,7 +205,7 @@ impl StartupLoader {
             scene: LoadRenderer::new(),
             gl,
             display,
-            tasks: if native_only {
+            tasks: if existing_version.is_some() {
                 &TASKS[RENDERER_TASK..]
             } else {
                 TASKS
@@ -561,7 +564,7 @@ impl ClientLauncher {
             display.clone(),
             gl,
             &config.assets,
-            self.application.is_some(),
+            self.application.as_ref().map(|app| &app.version),
             next_frame.clone(),
             cancelled.clone(),
         )?;

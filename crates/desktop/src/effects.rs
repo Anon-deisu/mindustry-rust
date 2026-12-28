@@ -95,8 +95,8 @@ impl CameraShake {
         mut random: impl FnMut(f32, f32) -> f32,
     ) -> Vec2 {
         if self.time > 0.0 {
-            let intensity = self.intensity * (settings.get_int_or("screenshake", 4) as f32 / 4.0)
-                * 0.75;
+            let intensity =
+                self.intensity * (settings.get_int_or("screenshake", 4) as f32 / 4.0) * 0.75;
             // Vec2.setToRandomDirection then Mathf.random(intensity), even at 0%.
             let angle = random(0.0, Mathf::PI2);
             let mut offset = Vec2::new(Mathf::cos(angle), Mathf::sin(angle));
@@ -276,7 +276,9 @@ impl VisualEffects {
                         event.volume,
                     );
                     if event.reconstruction {
-                        self.shake.borrow_mut().at(camera, event.x, event.y, 2.0, 3.0);
+                        self.shake
+                            .borrow_mut()
+                            .at(camera, event.x, event.y, 2.0, 3.0);
                     }
                 }
                 PayloadEvent::UnitAux(event) => {
@@ -307,7 +309,10 @@ impl VisualEffects {
                             y,
                             intensity,
                             duration,
-                        }) => self.shake.borrow_mut().at(camera, x, y, intensity, duration),
+                        }) => self
+                            .shake
+                            .borrow_mut()
+                            .at(camera, x, y, intensity, duration),
                     }
                 }
                 PayloadEvent::Incinerate {
@@ -394,7 +399,10 @@ impl VisualEffects {
                     y,
                     intensity,
                     duration,
-                } => self.shake.borrow_mut().at(camera, x, y, intensity, duration),
+                } => self
+                    .shake
+                    .borrow_mut()
+                    .at(camera, x, y, intensity, duration),
                 CombatEvent::ShakeGlobal {
                     intensity,
                     duration,
@@ -434,7 +442,10 @@ impl VisualEffects {
                     y,
                     intensity,
                     duration,
-                } => self.shake.borrow_mut().at(camera, x, y, intensity, duration),
+                } => self
+                    .shake
+                    .borrow_mut()
+                    .at(camera, x, y, intensity, duration),
             }
         }
         for event in std::mem::take(&mut logic.units.ability_events) {
@@ -515,7 +526,9 @@ impl VisualEffects {
                     self.loop_sound(audio, (1, building, 0), &name, x, y, playing, volume, delta);
                 }
                 TurretEvent::Shake { x, y, intensity } => {
-                    self.shake.borrow_mut().at(camera, x, y, intensity, intensity);
+                    self.shake
+                        .borrow_mut()
+                        .at(camera, x, y, intensity, intensity);
                 }
                 other => logic.world.defense.turrets.events.push(other),
             }
@@ -674,14 +687,65 @@ mod tests {
         world::{Block, BlockClass, BlockStore},
     };
 
-    #[test]
-    fn draw_part_effects_join_the_current_draw_traversal_once() {
+    fn test_logic() -> Logic {
         let mut blocks = BlockStore::new();
         blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
         let liquids = Liquids::load(&mut ContentRegistry::new()).unwrap().all;
         let mut world = World::new(blocks, 0, liquids.len());
         world.liquids = liquids;
-        let mut logic = Logic::new(world, Vec::new(), 0);
+        Logic::new(world, Vec::new(), 0)
+    }
+
+    #[test]
+    fn camera_shake_consumes_local_global_and_turret_peaks_once() {
+        use mindustry::arc::settings::SettingValue;
+        let mut logic = test_logic();
+        let mut effects = VisualEffects::new(&mut logic);
+        let mut settings = Settings::new();
+        let mut sound = SoundControl::default();
+        // The origin is a real position: 200 world units gives 1/4 strength.
+        logic.combat.events.push(CombatEvent::Shake {
+            x: 0.0,
+            y: 0.0,
+            intensity: 24.0,
+            duration: 3.0,
+        });
+        logic.combat.events.push(CombatEvent::ShakeGlobal {
+            intensity: 8.0,
+            duration: 8.0,
+        });
+        logic.world.defense.turrets.events.push(TurretEvent::Shake {
+            x: 0.0,
+            y: 0.0,
+            intensity: 16.0,
+        });
+        effects.consume(&mut logic, &mut None, &mut sound, 200.0, 0.0, 1.0);
+        assert!(logic.combat.events.is_empty());
+        assert!(logic.world.defense.turrets.events.is_empty());
+        // Take half the radius at angle PI. Draw at strength 8 before decay.
+        {
+            let mut shake = effects.shake.borrow_mut();
+            let offset = shake.offset(4.0, &settings, |_, max| max * 0.5);
+            assert_eq!(offset.x, -3.0);
+            assert_eq!((shake.intensity, shake.time), (6.0, 12.0));
+        }
+        effects.consume(&mut logic, &mut None, &mut sound, 0.0, 0.0, 1.0);
+        settings.put("screenshake", SettingValue::Int(8));
+        let offset = effects
+            .shake
+            .borrow_mut()
+            .offset(4.0, &settings, |_, max| max * 0.5);
+        assert_eq!(offset.x, -4.5);
+        settings.put("screenshake", SettingValue::Int(0));
+        assert_eq!(effects.camera_offset(4.0, &settings).len2(), 0.0);
+        assert_eq!(effects.shake.borrow().time, 4.0);
+        effects.reset(&mut None);
+        assert_eq!(effects.shake.borrow().time, 0.0);
+    }
+
+    #[test]
+    fn draw_part_effects_join_the_current_draw_traversal_once() {
+        let mut logic = test_logic();
         let mut effects = VisualEffects::new(&mut logic);
         let view = Viewport {
             x: 0.0,

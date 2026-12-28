@@ -5,10 +5,10 @@ use crate::{
     arc::math::Vec2,
     ctype::RuntimeUnlockContext,
     entities::units::{BuildPlan, BuildPlanRef},
-    game::event_type::Trigger,
-    input::{DesktopInputEvent, PlaceMode},
+    input::{DesktopInputEvent, InputHandler, PlaceMode, remote_control},
     net::input_calls::{InputCall, call_input, call_ping_location},
     ui::fragments::block_config_fragment::BuildingConfigContext,
+    world::TILE_SIZE,
 };
 use std::io;
 
@@ -19,25 +19,29 @@ impl MobileInput {
         ctx: &mut MobileContext<'_, '_, '_>,
     ) -> io::Result<Vec<DesktopInputEvent>> {
         let mut output = Vec::new();
-        if event.phase == TouchPhase::Cancel {
-            self.cancel(ctx.handler);
-            return Ok(output);
-        }
+        self.poll_destroyed(ctx);
         for gesture in self.detector.handle(event) {
             self.gesture(gesture, ctx, &mut output)?;
         }
         let point = ctx.camera.world_point(event.position);
-        self.cursor_world = point;
+        self.cursor_world = ctx.camera.world_point(self.detector.position(0));
         match event.phase {
-            TouchPhase::Down => self.touch_down(event.pointer, point, ctx)?,
+            TouchPhase::Down => self.touch_down(event.pointer, point, ctx),
             TouchPhase::Up => {
-                let was_touched = self.detector.any_touched();
-                self.touch_up(was_touched, point, ctx, &mut output)?;
-                ctx.handler
-                    .select_units_rect(point, ctx.world, ctx.units, ctx.frame, ctx.player)?;
+                self.touch_up(point, ctx, &mut output)?;
+                ctx.handler.select_units_rect(
+                    self.cursor_world,
+                    ctx.world,
+                    ctx.units,
+                    ctx.frame,
+                    ctx.player,
+                )?;
             }
             TouchPhase::Drag => {}
-            TouchPhase::Cancel => unreachable!(),
+            TouchPhase::Cancel => {
+                self.cancel(ctx.handler);
+                ctx.frame.players.resolve_handle_mut(ctx.player).shooting = false;
+            }
         }
         Ok(output)
     }
@@ -51,10 +55,7 @@ impl MobileInput {
         match gesture {
             Gesture::Tap { position, count } => self.tap(position, count, ctx, events)?,
             Gesture::LongPress { position } => self.long_press(position, ctx)?,
-            Gesture::Pan { position, delta } => {
-                self.pan(delta, ctx);
-                self.cursor_world = ctx.camera.world_point(position);
-            }
+            Gesture::Pan { delta, .. } => self.pan(delta, ctx),
             Gesture::PanStop => self.pan_stop(),
             Gesture::Zoom {
                 initial_distance,
@@ -65,23 +66,18 @@ impl MobileInput {
         Ok(())
     }
 
-    fn touch_down(
-        &mut self,
-        pointer: usize,
-        point: Vec2,
-        ctx: &mut MobileContext<'_, '_, '_>,
-    ) -> io::Result<()> {
+    fn touch_down(&mut self, pointer: usize, point: Vec2, ctx: &mut MobileContext<'_, '_, '_>) {
         if ctx.frame.state.is_menu() || ctx.locked() {
-            return Ok(());
+            return;
         }
         self.down = true;
         if ctx.dead() {
-            return Ok(());
+            return;
         }
         let (tile_x, tile_y) = self.tile_position(ctx, point);
         let tile = ctx.world.tile(tile_x, tile_y);
         if tile.is_none() || ctx.scene.has_mouse {
-            return Ok(());
+            return;
         }
         self.selecting = self.has_plan((tile_x, tile_y), ctx) && !ctx.handler.command_mode;
         if pointer == 0 && !self.selecting {
@@ -91,40 +87,37 @@ impl MobileInput {
                 } else {
                     PlaceMode::SchematicSelect
                 };
-                let (x, y) = self.tile_position(ctx, point);
-                self.line_start_x = x;
-                self.line_start_y = y;
-                self.last_line_x = x;
-                self.last_line_y = y;
-            } else if !ctx.handler.try_tap_player(
+                self.line_start_x = tile_x;
+                self.line_start_y = tile_y;
+                self.last_line_x = tile_x;
+                self.last_line_y = tile_y;
+            } else if !ctx.handler.try_tap_player_in_range(
                 point.x,
                 point.y,
                 ctx.frame.players.resolve_handle(ctx.player),
                 ctx.world,
                 ctx.units,
+                InputHandler::MOBILE_PLAYER_SELECT_RANGE,
             ) && ctx.frame.services.settings.get_bool("keyboard")
             {
                 ctx.frame.players.resolve_handle_mut(ctx.player).shooting =
                     !ctx.frame.state.is_editor();
             }
         }
-        Ok(())
     }
 
     fn touch_up(
         &mut self,
-        was_touched: bool,
         point: Vec2,
         ctx: &mut MobileContext<'_, '_, '_>,
         events: &mut Vec<DesktopInputEvent>,
     ) -> io::Result<()> {
         self.last_zoom = ctx.camera.target_scale;
-        if !was_touched {
+        if !self.detector.any_touched() {
             self.down = false;
         }
         self.manual_shooting = false;
         self.selecting = false;
-        self.cursor_world = point;
         if self.line_mode {
             let (x, y) = self.tile_position(ctx, point);
             if self.is_placing(ctx.handler) {
@@ -135,7 +128,7 @@ impl MobileInput {
                     (self.line_start_x, self.line_start_y),
                     (x, y),
                     true,
-                    super::InputHandler::MAX_LENGTH,
+                    InputHandler::MAX_LENGTH,
                     ctx,
                 )?;
             }
@@ -146,11 +139,9 @@ impl MobileInput {
         ) {
             self.confirm_selection(ctx)?;
         } else if !ctx.dead() {
-            let build = ctx
-                .world
-                .build_world(point.x, point.y)
-                .map(|building| building.id);
-            ctx.handler.try_drop_items(
+            let (x, y) = self.tile_position(ctx, point);
+            let build = ctx.world.tile(x, y).and_then(|tile| tile.build_id());
+            ctx.handler.try_drop_items_in_range(
                 build,
                 point.x,
                 point.y,
@@ -160,6 +151,7 @@ impl MobileInput {
                 ctx.combat,
                 ctx.frame,
                 ctx.frame.state.is_paused(),
+                InputHandler::MOBILE_PLAYER_SELECT_RANGE,
             )?;
         }
         Ok(())
@@ -185,7 +177,6 @@ impl MobileInput {
                 ctx.handler.command_rect_x = point.x;
                 ctx.handler.command_rect_y = point.y;
             } else {
-                self.payload_target = None;
                 self.begin_payload_or_shooting(ctx, point)?;
             }
             if !ctx.frame.state.is_paused() {
@@ -209,8 +200,8 @@ impl MobileInput {
                     ctx.frame.emit_position_effect(
                         ctx.world,
                         "tapBlock",
-                        point.x,
-                        point.y,
+                        x as f32 * TILE_SIZE,
+                        y as f32 * TILE_SIZE,
                         1.0,
                         crate::arc::graphics::Color::WHITE,
                     );
@@ -223,8 +214,8 @@ impl MobileInput {
                     ctx.frame.emit_position_effect(
                         ctx.world,
                         "tapBlock",
-                        point.x + offset,
-                        point.y + offset,
+                        x as f32 * TILE_SIZE + offset,
+                        y as f32 * TILE_SIZE + offset,
                         size,
                         crate::arc::graphics::Color::WHITE,
                     );
@@ -305,53 +296,36 @@ impl MobileInput {
         } else if (ctx.handler.command_mode && !ctx.handler.command_units.borrow().is_empty())
             || !ctx.handler.command_buildings.is_empty()
         {
-            ctx.handler.tapped_one = true;
-            if !ctx.handler.command_units.borrow().is_empty()
-                || !ctx.handler.command_buildings.is_empty()
-            {
-                ctx.handler.command_tap_position(
-                    point,
-                    self.queue_command_mode,
-                    ctx.world,
-                    ctx.units,
-                    ctx.combat,
-                    ctx.frame,
-                    ctx.player,
-                )?;
-            }
+            ctx.handler.command_tap_position(
+                point,
+                self.queue_command_mode,
+                ctx.world,
+                ctx.units,
+                ctx.combat,
+                ctx.frame,
+                ctx.player,
+            )?;
         } else if ctx.handler.command_mode {
-            ctx.handler.tapped_one = true;
-            if count >= 2 {
-                let team = ctx.frame.players.resolve_handle(ctx.player).team;
-                if let Some(reference) =
-                    crate::input::command_selection_queries::selected_command_unit(
-                        ctx.world, ctx.units, team, point.x, point.y,
-                    )
-                {
-                    let type_id = ctx.units.resolve_ref(ctx.world, &reference, None).type_id;
-                    ctx.handler.command_units.borrow_mut().clear();
-                    let selected = crate::input::command_selection_queries::selected_command_units(
-                        ctx.world,
-                        ctx.units,
-                        team,
-                        ctx.camera.view.x - ctx.camera.view.width / 2.0,
-                        ctx.camera.view.y - ctx.camera.view.height / 2.0,
-                        ctx.camera.view.width,
-                        ctx.camera.view.height,
-                        |unit| unit.type_id == type_id,
-                    );
-                    ctx.handler.command_units.borrow_mut().extend(selected);
-                    ctx.frame
-                        .fire_trigger(ctx.world, ctx.units, Trigger::UnitCommandChange)?;
-                }
-            } else {
-                ctx.handler
-                    .tap_command_unit(point, ctx.world, ctx.units, ctx.frame, ctx.player)?;
-            }
+            // Desktop's typed-unit double tap is a different gesture. A mobile
+            // tap selects one unit or building; the next tap issues an order.
+            ctx.handler
+                .tap_command_unit(point, ctx.world, ctx.units, ctx.frame, ctx.player)?;
         } else if count == 3 && ctx.frame.services.net.active() {
-            call_ping_location(ctx.frame, Some(ctx.player.id()), point.x, point.y)?;
+            call_ping_location(ctx.frame, ctx.player.id(), point.x, point.y)?;
         } else {
-            self.control_or_mine(point, x, y, linked, count, ctx, events)?;
+            let building = linked
+                .and_then(|(bx, by)| ctx.world.tile(bx, by))
+                .and_then(|tile| tile.build_id());
+            self.control_or_mine(
+                point,
+                (x, y),
+                cursor_pos,
+                building,
+                screen,
+                count,
+                ctx,
+                events,
+            )?;
         }
         Ok(())
     }
@@ -359,99 +333,60 @@ impl MobileInput {
     fn control_or_mine(
         &mut self,
         point: Vec2,
-        x: i32,
-        y: i32,
-        linked: Option<(i32, i32)>,
+        tile: (i32, i32),
+        position: crate::TilePosition,
+        building: Option<crate::EntityId>,
+        screen: [f32; 2],
         count: i32,
         ctx: &mut MobileContext<'_, '_, '_>,
         events: &mut Vec<DesktopInputEvent>,
     ) -> io::Result<()> {
-        if ctx.dead() {
-            return Ok(());
-        }
-        if count >= 2 {
+        let player = ctx.frame.players.resolve_handle(ctx.player);
+        let double_tap_mine = ctx.frame.services.settings.get_bool("doubletapmine");
+        if count == 2 {
             self.payload_target = None;
-            if ctx.frame.state.rules.possession_allowed
-                && let Some(reference) = self.unit_tapped.clone()
-                && ctx.units.resolve_ref(ctx.world, &reference, None).is_ai()
-                && ctx.units.resolve_ref(ctx.world, &reference, None).team
-                    == ctx.frame.players.resolve_handle(ctx.player).team
-                && !ctx.units.resolve_ref(ctx.world, &reference, None).dead
-                && ctx
-                    .units
-                    .unit_type(ctx.units.resolve_ref(ctx.world, &reference, None).type_id)
-                    .player_controllable
+            let possession = ctx.frame.state.rules.possession_allowed;
+            if possession
+                && let Some(reference) = self.unit_tapped.as_ref().filter(|reference| {
+                    let unit = ctx.units.resolve_ref(ctx.world, reference, None);
+                    unit.is_ai()
+                        && unit.team == player.team
+                        && !unit.dead
+                        && remote_control::player_controllable(ctx.world, ctx.units, reference)
+                })
             {
-                crate::input::remote_control::call_unit_control(
+                remote_control::call_unit_control(
                     ctx.frame,
                     ctx.world,
                     ctx.units,
                     ctx.combat,
                     Some(ctx.player.id()),
-                    Some(&reference),
+                    Some(reference),
                 )?;
                 ctx.handler.recent_respawn_timer = 1.0;
-            } else if ctx.frame.state.rules.possession_allowed
-                && let Some(reference) = self.building_tapped.clone()
-            {
-                crate::input::remote_control::call_building_control_select(
+            } else if possession && let Some(reference) = &self.building_tapped {
+                remote_control::call_building_control_select(
                     ctx.frame,
                     ctx.world,
                     ctx.units,
                     ctx.combat,
                     Some(ctx.player.id()),
-                    Some(&reference),
+                    Some(reference),
                 )?;
                 ctx.handler.recent_respawn_timer = 1.0;
-            } else {
-                let repaired = self.repair_derelict((x, y), ctx)?;
-                if !repaired
-                    && !ctx.handler.try_stop_mine(
-                        ctx.frame.players.resolve_handle(ctx.player),
-                        ctx.world,
-                        ctx.units,
-                        ctx.frame.state,
-                    )
-                {
-                    let player = ctx.frame.players.resolve_handle(ctx.player);
-                    ctx.handler.tile_tapped(
-                        ctx.world
-                            .tile_building(x, y)
-                            .and_then(|tile| tile.build_id()),
-                        player,
-                        ctx.world,
-                        ctx.config,
-                        &RuntimeUnlockContext {
-                            state: ctx.frame.state,
-                            network_client: ctx.units.network_client,
-                            settings: ctx.frame.services.settings,
-                            unlocked_event: |key| ctx.unlock_events.push(key),
-                        },
-                        &BuildingConfigContext {
-                            units: ctx.units,
-                            game: ctx.frame.state,
-                            visibility: ctx.visibility,
-                            advanced_launch_pad_unlocked: ctx.advanced_launch_pad_unlocked,
-                            planet: ctx.frame.state.get_planet(),
-                            sun: ctx.sun_id,
-                        },
-                        ctx.input.pointer,
-                        events,
-                    );
-                    ctx.handler.try_begin_mine(
-                        Some(ctx.world.tile(x, y).unwrap().pos()),
-                        ctx.frame.players.resolve_handle(ctx.player),
-                        ctx.world,
-                        ctx.units,
-                        ctx.scene.has_mouse,
-                        ctx.frame.services.settings.get_bool("doubletapmine"),
-                    );
-                }
+            } else if !ctx.handler.try_begin_mine(
+                Some(position),
+                player,
+                ctx.world,
+                ctx.units,
+                ctx.scene.has_mouse,
+                double_tap_mine,
+            ) {
+                Self::tile_tapped(ctx, building, screen, events);
             }
             return Ok(());
         }
 
-        let player = ctx.frame.players.resolve_handle(ctx.player);
         self.unit_tapped = ctx.handler.selected_unit(
             point.x,
             point.y,
@@ -468,31 +403,54 @@ impl MobileInput {
             ctx.units,
             ctx.frame.state,
         )?;
-        let repaired = self.repair_derelict((x, y), ctx)?;
-        let stopped = ctx.handler.try_stop_mine(
-            ctx.frame.players.resolve_handle(ctx.player),
-            ctx.world,
-            ctx.units,
-            ctx.frame.state,
-        );
-        let near_player = ctx.handler.try_tap_player(
-            point.x,
-            point.y,
-            ctx.frame.players.resolve_handle(ctx.player),
-            ctx.world,
-            ctx.units,
-        );
-        let build = linked
-            .and_then(|(bx, by)| ctx.world.tile(bx, by))
-            .and_then(|tile| tile.build_id());
+
+        // Each step consumes the tap. In particular, neither stopping mining
+        // nor tapping the player's stack should close the selected inventory.
+        if self.repair_derelict(tile, ctx)? {
+            return Ok(());
+        }
         let player = ctx.frame.players.resolve_handle(ctx.player);
-        let unlock = RuntimeUnlockContext {
+        if ctx
+            .handler
+            .try_stop_mine(player, ctx.world, ctx.units, ctx.frame.state)
+            || ctx.handler.can_tap_player_in_range(
+                point.x,
+                point.y,
+                player,
+                ctx.world,
+                ctx.units,
+                InputHandler::MOBILE_PLAYER_SELECT_RANGE,
+            )
+            || Self::tile_tapped(ctx, building, screen, events)
+            || self.mode != PlaceMode::None
+            || double_tap_mine
+        {
+            return Ok(());
+        }
+        ctx.handler.try_begin_mine(
+            Some(position),
+            ctx.frame.players.resolve_handle(ctx.player),
+            ctx.world,
+            ctx.units,
+            ctx.scene.has_mouse,
+            double_tap_mine,
+        );
+        Ok(())
+    }
+
+    fn tile_tapped(
+        ctx: &mut MobileContext<'_, '_, '_>,
+        building: Option<crate::EntityId>,
+        screen: [f32; 2],
+        events: &mut Vec<DesktopInputEvent>,
+    ) -> bool {
+        let unlocks = RuntimeUnlockContext {
             state: ctx.frame.state,
             network_client: ctx.units.network_client,
             settings: ctx.frame.services.settings,
             unlocked_event: |key| ctx.unlock_events.push(key),
         };
-        let building_context = BuildingConfigContext {
+        let context = BuildingConfigContext {
             units: ctx.units,
             game: ctx.frame.state,
             visibility: ctx.visibility,
@@ -500,32 +458,279 @@ impl MobileInput {
             planet: ctx.frame.state.get_planet(),
             sun: ctx.sun_id,
         };
-        let consumed = ctx.handler.tile_tapped(
-            build,
-            player,
+        ctx.handler.tile_tapped(
+            building,
+            ctx.frame.players.resolve_handle(ctx.player),
             ctx.world,
             ctx.config,
-            &unlock,
-            &building_context,
-            ctx.input.pointer,
+            &unlocks,
+            &context,
+            screen,
             events,
-        );
-        if !repaired
-            && !stopped
-            && !near_player
-            && !consumed
-            && self.mode == PlaceMode::None
-            && !ctx.frame.services.settings.get_bool("doubletapmine")
-        {
-            ctx.handler.try_begin_mine(
-                Some(ctx.world.tile(x, y).unwrap().pos()),
-                player,
-                ctx.world,
-                ctx.units,
-                ctx.scene.has_mouse,
-                ctx.frame.services.settings.get_bool("doubletapmine"),
-            );
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        arc::{events::EventListener, settings::SettingValue},
+        content::{Blocks, Items, UnitTypes},
+        core::simulation_events::SimulationEvents,
+        entities::{UnitRef, unit_creation::UnitCreateContext},
+        game::{event_type::UnitDestroyEvent, team::SHARDED},
+        input::mobile_input::{MobileAction, movement::with_mobile_context},
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    fn event(phase: TouchPhase, x: f32, millis: u64) -> TouchEvent {
+        TouchEvent {
+            phase,
+            pointer: 0,
+            position: [x, 240.0],
+            time_ns: millis * 1_000_000,
         }
-        Ok(())
+    }
+
+    fn tap(
+        mobile: &mut MobileInput,
+        ctx: &mut MobileContext<'_, '_, '_>,
+        x: f32,
+        millis: u64,
+    ) -> io::Result<Vec<DesktopInputEvent>> {
+        mobile.touch(event(TouchPhase::Down, x, millis), ctx)?;
+        mobile.touch(event(TouchPhase::Up, x, millis + 50), ctx)
+    }
+
+    fn spawn(
+        ctx: &mut MobileContext<'_, '_, '_>,
+        ty: crate::ContentId,
+        x: f32,
+    ) -> io::Result<UnitRef> {
+        ctx.units.spawn_ref(
+            ty,
+            SHARDED,
+            x,
+            80.0,
+            0.0,
+            &mut UnitCreateContext {
+                world: ctx.world,
+                frame: ctx.frame,
+            },
+        )
+    }
+
+    #[test]
+    fn a_pinch_uses_its_original_scale_then_hands_pan_to_the_remaining_finger() -> io::Result<()> {
+        with_mobile_context(|ctx| {
+            let mut mobile = MobileInput::default();
+            mobile.touch(event(TouchPhase::Down, 320.0, 1), ctx)?;
+            let other = |phase, x, ms| TouchEvent {
+                pointer: 1,
+                ..event(phase, x, ms)
+            };
+            mobile.touch(other(TouchPhase::Down, 352.0, 10), ctx)?;
+            mobile.touch(other(TouchPhase::Drag, 384.0, 20), ctx)?;
+            assert_eq!(ctx.camera.target_scale, 4.0);
+            mobile.touch(other(TouchPhase::Drag, 440.0, 30), ctx)?;
+            assert_eq!(ctx.camera.target_scale, ctx.camera.max_scale);
+            mobile.touch(other(TouchPhase::Drag, 344.0, 40), ctx)?;
+            assert_eq!(ctx.camera.target_scale, 1.5);
+            assert_eq!(mobile.cursor_world, Vec2::new(80.0, 80.0));
+            mobile.touch(other(TouchPhase::Up, 344.0, 50), ctx)?;
+            assert!(mobile.down);
+            assert_eq!(mobile.last_zoom, 1.5);
+            mobile.touch(event(TouchPhase::Drag, 352.0, 60), ctx)?;
+            assert_eq!(ctx.camera.view.x, 64.0);
+            assert!(
+                mobile
+                    .touch(event(TouchPhase::Up, 352.0, 70), ctx)?
+                    .is_empty()
+            );
+            assert!(!mobile.down);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn held_line_releases_to_preview_then_moves_in_whole_tiles_before_confirm() -> io::Result<()> {
+        with_mobile_context(|ctx| {
+            let mut mobile = MobileInput::default();
+            ctx.frame.state.rules.editor = true;
+            ctx.handler
+                .select_block(Some(ctx.world.block_ref(Blocks::CONVEYOR)));
+            mobile.update(0, 1.0, ctx)?;
+            mobile.touch(event(TouchPhase::Down, 384.0, 1), ctx)?;
+            mobile.update(301_000_000, 1.0, ctx)?;
+            assert!(mobile.line_mode);
+            mobile.touch(event(TouchPhase::Drag, 432.0, 320), ctx)?;
+            mobile.update(330_000_000, 1.0, ctx)?;
+            assert_eq!(ctx.handler.line_plans.len(), 4);
+            assert!(ctx.handler.select_plans.is_empty());
+            let release = mobile.touch(event(TouchPhase::Up, 432.0, 350), ctx)?;
+            assert!(matches!(
+                release.as_slice(),
+                [DesktopInputEvent::LineConfirmed]
+            ));
+            assert_eq!(ctx.handler.select_plans.len(), 4);
+            assert!(!mobile.line_mode);
+            let player = ctx.frame.players.resolve_handle(ctx.player);
+            assert!(player.unit(ctx.world, ctx.units).unwrap().plans.is_empty());
+            mobile.touch(event(TouchPhase::Down, 384.0, 500), ctx)?;
+            assert!(mobile.selecting);
+            mobile.touch(event(TouchPhase::Drag, 408.0, 550), ctx)?;
+            assert_eq!(mobile.shift_delta_x, 4.0);
+            mobile.touch(event(TouchPhase::Drag, 416.0, 600), ctx)?;
+            mobile.touch(event(TouchPhase::Up, 416.0, 620), ctx)?;
+            assert_eq!(mobile.shift_delta_x, 0.0);
+            assert_eq!(ctx.camera.view.x, 80.0);
+            let mut preview = Vec::new();
+            mobile.get_synced_plans(ctx.handler, &mut preview);
+            assert_eq!(preview.len(), 4);
+            mobile.action(MobileAction::Confirm, ctx)?;
+            assert!(ctx.handler.select_plans.is_empty());
+            let player = ctx.frame.players.resolve_handle(ctx.player);
+            let unit = player.unit(ctx.world, ctx.units).unwrap();
+            assert_eq!(unit.plans.len(), 4);
+            for (i, queued) in unit.plans.iter().enumerate() {
+                assert_eq!(queued.borrow().x, 16 + i as i32);
+                assert!(!queued.ptr_eq(&preview[i]));
+                assert!(mobile.removals[i].ptr_eq(&preview[i]));
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn item_drag_uses_the_mobile_player_radius_on_both_ends() -> io::Result<()> {
+        with_mobile_context(|ctx| {
+            let mut mobile = MobileInput::default();
+            let player = ctx.frame.players.resolve_handle(ctx.player);
+            let unit = player.unit_mut(ctx.world, ctx.units).unwrap();
+            unit.stack.item = Items::COPPER;
+            unit.stack.amount = 3;
+            // At 2x zoom, 32 px right is 16 world units: mobile, not desktop.
+            assert!(
+                !ctx.handler
+                    .can_tap_player(96.0, 80.0, player, ctx.world, ctx.units)
+            );
+            mobile.touch(event(TouchPhase::Down, 352.0, 1), ctx)?;
+            assert!(ctx.handler.dropping_item);
+            assert!(
+                mobile
+                    .touch(event(TouchPhase::Up, 352.0, 60), ctx)?
+                    .is_empty()
+            );
+            assert!(!ctx.handler.dropping_item);
+            let player = ctx.frame.players.resolve_handle(ctx.player);
+            assert_eq!(player.unit(ctx.world, ctx.units).unwrap().stack.amount, 3);
+            mobile.touch(event(TouchPhase::Down, 352.0, 700), ctx)?;
+            mobile.touch(event(TouchPhase::Drag, 416.0, 740), ctx)?;
+            mobile.touch(event(TouchPhase::Up, 416.0, 780), ctx)?;
+            assert_eq!(ctx.camera.view.x, 80.0);
+            let player = ctx.frame.players.resolve_handle(ctx.player);
+            assert_eq!(player.unit(ctx.world, ctx.units).unwrap().stack.amount, 0);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn double_tap_mines_before_inventory_and_stop_mine_consumes_the_next_tap() -> io::Result<()> {
+        with_mobile_context(|ctx| {
+            let mut mobile = MobileInput::default();
+            ctx.frame
+                .services
+                .settings
+                .put("doubletapmine", SettingValue::Bool(true));
+            let ore = ctx.world.block_ref(Blocks::ORE_COPPER);
+            ctx.world.tile_mut(14, 10).unwrap().overlay = ore;
+            let target = ctx.world.raw_tile(14, 10).pos();
+            assert!(matches!(
+                tap(&mut mobile, ctx, 384.0, 1)?.as_slice(),
+                [DesktopInputEvent::HideInventory]
+            ));
+            let player = ctx.frame.players.resolve_handle(ctx.player);
+            assert_eq!(player.unit(ctx.world, ctx.units).unwrap().mine_tile, None);
+            assert!(tap(&mut mobile, ctx, 384.0, 120)?.is_empty());
+            let player = ctx.frame.players.resolve_handle(ctx.player);
+            assert_eq!(
+                player.unit(ctx.world, ctx.units).unwrap().mine_tile,
+                Some(target)
+            );
+            assert!(tap(&mut mobile, ctx, 384.0, 800)?.is_empty());
+            let player = ctx.frame.players.resolve_handle(ctx.player);
+            assert_eq!(player.unit(ctx.world, ctx.units).unwrap().mine_tile, None);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn mobile_command_tap_selects_one_even_on_second_tap_and_drag_selects_both() -> io::Result<()> {
+        with_mobile_context(|ctx| {
+            let mut mobile = MobileInput::default();
+            let first = spawn(ctx, UnitTypes::DAGGER, 112.0)?;
+            let second = spawn(ctx, UnitTypes::DAGGER, 144.0)?;
+            ctx.units
+                .update_team_index(ctx.world.get_quad_bounds(), &[SHARDED]);
+            mobile.action(MobileAction::Command, ctx)?;
+            tap(&mut mobile, ctx, 365.0, 1)?;
+            assert!(ctx.handler.command_units.borrow().is_empty());
+            tap(&mut mobile, ctx, 384.0, 120)?;
+            assert_eq!(
+                ctx.handler.command_units.borrow().as_slice(),
+                &[first.clone()]
+            );
+            mobile.touch(event(TouchPhase::Down, 360.0, 800), ctx)?;
+            mobile.update(1_100_000_000, 1.0, ctx)?;
+            assert!(ctx.handler.command_rect);
+            mobile.touch(event(TouchPhase::Drag, 470.0, 1150), ctx)?;
+            mobile.touch(event(TouchPhase::Up, 470.0, 1200), ctx)?;
+            assert!(!ctx.handler.command_rect);
+            assert_eq!(ctx.camera.view.x, 80.0);
+            let selected = ctx.handler.command_units.borrow();
+            assert_eq!(selected.len(), 2);
+            assert!(selected.contains(&first) && selected.contains(&second));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn self_destruct_notifies_once_before_remove_and_stops_manual_fire() -> io::Result<()> {
+        with_mobile_context(|ctx| {
+            let mut mobile = MobileInput::default();
+            let crawler = spawn(ctx, UnitTypes::CRAWLER, 80.0)?;
+            ctx.frame
+                .set_player_unit(ctx.world, ctx.units, ctx.player, Some(crawler.clone()))?;
+            let unit = ctx.units.group_unit_mut(&crawler);
+            unit.mounts[0].total_shots = 1;
+            unit.spawned_by_core = true;
+            mobile.touch(event(TouchPhase::Down, 360.0, 1), ctx)?;
+            mobile.update(301_000_000, 1.0, ctx)?;
+            assert!(mobile.manual_shooting);
+            let count = Rc::new(Cell::new(0));
+            let fired = count.clone();
+            let watched = crawler.clone();
+            ctx.frame.services.events.on(
+                &EventListener::<SimulationEvents, UnitDestroyEvent>::new(
+                    move |_, context, event| {
+                        assert_eq!(event.unit, watched);
+                        let unit = context.unit(&event.unit);
+                        assert!(unit.added && unit.local && unit.is_player());
+                        fired.set(fired.get() + 1);
+                        Ok(())
+                    },
+                ),
+            );
+            ctx.units
+                .unit_destroy(ctx.world, ctx.combat, ctx.frame, crawler.id(), None)?;
+            ctx.units
+                .unit_destroy(ctx.world, ctx.combat, ctx.frame, crawler.id(), None)?;
+            assert_eq!(count.get(), 1);
+            assert!(!ctx.units.resolve_ref(ctx.world, &crawler, None).added);
+            mobile.poll_destroyed(ctx);
+            assert!(!mobile.manual_shooting);
+            Ok(())
+        })
     }
 }

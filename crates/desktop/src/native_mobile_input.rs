@@ -6,8 +6,8 @@ use mindustry::{
     core::runtime_context::UnitFrameContext,
     entities::comp::player_comp::Player,
     input::{
-        InputHandler, Key, MobileAction, MobileCamera, MobileContext, MobileInput, MobileScene,
-        PlaceMode, TouchEvent, TouchPhase,
+        InputHandler, InputState, Key, MobileAction, MobileCamera, MobileContext, MobileInput,
+        MobileScene, PlaceMode, TouchEvent, TouchPhase,
     },
     ui::{Ui, UiInput, dialogs::settings_menu_dialog::SettingsMenuDialog},
 };
@@ -41,9 +41,7 @@ pub(super) fn configure_platform(ui: &mut Ui) -> Option<NativeMobileInput> {
     ui.research_dialog.mobile = true;
     ui.planet_dialog.loadouts.mobile = true;
     ui.canvas.mobile = true;
-    ui.about.ios = platform.ios;
-    ui.game_data.mobile = platform.mobile;
-    ui.editor.mobile = platform.mobile;
+    ui.editor.mobile = true;
     NativeMobileInput::enabled(&ui.settings).then(NativeMobileInput::default)
 }
 
@@ -64,7 +62,8 @@ struct Contact {
 #[derive(Default)]
 pub(super) struct NativeMobileInput {
     pub(super) input: MobileInput,
-    contacts: [Option<Contact>; 20],
+    contacts: [Option<Contact>; mindustry::input::mobile_input::MAX_TOUCHES],
+    reset_touch_focus: bool,
 }
 
 impl NativeMobileInput {
@@ -106,15 +105,63 @@ impl NativeMobileInput {
     }
 
     pub(super) fn reset(&mut self, handler: &mut InputHandler, player: &mut Player) {
+        // World reset can occur in a save/network callback with no borrow of
+        // the window or Scene. Invalidate IDs now and release Scene focus at
+        // the next input boundary, before a new touch can reuse slot zero.
+        self.reset_touch_focus |= self.contacts.iter().any(Option::is_some);
         self.contacts.fill(None);
         self.input.reset(handler, player);
+        // A direct map switch can skip the menu update entirely.
+        self.input.mode = PlaceMode::None;
+        self.input.queue_command_mode = false;
+        self.input.schematic_mode = false;
+        self.input.rebuild_mode = false;
+        self.input.target = None;
+        self.input.last_target = None;
+        self.input.payload_target = None;
+        self.input.unit_tapped = None;
+        self.input.building_tapped = None;
+        self.input.removals.clear();
+        self.input.last_block = None;
+        self.input.last_placed = None;
+        self.input.last_schematic = None;
+        handler.block = None;
+        handler.command_mode = false;
+        handler.controlled_type = None;
+        handler.spectating = None;
+        handler.select_plans.clear();
+    }
+
+    // Arc KeyboardDevice handles mouseLeft before Scene. Secondary downs
+    // also tap the button, but a secondary up must not release the primary.
+    fn keyboard(input: &mut InputState, pointer: usize, phase: TouchPhase) {
+        match phase {
+            TouchPhase::Down => input.key_down(Key::MouseLeft),
+            TouchPhase::Up | TouchPhase::Cancel if pointer == 0 => input.key_up(Key::MouseLeft),
+            _ => {}
+        }
     }
 }
 
 impl Application {
+    pub(super) fn sync_mobile_touch_focus(&mut self) {
+        if self.mobile_input.as_ref().is_some_and(|mobile| {
+            mobile.reset_touch_focus
+                || (self.logic.state.is_menu()
+                    && mobile
+                        .contacts
+                        .iter()
+                        .flatten()
+                        .any(|contact| contact.world))
+        }) {
+            self.cancel_mobile_input();
+        }
+    }
+
     pub(super) fn cancel_mobile_input(&mut self) {
         self.mobile_button = None;
         if self.ui.menu.platform.mobile {
+            self.cancel_mobile_buttons();
             self.ui.placement.cancel_pointer();
             self.ui.config.cancel_pointer();
             self.ui.inventory.cancel_pointer();
@@ -122,6 +169,10 @@ impl Application {
             self.ui.minimapfrag.cancel_pointer();
         }
         if let Some(mobile) = &mut self.mobile_input {
+            if self.input.pressed(Key::MouseLeft) {
+                self.input.key_up(Key::MouseLeft);
+            }
+            mobile.reset_touch_focus = false;
             mobile.contacts.fill(None);
             mobile.input.cancel(&mut self.desktop_input.handler);
             self.logic.players.player_mut(self.local_player_id).shooting = false;
@@ -188,6 +239,7 @@ impl Application {
     }
 
     pub(super) fn touch_input(&mut self, touch: &Touch, event_loop: &ActiveEventLoop) {
+        self.sync_mobile_touch_focus();
         let primary = self.input.pointer;
         self.touch_native_tooltips(touch);
         let position = self.input.pointer;
@@ -197,10 +249,17 @@ impl Application {
         match self.touch_native_minimap(touch) {
             Ok(true) if self.mobile_input.is_some() => {
                 let phase = native_touch_phase(touch.phase);
-                self.mobile_input
-                    .as_mut()
-                    .unwrap()
-                    .route(Source::Finger(touch.id), phase, true);
+                if let Some((pointer, _)) =
+                    self.mobile_input
+                        .as_mut()
+                        .unwrap()
+                        .route(Source::Finger(touch.id), phase, true)
+                {
+                    NativeMobileInput::keyboard(&mut self.input, pointer, phase);
+                    if pointer == 0 {
+                        self.input.pointer = position;
+                    }
+                }
             }
             Ok(true) => {}
             Ok(false) if self.mobile_input.is_some() => {
@@ -222,6 +281,7 @@ impl Application {
         position: [f32; 2],
         event_loop: &ActiveEventLoop,
     ) {
+        self.sync_mobile_touch_focus();
         if let Err(error) = self.mobile_pointer(Source::Mouse, phase, position, event_loop) {
             self.fail(event_loop, error);
         }
@@ -231,7 +291,6 @@ impl Application {
         !self.logic.state.is_game()
             || self.ui.menu.visible
             || self.ui.chat.shown
-            || self.mobile_hit(self.input.pointer).is_some()
             || self.native_minimap_has_mouse()
             || self.native_world_mouse_captured()
     }
@@ -252,6 +311,9 @@ impl Application {
         self.input.pointer = primary;
         let mobile = self.mobile_input.as_mut().unwrap();
         let route = mobile.route(source, phase, scene);
+        if let Some((pointer, _)) = route {
+            NativeMobileInput::keyboard(&mut self.input, pointer, phase);
+        }
         let hovering = source == Source::Mouse
             && phase == TouchPhase::Drag
             && mobile.contacts.iter().all(Option::is_none);
@@ -271,27 +333,25 @@ impl Application {
         let Some((pointer, world)) = route else {
             return Ok(());
         };
-        if pointer == 0 || phase == TouchPhase::Cancel {
+        if phase == TouchPhase::Cancel {
+            self.cancel_mobile_input();
+            return Ok(());
+        }
+        if pointer == 0 {
             match phase {
                 TouchPhase::Down => {
-                    self.input.key_down(Key::MouseLeft);
                     if source == Source::Mouse {
                         self.button_native_tooltips(ElementState::Pressed, MouseButton::Left);
                     }
                     self.ui_input(UiInput::PointerDown, event_loop);
                 }
-                TouchPhase::Up | TouchPhase::Cancel => {
-                    self.input.key_up(Key::MouseLeft);
+                TouchPhase::Up => {
                     if source == Source::Mouse {
                         self.button_native_tooltips(ElementState::Released, MouseButton::Left);
                     }
-                    if phase == TouchPhase::Cancel {
-                        self.cancel_mobile_input();
-                    } else {
-                        self.ui_input(UiInput::PointerUp, event_loop);
-                    }
+                    self.ui_input(UiInput::PointerUp, event_loop);
                 }
-                TouchPhase::Drag => {}
+                TouchPhase::Drag | TouchPhase::Cancel => {}
             }
         }
         if world {
@@ -325,7 +385,7 @@ impl Application {
     /// Input events, UI buttons and frame updates all borrow the same game
     /// objects and services. The camera changes are applied before the next
     /// event, including multiple native events arriving between redraws.
-    pub(super) fn with_mobile_context<R>(
+    fn with_mobile_context<R>(
         &mut self,
         run: impl FnOnce(&mut MobileInput, &mut MobileContext<'_, '_, '_>) -> io::Result<R>,
     ) -> io::Result<R> {
@@ -439,14 +499,6 @@ fn native_touch_phase(phase: NativePhase) -> TouchPhase {
     }
 }
 
-fn dispatch_mobile_events(
-    app: &mut Application,
-    events: Vec<mindustry::input::DesktopInputEvent>,
-    event_loop: &ActiveEventLoop,
-) -> Result<(), Box<dyn Error>> {
-    app.handle_input_events(events, event_loop)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{NativeMobileInput, SettingsMenuDialog, Source::*, TouchPhase::*};
@@ -501,5 +553,39 @@ mod tests {
         assert_eq!(mobile.route(Finger(38), Cancel, false), Some((1, true)));
         assert_eq!(mobile.route(Finger(9), Up, false), None);
         assert_eq!(mobile.route(Finger(7), Up, false), None);
+    }
+
+    #[test]
+    fn secondary_touch_taps_mouse_left_but_only_zero_releases_it() {
+        use mindustry::input::{InputState, Key};
+        let mut keys = InputState::default();
+        NativeMobileInput::keyboard(&mut keys, 0, Down);
+        keys.end_frame();
+        NativeMobileInput::keyboard(&mut keys, 1, Down);
+        assert!(keys.tapped(Key::MouseLeft));
+        NativeMobileInput::keyboard(&mut keys, 1, Up);
+        assert!(keys.pressed(Key::MouseLeft));
+        assert!(!keys.released(Key::MouseLeft));
+        NativeMobileInput::keyboard(&mut keys, 0, Up);
+        assert!(keys.released(Key::MouseLeft));
+        assert!(!keys.pressed(Key::MouseLeft));
+    }
+
+    #[test]
+    fn resetting_a_world_invalidates_the_old_release_and_clears_manual_fire() {
+        use super::{InputHandler, PlaceMode, Player};
+        let mut mobile = NativeMobileInput::default();
+        let mut handler = InputHandler::default();
+        let mut player = Player::new(1);
+        mobile.route(Finger(12), Down, false);
+        mobile.input.mode = PlaceMode::Breaking;
+        mobile.input.manual_shooting = true;
+        player.shooting = true;
+        mobile.reset(&mut handler, &mut player);
+        assert!(mobile.reset_touch_focus);
+        assert_eq!(mobile.route(Finger(12), Up, false), None);
+        assert_eq!(mobile.input.mode, PlaceMode::None);
+        assert!(!player.shooting);
+        assert!(!mobile.input.manual_shooting);
     }
 }

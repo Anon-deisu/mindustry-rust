@@ -1,0 +1,159 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        A10000000000000000000001 /* main.m in Sources */ = {
+            isa = PBXBuildFile; fileRef = A20000000000000000000001;
+        };
+        A10000000000000000000002 /* Assets.xcassets in Resources */ = {
+            isa = PBXBuildFile; fileRef = A20000000000000000000002;
+        };
+        A10000000000000000000003 /* LaunchScreen.storyboard in Resources */ = {
+            isa = PBXBuildFile; fileRef = A20000000000000000000003;
+        };
+        A20000000000000000000001 = {
+            isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc;
+            path = main.m; sourceTree = "<group>";
+        };
+        A20000000000000000000002 = {
+            isa = PBXFileReference; lastKnownFileType = folder.assetcatalog;
+            name = Assets.xcassets; path = ../../../reference/Mindustry/ios/data/Assets.xcassets;
+            sourceTree = SOURCE_ROOT;
+        };
+        A20000000000000000000003 = {
+            isa = PBXFileReference; lastKnownFileType = file.storyboard;
+            name = LaunchScreen.storyboard;
+            path = ../../../reference/Mindustry/ios/data/Base.lproj/LaunchScreen.storyboard;
+            sourceTree = SOURCE_ROOT;
+        };
+        A20000000000000000000004 = {
+            isa = PBXFileReference; lastKnownFileType = text.xcconfig;
+            path = Mindustry.xcconfig; sourceTree = "<group>";
+        };
+        A20000000000000000000005 = {
+            isa = PBXFileReference; lastKnownFileType = text.plist.xml;
+            name = Info.plist; path = ../Info.plist; sourceTree = SOURCE_ROOT;
+        };
+        A20000000000000000000006 = {
+            isa = PBXFileReference; lastKnownFileType = text.script.sh;
+            path = "copy-assets.sh"; sourceTree = "<group>";
+        };
+        A20000000000000000000007 = {
+            isa = PBXFileReference; explicitFileType = wrapper.application;
+            includeInIndex = 0; path = Mindustry.app; sourceTree = BUILT_PRODUCTS_DIR;
+        };
+        A30000000000000000000001 = {
+            isa = PBXGroup;
+            children = (
+                A20000000000000000000001, A20000000000000000000002,
+                A20000000000000000000003, A20000000000000000000004,
+                A20000000000000000000005, A20000000000000000000006,
+                A30000000000000000000002,
+            );
+            sourceTree = "<group>";
+        };
+        A30000000000000000000002 = {
+            isa = PBXGroup; name = Products;
+            children = (A20000000000000000000007,);
+            sourceTree = "<group>";
+        };
+        A40000000000000000000001 = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (A10000000000000000000001,);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        A40000000000000000000002 = {
+            isa = PBXResourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (A10000000000000000000002, A10000000000000000000003,);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        A40000000000000000000003 = {
+            isa = PBXShellScriptBuildPhase;
+            name = "Copy staged Mindustry assets";
+            alwaysOutOfDate = 1;
+            buildActionMask = 2147483647;
+            files = ();
+            inputPaths = ("$(SRCROOT)/copy-assets.sh", "$(MINDUSTRY_ASSETS)",);
+            outputPaths = (
+                "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/assets",
+                "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Logo.png",
+            );
+            runOnlyForDeploymentPostprocessing = 0;
+            shellPath = /bin/sh;
+            shellScript = "/bin/sh \"$SRCROOT/copy-assets.sh\"\n";
+        };
+        A50000000000000000000001 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = A80000000000000000000002;
+            buildPhases = (A40000000000000000000001, A40000000000000000000002, A40000000000000000000003,);
+            buildRules = ();
+            dependencies = ();
+            name = Mindustry;
+            productName = Mindustry;
+            productReference = A20000000000000000000007;
+            productType = "com.apple.product-type.application";
+        };
+        A60000000000000000000001 = {
+            isa = PBXProject;
+            buildConfigurationList = A80000000000000000000001;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = en;
+            hasScannedForEncodings = 0;
+            knownRegions = (en, Base,);
+            mainGroup = A30000000000000000000001;
+            productRefGroup = A30000000000000000000002;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (A50000000000000000000001,);
+        };
+        A70000000000000000000001 = {
+            isa = XCBuildConfiguration;
+            buildSettings = { SDKROOT = iphoneos; ONLY_ACTIVE_ARCH = YES; };
+            name = Debug;
+        };
+        A70000000000000000000002 = {
+            isa = XCBuildConfiguration;
+            buildSettings = { SDKROOT = iphoneos; };
+            name = Release;
+        };
+        A70000000000000000000003 = {
+            isa = XCBuildConfiguration;
+            baseConfigurationReference = A20000000000000000000004;
+            buildSettings = {
+                CURRENT_PROJECT_VERSION = 1;
+                MARKETING_VERSION = 0.1.0;
+                PRODUCT_BUNDLE_IDENTIFIER = org.mindustryrust.game;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+            };
+            name = Debug;
+        };
+        A70000000000000000000004 = {
+            isa = XCBuildConfiguration;
+            baseConfigurationReference = A20000000000000000000004;
+            buildSettings = {
+                CURRENT_PROJECT_VERSION = 1;
+                MARKETING_VERSION = 0.1.0;
+                PRODUCT_BUNDLE_IDENTIFIER = org.mindustryrust.game;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+            };
+            name = Release;
+        };
+        A80000000000000000000001 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (A70000000000000000000001, A70000000000000000000002,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        A80000000000000000000002 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (A70000000000000000000003, A70000000000000000000004,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+    };
+    rootObject = A60000000000000000000001;
+}

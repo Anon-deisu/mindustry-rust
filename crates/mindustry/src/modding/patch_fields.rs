@@ -120,6 +120,7 @@ pub(crate) enum Field<'a> {
     F32Cell(&'a std::cell::Cell<f32>),
     F64(&'a mut f64),
     I32(&'a mut i32),
+    PackedInt(&'a mut u32),
     Usize(&'a mut usize),
     AttributeId(&'a mut usize),
     OptionalAttributeId(&'a mut Option<usize>),
@@ -165,6 +166,8 @@ pub(crate) enum Field<'a> {
     ContentFloatEntry(&'a mut BTreeMap<ContentId, f32>, ContentId),
     F32Vec(&'a mut Vec<f32>),
     I32Vec(&'a mut Vec<i32>),
+    /// CanvasBlock.palette stores Java signed int bit patterns as RGBA8888.
+    PackedInts(&'a mut Vec<u32>),
     BoolVec(&'a mut Vec<bool>),
     BlockFlags(&'a mut Vec<Option<BlockFlag>>),
     Rects(&'a mut Vec<crate::arc::math::geom::Rect>),
@@ -652,6 +655,10 @@ impl<'a> Field<'a> {
                 let index = index(name, values.len())?;
                 Ok(Self::I32(&mut values[index]))
             }
+            Self::PackedInts(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::PackedInt(&mut values[index]))
+            }
             Self::BoolVec(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Bool(&mut values[index]))
@@ -708,6 +715,7 @@ impl<'a> Field<'a> {
                 | Self::OptionalContentFloatMap(Some(_), _)
                 | Self::F32Vec(_)
                 | Self::I32Vec(_)
+                | Self::PackedInts(_)
                 | Self::BoolVec(_)
                 | Self::BlockFlags(_)
                 | Self::Rects(_)
@@ -722,6 +730,7 @@ impl<'a> Field<'a> {
             Self::F32Cell(v) => Stored::F32(v.get()),
             Self::F64(v) => Stored::F64(**v),
             Self::I32(v) => Stored::I32(**v),
+            Self::PackedInt(v) => Stored::I32(**v as i32),
             Self::Usize(v) | Self::AttributeId(v) => Stored::Usize(**v),
             Self::OptionalAttributeId(v) => Stored::OptionalUsize(**v),
             Self::Bool(v) => Stored::Bool(**v),
@@ -765,6 +774,7 @@ impl<'a> Field<'a> {
             Self::ContentFloatEntry(v, key) => Stored::ContentFloatEntry(v.get(key).copied()),
             Self::F32Vec(v) => Stored::F32Vec((**v).clone()),
             Self::I32Vec(v) => Stored::I32Vec((**v).clone()),
+            Self::PackedInts(v) => Stored::I32Vec(v.iter().map(|&pixel| pixel as i32).collect()),
             Self::BoolVec(v) => Stored::BoolVec((**v).clone()),
             Self::BlockFlags(v) => Stored::BlockFlags((**v).clone()),
             Self::Rects(v) => Stored::Rects((**v).clone()),
@@ -830,6 +840,7 @@ impl<'a> Field<'a> {
             (Self::F32Cell(v), Stored::F32(p)) => v.set(p),
             (Self::F64(v), Stored::F64(p)) => *v = p,
             (Self::I32(v), Stored::I32(p)) => *v = p,
+            (Self::PackedInt(v), Stored::I32(p)) => *v = p as u32,
             (Self::Usize(v) | Self::AttributeId(v), Stored::Usize(p)) => *v = p,
             (Self::OptionalAttributeId(v), Stored::OptionalUsize(p)) => *v = p,
             (Self::Bool(v), Stored::Bool(p)) => *v = p,
@@ -881,6 +892,9 @@ impl<'a> Field<'a> {
             }
             (Self::F32Vec(v), Stored::F32Vec(p)) => *v = p,
             (Self::I32Vec(v), Stored::I32Vec(p)) => *v = p,
+            (Self::PackedInts(v), Stored::I32Vec(p)) => {
+                *v = p.into_iter().map(|pixel| pixel as u32).collect()
+            }
             (Self::BoolVec(v), Stored::BoolVec(p)) => *v = p,
             (Self::BlockFlags(v), Stored::BlockFlags(p)) => *v = p,
             (Self::Rects(v), Stored::Rects(p)) => *v = p,
@@ -925,6 +939,7 @@ impl<'a> Field<'a> {
             Self::F32Cell(v) => v.set(number(value)? as f32),
             Self::F64(v) => *v = number(value)?,
             Self::I32(v) => *v = integer(value)?,
+            Self::PackedInt(v) => *v = integer(value)? as u32,
             Self::Usize(v) => {
                 *v = usize::try_from(integer(value)?)
                     .map_err(|_| "Negative integer cannot be represented by this typed capacity")?;
@@ -1129,6 +1144,12 @@ impl<'a> Field<'a> {
                     .map(integer)
                     .collect::<Result<_, _>>()?
             }
+            Self::PackedInts(v) => {
+                *v = array(value)?
+                    .iter()
+                    .map(|pixel| integer(pixel).map(|v| v as u32))
+                    .collect::<Result<_, _>>()?
+            }
             Self::BoolVec(v) => {
                 *v = array(value)?
                     .iter()
@@ -1320,6 +1341,12 @@ impl<'a> Field<'a> {
             Self::I32Vec(target) => {
                 target.extend(values.iter().map(integer).collect::<Result<Vec<_>, _>>()?)
             }
+            Self::PackedInts(target) => target.extend(
+                values
+                    .iter()
+                    .map(|pixel| integer(pixel).map(|v| v as u32))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
             Self::BoolVec(target) => {
                 target.extend(values.iter().map(boolean).collect::<Result<Vec<_>, _>>()?)
             }

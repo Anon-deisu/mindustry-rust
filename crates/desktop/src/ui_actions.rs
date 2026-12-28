@@ -13,7 +13,6 @@
 //! Application-thread consumers of UI commands. Mutable game state remains in Application.
 use mindustry::{
     arc::settings::SettingValue,
-    core::Version,
     game::{Schematic, SchematicBlockKind, SchematicHandle, SchematicLibraryContext, Schematics},
     net::{
         Host,
@@ -120,9 +119,7 @@ impl super::Application {
         workshop_schematics: &[PathBuf],
     ) -> io::Result<()> {
         self.bindings.load(&self.ui.settings.settings)?;
-        self.ui
-            .join
-            .load(&self.ui.settings.settings, &Version::custom());
+        self.ui.join.load(&self.ui.settings.settings, &self.version);
         self.ui.host.load(&self.ui.settings.settings);
         self.ui.mods.capabilities.github = true;
         self.ui.mods.capabilities.browser = true;
@@ -219,9 +216,7 @@ impl super::Application {
                 self.sync_native_modal_pause()?;
             }
             UiAction::JoinGame => {
-                self.ui
-                    .join
-                    .load(&self.ui.settings.settings, &Version::custom());
+                self.ui.join.load(&self.ui.settings.settings, &self.version);
                 self.ui.join.network_active = self.net.active();
                 self.ui.join.show();
                 self.ui.join.show_info_once(&mut self.ui.settings.settings);
@@ -272,7 +267,7 @@ impl super::Application {
                 );
                 self.ui
                     .mods
-                    .sync(&self.mods, &self.ui.settings.settings, &Version::custom());
+                    .sync(&self.mods, &self.ui.settings.settings, &self.version);
                 self.ui.mods.show();
                 self.refresh_installed_mod_updates()?;
             }
@@ -717,7 +712,7 @@ impl super::Application {
             self.ui.show_info("@editor.errorimage");
             return Ok(());
         }
-        let map = mindustry::io::map_io::create_map(path, true, Version::custom().build)?;
+        let map = mindustry::io::map_io::create_map(path, true, self.version.build)?;
         self.with_editor_simulation(|editor, logic, services| {
             let registry = services.registry;
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
@@ -1289,7 +1284,7 @@ impl super::Application {
             .pings
             .retain(|ping| !matches!(ping.target, PingTarget::Community(_)));
         let (sender, result) = mpsc::channel();
-        let bleeding_edge = Version::custom().kind == "bleeding-edge";
+        let bleeding_edge = self.version.kind == "bleeding-edge";
         thread::Builder::new()
             .name("Mindustry community servers".into())
             .spawn(move || {
@@ -1345,7 +1340,7 @@ impl super::Application {
                 self.ui.mods.operation_completed(
                     &self.mods,
                     &self.ui.settings.settings,
-                    &Version::custom(),
+                    &self.version,
                 );
                 Ok(())
             }
@@ -1569,7 +1564,7 @@ impl super::Application {
                     let commands = self.ui.mod_browser.show(
                         &self.mods,
                         &self.ui.settings.settings,
-                        &Version::custom(),
+                        &self.version,
                     );
                     for command in commands {
                         self.mod_browser_command(command)?;
@@ -1631,7 +1626,7 @@ impl super::Application {
             Ok(true) => self.ui.mods.operation_completed(
                 &self.mods,
                 &self.ui.settings.settings,
-                &Version::custom(),
+                &self.version,
             ),
             Ok(false) => {}
             Err(error) => {
