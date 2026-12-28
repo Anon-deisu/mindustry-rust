@@ -2188,6 +2188,7 @@ dependencies = [
  "jiff",
  "lz4_flex",
  "regex",
+ "regress",
  "serde",
  "serde_json",
  "sha2",

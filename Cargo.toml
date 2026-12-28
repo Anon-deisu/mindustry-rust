@@ -31,6 +31,7 @@ zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
 rfd = "=0.15.4"
 socket2 = "=0.6.1"
 regex = "=1.12.2"
+regress = "=0.10.5"
 boa_engine = { version = "=0.20.0", default-features = false, features = ["annex-b"] }
 chrono = "=0.4.42"
 uuid = { version = "=1.18.1", features = ["v4"] }

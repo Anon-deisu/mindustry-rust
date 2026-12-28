@@ -490,16 +490,9 @@ impl Application {
                     },
                 ),
                 Some(&mut logic.combat),
+                &mut logic.weather,
             )?,
         ));
-        let base_weather_count = logic.weather.definitions.len();
-        logic.weather.definitions.extend(
-            loader
-                .registry
-                .weather_definitions()
-                .into_iter()
-                .filter(|weather| weather.id as usize >= base_weather_count),
-        );
         loading
             .stage_settings("research", &mut ui.settings.settings)
             .await?;
@@ -2414,7 +2407,13 @@ impl Application {
                 .is_some_and(|block| self.logic.world.resolve_block(block).rotate),
         );
         if zoom != 0.0 {
-            self.camera.zoom(zoom);
+            let scale = self.native.as_ref().unwrap().window.scale_factor() as f32 * self.ui_scale;
+            let bounds = Camera::scale_bounds(
+                scale,
+                &self.ui.settings.settings,
+                self.desktop_input.handler.logic_cutscene,
+            );
+            self.camera.zoom_with_bounds(zoom, bounds);
         }
         let player = self
             .logic
@@ -2831,13 +2830,14 @@ impl Application {
             if cutscene.active { cutscene.zoom } else { -1.0 };
         self.desktop_input.handler.logic_hide_hud = cutscene.hide_hud;
         self.ui.hud.logic_hide_hud = cutscene.hide_hud;
-        if cutscene.active {
-            let scale = self.native.as_ref().unwrap().window.scale_factor() as f32 * self.ui_scale;
-            self.camera.target_scale =
-                ((1.5 + (6.0 - 1.5) * cutscene.zoom) * scale).clamp(1.5 * scale, 6.0 * scale);
-        }
+        let ui_scale = self.native.as_ref().unwrap().window.scale_factor() as f32 * self.ui_scale;
+        let scale_bounds = Camera::scale_bounds(ui_scale, &self.ui.settings.settings, cutscene.active);
         if self.logic.state.is_game() {
-            self.camera.update(delta * 60.0);
+            self.camera.update(
+                delta * 60.0,
+                scale_bounds,
+                cutscene.active.then_some(cutscene.zoom),
+            );
         }
         self.update_native_launch(self.logic.time.delta)?;
         let weather_alpha = self.native_launch.renderer.weather_alpha;
@@ -2861,15 +2861,8 @@ impl Application {
             self.visual_effects
                 .camera_offset(self.logic.time.delta, settings)
         };
-        let pixelate_bounds =
-            (!self.logic.state.is_menu() && settings.get_bool("pixelate")).then(|| {
-                let ui_scale = native_pre.window.scale_factor() as f32 * self.ui_scale;
-                Camera::scale_bounds(
-                    ui_scale,
-                    settings,
-                    self.desktop_input.handler.logic_cutscene,
-                )
-            });
+        let pixelate_bounds = (!self.logic.state.is_menu() && settings.get_bool("pixelate"))
+            .then_some(scale_bounds);
         let (world_view, pixelator) = self.camera.begin_world_frame(
             shake_offset,
             [size.width, size.height],
@@ -2956,16 +2949,7 @@ impl Application {
             self.blocks.bridge_opacity =
                 self.ui.settings.settings.get_int("bridgeopacity") as f32 / 100.0;
             let effects_enabled = self.ui.settings.settings.get_bool("effects");
-            let environment_min_scale = if self.desktop_input.handler.logic_cutscene {
-                1.5
-            } else {
-                1.5 / self
-                    .ui
-                    .settings
-                    .settings
-                    .get_float_or("minzoomingamemultiplier", 1.0)
-            } * native_pre.window.scale_factor() as f32
-                * self.ui_scale;
+            let environment_min_scale = scale_bounds[0];
             native_pre.renderer.append_environment(
                 self.logic.state.rules.env,
                 self.logic.state.rules.fog,
@@ -3186,16 +3170,7 @@ impl Application {
                     camera: world_view,
                     screen_width: size.width as f32,
                     screen_height: size.height as f32,
-                    min_scale: (if self.desktop_input.handler.logic_cutscene {
-                        1.5
-                    } else {
-                        1.5 / self
-                            .ui
-                            .settings
-                            .settings
-                            .get_float_or("minzoomingamemultiplier", 1.0)
-                    }) * native.window.scale_factor() as f32
-                        * self.ui_scale,
+                    min_scale: scale_bounds[0],
                     time: self.logic.world.time,
                 },
                 weather_alpha,
@@ -3228,28 +3203,18 @@ impl Application {
             native
                 .renderer
                 .draw_logic_lights(&self.logic.world, &mut self.draw_list);
-            let ids: Vec<_> = self.logic.world.buildings.keys().copied().collect();
-            for id in ids {
-                mindustry::world::blocks::distribution::runtime::LogisticsRuntime::draw_reactor_light(
-                    &mut self.logic.world,id,delta*60.0,&native.renderer,&mut self.draw_list,&mut self.lights,&lighting,&self.blocks.lod,
-                );
-                mindustry::world::blocks::distribution::runtime::LogisticsRuntime::draw_campaign_light(
-                    &self.logic.world, &self.logic.world.buildings[&id], &mut self.draw_list,
-                );
-            }
+            self.blocks.draw_building_lights(
+                &mut self.logic.world,
+                world_view,
+                &native.renderer,
+                &mut self.draw_list,
+                &mut self.lights,
+                &lighting,
+                delta * 60.0,
+            );
         }
         for request in &self.draw_list.lights {
             self.lights.enqueue(&lighting, request);
-        }
-        for building in self.logic.world.buildings.values() {
-            self.logic.world.production.draw_light(
-                &self.logic.world,
-                building,
-                &native.renderer,
-                &mut self.lights,
-                &lighting,
-                &self.blocks.lod,
-            );
         }
         let light_frame = if lighting.enabled() {
             self.lights.take_frame(&lighting)

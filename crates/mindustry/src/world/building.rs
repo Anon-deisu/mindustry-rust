@@ -56,6 +56,39 @@ pub struct Building {
     pub timers: Vec<f32>,
 }
 impl Building {
+    /// BuildingComp.drawLight and drawLiquidLight. The visual amount belongs
+    /// to this building and advances only in the visible light pass.
+    pub(crate) fn draw_liquid_light(
+        &mut self,
+        block: &Block,
+        liquids: &[crate::type_::Liquid],
+        delta: f32,
+        lights: &mut crate::graphics::light_renderer::LightRenderer,
+        lighting: &crate::graphics::light_renderer::Lighting,
+    ) {
+        if !block.has_liquids || !block.draw_liquid_light {
+            return;
+        }
+        let module = self.liquids.as_ref().unwrap();
+        let id = block.light_liquid.unwrap_or_else(|| module.current());
+        let color = liquids[id as usize].light_color;
+        if color.a > 0.001 {
+            let target = if module.get(id) >= 0.01 { 1.0 } else { 0.0 };
+            self.visual_liquid =
+                crate::arc::math::Mathf::lerp_delta(self.visual_liquid, target, 0.06, delta);
+            if self.visual_liquid > 0.01 {
+                lights.add(
+                    lighting,
+                    self.x,
+                    self.y,
+                    block.size as f32 * 30.0,
+                    color,
+                    color.a * self.visual_liquid,
+                );
+            }
+        }
+    }
+
     /// BuildingComp.canWithdraw; no source building subclass overrides this.
     pub fn can_withdraw(&self) -> bool {
         true

@@ -45,6 +45,7 @@ pub struct PatchContext<'a> {
     pub world: &'a mut World,
     pub units: Option<&'a mut UnitWorld>,
     pub combat: Option<&'a mut CombatWorld>,
+    pub weather: Option<&'a mut crate::entities::WeatherWorld>,
     pub registry: &'a mut ContentRegistry,
     pub planets: &'a mut Planets,
     pub sector_presets: &'a mut SectorPresets,
@@ -66,6 +67,7 @@ impl<'a> PatchContext<'a> {
             world: &mut logic.world,
             units: Some(&mut logic.units),
             combat: Some(&mut logic.combat),
+            weather: Some(&mut logic.weather),
             registry,
             planets,
             sector_presets,
@@ -114,6 +116,14 @@ impl<'a> PatchContext<'a> {
                     .bullet_types
                     .get_mut(index)
                     .ok_or("Missing concrete bullet definition")?,
+            ),
+            ContentType::Weather => Field::Object(
+                self.weather
+                    .as_deref_mut()
+                    .ok_or("Weather patches require the live WeatherWorld owner")?
+                    .definitions
+                    .get_mut(index)
+                    .ok_or("Weather exists in registry but has no live definition")?,
             ),
             ContentType::Planet => Field::Object(
                 self.planets
@@ -347,6 +357,13 @@ impl<'a> PatchContext<'a> {
                     combat.bullet_types[index].range = range;
                 }
             }
+            ContentType::Weather => self
+                .weather
+                .as_deref_mut()
+                .ok_or("Missing weather owner while applying afterPatch")?
+                .definitions[key.id as usize]
+                .unlockable
+                .after_patch(),
             ContentType::Planet => {
                 self.planets.all[key.id as usize].unlockable.after_patch();
             }
@@ -418,6 +435,7 @@ pub struct DataPatcher {
     original_blocks: Vec<ContentRef>,
     original_status_count: Option<usize>,
     original_bullet_count: Option<usize>,
+    original_weather_count: Option<usize>,
     added_content: Vec<PatchTarget>,
     added_vars: Vec<String>,
 }
@@ -664,6 +682,19 @@ impl DataPatcher {
                     .canonical_unit_type_mut(index as ContentId)?
                     .post_init();
             }
+        }
+        // ContentParser stages weather in the registry through postInit.
+        // Publish it before global variables or a patch can use its ID.
+        if pending
+            .iter()
+            .any(|value| value.key.content_type == ContentType::Weather)
+        {
+            let weather = context
+                .weather
+                .as_deref_mut()
+                .ok_or("Weather content requires the live WeatherWorld owner")?;
+            self.original_weather_count = Some(weather.definitions.len());
+            weather.reconcile_definitions(context.registry.weather_definitions())?;
         }
         for value in &pending {
             let name = context
@@ -1069,6 +1100,15 @@ impl DataPatcher {
                 block.content.removed = true;
             }
         }
+        if let Some(start) = self.original_weather_count {
+            let weather = context
+                .weather
+                .as_deref_mut()
+                .ok_or("Missing added weather owner during unapply")?;
+            for definition in &mut weather.definitions[start..] {
+                definition.removed = true;
+            }
+        }
         for target in &self.added_content {
             match target {
                 PatchTarget::Block(_) => {}
@@ -1198,6 +1238,17 @@ impl DataPatcher {
                     .transitions
                     .retain(|id, _| (*id as usize) < original_status_count);
             }
+        }
+        // WeatherState stores a definition ordinal. Retire all states using
+        // the removed suffix before another patch can reuse those ordinals.
+        if let Some(start) = self.original_weather_count.take() {
+            let weather = context.weather.as_deref_mut().unwrap();
+            for id in weather.group.copy() {
+                if weather.states[&id].weather as usize >= start {
+                    weather.remove(context.world, id);
+                }
+            }
+            weather.definitions.truncate(start);
         }
         Ok(())
     }
@@ -1356,8 +1407,151 @@ mod block_tests {
     use crate::{
         content::{Bullets, Items},
         entities::bullet::BulletDefinition,
+        type_::weather::ParticleWeather,
         world::{Block, BlockClass, BlockStore, blocks::defense::turrets::TurretDefinition},
     };
+
+    #[test]
+    fn weather_patch_mutates_the_live_definition_and_restores_it() {
+        let (mut logic, mut registry, mut planets, mut presets) = owners();
+        let id = registry.register(ContentType::Weather, "storm").unwrap();
+        let mut weather = ParticleWeather::new(id, "storm");
+        weather.duration = 777.0;
+        let original_density = match &weather.kind {
+            crate::type_::weather::WeatherKind::Particle(particle) => particle.density,
+            _ => unreachable!(),
+        };
+        logic.weather.definitions.push(weather);
+        let mut patches = vec![PatchAsset::new(
+            "weather.storm.duration: 4321\nweather.storm.density: 1500".into(),
+            || "weather-definition".into(),
+        )];
+        let mut patcher = DataPatcher::default();
+        let mut context = PatchContext::from_logic(
+            &mut logic,
+            &mut registry,
+            (&mut planets, &mut presets),
+            true,
+        );
+
+        let report = patcher.apply(&mut patches, &mut [], &mut context).unwrap();
+        assert_eq!(report.assignments, 2, "{report:?}");
+        assert!(report.unimplemented.is_empty(), "{report:?}");
+        let weather = &context.weather.as_deref().unwrap().definitions[id as usize];
+        assert_eq!(weather.duration, 4321.0);
+        let crate::type_::weather::WeatherKind::Particle(particle) = &weather.kind else {
+            unreachable!()
+        };
+        assert_eq!(particle.density, 1500.0);
+
+        patcher.unapply(&mut context).unwrap();
+        let weather = &context.weather.as_deref().unwrap().definitions[id as usize];
+        assert_eq!(weather.duration, 777.0);
+        let crate::type_::weather::WeatherKind::Particle(particle) = &weather.kind else {
+            unreachable!()
+        };
+        assert_eq!(particle.density, original_density);
+    }
+
+    #[test]
+    fn weather_assets_are_live_before_patching_and_retire_only_their_own_states() {
+        use crate::type_::weather::WeatherKind;
+
+        let (mut logic, mut registry, mut planets, mut presets) = owners();
+        let base = registry.register(ContentType::Weather, "storm").unwrap();
+        let mut storm = ParticleWeather::new(base, "storm");
+        registry.bind_weather(storm.clone());
+        storm.duration = 777.0;
+        logic.weather.definitions.push(storm);
+        let existing = logic.weather.create(&mut logic.world, base, 1.0, 400.0);
+        let mut context = PatchContext::from_logic(
+            &mut logic,
+            &mut registry,
+            (&mut planets, &mut presets),
+            true,
+        );
+        let mut patcher = DataPatcher::default();
+        for (name, class, field) in [
+            ("dust", "ParticleWeather", "force"),
+            ("drizzle", "RainWeather", "stroke"),
+        ] {
+            let mut assets = [ContentAsset::new(
+                &format!("{name}.json"),
+                ContentType::Weather,
+                format!(r#"{{"type":"{class}","density":50,"duration":100}}"#),
+            )];
+            let mut patches = vec![PatchAsset::new(
+                format!(
+                    "weather.dp-{name}.duration: 500\nweather.dp-{name}.{field}: 2.5\n\
+                     weather.storm.duration: 200"
+                ),
+                || "weather-asset".into(),
+            )];
+            let report = patcher
+                .apply(&mut patches, &mut assets, &mut context)
+                .unwrap();
+            assert!(report.unimplemented.is_empty(), "{report:?}");
+            assert_eq!(report.assignments, 3, "{report:?}");
+            let full_name = format!("dp-{name}");
+            let id = context
+                .registry
+                .id(ContentType::Weather, &full_name)
+                .unwrap();
+            assert_eq!(id, base + 1);
+            let variable = format!("@{full_name}");
+            assert_eq!(
+                context.world.processors.globals.vars[&variable]
+                    .borrow()
+                    .objval,
+                Some(crate::logic::LogicObject::Content {
+                    kind: ContentType::Weather as u8,
+                    id
+                })
+            );
+            let weather = context.weather.as_deref_mut().unwrap();
+            assert_eq!(weather.definitions[base as usize].duration, 200.0);
+            let definition = &weather.definitions[id as usize];
+            assert_eq!(definition.id, id);
+            assert_eq!(definition.name, full_name);
+            assert_eq!(definition.database_category.as_deref(), Some("weather"));
+            assert_eq!(definition.duration, 500.0);
+            let values = match (&definition.kind, class) {
+                (WeatherKind::Particle(p), "ParticleWeather") => (p.density, p.force),
+                (WeatherKind::Rain(r), "RainWeather") => (r.density, r.stroke),
+                _ => unreachable!(),
+            };
+            assert_eq!(values, (50.0, 2.5));
+            let state = weather.create(context.world, id, 1.0, definition.duration);
+            assert!(weather.is_active(id));
+            assert_eq!(weather.instance(id).unwrap().id, state);
+            assert_eq!(weather.states[&state].life, 500.0);
+            weather.create(context.world, id, 0.5, 300.0);
+            assert_eq!(weather.group.size(), 3);
+
+            patcher.unapply(&mut context).unwrap();
+            assert!(
+                context
+                    .registry
+                    .id(ContentType::Weather, &full_name)
+                    .is_none()
+            );
+            assert!(
+                !context
+                    .world
+                    .processors
+                    .globals
+                    .vars
+                    .contains_key(&variable)
+            );
+            let weather = context.weather.as_deref().unwrap();
+            assert_eq!(weather.definitions.len(), 1);
+            assert_eq!(weather.definitions[base as usize].duration, 777.0);
+            assert!(!weather.is_active(id));
+            assert_eq!(weather.group.copy(), vec![existing]);
+            assert_eq!(weather.states.len(), 1);
+            assert_eq!(weather.instance(base).unwrap().life, 400.0);
+        }
+    }
 
     fn owners() -> (Logic, ContentRegistry, Planets, SectorPresets) {
         let mut registry = ContentRegistry::new();
@@ -1721,6 +1915,7 @@ mod campaign_tests {
             world: &mut base.world,
             units: Some(&mut units),
             combat: None,
+            weather: None,
             registry: &mut loader.registry,
             planets: &mut base.planets,
             sector_presets: &mut presets,
@@ -1790,6 +1985,7 @@ mod campaign_tests {
             world: &mut world,
             units: None,
             combat: None,
+            weather: None,
             registry: &mut registry,
             planets: &mut planets,
             sector_presets: &mut presets,

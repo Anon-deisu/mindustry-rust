@@ -34,6 +34,7 @@ pub fn handles(id: RpcId) -> bool {
             | RpcId::PayloadDropped
             | RpcId::PickedBuildPayload
             | RpcId::PickedUnitPayload
+            | RpcId::UnitBlockSpawn
             | RpcId::UnitEnteredPayload
     )
 }
@@ -877,6 +878,15 @@ pub fn read_call(
                 },
             )
         }
+        RpcId::UnitBlockSpawn => {
+            let tile = packet.read(|input| input.read_i32())?;
+            crate::world::blocks::units::UnitDefinition::unit_block_spawned(
+                world,
+                units,
+                (tile != -1).then_some(tile),
+            );
+            Ok(())
+        }
         RpcId::UnitEnteredPayload => {
             let (unit, building) = packet.read(|i| {
                 Ok((
@@ -918,9 +928,107 @@ mod tests {
         type_::UnitType,
         world::{
             Block, BlockClass, BlockStore, Building, Definition,
-            blocks::payloads::{Payload, PayloadBlock, PayloadDefinition},
+            blocks::payloads::{Payload, PayloadBlock, PayloadDefinition, PayloadState},
+            blocks::units::{UnitBlock, UnitDefinition, UnitState},
         },
     };
+
+    #[test]
+    fn unit_block_spawn_rpc_dispatches_its_single_tile_i32() -> io::Result<()> {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut unit_block = Block::new(1, "unit-block");
+        let definition = UnitDefinition::Block(UnitBlock::new(&mut unit_block));
+        let block = blocks.declare(unit_block, BlockClass::UnitBlock);
+        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 1);
+        let world = &mut logic.world;
+        world.resize(1, 2);
+        world.payloads.definitions.insert(
+            block.object_id(),
+            Definition::new(block.clone(), PayloadDefinition::Units(definition)),
+        );
+        let mut building = Building::new(world.resolve_block(&block), SHARDED, (0, 1), 0);
+        let tile = world.tiles.getn_mut(0, 1);
+        tile.block = block.clone();
+        tile.build = Some(building.object_ref());
+        building.bind_tile_ref(tile.object_ref());
+        let building_id = building.id;
+        world.buildings.insert(building_id, building);
+        world.payloads.install_new_state(building_id, &block, 0);
+        let Some(PayloadState::Units(UnitState::Block(state))) =
+            world.payloads.states.get_mut(&building_id)
+        else {
+            panic!("unit block must own UnitBuild state")
+        };
+        state.progress = 12.0;
+
+        let mut settings = Settings::new();
+        let mut net = Net::default();
+        net.set_client_connected();
+        let mut client = NetClient::new();
+        let mut services = RuntimeServices {
+            announcements: None,
+            announcement_text: None,
+            events: Default::default(),
+            script_runtime: None,
+            script_bundle: None,
+            net: &mut net,
+            net_server: &mut NetServer::new(Administration::load(&settings)?, false),
+            net_client: Some(&mut client),
+            planets: &mut [],
+            presets: &[],
+            universe: &mut Universe::new(&settings, 0),
+            registry: &Default::default(),
+            settings: &mut settings,
+            service: None,
+            achievement: AchievementContext {
+                console_shown: false,
+                username: "",
+            },
+            regions: None,
+            blocks: None,
+            fog_renderer: None,
+            minimap: None,
+            player_units: &mut RuntimePlayerUnitResolver::new(),
+            local_player_id: None,
+            command_selection: None,
+            headless: true,
+            effect_viewport: None,
+        };
+        let mut frame = UnitFrameContext {
+            state: &mut logic.state,
+            paths: &mut logic.pathfinder,
+            fog: &mut logic.fog,
+            players: &mut logic.players,
+            effects: &mut logic.effects,
+            spawner: &mut logic.spawner,
+            unit_physics: &mut logic.physics,
+            services: &mut services,
+        };
+
+        let tile_position = tile.pos();
+        let packet = RpcPacket::new(RpcId::UnitBlockSpawn, |output| {
+            output.write_i32(tile_position)
+        })?;
+        assert_eq!(packet.data, tile_position.to_be_bytes());
+        assert!(handles(packet.id));
+        read_call(
+            &mut frame,
+            world,
+            &mut logic.units,
+            &mut logic.combat,
+            None,
+            &packet,
+        )?;
+
+        let Some(PayloadState::Units(UnitState::Block(state))) =
+            world.payloads.states.get(&building_id)
+        else {
+            panic!("unit block must keep UnitBuild state")
+        };
+        assert_eq!(state.progress, 0.0);
+        Ok(())
+    }
 
     #[test]
     fn client_payload_calls_keep_the_original_unit_and_remove_fog_pickups() -> io::Result<()> {

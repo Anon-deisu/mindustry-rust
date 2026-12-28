@@ -637,8 +637,9 @@ mod tests {
             assert!(warnings.is_empty(), "{warnings:?}");
         }
         let mut mods = Mods::new(Default::default(), Default::default());
+        let mut weather = crate::entities::WeatherWorld::default();
         let report = mods
-            .load_content(&mut world, None, &mut loader.registry, None)
+            .load_content(&mut world, None, &mut loader.registry, None, &mut weather)
             .unwrap();
         assert!(report.failures.is_empty(), "{report:?}");
         assert!(world.logistics.pending_content_initialization.is_empty());

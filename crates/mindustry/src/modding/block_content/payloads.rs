@@ -479,8 +479,9 @@ mod tests {
             .clone()
             .unwrap();
         let mut mods = Mods::new(Default::default(), Default::default());
+        let mut weather = crate::entities::WeatherWorld::default();
         let report = mods
-            .load_content(&mut world, None, &mut loader.registry, None)
+            .load_content(&mut world, None, &mut loader.registry, None, &mut weather)
             .unwrap();
         assert!(report.failures.is_empty(), "{report:?}");
         assert!(world.logistics.pending_content_initialization.is_empty());
@@ -551,8 +552,16 @@ mod tests {
         let original = world.block_ref(Blocks::PAYLOAD_LOADER);
         let definition = world.payloads.definitions[&original.object_id()].clone();
         let power = world.resolve_block(&original).cons_power.clone().unwrap();
+        let mut weather = crate::entities::WeatherWorld::default();
         let prepared = mods
-            .prepare_content_with_bundle(&mut world, None, &mut loader.registry, None, None)
+            .prepare_content_with_bundle(
+                &mut world,
+                None,
+                &mut loader.registry,
+                None,
+                None,
+                &mut weather,
+            )
             .unwrap();
         fs::remove_dir_all(root).unwrap();
         assert!(prepared.failures.is_empty(), "{prepared:?}");

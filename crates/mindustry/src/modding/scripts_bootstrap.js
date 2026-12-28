@@ -9,7 +9,11 @@ var Call;
 
 (function (global) {
     const classes = new Map();
+    // Boa 0.20 traces object-valued ephemerons recursively during collection.
+    // Keep only primitive class keys on instances, never a strong list of instances.
     const objectClasses = new WeakMap();
+    const descriptors = new Map();
+    const classOf = value => descriptors.get(objectClasses.get(value));
     const records = new Map();
     const cache = new Map();
     const mods = new Set();
@@ -18,6 +22,9 @@ var Call;
     const nativeCache = new Map();
     const eventCallbacks = new Map();
     const eventSubscriptions = new Set();
+    // The Events proxy is weakly cached. Listener identities must survive its
+    // collection and be released with their callbacks on remove or clear.
+    const listenerRecords = new Map();
     let nextCallback = 1;
     let activeMod = null;
     const packages = Object.create(null);
@@ -48,9 +55,10 @@ var Call;
         if (classes.has(name)) throw new Error("Host class already registered: " + name);
         if (typeof ctor !== "function") throw new TypeError("Host constructor must be callable");
         const descriptor = Object.freeze({name: name, adaptable: adaptable});
+        descriptors.set(name, descriptor);
         const wrapped = function (...args) {
             const result = Reflect.construct(ctor, args);
-            objectClasses.set(result, descriptor);
+            objectClasses.set(result, name);
             return result;
         };
         wrapped.prototype = ctor.prototype;
@@ -166,7 +174,7 @@ var Call;
         }
     };
     global.importClass = function (type) {
-        const nativeClass = objectClasses.get(type);
+        const nativeClass = classOf(type);
         if (nativeClass !== undefined) {
             const name = nativeClass.name.split(".").pop();
             if (own(global, name) && global[name] !== type) throw new Error("Conflicting imported class: " + name);
@@ -200,7 +208,7 @@ var Call;
         return instance;
     };
     global.getRealClass = value => value === null || (typeof value !== "object" && typeof value !== "function")
-        ? null : objectClasses.get(value);
+        ? null : classOf(value);
     global.log = (source, value) => { logs.push({level: "info", source: String(source), message: String(value)}); };
     global.print = value => global.log(modName + "/" + scriptName, value);
     global.newFloats = capacity => new Float32Array(capacity);
@@ -232,7 +240,11 @@ var Call;
         }
         const target = {};
         nativeObjects.set(target, native);
-        objectClasses.set(target, Object.freeze({name: String(className), adaptable: false}));
+        const nativeClass = String(className);
+        if (!descriptors.has(nativeClass)) {
+            descriptors.set(nativeClass, Object.freeze({name: nativeClass, adaptable: false}));
+        }
+        objectClasses.set(target, nativeClass);
         Object.defineProperty(target, Symbol.toStringTag, {value: String(className)});
         Object.defineProperty(target, "toString", {
             configurable: true,
@@ -261,7 +273,6 @@ var Call;
             });
         }
         if (className === "arc.Events") {
-            const listenerRecords = new WeakMap();
             Object.defineProperties(target, {
                 on: {value: (type, listener) => subscribe(type, listener, false)},
                 run: {value: (type, listener) => subscribe(type, listener, true)},
@@ -270,6 +281,7 @@ var Call;
                     global.__hostCall(native, "__clear");
                     for (const id of eventSubscriptions) global.__releaseHostCallback(id);
                     eventSubscriptions.clear();
+                    listenerRecords.clear();
                     return undefined;
                 }}
             });
@@ -309,6 +321,7 @@ var Call;
                 const removed = global.__hostCall(native, "__remove", record.name, record.id);
                 if (removed) {
                     records.splice(index, 1);
+                    if (records.length === 0) listenerRecords.delete(listener);
                     eventSubscriptions.delete(record.id);
                     global.__releaseHostCallback(record.id);
                 }
@@ -329,7 +342,7 @@ var Call;
             });
         }
         nativeObjects.set(proxy, native);
-        objectClasses.set(proxy, Object.freeze({name: String(className), adaptable: false}));
+        objectClasses.set(proxy, nativeClass);
         nativeCache.set(String(key), new WeakRef(proxy));
         return proxy;
     };
@@ -356,7 +369,7 @@ var Call;
     const eventTypeName = value => {
         if (value === null || value === undefined) throw new TypeError("Event type is required");
         if (typeof value === "string") return value;
-        const descriptor = objectClasses.get(value);
+        const descriptor = classOf(value);
         if (descriptor) return descriptor.name.split(".").pop();
         if (own(value, "__hostClass")) return value.__hostClass.name.split(".").pop();
         const tag = value[Symbol.toStringTag];

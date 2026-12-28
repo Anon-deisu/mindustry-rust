@@ -989,7 +989,7 @@ impl ResearchDialog {
                                 view.tree.get(id).content.clone(),
                             ));
                         }
-                        Some(Hit::Node(id)) if self.mobile && !view.logic.network_client => {
+                        Some(Hit::Node(id)) if self.mobile => {
                             self.hover_node = Some(id);
                             self.requirement_shine = None;
                             self.reveal_mobile_info = Some(id);
@@ -1638,5 +1638,37 @@ mod tests {
             dialog.requirement_color(None, Color::LIGHT_GRAY),
             Color::LIGHT_GRAY
         );
+
+        logic.network_client = true;
+        let view = CampaignView {
+            logic: &logic,
+            planets: &planets,
+            presets: &presets,
+            tree: &tree,
+            bundle: &bundle,
+        };
+        let mut client_dialog = ResearchDialog {
+            mobile: true,
+            ..Default::default()
+        };
+        client_dialog.resize(1280.0, 800.0, 1.0);
+        client_dialog.show(&view, Some(Planets::EREKIR));
+        let bounds = client_dialog.node_bounds(&client_dialog.nodes[1]);
+        let pointer = [
+            bounds.x + bounds.width / 2.0,
+            bounds.y + bounds.height / 2.0,
+        ];
+        client_dialog.input(
+            UiInput::PointerMoved {
+                x: pointer[0],
+                y: pointer[1],
+            },
+            &view,
+        );
+        client_dialog.input(UiInput::PointerDown, &view);
+        assert_eq!(client_dialog.input(UiInput::PointerUp, &view), None);
+        assert_eq!(client_dialog.hover_node, Some(node));
+        assert_eq!(client_dialog.reveal_mobile_info, Some(node));
+        assert!(client_dialog.research_button(&view, node).is_none());
     }
 }

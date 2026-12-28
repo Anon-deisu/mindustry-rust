@@ -257,33 +257,7 @@ impl LogisticsRuntime {
                 // PowerGenerator.drawLight calls BuildingComp.drawLight first.
                 let building = world.buildings.get_mut(&id).unwrap();
                 let block = world.blocks.resolve(&building.block);
-                if block.has_liquids && block.draw_liquid_light {
-                    let module = building.liquids.as_ref().unwrap();
-                    let liquid = &world.liquids
-                        [block.light_liquid.unwrap_or_else(|| module.current()) as usize];
-                    if liquid.light_color.a > 0.001 {
-                        building.visual_liquid = Mathf::lerp_delta(
-                            building.visual_liquid,
-                            if module.get(liquid.id) >= 0.01 {
-                                1.0
-                            } else {
-                                0.0
-                            },
-                            0.06,
-                            delta,
-                        );
-                        if building.visual_liquid > 0.01 {
-                            lights.add(
-                                lighting,
-                                building.x,
-                                building.y,
-                                block.size as f32 * 30.0,
-                                liquid.light_color,
-                                liquid.light_color.a * building.visual_liquid,
-                            );
-                        }
-                    }
-                }
+                building.draw_liquid_light(block, &world.liquids, delta, lights, lighting);
                 let building = &world.buildings[&id];
                 let (drawer, context) = match (
                     definition.as_deref().unwrap(),

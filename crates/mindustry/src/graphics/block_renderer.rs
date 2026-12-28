@@ -9,6 +9,7 @@ use super::{
     cache_layer::CacheLayer,
     draw::{DrawList, RegionSource},
     floor_renderer::{FloorRenderer, Viewport},
+    light_renderer::{LightRenderer, Lighting},
     minimap_renderer::{MinimapRenderer, MinimapWorld},
 };
 use crate::{
@@ -729,6 +730,51 @@ impl BlockRenderer {
         }
         draw.color = Color::WHITE;
     }
+    /// BlockRenderer.lightview contains each emitting building once. Its light
+    /// clip size can extend beyond the regular sprite bounds.
+    pub fn draw_building_lights(
+        &self,
+        world: &mut World,
+        view: Viewport,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        lights: &mut LightRenderer,
+        lighting: &Lighting,
+        delta: f32,
+    ) {
+        use crate::world::{BlockClass, blocks::distribution::runtime::LogisticsRuntime};
+        if !lighting.enabled() {
+            return;
+        }
+        let mut bounds = view.bounds();
+        bounds.grow(TILE_SIZE * 2.0);
+        let ids: Vec<_> = world.buildings.values().filter_map(|building| {
+            let block = world.resolve_block(&building.block);
+            let mut hitbox = Rect::default();
+            hitbox.set_centered_square(building.x, building.y, block.light_clip_size);
+            (block.emit_light && bounds.overlaps(hitbox)).then_some(building.id)
+        }).collect();
+        for id in ids {
+            if LogisticsRuntime::draw_reactor_light(
+                world, id, delta, regions, draw, lights, lighting, &self.lod,
+            ) || LogisticsRuntime::draw_campaign_light(world, &world.buildings[&id], draw) {
+                continue;
+            }
+            let building = world.buildings.get_mut(&id).unwrap();
+            let block = world.blocks.resolve(&building.block);
+            // Mend and overdrive replace BuildingComp.drawLight; regen, pumps
+            // and crafters call it before their drawer.
+            if !matches!(world.blocks.class(&building.block),
+                BlockClass::MendProjector | BlockClass::OverdriveProjector | BlockClass::LightBlock) {
+                building.draw_liquid_light(block, &world.liquids, delta, lights, lighting);
+            }
+            let building = &world.buildings[&id];
+            if !world.defense.draw_light(world, building, regions, lights, lighting, self.lod) {
+                world.production.draw_light(world, building, regions, lights, lighting, &self.lod);
+            }
+        }
+    }
+
     fn index_environment_light(&mut self, world: &World, tile: &Tile) {
         let index = tile.array(world.width());
         let block = world.resolve_block(&tile.block);
@@ -1177,6 +1223,74 @@ mod status_tests {
         fn is_found(&self, region: &TextureRegion) -> bool {
             self.has_region(&region.name)
         }
+    }
+
+    #[test]
+    fn liquid_lights_follow_the_light_clip_and_the_selected_liquid() {
+        use crate::type_::Liquid;
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut block = Block::new(1, "liquid-router");
+        block.has_liquids = true;
+        block.emit_light = true;
+        block.light_clip_size = 120.0;
+        block.size = 2;
+        let current = blocks.declare(block, BlockClass::LiquidRouter);
+        let mut fixed = Block::new(2, "fixed-liquid-router");
+        fixed.has_liquids = true;
+        fixed.emit_light = true;
+        fixed.light_clip_size = 120.0;
+        fixed.light_liquid = Some(1);
+        let fixed = blocks.declare(fixed, BlockClass::LiquidRouter);
+        let mut world = World::new(blocks, 0, 2);
+        let mut glow = Liquid::new(1, "glow", Color::WHITE);
+        glow.light_color = Color::new(0.8, 0.5, 0.1, 0.75);
+        world.liquids = vec![Liquid::new(0, "clear", Color::WHITE), glow];
+        for (id, x, reference) in [(1, 56.0, &current), (2, 0.0, &fixed), (3, 200.0, &current)] {
+            let mut building = Building::new(world.resolve_block(reference), 1, (0, 2), 0);
+            building.set_id(id);
+            building.x = x;
+            let liquids = building.liquids.as_mut().unwrap();
+            liquids.add(1, 0.01);
+            if id == 2 {
+                liquids.add(0, 1.0);
+            }
+            world.buildings.insert(id, building);
+        }
+        let view = Viewport { x: 0.0, y: 0.0, width: 32.0, height: 32.0 };
+        let mut lighting = Lighting {
+            lighting: true,
+            draw_light: true,
+            enable_light: true,
+            ambient_light: Color::WHITE,
+            screen_width: 800,
+            screen_height: 600,
+        };
+        let renderer = BlockRenderer::new();
+        let render = |world: &mut World, lighting: &Lighting| {
+            let mut lights = LightRenderer::new();
+            renderer.draw_building_lights(
+                world, view, &Regions, &mut DrawList::default(), &mut lights, lighting, 1.0,
+            );
+            lights.take_frame(lighting).unwrap().commands
+        };
+        let lights = render(&mut world, &lighting);
+        assert_eq!(lights.len(), 2);
+        let Primitive::Sprite { center, size, .. } = &lights[0].primitive else { unreachable!() };
+        assert_eq!(*center, [56.0, 0.0]);
+        assert_eq!(*size, [120.0, 120.0]);
+        assert!((lights[0].color.a - 0.75 * 0.06).abs() < 0.00001);
+        assert_eq!(world.buildings[&3].visual_liquid, 0.0);
+        let level = world.buildings[&2].visual_liquid;
+        assert!((level - 0.06).abs() < 0.00001);
+        lighting.draw_light = false;
+        assert!(render(&mut world, &lighting).is_empty());
+        assert_eq!(world.buildings[&2].visual_liquid, level);
+        lighting.draw_light = true;
+        world.buildings.get_mut(&1).unwrap().liquids.as_mut().unwrap().add(0, 1.0);
+        world.buildings.get_mut(&2).unwrap().liquids.as_mut().unwrap().set(1, 0.009);
+        assert_eq!(render(&mut world, &lighting).len(), 1);
+        assert!((world.buildings[&2].visual_liquid - level * 0.94).abs() < 0.00001);
     }
 
     #[test]

@@ -180,6 +180,7 @@ impl super::Application {
             world: &mut self.logic.world,
             units: Some(&mut self.logic.units),
             combat: Some(&mut self.logic.combat),
+            weather: Some(&mut self.logic.weather),
             registry: &mut self.content,
             planets: &mut self.planets,
             sector_presets: &mut self.sector_presets,

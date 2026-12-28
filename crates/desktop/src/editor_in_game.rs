@@ -61,6 +61,12 @@ impl super::Application {
         // This is the established complete World.endMapLoad host, including
         // the real world-load subscribers and their player/camera services.
         self.with_save_runtime(|runtime| runtime.finish_world_load())?;
+        self.native
+            .as_mut()
+            .unwrap()
+            .renderer
+            .flush_minimap_texture()
+            .map_err(|error| io::Error::other(error.to_string()))?;
         let display = self.native.as_ref().unwrap().window.inner_size();
         let position = self.with_editor_simulation(|editor, logic, services| {
             {

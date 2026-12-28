@@ -489,4 +489,65 @@ Events.on(WaveEvent, cons(event => print(getRealClass(event).name)));
         );
         fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn repeated_console_evaluation_then_event_pump_stays_live() {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 0);
+        let mut scripts = Scripts::new().unwrap();
+        let registry = ContentRegistry::new();
+        let mut settings = Settings::new();
+        let bundle = Bundle::default();
+        let mut cursor = 0;
+        let mut host = script_host::GameHost::new(
+            &mut logic,
+            &registry,
+            &mut settings,
+            &bundle,
+            None,
+            None,
+            true,
+            scripts.event_hub(),
+            &mut cursor,
+        );
+        host.mouse_world = Some((0.0, 0.0));
+
+        let command = r#"Events.on("WaveEvent", listener);
+            [Vars.world.width, Core.settings.modified, Core.bundle.locale,
+             Core.input.mouseWorldX(), Vars.world.tileWorld(0, 0)].length"#;
+        scripts.run_console_with_runtime(
+            "var world = Vars.world; var listener = event => print(getRealClass(event).name)",
+            &mut host,
+        );
+        for _ in 0..2 {
+            assert_eq!(scripts.run_console_with_runtime(command, &mut host), "5");
+            boa_engine::gc::force_collect();
+        }
+        assert_eq!(
+            scripts.run_console_with_runtime(
+                "world === Vars.world && getRealClass(world).name",
+                &mut host
+            ),
+            "mindustry.core.World"
+        );
+        host.logic.events.push(LogicEvent::Wave);
+        scripts.pump_events(&mut host).unwrap();
+        let logs = scripts.take_logs().unwrap();
+        assert_eq!(logs.len(), 2);
+        assert!(logs.iter().all(|log| log.message.ends_with("WaveEvent")));
+        assert_eq!(
+            scripts.run_console_with_runtime(r#"Events.remove("WaveEvent", listener)"#, &mut host),
+            "true"
+        );
+        boa_engine::gc::force_collect();
+        host.logic.events.push(LogicEvent::Wave);
+        scripts.pump_events(&mut host).unwrap();
+        assert_eq!(scripts.take_logs().unwrap().len(), 1);
+        scripts.run_console_with_runtime("Events.clear()", &mut host);
+        boa_engine::gc::force_collect();
+        host.logic.events.push(LogicEvent::Wave);
+        scripts.pump_events(&mut host).unwrap();
+        assert!(scripts.take_logs().unwrap().is_empty());
+    }
 }

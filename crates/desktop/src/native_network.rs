@@ -188,7 +188,7 @@ impl NetworkReadHooks for DesktopReadHooks<'_> {
         logic: &mut Logic,
         _registry: &ContentRegistry,
         local_player: EntityId,
-        _resources: Option<(
+        resources: Option<(
             &dyn mindustry::graphics::draw::RegionSource,
             &mut mindustry::graphics::minimap_renderer::MinimapRenderer,
             mindustry::ui::announcements::AnnouncementText<'_>,
@@ -205,6 +205,8 @@ impl NetworkReadHooks for DesktopReadHooks<'_> {
                 camera_position: &mut camera,
                 input: self.input,
             }),
+            self.planets,
+            resources.map(|(_, minimap, _)| minimap),
         );
         self.camera.x = camera.x;
         self.camera.y = camera.y;
@@ -1386,6 +1388,12 @@ impl super::Application {
                 let player = self.logic.players.player(self.local_player_id);
                 self.camera.x = player.x;
                 self.camera.y = player.y;
+                self.native
+                    .as_mut()
+                    .unwrap()
+                    .renderer
+                    .flush_minimap_texture()
+                    .map_err(|error| io::Error::other(error.to_string()))?;
             }
             PACKET_ID_ASSET_REQUIREMENT_STREAM => self.net_client.receive_asset_requirements(
                 &mut self.net,
@@ -2786,6 +2794,11 @@ fn receive_client_rpc(
                     id,
                 );
                 Ok(())
+            })?;
+        }
+        RpcId::AssemblerDroneSpawned | RpcId::AssemblerUnitSpawned => {
+            context.with_frame(client, logic, net, |world, units, _, frame| {
+                mindustry::net::assembler_calls::read_client(world, units, frame, &packet)
             })?;
         }
         id if mindustry::net::input_calls::handles(id) => {

@@ -21,7 +21,7 @@ use mindustry::{
         Rules, Saves, StateChangeEvent, Universe,
         event_type::{DataPatchLoadEvent, RulesLoadEvent},
     },
-    graphics::{BlockRenderer, fog_renderer::FogRenderer, g3d::PlanetRenderer},
+    graphics::{BlockRenderer, fog_renderer::FogRenderer, g3d::PlanetRenderer, minimap_renderer},
     input::input_handler::InputHandler,
     io::{
         save_runtime::{MapRuntimeResources, SaveClient, SaveClientState, SaveRuntimeHooks},
@@ -166,12 +166,14 @@ pub(super) fn prepare_campaign_save(
     Ok(())
 }
 
-/// Control's WorldLoadEvent listeners shared by local saves and NetworkIO.
+/// Control and MinimapRenderer share the same WorldLoadEvent on local and network loads.
 pub fn world_loaded(
     logic: &mut Logic,
     net: &Net,
     events: &mut CampaignEvents,
     client: Option<&mut SaveClient<'_>>,
+    planets: &Planets,
+    minimap: Option<&mut minimap_renderer::MinimapRenderer>,
 ) -> io::Result<()> {
     if let Some(client) = client {
         let player = logic.players.player_mut(client.player_id);
@@ -192,6 +194,16 @@ pub fn world_loaded(
     }
     for listener in &mut events.world_load {
         listener(logic)?;
+    }
+    // NetClient may dispatch a queued setMapArea before the first render tick.
+    if let Some(minimap) = minimap {
+        let world = &logic.world;
+        let rules = &logic.state.rules;
+        minimap.world_loaded(&minimap_renderer::MinimapWorld {
+            world,
+            rules,
+            darkness: &|x, y| super::map_darkness(world, rules, planets, x, y),
+        });
     }
     Ok(())
 }
@@ -284,9 +296,16 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_> {
         logic: &mut Logic,
         _registry: &ContentRegistry,
         client: Option<&mut SaveClient<'_>>,
-        _resources: MapRuntimeResources<'_>,
+        resources: MapRuntimeResources<'_>,
     ) -> io::Result<()> {
-        world_loaded(logic, self.net, self.events, client)
+        world_loaded(
+            logic,
+            self.net,
+            self.events,
+            client,
+            self.planets,
+            resources.map(|(_, minimap, _)| minimap),
+        )
     }
 
     fn with_runtime_services(
@@ -420,5 +439,87 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_> {
             listener(&mut event)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod minimap_world_load_tests {
+    use super::*;
+    use mindustry::{
+        graphics::minimap_renderer::MinimapRenderer,
+        world::{
+            Block, BlockClass, BlockStore, Definition,
+            blocks::environment::{AirBlock, EnvironmentBlock},
+        },
+    };
+
+    #[test]
+    fn world_load_allocates_and_paints_the_minimap_before_map_area_updates() {
+        let mut blocks = BlockStore::new();
+        let mut air = Block::new(0, "air");
+        let air_floor = AirBlock::new(&mut air);
+        air.map_color = mindustry::arc::graphics::Color::WHITE;
+        let air = blocks.declare(air, BlockClass::AirBlock);
+        let mut world = mindustry::core::World::new(blocks, 0, 0);
+        world.environment.definitions.insert(
+            air.object_id(),
+            Definition::new(air, EnvironmentBlock::Air(air_floor)),
+        );
+        let mut logic = Logic::new(world, Vec::new(), 0);
+        logic.world.resize(9, 8);
+        logic.state.rules = Rules {
+            border_darkness: true,
+            limit_map_area: true,
+            limit_x: 1,
+            limit_y: 2,
+            limit_width: 7,
+            limit_height: 5,
+            ..Rules::default()
+        };
+        let mut minimap = MinimapRenderer::new();
+        let planets = Planets { all: Vec::new() };
+        let net = Net::default();
+        let mut events = CampaignEvents::default();
+        world_loaded(
+            &mut logic,
+            &net,
+            &mut events,
+            None,
+            &planets,
+            Some(&mut minimap),
+        )
+        .unwrap();
+
+        let pixmap = minimap.get_pixmap().unwrap();
+        assert_eq!([pixmap.width, pixmap.height], [9, 8]);
+        assert_eq!(pixmap.get_raw(4, 5), [0, 0, 0, 255]);
+        assert_eq!(pixmap.get_raw(4, 3), [255; 4]);
+
+        // The immediate rule update must keep the first texture allocation pending.
+        logic.state.rules.limit_map_area = false;
+        let world = &logic.world;
+        let rules = &logic.state.rules;
+        minimap.update_all(&minimap_renderer::MinimapWorld {
+            world,
+            rules,
+            darkness: &|x, y| world.get_darkness(x, y, rules),
+        });
+        assert_eq!(minimap.get_pixmap().unwrap().get_raw(4, 5), [255; 4]);
+        let loaded = minimap.take_texture_updates();
+        assert!(loaded.replace && loaded.full);
+
+        logic.world.resize(4, 5);
+        world_loaded(
+            &mut logic,
+            &net,
+            &mut events,
+            None,
+            &planets,
+            Some(&mut minimap),
+        )
+        .unwrap();
+        let replacement = minimap.get_pixmap().unwrap();
+        assert_eq!([replacement.width, replacement.height], [4, 5]);
+        assert!(minimap.take_texture_updates().replace);
     }
 }

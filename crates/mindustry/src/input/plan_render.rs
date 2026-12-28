@@ -171,11 +171,10 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
         select_tree.fill(&indices, &mut |i| selected[i].hitbox(world));
 
         // QueryEachable: allPlans uses the two trees around the current line;
-        // config searches retain their original selection/line array order.
+        // config searches use queued-tree order, then selected array order.
         let mut all = Vec::with_capacity(queue.len() + selected.len() + lines.len());
         player_tree.intersect_candidates(bounds, &mut |i| all.push(&*queued[i]));
-        let mut configs = all.clone();
-        configs.extend(selected.iter().map(|plan| &**plan));
+        let configs = render_config_plans(all.iter().copied(), selected.iter().map(|plan| &**plan));
         all.extend(lines.iter().map(|plan| &**plan));
         select_tree.intersect_candidates(bounds, &mut |i| all.push(&*selected[i]));
         let select_lines: Vec<_> = selected.iter().chain(&lines).map(|plan| &**plan).collect();
@@ -657,6 +656,13 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
     }
 }
 
+fn render_config_plans<'a>(
+    queued: impl IntoIterator<Item = &'a BuildPlan>,
+    selected: impl IntoIterator<Item = &'a BuildPlan>,
+) -> Vec<&'a BuildPlan> {
+    queued.into_iter().chain(selected).collect()
+}
+
 fn draw_frame(draw: &mut DrawList, bounds: Rect, back: Color, front: Color) {
     let Rect {
         x,
@@ -738,6 +744,26 @@ mod tests {
         fn is_found(&self, region: &TextureRegion) -> bool {
             self.has_region(&region.name)
         }
+    }
+
+    #[test]
+    fn config_plan_search_keeps_queue_then_selected_order() {
+        let block = Block::new(1, "plan-config-order");
+        let queued = [
+            BuildPlan::new(1, 1, 0, &block),
+            BuildPlan::new(2, 1, 0, &block),
+        ];
+        let selected = [
+            BuildPlan::new(3, 1, 0, &block),
+            BuildPlan::new(4, 1, 0, &block),
+        ];
+        let plans = render_config_plans(queued.iter(), selected.iter());
+
+        assert_eq!(plans.len(), 4);
+        assert!(std::ptr::eq(plans[0], &queued[0]));
+        assert!(std::ptr::eq(plans[1], &queued[1]));
+        assert!(std::ptr::eq(plans[2], &selected[0]));
+        assert!(std::ptr::eq(plans[3], &selected[1]));
     }
 
     #[test]

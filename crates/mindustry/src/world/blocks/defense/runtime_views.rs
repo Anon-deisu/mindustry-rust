@@ -10,11 +10,83 @@ use crate::{
     arc::graphics::Color,
     core::World,
     entities::UnitWorld,
-    graphics::draw::{DrawList, RegionSource, TextureRegion},
+    graphics::{
+        draw::{DrawList, RegionSource, TextureRegion},
+        light_renderer::{LightRenderer, Lighting},
+    },
     world::{Block, Building},
 };
 
 impl DefenseRuntime {
+    pub(crate) fn draw_light(
+        &self,
+        world: &World,
+        building: &Building,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        lights: &mut LightRenderer,
+        lighting: &Lighting,
+        lod: crate::graphics::Lod,
+    ) -> bool {
+        let Some(definition) = self.blocks.get(&building.block.object_id()) else {
+            return false;
+        };
+        let config = definition.borrow();
+        let block = world.resolve_block(&building.block);
+        match (&*config, &self.states[&building.id]) {
+            (
+                DefenseBlock::Mend(config),
+                DefenseState::Mend {
+                    smooth_efficiency, ..
+                },
+            ) => {
+                lights.add(
+                    lighting,
+                    building.x,
+                    building.y,
+                    block.light_radius * smooth_efficiency,
+                    config.base_color,
+                    0.7 * smooth_efficiency,
+                );
+            }
+            (
+                DefenseBlock::Overdrive(config),
+                DefenseState::Overdrive {
+                    smooth_efficiency, ..
+                },
+            ) => {
+                lights.add(
+                    lighting,
+                    building.x,
+                    building.y,
+                    block.light_radius * smooth_efficiency,
+                    config.base_color,
+                    0.7 * smooth_efficiency,
+                );
+            }
+            (DefenseBlock::Regen(config), DefenseState::Regen(state)) => {
+                let mut context = crate::world::draw::DrawContext {
+                    world,
+                    building,
+                    block,
+                    warmup: state.warmup,
+                    total_progress: state.total_time,
+                    progress: 0.0,
+                    heat: 0.0,
+                    heat_fraction: 0.0,
+                    heat_requirement: 0.0,
+                    lod,
+                    side_heat: [0.0; 4],
+                    liquid_drop: None,
+                    output_liquids: &[],
+                    liquid_output_directions: &[],
+                };
+                state.draw_light(config, &mut context, regions, lights, lighting);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub fn base_turret_config(
         &self,
         block: &crate::ctype::ContentRef,
@@ -1579,5 +1651,186 @@ impl DefenseRuntime {
             animate_shields,
             draw,
         );
+    }
+}
+
+#[cfg(test)]
+mod projector_light_tests {
+    use super::*;
+    use crate::{
+        core::{Logic, World},
+        graphics::{
+            draw::{Primitive, TextureRegion},
+            light_renderer::Lighting,
+        },
+        world::{
+            Block, BlockClass, BlockStore,
+            blocks::defense::{
+                MendProjector, OverdriveProjector, regen_projector::RegenProjector,
+                runtime::DefenseBlock,
+            },
+            draw::DrawPlasma,
+        },
+    };
+
+    struct Regions;
+    impl RegionSource for Regions {
+        fn region(&self, name: &str) -> TextureRegion {
+            TextureRegion::new(name, 32.0, 32.0)
+        }
+        fn has_region(&self, name: &str) -> bool {
+            name == "white"
+        }
+        fn is_found(&self, region: &TextureRegion) -> bool {
+            self.has_region(&region.name)
+        }
+    }
+
+    #[test]
+    fn projector_light_uses_building_efficiency_and_regen_drawer_state() {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut mend_block = Block::new(1, "mend");
+        let mut mend = MendProjector::new(&mut mend_block);
+        mend.base_color = Color::new(0.2, 0.4, 0.6, 0.8);
+        let mend_ref = blocks.declare(mend_block, BlockClass::MendProjector);
+        let mut overdrive_block = Block::new(2, "overdrive");
+        let mut overdrive = OverdriveProjector::new(&mut overdrive_block);
+        overdrive.base_color = Color::new(0.7, 0.3, 0.1, 0.9);
+        let overdrive_ref = blocks.declare(overdrive_block, BlockClass::OverdriveProjector);
+        let mut regen_block = Block::new(3, "regen");
+        let mut regen = RegenProjector::new(&mut regen_block);
+        let plasma = DrawPlasma::default();
+        regen.drawer = plasma.clone().into();
+        let regen_ref = blocks.declare(regen_block, BlockClass::RegenProjector);
+        let mut logic = Logic::new(World::new(blocks, 0, 0), vec![], 0);
+        let world = &mut logic.world;
+        world.defense.register(&mend_ref, DefenseBlock::Mend(mend));
+        world
+            .defense
+            .register(&overdrive_ref, DefenseBlock::Overdrive(overdrive));
+        world
+            .defense
+            .register(&regen_ref, DefenseBlock::Regen(regen));
+        for (id, reference, x) in [
+            (1, &mend_ref, 10.0),
+            (2, &overdrive_ref, 20.0),
+            (3, &regen_ref, 30.0),
+        ] {
+            let mut building = Building::new(world.resolve_block(reference), 1, (0, 0), 0);
+            building.set_id(id);
+            building.x = x;
+            building.y = 40.0;
+            world.buildings.insert(id, building);
+        }
+        world.defense.states.insert(
+            1,
+            DefenseState::Mend {
+                heat: 0.0,
+                charge: 0.0,
+                phase_heat: 0.0,
+                smooth_efficiency: 0.5,
+            },
+        );
+        world.defense.states.insert(
+            2,
+            DefenseState::Overdrive {
+                heat: 0.0,
+                charge: 0.0,
+                phase_heat: 0.0,
+                smooth_efficiency: 0.25,
+                use_progress: 0.0,
+            },
+        );
+        world.defense.states.insert(
+            3,
+            DefenseState::Regen(
+                crate::world::blocks::defense::regen_projector::RegenProjectorBuild {
+                    warmup: 0.5,
+                    total_time: 0.0,
+                    ..Default::default()
+                },
+            ),
+        );
+        let lighting = Lighting {
+            lighting: true,
+            ambient_light: Color::WHITE,
+            draw_light: true,
+            enable_light: true,
+            screen_width: 800,
+            screen_height: 600,
+        };
+        let mut lights = LightRenderer::new();
+        for id in 1..=3 {
+            assert!(world.defense.draw_light(
+                world,
+                &world.buildings[&id],
+                &Regions,
+                &mut lights,
+                &lighting,
+                crate::graphics::Lod::default(),
+            ));
+        }
+        assert_eq!(lights.pending_count(), 3);
+        let commands = lights.take_frame(&lighting).unwrap().commands;
+        let lights = commands
+            .iter()
+            .map(|command| {
+                let Primitive::Sprite {
+                    region,
+                    center,
+                    size,
+                    ..
+                } = &command.primitive
+                else {
+                    unreachable!()
+                };
+                (region.as_str(), *center, *size, command.color)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(lights[0].0, "circle-shadow");
+        assert_eq!(lights[0].1, [10.0, 40.0]);
+        assert_eq!(lights[0].2, [50.0, 50.0]);
+        assert_eq!(
+            lights[0].3,
+            Color {
+                a: 0.35,
+                ..mend_color()
+            }
+        );
+        assert_eq!(lights[1].0, "circle-shadow");
+        assert_eq!(lights[1].1, [20.0, 40.0]);
+        assert_eq!(lights[1].2, [25.0, 25.0]);
+        assert_eq!(
+            lights[1].3,
+            Color {
+                a: 0.175,
+                ..overdrive_color()
+            }
+        );
+        assert_eq!(lights[2].0, "circle-shadow");
+        assert_eq!(lights[2].1, [30.0, 40.0]);
+        assert_eq!(lights[2].2, [112.5, 112.5]);
+        let mut plasma_light = plasma.plasma2;
+        plasma_light.lerp(
+            plasma.plasma1,
+            crate::arc::math::Mathf::absin(0.0, 7.0, 0.2),
+        );
+        assert_eq!(
+            lights[2].3,
+            Color {
+                a: 0.4,
+                r: plasma_light.r,
+                g: plasma_light.g,
+                b: plasma_light.b,
+            }
+        );
+    }
+
+    fn mend_color() -> Color {
+        Color::new(0.2, 0.4, 0.6, 1.0)
+    }
+    fn overdrive_color() -> Color {
+        Color::new(0.7, 0.3, 0.1, 1.0)
     }
 }

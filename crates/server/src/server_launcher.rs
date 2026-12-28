@@ -19,6 +19,7 @@ impl ServerLauncher {
                 .join("../../reference/Mindustry/core/assets"),
         };
         let runtime = ServerRuntime::initialize(PathBuf::from("config"), assets)?;
+        crate::crash_handler::set_version(runtime.version.clone());
         let mut server = ServerControl::new(runtime)?;
         let (sender, receiver) = mpsc::channel();
         thread::Builder::new()

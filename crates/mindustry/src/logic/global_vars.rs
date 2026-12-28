@@ -348,7 +348,7 @@ mod tests {
         arc::settings::Settings,
         content::{Blocks, Items, Liquids, UnitTypes},
         core::{
-            ContentLoader, Logic, State,
+            ContentLoader, Logic, State, Version,
             net_client::NetClient,
             net_server::NetServer,
             runtime_context::{RuntimePlayerUnitResolver, RuntimeServices, UnitFrameContext},
@@ -359,6 +359,11 @@ mod tests {
         io::data::Writes,
         logic::LAssembler,
         maps::filters::LogicFilter,
+        modding::{
+            data::PatchAsset,
+            data_patcher::{DataPatcher, PatchContext},
+            mods::{ModLoadOptions, Mods},
+        },
         net::{Net, administration::Administration},
         service::AchievementContext,
         type_::UnitType,
@@ -376,6 +381,54 @@ mod tests {
         );
         logic.world.resize(8, 6);
         logic.weather.definitions = loader.weather_defs;
+        let mod_root =
+            std::env::temp_dir().join(format!("mod-weather-logic-{}", uuid::Uuid::new_v4()));
+        let mod_folder = mod_root.join("mods/weather-owner");
+        std::fs::create_dir_all(mod_folder.join("content/weather"))?;
+        std::fs::write(mod_folder.join("mod.json"), r#"{"name":"weather-owner"}"#)?;
+        std::fs::write(
+            mod_folder.join("content/weather/storm.json"),
+            r#"{"type":"ParticleWeather","duration":4321,"density":1700}"#,
+        )?;
+        let mut mods = Mods::new(mod_root.join("mods"), mod_root.join("cache"));
+        let mut settings = Settings::new();
+        let loaded = mods.load(
+            &mut settings,
+            &ModLoadOptions {
+                version: &Version::custom(),
+                headless: true,
+                failed_to_launch: false,
+                skip_mod_code: false,
+                workshop_files: &[],
+            },
+        )?;
+        assert!(loaded.failures.is_empty(), "{loaded:?}");
+        let loaded_content = mods.prepare_content_with_bundle(
+            &mut logic.world,
+            None,
+            &mut loader.registry,
+            None,
+            Some(&mut logic.combat),
+            &mut logic.weather,
+        )?;
+        assert!(loaded_content.failures.is_empty(), "{loaded_content:?}");
+        let weather_id = loader
+            .registry
+            .id(ContentType::Weather, "weather-owner-storm")
+            .unwrap();
+        assert_eq!(weather_id as usize, 6);
+        assert_eq!(
+            logic.weather.definitions[weather_id as usize].id,
+            weather_id
+        );
+        assert_eq!(
+            logic.weather.definitions[weather_id as usize].duration,
+            4321.0
+        );
+        assert_eq!(
+            loader.registry.name(ContentType::Weather, weather_id),
+            Some(logic.weather.definitions[weather_id as usize].name.as_str())
+        );
         // Prefixes of the four generated logicids.dat sections. Multi-press
         // and cyanogen have different loader and logic ordinals.
         let mut data = Writes::new(Vec::new());
@@ -418,7 +471,6 @@ mod tests {
         assert_eq!(globals.lookup_content(ContentType::Block as u8, 2), None);
         assert_eq!(globals.lookup_logic_id(ContentType::Item as u8, -1), -1);
 
-        let mut settings = Settings::new();
         let mut client = NetClient::new();
         let mut services = RuntimeServices {
             announcements: None,
@@ -463,7 +515,10 @@ mod tests {
             code: Some(
                 "lookup block b 1\nsensor bid b @id\nlookup liquid l 7\nsensor lid l @id\n\
                  lookup unit u 1\nlookup item i 3\nset w @mapw\nset server @server\n\
-                 weathersense before @rain\nweatherset @rain true\nweathersense raining @rain"
+                 weathersense before @rain\nweatherset @rain true\nweathersense raining @rain\n\
+                 weathersense storm-before @weather-owner-storm\n\
+                 weatherset @weather-owner-storm true\n\
+                 weathersense storm-active @weather-owner-storm"
                     .into(),
             ),
             looping: false,
@@ -505,7 +560,10 @@ mod tests {
         assert_eq!(var("server").borrow().numi(), 1);
         assert!(!var("before").borrow().bool());
         assert!(var("raining").borrow().bool());
+        assert!(!var("storm-before").borrow().bool());
+        assert!(var("storm-active").borrow().bool());
         assert!(logic.weather.is_active(crate::content::Weathers::RAIN));
+        assert!(logic.weather.is_active(weather_id));
         assert!(
             logic.world.processors.globals.vars["@clientName"]
                 .borrow()
@@ -536,6 +594,45 @@ mod tests {
         logic.state.set(State::Paused, |_, _| {});
         logic.update(1.0 / 60.0, &mut services, None)?;
         assert_eq!(name.borrow().objval, Some(LogicObject::string("local")));
+        let active_id = logic.weather.instance(weather_id).unwrap().id;
+        let original_weather_count = logic.weather.definitions.len();
+        let mut planets = crate::content::Planets { all: Vec::new() };
+        let mut presets = crate::content::SectorPresets {
+            all: Vec::new(),
+            submissions: Default::default(),
+        };
+        let mut patcher = DataPatcher::default();
+        let mut patches = vec![PatchAsset::new(
+            "weather.weather-owner-storm.duration: 9999".into(),
+            || "weather-owner-patch".into(),
+        )];
+        {
+            let mut context = PatchContext::from_logic(
+                &mut logic,
+                &mut loader.registry,
+                (&mut planets, &mut presets),
+                true,
+            );
+            let report = patcher.apply(&mut patches, &mut [], &mut context).unwrap();
+            assert_eq!(report.assignments, 1, "{report:?}");
+            assert_eq!(
+                context.weather.as_deref().unwrap().definitions[weather_id as usize].duration,
+                9999.0
+            );
+            patcher.unapply(&mut context).unwrap();
+        }
+        assert_eq!(logic.weather.definitions.len(), original_weather_count);
+        assert_eq!(
+            logic.weather.definitions[weather_id as usize].id,
+            weather_id
+        );
+        assert_eq!(
+            logic.weather.definitions[weather_id as usize].duration,
+            4321.0
+        );
+        assert_eq!(logic.weather.instance(weather_id).unwrap().id, active_id);
+        assert!(logic.weather.is_active(weather_id));
+        std::fs::remove_dir_all(mod_root)?;
         Ok(())
     }
 

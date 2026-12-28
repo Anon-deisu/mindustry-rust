@@ -48,14 +48,21 @@ impl Camera {
         }
     }
 
-    pub fn update(&mut self, delta: f32) {
-        self.scale += (self.target_scale - self.scale) * (1.0 - 0.9_f32.powf(delta));
-        if (self.scale - self.target_scale).abs() < 0.001 {
-            self.scale = self.target_scale;
+    /// A logic cutscene affects the displayed zoom, not the player's saved target.
+    pub fn update(&mut self, delta: f32, bounds: [f32; 2], cutscene_zoom: Option<f32>) {
+        let base = cutscene_zoom.map_or(self.target_scale, |zoom| 1.5 + (6.0 - 1.5) * zoom);
+        let dest = base.clamp(bounds[0], bounds[1]);
+        self.scale += (dest - self.scale) * (1.0 - 0.9_f32.powf(delta));
+        if (self.scale - dest).abs() < 0.001 {
+            self.scale = dest;
         }
     }
-    pub fn zoom(&mut self, amount: f32) {
-        self.target_scale = (self.target_scale * (1.0 + amount / 4.0)).clamp(0.5, 6.0);
+
+    /// Renderer.scaleCamera applies the active gameplay/cutscene limits after
+    /// multiplying targetscale. Callers provide the same frame's scale bounds
+    /// used by Renderer.minScale()/maxScale().
+    pub fn zoom_with_bounds(&mut self, amount: f32, bounds: [f32; 2]) {
+        self.target_scale = (self.target_scale * (1.0 + amount / 4.0)).clamp(bounds[0], bounds[1]);
     }
     pub fn view(&self, width: u32, height: u32) -> Viewport {
         if let Some(view) = self.pixelated_view {
@@ -315,5 +322,27 @@ mod tests {
         let (view, _) = camera.begin_world_frame(Vec2::ZERO, screen, None, false, 1.0);
         assert_eq!([view.x, view.y], [10.5, 20.25]);
         assert_eq!(camera.world_point(center, 802, 604), [10.5, 20.25]);
+    }
+
+    #[test]
+    fn zoom_clamps_target_to_active_renderer_bounds() {
+        let mut camera = Camera::default();
+        camera.zoom_with_bounds(4.0, [0.75, 7.5]);
+        assert_eq!(camera.target_scale, 7.5);
+        camera.zoom_with_bounds(-8.0, [0.75, 7.5]);
+        assert_eq!(camera.target_scale, 0.75);
+    }
+
+    #[test]
+    fn display_zoom_respects_changed_bounds_and_restores_target_after_cutscene() {
+        let mut camera = Camera::default();
+        camera.update(120.0, [3.0, 12.0], Some(0.5));
+        assert_eq!(camera.scale, 3.75);
+        assert_eq!(camera.target_scale, 4.0);
+        camera.update(120.0, [1.5, 3.0], None);
+        assert_eq!(camera.scale, 3.0);
+        assert_eq!(camera.target_scale, 4.0);
+        camera.update(120.0, [1.5, 6.0], None);
+        assert_eq!(camera.scale, 4.0);
     }
 }

@@ -165,6 +165,7 @@ fn mod_sound_requests_share_the_file_tree_and_patches_cannot_start_new_loads() {
                 &mut registry,
                 None,
                 Some(&mut logic.combat),
+                &mut logic.weather,
             )
             .unwrap();
         assert!(report.failures.is_empty(), "{report:?}");

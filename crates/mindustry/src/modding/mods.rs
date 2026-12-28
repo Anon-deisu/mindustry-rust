@@ -1065,8 +1065,9 @@ impl Mods {
         units: Option<&mut UnitWorld>,
         registry: &mut crate::content::ContentRegistry,
         combat: Option<&mut CombatWorld>,
+        weather: &mut crate::entities::WeatherWorld,
     ) -> io::Result<ModLoadReport> {
-        self.load_content_with_bundle(world, units, registry, None, combat)
+        self.load_content_with_bundle(world, units, registry, None, combat, weather)
     }
     pub fn load_content_with_bundle(
         &mut self,
@@ -1075,8 +1076,11 @@ impl Mods {
         registry: &mut crate::content::ContentRegistry,
         bundle: Option<&mut crate::ui::Bundle>,
         combat: Option<&mut CombatWorld>,
+        weather: &mut crate::entities::WeatherWorld,
     ) -> io::Result<ModLoadReport> {
-        self.load_content_with_bundle_and_campaign(world, units, registry, bundle, None, combat)
+        self.load_content_with_bundle_and_campaign(
+            world, units, registry, bundle, None, combat, weather,
+        )
     }
 
     pub fn load_content_with_bundle_and_campaign(
@@ -1087,6 +1091,7 @@ impl Mods {
         bundle: Option<&mut crate::ui::Bundle>,
         campaign: Option<&mut super::content_parser::CampaignContentOwners<'_>>,
         mut combat: Option<&mut CombatWorld>,
+        weather: &mut crate::entities::WeatherWorld,
     ) -> io::Result<ModLoadReport> {
         let mut report = self.prepare_content_with_bundle_and_campaign(
             world,
@@ -1095,6 +1100,7 @@ impl Mods {
             bundle,
             campaign,
             combat.as_deref_mut(),
+            weather,
         )?;
         let initialized = self.initialize_content(world, units, registry, combat.as_deref())?;
         report.failures.extend(initialized.failures);
@@ -1109,8 +1115,11 @@ impl Mods {
         registry: &mut crate::content::ContentRegistry,
         bundle: Option<&mut crate::ui::Bundle>,
         combat: Option<&mut CombatWorld>,
+        weather: &mut crate::entities::WeatherWorld,
     ) -> io::Result<ModLoadReport> {
-        self.prepare_content_with_bundle_and_campaign(world, units, registry, bundle, None, combat)
+        self.prepare_content_with_bundle_and_campaign(
+            world, units, registry, bundle, None, combat, weather,
+        )
     }
 
     pub fn prepare_content_with_bundle_and_campaign(
@@ -1121,6 +1130,7 @@ impl Mods {
         mut bundle: Option<&mut crate::ui::Bundle>,
         mut campaign: Option<&mut super::content_parser::CampaignContentOwners<'_>>,
         mut combat: Option<&mut CombatWorld>,
+        weather: &mut crate::entities::WeatherWorld,
     ) -> io::Result<ModLoadReport> {
         use super::content_parser::{ContentParser, unlockable_mut};
         let (runs, warnings) = self.content_load_runs()?;
@@ -1298,6 +1308,9 @@ impl Mods {
         world
             .processors
             .register_blocks(&world.blocks, registry, units.as_deref());
+        weather
+            .reconcile_definitions(registry.weather_definitions())
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         Ok(report)
     }
     fn pending_block_ids(&self) -> HashSet<u64> {
@@ -1522,6 +1535,7 @@ mod tests {
             &mut registry,
             None,
             Some(&mut logic.combat),
+            &mut logic.weather,
         )
         .unwrap();
         let globals = &logic.world.processors.globals.vars;
@@ -1618,6 +1632,7 @@ mod tests {
                 &mut registry,
                 Some(&mut bundle),
                 Some(&mut logic.combat),
+                &mut logic.weather,
             )
             .unwrap();
         fs::remove_dir_all(root).unwrap();

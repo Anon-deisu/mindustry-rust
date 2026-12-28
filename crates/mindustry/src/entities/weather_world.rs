@@ -45,6 +45,27 @@ pub struct WeatherWorld {
     pool_created: bool,
 }
 impl WeatherWorld {
+    /// Materialize staged mod declarations into the live definition table.
+    /// Existing entries are kept in place: their state may already have been
+    /// changed by a patch or referenced by live WeatherState entities.
+    pub fn reconcile_definitions(&mut self, mut declared: Vec<Weather>) -> Result<(), String> {
+        declared.sort_by_key(|weather| weather.id);
+        for definition in declared {
+            let id = definition.id as usize;
+            if id < self.definitions.len() {
+                continue;
+            }
+            if id != self.definitions.len() {
+                return Err(format!(
+                    "Weather definition id {id} is not the next live definition id {}",
+                    self.definitions.len()
+                ));
+            }
+            self.definitions.push(definition);
+        }
+        Ok(())
+    }
+
     pub fn instance(&self, weather: ContentId) -> Option<&WeatherState> {
         self.group.copy().into_iter().find_map(|id| {
             let state = &self.states[&id];
@@ -306,5 +327,35 @@ impl WeatherWorld {
         if state.life < 0.0 {
             self.remove(world, id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconciliation_appends_declared_ids_once_and_preserves_live_definitions() {
+        let mut weather = WeatherWorld::default();
+        let mut live = Weather::new(0, "live-weather");
+        live.duration = 73.0;
+        weather.definitions.push(live);
+
+        let mut duplicate = Weather::new(0, "stale-registry-copy");
+        duplicate.duration = 900.0;
+        let second = Weather::new(2, "second-weather");
+        let first = Weather::new(1, "first-weather");
+        let declared = vec![second, duplicate, first];
+
+        weather.reconcile_definitions(declared.clone()).unwrap();
+        weather.reconcile_definitions(declared).unwrap();
+
+        assert_eq!(weather.definitions.len(), 3);
+        assert_eq!(weather.definitions[0].name, "live-weather");
+        assert_eq!(weather.definitions[0].duration, 73.0);
+        assert_eq!(weather.definitions[1].id, 1);
+        assert_eq!(weather.definitions[1].name, "first-weather");
+        assert_eq!(weather.definitions[2].id, 2);
+        assert_eq!(weather.definitions[2].name, "second-weather");
     }
 }

@@ -135,7 +135,7 @@ pub struct Administration {
 }
 impl Administration {
     pub fn load(settings: &Settings) -> io::Result<Self> {
-        let result = Self {
+        let mut result = Self {
             player_info: settings.get_json("player-data", BTreeMap::new),
             banned_ips: settings.get_json("ip-bans", Vec::new),
             whitelist_ids: settings.get_json("whitelist-ids", Vec::new),
@@ -153,9 +153,11 @@ impl Administration {
             chat_filters: Vec::new(),
             action_filters: Vec::new(),
         };
-        for pattern in &result.banned_names {
-            compile_pattern(pattern)?;
-        }
+        // Administration.load catches malformed persisted Java patterns and
+        // keeps loading the remaining bans.
+        result
+            .banned_names
+            .retain(|pattern| compile_pattern(pattern).is_ok());
         Ok(result)
     }
     pub fn save(&mut self) {
@@ -637,20 +639,90 @@ impl Administration {
     }
 }
 
-fn compile_pattern(pattern: &str) -> io::Result<regex::Regex> {
-    // Java CASE_INSENSITIVE alone uses ASCII folding. Java lookaround/backrefs
-    // are not implemented by this backend and produce an explicit syntax error.
-    regex::RegexBuilder::new(pattern)
+enum NamePattern {
+    Regular(regex::Regex),
+    Extended(regress::Regex),
+}
+
+impl NamePattern {
+    fn is_match(&self, name: &str) -> bool {
+        match self {
+            Self::Regular(pattern) => pattern.is_match(name),
+            Self::Extended(pattern) => pattern.find(name).is_some(),
+        }
+    }
+}
+
+fn compile_pattern(pattern: &str) -> io::Result<NamePattern> {
+    // Pattern.CASE_INSENSITIVE uses ASCII folding by default. Preserve this
+    // for ordinary rules. Lookaround and case-insensitive backreferences need
+    // the ECMAScript matcher already used by the script engine.
+    if let Ok(pattern) = regex::RegexBuilder::new(pattern)
         .case_insensitive(true)
         .unicode(false)
         .build()
-        .map_err(|error| {
-            io::Error::new(
-                io::ErrorKind::Unsupported,
-                format!("Java name-ban pattern is not supported: {error}"),
-            )
-        })
+    {
+        return Ok(NamePattern::Regular(pattern));
+    }
+    regress::Regex::with_flags(pattern, "i")
+        .map(NamePattern::Extended)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err.to_string()))
 }
+
+#[cfg(test)]
+mod name_pattern_tests {
+    use super::*;
+
+    #[test]
+    fn name_bans_accept_java_lookahead_and_case_insensitive_matching() {
+        let mut admin = Administration::load(&Settings::new()).unwrap();
+        admin.add_name_ban("(?=.*admin)(?=.*bad).*").unwrap();
+        assert!(admin.is_name_banned("Bad Administrator").unwrap());
+        assert!(!admin.is_name_banned("good administrator").unwrap());
+    }
+
+    #[test]
+    fn name_bans_accept_java_capture_backreferences() {
+        let mut admin = Administration::load(&Settings::new()).unwrap();
+        admin.add_name_ban(r"^(\w+)\s+\1$").unwrap();
+        assert!(admin.is_name_banned("Echo echo").unwrap());
+        assert!(!admin.is_name_banned("Echo other").unwrap());
+    }
+
+    #[test]
+    fn ordinary_rules_search_whole_names_with_java_ascii_case_folding() {
+        let mut admin = Administration::load(&Settings::new()).unwrap();
+        admin.add_name_ban("bad.*name").unwrap();
+        assert!(admin.is_name_banned("prefix BAD-name!").unwrap());
+        assert!(admin.is_name_banned("BAD中文name").unwrap());
+        assert!(!admin.is_name_banned("good-name").unwrap());
+        admin.add_name_ban("Ä").unwrap();
+        assert!(admin.is_name_banned("Ä").unwrap());
+        assert!(!admin.is_name_banned("ä").unwrap());
+        assert!(admin.add_name_ban("(").is_err());
+        assert_eq!(admin.banned_names.len(), 2);
+    }
+
+    #[test]
+    fn load_keeps_valid_java_patterns_and_skips_invalid_persisted_patterns() {
+        let mut settings = Settings::new();
+        settings
+            .put_json(
+                "banned-names",
+                &vec![
+                    "(?=.*admin)".to_owned(),
+                    r"(\w+)\s+\1".to_owned(),
+                    "(".to_owned(),
+                ],
+            )
+            .unwrap();
+        let admin = Administration::load(&settings).unwrap();
+        assert_eq!(admin.banned_names.len(), 2);
+        assert!(admin.is_name_banned("administrator").unwrap());
+        assert!(admin.is_name_banned("Echo echo").unwrap());
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum ChatDecision {
     Allowed(String),

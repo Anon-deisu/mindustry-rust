@@ -351,6 +351,7 @@ mod tests {
             world: &mut base.world,
             units: None,
             combat: None,
+            weather: None,
             registry: &mut loader.registry,
             planets: &mut base.planets,
             sector_presets: &mut presets,

@@ -187,16 +187,9 @@ impl ServerRuntime {
                     },
                 ),
                 Some(&mut logic.combat),
+                &mut logic.weather,
             )?,
         ));
-        let base_weather_count = logic.weather.definitions.len();
-        logic.weather.definitions.extend(
-            loader
-                .registry
-                .weather_definitions()
-                .into_iter()
-                .filter(|weather| weather.id as usize >= base_weather_count),
-        );
         if mods.has_content_errors() {
             return Err(format!(
                 "Error loading mod content:\n{}\nThe server will now exit.",
@@ -815,10 +808,12 @@ impl ServerRuntime {
                     |server, net, logic| {
                         let mut services = mindustry::core::runtime_context::RuntimeServices {
                             announcements: None,
-                            announcement_text: Some(mindustry::ui::announcements::AnnouncementText {
-                                bundle: &self.script_bundle,
-                                icons: &self.icons,
-                            }),
+                            announcement_text: Some(
+                                mindustry::ui::announcements::AnnouncementText {
+                                    bundle: &self.script_bundle,
+                                    icons: &self.icons,
+                                },
+                            ),
                             events: self.simulation_events.clone(),
                             script_runtime: Some(&mut self.scripts),
                             script_bundle: Some(&self.script_bundle),
