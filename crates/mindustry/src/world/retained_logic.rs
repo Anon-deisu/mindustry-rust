@@ -15,6 +15,7 @@ const SEQUENCE: u8 = 2;
 const DATA: u8 = 3;
 const RADAR: u8 = 4;
 const UNIT_LOCATE: u8 = 5;
+const BULLET: u8 = 6;
 
 pub(crate) fn scan_logic(graph: &mut Graph, owner: Node, state: &LogicState) {
     match state {
@@ -90,6 +91,13 @@ pub(crate) fn scan_object(graph: &mut Graph, owner: Node, object: &LogicObject) 
         LogicObject::Block(reference) => graph.block(owner, reference),
         LogicObject::Building(reference) => graph.building(owner, reference),
         LogicObject::Unit(reference) => graph.unit(owner, reference),
+        LogicObject::Bullet(reference) => {
+            graph.shared(
+                owner,
+                Node::Shared(BULLET, reference.allocation_id()),
+                reference.reference_count(),
+            );
+        }
         LogicObject::Sequence(sequence) => {
             let node = Node::Shared(SEQUENCE, Rc::as_ptr(sequence) as usize);
             if graph.shared(owner, node, Rc::strong_count(sequence)) {
@@ -136,8 +144,92 @@ fn scan_instruction(graph: &mut Graph, owner: Node, instruction: &LInstruction) 
                 scan_variable(graph, owner, variable);
             }
         }
-        LInstruction::Spawn { unit_type, x, y, rotation, team, result, effect } => {
+        LInstruction::Spawn {
+            unit_type,
+            x,
+            y,
+            rotation,
+            team,
+            result,
+            effect,
+        } => {
             for variable in [unit_type, x, y, rotation, team, result, effect] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::Bullet {
+            result,
+            from,
+            index,
+            x,
+            y,
+            rotation,
+            team,
+            owner: owner_variable,
+            damage,
+            velocity_scale,
+            lifetime_scale,
+            aim_x,
+            aim_y,
+        } => {
+            for variable in [
+                result,
+                from,
+                index,
+                x,
+                y,
+                rotation,
+                team,
+                owner_variable,
+                damage,
+                velocity_scale,
+                lifetime_scale,
+                aim_x,
+                aim_y,
+            ] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::WeatherSense { result, weather } => {
+            scan_variable(graph, owner, result);
+            scan_variable(graph, owner, weather);
+        }
+        LInstruction::Message {
+            duration, success, ..
+        } => {
+            scan_variable(graph, owner, duration);
+            scan_variable(graph, owner, success);
+        }
+        LInstruction::Cutscene { params, .. } => scan_variables(graph, owner, params),
+        LInstruction::SetProp {
+            property,
+            target,
+            value,
+        } => {
+            for variable in [property, target, value] {
+                scan_variable(graph, owner, variable);
+            }
+        }
+        LInstruction::PlayMusic { name, interrupt } => {
+            scan_variable(graph, owner, name);
+            scan_variable(graph, owner, interrupt);
+        }
+        LInstruction::WeatherSet { weather, state } => {
+            scan_variable(graph, owner, weather);
+            scan_variable(graph, owner, state);
+        }
+        LInstruction::Explosion {
+            team,
+            x,
+            y,
+            radius,
+            damage,
+            air,
+            ground,
+            pierce,
+            effect,
+        } => {
+            for variable in [team, x, y, radius, damage, air, ground, pierce, effect] {
                 scan_variable(graph, owner, variable);
             }
         }
@@ -153,7 +245,16 @@ fn scan_instruction(graph: &mut Graph, owner: Node, instruction: &LInstruction) 
                 scan_variable(graph, owner, variable);
             }
         }
-        LInstruction::PlaySound { positional: _, id, volume, pitch, pan, x, y, limit } => {
+        LInstruction::PlaySound {
+            positional: _,
+            id,
+            volume,
+            pitch,
+            pan,
+            x,
+            y,
+            limit,
+        } => {
             for variable in [id, volume, pitch, pan, x, y, limit] {
                 scan_variable(graph, owner, variable);
             }
@@ -169,7 +270,13 @@ fn scan_instruction(graph: &mut Graph, owner: Node, instruction: &LInstruction) 
                 scan_variable(graph, owner, variable);
             }
         }
-        LInstruction::MakeMarker { kind, id, x, y, replace } => {
+        LInstruction::MakeMarker {
+            kind,
+            id,
+            x,
+            y,
+            replace,
+        } => {
             for variable in [kind, id, x, y, replace] {
                 scan_variable(graph, owner, variable);
             }

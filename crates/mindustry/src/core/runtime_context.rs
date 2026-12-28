@@ -30,6 +30,9 @@ pub struct RuntimeServices<'a> {
     pub announcements: Option<crate::ui::announcements::Announcements>,
     pub announcement_text: Option<crate::ui::announcements::AnnouncementText<'a>>,
     pub events: SimulationEventBus,
+    /// The persistent Boa realm is borrowed only for synchronous host events.
+    pub script_runtime: Option<&'a mut crate::modding::scripts::Scripts>,
+    pub script_bundle: Option<&'a crate::ui::Bundle>,
     pub net: &'a mut Net,
     pub net_server: &'a mut NetServer,
     pub net_client: Option<&'a mut crate::core::net_client::NetClient>,

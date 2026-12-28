@@ -85,7 +85,12 @@ impl Reconstructor {
             items: None,
             liquids: None,
             payloads: None,
+            fixed_payloads: Vec::new(),
             payload_inventory: None,
+            payload_filters: Vec::new(),
+            item_multiplier: None,
+            liquid_multiplier: None,
+            payload_multiplier: None,
             multiplier: Some(rules.unit_cost(team)),
         }
     }
@@ -270,8 +275,9 @@ impl ReconstructorBuild {
         // BuildingComp.relativeTo(Building) compares centers, even for multiblocks.
         self.unit.payload.payload.is_none()
             && (building.enabled || source.reference == building.reference)
-            && i32::from(Tile::relative_float(building.x, building.y, source.x, source.y))
-                != building.rotation
+            && i32::from(Tile::relative_float(
+                building.x, building.y, source.x, source.y,
+            )) != building.rotation
     }
     pub fn check_payload_accept(
         &self,

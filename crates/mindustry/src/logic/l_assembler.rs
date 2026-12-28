@@ -194,7 +194,7 @@ impl LAssembler {
                     w: self.var(&f[5]),
                     h: self.var(&f[6]),
                 }
-            },
+            }
             "spawn" => LInstruction::Spawn {
                 unit_type: self.var(&f[0]),
                 x: self.var(&f[1]),
@@ -204,10 +204,65 @@ impl LAssembler {
                 result: self.var(&f[5]),
                 effect: self.var(&f[6]),
             },
+            "bullet" => LInstruction::Bullet {
+                result: self.var(&f[0]),
+                from: self.var(&f[1]),
+                index: self.var(&f[2]),
+                x: self.var(&f[3]),
+                y: self.var(&f[4]),
+                rotation: self.var(&f[5]),
+                team: self.var(&f[6]),
+                owner: self.var(&f[7]),
+                damage: self.var(&f[8]),
+                velocity_scale: self.var(&f[9]),
+                lifetime_scale: self.var(&f[10]),
+                aim_x: self.var(&f[11]),
+                aim_y: self.var(&f[12]),
+            },
+            "message" => LInstruction::Message {
+                kind: super::MessageType::from_name(&f[0]).unwrap(),
+                duration: self.var(&f[1]),
+                success: self.var(&f[2]),
+            },
+            "cutscene" => LInstruction::Cutscene {
+                action: super::CutsceneAction::from_name(&f[0]).unwrap(),
+                params: std::array::from_fn(|index| self.var(&f[index + 1])),
+            },
+            "setprop" => LInstruction::SetProp {
+                property: self.var(&f[0]),
+                target: self.var(&f[1]),
+                value: self.var(&f[2]),
+            },
+            "playmusic" => LInstruction::PlayMusic {
+                name: self.var(&f[0]),
+                interrupt: self.var(&f[1]),
+            },
+            "weathersense" => LInstruction::WeatherSense {
+                result: self.var(&f[0]),
+                weather: self.var(&f[1]),
+            },
+            "weatherset" => LInstruction::WeatherSet {
+                weather: self.var(&f[0]),
+                state: self.var(&f[1]),
+            },
+            "explosion" => LInstruction::Explosion {
+                team: self.var(&f[0]),
+                x: self.var(&f[1]),
+                y: self.var(&f[2]),
+                radius: self.var(&f[3]),
+                damage: self.var(&f[4]),
+                air: self.var(&f[5]),
+                ground: self.var(&f[6]),
+                pierce: self.var(&f[7]),
+                effect: self.var(&f[8]),
+            },
             "setrule" => {
                 let rule = super::LogicRule::from_name(&f[0]).unwrap();
                 if matches!(rule, super::LogicRule::Ban | super::LogicRule::Unban) {
-                    return Err(AssembleError::UnimplementedInstruction(format!("setrule {}", f[0])));
+                    return Err(AssembleError::UnimplementedInstruction(format!(
+                        "setrule {}",
+                        f[0]
+                    )));
                 }
                 LInstruction::SetRule {
                     rule,
@@ -217,7 +272,7 @@ impl LAssembler {
                     p3: self.var(&f[4]),
                     p4: self.var(&f[5]),
                 }
-            },
+            }
             "playsound" => LInstruction::PlaySound {
                 positional: self.var(&f[0]),
                 id: self.var(&f[1]),

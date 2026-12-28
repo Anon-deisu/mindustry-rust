@@ -65,18 +65,14 @@ impl Application {
         let logic = &self.logic;
         let local = logic.players.player(self.local_player_id);
         let players: Vec<_> = logic.players.iter_group().collect();
-        self.ui.players.sync(
-            players,
-            local,
-            &logic.state,
-            &self.net,
-            |player| {
+        self.ui
+            .players
+            .sync(players, local, &logic.state, &self.net, |player| {
                 (
                     !player.dead(&logic.world, &logic.units),
                     hud_player_display(logic, player.id).icon.name.clone(),
                 )
-            },
-        );
+            });
     }
 
     /// Chat ping parsing needs tile bounds, which change with every map load.
@@ -1118,6 +1114,8 @@ impl Application {
                     color: request.color,
                     mix: request.mix,
                     blend: request.blend,
+                    cache_layer: None,
+                    underwater: false,
                     transform: request.transform,
                     primitive: Primitive::Sprite {
                         region: region.name,

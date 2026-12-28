@@ -126,11 +126,14 @@ impl EnvironmentGpu {
     }
 
     pub(super) fn texture_size(&self, path: &str) -> [f32; 2] {
-        self.loaded_texture_size(path).expect("Weather noise texture was preloaded")
+        self.loaded_texture_size(path)
+            .expect("Weather noise texture was preloaded")
     }
 
     pub(super) fn loaded_texture_size(&self, path: &str) -> Option<[f32; 2]> {
-        self.textures.get(path).map(|texture| [texture.width as f32, texture.height as f32])
+        self.textures
+            .get(path)
+            .map(|texture| [texture.width as f32, texture.height as f32])
     }
 
     pub(super) fn preload_weather_noise(
@@ -139,16 +142,27 @@ impl EnvironmentGpu {
         files: &mindustry::core::FileTree,
         path: &str,
     ) -> Result<(), Box<dyn Error>> {
-        if self.textures.contains_key(path) { return Ok(()); }
+        if self.textures.contains_key(path) {
+            return Ok(());
+        }
         let image = image::open(files.get(path))?.into_rgba8();
-        let mut texture = unsafe { super::upload(gl, image.width(), image.height(), image.as_raw())? };
+        let mut texture =
+            unsafe { super::upload(gl, image.width(), image.height(), image.as_raw())? };
         texture.fixed_linear = Some(true);
         unsafe {
             gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
             gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
             gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
-            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
-            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MIN_FILTER,
+                glow::LINEAR as i32,
+            );
+            gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MAG_FILTER,
+                glow::LINEAR as i32,
+            );
         }
         self.textures.insert(path.into(), texture);
         Ok(())
@@ -198,7 +212,8 @@ impl Renderer {
         path: &str,
         files: &mindustry::core::FileTree,
     ) -> Result<(), Box<dyn Error>> {
-        self.environment.preload_weather_noise(&self.gl, files, path)
+        self.environment
+            .preload_weather_noise(&self.gl, files, path)
     }
     pub fn add_env_renderer(
         &mut self,

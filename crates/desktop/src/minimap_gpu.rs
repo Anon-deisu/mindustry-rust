@@ -36,7 +36,11 @@ impl Renderer {
     ) {
         let index = self.minimap_submissions.len();
         self.minimap_submissions
-            .push(std::rc::Rc::new(MinimapSubmission { region, bounds, frame }));
+            .push(std::rc::Rc::new(MinimapSubmission {
+                region,
+                bounds,
+                frame,
+            }));
         draw.push(mindustry::graphics::draw::Primitive::Minimap { submission: index });
     }
 
@@ -49,7 +53,10 @@ impl Renderer {
         let submission = std::rc::Rc::clone(&self.minimap_submissions[index]);
         self.draw_minimap_texture(submission.region, submission.bounds, transform, color)?;
         let mut viewport = [0i32; 4];
-        unsafe { self.gl.get_parameter_i32_slice(glow::VIEWPORT, &mut viewport); }
+        unsafe {
+            self.gl
+                .get_parameter_i32_slice(glow::VIEWPORT, &mut viewport);
+        }
         self.draw_minimap_entities(
             &submission.frame,
             [viewport[2].max(0) as u32, viewport[3].max(0) as u32],
@@ -69,14 +76,22 @@ impl Renderer {
     pub fn prepare_minimap_entities(
         &mut self,
         context: &MinimapDrawContext<'_>,
-        draw_marker: impl FnMut(
+        mut draw_marker: impl FnMut(
             &mindustry::game::objective_markers::ObjectiveMarker,
             i32,
             &mut DrawList,
+            &dyn mindustry::graphics::draw::RegionSource,
         ),
     ) -> MinimapFrame {
+        let regions = super::RuntimeRegionView {
+            content_icons: self.fonts.content_icons(),
+            scales: &self.mod_region_scales,
+            regions: &self.regions,
+            error_region: &self.error_region,
+        };
         let fonts = &self.fonts;
-        self.minimap.draw_entities(
+        let minimap = &mut self.minimap;
+        minimap.draw_entities(
             context,
             |text, scale, _target_width| {
                 // GlyphLayout.setText(..., Align.left, false): target width does
@@ -93,7 +108,7 @@ impl Renderer {
                     fonts.layout_height(FontKind::Outline, size, lines.len()),
                 ]
             },
-            draw_marker,
+            |marker, layer, draw| draw_marker(marker, layer, draw, &regions),
         )
     }
 

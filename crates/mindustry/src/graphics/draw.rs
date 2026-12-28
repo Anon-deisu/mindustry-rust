@@ -7,6 +7,10 @@ pub enum BlendMode {
     #[default]
     Normal,
     Additive,
+    /// Arc's underwater blend: source alpha controls color while destination
+    /// alpha caps the resulting coverage.  FloorRenderer applies this while
+    /// replaying a queued object over each liquid cache layer.
+    Underwater,
     Disabled,
 }
 
@@ -19,6 +23,30 @@ pub enum FontKind {
     Tech,
     Monospace,
     Logic,
+}
+
+/// The texture owner used by a raw vertex submission.  Atlas regions carry
+/// their page and UV allocation in the desktop renderer; standalone bindings
+/// refer to an already loaded Texture object and never become atlas entries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TextureBinding {
+    Atlas(String),
+    Standalone(String),
+    /// A marker resolver could not produce a real texture object.  Keeping the
+    /// command in the stream makes the renderer report the exact missing
+    /// binding instead of drawing an error sprite or silently dropping it.
+    Missing(String),
+}
+
+/// One Arc SpriteBatch vertex. `color` and `mix` are unpacked here while the
+/// marker still owns the Java packed float representation.  The ordering is
+/// bottom-left, bottom-right, top-right, top-left for a quad submission.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RawVertex {
+    pub position: [f32; 2],
+    pub color: Color,
+    pub uv: [f32; 2],
+    pub mix: Color,
 }
 
 /// Arc Align bit values, retained for both horizontal and vertical placement.
@@ -50,6 +78,17 @@ pub enum Primitive {
     /// Minimap texture plus its entity/fog overlays. The submission is kept
     /// in the native renderer until command sorting reaches this draw call.
     Minimap { submission: usize },
+    /// Direct SpriteBatch-style submission used by QuadMarker.  Unlike
+    /// `TexturedQuad`, each vertex owns its UV and color, and the binding can
+    /// be a real atlas page or an independently loaded texture.
+    RawTextureQuad {
+        binding: TextureBinding,
+        vertices: [RawVertex; 4],
+        /// Java QuadMarker starts with logical [0,1] UVs and maps them into an
+        /// atlas region on first texture resolution.  `false` means the UVs
+        /// already address the bound texture directly.
+        map_region: bool,
+    },
     Quad([[f32; 2]; 4]),
     /// Per-vertex absolute colors, ordered bottom-left, bottom-right,
     /// top-right, top-left. The region supplies its full UV rectangle.
@@ -186,9 +225,29 @@ pub struct DrawCommand {
     pub color: Color,
     pub mix: Color,
     pub blend: BlendMode,
+    /// CacheLayer id that emitted this command.  FloorRenderer's Java
+    /// begin/end hooks are boundaries between these ids, not Z changes.
+    pub cache_layer: Option<i32>,
+    /// Marks commands queued by Drawf.underwater.  They are expanded once for
+    /// every visible liquid layer before sorting, then rendered with the
+    /// underwater blend inside that layer's effect buffer.
+    pub underwater: bool,
     /// Batch transform captured at submission, independent of Z sort order.
     pub transform: Mat,
     pub primitive: Primitive,
+}
+impl DrawCommand {
+    /// CacheLayer is a renderer phase, not a fake Z assignment. Keep each
+    /// cached floor and underwater replay in its original layer iteration
+    /// order while ordinary commands retain their source Draw.z value.
+    pub fn render_sort_z(&self) -> f32 {
+        match self.cache_layer {
+            Some(layer) if layer != super::cache_layer::CacheLayer::WALLS => {
+                super::Layer::FLOOR
+            }
+            _ => self.z,
+        }
+    }
 }
 
 /// Operations whose body must read the live world at the renderer's sorted
@@ -329,6 +388,8 @@ pub struct DrawList {
     pub color: Color,
     pub mix: Color,
     pub blend: BlendMode,
+    pub cache_layer: Option<i32>,
+    pub underwater: bool,
     pub stroke: f32,
     pub scale: [f32; 2],
     pub transform: Mat,
@@ -360,6 +421,8 @@ impl Default for DrawList {
             },
             mix: Color::CLEAR,
             blend: BlendMode::Normal,
+            cache_layer: None,
+            underwater: false,
             stroke: 1.0,
             scale: [1.0, 1.0],
             transform: Mat::new(),
@@ -384,6 +447,8 @@ impl DrawList {
             color: self.color,
             mix: self.mix,
             blend: self.blend,
+            cache_layer: self.cache_layer,
+            underwater: self.underwater,
             transform: self.transform,
             primitive,
         });
@@ -490,6 +555,18 @@ impl DrawList {
     }
     pub fn quad(&mut self, points: [[f32; 2]; 4]) {
         self.push(Primitive::Quad(points));
+    }
+    pub fn raw_texture_quad(
+        &mut self,
+        binding: TextureBinding,
+        vertices: [RawVertex; 4],
+        map_region: bool,
+    ) {
+        self.push(Primitive::RawTextureQuad {
+            binding,
+            vertices,
+            map_region,
+        });
     }
     pub fn textured_quad(
         &mut self,

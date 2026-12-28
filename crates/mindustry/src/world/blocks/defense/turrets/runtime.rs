@@ -11,7 +11,7 @@ use crate::{
     ContentId, EntityId, TeamId,
     arc::{
         graphics::Color,
-        math::{geom::Geometry, Angles, Mathf, Rect, Vec2},
+        math::{Angles, Mathf, Rect, Vec2, geom::Geometry},
     },
     core::{World, runtime_context::UnitFrameContext},
     ctype::{ContentRef, ContentType},
@@ -253,12 +253,20 @@ impl TurretRuntime {
                 * building.time_scale,
         )
     }
-    pub fn build_rotation(&self, id: EntityId) -> Option<f32> {
+    pub fn build_rotation(&self, id: EntityId, building: &Building) -> Option<f32> {
         self.states
             .get(&id)
-            .map(|state| state.rotation)
-            .or_else(|| self.point_states.get(&id).map(|state| state.rotation))
-            .or_else(|| self.tractor_states.get(&id).map(|state| state.rotation))
+            .map(|state| crate::world::blocks::rot_block::RotBlock::build_rotation(state, building))
+            .or_else(|| {
+                self.point_states.get(&id).map(|state| {
+                    crate::world::blocks::rot_block::RotBlock::build_rotation(state, building)
+                })
+            })
+            .or_else(|| {
+                self.tractor_states.get(&id).map(|state| {
+                    crate::world::blocks::rot_block::RotBlock::build_rotation(state, building)
+                })
+            })
     }
     /// Rebind derived definition lookup tables after content patches; loaded ammo amounts are unchanged.
     pub fn refresh_ammo_multipliers(
@@ -1161,11 +1169,36 @@ impl TurretRuntime {
             items: &world.items,
             liquids: &world.liquids,
         };
-        building.update_consumption_with_extra(
+        let inputs = match config {
+            TurretDefinition::PayloadAmmo(config) => {
+                let TurretSpecialState::PayloadAmmo(state) = &state.special else {
+                    unreachable!()
+                };
+                crate::world::consumers::ConsumptionInputs {
+                    payload_inventory: Some(state.payloads.clone()),
+                    payload_filters: if world.resolve_block(&building.block).consumers.iter().any(
+                        |consumer| {
+                            matches!(
+                                &*consumer.borrow(),
+                                crate::world::consumers::Consumer::PayloadFilter(_)
+                            )
+                        },
+                    ) {
+                        Vec::new()
+                    } else {
+                        vec![config.ammo_keys.clone()]
+                    },
+                    ..crate::world::consumers::ConsumptionInputs::default()
+                }
+            }
+            _ => crate::world::consumers::ConsumptionInputs::default(),
+        };
+        building.update_consumption_inputs_with_extra(
             world.resolve_block(&building.block),
             delta,
             consumption,
             content,
+            inputs,
             |building| match config {
                 TurretDefinition::Item(_) => {
                     if state
@@ -1204,12 +1237,6 @@ impl TurretRuntime {
                     &world.liquids,
                     &combat.bullet_types,
                 ),
-                TurretDefinition::PayloadAmmo(_) => {
-                    let TurretSpecialState::PayloadAmmo(state) = &state.special else {
-                        unreachable!()
-                    };
-                    state.consumption_efficiency()
-                }
                 _ => 1.0,
             },
         );

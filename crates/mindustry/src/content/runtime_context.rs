@@ -491,7 +491,9 @@ pub fn initialize_progression(
         unit.init_gameplay(&mut logic.combat);
         logic.units.estimate_dps(id, &logic.combat.bullet_types);
     }
-    presets.init(&mut planets.all);
+    presets
+        .init(&mut planets.all)
+        .map_err(io::Error::other)?;
     {
         let mut context = RuntimeTechContext {
             world: &mut logic.world,
@@ -660,9 +662,15 @@ pub fn restore_campaign(
         );
         let mut reset_team = None;
         let is_game = logic.state.is_game();
-        planet.apply_rules(&mut logic.state.rules, false, is_game, |team| {
-            reset_team = Some(team)
-        });
+        planet
+            .apply_rules_with_registry(
+                &mut logic.state.rules,
+                false,
+                is_game,
+                registry,
+                |team| reset_team = Some(team),
+            )
+            .map_err(io::Error::other)?;
         if let Some(team) = reset_team {
             let group = logic.units.unit_group.clone();
             group.begin_update();

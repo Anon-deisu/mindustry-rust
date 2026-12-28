@@ -188,3 +188,9 @@ impl BaseTurretBuild {
         config.range
     }
 }
+
+impl crate::world::blocks::rot_block::RotBlock for BaseTurretBuild {
+    fn build_rotation(&self, _building: &Building) -> f32 {
+        self.build_rotation()
+    }
+}

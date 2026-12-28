@@ -41,6 +41,7 @@ pub struct InputHandler {
     pub logic_cutscene: bool,
     input_locks: Vec<Box<dyn Fn() -> bool>>,
     pub logic_hide_hud: bool,
+    pub logic_cutscene_zoom: f32,
     pub recent_respawn_timer: f32,
     pub last_unit: Option<crate::entities::unit_ref::UnitRef>,
     pub spectating: Option<crate::entities::unit_ref::UnitRef>,
@@ -76,6 +77,7 @@ impl Default for InputHandler {
             logic_cutscene: false,
             input_locks: Vec::new(),
             logic_hide_hud: false,
+            logic_cutscene_zoom: -1.0,
             recent_respawn_timer: 0.0,
             last_unit: None,
             spectating: None,
@@ -123,6 +125,7 @@ impl InputHandler {
     pub fn reset(&mut self, player: &mut Player) {
         self.logic_cutscene = false;
         self.logic_hide_hud = false;
+        self.logic_cutscene_zoom = -1.0;
         self.command_buildings.clear();
         self.command_units.borrow_mut().clear();
         self.item_deposit_cooldown = 0.0;
@@ -449,11 +452,14 @@ impl InputHandler {
             return Ok(0);
         }
         if frame.services.net.client() {
-            frame.services.net.send_rpc(&RpcPacket::new(RpcId::RequestItem, |out| {
-                out.write_i32(build.tile)?;
-                out.write_i16(item)?;
-                out.write_i32(amount)
-            })?)?;
+            frame
+                .services
+                .net
+                .send_rpc(&RpcPacket::new(RpcId::RequestItem, |out| {
+                    out.write_i32(build.tile)?;
+                    out.write_i16(item)?;
+                    out.write_i32(amount)
+                })?)?;
             return Ok(0);
         }
         let player = frame.players.resolve_handle(player_handle);
@@ -534,9 +540,12 @@ impl InputHandler {
             return Ok(0);
         }
         if frame.services.net.client() {
-            frame.services.net.send_rpc(&RpcPacket::new(RpcId::TransferInventory, |out| {
-                out.write_i32(build.tile)
-            })?)?;
+            frame
+                .services
+                .net
+                .send_rpc(&RpcPacket::new(RpcId::TransferInventory, |out| {
+                    out.write_i32(build.tile)
+                })?)?;
             return Ok(0);
         }
         let reference = build.object_ref();

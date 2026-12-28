@@ -226,6 +226,11 @@ impl MapEditorDialog {
         self.offset = [0.0; 2];
         self.zoom = 1.0;
     }
+    /// Search is a native-text-free field in the canvas scene; expose its
+    /// focus state so desktop shortcuts do not consume typed search letters.
+    pub fn has_keyboard_focus(&self) -> bool {
+        self.focused.is_some()
+    }
     pub fn hide_completed(&mut self) {
         self.editor.clear_op();
         self.shown = false;
@@ -557,6 +562,108 @@ impl MapEditorDialog {
         }
         let mut commands = Vec::new();
         match event {
+            UiInput::EditorKey {
+                key,
+                control,
+                shift,
+            } => {
+                // MapEditorDialog.doInput() samples Core.input every update.
+                // The native scene sends the same edge event here, together
+                // with the modifier state, so keyboard editing remains
+                // available when the canvas owns the input focus.
+                use crate::input::Key;
+
+                if control {
+                    match key {
+                        Key::Z => {
+                            if shift {
+                                if self.editor.can_redo() {
+                                    self.editor.redo(world, combat, access, frame)?;
+                                    self.saved = false;
+                                }
+                            } else if self.editor.can_undo() {
+                                self.editor.undo(world, combat, access, frame)?;
+                                self.saved = false;
+                            }
+                        }
+                        Key::Y => {
+                            if self.editor.can_redo() {
+                                self.editor.redo(world, combat, access, frame)?;
+                                self.saved = false;
+                            }
+                        }
+                        Key::S => commands.push(EditorCommand::Save),
+                        Key::G => self.grid = !self.grid,
+                        Key::Num1
+                        | Key::Num2
+                        | Key::Num3
+                        | Key::Num4
+                        | Key::Num5
+                        | Key::Num6
+                        | Key::Num7
+                        | Key::Num8
+                        | Key::Num9 => {
+                            let index = match key {
+                                Key::Num1 => 0,
+                                Key::Num2 => 1,
+                                Key::Num3 => 2,
+                                Key::Num4 => 3,
+                                Key::Num5 => 4,
+                                Key::Num6 => 5,
+                                Key::Num7 => 6,
+                                Key::Num8 => 7,
+                                Key::Num9 => 8,
+                                _ => unreachable!(),
+                            };
+                            if index < self.tool.modes().len() {
+                                self.mode = index as i32;
+                            }
+                        }
+                        _ => {}
+                    }
+                } else {
+                    match key {
+                        Key::V => {
+                            self.tool = EditorTool::Zoom;
+                            self.mode = -1;
+                        }
+                        Key::I => {
+                            self.tool = EditorTool::Pick;
+                            self.mode = -1;
+                        }
+                        Key::L => {
+                            self.tool = EditorTool::Line;
+                            self.mode = -1;
+                        }
+                        Key::B => {
+                            self.tool = EditorTool::Pencil;
+                            self.mode = -1;
+                        }
+                        Key::E => {
+                            self.tool = EditorTool::Eraser;
+                            self.mode = -1;
+                        }
+                        Key::G => {
+                            self.tool = EditorTool::Fill;
+                            self.mode = -1;
+                        }
+                        Key::R => {
+                            self.tool = EditorTool::Spray;
+                            self.mode = -1;
+                        }
+                        _ => {}
+                    }
+                }
+
+                // Rotation is intentionally outside the Ctrl branch.  The
+                // Java implementation selects spray/eraser and rotates on the
+                // same R/E key edge, including when Ctrl is held.
+                match key {
+                    Key::R => self.editor.rotation = (self.editor.rotation + 1) % 4,
+                    Key::E => self.editor.rotation = (self.editor.rotation + 3) % 4,
+                    _ => {}
+                }
+            }
             UiInput::PointerMoved { x, y } => {
                 let previous = self.pointer;
                 self.pointer = [x, y];

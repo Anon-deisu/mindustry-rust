@@ -163,6 +163,57 @@ pub fn set_map_area(
         })
     })
 }
+
+// Source: core/src/mindustry/logic/LExecutor.java:2032
+pub fn logic_explosion(
+    net: &mut Net,
+    team: Option<TeamId>,
+    x: f32,
+    y: f32,
+    radius: f32,
+    damage: f32,
+    air: bool,
+    ground: bool,
+    pierce: bool,
+    effect: bool,
+    local_body: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    net.generated_call(RpcId::LogicExplosion, local_body, || {
+        RpcPacket::new(RpcId::LogicExplosion, |out| {
+            out.write_u8(team.unwrap_or(0))?;
+            out.write_f32(x)?;
+            out.write_f32(y)?;
+            out.write_f32(radius)?;
+            out.write_f32(damage)?;
+            out.write_bool(air)?;
+            out.write_bool(ground)?;
+            out.write_bool(pierce)?;
+            out.write_bool(effect)
+        })
+    })
+}
+
+// Source: core/src/mindustry/type/Weather.java:257
+pub fn create_weather(
+    net: &mut Net,
+    weather: ContentId,
+    intensity: f32,
+    duration: f32,
+    wind_x: f32,
+    wind_y: f32,
+    local_body: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    net.generated_call(RpcId::CreateWeather, local_body, || {
+        RpcPacket::new(RpcId::CreateWeather, |out| {
+            out.write_i16(weather)?;
+            out.write_f32(intensity)?;
+            out.write_f32(duration)?;
+            out.write_f32(wind_x)?;
+            out.write_f32(wind_y)
+        })
+    })
+}
+
 pub fn send_message(
     net: &mut Net,
     message: &str,

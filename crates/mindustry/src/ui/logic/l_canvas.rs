@@ -707,6 +707,7 @@ impl LCanvas {
             }
             UiInput::KeyF5
             | UiInput::KeyBindingEvent(_)
+            | UiInput::EditorKey { .. }
             | UiInput::PointerRightDown
             | UiInput::PointerRightUp => {}
             UiInput::KeyEscape => self.clear_interaction(),

@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/maps/generators/FileMapGenerator.java
 use crate::{
     ContentId,
+    arc::math::geom::Geometry,
     content::Blocks,
     core::{World, runtime_context::UnitFrameContext, sector_loader::CampaignRuntimeHooks},
     entities::{CombatWorld, UnitCombatAccess},
@@ -24,6 +25,21 @@ impl FileMapGenerator {
         assets: Option<&Path>,
         build: i32,
     ) -> io::Result<Self> {
+        Self::new_with_file_tree(map_name, preset, planet_name, mod_name, assets, None, build)
+    }
+
+    /// Resolves map assets through the same overlay FileTree used by mod assets.
+    /// This lets SectorPreset content refer to a map shipped inside its mod
+    /// archive without extracting a duplicate map tree into base assets.
+    pub fn new_with_file_tree(
+        map_name: &str,
+        preset: ContentId,
+        planet_name: &str,
+        mod_name: Option<&str>,
+        assets: Option<&Path>,
+        file_tree: Option<&crate::core::FileTree>,
+        build: i32,
+    ) -> io::Result<Self> {
         let Some(assets) = assets else {
             return Ok(Self { map: None, preset });
         };
@@ -33,15 +49,15 @@ impl FileMapGenerator {
             candidates.push(format!("{planet_name}/{base}"));
             candidates.push(base.to_owned());
         }
+        let path_for = |name: &str| {
+            let path = format!("maps/{name}.msav");
+            file_tree.map_or_else(|| assets.join(&path), |tree| tree.get(&path))
+        };
         let chosen = candidates
             .iter()
-            .find(|name| assets.join("maps").join(format!("{name}.msav")).exists())
+            .find(|name| path_for(name).exists())
             .unwrap_or(&candidates[0]);
-        let map = crate::io::map_io::create_map(
-            &assets.join("maps").join(format!("{chosen}.msav")),
-            false,
-            build,
-        )?;
+        let map = crate::io::map_io::create_map(&path_for(chosen), false, build)?;
         Ok(Self {
             map: Some(map),
             preset,
@@ -136,26 +152,25 @@ impl FileMapGenerator {
                     for index in 0..world.tiles.array.len() {
                         let tile = world.tiles.geti(index).object_ref();
                         if world.resolve_tile(&tile).overlay == world.block_ref(Blocks::SPAWN) {
-                            // Preserve the captured tile, not the source circle callback coordinates.
-                            for x in (tile.x() as i32 - 10).max(0)
-                                ..=(tile.x() as i32 + 10).min(world.width() - 1)
-                            {
-                                for y in (tile.y() as i32 - 10).max(0)
-                                    ..=(tile.y() as i32 + 10).min(world.height() - 1)
-                                {
-                                    if (x - tile.x() as i32).pow(2) + (y - tile.y() as i32).pow(2)
-                                        <= 100
-                                    {
-                                        let target_tile = world.tiles.getn(x, y).object_ref();
-                                        let current_overlay =
-                                            &world.resolve_tile(&target_tile).overlay;
-                                        if world.resolve_block(current_overlay).item_drop.is_some()
-                                        {
-                                            world.set_overlay(x, y, Blocks::AIR);
-                                        }
+                            // The Java Geometry.circle callback captures `tile` and checks/clears
+                            // that spawn tile on every callback, not the callback's (wx, wy).
+                            Geometry::circle_bounded(
+                                tile.x() as i32,
+                                tile.y() as i32,
+                                world.width(),
+                                world.height(),
+                                10,
+                                |_, _| {
+                                    let overlay = world.resolve_tile(&tile).overlay.clone();
+                                    if world.resolve_block(&overlay).item_drop.is_some() {
+                                        world.set_overlay(
+                                            tile.x() as i32,
+                                            tile.y() as i32,
+                                            Blocks::AIR,
+                                        );
                                     }
-                                }
-                            }
+                                },
+                            );
                         }
                         if params.core_position_override != 0 && sector.is_some() {
                             if tile.pos() == params.core_position_override {

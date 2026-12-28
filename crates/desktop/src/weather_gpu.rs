@@ -6,12 +6,12 @@ use mindustry::{
     core::World,
     entities::weather_world::WeatherWorld,
     graphics::{
-        draw::{Primitive, WorldDrawKind},
         DrawList,
+        draw::{Primitive, WorldDrawKind},
     },
     type_::weather::{
-        render::{self, WeatherView},
         WeatherKind,
+        render::{self, WeatherView},
     },
 };
 
@@ -107,6 +107,8 @@ impl Renderer {
                     color: layer.color,
                     mix: request.mix,
                     blend: request.blend,
+                    cache_layer: None,
+                    underwater: false,
                     transform: request.transform,
                     primitive: Primitive::TextureSprite {
                         texture_path: layer.texture_path,

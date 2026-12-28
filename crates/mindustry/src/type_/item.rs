@@ -128,6 +128,14 @@ impl Item {
     pub fn sense_name(&self) -> &str {
         &self.name
     }
+    /// Returns ore drops in the active block registration order.
+    pub fn get_all_ores<'a>(items: &'a [Item], blocks: &crate::world::BlockStore) -> Vec<&'a Item> {
+        blocks
+            .iter()
+            .filter(|block| block.kind == crate::world::BlockKind::OreBlock)
+            .filter_map(|block| block.item_drop.map(|item| &items[item as usize]))
+            .collect()
+    }
 }
 impl std::ops::Deref for Item {
     type Target = UnlockableContent;
@@ -163,5 +171,36 @@ impl crate::logic::Senseable for Item {
         } else {
             crate::logic::senseable::SensedObject::NoSensed
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{Block, BlockClass, BlockKind, BlockStore};
+
+    #[test]
+    fn all_ores_preserves_ore_block_order() {
+        let mut blocks = BlockStore::new();
+        let mut first = Block::new(0, "ore-first");
+        first.kind = BlockKind::OreBlock;
+        first.item_drop = Some(4);
+        blocks.declare(first, BlockClass::OreBlock);
+        blocks.declare(Block::new(1, "not-ore"), BlockClass::Block);
+        let mut second = Block::new(2, "ore-second");
+        second.kind = BlockKind::OreBlock;
+        second.item_drop = Some(7);
+        blocks.declare(second, BlockClass::OreBlock);
+
+        let items = (0..8)
+            .map(|id| Item::new(id, format!("item-{id}"), Color::WHITE))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            Item::get_all_ores(&items, &blocks)
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            [4, 7]
+        );
     }
 }

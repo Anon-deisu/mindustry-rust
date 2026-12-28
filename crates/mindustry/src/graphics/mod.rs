@@ -33,7 +33,9 @@ pub mod unit_renderer;
 pub mod voronoi;
 
 pub use block_renderer::BlockRenderer;
-pub use draw::{BlendMode, DrawCommand, DrawList, FontKind, Primitive, TextureRegion};
+pub use draw::{
+    BlendMode, DrawCommand, DrawList, FontKind, Primitive, RawVertex, TextureBinding, TextureRegion,
+};
 pub use drawf::Drawf;
 pub use floor_renderer::{FloorRenderer, Viewport};
 pub use inverse_kinematics::InverseKinematics;

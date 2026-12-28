@@ -169,6 +169,8 @@ pub fn write_object<W: Write>(
             output.write_u8(17)?;
             output.write_i32(reference.current_id())
         }
+        // TypeIO deliberately writes Bullet objects as null rather than syncing them.
+        Some(LogicObject::Bullet(_)) => output.write_u8(0),
         Some(LogicObject::Team(id)) => {
             output.write_u8(20)?;
             output.write_u8(*id)

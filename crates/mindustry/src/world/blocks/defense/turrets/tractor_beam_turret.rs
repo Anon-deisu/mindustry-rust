@@ -438,3 +438,9 @@ impl TractorBeamBuild {
         Ok(())
     }
 }
+
+impl crate::world::blocks::rot_block::RotBlock for TractorBeamBuild {
+    fn build_rotation(&self, _building: &Building) -> f32 {
+        self.base.build_rotation()
+    }
+}

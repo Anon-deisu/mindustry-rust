@@ -527,6 +527,12 @@ impl MassDriverBuild {
     }
 }
 
+impl crate::world::blocks::rot_block::RotBlock for MassDriverBuild {
+    fn build_rotation(&self, _building: &Building) -> f32 {
+        self.rotation
+    }
+}
+
 fn within(a: &Building, b: &Building, range: f32) -> bool {
     (a.x - b.x).powi(2) + (a.y - b.y).powi(2) <= range * range
 }

@@ -37,8 +37,8 @@ mod native_command_selection;
 mod native_control;
 mod native_draw_group;
 mod native_file_dialog;
-mod native_network;
 mod native_minimap;
+mod native_network;
 mod native_payload_draw;
 mod native_text;
 mod native_tooltips;
@@ -144,6 +144,7 @@ struct Application {
     mods: mindustry::modding::Mods,
     file_tree: std::rc::Rc<mindustry::core::FileTree>,
     scripts: Option<mindustry::modding::scripts::Scripts>,
+    script_event_cursor: usize,
     mod_messages: Vec<String>,
     launch_id_file: PathBuf,
     schematics: mindustry::game::SchematicsLibrary,
@@ -190,6 +191,34 @@ struct Application {
 }
 
 impl Application {
+    fn pump_script_events(&mut self) -> std::io::Result<()> {
+        let Some(mut scripts) = self.scripts.take() else {
+            return Ok(());
+        };
+        let hub = scripts.event_hub();
+        let mut host = mindustry::modding::script_host::GameHost::new(
+            &mut self.logic,
+            &self.content,
+            &mut self.ui.settings.settings,
+            &self.ui.bundle,
+            Some(&mut self.net),
+            Some(self.local_player_id),
+            false,
+            hub,
+            &mut self.script_event_cursor,
+        );
+        let size = self.native.as_ref().unwrap().window.inner_size();
+        let mouse = self
+            .camera
+            .world_point(self.input.pointer, size.width, size.height);
+        host.mouse_world = Some((mouse[0], mouse[1]));
+        let result = scripts
+            .pump_events(&mut host)
+            .map_err(std::io::Error::other);
+        self.scripts = Some(scripts);
+        result
+    }
+
     async fn new(
         config: DesktopConfig,
         loading: &mut startup_launcher::StartupLoader,
@@ -285,9 +314,7 @@ impl Application {
         let vendor = unsafe { loading.gl.get_parameter_string(glow::VENDOR) };
         intel_gpu_check::init(&vendor, &intel_marker);
         if intel_gpu_check::was_intel(&intel_marker) && loading.gl.version().major < 3 {
-            eprintln!(
-                "[GL] Intel GPU detected. OpenGL 3 support is disabled on this launch."
-            );
+            eprintln!("[GL] Intel GPU detected. OpenGL 3 support is disabled on this launch.");
         }
         let launch_id_file = data_directory.join("launchid.dat");
         let failed_to_launch = launch_id_file.exists();
@@ -404,8 +431,22 @@ impl Application {
         } else {
             None
         };
+        let mut script_event_cursor = 0;
         if let Some(scripts) = &mut scripts {
-            mod_messages.extend(mod_load_messages(scripts.load_mods(&mods)?));
+            let mut host = mindustry::modding::script_host::GameHost::new(
+                &mut logic,
+                &loader.registry,
+                &mut ui.settings.settings,
+                &ui.bundle,
+                None,
+                None,
+                false,
+                scripts.event_hub(),
+                &mut script_event_cursor,
+            );
+            mod_messages.extend(mod_load_messages(
+                scripts.load_mods_with_runtime(&mods, &mut host)?,
+            ));
             for log in scripts.take_logs()? {
                 eprintln!("[{}] {}: {}", log.level, log.source, log.message);
             }
@@ -413,12 +454,23 @@ impl Application {
         loading
             .stage_settings("modcontent", &mut ui.settings.settings)
             .await?;
-        mod_messages.extend(mod_load_messages(mods.prepare_content_with_bundle(
-            &mut logic.world,
-            Some(&mut logic.units),
-            &mut loader.registry,
-            Some(&mut ui.bundle),
-        )?));
+        mod_messages.extend(mod_load_messages(
+            mods.prepare_content_with_bundle_and_campaign(
+                &mut logic.world,
+                Some(&mut logic.units),
+                &mut loader.registry,
+                Some(&mut ui.bundle),
+                Some(
+                    &mut mindustry::modding::content_parser::CampaignContentOwners {
+                        planets: &mut planets,
+                        presets: &mut sector_presets,
+                        assets: Some(&config.assets),
+                        file_tree: Some(file_tree.as_ref()),
+                        build: Version::custom().build,
+                    },
+                ),
+            )?,
+        ));
         let base_weather_count = logic.weather.definitions.len();
         logic.weather.definitions.extend(
             loader
@@ -600,6 +652,7 @@ impl Application {
             mods,
             file_tree,
             scripts,
+            script_event_cursor,
             mod_messages,
             launch_id_file,
             schematics: mindustry::game::SchematicsLibrary::new(data_directory.join("schematics")),
@@ -1159,6 +1212,48 @@ impl Application {
             return;
         }
         if state == ElementState::Pressed && !repeat {
+            // MapEditorDialog.doInput() is an update-time shortcut path in
+            // the Java client.  Forward its key edge before the generic UI
+            // key cases, preserving Ctrl/Shift so undo/redo and mode/grid
+            // shortcuts can be handled by the editor itself.
+            if self.ui.editor.shown
+                && !self.ui.editor.menu_shown
+                && !self.ui.editor.has_keyboard_focus()
+                && !field_focus
+                && matches!(
+                    code,
+                    KeyCode::KeyV
+                        | KeyCode::KeyI
+                        | KeyCode::KeyL
+                        | KeyCode::KeyB
+                        | KeyCode::KeyE
+                        | KeyCode::KeyG
+                        | KeyCode::KeyR
+                        | KeyCode::KeyZ
+                        | KeyCode::KeyY
+                        | KeyCode::KeyS
+                        | KeyCode::Digit1
+                        | KeyCode::Digit2
+                        | KeyCode::Digit3
+                        | KeyCode::Digit4
+                        | KeyCode::Digit5
+                        | KeyCode::Digit6
+                        | KeyCode::Digit7
+                        | KeyCode::Digit8
+                        | KeyCode::Digit9
+                )
+            {
+                if let Some(key) = key_code(code) {
+                    self.ui_input(
+                        UiInput::EditorKey {
+                            key,
+                            control: modifiers.control || modifiers.command,
+                            shift: modifiers.shift,
+                        },
+                        event_loop,
+                    );
+                }
+            }
             match code {
                 KeyCode::Escape => self.ui_input(UiInput::KeyEscape, event_loop),
                 KeyCode::Enter | KeyCode::NumpadEnter => self.ui_input(
@@ -1641,6 +1736,8 @@ impl Application {
                 icons: regions.content_icons,
             }),
             events: self.simulation_events.clone(),
+            script_runtime: self.scripts.as_mut(),
+            script_bundle: Some(&self.ui.bundle),
             net: &mut self.net,
             net_server: &mut self.net_server,
             net_client: Some(&mut self.net_client),
@@ -1701,6 +1798,8 @@ impl Application {
                 icons: regions.content_icons,
             }),
             events: self.simulation_events.clone(),
+            script_runtime: self.scripts.as_mut(),
+            script_bundle: Some(&self.ui.bundle),
             net: &mut self.net,
             net_server: &mut self.net_server,
             net_client: Some(&mut self.net_client),
@@ -1947,9 +2046,8 @@ impl Application {
         let visibility = visibility(&self.logic);
         let advanced = advanced_launch_unlocked(&self.logic);
         let minimap_mouse = self.native_minimap_has_mouse();
-        let keyboard_captured = self.ui.has_dialog()
-            || self.ui.config.has_keyboard_focus()
-            || self.ui.chat.shown;
+        let keyboard_captured =
+            self.ui.has_dialog() || self.ui.config.has_keyboard_focus() || self.ui.chat.shown;
         let (mouse_captured, placement_shortcut_actions) = {
             let unlock = mindustry::ctype::RuntimeUnlockContext {
                 state: &self.logic.state,
@@ -2067,7 +2165,9 @@ impl Application {
         // when no other dialog has the keyboard, matching the desktop input
         // handler's scene gate.
         if self.net.active()
-            && self.input.tap(&self.bindings, mindustry::input::Binding::PlayerList)
+            && self
+                .input
+                .tap(&self.bindings, mindustry::input::Binding::PlayerList)
             && (!scene_has_field || self.ui.players.shown)
             && (!scene_has_dialog || self.ui.players.shown)
         {
@@ -2086,13 +2186,16 @@ impl Application {
                 .tap(&self.bindings, mindustry::input::Binding::Research)
                 && self.logic.state.is_campaign()
             {
-                self.ui.research_dialog.show(&mindustry::ui::dialogs::research_dialog::CampaignView {
-                    logic: &self.logic,
-                    planets: &self.planets,
-                    presets: &self.sector_presets,
-                    tree: &self.tech_tree,
-                    bundle: &self.ui.bundle,
-                }, Some(self.logic.state.get_planet()));
+                self.ui.research_dialog.show(
+                    &mindustry::ui::dialogs::research_dialog::CampaignView {
+                        logic: &self.logic,
+                        planets: &self.planets,
+                        presets: &self.sector_presets,
+                        tree: &self.tech_tree,
+                        bundle: &self.ui.bundle,
+                    },
+                    Some(self.logic.state.get_planet()),
+                );
             }
             if self
                 .input
@@ -2105,10 +2208,10 @@ impl Application {
                 .tap(&self.bindings, mindustry::input::Binding::ToggleBlockStatus)
             {
                 let shown = self.ui.settings.settings.get_bool("blockstatus");
-                self.ui
-                    .settings
-                    .settings
-                    .put("blockstatus", mindustry::arc::settings::SettingValue::Bool(!shown));
+                self.ui.settings.settings.put(
+                    "blockstatus",
+                    mindustry::arc::settings::SettingValue::Bool(!shown),
+                );
             }
             if self
                 .input
@@ -2155,7 +2258,9 @@ impl Application {
             && !scene_has_dialog
             && (!self.native_text_focus() || self.ui.chat.shown)
             && (!self.ui.config.has_keyboard_focus() || self.ui.chat.shown)
-            && self.input.tap(&self.bindings, mindustry::input::Binding::Chat)
+            && self
+                .input
+                .tap(&self.bindings, mindustry::input::Binding::Chat)
             && (!default_enter || !self.ui.chat.shown)
         {
             self.ui.chat.input(UiInput::KeyEnter, &self.ui.bundle);
@@ -2307,9 +2412,7 @@ impl Application {
                 }
                 mindustry::input::DesktopInputEvent::HideInventory => self.ui.inventory.hide(),
                 mindustry::input::DesktopInputEvent::LineConfirmed => {
-                    self.fire_native_ui_event(
-                        &mut mindustry::game::event_type::LineConfirmEvent,
-                    )?;
+                    self.fire_native_ui_event(&mut mindustry::game::event_type::LineConfirmEvent)?;
                 }
                 _ => {}
             }
@@ -2351,7 +2454,8 @@ impl Application {
         }
         let wave_events = self.audio_wave_events.replace(0);
         for _ in 0..wave_events {
-            self.sound.on_wave_event(audio, self.logic.state.tick as f32);
+            self.sound
+                .on_wave_event(audio, self.logic.state.tick as f32);
         }
         let rule_ambient = self.logic.state.rules.ambient_music.as_mut().map(|list| {
             list.iter_mut()
@@ -2363,16 +2467,10 @@ impl Application {
                 .filter_map(|music| music.get(|name| SoundControl::find_music(Some(name), audio)))
                 .collect::<Vec<_>>()
         });
-        let boss_spawned = self
-            .logic
-            .state
-            .rules
-            .spawns
-            .iter_mut()
-            .any(|group| {
-                group.effect == Some(mindustry::content::StatusEffects::BOSS)
-                    && group.get_spawned(wave - 2) > 0
-            });
+        let boss_spawned = self.logic.state.rules.spawns.iter_mut().any(|group| {
+            group.effect == Some(mindustry::content::StatusEffects::BOSS)
+                && group.get_spawned(wave - 2) > 0
+        });
         let state = &self.logic.state;
         let planet = &self.planets.all[state.get_planet() as usize];
         let ambient = rule_ambient.or_else(|| {
@@ -2414,8 +2512,7 @@ impl Application {
             planet_launch_music: if self.ui.planet_dialog.shown {
                 SoundControl::find_music(
                     Some(
-                        &self.planets.all[self.ui.planet_dialog.state.planet as usize]
-                            .launch_music,
+                        &self.planets.all[self.ui.planet_dialog.state.planet as usize].launch_music,
                     ),
                     audio,
                 )
@@ -2438,9 +2535,12 @@ impl Application {
             dark_music: dark.as_deref(),
             boss_music: dark.as_deref(),
         };
-        self.sound
-            .update_wave_events(audio, &frame, boss_spawned);
+        self.sound.update_wave_events(audio, &frame, boss_spawned);
         self.sound.update(audio, &frame);
+        for (name, interrupt) in std::mem::take(&mut self.logic.world.processors.music_requests) {
+            let music = SoundControl::find_music(Some(&name), audio);
+            self.sound.play_music(audio, music, interrupt, &frame);
+        }
         audio.sync_world_ambient(
             &self.logic.world,
             &state.env_attrs,
@@ -2528,6 +2628,7 @@ impl Application {
         self.sync_native_modal_pause()?;
         self.update_native_campaign(delta)?;
         self.update_simulation_with_capture_save(delta)?;
+        self.pump_script_events()?;
         self.refresh_fog_discovered_buildings();
         if !self.logic.player_errors.is_empty() {
             let errors = self
@@ -2594,6 +2695,24 @@ impl Application {
         self.draw_list.payload_transfers.clear();
         self.draw_list.payload_holders.clear();
         let mut builder_plan_textures = Vec::new();
+        if self.logic.state.is_menu() {
+            self.logic.world.processors.cutscene.active = false;
+            self.logic.world.processors.cutscene.zoom = -1.0;
+        }
+        let cutscene = self.logic.world.processors.cutscene;
+        self.desktop_input.handler.logic_cutscene = cutscene.active;
+        self.desktop_input.handler.logic_cam_pan =
+            mindustry::arc::math::Vec2::new(cutscene.pan[0], cutscene.pan[1]);
+        self.desktop_input.handler.logic_cam_speed = cutscene.speed;
+        self.desktop_input.handler.logic_cutscene_zoom =
+            if cutscene.active { cutscene.zoom } else { -1.0 };
+        self.desktop_input.handler.logic_hide_hud = cutscene.hide_hud;
+        self.ui.hud.logic_hide_hud = cutscene.hide_hud;
+        if cutscene.active {
+            let scale = self.native.as_ref().unwrap().window.scale_factor() as f32 * self.ui_scale;
+            self.camera.target_scale =
+                ((1.5 + (6.0 - 1.5) * cutscene.zoom) * scale).clamp(1.5 * scale, 6.0 * scale);
+        }
         if self.logic.state.is_game() {
             self.camera.update(delta * 60.0);
         }
@@ -2824,6 +2943,15 @@ impl Application {
                 &mut self.draw_list,
                 !self.ui.settings.settings.get_bool("hidedisplays"),
             );
+            // Marker texture references may point at an off-screen Canvas or
+            // LogicDisplay.  Resolve and update those owners before world,
+            // light and minimap marker streams are built.
+            native_pre.renderer.prepare_marker_textures(
+                &self.logic.state.rules,
+                &self.logic.state.markers,
+                &mut self.logic.world,
+                &mut self.logic.units,
+            )?;
             let command_white = RegionSource::region(&native_pre.renderer, "white");
             let command_block_select = RegionSource::region(&native_pre.renderer, "block-select");
             let command_download = native_pre.renderer.icon_region("download");
@@ -2884,6 +3012,9 @@ impl Application {
             }
             native_draw_group::draw_objective_markers(
                 &mut self.logic,
+                &native_pre.renderer,
+                &self.planets.all,
+                &self.sector_presets.all,
                 &mut self.draw_list,
                 self.camera.scale,
             );
@@ -3003,7 +3134,7 @@ impl Application {
                     }
                 }
             }
-            let _native_released = native_pre;
+            drop(native_pre);
             self.append_native_power_configuration();
             let command_cursor =
                 self.camera
@@ -3041,12 +3172,18 @@ impl Application {
                             .settings
                             .settings
                             .get_float_or("minzoomingamemultiplier", 1.0)
-                    }) * native.window.scale_factor() as f32 * self.ui_scale,
+                    }) * native.window.scale_factor() as f32
+                        * self.ui_scale,
                     time: self.logic.world.time,
                 },
                 weather_alpha,
                 &mut self.draw_list,
             )?;
+            // FloorRenderer's queued underwater callbacks execute once per
+            // visible liquid cache layer.  Expand them only after all entity
+            // commands have been registered, preserving Java's deferred
+            // drawLayer ordering before projection/sort.
+            self.blocks.floor.expand_underwater(&mut self.draw_list);
             if pixelator.is_some() {
                 self.camera
                     .project_view(&mut self.draw_list, size.width, size.height, world_view);
@@ -3059,6 +3196,9 @@ impl Application {
         if self.logic.state.is_game() {
             native_draw_group::draw_objective_lights(
                 &mut self.logic,
+                &native.renderer,
+                &self.planets.all,
+                &self.sector_presets.all,
                 &mut self.lights,
                 &lighting,
                 self.camera.scale,
@@ -3124,6 +3264,18 @@ impl Application {
             None
         };
         if !planet_presented {
+            native.renderer.set_surface_frame(
+                [
+                    world_view.x,
+                    world_view.y,
+                    world_view.width,
+                    world_view.height,
+                ],
+                self.logic.time.time,
+            );
+            native
+                .renderer
+                .set_surface_animation(self.ui.settings.settings.get_bool("animatedwater"));
             native.renderer.draw_world(
                 &mut self.draw_list,
                 size.width,
@@ -3420,14 +3572,10 @@ impl ApplicationHandler for Application {
                         NonZeroU32::new(size.height).unwrap(),
                     );
                     let scale = native.window.scale_factor() as f32 * self.ui_scale;
-                    self.ui.resize(
-                        size.width as f32,
-                        size.height as f32,
-                        scale,
-                    );
+                    self.ui.resize(size.width as f32, size.height as f32, scale);
                     drop(native);
-                    if let Err(error) = self
-                        .fire_native_ui_event(&mut mindustry::game::event_type::ResizeEvent)
+                    if let Err(error) =
+                        self.fire_native_ui_event(&mut mindustry::game::event_type::ResizeEvent)
                     {
                         self.fail(event_loop, error);
                     }
@@ -3440,8 +3588,8 @@ impl ApplicationHandler for Application {
                     size.height as f32,
                     scale_factor as f32 * self.ui_scale,
                 );
-                if let Err(error) = self
-                    .fire_native_ui_event(&mut mindustry::game::event_type::ResizeEvent)
+                if let Err(error) =
+                    self.fire_native_ui_event(&mut mindustry::game::event_type::ResizeEvent)
                 {
                     self.fail(event_loop, error);
                 }
@@ -3591,9 +3739,13 @@ fn key_code(code: KeyCode) -> Option<Key> {
         KeyCode::KeyF => Key::F,
         KeyCode::KeyG => Key::G,
         KeyCode::KeyH => Key::H,
+        KeyCode::KeyI => Key::I,
+        KeyCode::KeyK => Key::K,
+        KeyCode::KeyL => Key::L,
         KeyCode::KeyJ => Key::J,
         KeyCode::KeyM => Key::M,
         KeyCode::KeyN => Key::N,
+        KeyCode::KeyO => Key::O,
         KeyCode::KeyP => Key::P,
         KeyCode::KeyQ => Key::Q,
         KeyCode::KeyR => Key::R,
@@ -3603,6 +3755,8 @@ fn key_code(code: KeyCode) -> Option<Key> {
         KeyCode::KeyW => Key::W,
         KeyCode::KeyX => Key::X,
         KeyCode::KeyZ => Key::Z,
+        KeyCode::KeyU => Key::U,
+        KeyCode::KeyY => Key::Y,
         KeyCode::Digit0 => Key::Num0,
         KeyCode::Digit1 => Key::Num1,
         KeyCode::Digit2 => Key::Num2,
@@ -3733,4 +3887,3 @@ fn main() -> Result<(), Box<dyn Error>> {
     event_loop.run_app(&mut launcher)?;
     launcher.result()
 }
-

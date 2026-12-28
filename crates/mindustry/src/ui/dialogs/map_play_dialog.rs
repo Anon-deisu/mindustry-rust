@@ -48,7 +48,7 @@ impl Default for MapPlayDialog {
     }
 }
 impl MapPlayDialog {
-    pub fn show(&mut self, map: Map, preview: Option<TextureRegion>) {
+    pub fn show(&mut self, map: Map, preview: Option<TextureRegion>, high_score: i32) {
         self.prepared_rules = None;
         self.reset_rules = None;
         self.custom_rules.changed = false;
@@ -61,6 +61,7 @@ impl MapPlayDialog {
         }
         self.last_map = Some(map);
         self.preview = preview;
+        self.high_score = high_score;
         self.shown = true;
         self.help_shown = false;
     }

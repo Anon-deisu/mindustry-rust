@@ -12,7 +12,7 @@ use crate::{
     },
     type_::{
         Planet, Sector,
-        planet::{CloudMeshSpec, PlanetGeneratorKind, PlanetMeshSpec},
+        planet::{CloudMeshSpec, PlanetCloudSpec, PlanetGeneratorKind, PlanetMeshSpec},
     },
     world::meta::{Attribute, env},
 };
@@ -83,7 +83,7 @@ impl Planets {
         erekir.generator = Some(PlanetGeneratorKind::Erekir);
         erekir.mesh_loader = PlanetMeshSpec::Hex { divisions: 5 };
         erekir.cloud_mesh_loader = vec![
-            CloudMeshSpec {
+            PlanetCloudSpec::Sky(CloudMeshSpec {
                 seed: 2,
                 speed: 0.15,
                 radius: 0.14,
@@ -96,8 +96,9 @@ impl Planets {
                 persistence: 0.42,
                 scale: 1.0,
                 threshold: 0.43,
-            },
-            CloudMeshSpec {
+                transform: crate::graphics::g3d::camera::IDENTITY,
+            }),
+            PlanetCloudSpec::Sky(CloudMeshSpec {
                 seed: 3,
                 speed: 0.6,
                 radius: 0.15,
@@ -110,7 +111,8 @@ impl Planets {
                 persistence: 0.42,
                 scale: 1.2,
                 threshold: 0.45,
-            },
+                transform: crate::graphics::g3d::camera::IDENTITY,
+            }),
         ];
         erekir.always_unlocked = true;
         erekir.land_cloud_color = Color::rgba8888(0xed6542ff);
@@ -131,7 +133,7 @@ impl Planets {
         erekir.allow_launch_to_numbered = false;
         erekir.update_lighting = false;
         erekir.default_attributes.set(Attribute::HEAT, 0.8);
-        erekir.rule_setter = |rules| {
+        erekir.rule_setter = crate::type_::planet::RuleSetter(std::sync::Arc::new(|rules, _| {
             rules.wave_team = crate::game::team::MALIS;
             rules.place_range_check = false;
             rules.hide_spawns = false;
@@ -140,7 +142,8 @@ impl Planets {
             rules.lighting = false;
             rules.core_destroy_clear = true;
             rules.only_deposit_core = true;
-        };
+            Ok(())
+        }));
         erekir.campaign_rule_defaults.fog = true;
         erekir.campaign_rule_defaults.hide_spawns = false;
         erekir.campaign_rule_defaults.rts_ai = true;
@@ -163,8 +166,27 @@ impl Planets {
             1.0,
             item_count,
             PlanetGeneratorKind::Asteroid {
+                base_seed: 0,
+                seed: 0,
                 min: 25,
                 max: 35,
+                octaves: 2,
+                foct: 3,
+                rad_min: 12.0,
+                rad_max: 60.0,
+                persistence: 0.4,
+                scale: 30.0,
+                mag: 0.46,
+                thresh: 1.0,
+                fmag: 0.5,
+                fscl: 50.0,
+                fper: 0.6,
+                stone_chance: 0.0,
+                thorium_scl: 1.0,
+                copper_scale: 1.0,
+                lead_scale: 1.0,
+                graphite_scale: 1.0,
+                beryllium_scale: 1.0,
                 carbon_chance: 0.6,
                 ice_chance: 0.0,
                 beryl_chance: 0.1,
@@ -187,8 +209,27 @@ impl Planets {
             1.3,
             item_count,
             PlanetGeneratorKind::Asteroid {
+                base_seed: 0,
+                seed: 0,
                 min: 20,
                 max: 32,
+                octaves: 2,
+                foct: 3,
+                rad_min: 12.0,
+                rad_max: 60.0,
+                persistence: 0.4,
+                scale: 30.0,
+                mag: 0.46,
+                thresh: 1.0,
+                fmag: 0.5,
+                fscl: 50.0,
+                fper: 0.6,
+                stone_chance: 0.0,
+                thorium_scl: 1.0,
+                copper_scale: 1.0,
+                lead_scale: 1.0,
+                graphite_scale: 1.0,
+                beryllium_scale: 1.0,
                 carbon_chance: 0.01,
                 ice_chance: 0.0,
                 beryl_chance: 0.8,
@@ -235,7 +276,7 @@ impl Planets {
         cloud2.lerp(Pal::SPORE, 0.55);
         cloud2.a = 0.75;
         serpulo.cloud_mesh_loader = vec![
-            CloudMeshSpec {
+            PlanetCloudSpec::Sky(CloudMeshSpec {
                 seed: 11,
                 speed: 0.15,
                 radius: 0.13,
@@ -245,8 +286,9 @@ impl Planets {
                 persistence: 0.45,
                 scale: 0.9,
                 threshold: 0.38,
-            },
-            CloudMeshSpec {
+                transform: crate::graphics::g3d::camera::IDENTITY,
+            }),
+            PlanetCloudSpec::Sky(CloudMeshSpec {
                 seed: 1,
                 speed: 0.6,
                 radius: 0.16,
@@ -256,7 +298,8 @@ impl Planets {
                 persistence: 0.45,
                 scale: 1.0,
                 threshold: 0.41,
-            },
+                transform: crate::graphics::g3d::camera::IDENTITY,
+            }),
         ];
         serpulo.enemy_factory_activation_delay = 60.0 * 60.0 * 2.0;
         serpulo.launch_capacity_multiplier = 0.5;
@@ -267,13 +310,14 @@ impl Planets {
         serpulo.allow_launch_schematics = true;
         serpulo.enemy_core_spawn_replace = true;
         serpulo.allow_launch_loadout = true;
-        serpulo.rule_setter = |rules| {
+        serpulo.rule_setter = crate::type_::planet::RuleSetter(std::sync::Arc::new(|rules, _| {
             rules.wave_team = crate::game::team::CRUX;
             rules.place_range_check = false;
             rules.hide_spawns = true;
             rules.derelict_repair = true;
             rules.core_destroy_clear = true;
-        };
+            Ok(())
+        }));
         serpulo.show_rts_ai_rule = true;
         serpulo.icon_color = Color::rgba8888(0x7d4dffff);
         serpulo.atmosphere_color = Color::rgba8888(0x3c1b8fff);
@@ -312,8 +356,27 @@ impl Planets {
             2.0,
             item_count,
             PlanetGeneratorKind::Asteroid {
+                base_seed: 0,
+                seed: 0,
                 min: 20,
                 max: 30,
+                octaves: 2,
+                foct: 3,
+                rad_min: 12.0,
+                rad_max: 60.0,
+                persistence: 0.4,
+                scale: 30.0,
+                mag: 0.46,
+                thresh: 1.0,
+                fmag: 0.5,
+                fscl: 50.0,
+                fper: 0.6,
+                stone_chance: 0.0,
+                thorium_scl: 1.0,
+                copper_scale: 1.0,
+                lead_scale: 1.0,
+                graphite_scale: 1.0,
+                beryllium_scale: 1.0,
                 carbon_chance: 0.1,
                 ice_chance: 0.6,
                 beryl_chance: 0.0,

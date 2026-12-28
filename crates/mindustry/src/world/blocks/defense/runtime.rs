@@ -116,6 +116,49 @@ pub enum DefenseState {
     },
 }
 
+impl crate::world::blocks::explosion_shield::ExplosionShield for DefenseState {
+    fn absorb_explosion(
+        &mut self,
+        definition: &Definition<DefenseBlock>,
+        center_x: f32,
+        center_y: f32,
+        x: f32,
+        y: f32,
+        damage: f32,
+        effect: &mut dyn FnMut(f32, f32),
+    ) -> bool {
+        let DefenseState::Force {
+            broken,
+            buildup,
+            radscl,
+            hit,
+            phase_heat,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        let absorb = !*broken
+            && crate::arc::math::geom::Intersector::is_in_regular_polygon(
+                definition.with_force(|config| config.sides),
+                center_x,
+                center_y,
+                definition.with_force(|config| {
+                    (config.radius + *phase_heat * config.phase_radius_boost) * *radscl
+                }),
+                definition.with_force(|config| config.shield_rotation),
+                x,
+                y,
+            );
+        if absorb {
+            effect(x, y);
+            *hit = 1.0;
+            *buildup += damage * definition.with_force(|config| config.crash_damage_multiplier);
+        }
+        absorb
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum DefenseEvent {
     Lightning {
@@ -816,42 +859,29 @@ impl DefenseRuntime {
                 continue;
             };
             let definition = definition.clone();
-            let effect = {
-                let config = definition.borrow();
-                let DefenseBlock::Force(config) = &*config else {
-                    continue;
-                };
-                let DefenseState::Force {
-                    broken,
-                    radscl,
-                    phase_heat,
-                    ..
-                } = &world.defense.states[id]
-                else {
-                    unreachable!()
-                };
-                let radius = (config.radius + *phase_heat * config.phase_radius_boost) * *radscl;
-                (!*broken
-                    && crate::arc::math::geom::Intersector::is_in_regular_polygon(
-                        config.sides,
-                        building.x,
-                        building.y,
-                        radius,
-                        config.shield_rotation,
-                        x,
-                        y,
-                    ))
-                .then(|| config.absorb_effect.clone())
+            let (building_x, building_y) = (building.x, building.y);
+            let state = world.defense.states.get_mut(id).unwrap();
+            let mut emit = |effect_x: f32, effect_y: f32| {
+                let effect = definition.with_force(|config| config.absorb_effect.clone());
+                frame.emit_plain_effect(
+                    &world.timers,
+                    &effect,
+                    effect_x,
+                    effect_y,
+                    0.0,
+                    Color::WHITE,
+                );
             };
-            if let Some(effect) = effect {
-                frame.emit_plain_effect(&world.timers, &effect, x, y, 0.0, Color::WHITE);
-                let DefenseState::Force { hit, buildup, .. } =
-                    world.defense.states.get_mut(id).unwrap()
-                else {
-                    unreachable!()
-                };
-                *hit = 1.0;
-                *buildup += damage * definition.with_force(|config| config.crash_damage_multiplier);
+            if crate::world::blocks::explosion_shield::ExplosionShield::absorb_explosion(
+                state,
+                &definition,
+                building_x,
+                building_y,
+                x,
+                y,
+                damage,
+                &mut emit,
+            ) {
                 return true;
             }
         }

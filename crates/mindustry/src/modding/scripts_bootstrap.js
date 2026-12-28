@@ -13,6 +13,11 @@ var scriptName = "base.js";
     const cache = new Map();
     const mods = new Set();
     const logs = [];
+    const nativeObjects = new WeakMap();
+    const nativeCache = new Map();
+    const eventCallbacks = new Map();
+    const eventSubscriptions = new Set();
+    let nextCallback = 1;
     let activeMod = null;
     const packages = Object.create(null);
     const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
@@ -117,6 +122,13 @@ var scriptName = "base.js";
         }
     };
     global.importClass = function (type) {
+        const nativeClass = objectClasses.get(type);
+        if (nativeClass !== undefined) {
+            const name = nativeClass.name.split(".").pop();
+            if (own(global, name) && global[name] !== type) throw new Error("Conflicting imported class: " + name);
+            global[name] = type;
+            return;
+        }
         if (typeof type !== "function" || !own(type, "__hostClass")) throw new TypeError("Class has no native Rust binding");
         const name = type.__hostClass.name.split(".").pop();
         if (own(global, name) && global[name] !== type) throw new Error("Conflicting imported class: " + name);
@@ -150,6 +162,196 @@ var scriptName = "base.js";
     global.newFloats = capacity => new Float32Array(capacity);
     const scripts = Object.freeze({log: global.log, newFloats: global.newFloats, getClass: global.getRealClass});
     global.__scriptUtilities = scripts;
+
+    // Native Rust handles are wrapped once per semantic identity.  The Rust
+    // side receives only the hidden `NativeReceiver`; all field and method
+    // access goes through the host provider for the current application scope.
+    const hostMethodsFor = className => {
+        if (className === "arc.Settings") return new Set(["get", "has", "put", "remove", "getBool", "getInt", "getFloat", "getString"]);
+        if (className === "arc.util.I18NBundle") return new Set(["get", "has"]);
+        if (className === "mindustry.core.World") return new Set(["tile", "tileWorld", "buildWorld"]);
+        if (className === "mindustry.core.ContentLoader") return new Set(["getByName", "getByID", "getById"]);
+        if (className === "mindustry.gen.Player") return new Set(["unit", "team", "core", "isLocal"]);
+        if (className === "mindustry.game.Team") return new Set(["get", "values"]);
+        if (className === "mindustry.ctype.ContentType") return new Set(["name", "ordinal"]);
+        if (className === "mindustry.game.EventType.Trigger") return new Set(["name", "ordinal"]);
+        if (className === "arc.Events") return new Set(["on", "run", "remove", "clear", "fire"]);
+        return new Set();
+    };
+    global.__wrapNativeReceiver = function (native, key, className) {
+        const previous = nativeCache.get(String(key));
+        if (previous !== undefined) {
+            const existing = previous.deref();
+            if (existing !== undefined) return existing;
+        }
+        const target = {};
+        nativeObjects.set(target, native);
+        objectClasses.set(target, Object.freeze({name: String(className), adaptable: false}));
+        Object.defineProperty(target, Symbol.toStringTag, {value: String(className)});
+        Object.defineProperty(target, "toString", {
+            configurable: true,
+            value: () => String(className) + "{" + String(key) + "}"
+        });
+        const proxy = new Proxy(target, {
+            get(object, property, receiver) {
+                if (Reflect.has(object, property)) return Reflect.get(object, property, receiver);
+                if (typeof property === "symbol") return Reflect.get(object, property, receiver);
+                if (hostMethodsFor(String(className)).has(String(property))) {
+                    return (...args) => global.__hostCall(native, String(property), ...args);
+                }
+                return global.__hostGet(native, String(property));
+            },
+            set(object, property, value, receiver) {
+                if (Reflect.has(object, property)) return Reflect.set(object, property, value, receiver);
+                if (typeof property === "symbol") throw new TypeError("Native fields require string names");
+                global.__hostSet(native, String(property), value);
+                return true;
+            }
+        });
+        if (className === "arc.Events") {
+            const listenerRecords = new WeakMap();
+            Object.defineProperties(target, {
+                on: {value: (type, listener) => subscribe(type, listener, false)},
+                run: {value: (type, listener) => subscribe(type, listener, true)},
+                remove: {value: (type, listener) => remove(type, listener)},
+                clear: {value: () => {
+                    global.__hostCall(native, "__clear");
+                    for (const id of eventSubscriptions) global.__releaseHostCallback(id);
+                    eventSubscriptions.clear();
+                    return undefined;
+                }}
+            });
+            const callbackFor = listener => {
+                if (typeof listener === "function") return listener;
+                if (listener !== null && typeof listener === "object") {
+                    if (typeof listener.get === "function") return value => listener.get(value);
+                    if (typeof listener.run === "function") return value => listener.run(value);
+                }
+                throw new TypeError("Events listener must be a function or callback object");
+            };
+            const eventName = type => {
+                if (type !== null && typeof type === "object" && type[Symbol.toStringTag] === "mindustry.game.EventType.Trigger") {
+                    return "trigger:" + type.name();
+                }
+                return eventTypeName(type);
+            };
+            const subscribe = (type, listener, trigger) => {
+                const name = eventName(type);
+                const callback = global.__registerHostCallback(callbackFor(listener), "call");
+                const key = (trigger || name.startsWith("trigger:")) && !name.startsWith("trigger:")
+                    ? "trigger:" + name : name;
+                const id = global.__hostSubscribe(native, key, callback);
+                eventSubscriptions.add(id);
+                let records = listenerRecords.get(listener);
+                if (records === undefined) { records = []; listenerRecords.set(listener, records); }
+                records.push({name: name, id: id});
+                return listener;
+            };
+            const remove = (type, listener) => {
+                const name = eventName(type);
+                const records = listenerRecords.get(listener);
+                if (records === undefined) return false;
+                const index = records.findIndex(record => record.name === name);
+                if (index < 0) return false;
+                const record = records[index];
+                const removed = global.__hostCall(native, "__remove", record.name, record.id);
+                if (removed) {
+                    records.splice(index, 1);
+                    eventSubscriptions.delete(record.id);
+                    global.__releaseHostCallback(record.id);
+                }
+                return removed;
+            };
+        }
+        if (className === "mindustry.core.ContentLoader") {
+            Object.defineProperties(target, {
+                getByName: {value: (type, name) => global.__hostCall(native, "getByName", type, name)},
+                getByID: {value: (type, id) => global.__hostCall(native, "getByID", type, id)},
+                getById: {value: (type, id) => global.__hostCall(native, "getByID", type, id)}
+            });
+        }
+        if (["mindustry.type.Item", "mindustry.world.Block", "mindustry.type.Liquid",
+            "mindustry.type.StatusEffect", "mindustry.type.UnitType", "mindustry.type.Weather"].includes(className)) {
+            Object.defineProperty(target, "contentType", {
+                get: () => global.__hostGet(native, "contentType")
+            });
+        }
+        nativeObjects.set(proxy, native);
+        objectClasses.set(proxy, Object.freeze({name: String(className), adaptable: false}));
+        nativeCache.set(String(key), new WeakRef(proxy));
+        return proxy;
+    };
+    global.__unwrapNativeReceiver = function (value) {
+        const native = nativeObjects.get(value);
+        if (native === undefined) throw new TypeError("Expected a canonical native object");
+        return native;
+    };
+    global.__registerHostCallback = function (value, method) {
+        if (typeof value !== "function" && (value === null || typeof value[method] !== "function")) {
+            throw new TypeError("Host callback must be callable");
+        }
+        const id = nextCallback++;
+        eventCallbacks.set(id, {value: value, method: String(method)});
+        return id;
+    };
+    global.__releaseHostCallback = function (id) { return eventCallbacks.delete(Number(id)); };
+    global.__dispatchHostEvent = function (id, payload) {
+        const record = eventCallbacks.get(Number(id));
+        if (record === undefined) throw new Error("Unregistered native event callback: " + id);
+        if (typeof record.value === "function") return record.value(payload);
+        return record.value[record.method](payload);
+    };
+    const eventTypeName = value => {
+        if (value === null || value === undefined) throw new TypeError("Event type is required");
+        if (typeof value === "string") return value;
+        if (value.__hostClass && value.__hostClass.name) return value.__hostClass.name.split(".").pop();
+        const tag = value[Symbol.toStringTag];
+        if (tag) return String(tag).split(".").pop();
+        return String(value);
+    };
+    global.__hostEventsOn = function (native, type, listener) {
+        const callback = global.__registerHostCallback(listener, "call");
+        const name = eventTypeName(type);
+        try { global.__hostSubscribe(native, name, callback); }
+        catch (error) { global.__releaseHostCallback(callback); throw error; }
+        return callback;
+    };
+    global.__hostEventsRun = function (native, trigger, listener) {
+        const callback = global.__registerHostCallback(listener, "call");
+        const name = eventTypeName(trigger);
+        try { global.__hostSubscribe(native, "trigger:" + name, callback); }
+        catch (error) { global.__releaseHostCallback(callback); throw error; }
+        return callback;
+    };
+    global.__hostEventsRemove = function (native, type, listener) {
+        const name = eventTypeName(type);
+        const callback = listener && listener.__hostCallback;
+        if (callback === undefined) return false;
+        const removed = global.__hostCall(native, "__remove", name, callback);
+        if (removed) global.__releaseHostCallback(callback);
+        return removed;
+    };
+
+    for (const [name, className] of [
+        ["Vars", "mindustry.Vars"], ["Core", "arc.Core"], ["Units", "mindustry.entities.Units"],
+        ["Team", "mindustry.game.Team"], ["Groups", "mindustry.gen.Groups"],
+        ["ContentType", "mindustry.ctype.ContentType"], ["Items", "mindustry.content.Items"],
+        ["Blocks", "mindustry.content.Blocks"], ["Liquids", "mindustry.content.Liquids"],
+        ["StatusEffects", "mindustry.content.StatusEffects"], ["Events", "arc.Events"],
+        ["EventType", "mindustry.game.EventType"], ["Trigger", "mindustry.game.EventType.Trigger"]
+    ]) {
+        const getter = () => global.__hostRoot(name);
+        Object.defineProperty(global, name, {enumerable: true, configurable: true, get: getter});
+        const segments = className.split(".");
+        let target = packages;
+        for (let index = 0; index < segments.length - 1; index++) {
+            if (!own(target, segments[index])) target[segments[index]] = Object.create(null);
+            target = target[segments[index]];
+        }
+        Object.defineProperty(target, segments[segments.length - 1], {
+            enumerable: true, configurable: true, get: getter
+        });
+    }
 
     // Arc single-method interfaces carry actual JS callbacks. Rust consumers use
     // JavaAdapter::call, so callback errors propagate through the host call.

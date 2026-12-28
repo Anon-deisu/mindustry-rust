@@ -99,8 +99,12 @@ pub fn read_server_packet(
     };
     // Generated handled() decodes first; handleServer then checks the current
     // connection and takes its actual player before invoking the method body.
-    let session = &services.net.connections[&connection];
-    let Some(player_id) = session.player.filter(|_| !session.kicked) else {
+    let session = services.net.connections.reference(connection);
+    let player_id = session
+        .borrow()
+        .player
+        .filter(|_| !session.borrow().kicked);
+    let Some(player_id) = player_id else {
         return Ok(());
     };
     let player = logic.players.player(player_id).reference.clone();

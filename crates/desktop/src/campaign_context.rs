@@ -47,6 +47,8 @@ macro_rules! borrow_services {
             announcements: Some($hooks.world_ui.announcements.clone()),
             announcement_text,
             events: $hooks.runtime_events.clone(),
+            script_runtime: None,
+            script_bundle: None,
             net: &mut *$hooks.net,
             net_server: &mut *$hooks.net_server,
             net_client: Some(&mut *$hooks.net_client),

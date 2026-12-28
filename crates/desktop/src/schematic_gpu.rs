@@ -10,12 +10,12 @@ use mindustry::{
     core::World,
     game::SchematicHandle,
     graphics::{
+        DrawList,
         draw::{RegionSource, TextureRegion},
         schematic_renderer::{
-            PlanRenderOptions, SchematicFrame, SchematicPreviewCache, SchematicRenderer,
-            SCHEMATIC_PADDING,
+            PlanRenderOptions, SCHEMATIC_PADDING, SchematicFrame, SchematicPreviewCache,
+            SchematicRenderer,
         },
-        DrawList,
     },
 };
 use std::{
@@ -455,4 +455,3 @@ impl Renderer {
         Ok(())
     }
 }
-

@@ -4,12 +4,14 @@ use crate::{
     ContentId,
     arc::graphics::Color,
     ctype::{ContentType, ModOrigin, UnlockableContent},
+    content::ContentRegistry,
     game::Rules,
     graphics::{
         draw::{RegionSource, TextureRegion},
         pal::Pal,
     },
     maps::generators::FileMapGenerator,
+    type_::planet::RuleSetter,
 };
 use std::{io, path::Path};
 
@@ -34,10 +36,15 @@ pub struct SectorPreset {
     pub attack_after_waves: bool,
     pub original_position: i32,
     pub shield_sectors: Vec<SectorId>,
+    /// Resolved after every preset has completed its deferred sector assignment.
+    pub shield_preset_ids: Vec<ContentId>,
     pub outline: bool,
     pub outline_radius: i32,
     pub outline_color: Color,
     pub file_name: Option<String>,
+    /// Rules declared by a mod are evaluated after map/preset fields are
+    /// assigned, at the same deferred point as Java's `rules` callback.
+    pub rule_setter: Option<RuleSetter>,
 }
 impl SectorPreset {
     pub fn new(id: ContentId, name: impl Into<String>, file_name: Option<String>) -> Self {
@@ -61,19 +68,42 @@ impl SectorPreset {
             attack_after_waves: false,
             original_position: 0,
             shield_sectors: Vec::new(),
+            shield_preset_ids: Vec::new(),
             outline: true,
             outline_radius: 5,
             outline_color: Pal::GRAY,
             file_name,
+            rule_setter: None,
         }
     }
     pub fn initialize(
         &mut self,
         planets: &mut [Planet],
         planet: ContentId,
+        sector: i32,
+        override_position: bool,
+        assets: Option<&Path>,
+        build: i32,
+    ) -> io::Result<()> {
+        self.initialize_with_file_tree(
+            planets,
+            planet,
+            sector,
+            override_position,
+            assets,
+            None,
+            build,
+        )
+    }
+
+    pub fn initialize_with_file_tree(
+        &mut self,
+        planets: &mut [Planet],
+        planet: ContentId,
         mut sector: i32,
         override_position: bool,
         assets: Option<&Path>,
+        file_tree: Option<&crate::core::FileTree>,
         build: i32,
     ) -> io::Result<()> {
         self.planet = Some(planet);
@@ -84,12 +114,13 @@ impl SectorPreset {
                 Some(ModOrigin::Mod { name, .. }) => Some(name.as_str()),
                 _ => None,
             };
-            self.generator = Some(FileMapGenerator::new(
+            self.generator = Some(FileMapGenerator::new_with_file_tree(
                 map_name,
                 self.id,
                 &planet.name,
                 mod_name,
                 assets,
+                file_tree,
                 build,
             )?);
         }
@@ -115,8 +146,13 @@ impl SectorPreset {
         }
         Ok(())
     }
-    pub fn apply_rules(&self, rules: &mut Rules) {
-        rules.win_wave = self.capture_wave;
+    pub fn apply_rules(&self, rules: &mut Rules, registry: &ContentRegistry) -> Result<(), String> {
+        if let Some(setter) = &self.rule_setter {
+            setter(rules, registry)?;
+        } else {
+            rules.win_wave = self.capture_wave;
+        }
+        Ok(())
     }
     pub fn init(&self, planets: &mut [Planet]) {
         for key in &self.shield_sectors {

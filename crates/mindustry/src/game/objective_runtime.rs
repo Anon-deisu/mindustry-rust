@@ -224,6 +224,7 @@ fn run_objective_script(
         globals: &globals,
         current: None,
         frame,
+        weather: None,
     };
     let result = LExecutor::run_logic_script(code, 100_000, false, &globals, &mut host, delta);
     world.processors = runtime;

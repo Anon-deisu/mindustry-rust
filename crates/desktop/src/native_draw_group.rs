@@ -12,7 +12,7 @@ use mindustry::{
     },
     graphics::{
         DrawList, FontKind, Lod, UnitRenderer, Viewport,
-        draw::RegionSource,
+        draw::{RegionSource, TextureBinding},
         light_renderer::{LightRenderer, Lighting},
         player_renderer::{PlayerDrawContext, PlayerRenderer},
         unit_renderer::UnitDrawContext,
@@ -225,7 +225,14 @@ pub fn draw_entities(
 /// Submit the world channel of objective markers after entity drawing. The
 /// objective membership is queried through `running()` so dependency state is
 /// updated using the same source order as the HUD and minimap paths.
-pub fn draw_objective_markers(logic: &mut Logic, draw: &mut DrawList, camera_scale: f32) {
+pub fn draw_objective_markers(
+    logic: &mut Logic,
+    renderer: &Renderer,
+    planets: &[mindustry::type_::Planet],
+    presets: &[mindustry::type_::SectorPreset],
+    draw: &mut DrawList,
+    camera_scale: f32,
+) {
     let scale_factor = 4.0 / camera_scale;
     let global_time = logic.time.global_time;
     let running = logic.state.rules.objectives.running();
@@ -234,10 +241,13 @@ pub fn draw_objective_markers(logic: &mut Logic, draw: &mut DrawList, camera_sca
         let objective = reference.borrow();
         for marker in &objective.markers {
             if marker.common.world != -1 {
-                marker.draw_world(
+                marker.draw_world_with_resolver(
                     draw,
                     objective_marker_scale(marker.common.autoscale, scale_factor),
                     global_time,
+                    &mut |texture| {
+                        resolve_marker_texture(logic, renderer, planets, presets, texture)
+                    },
                 );
             }
         }
@@ -245,10 +255,11 @@ pub fn draw_objective_markers(logic: &mut Logic, draw: &mut DrawList, camera_sca
     let marker_ids = logic.state.markers.world_markers.clone();
     for id in marker_ids {
         let marker = logic.state.markers.get(id).unwrap();
-        marker.draw_world(
+        marker.draw_world_with_resolver(
             draw,
             objective_marker_scale(marker.common.autoscale, scale_factor),
             global_time,
+            &mut |texture| resolve_marker_texture(logic, renderer, planets, presets, texture),
         );
     }
     draw.reset();
@@ -258,6 +269,9 @@ pub fn draw_objective_markers(logic: &mut Logic, draw: &mut DrawList, camera_sca
 /// consumed by the regular `LightRenderer` pass after this function returns.
 pub fn draw_objective_lights(
     logic: &mut Logic,
+    renderer: &Renderer,
+    planets: &[mindustry::type_::Planet],
+    presets: &[mindustry::type_::SectorPreset],
     lights: &mut LightRenderer,
     lighting: &Lighting,
     camera_scale: f32,
@@ -274,10 +288,13 @@ pub fn draw_objective_lights(
         let objective = reference.borrow();
         for marker in &objective.markers {
             if marker.common.light != -1 {
-                marker.draw_light(
+                marker.draw_light_with_resolver(
                     &mut marker_draw,
                     objective_marker_scale(marker.common.autoscale, scale_factor),
                     global_time,
+                    &mut |texture| {
+                        resolve_marker_texture(logic, renderer, planets, presets, texture)
+                    },
                 );
             }
         }
@@ -285,10 +302,11 @@ pub fn draw_objective_lights(
     let marker_ids = logic.state.markers.light_markers.clone();
     for id in marker_ids {
         let marker = logic.state.markers.get(id).unwrap();
-        marker.draw_light(
+        marker.draw_light_with_resolver(
             &mut marker_draw,
             objective_marker_scale(marker.common.autoscale, scale_factor),
             global_time,
+            &mut |texture| resolve_marker_texture(logic, renderer, planets, presets, texture),
         );
     }
     for request in &marker_draw.lights {
@@ -299,6 +317,143 @@ pub fn draw_objective_lights(
 
 fn objective_marker_scale(autoscale: bool, scale_factor: f32) -> f32 {
     if autoscale { scale_factor } else { 1.0 }
+}
+
+pub(super) fn resolve_marker_texture(
+    logic: &Logic,
+    renderer: &dyn RegionSource,
+    planets: &[mindustry::type_::Planet],
+    presets: &[mindustry::type_::SectorPreset],
+    texture: &mindustry::game::objective_markers::TextureReference,
+) -> TextureBinding {
+    use mindustry::game::objective_markers::TextureReference;
+    match texture {
+        TextureReference::String(name) => {
+            if renderer.has_region(name) {
+                TextureBinding::Atlas(name.clone())
+            } else {
+                TextureBinding::Missing(format!("atlas region {name:?} is not loaded"))
+            }
+        }
+        TextureReference::Content(content) => {
+            let icon = marker_content_icon_name(logic, planets, presets, content);
+            match icon {
+                Some(name) if renderer.has_region(&name) => TextureBinding::Atlas(name),
+                Some(name) => {
+                    TextureBinding::Missing(format!("content icon {name:?} is not loaded"))
+                }
+                None => {
+                    TextureBinding::Missing(format!("content {:?} has no full icon", content.key()))
+                }
+            }
+        }
+        TextureReference::Building(position) => {
+            let Some(building) = logic.world.build_at(*position) else {
+                return TextureBinding::Missing(format!("building {position:?} is absent"));
+            };
+            let name = match logic.world.processors.states.get(&building.id) {
+                Some(mindustry::world::blocks::logic::runtime::LogicState::Canvas(_)) => {
+                    Some(format!("canvas-{}", building.id))
+                }
+                Some(mindustry::world::blocks::logic::runtime::LogicState::Display(state)) => {
+                    marker_display_texture(logic, &state.root)
+                }
+                Some(mindustry::world::blocks::logic::runtime::LogicState::TileableDisplay(
+                    state,
+                )) => marker_display_texture(logic, &state.root),
+                _ => None,
+            };
+            match name {
+                Some(name) if renderer.has_region(&name) => TextureBinding::Atlas(name),
+                Some(name) => {
+                    TextureBinding::Missing(format!("dynamic texture {name:?} is not prepared"))
+                }
+                None => {
+                    TextureBinding::Missing(format!("building {position:?} has no dynamic texture"))
+                }
+            }
+        }
+        TextureReference::None => TextureBinding::Missing("null marker texture".into()),
+    }
+}
+
+fn marker_content_icon_name(
+    logic: &Logic,
+    planets: &[mindustry::type_::Planet],
+    presets: &[mindustry::type_::SectorPreset],
+    content: &mindustry::ctype::ContentValue,
+) -> Option<String> {
+    match content {
+        mindustry::ctype::ContentValue::Block(reference) => logic
+            .world
+            .resolve_block(reference)
+            .content
+            .full_icon
+            .as_ref()
+            .map(|icon| icon.name.clone()),
+        mindustry::ctype::ContentValue::Other(key) => match key.content_type {
+            mindustry::ctype::ContentType::Item => logic.world.items[key.id as usize]
+                .unlockable
+                .full_icon
+                .as_ref()
+                .map(|icon| icon.name.clone()),
+            mindustry::ctype::ContentType::Liquid => logic.world.liquids[key.id as usize]
+                .unlockable
+                .full_icon
+                .as_ref()
+                .map(|icon| icon.name.clone()),
+            mindustry::ctype::ContentType::Unit => logic
+                .units
+                .unit_type(key.id)
+                .unlockable
+                .full_icon
+                .as_ref()
+                .map(|icon| icon.name.clone()),
+            mindustry::ctype::ContentType::Status => logic.units.status_effects[key.id as usize]
+                .unlockable
+                .full_icon
+                .as_ref()
+                .map(|icon| icon.name.clone()),
+            mindustry::ctype::ContentType::Weather => logic.weather.definitions[key.id as usize]
+                .unlockable
+                .full_icon
+                .as_ref()
+                .map(|icon| icon.name.clone()),
+            mindustry::ctype::ContentType::Sector => presets
+                .get(key.id as usize)
+                .and_then(|preset| preset.unlockable.full_icon.as_ref())
+                .map(|icon| icon.name.clone()),
+            mindustry::ctype::ContentType::Planet => planets
+                .get(key.id as usize)
+                .and_then(|planet| planet.unlockable.full_icon.as_ref())
+                .map(|icon| icon.name.clone()),
+            mindustry::ctype::ContentType::Team => logic
+                .world
+                .processors
+                .registry
+                .team_entry(key.id)
+                .and_then(|entry| entry.unlockable.full_icon.map(|icon| icon.name)),
+            _ => None,
+        },
+    }
+}
+
+fn marker_display_texture(logic: &Logic, root: &mindustry::world::BuildingRef) -> Option<String> {
+    logic
+        .world
+        .processors
+        .states
+        .get(&root.id())
+        .and_then(|state| match state {
+            mindustry::world::blocks::logic::runtime::LogicState::Display(display) => {
+                display.buffer.as_ref()
+            }
+            mindustry::world::blocks::logic::runtime::LogicState::TileableDisplay(display) => {
+                display.buffer.as_ref()
+            }
+            _ => None,
+        })
+        .map(|buffer| format!("display-buffer-{}", buffer.id))
 }
 
 fn entity_clip(logic: &Logic, entity: &DrawEntity, editor: bool) -> (f32, f32, f32) {

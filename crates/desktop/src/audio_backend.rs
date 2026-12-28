@@ -718,8 +718,12 @@ impl NativeAudio {
                 .any(|voice| voice.sound == id && !voice.sink.empty()),
             MapAudioSource::Music(id) => {
                 let track = &self.music[&id];
-                track.sink.iter().chain(&track.previous_voices).any(|sink| !sink.empty())
-            },
+                track
+                    .sink
+                    .iter()
+                    .chain(&track.previous_voices)
+                    .any(|sink| !sink.empty())
+            }
         }
     }
 

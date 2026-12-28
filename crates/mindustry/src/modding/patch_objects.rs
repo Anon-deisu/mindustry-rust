@@ -477,6 +477,7 @@ impl PatchObject for Block {
             "itemFilter" => return Err("Field 'itemFilter' cannot be edited (@NoPatch)".into()),
             "liquidFilter" => return Err("Field 'liquidFilter' cannot be edited (@NoPatch)".into()),
             "itemDrop" => Field::OptionalContent(&mut self.item_drop, ContentType::Item),
+            "forceTeam" => Field::OptionalTeam(&mut self.force_team),
             "attributes" => Field::Attributes(&mut self.attributes),
             "hasItems" => return Err("Field 'hasItems' cannot be edited (@NoPatch)".into()),
             "hasLiquids" => return Err("Field 'hasLiquids' cannot be edited (@NoPatch)".into()),

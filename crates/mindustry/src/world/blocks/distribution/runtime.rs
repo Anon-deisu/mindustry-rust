@@ -247,6 +247,17 @@ pub struct LogisticsRuntime {
 }
 
 impl LogisticsRuntime {
+    /// RotBlock dispatch for distribution buildings whose continuous rotation
+    /// is kept in subclass state instead of Building.rotation.
+    pub fn build_rotation(&self, building: &Building) -> Option<f32> {
+        match self.states.get_ref(&building.reference) {
+            Some(LogisticsState::MassDriver(state)) => Some(
+                crate::world::blocks::rot_block::RotBlock::build_rotation(state, building),
+            ),
+            _ => None,
+        }
+    }
+
     pub fn definition(
         &self,
         reference: &crate::ctype::ContentRef,

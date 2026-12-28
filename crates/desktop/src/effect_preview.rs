@@ -122,6 +122,9 @@ impl EffectPreviewGeometry for Renderer {
             }
             // Draw.blit goes directly to the full-screen mesh, not BoundsBatch.
             Primitive::Caustics { .. } | Primitive::Minimap { .. } => {}
+            Primitive::RawTextureQuad { vertices, .. } => {
+                out.extend(vertices.iter().map(|vertex| vertex.position));
+            }
             Primitive::Sprite {
                 region,
                 center,

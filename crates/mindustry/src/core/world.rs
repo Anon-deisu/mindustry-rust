@@ -198,10 +198,7 @@ impl World {
         rules: &crate::game::Rules,
     ) {
         let contains_previous_area = |tile_x: i32, tile_y: i32| {
-            tile_x >= x
-                && tile_y >= y
-                && tile_x <= x + width
-                && tile_y <= y + height
+            tile_x >= x && tile_y >= y && tile_x <= x + width && tile_y <= y + height
         };
         let mut enabled = Vec::new();
         for (id, building) in &self.buildings {
@@ -222,7 +219,11 @@ impl World {
                         && building.tile_x() <= rules.limit_x + rules.limit_width
                         && building.tile_y() <= rules.limit_y + rules.limit_height));
 
-            let next = if allowed { should_reset || building.enabled } else { false };
+            let next = if allowed {
+                should_reset || building.enabled
+            } else {
+                false
+            };
             if next != building.enabled {
                 enabled.push((*id, next));
             }
@@ -404,6 +405,17 @@ impl World {
     }
     pub fn tile_world(&self, x: f32, y: f32) -> Option<&Tile> {
         self.tile(Self::to_tile(x), Self::to_tile(y))
+    }
+
+    /// Resolve a retained Tile object identity after resize/move. Coordinates
+    /// are mutable Java fields, so script handles must retain object identity.
+    pub fn tile_object(&self, object_id: u64) -> Option<&Tile> {
+        self.tiles
+            .array
+            .iter()
+            .chain(self.tiles.retired.values())
+            .find(|tile| tile.object_id() == object_id)
+            .or_else(|| (self.tiles.empty().object_id() == object_id).then(|| self.tiles.empty()))
     }
     pub fn empty_tile_ref(&self) -> crate::world::TileRef {
         self.tiles.empty_ref()
@@ -2065,10 +2077,15 @@ impl World {
         access: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) {
-        if self.set_overlay_on_tile_raw(tile, overlay).is_none() {
+        let Some(previous) = self.set_overlay_on_tile_raw(tile, overlay.clone()) else {
             return;
-        }
+        };
         if !self.generating {
+            let position = self.resolve_tile(tile).pos();
+            let spawn_overlay = self.block_ref(crate::content::Blocks::SPAWN);
+            frame
+                .spawner
+                .overlay_changed(position, &previous, &overlay, &spawn_overlay);
             if let Some(reference) = self.resolve_tile(tile).build.clone() {
                 self.building_proximity_updated_ref(&reference, access, frame);
             }

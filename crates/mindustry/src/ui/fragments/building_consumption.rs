@@ -595,7 +595,13 @@ fn make_static(logic: &Logic, building: &Building, reference: &ConsumerRef) -> O
     } else {
         let consumer = reference.borrow();
         match &*consumer {
-            Consumer::Power(_) => return None,
+            Consumer::Power(_)
+            | Consumer::PowerDynamic(_)
+            | Consumer::ItemDynamic(_)
+            | Consumer::LiquidsDynamic(_)
+            | Consumer::PayloadDynamic(_)
+            | Consumer::Payloads(_)
+            | Consumer::PayloadFilter(_) => return None,
             Consumer::Liquid(consumer) => {
                 let liquid = &world.liquids[consumer.liquid as usize];
                 (

@@ -46,11 +46,11 @@ struct DisplayBuffer {
 pub(super) struct LogicGpu {
     buffers: HashMap<BufferKey, DisplayBuffer>,
     buffer_owners: HashMap<BufferKey, LogicDisplayBuffer>,
-    canvases: HashSet<u64>,
+    canvases: HashSet<EntityId>,
     frame_id: i64,
     payload_requests: Vec<payload::PayloadLogicDraw>,
     payload_buffers: HashSet<BufferKey>,
-    payload_canvases: HashSet<u64>,
+    payload_canvases: HashSet<EntityId>,
 }
 impl LogicGpu {
     pub(super) fn dispose(&self, gl: &glow::Context) {
@@ -66,6 +66,109 @@ impl LogicGpu {
 }
 
 impl Renderer {
+    /// Resolve every live Canvas/LogicDisplay owner before marker and minimap
+    /// submission.  Marker references are not part of BlockRenderer's visible
+    /// request list, so using that list alone leaves an off-screen building's
+    /// texture stale.  This prepass owns the same update/upload and display
+    /// dependency code as the normal display path.
+    pub fn prepare_marker_textures(
+        &mut self,
+        rules: &mindustry::game::Rules,
+        markers: &mindustry::game::MapMarkers,
+        world: &mut World,
+        units: &mut mindustry::entities::UnitWorld,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut marker_display_roots = HashSet::new();
+        let mut add_marker_root = |marker: &mindustry::game::objective_markers::ObjectiveMarker| {
+            let Some(mindustry::game::objective_markers::TextureReference::Building(position)) =
+                marker.texture()
+            else {
+                return;
+            };
+            let Some(building) = world.build_at(*position) else {
+                return;
+            };
+            if let Some(state) = world.processors.states.get(&building.id) {
+                if let Some(display) = state.display() {
+                    marker_display_roots.insert(display.root.id());
+                }
+            }
+        };
+        let objectives = rules.objectives.all();
+        for objective in objectives.iter() {
+            let objective = objective.borrow();
+            if objective.is_completed()
+                || !objective
+                    .parents
+                    .iter()
+                    .all(|parent| parent.borrow().is_completed())
+            {
+                continue;
+            }
+            for marker in &objective.markers {
+                if marker.common.world != -1
+                    || marker.common.minimap != -1
+                    || marker.common.light != -1
+                {
+                    add_marker_root(marker);
+                }
+            }
+        }
+        for marker_id in markers
+            .world_markers
+            .iter()
+            .chain(&markers.map_markers)
+            .chain(&markers.light_markers)
+        {
+            add_marker_root(markers.get(*marker_id).unwrap());
+        }
+        drop(add_marker_root);
+        let ids: Vec<EntityId> = world.processors.states.keys().copied().collect();
+        for id in ids {
+            let Some(building) = world.buildings.get(&id) else {
+                continue;
+            };
+            let reference = building.object_ref();
+            match world.processors.states.get(&id) {
+                Some(LogicState::Canvas(_)) => {
+                    let config = world.processors.definitions[&building.block.object_id()].borrow();
+                    let LogicDefinition::Canvas(definition) = &*config else {
+                        continue;
+                    };
+                    let state = world.processors.states.get_mut(&id).unwrap();
+                    let LogicState::Canvas(state) = state else {
+                        continue;
+                    };
+                    let dirty = state.update_texture(definition, false);
+                    if dirty || !self.logic_gpu.canvases.contains(&building.id) {
+                        let image = state.texture.as_ref().unwrap();
+                        self.upload_logic_rgba(
+                            &format!("canvas-{}", building.id),
+                            image.width as u32,
+                            image.height as u32,
+                            &image.rgba,
+                        )?;
+                        self.logic_gpu.canvases.insert(building.id);
+                    }
+                }
+                Some(LogicState::Display(_)) | Some(LogicState::TileableDisplay(_)) => {
+                    self.prepare_marker_logic_display(
+                        world,
+                        units,
+                        &reference,
+                        marker_display_roots.contains(&id),
+                    )?;
+                }
+                _ => {}
+            }
+        }
+        self.collect_logic_resources(world);
+        unsafe {
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        }
+        Ok(())
+    }
+
     /// Requests are the buildings accepted by BlockRenderer's normal fog and
     /// viewport traversal. Off-screen display dependencies retain their FBOs.
     pub fn process_displays(
@@ -85,15 +188,15 @@ impl Renderer {
                 };
                 let dirty = state.update_texture(definition, false);
                 drop(config);
-                if dirty || !self.logic_gpu.canvases.contains(&building.object_id) {
+                if dirty || !self.logic_gpu.canvases.contains(&building.id) {
                     let image = state.texture.as_ref().unwrap();
                     self.upload_logic_rgba(
-                        &format!("canvas-{}", building.object_id),
+                        &format!("canvas-{}", building.id),
                         image.width as u32,
                         image.height as u32,
                         &image.rgba,
                     )?;
-                    self.logic_gpu.canvases.insert(building.object_id);
+                    self.logic_gpu.canvases.insert(building.id);
                 }
             }
         }
@@ -350,7 +453,7 @@ impl Renderer {
                         building,
                         block,
                         draw_displays,
-                        &format!("canvas-{}", building.object_id),
+                        &format!("canvas-{}", building.id),
                         self,
                         draw,
                     );
@@ -409,7 +512,7 @@ impl Renderer {
                     }
                 }
                 LogicState::Canvas(_) => {
-                    canvases.insert(world.buildings[&id].object_id);
+                    canvases.insert(id);
                 }
                 LogicState::TileableDisplay(state) => {
                     if let Some(buffer) = &state.buffer {

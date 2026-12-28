@@ -48,6 +48,7 @@ pub(crate) enum Field<'a> {
     OptionalAttributeId(&'a mut Option<usize>),
     Bool(&'a mut bool),
     OptionalBlockFlag(&'a mut Option<BlockFlag>),
+    OptionalTeam(&'a mut Option<crate::TeamId>),
     Rect(&'a mut crate::arc::math::geom::Rect),
     UnitSort(&'a mut UnitSort),
     UnitKind(&'a mut UnitEntityKind),
@@ -122,6 +123,7 @@ pub(crate) enum Stored {
     OptionalUsize(Option<usize>),
     Bool(bool),
     OptionalBlockFlag(Option<BlockFlag>),
+    OptionalTeam(Option<crate::TeamId>),
     Rect(crate::arc::math::geom::Rect),
     UnitSort(UnitSort),
     UnitKind(UnitEntityKind),
@@ -642,6 +644,7 @@ impl<'a> Field<'a> {
             Self::OptionalAttributeId(v) => Stored::OptionalUsize(**v),
             Self::Bool(v) => Stored::Bool(**v),
             Self::OptionalBlockFlag(v) => Stored::OptionalBlockFlag(**v),
+            Self::OptionalTeam(v) => Stored::OptionalTeam(**v),
             Self::Rect(v) => Stored::Rect(**v),
             Self::UnitSort(v) => Stored::UnitSort(**v),
             Self::UnitKind(v) => Stored::UnitKind(**v),
@@ -738,6 +741,7 @@ impl<'a> Field<'a> {
             (Self::OptionalAttributeId(v), Stored::OptionalUsize(p)) => *v = p,
             (Self::Bool(v), Stored::Bool(p)) => *v = p,
             (Self::OptionalBlockFlag(v), Stored::OptionalBlockFlag(p)) => *v = p,
+            (Self::OptionalTeam(v), Stored::OptionalTeam(p)) => *v = p,
             (Self::Rect(v), Stored::Rect(p)) => *v = p,
             (Self::UnitSort(v), Stored::UnitSort(p)) => *v = p,
             (Self::UnitKind(v), Stored::UnitKind(p)) => *v = p,
@@ -828,6 +832,33 @@ impl<'a> Field<'a> {
                     None
                 } else {
                     Some(block_flag(value)?)
+                };
+            }
+            Self::OptionalTeam(v) => {
+                *v = if matches!(value, Jval::Null) {
+                    None
+                } else {
+                    let team = match value {
+                        Jval::Number(number) => {
+                            let id = number.as_i64().ok_or("Team ID must be an integer")?;
+                            u8::try_from(id).map_err(|_| "Team ID is outside 0..=255")?
+                        }
+                        Jval::String(name) => {
+                            if let Some(team) = crate::game::Team::all()
+                                .iter()
+                                .find(|team| team.name == *name)
+                            {
+                                team.id
+                            } else {
+                                let id = name.parse::<u16>().map_err(|_| {
+                                    format!("Unknown team '{name}'")
+                                })?;
+                                u8::try_from(id).map_err(|_| "Team ID is outside 0..=255")?
+                            }
+                        }
+                        _ => return Err("Team must be a name, numeric ID, or null".into()),
+                    };
+                    Some(team)
                 };
             }
             Self::Rect(v) => *v = rect(value)?,

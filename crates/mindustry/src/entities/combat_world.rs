@@ -1931,18 +1931,39 @@ impl CombatWorld {
                 Vec2::new(building.x, building.y)
             }
         });
-        definition.draw(
-            bullet,
-            draw,
-            &|name| regions.has_region(name),
-            &world.liquids,
-            self.environment.heat,
-            world.time,
-            &mut query,
-            regions,
-            lod,
-            endpoint,
-        );
+        // BulletComp.draw wraps only type.draw in Drawf.underwater when the
+        // definition opts in.  The command marker is expanded by
+        // FloorRenderer after every floor layer is known; drawLight stays in
+        // the normal world pass exactly like the Java implementation.
+        if definition.underwater {
+            crate::graphics::Drawf::underwater(draw, |draw| {
+                definition.draw(
+                    bullet,
+                    draw,
+                    &|name| regions.has_region(name),
+                    &world.liquids,
+                    self.environment.heat,
+                    world.time,
+                    &mut query,
+                    regions,
+                    lod,
+                    endpoint,
+                );
+            });
+        } else {
+            definition.draw(
+                bullet,
+                draw,
+                &|name| regions.has_region(name),
+                &world.liquids,
+                self.environment.heat,
+                world.time,
+                &mut query,
+                regions,
+                lod,
+                endpoint,
+            );
+        }
         if !matches!(
             definition,
             BulletDefinition::Laser(_)

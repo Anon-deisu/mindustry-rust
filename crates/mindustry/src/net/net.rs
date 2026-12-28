@@ -2,9 +2,9 @@
 use super::{
     arc_net_provider::{ArcNetProvider, ConnectionId, DisconnectReason, Frame, TransportEvent},
     host::Host,
-    net_connection::NetConnection,
+    net_connection::{ConnectionStore, NetConnection},
     packet::{PRIORITY_HIGH, PRIORITY_LOW, PacketCodec},
-    packets::{ConnectPacket, KickReason, StreamBegin, StreamChunk},
+    packets::{ConnectPacket, ConnectPacketRef, KickReason, StreamBegin, StreamChunk},
     rpc::RpcPacket,
     rpc_schema::{RpcId, RpcLocation},
     streamable::{IncrementalStream, StreamBuilder, Streamable},
@@ -61,7 +61,7 @@ pub enum NetEvent {
     },
     ConnectPacket {
         connection: ConnectionId,
-        packet: ConnectPacket,
+        packet: ConnectPacketRef,
     },
     Rpc {
         connection: Option<ConnectionId>,
@@ -86,7 +86,7 @@ pub enum NetEvent {
 
 pub struct Net {
     pub provider: ArcNetProvider,
-    pub connections: HashMap<ConnectionId, NetConnection>,
+    pub connections: ConnectionStore,
     /// ArcNetProvider caches this Config value on the application update thread.
     pub packet_spam_limit: i32,
     active: bool,
@@ -107,7 +107,7 @@ impl Net {
     pub fn new(provider: ArcNetProvider) -> Self {
         Self {
             provider,
-            connections: HashMap::new(),
+            connections: ConnectionStore::default(),
             packet_spam_limit: 300,
             active: false,
             server: false,
@@ -150,7 +150,7 @@ impl Net {
         if Self::is_validation_error(error) {
             return Ok(false);
         }
-        let connection = self.connections.get_mut(&id).ok_or_else(|| {
+        let mut connection = self.connections.get_mut(&id).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotConnected,
                 "Packet error has no connection",
@@ -506,7 +506,7 @@ impl Net {
         events: &mut Vec<NetEvent>,
     ) -> io::Result<bool> {
         if self.packet_spam_limit > 0 {
-            let connection = self.connections.get_mut(&id).ok_or_else(|| {
+            let mut connection = self.connections.get_mut(&id).ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::NotConnected,
                     "Packet has no registered server session",
@@ -600,7 +600,7 @@ impl Net {
             ReceivedPacket::Connect(packet) => {
                 events.push(NetEvent::ConnectPacket {
                     connection: sender,
-                    packet,
+                    packet: ConnectPacketRef::new(packet),
                 });
             }
             ReceivedPacket::Rpc(packet) => {

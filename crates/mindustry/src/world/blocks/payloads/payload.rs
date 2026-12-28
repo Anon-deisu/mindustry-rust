@@ -527,7 +527,7 @@ impl Payload {
         }
     }
     pub fn content_equals(&self, other: &Self) -> bool {
-        matches!((self,other),(Self::Unit(a),Self::Unit(b))if a.unit.type_id==b.unit.type_id)
+        matches!((self,other),(Self::Unit(a),Self::Unit(b))if a.content_equals(b))
             || matches!((self,other),(Self::Build(a),Self::Build(b))if a.build.block==b.build.block)
     }
 }

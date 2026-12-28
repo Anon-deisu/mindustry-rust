@@ -17,6 +17,7 @@ pub mod puddle_comp;
 pub mod rot_comp;
 pub mod shield_comp;
 pub mod status_comp;
+pub mod team_comp;
 pub mod tank_comp;
 pub mod target_dummy_comp;
 pub mod timed_comp;

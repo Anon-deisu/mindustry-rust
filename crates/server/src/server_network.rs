@@ -76,7 +76,7 @@ impl ChatContext<'_> {
 
 impl ServerRuntime {
     pub fn receive_chat(&mut self, connection: i32, message: Option<&str>) -> io::Result<()> {
-        let player = self.network.connections[&connection]
+        let player = self.network.connections.get(&connection).unwrap()
             .player
             .expect("Server RPC caller has a canonical Player");
         let entity_mapping = BTreeMap::new();

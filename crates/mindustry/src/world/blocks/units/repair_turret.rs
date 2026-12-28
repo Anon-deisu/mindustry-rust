@@ -216,3 +216,9 @@ impl RepairPointBuild {
         Ok(())
     }
 }
+
+impl crate::world::blocks::rot_block::RotBlock for RepairPointBuild {
+    fn build_rotation(&self, _building: &Building) -> f32 {
+        self.rotation
+    }
+}

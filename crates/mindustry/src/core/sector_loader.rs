@@ -197,7 +197,9 @@ impl SectorLoader {
                 },
             )?;
             let resources = runtime.hooks.campaign_resources();
-            resources.presets[preset_id as usize].apply_rules(&mut runtime.logic.state.rules);
+            resources.presets[preset_id as usize]
+                .apply_rules(&mut runtime.logic.state.rules, runtime.registry)
+                .map_err(io::Error::other)?;
         } else {
             with_frame(runtime, |world, combat, access, frame| {
                 let generation_environment = GenerationEnvironment {
@@ -453,9 +455,15 @@ impl SectorLoader {
         state.rules.planet = planet.id;
         let is_game = state.is_game();
         let mut reset_team = None;
-        planet.apply_rules(&mut state.rules, !save_info, is_game, |team| {
-            reset_team = Some(team)
-        });
+        planet
+            .apply_rules_with_registry(
+                &mut state.rules,
+                !save_info,
+                is_game,
+                registry,
+                |team| reset_team = Some(team),
+            )
+            .map_err(io::Error::other)?;
         if let Some(team) = reset_team {
             let group = units.unit_group.clone();
             group.begin_update();

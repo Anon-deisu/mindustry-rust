@@ -281,9 +281,11 @@ impl super::Application {
                 self.logic.state.playtesting_map = Some(testing);
                 self.ui.editor.hide_completed();
             }
-            UiAction::PauseCommand(PauseCommand::CustomizeRules) => self
-                .ui
-                .show_game_rules(&self.logic.state, &self.content, &self.logic.world.blocks)?,
+            UiAction::PauseCommand(PauseCommand::CustomizeRules) => self.ui.show_game_rules(
+                &self.logic.state,
+                &self.content,
+                &self.logic.world.blocks,
+            )?,
             UiAction::PauseCommand(PauseCommand::ResumeEditing) => self.run_exit_save(false)?,
             UiAction::PauseCommand(PauseCommand::ResumeAfterPlaytest) => {
                 self.resume_editor_playtest()?;
@@ -508,7 +510,12 @@ impl super::Application {
             EditorCommand::Playtest => {
                 let map = self.save_editor_map()?;
                 self.ui_actions.editor_playtest = Some(map.file.clone());
-                self.ui.custom.play.show(map, None);
+                let high_score = self
+                    .ui
+                    .settings
+                    .settings
+                    .get_int_or(&map.high_score_key(), 0);
+                self.ui.custom.play.show(map, None, high_score);
                 self.ui.editor.menu_shown = false;
             }
             EditorCommand::Exit => {

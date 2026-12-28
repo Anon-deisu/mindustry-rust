@@ -107,6 +107,11 @@ impl Camera {
                         point(p);
                     }
                 }
+                Primitive::RawTextureQuad { vertices, .. } => {
+                    for vertex in vertices {
+                        point(&mut vertex.position);
+                    }
+                }
                 Primitive::Polygon(points) => {
                     for p in points {
                         point(p);

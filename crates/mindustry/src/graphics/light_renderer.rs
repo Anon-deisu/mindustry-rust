@@ -9,6 +9,7 @@ pub enum LightRequest {
         radius: f32,
         color: Color,
         opacity: f32,
+        underwater: bool,
     },
     Line {
         x: f32,
@@ -18,6 +19,7 @@ pub enum LightRequest {
         stroke: f32,
         color: Color,
         opacity: f32,
+        underwater: bool,
     },
     Sprite {
         x: f32,
@@ -27,6 +29,7 @@ pub enum LightRequest {
         color: Color,
         opacity: f32,
         scale: [f32; 2],
+        underwater: bool,
     },
 }
 use crate::arc::{graphics::Color, math::Mathf};
@@ -73,6 +76,13 @@ pub trait LightBackend {
 }
 
 impl LightRenderer {
+    pub fn set_underwater(request: &mut LightRequest, value: bool) {
+        match request {
+            LightRequest::Circle { underwater, .. }
+            | LightRequest::Line { underwater, .. }
+            | LightRequest::Sprite { underwater, .. } => *underwater = value,
+        }
+    }
     pub fn enqueue(&mut self, settings: &Lighting, request: &LightRequest) {
         match request {
             LightRequest::Circle {
@@ -81,6 +91,7 @@ impl LightRenderer {
                 radius,
                 color,
                 opacity,
+                ..
             } => self.add(settings, *x, *y, *radius, *color, *opacity),
             LightRequest::Line {
                 x,
@@ -90,6 +101,7 @@ impl LightRenderer {
                 stroke,
                 color,
                 opacity,
+                ..
             } => self.line(settings, *x, *y, *x2, *y2, *stroke, *color, *opacity),
             LightRequest::Sprite {
                 x,
@@ -99,6 +111,7 @@ impl LightRenderer {
                 color,
                 opacity,
                 scale,
+                ..
             } => self.add_region(
                 settings, *x, *y, region, *rotation, *color, *opacity, *scale,
             ),

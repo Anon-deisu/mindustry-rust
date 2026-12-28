@@ -11,10 +11,10 @@ use crate::{
 impl RouterBuild {
     pub fn control(&self, building: &Building, units: &mut UnitWorld) -> Option<RouterControl> {
         let id = self.control_unit_id?;
-        let unit = &mut units.block_units.get_mut(&id).unwrap().unit;
-        if !unit.is_player() {
+        if !crate::world::blocks::control_block::ControlBlock::is_controlled(self, units) {
             return None;
         }
+        let unit = &mut units.block_units.get_mut(&id).unwrap().unit;
         unit.health = building.health;
         unit.ammo = if building.items.as_ref().unwrap().total() > 0 {
             1.0

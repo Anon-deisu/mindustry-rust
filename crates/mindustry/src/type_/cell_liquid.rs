@@ -76,7 +76,7 @@ impl CellLiquid {
         let scaling = (amount / max_liquid).clamp(0.0, 1.0).powf(2.0);
         let mut reacted = false;
         const D4: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
-        for (dx, dy) in D4.into_iter().chain([(0, 0)]) {
+        for (dx, dy) in D4 {
             if let Some(other) = world.nearby(tile, dx, dy) {
                 if let Some(stored) = world.building_liquid(other, target).filter(|&v| v > 0.0001) {
                     let converted = stored.min(self.max_spread * delta * scaling);
@@ -120,5 +120,70 @@ impl CellLiquid {
             world.neoplasm_reacted()?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    struct World {
+        building_liquids: HashMap<(TilePosition, ContentId), f32>,
+        removed: Vec<(TilePosition, ContentId, f32)>,
+        deposits: Vec<(TilePosition, TilePosition, ContentId, f32)>,
+    }
+
+    impl CellLiquidWorld for World {
+        fn nearby(&self, tile: TilePosition, dx: i32, dy: i32) -> Option<TilePosition> {
+            Some(tile + dx + dy * 100)
+        }
+        fn building_liquid(&self, tile: TilePosition, liquid: ContentId) -> Option<f32> {
+            self.building_liquids.get(&(tile, liquid)).copied()
+        }
+        fn remove_building_liquid(&mut self, tile: TilePosition, liquid: ContentId, amount: f32) {
+            self.removed.push((tile, liquid, amount));
+        }
+        fn deposit(
+            &mut self,
+            source: TilePosition,
+            target: TilePosition,
+            liquid: ContentId,
+            amount: f32,
+        ) -> io::Result<()> {
+            self.deposits.push((source, target, liquid, amount));
+            Ok(())
+        }
+        fn damage_building(&mut self, _: TilePosition, _: f32) -> io::Result<()> {
+            Ok(())
+        }
+        fn puddle(&self, _: TilePosition) -> Option<(ContentId, f32)> {
+            None
+        }
+        fn subtract_puddle(&mut self, _: TilePosition, _: f32) {}
+        fn add_puddle_liquid(&mut self, _: TilePosition, _: f32) {}
+        fn remove_puddle(&mut self, _: TilePosition) {}
+        fn neoplasm_reacted(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn building_spread_checks_only_adjacent_tiles() {
+        let liquid = CellLiquid {
+            spread_target: Some(1),
+            spread_damage: 0.0,
+            ..CellLiquid::default()
+        };
+        let mut world = World::default();
+        world.building_liquids.insert((0, 1), 10.0);
+
+        liquid
+            .update(&mut world, 0, 2, 70.0, 70.0, 1.0, true, 99)
+            .unwrap();
+
+        assert!(world.removed.is_empty());
+        assert!(world.deposits.is_empty());
     }
 }

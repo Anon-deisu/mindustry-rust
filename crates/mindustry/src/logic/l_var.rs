@@ -11,6 +11,8 @@ pub enum LogicObject {
     String(Rc<[u16]>),
     Building(BuildingRef),
     Unit(crate::entities::unit_ref::UnitRef),
+    /// Bullet objects are ephemeral identity handles; TypeIO writes them as null.
+    Bullet(crate::entities::entity_pool::EntityHandle),
     Team(TeamId),
     Block(crate::ctype::ContentRef),
     /// Non-Block content retains its current numeric representation.

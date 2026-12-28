@@ -1130,6 +1130,7 @@ impl SettingsMenuDialog {
             | UiInput::KeyDelete
             | UiInput::SelectAll
             | UiInput::KeyBindingEvent(_)
+            | UiInput::EditorKey { .. }
             | UiInput::KeyTab
             | UiInput::KeyF5
             | UiInput::PointerRightDown

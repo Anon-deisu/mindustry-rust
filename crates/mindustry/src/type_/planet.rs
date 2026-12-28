@@ -17,8 +17,27 @@ use std::{
     collections::{HashMap, HashSet},
     io,
     path::Path,
-    sync::Arc,
+    sync::{Arc,},
 };
+
+/// Rules callbacks are installed by built-in content and by mod declarations.
+/// The Arc keeps the callback cloneable with the owning Planet while allowing
+/// parsed rules to capture their validated content/registry snapshot.
+#[derive(Clone)]
+pub struct RuleSetter(
+    pub Arc<dyn Fn(&mut Rules, &ContentRegistry) -> Result<(), String>>,
+);
+impl std::fmt::Debug for RuleSetter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RuleSetter(..)")
+    }
+}
+impl std::ops::Deref for RuleSetter {
+    type Target = dyn Fn(&mut Rules, &ContentRegistry) -> Result<(), String>;
+    fn deref(&self) -> &Self::Target {
+        &*self.0
+    }
+}
 
 /// Source generator factory identity; the map generator owner executes its concrete algorithm.
 #[derive(Clone, Debug)]
@@ -27,8 +46,27 @@ pub enum PlanetGeneratorKind {
     Erekir,
     Tantros,
     Asteroid {
+        base_seed: i32,
+        seed: i32,
         min: i32,
         max: i32,
+        octaves: i32,
+        foct: i32,
+        rad_min: f32,
+        rad_max: f32,
+        persistence: f32,
+        scale: f32,
+        mag: f32,
+        thresh: f32,
+        fmag: f32,
+        fscl: f32,
+        fper: f32,
+        stone_chance: f32,
+        thorium_scl: f32,
+        copper_scale: f32,
+        lead_scale: f32,
+        graphite_scale: f32,
+        beryllium_scale: f32,
         carbon_chance: f32,
         ice_chance: f32,
         beryl_chance: f32,
@@ -62,6 +100,32 @@ pub enum PlanetMeshSpec {
         base: ContentRef,
         tint: ContentRef,
     },
+    /// A mod supplied NoiseMesh.  Keeping the complete source parameters lets
+    /// the renderer build the same mesh after content loading, rather than
+    /// reducing the declaration to a generic sphere.
+    Noise {
+        seed: i32,
+        divisions: i32,
+        radius: f32,
+        octaves: i32,
+        persistence: f32,
+        scale: f32,
+        mag: f32,
+        base: Color,
+        tint: Color,
+        color_octaves: i32,
+        color_persistence: f32,
+        color_scale: f32,
+        color_threshold: f32,
+    },
+    Sky(CloudMeshSpec),
+    /// MultiMesh is represented as source factories so it remains immutable
+    /// across the asynchronous planet mesh snapshot boundary.
+    Multi(Vec<PlanetMeshSpec>),
+    Mat {
+        mesh: Box<PlanetMeshSpec>,
+        transform: [f32; 16],
+    },
 }
 #[derive(Clone, Debug)]
 pub struct CloudMeshSpec {
@@ -74,6 +138,16 @@ pub struct CloudMeshSpec {
     pub persistence: f32,
     pub scale: f32,
     pub threshold: f32,
+    pub transform: [f32; 16],
+}
+
+#[derive(Clone, Debug)]
+pub enum PlanetCloudSpec {
+    Sky(CloudMeshSpec),
+    Mesh {
+        factory: Box<PlanetMeshSpec>,
+        transform: [f32; 16],
+    },
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -90,7 +164,7 @@ pub struct Planet {
     pub grid: Option<Arc<PlanetGrid>>,
     pub generator: Option<PlanetGeneratorKind>,
     pub mesh_loader: PlanetMeshSpec,
-    pub cloud_mesh_loader: Vec<CloudMeshSpec>,
+    pub cloud_mesh_loader: Vec<PlanetCloudSpec>,
     pub sectors: Vec<Sector>,
     pub orbit_spacing: f32,
     pub radius: f32,
@@ -159,7 +233,7 @@ pub struct Planet {
     pub update_group: HashSet<ContentId>,
     pub campaign_rules: CampaignRules,
     pub campaign_rule_defaults: CampaignRules,
-    pub rule_setter: fn(&mut Rules),
+    pub rule_setter: RuleSetter,
     pub sector_capture_replacements: HashMap<ContentRef, ContentRef>,
     pub data: Option<PlanetData>,
     pub campaign_stats: CampaignStats,
@@ -269,7 +343,7 @@ impl Planet {
             update_group: HashSet::new(),
             campaign_rules: CampaignRules::default(),
             campaign_rule_defaults: CampaignRules::default(),
-            rule_setter: |_| {},
+            rule_setter: RuleSetter(Arc::new(|_, _| Ok(()))),
             sector_capture_replacements: HashMap::new(),
             data: None,
             campaign_stats: CampaignStats::default(),
@@ -417,19 +491,36 @@ impl Planet {
         is_game: bool,
         reset_controllers: impl FnMut(TeamId),
     ) {
-        self.apply_custom_rules(rules);
+        let registry = ContentRegistry::new();
+        let _ = self.apply_rules_with_registry(rules, custom_game, is_game, &registry, reset_controllers);
+    }
+    pub fn apply_rules_with_registry(
+        &self,
+        rules: &mut Rules,
+        custom_game: bool,
+        is_game: bool,
+        registry: &ContentRegistry,
+        reset_controllers: impl FnMut(TeamId),
+    ) -> Result<(), String> {
+        self.apply_custom_rules_with_registry(rules, registry)?;
         if !custom_game {
             self.campaign_rules
                 .apply(self.show_rts_ai_rule, rules, is_game, reset_controllers);
         }
+        Ok(())
     }
     /// The source's customGame branch does not apply campaign rules or reset controllers.
     pub fn apply_custom_rules(&self, rules: &mut Rules) {
-        (self.rule_setter)(rules);
+        let registry = ContentRegistry::new();
+        let _ = self.apply_custom_rules_with_registry(rules, &registry);
+    }
+    pub fn apply_custom_rules_with_registry(&self, rules: &mut Rules, registry: &ContentRegistry) -> Result<(), String> {
+        (self.rule_setter)(rules, registry)?;
         rules.attributes.clear();
         rules.attributes.add(&self.default_attributes);
         rules.env = self.default_env;
         rules.planet = self.id;
+        Ok(())
     }
     pub fn apply_default_rules(&self, rules: &mut CampaignRules) {
         *rules = self.campaign_rule_defaults.clone();

@@ -261,6 +261,106 @@ impl UnitWorld {
             frame,
         );
     }
+    pub fn set_duration_ref(
+        &mut self,
+        world: &mut World,
+        reference: &super::unit_ref::UnitRef,
+        effect: ContentId,
+        duration: f32,
+        wave_team: TeamId,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        let unit = super::unit_ref::resolve_parts_mut(
+            &mut self.units,
+            &mut self.block_units,
+            &mut self.retired_units,
+            &mut world.payloads.states,
+            &mut world.retired_buildings,
+            reference,
+            None,
+        );
+        unit.set_duration(
+            effect,
+            duration,
+            &self.unit_types[&unit.type_id],
+            &self.status_effects,
+            wave_team,
+            &mut world.rng,
+            &world.timers,
+            frame,
+        );
+    }
+    pub fn set_team_ref(
+        &mut self,
+        world: &mut World,
+        reference: &super::unit_ref::UnitRef,
+        team: TeamId,
+    ) -> Option<EntityId> {
+        let (old_team, type_id, player, added) = {
+            let unit = self.resolve_ref_mut(world, reference, None);
+            let player = match &unit.controller {
+                crate::entities::units::unit_controller::UnitControllerKind::Player(player) => {
+                    Some(*player)
+                }
+                _ => None,
+            };
+            if unit.team == team {
+                return player;
+            }
+            let old_team = unit.team;
+            let type_id = unit.type_id;
+            let added = unit.added;
+            unit.team = team;
+            (old_team, type_id, player, added)
+        };
+        if added {
+            self.update_count(old_team, type_id, -1);
+            self.update_count(team, type_id, 1);
+        }
+        player
+    }
+    pub fn status_speed_ref(
+        &mut self,
+        world: &mut World,
+        reference: &super::unit_ref::UnitRef,
+        speed: f32,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        let type_id = self.resolve_ref(world, reference, None).type_id;
+        let definition = self.unit_types[&type_id].clone();
+        let timers = world.timers.clone();
+        let unit = super::unit_ref::resolve_parts_mut(
+            &mut self.units,
+            &mut self.block_units,
+            &mut self.retired_units,
+            &mut world.payloads.states,
+            &mut world.retired_buildings,
+            reference,
+            None,
+        );
+        unit.status_speed(speed, &definition, &self.status_effects, &timers, frame);
+    }
+    pub fn status_armor_ref(
+        &mut self,
+        world: &mut World,
+        reference: &super::unit_ref::UnitRef,
+        armor: f32,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        let type_id = self.resolve_ref(world, reference, None).type_id;
+        let definition = self.unit_types[&type_id].clone();
+        let timers = world.timers.clone();
+        let unit = super::unit_ref::resolve_parts_mut(
+            &mut self.units,
+            &mut self.block_units,
+            &mut self.retired_units,
+            &mut world.payloads.states,
+            &mut world.retired_buildings,
+            reference,
+            None,
+        );
+        unit.status_armor(armor, &definition, &self.status_effects, &timers, frame);
+    }
     pub fn resolve_ref<'a>(
         &'a self,
         world: &'a World,
@@ -570,8 +670,7 @@ impl UnitWorld {
             .unit_types
             .get_mut(&id)
             .ok_or_else(|| format!("Missing UnitType {id}"))?;
-        std::sync::Arc::get_mut(unit)
-            .ok_or_else(|| format!("UnitType {id} has retained owners"))
+        std::sync::Arc::get_mut(unit).ok_or_else(|| format!("UnitType {id} has retained owners"))
     }
     pub fn unit_type_ref(&self, id: ContentId) -> std::sync::Arc<UnitType> {
         self.unit_types[&id].clone()

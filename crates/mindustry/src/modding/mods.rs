@@ -1059,12 +1059,28 @@ impl Mods {
     pub fn load_content_with_bundle(
         &mut self,
         world: &mut crate::core::World,
-        mut units: Option<&mut crate::entities::UnitWorld>,
+        units: Option<&mut crate::entities::UnitWorld>,
         registry: &mut crate::content::ContentRegistry,
         bundle: Option<&mut crate::ui::Bundle>,
     ) -> io::Result<ModLoadReport> {
-        let mut report =
-            self.prepare_content_with_bundle(world, units.as_deref_mut(), registry, bundle)?;
+        self.load_content_with_bundle_and_campaign(world, units, registry, bundle, None)
+    }
+
+    pub fn load_content_with_bundle_and_campaign(
+        &mut self,
+        world: &mut crate::core::World,
+        mut units: Option<&mut crate::entities::UnitWorld>,
+        registry: &mut crate::content::ContentRegistry,
+        bundle: Option<&mut crate::ui::Bundle>,
+        mut campaign: Option<&mut super::content_parser::CampaignContentOwners<'_>>,
+    ) -> io::Result<ModLoadReport> {
+        let mut report = self.prepare_content_with_bundle_and_campaign(
+            world,
+            units.as_deref_mut(),
+            registry,
+            bundle,
+            campaign.as_deref_mut(),
+        )?;
         let initialized = self.initialize_content(world, units)?;
         report.failures.extend(initialized.failures);
         report.warnings.extend(initialized.warnings);
@@ -1078,6 +1094,17 @@ impl Mods {
         registry: &mut crate::content::ContentRegistry,
         mut bundle: Option<&mut crate::ui::Bundle>,
     ) -> io::Result<ModLoadReport> {
+        self.prepare_content_with_bundle_and_campaign(world, units, registry, bundle, None)
+    }
+
+    pub fn prepare_content_with_bundle_and_campaign(
+        &mut self,
+        world: &mut crate::core::World,
+        mut units: Option<&mut crate::entities::UnitWorld>,
+        registry: &mut crate::content::ContentRegistry,
+        mut bundle: Option<&mut crate::ui::Bundle>,
+        mut campaign: Option<&mut super::content_parser::CampaignContentOwners<'_>>,
+    ) -> io::Result<ModLoadReport> {
         use super::content_parser::{ContentParser, unlockable_mut};
         let (runs, warnings) = self.content_load_runs()?;
         let mut report = ModLoadReport {
@@ -1089,7 +1116,8 @@ impl Mods {
             let result = fs::read_to_string(&run.file)
                 .map_err(|e| e.to_string())
                 .and_then(|json| {
-                    ContentParser::declare_mod_with_bundle(
+                    registry.set_current_mod(Some(run.mod_name.clone()));
+                    let declared = ContentParser::declare_mod_with_bundle(
                         self.get_mod(&run.mod_name).unwrap(),
                         &run.file,
                         run.content_type,
@@ -1098,7 +1126,10 @@ impl Mods {
                         units.as_deref_mut(),
                         registry,
                         bundle.as_deref_mut(),
-                    )
+                        campaign.as_deref_mut(),
+                    );
+                    registry.set_current_mod(None);
+                    declared
                 });
             match result {
                 Ok(content) => {
@@ -1132,6 +1163,7 @@ impl Mods {
                 world,
                 units.as_deref_mut(),
                 registry,
+                campaign.as_deref_mut(),
             ) {
                 Ok(warnings) => {
                     report.warnings.extend(
@@ -1152,6 +1184,30 @@ impl Mods {
                 Err(message) => {
                     let error_text = format!("{}: {message}", run.file.display());
                     let marked = match &content.target {
+                        super::data_patcher::PatchTarget::Other(key)
+                            if key.content_type == crate::ctype::ContentType::Planet =>
+                        {
+                            campaign
+                                .as_deref_mut()
+                                .and_then(|owners| owners.planets.all.get_mut(key.id as usize))
+                                .map(|planet| {
+                                    planet.minfo.error = Some(error_text.clone());
+                                    planet.minfo.base_error = Some(message.clone());
+                                })
+                                .is_some()
+                        }
+                        super::data_patcher::PatchTarget::Other(key)
+                            if key.content_type == crate::ctype::ContentType::Sector =>
+                        {
+                            campaign
+                                .as_deref_mut()
+                                .and_then(|owners| owners.presets.all.get_mut(key.id as usize))
+                                .map(|preset| {
+                                    preset.minfo.error = Some(error_text.clone());
+                                    preset.minfo.base_error = Some(message.clone());
+                                })
+                                .is_some()
+                        }
                         super::data_patcher::PatchTarget::Other(key)
                             if key.content_type == crate::ctype::ContentType::Team =>
                         {

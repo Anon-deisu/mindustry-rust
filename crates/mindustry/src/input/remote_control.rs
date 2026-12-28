@@ -599,8 +599,8 @@ fn allow_action(
         .values()
         .find(|connection| connection.player == Some(actor.id))
         .map(|connection| connection.id);
-    let uuid = connection.map_or("[LOCAL]", |id| {
-        frame.services.net.connections[&id].uuid.as_str()
+    let uuid = connection.map_or_else(|| "[LOCAL]".to_owned(), |id| {
+        frame.services.net.connections.reference(id).borrow().uuid.clone()
     });
     let action = PlayerAction {
         player: Some(actor.id),
@@ -622,7 +622,7 @@ fn allow_action(
     };
     let now = now_millis();
     match frame.services.net_server.admins.allow_action(
-        uuid,
+        &uuid,
         actor.local,
         &action,
         now,
@@ -643,12 +643,16 @@ fn allow_action(
             }
             if let Some((reason, duration)) = kick {
                 let id = connection.unwrap();
-                let session = &frame.services.net.connections[&id];
-                if !session.kicked {
+                let session = frame.services.net.connections.reference(id);
+                let (kicked, uuid, address) = {
+                    let session = session.borrow();
+                    (session.kicked, session.uuid.clone(), session.address.clone())
+                };
+                if !kicked {
                     if duration > 0 {
                         frame.services.net_server.admins.handle_kicked(
-                            &session.uuid,
-                            &session.address,
+                            &uuid,
+                            &address,
                             duration,
                             now,
                         );

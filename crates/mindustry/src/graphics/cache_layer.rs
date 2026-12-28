@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/graphics/CacheLayer.java
 use crate::arc::graphics::Color;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SurfaceShader {
     Water,
     Mud,
@@ -30,13 +30,31 @@ pub trait CacheLayerBackend {
 impl CacheLayer {
     pub const WATER: i32 = 0;
     pub const MUD: i32 = 1;
-    pub const TAR: i32 = 2;
-    pub const SLAG: i32 = 3;
-    pub const ARKYCITE: i32 = 4;
-    pub const CRYOFLUID: i32 = 5;
+    pub const CRYOFLUID: i32 = 2;
+    pub const TAR: i32 = 3;
+    pub const SLAG: i32 = 4;
+    pub const ARKYCITE: i32 = 5;
     pub const SPACE: i32 = 6;
     pub const NORMAL: i32 = 7;
     pub const WALLS: i32 = 8;
+    pub const fn is_liquid_id(id: i32) -> bool {
+        matches!(id, Self::WATER | Self::MUD | Self::CRYOFLUID | Self::TAR | Self::SLAG | Self::ARKYCITE)
+    }
+    pub const fn shader_for_id(id: i32) -> Option<SurfaceShader> {
+        match id {
+            Self::WATER => Some(SurfaceShader::Water),
+            Self::MUD => Some(SurfaceShader::Mud),
+            Self::CRYOFLUID => Some(SurfaceShader::Cryofluid),
+            Self::TAR => Some(SurfaceShader::Tar),
+            Self::SLAG => Some(SurfaceShader::Slag),
+            Self::ARKYCITE => Some(SurfaceShader::Arkycite),
+            Self::SPACE => Some(SurfaceShader::Space),
+            _ => None,
+        }
+    }
+    pub const fn liquid_for_id(id: i32) -> bool {
+        Self::is_liquid_id(id)
+    }
     pub fn new() -> Self {
         Self {
             id: 0,
@@ -91,10 +109,10 @@ impl CacheLayers {
         result.add_last([
             CacheLayer::shader(Water, true),
             CacheLayer::shader(Mud, true),
+            CacheLayer::shader(Cryofluid, true),
             CacheLayer::shader(Tar, true),
             CacheLayer::shader(Slag, true),
             CacheLayer::shader(Arkycite, true),
-            CacheLayer::shader(Cryofluid, true),
             CacheLayer::shader(Space, false),
             CacheLayer::new(),
             CacheLayer::new(),

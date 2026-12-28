@@ -677,7 +677,8 @@ impl CustomRulesDialog {
             | UiInput::KeyEnd
             | UiInput::KeyDelete
             | UiInput::SelectAll
-            | UiInput::KeyBindingEvent(_) => {}
+            | UiInput::KeyBindingEvent(_)
+            | UiInput::EditorKey { .. } => {}
             UiInput::KeyEnter
             | UiInput::KeyUp
             | UiInput::KeyDown

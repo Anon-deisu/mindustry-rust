@@ -14,7 +14,7 @@ pub mod net_connection;
 pub mod rpc;
 pub mod rpc_schema;
 pub use net::{Net, NetEvent};
-pub use net_connection::NetConnection;
+pub use net_connection::{ConnectionStore, NetConnection, NetConnectionRef};
 pub mod building_control_calls;
 pub mod call;
 pub mod client_commands;

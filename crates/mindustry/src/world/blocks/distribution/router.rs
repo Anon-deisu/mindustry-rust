@@ -188,3 +188,19 @@ impl RouterBuild {
         false
     }
 }
+
+impl crate::world::blocks::control_block::ControlBlock for RouterBuild {
+    fn unit_id(&self) -> Option<crate::EntityId> {
+        self.control_unit_id
+    }
+
+    fn can_control(&self) -> bool {
+        // RouterBuild::can_control(size) is the content-size predicate.  The
+        // state itself is already attached to a concrete one-tile Router.
+        true
+    }
+
+    fn should_auto_target(&self) -> bool {
+        false
+    }
+}

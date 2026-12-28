@@ -370,7 +370,7 @@ impl PlanetRenderer {
                     seconds,
                     global_time * cloud.speed / 40.0,
                     PlanetGeometry::Cloud(index),
-                    PlanetMaterial::Cloud,
+                    cloud.material,
                 );
                 draw.alpha = if id == params.planet {
                     1.0 - params.ui_alpha

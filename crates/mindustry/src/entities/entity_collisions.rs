@@ -5,6 +5,7 @@ use crate::{
         Mathf, Vec2,
         geom::{Geometry, Rect},
     },
+    core::World,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -44,6 +45,30 @@ pub struct EntityCollisions {
     scratch_rect2: std::cell::Cell<Rect>,
 }
 impl EntityCollisions {
+    /// EntityCollisions.solid: empty world tiles and solid tiles both block movement.
+    pub fn solid(world: &World, x: i32, y: i32) -> bool {
+        world.solid(x, y)
+    }
+
+    /// EntityCollisions.legsSolid: legged units may cross ordinary solid tiles,
+    /// but not map edges, filled terrain, or solid floors under empty blocks.
+    pub fn legs_solid(world: &World, x: i32, y: i32) -> bool {
+        world.tile(x, y).is_none_or(|tile| {
+            tile.leg_solid(
+                world.resolve_block(&tile.block),
+                world.resolve_block(&tile.floor),
+            )
+        })
+    }
+
+    /// EntityCollisions.waterSolid: water movement is limited to liquid floors
+    /// and does not pass through solid blocks or building footprints.
+    pub fn water_solid(world: &World, x: i32, y: i32) -> bool {
+        world.tile(x, y).is_none_or(|tile| {
+            Self::solid(world, x, y) || !world.floor(&tile.floor).unwrap().is_liquid
+        })
+    }
+
     pub fn move_check(
         &self,
         position: &mut Vec2,

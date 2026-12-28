@@ -119,6 +119,8 @@ impl super::Application {
                         icons: regions.content_icons,
                     }),
                     events: events.clone(),
+                    script_runtime: None,
+                    script_bundle: None,
                     net: &mut *net,
                     net_server: &mut *net_server,
                     net_client: Some(&mut *net_client),

@@ -5,7 +5,7 @@ use crate::{
     core::World,
     world::{
         Block, BlockStore, Building, Definition, ItemContext,
-        consumers::{ConsumePower, Consumer},
+        consumers::{ConsumePowerDynamic, Consumer},
     },
 };
 
@@ -63,8 +63,9 @@ impl PayloadLoader {
                 .cons_power
                 .as_ref()
                 .map_or(0.0, |consumer| consumer.power().usage);
-            let power = ConsumePower::new(0.0, 0.0, false);
-            block.add_consumer(Consumer::Power(power));
+            block.add_consumer(Consumer::PowerDynamic(ConsumePowerDynamic::new(
+                self.base_power_use,
+            )));
             self.dynamic_power_active = true;
         }
     }

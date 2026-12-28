@@ -1,9 +1,9 @@
 // Source: core/src/mindustry/logic/LExecutor.java
+use super::l_var::LogicSequence;
 use super::{
     ConditionOp, LAccess, LAssembler, LVar, LogicExecutionError, LogicObject, LogicOp, VarRef,
     logic_op::java_round,
 };
-use super::l_var::LogicSequence;
 use crate::{
     TeamId,
     arc::{graphics::Color, math::Rand, util::Time},
@@ -33,6 +33,58 @@ pub enum LInstruction {
         team: VarRef,
         result: VarRef,
         effect: VarRef,
+    },
+    WeatherSense {
+        result: VarRef,
+        weather: VarRef,
+    },
+    WeatherSet {
+        weather: VarRef,
+        state: VarRef,
+    },
+    Explosion {
+        team: VarRef,
+        x: VarRef,
+        y: VarRef,
+        radius: VarRef,
+        damage: VarRef,
+        air: VarRef,
+        ground: VarRef,
+        pierce: VarRef,
+        effect: VarRef,
+    },
+    Bullet {
+        result: VarRef,
+        from: VarRef,
+        index: VarRef,
+        x: VarRef,
+        y: VarRef,
+        rotation: VarRef,
+        team: VarRef,
+        owner: VarRef,
+        damage: VarRef,
+        velocity_scale: VarRef,
+        lifetime_scale: VarRef,
+        aim_x: VarRef,
+        aim_y: VarRef,
+    },
+    Message {
+        kind: super::MessageType,
+        duration: VarRef,
+        success: VarRef,
+    },
+    Cutscene {
+        action: super::CutsceneAction,
+        params: [VarRef; 4],
+    },
+    SetProp {
+        property: VarRef,
+        target: VarRef,
+        value: VarRef,
+    },
+    PlayMusic {
+        name: VarRef,
+        interrupt: VarRef,
     },
     SetRule {
         rule: super::LogicRule,
@@ -66,7 +118,9 @@ pub enum LInstruction {
         y: VarRef,
         replace: VarRef,
     },
-    LocalePrint { value: VarRef },
+    LocalePrint {
+        value: VarRef,
+    },
     SpawnWave {
         natural: VarRef,
         x: VarRef,
@@ -255,6 +309,54 @@ pub trait LogicHost {
         team: &VarRef,
         effect: &VarRef,
     ) -> Result<Option<LogicObject>, LogicExecutionError>;
+    fn weather_sense(
+        &mut self,
+        result: &VarRef,
+        weather: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
+    fn weather_set(&mut self, weather: &VarRef, state: &VarRef) -> Result<(), LogicExecutionError>;
+    fn explosion(
+        &mut self,
+        team: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        radius: &VarRef,
+        damage: &VarRef,
+        air: &VarRef,
+        ground: &VarRef,
+        pierce: &VarRef,
+        effect: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
+    fn spawn_bullet(
+        &mut self,
+        result: &VarRef,
+        from: &VarRef,
+        index: &VarRef,
+        x: &VarRef,
+        y: &VarRef,
+        rotation: &VarRef,
+        team: &VarRef,
+        owner: &VarRef,
+        damage: &VarRef,
+        velocity_scale: &VarRef,
+        lifetime_scale: &VarRef,
+        aim_x: &VarRef,
+        aim_y: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
+    fn flush_message(
+        &mut self,
+        kind: super::MessageType,
+        duration: f32,
+        text: &[u16],
+    ) -> Result<bool, LogicExecutionError>;
+    fn cutscene(&mut self, action: super::CutsceneAction, params: &[VarRef; 4]);
+    fn set_prop(
+        &mut self,
+        target: &LogicObject,
+        property: &LogicObject,
+        value: &LVar,
+    ) -> Result<(), LogicExecutionError>;
+    fn play_music(&mut self, name: &LVar, interrupt: bool);
     fn set_rule(
         &mut self,
         rule: super::LogicRule,
@@ -284,14 +386,7 @@ pub trait LogicHost {
         p3: &VarRef,
         text_buffer: &mut Vec<u16>,
     );
-    fn make_marker(
-        &mut self,
-        kind: &VarRef,
-        id: &VarRef,
-        x: &VarRef,
-        y: &VarRef,
-        replace: &VarRef,
-    );
+    fn make_marker(&mut self, kind: &VarRef, id: &VarRef, x: &VarRef, y: &VarRef, replace: &VarRef);
     fn locale_print(&self, value: &VarRef) -> Vec<u16>;
     fn spawn_wave(
         &mut self,
@@ -574,19 +669,99 @@ impl LExecutor {
                 result,
                 effect,
             } => {
-                let Some(spawned) = host.spawn(
-                    &unit_type,
-                    &x,
-                    &y,
-                    &rotation,
-                    &team,
-                    &effect,
-                )? else {
+                let Some(spawned) = host.spawn(&unit_type, &x, &y, &rotation, &team, &effect)?
+                else {
                     // SpawnUnitI leaves its result unchanged when spawning is
                     // rejected (invalid team/content, client side, cap, ...).
                     return Ok(());
                 };
                 result.borrow_mut().setobj(Some(spawned));
+            }
+            LInstruction::WeatherSense { result, weather } => {
+                host.weather_sense(&result, &weather)?;
+            }
+            LInstruction::WeatherSet { weather, state } => {
+                host.weather_set(&weather, &state)?;
+            }
+            LInstruction::Explosion {
+                team,
+                x,
+                y,
+                radius,
+                damage,
+                air,
+                ground,
+                pierce,
+                effect,
+            } => {
+                host.explosion(
+                    &team, &x, &y, &radius, &damage, &air, &ground, &pierce, &effect,
+                )?;
+            }
+            LInstruction::Bullet {
+                result,
+                from,
+                index,
+                x,
+                y,
+                rotation,
+                team,
+                owner,
+                damage,
+                velocity_scale,
+                lifetime_scale,
+                aim_x,
+                aim_y,
+            } => host.spawn_bullet(
+                &result,
+                &from,
+                &index,
+                &x,
+                &y,
+                &rotation,
+                &team,
+                &owner,
+                &damage,
+                &velocity_scale,
+                &lifetime_scale,
+                &aim_x,
+                &aim_y,
+            )?,
+            LInstruction::Message {
+                kind,
+                duration,
+                success,
+            } => {
+                success.borrow_mut().setnum(1.0);
+                let busy = host.flush_message(kind, duration.borrow().numf(), &self.text_buffer)?;
+                if busy {
+                    if success.borrow().name == "@wait" {
+                        self.counter.borrow_mut().numval -= 1.0;
+                        self.yield_now = true;
+                    } else {
+                        success.borrow_mut().setnum(0.0);
+                    }
+                } else {
+                    self.text_buffer.clear();
+                }
+            }
+            LInstruction::Cutscene { action, params } => {
+                host.cutscene(action, &params);
+            }
+            LInstruction::SetProp {
+                property,
+                target,
+                value,
+            } => {
+                let target = target.borrow().obj().cloned();
+                let property = property.borrow().obj().cloned();
+                let value = value.borrow().clone();
+                if let (Some(target), Some(property)) = (target.as_ref(), property.as_ref()) {
+                    host.set_prop(target, property, &value)?;
+                }
+            }
+            LInstruction::PlayMusic { name, interrupt } => {
+                host.play_music(&name.borrow(), interrupt.borrow().bool());
             }
             LInstruction::SetRule {
                 rule,
@@ -622,7 +797,9 @@ impl LExecutor {
             } => host.make_marker(&kind, &id, &x, &y, &replace),
             LInstruction::LocalePrint { value } => {
                 let text = host.locale_print(&value);
-                let amount = text.len().min(Self::MAX_TEXT_BUFFER - self.text_buffer.len());
+                let amount = text
+                    .len()
+                    .min(Self::MAX_TEXT_BUFFER - self.text_buffer.len());
                 self.text_buffer.extend_from_slice(&text[..amount]);
             }
             LInstruction::SpawnWave { natural, x, y } => {
@@ -861,7 +1038,9 @@ impl LExecutor {
                 let text = print_value(&value, host);
                 // PrintI clips object text, but appends a number as a whole.
                 if value.isobj {
-                    let amount = text.len().min(Self::MAX_TEXT_BUFFER - self.text_buffer.len());
+                    let amount = text
+                        .len()
+                        .min(Self::MAX_TEXT_BUFFER - self.text_buffer.len());
                     self.text_buffer.extend_from_slice(&text[..amount]);
                 } else {
                     self.text_buffer.extend(text);

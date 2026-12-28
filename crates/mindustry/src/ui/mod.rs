@@ -115,6 +115,15 @@ pub enum UiInput {
     KeyDelete,
     SelectAll,
     KeyBindingEvent(crate::input::Key),
+    /// Raw editor shortcut key with the modifier state captured by the desktop
+    /// input bridge.  MapEditorDialog's Java counterpart samples Core.input
+    /// directly during its update tick; carrying the state here keeps that
+    /// behavior available to the native scene input path.
+    EditorKey {
+        key: crate::input::Key,
+        control: bool,
+        shift: bool,
+    },
     KeyTab,
     KeyF5,
     PointerRightDown,
@@ -1569,7 +1578,9 @@ impl Ui {
             return self.about.input(event);
         }
         if self.custom.shown() {
-            let mut actions = self.custom.input(event, &self.bundle);
+            let mut actions = self
+                .custom
+                .input(event, &self.bundle, &self.settings.settings);
             if self.custom.list.filters.save_requested {
                 self.custom.list.filters.save_requested = false;
                 self.editor_maps.list.settings = self.custom.list.settings.clone();

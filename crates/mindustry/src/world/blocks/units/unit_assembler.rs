@@ -69,6 +69,15 @@ impl UnitAssembler {
         block.quick_rotate = false;
         block.ambient_sound = "loopUnitBuilding".into();
         block.ambient_sound_volume = 0.13;
+        block.add_consumer(crate::world::consumers::Consumer::PayloadDynamic(
+            crate::world::consumers::ConsumePayloadDynamic::default(),
+        ));
+        block.add_consumer(crate::world::consumers::Consumer::ItemDynamic(
+            crate::world::consumers::ConsumeItemDynamic::default(),
+        ));
+        block.add_consumer(crate::world::consumers::Consumer::LiquidsDynamic(
+            crate::world::consumers::ConsumeLiquidsDynamic::default(),
+        ));
         Self {
             payload,
             area_size: 11,
@@ -213,7 +222,12 @@ impl UnitAssembler {
             items: Some(plan.item_req.clone()),
             liquids: Some(plan.liquid_req.clone()),
             payloads: Some(plan.requirements.clone()),
+            fixed_payloads: Vec::new(),
             payload_inventory: Some(state.blocks.clone()),
+            payload_filters: Vec::new(),
+            item_multiplier: None,
+            liquid_multiplier: None,
+            payload_multiplier: None,
             multiplier: Some(rules.unit_cost(team)),
         }
     }
@@ -284,8 +298,10 @@ impl UnitAssemblerBuild {
         let cost = rules.unit_cost(team);
         if self.plan(config).requirements.borrow().iter().all(|stack| {
             let stack = stack.borrow();
-            self.blocks
-                .contains_amount(&stack.item, ConsumeItems::required_amount(stack.amount, cost))
+            self.blocks.contains_amount(
+                &stack.item,
+                ConsumeItems::required_amount(stack.amount, cost),
+            )
         }) {
             1.0
         } else {
@@ -309,7 +325,10 @@ impl UnitAssemblerBuild {
                 let stack = stack.borrow();
                 let items = building.items.as_ref().unwrap();
                 (stack.item as usize) < items.length()
-                    && items.has_amount(stack.item, ConsumeItems::required_amount(stack.amount, cost))
+                    && items.has_amount(
+                        stack.item,
+                        ConsumeItems::required_amount(stack.amount, cost),
+                    )
             })
             && game.tick >= f64::from(game.rules.unit_activation_delay(building.team))
     }

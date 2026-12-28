@@ -14,8 +14,7 @@ use crate::{
 #[derive(Clone)]
 pub(crate) struct Snapshot {
     consumers: Vec<ConsumerRef>,
-    /// PayloadLoader's ConsumePowerDynamic is stored as a regular power
-    /// consumer in the native representation. Keep its object identity so a
+    /// Keep PayloadLoader's ConsumePowerDynamic identity so a
     /// `remove: powerDynamic` patch can remove exactly that consumer and keep
     /// the loader's requested-power dispatch in sync.
     dynamic_power: Option<ConsumerRef>,
@@ -80,7 +79,9 @@ pub(crate) fn apply(
     // DataPatcher's special consumes branch resets only this capability before
     // parsing. Consumer.apply or outputsPower restore it in reinitialization.
     block.has_power = false;
-    if let Err(error) = read_with_dynamic_power(block, value, registry, previous.dynamic_power.as_ref()) {
+    if let Err(error) =
+        read_with_dynamic_power(block, value, registry, previous.dynamic_power.as_ref())
+    {
         // This restoration is the original DataPatcher resetCons exception path.
         restore(world, reference, previous, registry);
         return Err(error);
@@ -125,7 +126,8 @@ fn reinitialize(
             .cloned();
         if let Some(definition) = definition {
             let mut definition = definition.borrow_mut();
-            if let crate::world::blocks::payloads::PayloadDefinition::Loader(config) = &mut *definition
+            if let crate::world::blocks::payloads::PayloadDefinition::Loader(config) =
+                &mut *definition
             {
                 config.dynamic_power_active = block.has_consumer(dynamic_power);
             }
@@ -187,8 +189,14 @@ fn read_declared_with_dynamic_power(
                     None => String::new(),
                 };
                 if matches!(normalized.as_str(), "powerDynamic" | "consumePowerDynamic") {
-                    if dynamic_power.is_some_and(|consumer| block.has_consumer(consumer)) {
-                        block.remove_consumer_ref(dynamic_power.unwrap());
+                    if let Some(consumer) =
+                        dynamic_power.filter(|consumer| block.has_consumer(consumer))
+                    {
+                        block.remove_consumer_ref(consumer);
+                    } else {
+                        block.remove_consumers(|consumer| {
+                            matches!(consumer, Consumer::PowerDynamic(_))
+                        });
                     }
                     continue;
                 }
@@ -390,10 +398,16 @@ fn remove_family(input: &str) -> Result<fn(&Consumer) -> bool, String> {
 
     Ok(match name.as_str() {
         "all" => |_| true,
-        "power" => |value| matches!(value, Consumer::Power(_)),
+        "power" => |value| matches!(value, Consumer::Power(_) | Consumer::PowerDynamic(_)),
+        "powerDynamic" => |value| matches!(value, Consumer::PowerDynamic(_)),
         "items" => |value| matches!(value, Consumer::Items(_)),
+        "itemDynamic" => |value| matches!(value, Consumer::ItemDynamic(_)),
         "liquid" => |value| matches!(value, Consumer::Liquid(_) | Consumer::LandingPadLiquid(_)),
         "liquids" => |value| matches!(value, Consumer::Liquids(_)),
+        "liquidsDynamic" => |value| matches!(value, Consumer::LiquidsDynamic(_)),
+        "payloadDynamic" => |value| matches!(value, Consumer::PayloadDynamic(_)),
+        "payloads" => |value| matches!(value, Consumer::Payloads(_)),
+        "payloadFilter" => |value| matches!(value, Consumer::PayloadFilter(_)),
         // Java's isAssignableFrom semantics include every concrete subclass.
         "itemFilter" => |value| {
             matches!(
@@ -529,9 +543,9 @@ impl PatchObject for Consumer {
                 crate::world::consumers::ConsumeMultiplier::Constant(value) => {
                     Ok(Field::F32(value))
                 }
-                crate::world::consumers::ConsumeMultiplier::Function(_) => Err(
-                    "Consumer field 'multiplier' cannot edit a function multiplier".into(),
-                ),
+                crate::world::consumers::ConsumeMultiplier::Function(_) => {
+                    Err("Consumer field 'multiplier' cannot edit a function multiplier".into())
+                }
             };
         }
         Ok(match (self, name) {
@@ -575,20 +589,35 @@ impl PatchObject for Consumer {
             }
             (Self::ItemCharged(value), "minCharge") => Field::F32(&mut value.min_charge),
             (Self::ItemEfficiency(value), "itemDurationMultipliers") => {
-                Field::OptionalContentFloatMap(&mut value.item_duration_multipliers, ContentType::Item)
-            },
+                Field::OptionalContentFloatMap(
+                    &mut value.item_duration_multipliers,
+                    ContentType::Item,
+                )
+            }
             (Self::ItemFlammable(value), "itemDurationMultipliers") => {
-                Field::OptionalContentFloatMap(&mut value.item_duration_multipliers, ContentType::Item)
-            },
+                Field::OptionalContentFloatMap(
+                    &mut value.item_duration_multipliers,
+                    ContentType::Item,
+                )
+            }
             (Self::ItemExplosive(value), "itemDurationMultipliers") => {
-                Field::OptionalContentFloatMap(&mut value.item_duration_multipliers, ContentType::Item)
-            },
+                Field::OptionalContentFloatMap(
+                    &mut value.item_duration_multipliers,
+                    ContentType::Item,
+                )
+            }
             (Self::ItemRadioactive(value), "itemDurationMultipliers") => {
-                Field::OptionalContentFloatMap(&mut value.item_duration_multipliers, ContentType::Item)
-            },
+                Field::OptionalContentFloatMap(
+                    &mut value.item_duration_multipliers,
+                    ContentType::Item,
+                )
+            }
             (Self::ItemCharged(value), "itemDurationMultipliers") => {
-                Field::OptionalContentFloatMap(&mut value.item_duration_multipliers, ContentType::Item)
-            },
+                Field::OptionalContentFloatMap(
+                    &mut value.item_duration_multipliers,
+                    ContentType::Item,
+                )
+            }
             (Self::ItemList(value), "itemMultipliers") => {
                 Field::ContentFloatMap(&mut value.item_multipliers, ContentType::Item)
             }

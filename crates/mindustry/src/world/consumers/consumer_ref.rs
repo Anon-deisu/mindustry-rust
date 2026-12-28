@@ -54,12 +54,14 @@ impl ConsumerRef {
     pub fn power(&self) -> Ref<'_, ConsumePower> {
         Ref::map(self.borrow(), |consumer| match consumer {
             Consumer::Power(power) => power,
+            Consumer::PowerDynamic(power) => &power.power,
             _ => unreachable!("consPower is a ConsumePower reference"),
         })
     }
     pub fn power_mut(&self) -> RefMut<'_, ConsumePower> {
         RefMut::map(self.borrow_mut(), |consumer| match consumer {
             Consumer::Power(power) => power,
+            Consumer::PowerDynamic(power) => &mut power.power,
             _ => unreachable!("consPower is a ConsumePower reference"),
         })
     }
@@ -68,6 +70,19 @@ impl ConsumerRef {
     }
     pub fn is_power(&self) -> bool {
         self.borrow().is_power()
+    }
+    pub fn dynamic_input_covered(&self, inputs: &super::ConsumptionInputs) -> bool {
+        match &*self.borrow() {
+            Consumer::ItemDynamic(_) => inputs.items.is_some(),
+            Consumer::LiquidsDynamic(_) => inputs.liquids.is_some(),
+            Consumer::PayloadDynamic(_) => {
+                inputs.payloads.is_some() && inputs.payload_inventory.is_some()
+            }
+            Consumer::Payloads(_) | Consumer::PayloadFilter(_) => {
+                inputs.payload_inventory.is_some()
+            }
+            _ => true,
+        }
     }
     pub fn is_item_explode(&self) -> bool {
         matches!(&*self.borrow(), Consumer::ItemExplode(_))

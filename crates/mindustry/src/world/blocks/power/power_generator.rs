@@ -59,6 +59,16 @@ impl PowerGenerator {
         block.base_explosiveness = 5.0;
         block.flags = vec![BlockFlag::Generator];
     }
+
+    /// Nominal output used by schematic information and stats.
+    pub fn displayed_power_production(&self) -> f32 {
+        self.power_production
+    }
+
+    /// Generators never export items.
+    pub fn outputs_items(&self) -> bool {
+        false
+    }
 }
 #[derive(Clone, Debug, Default)]
 pub struct GeneratorBuild {

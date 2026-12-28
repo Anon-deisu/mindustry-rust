@@ -390,6 +390,7 @@ impl DataPatcher {
                 &value.target,
                 &value.fields,
                 &registry,
+                None,
             ) {
                 Ok(warnings) => {
                     content[value.asset_index]

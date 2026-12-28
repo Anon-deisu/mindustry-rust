@@ -1114,6 +1114,7 @@ struct TreeElement {
     image_dirty: Rc<Cell<bool>>,
     background: Option<MenuImage>,
     color: Color,
+    style_applied: bool,
     scroll: [f32; 2],
     content_size: [f32; 2],
     checkable_style: bool,
@@ -1304,6 +1305,7 @@ impl UiTree {
             image_dirty: Rc::new(Cell::new(false)),
             background: None,
             color,
+            style_applied: false,
             scroll: [0.0; 2],
             content_size: [0.0; 2],
             checkable_style: false,
@@ -1466,7 +1468,7 @@ impl UiTree {
                     UiKey::Pane => ("defaultPane", "ScrollPaneStyle"),
                     _ => ("defaultLabel", "LabelStyle"),
                 };
-                element.style = element
+                let applied_style = element
                     .properties
                     .string(UiKey::Style)
                     .filter(|name| {
@@ -1475,9 +1477,9 @@ impl UiTree {
                                 || element.kind == UiKey::ButtonTable
                                     && style.kind == "ImageButtonStyle"
                         })
-                    })
-                    .unwrap_or(default)
-                    .into();
+                    });
+                element.style_applied = applied_style.is_some();
+                element.style = applied_style.unwrap_or(default).into();
                 element.checkable_style = styles.get(&element.style).drawable("checked").is_some();
                 element.style_sizes = styles
                     .get(&element.style)
@@ -2321,31 +2323,23 @@ impl UiTree {
                 node.properties.string(UiKey::Scaling).unwrap_or("stretch"),
             ),
             UiKey::Button | UiKey::ImageButton | UiKey::ButtonTable => {
-                let state = if node.disabled {
-                    "disabled"
-                } else if self.pressed == Some(index) {
-                    "down"
-                } else if node.checked && node.checkable_style {
-                    "checked"
-                } else if self.inside(index) {
-                    "over"
-                } else {
-                    "up"
-                };
-                if let Some(drawable) = style.drawable(state).or_else(|| style.drawable("up")) {
+                if let Some(drawable) = button_drawable(
+                    style,
+                    node.disabled,
+                    self.pressed == Some(index),
+                    node.checked && node.checkable_style,
+                    self.inside(index),
+                ) {
                     drawable.draw(list, b, s, color.a);
                 }
-                list.color = if node.disabled {
-                    rgba(0x808080ff)
-                } else {
-                    color
-                };
+                list.color = color;
                 if node.kind == UiKey::Button {
                     let pad = node.margin().map(|value| value * s);
                     let icon_width = if node.image.is_some() { 32.0 * s } else { 0.0 };
                     let left = b.x + pad[0];
                     let width = b.width - pad[0] - pad[1] - icon_width;
                     if let Some(image) = &node.image {
+                        list.color = color;
                         image.draw(
                             list,
                             Bounds::new(
@@ -2358,6 +2352,17 @@ impl UiTree {
                             "fit",
                         );
                     }
+                    let mut font_color = color;
+                    if let Some(style_color) = button_font_color(
+                        style,
+                        node.disabled,
+                        self.pressed == Some(index),
+                        node.checked,
+                        self.inside(index),
+                    ) {
+                        font_color.mul_color(style_color);
+                    }
+                    list.color = font_color;
                     list.text_wrapped(
                         text,
                         [left + icon_width + width / 2.0, b.y + b.height / 2.0],
@@ -2376,19 +2381,39 @@ impl UiTree {
                             b.height - pad[2] - pad[3],
                         );
                         let image_size = image.size(s);
-                        image.draw(
-                            list,
-                            align_bounds(
-                                area,
-                                [
-                                    image_size[0].min(area.width),
-                                    image_size[1].min(area.height),
-                                ],
-                                align::CENTER,
-                            ),
-                            s,
-                            "fit",
+                        let image_area = align_bounds(
+                            area,
+                            [
+                                image_size[0].min(area.width),
+                                image_size[1].min(area.height),
+                            ],
+                            align::CENTER,
                         );
+                        let pressed = self.pressed == Some(index);
+                        let over = self.inside(index);
+                        let tint = image_button_tint(
+                            style,
+                            node.disabled,
+                            pressed,
+                            node.checked,
+                            over,
+                        );
+                        let mut image_color = color;
+                        if let Some(tint) = tint {
+                            image_color.mul_color(tint);
+                        }
+                        if let Some(drawable) = image_button_drawable(
+                            style,
+                            node.disabled,
+                            pressed,
+                            node.checked,
+                            over,
+                        ) {
+                            drawable.draw_tinted(list, image_area, s, image_color, 1.0);
+                        } else if !node.style_applied {
+                            list.color = image_color;
+                            image.draw(list, image_area, s, "fit");
+                        }
                     }
                 }
             }
@@ -2462,16 +2487,14 @@ impl UiTree {
                 list.pop_clip();
             }
             UiKey::Check => {
-                let image = match (node.checked, node.disabled, self.inside(index)) {
-                    (true, true, _) => "checkboxOnDisabled",
-                    (false, true, _) => "checkboxOffDisabled",
-                    (true, false, true) => "checkboxOnOver",
-                    (false, false, true) => "checkboxOver",
-                    (true, false, false) => "checkboxOn",
-                    (false, false, false) => "checkboxOff",
-                };
+                let (image, checkbox) = checkbox_drawable(
+                    style,
+                    node.checked,
+                    node.disabled,
+                    self.inside(index),
+                );
                 let image_size = node.drawable_size(image).min.map(|value| value * s);
-                style.drawable(image).unwrap().draw(
+                checkbox.draw_tinted(
                     list,
                     Bounds::new(
                         b.x,
@@ -2480,9 +2503,20 @@ impl UiTree {
                         image_size[1],
                     ),
                     s,
-                    color.a,
+                    color,
+                    1.0,
                 );
-                list.color = color;
+                let mut font_color = color;
+                if let Some(style_color) = button_font_color(
+                    style,
+                    node.disabled,
+                    self.pressed == Some(index),
+                    node.checked,
+                    self.inside(index),
+                ) {
+                    font_color.mul_color(style_color);
+                }
+                list.color = font_color;
                 list.text(
                     text,
                     [b.x + image_size[0] + 4.0 * s, b.y + b.height / 2.0],
@@ -2601,6 +2635,259 @@ impl UiTree {
         }
     }
 }
+
+fn checkbox_drawable(
+    style: &crate::ui::styles::Style,
+    checked: bool,
+    disabled: bool,
+    over: bool,
+) -> (&'static str, &Drawable) {
+    let candidates = [
+        (disabled && checked, "checkboxOnDisabled"),
+        (disabled, "checkboxOffDisabled"),
+        (checked && over, "checkboxOnOver"),
+        (checked, "checkboxOn"),
+        (over && !disabled, "checkboxOver"),
+        (true, "checkboxOff"),
+    ];
+    candidates
+        .into_iter()
+        .filter(|(enabled, _)| *enabled)
+        .find_map(|(_, name)| style.drawable(name).map(|drawable| (name, drawable)))
+        .unwrap()
+}
+
+fn button_drawable(
+    style: &crate::ui::styles::Style,
+    disabled: bool,
+    pressed: bool,
+    checked: bool,
+    over: bool,
+) -> Option<&Drawable> {
+    style
+        .drawable("disabled")
+        .filter(|_| disabled)
+        .or_else(|| style.drawable("down").filter(|_| pressed))
+        .or_else(|| {
+            checked.then(|| style.drawable("checked")).flatten().map(|checked| {
+                if over {
+                    style.drawable("checkedOver").unwrap_or(checked)
+                } else {
+                    checked
+                }
+            })
+        })
+        .or_else(|| style.drawable("over").filter(|_| over))
+        .or_else(|| style.drawable("up"))
+}
+
+fn button_font_color(
+    style: &crate::ui::styles::Style,
+    disabled: bool,
+    pressed: bool,
+    checked: bool,
+    over: bool,
+) -> Option<Color> {
+    style
+        .color("disabledFontColor")
+        .filter(|_| disabled)
+        .or_else(|| style.color("downFontColor").filter(|_| pressed))
+        .or_else(|| {
+            checked
+                .then(|| style.color("checkedFontColor"))
+                .flatten()
+                .map(|checked_color| {
+                    if over {
+                        style.color("checkedOverFontColor").unwrap_or(checked_color)
+                    } else {
+                        checked_color
+                    }
+                })
+        })
+        .or_else(|| style.color("overFontColor").filter(|_| over))
+        .or_else(|| style.color("fontColor"))
+}
+
+fn image_button_drawable(
+    style: &crate::ui::styles::Style,
+    disabled: bool,
+    pressed: bool,
+    checked: bool,
+    over: bool,
+) -> Option<&Drawable> {
+    style
+        .drawable("imageDisabled")
+        .filter(|_| disabled)
+        .or_else(|| style.drawable("imageDown").filter(|_| pressed))
+        .or_else(|| {
+            checked
+                .then(|| style.drawable("imageChecked"))
+                .flatten()
+                .map(|checked_image| {
+                    if over {
+                        style.drawable("imageCheckedOver").unwrap_or(checked_image)
+                    } else {
+                        checked_image
+                    }
+                })
+        })
+        .or_else(|| style.drawable("imageOver").filter(|_| over))
+        .or_else(|| style.drawable("imageUp"))
+}
+
+fn image_button_tint(
+    style: &crate::ui::styles::Style,
+    disabled: bool,
+    pressed: bool,
+    checked: bool,
+    over: bool,
+) -> Option<Color> {
+    [
+        (disabled, "imageDisabledColor"),
+        (pressed, "imageDownColor"),
+        (checked, "imageCheckedColor"),
+        (over, "imageOverColor"),
+        (true, "imageUpColor"),
+    ]
+    .into_iter()
+    .filter(|(enabled, _)| *enabled)
+    .find_map(|(_, name)| style.color(name))
+}
+
+#[cfg(test)]
+mod button_tests {
+    use super::*;
+
+    fn style(drawables: &[&'static str]) -> crate::ui::styles::Style {
+        crate::ui::styles::Style {
+            kind: "CheckBoxStyle",
+            properties: drawables
+                .iter()
+                .map(|&name| {
+                    (
+                        name,
+                        crate::ui::styles::StyleValue::Drawable(Drawable::Atlas(name)),
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn disabled_checkbox_uses_off_disabled_when_on_disabled_is_missing() {
+        let style = style(&["checkboxOff", "checkboxOn", "checkboxOffDisabled"]);
+        let (image, _) = checkbox_drawable(&style, true, true, false);
+        assert_eq!(image, "checkboxOffDisabled");
+    }
+
+    #[test]
+    fn disabled_checkbox_falls_back_to_checked_hover_image() {
+        let style = style(&["checkboxOff", "checkboxOn", "checkboxOnOver"]);
+        let (image, _) = checkbox_drawable(&style, true, true, true);
+        assert_eq!(image, "checkboxOnOver");
+    }
+
+    #[test]
+    fn disabled_checkbox_does_not_use_unchecked_hover_image() {
+        let style = style(&["checkboxOff", "checkboxOver"]);
+        let (image, _) = checkbox_drawable(&style, false, true, true);
+        assert_eq!(image, "checkboxOff");
+    }
+
+    #[test]
+    fn checked_hover_prefers_checked_image_before_generic_hover_image() {
+        let style = style(&["checkboxOff", "checkboxOn", "checkboxOver"]);
+        let (image, _) = checkbox_drawable(&style, true, false, true);
+        assert_eq!(image, "checkboxOn");
+    }
+
+    #[test]
+    fn button_uses_checked_hover_when_disabled_background_is_missing() {
+        let style = style(&["up", "checked", "checkedOver"]);
+        let image = button_drawable(&style, true, false, true, true).unwrap();
+        assert!(std::ptr::eq(image, style.drawable("checkedOver").unwrap()));
+    }
+
+    #[test]
+    fn button_backgrounds_follow_disabled_pressed_checked_hover_order() {
+        let style = style(&["up", "disabled", "down", "checked", "checkedOver", "over"]);
+        let image = button_drawable(&style, true, true, true, true).unwrap();
+        assert!(std::ptr::eq(image, style.drawable("disabled").unwrap()));
+        let image = button_drawable(&style, false, true, true, true).unwrap();
+        assert!(std::ptr::eq(image, style.drawable("down").unwrap()));
+        let image = button_drawable(&style, false, false, true, true).unwrap();
+        assert!(std::ptr::eq(image, style.drawable("checkedOver").unwrap()));
+    }
+
+    #[test]
+    fn text_button_colors_fall_back_through_optional_states() {
+        let style = crate::ui::styles::Style {
+            kind: "TextButtonStyle",
+            properties: BTreeMap::from([
+                ("fontColor", crate::ui::styles::StyleValue::Color(rgba(0xffffffff))),
+                ("downFontColor", crate::ui::styles::StyleValue::Color(rgba(0xff0000ff))),
+                ("overFontColor", crate::ui::styles::StyleValue::Color(rgba(0x00ff00ff))),
+                (
+                    "checkedFontColor",
+                    crate::ui::styles::StyleValue::Color(rgba(0x0000ffff)),
+                ),
+            ]),
+        };
+        assert_eq!(
+            button_font_color(&style, true, true, true, true),
+            Some(rgba(0xff0000ff))
+        );
+        assert_eq!(
+            button_font_color(&style, false, false, true, true),
+            Some(rgba(0x0000ffff))
+        );
+        assert_eq!(
+            button_font_color(&style, false, false, false, true),
+            Some(rgba(0x00ff00ff))
+        );
+    }
+
+    #[test]
+    fn image_button_state_matches_arc_image_priority() {
+        let button_style = style(&[
+            "imageDown",
+            "imageChecked",
+            "imageCheckedOver",
+            "imageOver",
+            "imageUp",
+        ]);
+        assert!(std::ptr::eq(
+            image_button_drawable(&button_style, true, true, true, true).unwrap(),
+            button_style.drawable("imageDown").unwrap()
+        ));
+        assert!(std::ptr::eq(
+            image_button_drawable(&button_style, false, false, true, true).unwrap(),
+            button_style.drawable("imageCheckedOver").unwrap()
+        ));
+        let checked_over_only = style(&["imageCheckedOver", "imageOver", "imageUp"]);
+        assert!(std::ptr::eq(
+            image_button_drawable(&checked_over_only, false, false, true, true).unwrap(),
+            checked_over_only.drawable("imageOver").unwrap()
+        ));
+        let tint_style = crate::ui::styles::Style {
+            kind: "ImageButtonStyle",
+            properties: BTreeMap::from([
+                ("imageDownColor", crate::ui::styles::StyleValue::Color(rgba(0xff0000ff))),
+                ("imageOverColor", crate::ui::styles::StyleValue::Color(rgba(0x00ff00ff))),
+                ("imageUpColor", crate::ui::styles::StyleValue::Color(rgba(0x0000ffff))),
+            ]),
+        };
+        assert_eq!(
+            image_button_tint(&tint_style, true, true, true, true),
+            Some(rgba(0xff0000ff))
+        );
+        assert_eq!(
+            image_button_tint(&tint_style, false, false, false, true),
+            Some(rgba(0x00ff00ff))
+        );
+    }
+}
+
 #[derive(Default)]
 struct Grid {
     columns: Vec<f32>,

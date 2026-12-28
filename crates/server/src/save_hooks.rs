@@ -158,6 +158,8 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
             announcements: None,
             announcement_text: None,
             events: self.simulation_events.clone(),
+            script_runtime: None,
+            script_bundle: None,
             net: self.net,
             net_server: self.net_server,
             net_client: None,

@@ -5,6 +5,7 @@ use super::unit_comp::Unit;
 use crate::{
     arc::math::{Mathf, Vec2},
     core::World,
+    entities::entity_collisions::EntityCollisions,
     type_::{UnitEntityKind, UnitType},
 };
 fn has_solidity(unit: &Unit) -> bool {
@@ -29,22 +30,12 @@ pub fn solid_for(unit: &Unit, def: &UnitType, world: &World, x: i32, y: i32) -> 
         return false;
     }
     match unit.entity_kind {
-        UnitEntityKind::WaterMove | UnitEntityKind::WaterCrawl => world
-            .tile(x, y)
-            .is_none_or(|tile| world.solid(x, y) || !world.floor(&tile.floor).unwrap().is_liquid),
-        UnitEntityKind::Legs if def.allow_leg_step => world.tile(x, y).is_none_or(|tile| {
-            tile.leg_solid(
-                world.resolve_block(&tile.block),
-                world.resolve_block(&tile.floor),
-            )
-        }),
-        UnitEntityKind::Crawl => world.tile(x, y).is_none_or(|tile| {
-            tile.leg_solid(
-                world.resolve_block(&tile.block),
-                world.resolve_block(&tile.floor),
-            )
-        }),
-        _ => world.solid(x, y),
+        UnitEntityKind::WaterMove | UnitEntityKind::WaterCrawl => {
+            EntityCollisions::water_solid(world, x, y)
+        }
+        UnitEntityKind::Legs if def.allow_leg_step => EntityCollisions::legs_solid(world, x, y),
+        UnitEntityKind::Crawl => EntityCollisions::legs_solid(world, x, y),
+        _ => EntityCollisions::solid(world, x, y),
     }
 }
 impl Unit {

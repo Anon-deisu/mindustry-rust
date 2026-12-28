@@ -1,12 +1,18 @@
 // Source: core/src/mindustry/game/MapObjectives.java
 use crate::{
-    TilePosition,
-    arc::{graphics::Color, math::Vec2},
+    arc::{
+        graphics::Color,
+        math::{Mathf, Vec2},
+    },
     content::ContentRegistry,
     ctype::ContentValue,
-    graphics::{Pal, draw::{DrawList, FontKind, Primitive}},
+    graphics::{
+        draw::{DrawList, FontKind, Primitive, RawVertex, TextureBinding},
+        Pal,
+    },
     logic::LMarkerControl,
     world::{BlockStore, TILE_SIZE},
+    TilePosition,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -228,6 +234,13 @@ impl ObjectiveMarker {
             _ => None,
         }
     }
+    pub fn texture(&self) -> Option<&TextureReference> {
+        match &self.kind {
+            MarkerKind::Texture(value) => Some(&value.texture.value),
+            MarkerKind::Quad(value) => Some(&value.texture.value),
+            _ => None,
+        }
+    }
     pub fn set_text(&mut self, text: String, fetch: bool, fetch_text: impl FnOnce(&str) -> String) {
         match &mut self.kind {
             MarkerKind::ShapeText(value) => {
@@ -254,6 +267,34 @@ impl ObjectiveMarker {
     /// Quad markers and dynamic texture holders need a renderer-owned texture
     /// resolver and are intentionally left for that backend.
     pub fn draw_world(&self, draw: &mut DrawList, scale_factor: f32, global_time: f32) {
+        self.draw_world_with_resolver(
+            draw,
+            scale_factor,
+            global_time,
+            &mut |texture| match texture {
+                TextureReference::String(name) => TextureBinding::Atlas(name.clone()),
+                TextureReference::Content(content) => {
+                    TextureBinding::Missing(format!("content {:?}", content.key()))
+                }
+                TextureReference::Building(position) => {
+                    TextureBinding::Missing(format!("building {position:?}"))
+                }
+                TextureReference::None => TextureBinding::Missing("null texture".into()),
+            },
+        );
+    }
+
+    /// Draw a marker after the caller has supplied the live texture owner.
+    /// This is the common path for world, light and minimap passes: content
+    /// icons and building framebuffers are resolved by the renderer, while
+    /// this type only translates marker geometry into DrawList primitives.
+    pub fn draw_world_with_resolver(
+        &self,
+        draw: &mut DrawList,
+        scale_factor: f32,
+        global_time: f32,
+        resolve_texture: &mut impl FnMut(&TextureReference) -> TextureBinding,
+    ) {
         draw.z = self.common.draw_layer;
         match &self.kind {
             MarkerKind::ShapeText(value) => {
@@ -271,7 +312,13 @@ impl ObjectiveMarker {
                 );
                 marker_polyline(
                     draw,
-                    marker_points(value.pos.x, value.pos.y, value.sides, (value.radius + 1.0) * scale_factor, value.rotation),
+                    marker_points(
+                        value.pos.x,
+                        value.pos.y,
+                        value.sides,
+                        (value.radius + 1.0) * scale_factor,
+                        value.rotation,
+                    ),
                     scale_factor,
                     value.color,
                 );
@@ -317,9 +364,7 @@ impl ObjectiveMarker {
                     let mut points = Vec::with_capacity((sides + 2) as usize);
                     points.push([value.pos.x, value.pos.y]);
                     for i in 0..=sides {
-                        let angle = value.rotation
-                            + start
-                            + span * i as f32 / sides as f32;
+                        let angle = value.rotation + start + span * i as f32 / sides as f32;
                         points.push([
                             value.pos.x
                                 + crate::arc::math::Mathf::cos_deg(angle)
@@ -392,23 +437,50 @@ impl ObjectiveMarker {
                 );
             }
             MarkerKind::Texture(value) => {
-                if let TextureReference::String(name) = &value.texture.value {
-                    let width = if value.width == 0.0 { 16.0 } else { value.width };
-                    let height = if value.height == 0.0 { 16.0 } else { value.height };
-                    draw.color = value.color;
-                    draw.sprite(
-                        name,
-                        value.pos.x,
-                        value.pos.y,
-                        width * scale_factor,
-                        height * scale_factor,
-                        value.rotation,
-                    );
-                }
+                let width = if value.width == 0.0 {
+                    16.0
+                } else {
+                    value.width
+                };
+                let height = if value.height == 0.0 {
+                    16.0
+                } else {
+                    value.height
+                };
+                draw.color = value.color;
+                draw_texture(
+                    draw,
+                    resolve_texture(&value.texture.value),
+                    value.pos.x,
+                    value.pos.y,
+                    width * scale_factor,
+                    height * scale_factor,
+                    value.rotation,
+                );
             }
-            // A Quad's vertices are atlas UVs and must be submitted through the
-            // renderer that owns the resolved texture page.
-            MarkerKind::Quad(_) => {}
+            MarkerKind::Quad(value) => {
+                let mut vertices = [RawVertex {
+                    position: [0.0; 2],
+                    color: Color::WHITE,
+                    uv: [0.0; 2],
+                    mix: Color::CLEAR,
+                }; 4];
+                for (index, vertex) in vertices.iter_mut().enumerate() {
+                    let offset = index * 6;
+                    vertex.position = [
+                        value.vertices[offset] * scale_factor,
+                        value.vertices[offset + 1] * scale_factor,
+                    ];
+                    vertex.color = packed_color(value.vertices[offset + 2]);
+                    vertex.uv = [value.vertices[offset + 3], value.vertices[offset + 4]];
+                    vertex.mix = packed_color(value.vertices[offset + 5]);
+                }
+                draw.raw_texture_quad(
+                    resolve_texture(&value.texture.value),
+                    vertices,
+                    value.map_region,
+                );
+            }
             // LightMarker overrides drawLight in the source and has no world
             // geometry of its own.
             MarkerKind::Light(_) => {}
@@ -420,41 +492,114 @@ impl ObjectiveMarker {
     /// use their world geometry as the light pass, matching the source's
     /// ObjectiveMarker.drawLight default.
     pub fn draw_light(&self, draw: &mut DrawList, scale_factor: f32, global_time: f32) {
+        self.draw_light_with_resolver(
+            draw,
+            scale_factor,
+            global_time,
+            &mut |texture| match texture {
+                TextureReference::String(name) => TextureBinding::Atlas(name.clone()),
+                TextureReference::Content(content) => {
+                    TextureBinding::Missing(format!("content {:?}", content.key()))
+                }
+                TextureReference::Building(position) => {
+                    TextureBinding::Missing(format!("building {position:?}"))
+                }
+                TextureReference::None => TextureBinding::Missing("null texture".into()),
+            },
+        );
+    }
+    pub fn draw_light_with_resolver(
+        &self,
+        draw: &mut DrawList,
+        scale_factor: f32,
+        global_time: f32,
+        resolve_texture: &mut impl FnMut(&TextureReference) -> TextureBinding,
+    ) {
         match &self.kind {
-            MarkerKind::Point(value) => draw.lights.push(
-                crate::graphics::light_renderer::LightRequest::Circle {
-                    x: value.pos.x,
-                    y: value.pos.y,
-                    radius: value.radius * TILE_SIZE * scale_factor,
-                    color: value.color,
-                    opacity: value.color.a,
-                },
-            ),
-            MarkerKind::Line(value) => draw.lights.push(
-                crate::graphics::light_renderer::LightRequest::Line {
-                    x: value.pos.x,
-                    y: value.pos.y,
-                    x2: value.end_pos.x,
-                    y2: value.end_pos.y,
-                    stroke: value.stroke,
-                    color: value.color1,
-                    opacity: value.color1.a,
-                },
-            ),
-            MarkerKind::Light(value) => draw.lights.push(
-                crate::graphics::light_renderer::LightRequest::Circle {
-                    x: value.pos.x,
-                    y: value.pos.y,
-                    radius: value.radius * TILE_SIZE * scale_factor,
-                    color: value.color,
-                    opacity: value.color.a,
-                },
-            ),
-            MarkerKind::ShapeText(_)
-            | MarkerKind::Shape(_)
-            | MarkerKind::Text(_)
-            | MarkerKind::Texture(_) => self.draw_world(draw, scale_factor, global_time),
-            MarkerKind::Quad(_) => {}
+            MarkerKind::Point(value) => {
+                draw.lights
+                    .push(crate::graphics::light_renderer::LightRequest::Circle {
+                        x: value.pos.x,
+                        y: value.pos.y,
+                        radius: value.radius * TILE_SIZE * scale_factor,
+                        color: value.color,
+                        opacity: value.color.a,
+                        underwater: false,
+                    })
+            }
+            MarkerKind::Line(value) => {
+                draw.lights
+                    .push(crate::graphics::light_renderer::LightRequest::Line {
+                        x: value.pos.x,
+                        y: value.pos.y,
+                        x2: value.end_pos.x,
+                        y2: value.end_pos.y,
+                        stroke: value.stroke,
+                        color: value.color1,
+                        opacity: value.color1.a,
+                        underwater: false,
+                    })
+            }
+            MarkerKind::Light(value) => {
+                draw.lights
+                    .push(crate::graphics::light_renderer::LightRequest::Circle {
+                        x: value.pos.x,
+                        y: value.pos.y,
+                        radius: value.radius * TILE_SIZE * scale_factor,
+                        color: value.color,
+                        opacity: value.color.a,
+                        underwater: false,
+                    })
+            }
+            MarkerKind::ShapeText(_) | MarkerKind::Shape(_) | MarkerKind::Text(_) => {
+                self.draw_world_with_resolver(draw, scale_factor, global_time, resolve_texture)
+            }
+            MarkerKind::Texture(value) => {
+                draw.z = self.common.draw_layer;
+                let width = if value.width == 0.0 {
+                    16.0
+                } else {
+                    value.width
+                };
+                let height = if value.height == 0.0 {
+                    16.0
+                } else {
+                    value.height
+                };
+                draw.color = value.color;
+                draw_texture(
+                    draw,
+                    resolve_texture(&value.texture.value),
+                    value.pos.x,
+                    value.pos.y,
+                    width * scale_factor,
+                    height * scale_factor,
+                    value.rotation,
+                );
+            }
+            MarkerKind::Quad(value) => {
+                let mut vertices = [RawVertex {
+                    position: [0.0; 2],
+                    color: Color::WHITE,
+                    uv: [0.0; 2],
+                    mix: Color::CLEAR,
+                }; 4];
+                for (index, vertex) in vertices.iter_mut().enumerate() {
+                    let offset = index * 6;
+                    vertex.position = [
+                        value.vertices[offset] * scale_factor,
+                        value.vertices[offset + 1] * scale_factor,
+                    ];
+                    vertex.color = packed_color(value.vertices[offset + 2]);
+                    vertex.uv = [value.vertices[offset + 3], value.vertices[offset + 4]];
+                    vertex.mix = packed_color(value.vertices[offset + 5]);
+                }
+                draw.raw_texture_quad(
+                    resolve_texture(&value.texture.value),
+                    vertices,
+                    value.map_region,
+                );
+            }
         }
     }
     pub fn to_json(
@@ -700,6 +845,21 @@ impl ObjectiveMarker {
                                 }
                             }
                         }
+                        Uvi => {
+                            let i = p1 as i32;
+                            if (0..4).contains(&i) {
+                                let offset = i as usize * 6;
+                                // Keep the controlled UV in its logical region
+                                // space. RawTextureQuad maps it into the atlas
+                                // region at submission, like QuadMarker.setUv.
+                                if !p2.is_nan() {
+                                    value.vertices[offset + 3] = Mathf::clamp(p2 as f32);
+                                }
+                                if !p3.is_nan() {
+                                    value.vertices[offset + 4] = Mathf::clamp(p3 as f32);
+                                }
+                            }
+                        }
                         Colori if !p2.is_nan() => {
                             let i = p1 as i32;
                             if (0..4).contains(&i) {
@@ -733,6 +893,102 @@ fn marker_font(flags: i8) -> FontKind {
         FontKind::Outline
     } else {
         FontKind::Default
+    }
+}
+
+fn packed_color(value: f32) -> Color {
+    let mut color = Color::CLEAR;
+    color.set_abgr8888(value);
+    color
+}
+
+fn draw_texture(
+    draw: &mut DrawList,
+    binding: TextureBinding,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    rotation: f32,
+) {
+    match binding {
+        TextureBinding::Atlas(name) => draw.sprite(name, x, y, width, height, rotation),
+        TextureBinding::Standalone(path) => {
+            let half_w = width * 0.5;
+            let half_h = height * 0.5;
+            let mut points = [
+                [x - half_w, y - half_h],
+                [x + half_w, y - half_h],
+                [x + half_w, y + half_h],
+                [x - half_w, y + half_h],
+            ];
+            let (sin, cos) = rotation.to_radians().sin_cos();
+            for point in &mut points {
+                let dx = point[0] - x;
+                let dy = point[1] - y;
+                *point = [x + dx * cos - dy * sin, y + dx * sin + dy * cos];
+            }
+            draw.raw_texture_quad(
+                TextureBinding::Standalone(path),
+                [
+                    RawVertex {
+                        position: points[0],
+                        color: draw.color,
+                        uv: [0.0, 0.0],
+                        mix: draw.mix,
+                    },
+                    RawVertex {
+                        position: points[1],
+                        color: draw.color,
+                        uv: [1.0, 0.0],
+                        mix: draw.mix,
+                    },
+                    RawVertex {
+                        position: points[2],
+                        color: draw.color,
+                        uv: [1.0, 1.0],
+                        mix: draw.mix,
+                    },
+                    RawVertex {
+                        position: points[3],
+                        color: draw.color,
+                        uv: [0.0, 1.0],
+                        mix: draw.mix,
+                    },
+                ],
+                false,
+            );
+        }
+        TextureBinding::Missing(reason) => draw.raw_texture_quad(
+            TextureBinding::Missing(reason),
+            [
+                RawVertex {
+                    position: [x - width * 0.5, y - height * 0.5],
+                    color: draw.color,
+                    uv: [0.0, 0.0],
+                    mix: draw.mix,
+                },
+                RawVertex {
+                    position: [x + width * 0.5, y - height * 0.5],
+                    color: draw.color,
+                    uv: [1.0, 0.0],
+                    mix: draw.mix,
+                },
+                RawVertex {
+                    position: [x + width * 0.5, y + height * 0.5],
+                    color: draw.color,
+                    uv: [1.0, 1.0],
+                    mix: draw.mix,
+                },
+                RawVertex {
+                    position: [x - width * 0.5, y + height * 0.5],
+                    color: draw.color,
+                    uv: [0.0, 1.0],
+                    mix: draw.mix,
+                },
+            ],
+            false,
+        ),
     }
 }
 
@@ -776,18 +1032,10 @@ fn marker_arc(
     let count = sides.max(1);
     let points = (0..=count)
         .map(|index| {
-            let angle = marker.rotation
-                + start
-                + span * index as f32 / count as f32;
+            let angle = marker.rotation + start + span * index as f32 / count as f32;
             [
-                marker.pos.x
-                    + crate::arc::math::Mathf::cos_deg(angle)
-                        * radius
-                        * scale_factor,
-                marker.pos.y
-                    + crate::arc::math::Mathf::sin_deg(angle)
-                        * radius
-                        * scale_factor,
+                marker.pos.x + crate::arc::math::Mathf::cos_deg(angle) * radius * scale_factor,
+                marker.pos.y + crate::arc::math::Mathf::sin_deg(angle) * radius * scale_factor,
             ]
         })
         .collect::<Vec<_>>();
@@ -808,5 +1056,33 @@ fn bitmask(flags: &mut i8, mask: i8, value: bool) {
         *flags |= mask;
     } else {
         *flags &= !mask;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quad_uvi_updates_draw_submission_uvs() {
+        let mut marker = ObjectiveMarker::new(MarkerKind::Quad(QuadMarker::default()));
+        marker.control(LMarkerControl::Uvi, 2.0, 0.35, 0.8);
+        marker.control(LMarkerControl::Uvi, 0.0, f64::NAN, 1.25);
+
+        let mut draw = DrawList::new();
+        marker.draw_world_with_resolver(&mut draw, 1.0, 0.0, &mut |_| {
+            TextureBinding::Atlas("white".into())
+        });
+        let Primitive::RawTextureQuad {
+            vertices,
+            map_region,
+            ..
+        } = &draw.commands[0].primitive
+        else {
+            panic!("Quad marker must submit a textured quad");
+        };
+        assert!(*map_region);
+        assert_eq!(vertices[2].uv, [0.35, 0.8]);
+        assert_eq!(vertices[0].uv, [0.0, 1.0]);
     }
 }

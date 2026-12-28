@@ -2,6 +2,7 @@
 use super::{
     mod_source,
     mods::{LoadedMod, ModLoadFailure, ModLoadReport, Mods},
+    script_host::{self, HostEventHub, HostRuntime},
 };
 use boa_engine::{Context, JsError, JsObject, JsResult, JsString, JsValue, NativeFunction, Source};
 use serde::Deserialize;
@@ -32,6 +33,7 @@ pub struct Scripts {
     context: Context,
     errored: bool,
     current_mod: Option<String>,
+    event_hub: HostEventHub,
 }
 
 impl Scripts {
@@ -40,11 +42,18 @@ impl Scripts {
         context
             .eval(Source::from_bytes(include_str!("scripts_bootstrap.js")))
             .map_err(|error| script_error("global.js", error))?;
-        Ok(Self {
+        let mut scripts = Self {
             context,
             errored: false,
             current_mod: None,
-        })
+            event_hub: HostEventHub::default(),
+        };
+        for (name, arity, function) in script_host::functions() {
+            scripts
+                .register_function(name, arity, function)
+                .map_err(|error| script_error("native-host", error))?;
+        }
+        Ok(scripts)
     }
     pub fn context(&mut self) -> &mut Context {
         &mut self.context
@@ -54,6 +63,9 @@ impl Scripts {
     }
     pub fn current_mod(&self) -> Option<&str> {
         self.current_mod.as_deref()
+    }
+    pub fn event_hub(&self) -> HostEventHub {
+        self.event_hub.clone()
     }
     pub fn register_function(
         &mut self,
@@ -127,6 +139,53 @@ impl Scripts {
             Ok(value) => value,
             Err(error) => error.message,
         }
+    }
+    /// Evaluates a server/desktop console command while borrowing the actual
+    /// application runtime.  No detached snapshot or synthetic globals are
+    /// installed: every Vars/Core lookup reaches the supplied provider.
+    pub fn run_console_with_runtime(
+        &mut self,
+        text: &str,
+        runtime: &mut dyn HostRuntime,
+    ) -> String {
+        script_host::with_runtime(runtime, || self.run_console(text))
+    }
+    pub fn load_mods_with_runtime(
+        &mut self,
+        mods: &Mods,
+        runtime: &mut dyn HostRuntime,
+    ) -> Result<ModLoadReport, ScriptError> {
+        script_host::with_runtime(runtime, || self.load_mods(mods))
+    }
+    pub fn pump_events(&mut self, runtime: &mut dyn HostRuntime) -> Result<(), ScriptError> {
+        let events = runtime.drain_events().map_err(|error| ScriptError {
+            file: "event".into(),
+            message: error.to_string(),
+        })?;
+        let result = script_host::with_runtime(runtime, || {
+            script_host::dispatch_events(&mut self.context, &self.event_hub, events)
+        })
+        .map_err(|error| script_error("event", error));
+        self.context.clear_kept_objects();
+        if result.is_err() {
+            self.errored = true;
+        }
+        result
+    }
+    pub fn dispatch_host_event(
+        &mut self,
+        runtime: &mut dyn HostRuntime,
+        event: script_host::HostEvent,
+    ) -> Result<(), ScriptError> {
+        let result = script_host::with_runtime(runtime, || {
+            script_host::dispatch_events(&mut self.context, &self.event_hub, [event])
+        })
+        .map_err(|error| script_error("event", error));
+        self.context.clear_kept_objects();
+        if result.is_err() {
+            self.errored = true;
+        }
+        result
     }
     pub fn eval(&mut self, script: &str, file: &str) -> Result<JsValue, ScriptError> {
         self.context

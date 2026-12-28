@@ -40,6 +40,9 @@ impl EntityHandle {
     pub fn reference_count(&self) -> usize {
         Rc::strong_count(&self.current_id)
     }
+    pub fn allocation_id(&self) -> usize {
+        Rc::as_ptr(&self.current_id) as usize
+    }
 }
 impl PartialEq for EntityHandle {
     fn eq(&self, other: &Self) -> bool {

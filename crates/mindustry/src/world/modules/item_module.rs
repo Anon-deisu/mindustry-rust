@@ -26,6 +26,11 @@ struct ItemData {
 }
 
 impl ItemModule {
+    /// Stable Java-object identity for a retained host handle. Clones of this
+    /// module share the same Rc-backed inventory allocation.
+    pub fn allocation_id(&self) -> usize {
+        Rc::as_ptr(&self.data) as usize
+    }
     pub fn new(content_count: usize) -> Self {
         Self {
             data: Rc::new(RefCell::new(ItemData {

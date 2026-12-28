@@ -434,3 +434,21 @@ impl BuildTurretBuild {
         Ok(())
     }
 }
+
+impl crate::world::blocks::control_block::ControlBlock for BuildTurretBuild {
+    fn unit_id(&self) -> Option<crate::EntityId> {
+        Some(self.unit.id())
+    }
+
+    fn can_control(&self) -> bool {
+        true
+    }
+}
+
+impl crate::world::blocks::rot_block::RotBlock for BuildTurretBuild {
+    fn build_rotation(&self, _building: &Building) -> f32 {
+        // `update_tile` mirrors the proxy BlockUnit's continuous rotation into
+        // BaseTurretBuild before any RotBlock consumer reads it.
+        self.base.build_rotation()
+    }
+}

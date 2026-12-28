@@ -162,24 +162,24 @@ impl Renderer {
                 (LogicDefinition::Canvas(config), LogicState::Canvas(state)) => {
                     if draw_displays {
                         let dirty = state.update_texture(config, false);
-                        if dirty || !self.logic_gpu.canvases.contains(&building.object_id) {
+                        if dirty || !self.logic_gpu.canvases.contains(&building.id) {
                             let image = state.texture.as_ref().unwrap();
                             self.upload_logic_rgba(
-                                &format!("canvas-{}", building.object_id),
+                                &format!("canvas-{}", building.id),
                                 image.width as u32,
                                 image.height as u32,
                                 &image.rgba,
                             )?;
-                            self.logic_gpu.canvases.insert(building.object_id);
+                            self.logic_gpu.canvases.insert(building.id);
                         }
-                        self.logic_gpu.payload_canvases.insert(building.object_id);
+                        self.logic_gpu.payload_canvases.insert(building.id);
                     }
                     state.draw(
                         config,
                         building,
                         block,
                         draw_displays,
-                        &format!("canvas-{}", building.object_id),
+                        &format!("canvas-{}", building.id),
                         self,
                         draw,
                     );
@@ -247,6 +247,61 @@ impl Renderer {
             _ => None,
         };
         self.process_original_display(world, units, &root, geometry.as_ref(), &mut HashMap::new())
+    }
+
+    /// TextureMarker.prepareTexture calls ensureBuffer directly on a tileable
+    /// display's root, even when the group exceeds the normal draw-size limit.
+    /// Allocate that marker-owned view first, then process the same root queue
+    /// and image dependencies as the regular display path.
+    pub(super) fn prepare_marker_logic_display(
+        &mut self,
+        world: &mut World,
+        units: &mut UnitWorld,
+        reference: &BuildingRef,
+        force_tileable_buffer: bool,
+    ) -> Result<Option<BufferKey>, Box<dyn Error>> {
+        let receiver = logic_state(world, units, reference);
+        let Some(root) = receiver.display().map(|state| state.root.clone()) else {
+            return Ok(None);
+        };
+        let needs_buffer = force_tileable_buffer
+            && matches!(
+                logic_state(world, units, &root),
+                LogicState::TileableDisplay(state) if state.buffer.is_none()
+            );
+        if needs_buffer {
+            let initialized =
+                with_logic_building(world, units, &root, |building, state, world, _| {
+                    let definition =
+                        world.processors.definitions[&building.block.object_id()].borrow();
+                    let LogicDefinition::TileableDisplay(definition) = &*definition else {
+                        unreachable!("Tileable display root retains its definition");
+                    };
+                    let LogicState::TileableDisplay(state) = state else {
+                        unreachable!("Tileable display root retains its state");
+                    };
+                    state.ensure_buffer(definition)
+                });
+            if let Some(initialized) = initialized {
+                let key = BufferKey(initialized.buffer.id);
+                let size = [
+                    initialized.buffer.width as u32,
+                    initialized.buffer.height as u32,
+                ];
+                self.create_logic_buffer(
+                    key,
+                    initialized.buffer.clone(),
+                    initialized.background_color,
+                )?;
+                let mut previous = DrawList::new();
+                initialized.draw_previous(&mut previous);
+                self.render_commands_to_fbo(size, &previous)?;
+                for previous in &initialized.previous {
+                    previous.buffer.dispose();
+                }
+            }
+        }
+        self.prepare_original_logic_display(world, units, &root)
     }
 
     fn process_original_display(
@@ -385,7 +440,7 @@ impl Renderer {
                 }
             }
             LogicState::Canvas(state) if state.texture.is_some() => {
-                self.logic_gpu.payload_canvases.insert(building.object_id);
+                self.logic_gpu.payload_canvases.insert(building.id);
             }
             LogicState::TileableDisplay(state) => {
                 if let Some(buffer) = &state.buffer {

@@ -36,7 +36,7 @@ pub use liquid_stack::LiquidStack;
 pub use map_locales::MapLocales;
 pub use payload_seq::PayloadSeq;
 pub use payload_stack::PayloadStack;
-pub use planet::{Planet, PlanetData, PlanetGeneratorKind};
+pub use planet::{Planet, PlanetData, PlanetGeneratorKind, RuleSetter};
 pub use publishable::Publishable;
 pub use sector::SectorId;
 pub use sector_difficulty::SectorDifficulty;

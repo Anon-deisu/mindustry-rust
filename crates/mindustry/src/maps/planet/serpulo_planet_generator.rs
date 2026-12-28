@@ -29,6 +29,7 @@ use std::{
 pub static INDIRECT_PATHS: AtomicBool = AtomicBool::new(false);
 pub static GEN_LAKES: AtomicBool = AtomicBool::new(false);
 
+#[derive(Clone)]
 pub struct SerpuloPlanetGenerator {
     pub base: PlanetGenerator,
     pub basegen: BaseGenerator,

@@ -37,4 +37,9 @@ impl UnitPayload {
         let mut overlay = self.overlay.borrow_mut();
         overlay.time = (overlay.time - delta / Self::OVERLAY_DURATION).max(0.0);
     }
+
+    /// UnitPayload.contentEquals compares the concrete unit type.
+    pub fn content_equals(&self, other: &Self) -> bool {
+        self.unit.type_id == other.unit.type_id
+    }
 }

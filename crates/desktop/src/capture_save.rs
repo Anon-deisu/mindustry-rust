@@ -145,6 +145,8 @@ impl crate::Application {
                 icons: regions.content_icons,
             }),
             events: self.simulation_events.clone(),
+            script_runtime: None,
+            script_bundle: None,
             net: &mut self.net,
             net_server: &mut self.net_server,
             net_client: Some(&mut self.net_client),

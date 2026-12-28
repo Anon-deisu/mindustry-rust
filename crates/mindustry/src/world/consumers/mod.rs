@@ -9,6 +9,7 @@ pub use requirement_array::{
     empty_payload_requirements,
 };
 pub mod consume_coolant;
+pub mod consume_dynamic;
 pub mod consume_item_efficiency;
 pub mod consume_item_explode;
 pub mod consume_item_explosive;
@@ -24,6 +25,10 @@ pub mod consume_power;
 pub mod landing_pad_liquid;
 pub use consume::{Consume, ConsumeMultiplier, Consumer, ConsumerContext, ConsumptionState};
 pub use consume_coolant::ConsumeCoolant;
+pub use consume_dynamic::{
+    ConsumeItemDynamic, ConsumeLiquidsDynamic, ConsumePayloadDynamic, ConsumePayloadFilter,
+    ConsumePayloads,
+};
 pub use consume_item_efficiency::ConsumeItemEfficiency;
 pub use consume_item_explode::{ConsumeItemExplode, ConsumeItemExplodeContext};
 pub use consume_item_explosive::ConsumeItemExplosive;
@@ -36,6 +41,7 @@ pub use consume_liquid_filter::ConsumeLiquidFilter;
 pub use consume_liquid_flammable::ConsumeLiquidFlammable;
 pub use consume_liquids::ConsumeLiquids;
 pub use consume_power::ConsumePower;
+pub use consume_power::ConsumePowerDynamic;
 pub use landing_pad_liquid::LandingPadLiquid;
 
 pub mod consume_item_charged;

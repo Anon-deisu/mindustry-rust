@@ -1,9 +1,10 @@
 // Source: core/src/mindustry/world/consumers/Consume.java
 use super::{
-    ConsumeCoolant, ConsumeItemCharged, ConsumeItemEfficiency, ConsumeItemExplode,
-    ConsumeItemExplosive, ConsumeItemFilter, ConsumeItemFlammable, ConsumeItemList,
-    ConsumeItemRadioactive, ConsumeItems, ConsumeLiquid, ConsumeLiquidFilter,
-    ConsumeLiquidFlammable, ConsumeLiquids, ConsumePower, LandingPadLiquid,
+    ConsumeCoolant, ConsumeItemCharged, ConsumeItemDynamic, ConsumeItemEfficiency,
+    ConsumeItemExplode, ConsumeItemExplosive, ConsumeItemFilter, ConsumeItemFlammable,
+    ConsumeItemList, ConsumeItemRadioactive, ConsumeItems, ConsumeLiquid, ConsumeLiquidFilter,
+    ConsumeLiquidFlammable, ConsumeLiquids, ConsumeLiquidsDynamic, ConsumePayloadDynamic,
+    ConsumePayloadFilter, ConsumePayloads, ConsumePower, ConsumePowerDynamic, LandingPadLiquid,
 };
 use crate::world::{Block, Building};
 use crate::{
@@ -87,9 +88,15 @@ impl ConsumptionState {
 pub enum Consumer {
     LandingPadLiquid(LandingPadLiquid),
     Power(ConsumePower),
+    PowerDynamic(ConsumePowerDynamic),
     Items(ConsumeItems),
+    ItemDynamic(ConsumeItemDynamic),
     Liquid(ConsumeLiquid),
     Liquids(ConsumeLiquids),
+    LiquidsDynamic(ConsumeLiquidsDynamic),
+    PayloadDynamic(ConsumePayloadDynamic),
+    Payloads(ConsumePayloads),
+    PayloadFilter(ConsumePayloadFilter),
     ItemFilter(ConsumeItemFilter),
     ItemEfficiency(ConsumeItemEfficiency),
     ItemExplode(ConsumeItemExplode),
@@ -222,6 +229,20 @@ impl Consumer {
                     stats.add_number(Stat::POWER_USE, c.usage * 60.0, StatUnit::POWER_SECOND);
                 }
             }
+            Self::PowerDynamic(c) => {
+                if c.displayed_power_usage != 0.0 {
+                    stats.add_number(
+                        Stat::POWER_USE,
+                        c.displayed_power_usage * 60.0,
+                        StatUnit::POWER_SECOND,
+                    );
+                }
+            }
+            Self::ItemDynamic(_)
+            | Self::LiquidsDynamic(_)
+            | Self::PayloadDynamic(_)
+            | Self::Payloads(_)
+            | Self::PayloadFilter(_) => {}
             Self::Items(c) => stats.add(
                 stat,
                 stat_values::required_items(
@@ -335,9 +356,15 @@ impl Consumer {
         match self {
             Self::LandingPadLiquid(c) => &c.liquid.base,
             Self::Power(c) => &c.base,
+            Self::PowerDynamic(c) => &c.power.base,
             Self::Items(c) => &c.base,
+            Self::ItemDynamic(c) => &c.base,
             Self::Liquid(c) => &c.base,
             Self::Liquids(c) => &c.base,
+            Self::LiquidsDynamic(c) => &c.base,
+            Self::PayloadDynamic(c) => &c.base,
+            Self::Payloads(c) => &c.base,
+            Self::PayloadFilter(c) => &c.base,
             Self::ItemFilter(c) => &c.base,
             Self::ItemEfficiency(c) => &c.filter.base,
             Self::ItemExplode(c) => &c.base,
@@ -358,9 +385,15 @@ impl Consumer {
         match self {
             Self::LandingPadLiquid(c) => &mut c.liquid.base,
             Self::Power(c) => &mut c.base,
+            Self::PowerDynamic(c) => &mut c.power.base,
             Self::Items(c) => &mut c.base,
+            Self::ItemDynamic(c) => &mut c.base,
             Self::Liquid(c) => &mut c.base,
             Self::Liquids(c) => &mut c.base,
+            Self::LiquidsDynamic(c) => &mut c.base,
+            Self::PayloadDynamic(c) => &mut c.base,
+            Self::Payloads(c) => &mut c.base,
+            Self::PayloadFilter(c) => &mut c.base,
             Self::ItemFilter(c) => &mut c.base,
             Self::ItemEfficiency(c) => &mut c.filter.base,
             Self::ItemExplode(c) => &mut c.base,
@@ -375,15 +408,22 @@ impl Consumer {
         }
     }
     pub fn is_power(&self) -> bool {
-        matches!(self, Self::Power(_))
+        matches!(self, Self::Power(_) | Self::PowerDynamic(_))
     }
     pub fn apply(&self, block: &mut Block, content: ConsumerContext<'_>) {
         match self {
             Self::LandingPadLiquid(c) => c.liquid.apply(block),
             Self::Power(c) => c.apply(block),
+            Self::PowerDynamic(c) => c.power.apply(block),
             Self::Items(c) => c.apply(block),
+            Self::ItemDynamic(_) => {
+                block.has_items = true;
+                block.accepts_items = true;
+            }
             Self::Liquid(c) => c.apply(block),
             Self::Liquids(c) => c.apply(block),
+            Self::LiquidsDynamic(_) => block.has_liquids = true,
+            Self::PayloadDynamic(_) | Self::Payloads(_) | Self::PayloadFilter(_) => {}
             Self::ItemFilter(c) => c.apply(block, content.items),
             Self::ItemEfficiency(c) => c.filter.apply(block, content.items),
             Self::ItemExplode(c) => c.apply(block),
@@ -407,6 +447,14 @@ impl Consumer {
         match self {
             Self::LandingPadLiquid(c) => c.efficiency(build),
             Self::Power(c) => c.efficiency(build),
+            Self::PowerDynamic(c) => c.power.efficiency(build),
+            // These consumers' concrete owner data is evaluated once in the
+            // shared ConsumptionInputs pass below the canonical consumer list.
+            Self::ItemDynamic(_)
+            | Self::LiquidsDynamic(_)
+            | Self::PayloadDynamic(_)
+            | Self::Payloads(_)
+            | Self::PayloadFilter(_) => 1.0,
             Self::ItemExplode(c) => c.efficiency(build),
             Self::Items(c) => c.efficiency(build, state.trigger_valid),
             Self::Liquid(c) => c.efficiency(build, delta, state.efficiency_scale),
@@ -440,7 +488,13 @@ impl Consumer {
             Self::LiquidFlammable(c) => c.update(build, delta, content.liquids),
             Self::Coolant(c) => c.update(build, delta, content.liquids),
             Self::Power(_)
+            | Self::PowerDynamic(_)
             | Self::Items(_)
+            | Self::ItemDynamic(_)
+            | Self::LiquidsDynamic(_)
+            | Self::PayloadDynamic(_)
+            | Self::Payloads(_)
+            | Self::PayloadFilter(_)
             | Self::ItemFilter(_)
             | Self::ItemEfficiency(_)
             | Self::ItemFlammable(_)

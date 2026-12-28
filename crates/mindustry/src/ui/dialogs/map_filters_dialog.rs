@@ -39,11 +39,13 @@ pub struct MapFiltersDialog {
     scale: f32,
     pointer: [f32; 2],
     pressed: Option<Hit>,
+    right_pressed: bool,
 }
 impl MapFiltersDialog {
     pub fn show(&mut self) {
         self.shown = true;
         self.planets_shown = false;
+        self.right_pressed = false;
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
@@ -51,8 +53,10 @@ impl MapFiltersDialog {
         self.scale = scale;
         self.shown = false;
         self.planets_shown = false;
+        self.right_pressed = false;
     }
     fn hide(&mut self) {
+        self.right_pressed = false;
         if self.planets_shown {
             self.planets_shown = false;
         } else {
@@ -220,6 +224,18 @@ impl MapFiltersDialog {
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => self.hide(),
+            // The Java planet button's right-click listener fires only once
+            // the pointer is released over the same button.
+            UiInput::PointerRightDown => {
+                self.right_pressed = self.hit(settings, modes, planets) == Some(Hit::PlanetOpen);
+            }
+            UiInput::PointerRightUp => {
+                if self.right_pressed && self.hit(settings, modes, planets) == Some(Hit::PlanetOpen)
+                {
+                    self.clear_planets(settings, planets);
+                }
+                self.right_pressed = false;
+            }
             UiInput::PointerDown => self.pressed = self.hit(settings, modes, planets),
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();

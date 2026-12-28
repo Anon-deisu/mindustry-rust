@@ -120,6 +120,16 @@ fn scan_consumer(g: &mut Graph, owner: Node, consumer: &crate::world::consumers:
             Consumer::Liquids(value) => {
                 scan_requirement_array(g, node, &value.liquids, |_, _, _| {})
             }
+            Consumer::Payloads(value) => {
+                scan_requirement_array(g, node, &value.payloads, scan_payload_requirement)
+            }
+            Consumer::PayloadFilter(value) => {
+                for content in &value.fitting {
+                    if let crate::world::blocks::payloads::PayloadContent::Block(block) = content {
+                        g.block(node, block);
+                    }
+                }
+            }
             _ => {}
         }
     }

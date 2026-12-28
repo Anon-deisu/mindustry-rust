@@ -27,6 +27,8 @@ pub enum DesktopInputEvent {
 }
 pub struct DesktopInput {
     pub handler: InputHandler,
+    /// OverlayRenderer.buildFade is advanced during the native top-overlay pass.
+    pub build_fade: f32,
     pub mode: PlaceMode,
     pub cursor_x: i32,
     pub cursor_y: i32,
@@ -62,6 +64,7 @@ impl Default for DesktopInput {
     fn default() -> Self {
         Self {
             handler: InputHandler::default(),
+            build_fade: 0.0,
             mode: PlaceMode::None,
             cursor_x: 0,
             cursor_y: 0,
@@ -156,6 +159,8 @@ impl DesktopInput {
                 self.handler.logic_cam_speed,
                 delta,
             );
+        } else {
+            self.handler.logic_cutscene_zoom = -1.0;
         }
         // InputHandler.update and DesktopInput.update each query the predicates.
         if self.handler.locked(renderer_is_cutscene) {

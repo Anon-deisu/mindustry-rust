@@ -1672,6 +1672,7 @@ impl Logic {
                             &mut self.world,
                             &mut self.units,
                             &mut self.combat,
+                            &mut self.weather,
                             &mut frame,
                             id,
                             delta,
@@ -2021,7 +2022,12 @@ pub fn effect_parent(
                 {
                     Some(units.resolve_ref(world, &state.unit, None).rotation)
                 } else {
-                    world.defense.turrets.build_rotation(id)
+                    world
+                        .defense
+                        .turrets
+                        .build_rotation(id, building)
+                        .or_else(|| world.logistics.build_rotation(building))
+                        .or_else(|| world.payloads.build_rotation(building))
                 }
             }),
         });

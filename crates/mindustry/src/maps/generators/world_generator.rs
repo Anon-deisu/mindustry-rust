@@ -31,20 +31,59 @@ impl PlanetGeneratorRuntime {
             PlanetGeneratorKind::Erekir => Self::Erekir(ErekirPlanetGenerator::new()),
             PlanetGeneratorKind::Tantros => Self::Tantros(TantrosPlanetGenerator::new()),
             PlanetGeneratorKind::Asteroid {
+                base_seed,
+                seed,
                 min,
                 max,
+                octaves,
+                foct,
+                rad_min,
+                rad_max,
+                persistence,
+                scale,
+                mag,
+                thresh,
+                fmag,
+                fscl,
+                fper,
+                stone_chance,
+                thorium_scl,
+                copper_scale,
+                lead_scale,
+                graphite_scale,
+                beryllium_scale,
                 carbon_chance,
                 ice_chance,
                 beryl_chance,
                 ferric_chance,
             } => {
                 let mut generator = AsteroidGenerator::default();
+                generator.base.base_seed = base_seed;
+                generator.base.seed = seed;
+                generator.seed = seed;
                 generator.min = min;
                 generator.max = max;
+                generator.octaves = octaves;
+                generator.foct = foct;
+                generator.rad_min = rad_min;
+                generator.rad_max = rad_max;
+                generator.persistence = persistence;
+                generator.scale = scale;
+                generator.mag = mag;
+                generator.thresh = thresh;
+                generator.fmag = fmag;
+                generator.fscl = fscl;
+                generator.fper = fper;
+                generator.stone_chance = stone_chance;
                 generator.carbon_chance = carbon_chance;
                 generator.ice_chance = ice_chance;
                 generator.beryl_chance = beryl_chance;
                 generator.ferric_chance = ferric_chance;
+                generator.thorium_scl = thorium_scl;
+                generator.copper_scale = copper_scale;
+                generator.lead_scale = lead_scale;
+                generator.graphite_scale = graphite_scale;
+                generator.beryllium_scale = beryllium_scale;
                 Self::Asteroid(generator)
             }
         }

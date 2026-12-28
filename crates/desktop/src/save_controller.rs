@@ -525,12 +525,7 @@ impl super::Application {
                             < 2)
                         .then(|| "@map.nospawn.pvp".to_owned())
                     } else if rules.attack_mode
-                        && self
-                            .logic
-                            .state
-                            .teams
-                            .cores(rules.wave_team)
-                            .is_empty()
+                        && self.logic.state.teams.cores(rules.wave_team).is_empty()
                     {
                         let team = Team::get(i32::from(rules.wave_team));
                         Some(self.ui.bundle.format(

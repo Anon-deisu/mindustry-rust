@@ -252,6 +252,19 @@ pub struct PayloadRuntime {
     pub events: Vec<super::update::PayloadEvent>,
 }
 impl PayloadRuntime {
+    /// RotBlock dispatch for a carried payload building that is currently
+    /// published in the live payload state table.
+    pub fn build_rotation(&self, building: &Building) -> Option<f32> {
+        match self.states.get(&building.id) {
+            Some(PayloadState::Extra(
+                super::extra_runtime::PayloadExtraState::MassDriver(state),
+            )) => Some(crate::world::blocks::rot_block::RotBlock::build_rotation(
+                state, building,
+            )),
+            _ => None,
+        }
+    }
+
     /// UnitBlock subclasses use their concrete shouldConsume override for
     /// ambient loops. Falling back to Building.should_consume() keeps a unit
     /// factory audible while it has no plan or is already carrying a payload.

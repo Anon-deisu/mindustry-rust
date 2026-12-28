@@ -9,6 +9,16 @@ use crate::arc::{graphics::Color, math::Mathf};
 pub struct Drawf;
 
 impl Drawf {
+    /// Java `Drawf.underwater(Runnable)`: queue the body as a deferred
+    /// underwater draw.  FloorRenderer expands the marked commands once for
+    /// each visible liquid cache layer after floor registration completes.
+    pub fn underwater(draw: &mut DrawList, run: impl FnOnce(&mut DrawList)) {
+        let previous = draw.underwater;
+        draw.underwater = true;
+        run(draw);
+        draw.underwater = previous;
+    }
+
     /// ArmorPlateAbility's Shaders.armor pass. `time` is the already scaled
     /// source shader time, not world ticks.
     pub fn unit_armor(
@@ -117,6 +127,7 @@ impl Drawf {
                 radius,
                 color,
                 opacity,
+                underwater: draw.underwater,
             });
     }
     pub fn light_line(
@@ -137,6 +148,7 @@ impl Drawf {
             stroke,
             color,
             opacity,
+            underwater: draw.underwater,
         });
     }
     pub fn laser_edge(

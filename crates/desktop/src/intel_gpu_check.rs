@@ -5,11 +5,7 @@
 //! `OS.isWindows` branch.  It lets the launcher report the OpenGL 3 fallback
 //! on the same launch where the vendor string was observed.
 
-use std::{
-    fs,
-    path::Path,
-    sync::OnceLock,
-};
+use std::{fs, path::Path, sync::OnceLock};
 
 static WAS_INTEL: OnceLock<bool> = OnceLock::new();
 
@@ -28,7 +24,10 @@ pub fn init(vendor: &str, marker: &Path) {
         Ok(())
     };
     if let Err(error) = result {
-        eprintln!("[GL] Failed to update Intel GPU marker {}: {error}", marker.display());
+        eprintln!(
+            "[GL] Failed to update Intel GPU marker {}: {error}",
+            marker.display()
+        );
     }
 }
 
@@ -42,9 +41,7 @@ pub fn was_intel(marker: &Path) -> bool {
         Ok(value) => value == "1",
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => {
-            eprintln!(
-                "[GL] Failed to check whether the last launch used an Intel GPU: {error}"
-            );
+            eprintln!("[GL] Failed to check whether the last launch used an Intel GPU: {error}");
             false
         }
     })

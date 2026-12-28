@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/ui/dialogs/CustomGameDialog.java
 use super::{map_list_dialog::MapListDialog, map_play_dialog::MapPlayDialog};
+use crate::arc::settings::Settings;
 use crate::ui::{Bundle, Styles, UiAction, UiInput};
 use crate::{graphics::draw::DrawList, maps::Map};
 
@@ -29,7 +30,7 @@ impl CustomGameDialog {
         self.list.resize(width, height, scale);
         self.play.resize(width, height, scale);
     }
-    pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<UiAction> {
+    pub fn input(&mut self, event: UiInput, bundle: &Bundle, settings: &Settings) -> Vec<UiAction> {
         if self.play.shown {
             let actions = self.play.input(event, bundle);
             if actions
@@ -43,7 +44,8 @@ impl CustomGameDialog {
         if let Some(index) = self.list.input(event) {
             let map = self.list.maps[index].clone();
             let preview = self.list.previews.get(&map.reference()).cloned();
-            self.play.show(map, preview);
+            let high_score = settings.get_int_or(&map.high_score_key(), 0);
+            self.play.show(map, preview, high_score);
         }
         Vec::new()
     }

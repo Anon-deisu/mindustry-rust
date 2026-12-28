@@ -9,6 +9,23 @@ pub struct ConsumePower {
     pub capacity: f32,
     pub buffered: bool,
 }
+
+/// Source: ConsumePowerDynamic.java. Its requested amount is evaluated by the
+/// concrete owner (the only stock owner is PayloadLoader); the consumer object
+/// still participates in normal block initialization and power accounting.
+#[derive(Clone, Debug)]
+pub struct ConsumePowerDynamic {
+    pub power: ConsumePower,
+    pub displayed_power_usage: f32,
+}
+impl ConsumePowerDynamic {
+    pub fn new(displayed_power_usage: f32) -> Self {
+        Self {
+            power: ConsumePower::new(0.0, 0.0, false),
+            displayed_power_usage,
+        }
+    }
+}
 impl ConsumePower {
     pub fn new(usage: f32, capacity: f32, buffered: bool) -> Self {
         Self {

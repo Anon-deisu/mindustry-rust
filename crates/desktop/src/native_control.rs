@@ -41,6 +41,8 @@ impl ControlEventHandler for NativeControlHost<'_> {
             announcements: Some(self.announcements.clone()),
             announcement_text: Some(self.announcement_text),
             events: scope.events.clone(),
+            script_runtime: None,
+            script_bundle: None,
             net: scope.net,
             net_server: self.net_server,
             net_client: Some(self.net_client),

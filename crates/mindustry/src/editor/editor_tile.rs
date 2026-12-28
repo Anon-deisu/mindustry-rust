@@ -8,7 +8,7 @@ use crate::{
     entities::{CombatWorld, UnitCombatAccess},
     world::{
         BlockKind, Building, Tile, TileRef,
-        blocks::environment::{EnvironmentBlock, EnvironmentRuntime},
+        blocks::environment::EnvironmentRuntime,
     },
 };
 
@@ -97,12 +97,8 @@ impl EditorTile {
         ));
         world.set_overlay_ref_with_context(x, y, overlay, access, frame);
         world.floor_changes = world.floor_changes.wrapping_add(1);
-        let tile = world.tiles.getn_mut(x, y);
-        if let Some(definition) = world.environment.definitions.get(&tile.overlay.object_id()) {
-            if let EnvironmentBlock::ColoredFloor(config) = &*definition.borrow() {
-                config.floor_changed(tile);
-            }
-        }
+        let tile_ref = world.tiles.getn(x, y).object_ref();
+        EnvironmentRuntime::overlay_changed_on_tile(world, &tile_ref);
     }
 
     pub fn set_block(

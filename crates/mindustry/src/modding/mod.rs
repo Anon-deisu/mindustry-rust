@@ -28,6 +28,7 @@ mod patch_patterns;
 mod patch_production;
 mod patch_turrets;
 pub mod scripts;
+pub mod script_host;
 
 pub use mod_listing::{ModListing, ModRelease};
 pub use mods::{LoadedMod, ModMeta, ModState, Mods, resolve_dependencies};

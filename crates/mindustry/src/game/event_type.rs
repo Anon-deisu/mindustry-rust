@@ -262,6 +262,11 @@ event!(UnitChangeEvent {
     player: EntityHandle,
     unit: Option<crate::entities::unit_ref::UnitRef>
 });
+event!(ConnectionEvent { connection: crate::net::net_connection::NetConnectionRef });
+event!(ConnectPacketEvent {
+    connection: crate::net::net_connection::NetConnectionRef,
+    packet: crate::net::packets::ConnectPacketRef
+});
 event!(PlayerConnectionConfirmed { player: EntityId });
 event!(PlayerJoin { player: EntityId });
 event!(PlayerConnect { player: EntityId });

@@ -274,6 +274,7 @@ impl Building {
         content: ConsumerContext<'_>,
         inputs: ConsumptionInputs,
     ) {
+        let inputs = inputs.with_block_consumers(block);
         for consumer in &block.consumers {
             consumer.trigger_with_multiplier(self, content, inputs.multiplier);
         }
@@ -345,6 +346,30 @@ impl Building {
             },
         );
     }
+    /// Dynamic owner requirements plus a block-specific production/ammo gate.
+    pub fn update_consumption_inputs_with_extra(
+        &mut self,
+        block: &Block,
+        delta: f32,
+        state: ConsumptionState,
+        content: ConsumerContext<'_>,
+        inputs: ConsumptionInputs,
+        extra: impl FnOnce(&Building) -> f32,
+    ) {
+        let inputs = inputs.with_block_consumers(block);
+        self.update_consumption_internal(
+            block,
+            delta,
+            state,
+            content,
+            inputs,
+            Some(extra),
+            |building| {
+                building.efficiency *= state.efficiency_scale;
+                building.optional_efficiency *= state.efficiency_scale;
+            },
+        );
+    }
     /// The original updateEfficiencyMultiplier virtual call, after consumer
     /// efficiencies are known and before the consumer update pass.
     pub fn update_consumption_with_multiplier(
@@ -375,6 +400,7 @@ impl Building {
         inputs: ConsumptionInputs,
         extra: Option<f32>,
     ) {
+        let inputs = inputs.with_block_consumers(block);
         self.update_consumption_internal(
             block,
             delta,
@@ -474,18 +500,24 @@ impl Building {
             min_efficiency = crate::arc::math::Mathf::min(min_efficiency, result);
         }
         for consumer in &block.non_optional_consumers {
-            let result =
-                consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier);
+            let result = if consumer.dynamic_input_covered(inputs) {
+                consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier)
+            } else {
+                0.0
+            };
             if !consumer.is_power() && result <= 0.0000001 {
                 self.should_consume_power = false;
             }
             min_efficiency = crate::arc::math::Mathf::min(min_efficiency, result);
         }
         for consumer in &block.optional_consumers {
-            self.optional_efficiency = crate::arc::math::Mathf::min(
-                self.optional_efficiency,
-                consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier),
-            );
+            let result = if consumer.dynamic_input_covered(inputs) {
+                consumer.efficiency_with_multiplier(self, delta, state, content, inputs.multiplier)
+            } else {
+                0.0
+            };
+            self.optional_efficiency =
+                crate::arc::math::Mathf::min(self.optional_efficiency, result);
         }
         if inputs.has_consumers() {
             let result =

@@ -316,23 +316,25 @@ impl ForceBuild {
     pub fn absorb_explosion(
         &mut self,
         definition: &crate::world::Definition<super::runtime::DefenseBlock>,
+        center_x: f32,
+        center_y: f32,
         x: f32,
         y: f32,
         damage: f32,
-        context: &mut impl ForceContext,
+        effect: &mut (impl FnMut(f32, f32) + ?Sized),
     ) -> bool {
         let absorb = !self.broken
             && Intersector::is_in_regular_polygon(
                 definition.with_force(|config| config.sides),
-                self.base.x,
-                self.base.y,
+                center_x,
+                center_y,
                 definition.with_force(|config| self.real_radius(config)),
                 definition.with_force(|config| config.shield_rotation),
                 x,
                 y,
             );
         if absorb {
-            context.absorb_explosion_effect(x, y);
+            effect(x, y);
             self.hit = 1.0;
             self.buildup += damage * definition.with_force(|config| config.crash_damage_multiplier);
         }
@@ -475,5 +477,20 @@ impl ForceBuild {
         self.warmup = read_f32(read)?;
         self.phase_heat = read_f32(read)?;
         Ok(())
+    }
+}
+
+impl crate::world::blocks::explosion_shield::ExplosionShield for ForceBuild {
+    fn absorb_explosion(
+        &mut self,
+        definition: &crate::world::Definition<super::runtime::DefenseBlock>,
+        center_x: f32,
+        center_y: f32,
+        x: f32,
+        y: f32,
+        damage: f32,
+        effect: &mut dyn FnMut(f32, f32),
+    ) -> bool {
+        ForceBuild::absorb_explosion(self, definition, center_x, center_y, x, y, damage, effect)
     }
 }

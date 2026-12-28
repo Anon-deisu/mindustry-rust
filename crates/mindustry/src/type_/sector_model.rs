@@ -99,6 +99,25 @@ impl Sector {
             near,
         }
     }
+    /// Java ContentParser creates one empty sector for a planet declaration
+    /// whose `sectorSize` is zero.  Keep that real owner entry so a later
+    /// SectorPreset can initialize against it without a synthetic registry
+    /// object or an out-of-bounds sector lookup.
+    pub fn empty(planet: ContentId, item_count: usize, core_shard: ContentRef) -> Self {
+        Self {
+            key: SectorId { planet, id: 0 },
+            rect: SectorRect::new(1.0, Vec3::ZERO, Vec3::Y, Vec3::X, 0.0),
+            plane: Plane::default(),
+            tile: Ptile::empty(),
+            save: None,
+            preset: None,
+            shield_target: None,
+            info: SectorInfo::new(item_count, core_shard),
+            threat: 0.0,
+            generate_enemy_base: false,
+            near: Vec::new(),
+        }
+    }
     pub fn near(&self) -> &[SectorId] {
         &self.near
     }

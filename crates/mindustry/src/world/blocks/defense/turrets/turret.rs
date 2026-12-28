@@ -650,3 +650,15 @@ impl TurretBuild {
         Ok(())
     }
 }
+
+impl crate::world::blocks::control_block::ControlBlock for TurretBuild {
+    fn unit_id(&self) -> Option<crate::EntityId> {
+        Some(self.control_unit_id)
+    }
+}
+
+impl crate::world::blocks::rot_block::RotBlock for TurretBuild {
+    fn build_rotation(&self, _building: &Building) -> f32 {
+        self.base.build_rotation()
+    }
+}

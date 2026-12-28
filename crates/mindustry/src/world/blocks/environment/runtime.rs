@@ -276,6 +276,13 @@ impl EnvironmentRuntime {
     }
     pub fn floor_changed_on_tile(world: &mut World, tile: &TileRef) {
         let block = world.resolve_tile(tile).floor.clone();
+        Self::floor_changed_ref_on_tile(world, tile, &block);
+    }
+    pub fn overlay_changed_on_tile(world: &mut World, tile: &TileRef) {
+        let block = world.resolve_tile(tile).overlay.clone();
+        Self::floor_changed_ref_on_tile(world, tile, &block);
+    }
+    fn floor_changed_ref_on_tile(world: &mut World, tile: &TileRef, block: &ContentRef) {
         let Some(definition) = world
             .environment
             .definitions
@@ -288,13 +295,12 @@ impl EnvironmentRuntime {
             EnvironmentBlock::ColoredFloor(config) => {
                 config.floor_changed(world.resolve_tile_mut(tile));
             }
-            // Tile.setFloor invokes Floor.floorChanged after assigning the new
-            // floor.  Keep tiled-floor state in sync at the same lifecycle
+            // Tile.setFloor and EditorTile.setOverlay invoke Floor.floorChanged
+            // after assignment. Keep tiled state in sync at that lifecycle
             // point; map generation remains inert while World.generating is set.
             EnvironmentBlock::TiledFloor(config) => {
                 let tile_value = world.resolve_tile(tile);
-                let floor = world.resolve_block(&tile_value.floor);
-                config.floor_changed(floor, world, tile_value, false);
+                config.floor_changed(world.resolve_block(block), world, tile_value, false);
             }
             _ => {}
         }

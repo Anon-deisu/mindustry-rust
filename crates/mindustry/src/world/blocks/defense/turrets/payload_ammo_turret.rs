@@ -53,6 +53,9 @@ impl PayloadAmmoTurret {
             .iter()
             .map(|entry| entry.0.clone())
             .collect();
+        block.add_consumer(crate::world::consumers::Consumer::PayloadFilter(
+            crate::world::consumers::ConsumePayloadFilter::new(self.ammo_keys.clone()),
+        ));
         self.turret.init(block);
     }
     pub fn limit_range(&self, bullets: &mut [BulletDefinition], margin: f32) {

@@ -274,9 +274,9 @@ impl ClientCommands {
                     )?;
                 } else {
                     let connection = connection_for(net, player);
-                    let uuid = &net.connections[&connection].uuid;
+                    let uuid = net.connections.get(&connection).unwrap().uuid.clone();
                     let now = now_millis();
-                    let info = admins.get_info(uuid);
+                    let info = admins.get_info(&uuid);
                     if now - info.last_sync_time < 1000 * 5 {
                         self.reply(
                             net,
@@ -361,7 +361,7 @@ impl ClientCommands {
         let now = now_millis();
         let message = match admins.filter_message_for_player(
             player,
-            uuid,
+            &uuid,
             message,
             actor.local,
             actor.admin,
@@ -374,15 +374,13 @@ impl ClientCommands {
                 self.reply(net, logic, player, &message, local_message)?;
                 if let Some((reason, duration)) = kick {
                     let id = connection_for(net, player);
-                    let connection = &net.connections[&id];
-                    if !connection.kicked {
+                    let (kicked, uuid, address) = {
+                        let connection = net.connections.get(&id).unwrap();
+                        (connection.kicked, connection.uuid.clone(), connection.address.clone())
+                    };
+                    if !kicked {
                         if duration > 0 {
-                            admins.handle_kicked(
-                                &connection.uuid,
-                                &connection.address,
-                                duration,
-                                now,
-                            );
+                            admins.handle_kicked(&uuid, &address, duration, now);
                         }
                         net.kick_message(id, &reason)?;
                         admins.save();
@@ -686,8 +684,8 @@ impl ClientCommands {
             _ => 0,
         };
         let uuid = player_uuid(net, player);
-        let ip = &admins.get_info(uuid).last_ip;
-        if vote.voted.get(uuid).copied().unwrap_or(2) == sign
+        let ip = &admins.get_info(&uuid).last_ip;
+        if vote.voted.get(&uuid).copied().unwrap_or(2) == sign
             || vote.voted.get(ip).copied().unwrap_or(2) == sign
         {
             return self.reply(
@@ -788,12 +786,15 @@ impl ClientCommands {
             .collect::<Vec<_>>();
         self.broadcast(net, logic, &message, local_message)?;
         for id in connections {
-            let connection = &net.connections[&id];
-            if !connection.kicked {
+            let (kicked, uuid, address) = {
+                let connection = net.connections.get(&id).unwrap();
+                (connection.kicked, connection.uuid.clone(), connection.address.clone())
+            };
+            if !kicked {
                 if self.kick_duration > 0 {
                     admins.handle_kicked(
-                        &connection.uuid,
-                        &connection.address,
+                        &uuid,
+                        &address,
                         i64::from(self.kick_duration) * 1000,
                         now_millis(),
                     );
@@ -884,12 +885,12 @@ fn record_vote(
     sign: i32,
 ) -> String {
     let uuid = player_uuid(net, player);
-    let ip = &admins.get_info(uuid).last_ip;
+    let ip = &admins.get_info(&uuid).last_ip;
     let last =
-        vote.voted.get(uuid).copied().unwrap_or(0) | vote.voted.get(ip).copied().unwrap_or(0);
+        vote.voted.get(&uuid).copied().unwrap_or(0) | vote.voted.get(ip).copied().unwrap_or(0);
     vote.votes -= last;
     vote.votes += sign;
-    vote.voted.insert(uuid.into(), sign);
+    vote.voted.insert(uuid, sign);
     vote.voted.insert(ip.clone(), sign);
     format!(
         "[lightgray]{}[lightgray] has voted on kicking[orange] {}[lightgray].[accent] ({}/{})\n[lightgray]Type[orange] /vote <y/n>[] to agree.",
@@ -909,11 +910,11 @@ fn player_name(logic: &Logic, player: EntityId) -> &str {
         .unwrap_or("null")
 }
 
-fn player_uuid(net: &Net, player: EntityId) -> &str {
+fn player_uuid(net: &Net, player: EntityId) -> String {
     net.connections
         .values()
         .find(|connection| connection.player == Some(player))
-        .map_or("[LOCAL]", |connection| connection.uuid.as_str())
+        .map_or_else(|| "[LOCAL]".into(), |connection| connection.uuid.clone())
 }
 
 fn connection_for(net: &Net, player: EntityId) -> ConnectionId {

@@ -192,6 +192,43 @@ pub struct ConnectPacket {
     pub mobile: bool,
     pub color: i32,
 }
+/// Shared decoded packet body retained by `ConnectPacketEvent` listeners.
+/// Admission reads and mutates this same object after dispatch.
+#[derive(Clone, Debug)]
+pub struct ConnectPacketRef(std::rc::Rc<std::cell::RefCell<ConnectPacket>>);
+impl ConnectPacketRef {
+    pub fn new(packet: ConnectPacket) -> Self {
+        Self(std::rc::Rc::new(std::cell::RefCell::new(packet)))
+    }
+    pub fn borrow(&self) -> std::cell::Ref<'_, ConnectPacket> {
+        self.0.borrow()
+    }
+    pub fn borrow_mut(&self) -> std::cell::RefMut<'_, ConnectPacket> {
+        self.0.borrow_mut()
+    }
+    pub fn allocation_id(&self) -> usize {
+        std::rc::Rc::as_ptr(&self.0) as usize
+    }
+}
+impl PartialEq for ConnectPacketRef {
+    fn eq(&self, other: &Self) -> bool {
+        std::rc::Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for ConnectPacketRef {}
+#[cfg(test)]
+mod connect_packet_ref_tests {
+    use super::*;
+
+    #[test]
+    fn event_ref_and_admission_share_packet_body() {
+        let packet = ConnectPacketRef::new(ConnectPacket::default());
+        let listener_ref = packet.clone();
+        listener_ref.borrow_mut().name = Some("canonical-name".into());
+        assert_eq!(packet.borrow().name.as_deref(), Some("canonical-name"));
+        assert_eq!(packet, listener_ref);
+    }
+}
 impl Packet for ConnectPacket {
     fn priority(&self) -> i32 {
         PRIORITY_HIGH

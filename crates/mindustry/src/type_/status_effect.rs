@@ -216,6 +216,17 @@ impl StatusEffect {
     pub fn trans(&mut self, effect: ContentId, handler: StatusTransition) {
         self.transitions.insert(effect, handler);
     }
+    pub fn affinity(&mut self, effect: &mut Self, handler: StatusTransition) {
+        self.affinities.insert(effect.id);
+        effect.affinities.insert(self.id);
+        self.trans(effect.id, handler);
+    }
+    pub fn opposite(&mut self, other: &mut Self) {
+        self.opposites.insert(other.id);
+        other.opposites.insert(self.id);
+        self.trans(other.id, StatusTransition::Opposite);
+        other.trans(self.id, StatusTransition::Opposite);
+    }
     pub fn update(
         &self,
         unit: &mut impl StatusTarget,
@@ -245,8 +256,8 @@ impl StatusEffect {
             && Mathf::chance_delta(random, self.effect_chance as f64, delta)
             && !unit.in_fog_to_player()
         {
-            // Vec2.rnd(hitSize / 2) uses a fixed radius and a random angle.
-            let length = unit.hit_size() / 2.0;
+            // Mathf.range(hitSize / 2) supplies Vec2.rnd with a signed, random radius.
+            let length = random.range(unit.hit_size() / 2.0);
             let angle = random.random(0.0, Mathf::PI2);
             let (x, y) = unit.position();
             unit.emit_effect(
@@ -344,5 +355,97 @@ impl std::ops::DerefMut for StatusEffect {
 impl std::fmt::Display for StatusEffect {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.localized_name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn affinity_and_opposite_update_both_statuses() {
+        let mut first = StatusEffect::new(1, "first");
+        let mut second = StatusEffect::new(2, "second");
+        first.affinity(
+            &mut second,
+            StatusTransition::Damage {
+                amount: StatusDamage::Fixed(8.0),
+                piercing: true,
+                wave_trigger: None,
+            },
+        );
+        assert!(first.affinities.contains(&second.id));
+        assert!(second.affinities.contains(&first.id));
+        assert!(first.reacts_with(second.id));
+        assert!(!second.reacts_with(first.id));
+
+        first.opposite(&mut second);
+        assert!(first.opposites.contains(&second.id));
+        assert!(second.opposites.contains(&first.id));
+        assert!(first.reacts_with(second.id));
+        assert!(second.reacts_with(first.id));
+        assert!(matches!(
+            first.transitions.get(&second.id),
+            Some(StatusTransition::Opposite)
+        ));
+    }
+
+    struct Unit {
+        effects: Vec<(f32, f32)>,
+    }
+    impl StatusTarget for Unit {
+        fn damage_continuous_pierce(&mut self, _: f32, _: f32) {}
+        fn damage_pierce(&mut self, _: f32) {}
+        fn damage(&mut self, _: f32) {}
+        fn heal(&mut self, _: f32) {}
+        fn position(&self) -> (f32, f32) {
+            (20.0, 40.0)
+        }
+        fn hit_size(&self) -> f32 {
+            8.0
+        }
+        fn bounds(&self) -> f32 {
+            8.0
+        }
+        fn team(&self) -> TeamId {
+            0
+        }
+        fn in_fog_to_player(&self) -> bool {
+            false
+        }
+        fn emit_effect(&mut self, _: &str, x: f32, y: f32, _: Color, _: bool) {
+            self.effects.push((x, y));
+        }
+        fn trigger(&mut self, _: &str) {}
+    }
+
+    #[test]
+    fn status_effect_particle_uses_random_signed_radius() {
+        let mut effect = StatusEffect::new(0, "test");
+        effect.effect = "particle".into();
+        effect.effect_chance = 1.0;
+        let mut random = Rand::new(25);
+        let mut expected_random = random.clone();
+        expected_random.next_float();
+        let radius = expected_random.range(4.0);
+        let angle = expected_random.random(0.0, Mathf::PI2);
+        let expected = (
+            20.0 + Mathf::cos(angle) * radius,
+            40.0 + Mathf::sin(angle) * radius,
+        );
+        let mut unit = Unit {
+            effects: Vec::new(),
+        };
+        effect.update(
+            &mut unit,
+            &mut StatusEntry::default(),
+            1.0,
+            false,
+            &mut random,
+        );
+
+        let actual = unit.effects[0];
+        assert!((actual.0 - expected.0).abs() < 0.0001);
+        assert!((actual.1 - expected.1).abs() < 0.0001);
     }
 }

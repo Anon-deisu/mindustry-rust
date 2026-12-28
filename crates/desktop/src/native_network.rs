@@ -9,28 +9,29 @@
 //! Socket framing, admission, RPC schemas and world serialization live in core.
 
 use crate::{
+    NativeWindow,
     asset_runtime::{NativeAssetRuntime, NativeAssetState},
     audio_backend::NativeAudio,
     camera::Camera,
     campaign_context::{CampaignEvents, DesktopCampaignHooks, LandingBuildings},
-    NativeWindow,
 };
 use mindustry::{
+    EntityId, TeamId,
     arc::graphics::Color,
     content::{ContentRegistry, Planets, SectorPresets, TechTree},
     core::{
-        net_client::{get_uuid, NetClient},
+        Logic, Version,
+        net_client::{NetClient, get_uuid},
         net_server::{AdminRequestResult, NetServer},
         runtime_context::{RuntimePlayerUnitResolver, RuntimeServices, UnitFrameContext},
         simulation_events::{ActiveGameService, SimulationEventBus},
-        Logic, Version,
     },
     game::{
+        Saves, Universe,
         event_type::{
             DataPatchLoadEvent, MenuBuilderOptionChooseEvent, MenuOptionChooseEvent,
             PlayerChatEvent, TextInputEvent,
         },
-        Saves, Universe,
     },
     io::{
         data::Reads,
@@ -41,6 +42,7 @@ use mindustry::{
     },
     modding::{data::Asset, data_asset_cache::DataAssetCache, data_manager::DataAssetRuntime},
     net::{
+        Host, Net, NetEvent,
         administration::TraceInfo,
         arc_net_provider::{ConnectionId, DisconnectReason},
         net::{
@@ -51,13 +53,11 @@ use mindustry::{
         rpc::RpcPacket,
         rpc_schema::RpcId,
         streamable::Streamable,
-        Host, Net, NetEvent,
     },
     ui::{
-        menu_builder::{MenuBuilder, MenuResult, NodeBuilder},
         Ui, UiAction,
+        menu_builder::{MenuBuilder, MenuResult, NodeBuilder},
     },
-    EntityId, TeamId,
 };
 use std::{
     cell::Cell,
@@ -158,6 +158,8 @@ impl NetworkReadHooks for DesktopReadHooks<'_> {
             announcements: Some(self.announcements.clone()),
             announcement_text,
             events: self.simulation_events.clone(),
+            script_runtime: None,
+            script_bundle: None,
             net: self.net,
             net_server: self.server,
             net_client: Some(self.client),
@@ -238,6 +240,8 @@ struct DesktopClientContext<'a> {
     planets: &'a mut Planets,
     presets: &'a mut SectorPresets,
     simulation_events: SimulationEventBus,
+    script_runtime: Option<&'a mut mindustry::modding::scripts::Scripts>,
+    script_bundle: Option<&'a mindustry::ui::Bundle>,
     service: Option<&'a mut ActiveGameService>,
     username: &'a str,
     tech_tree: &'a TechTree,
@@ -258,6 +262,8 @@ struct DesktopServerChatContext<'a> {
     planets: &'a mut Planets,
     presets: &'a SectorPresets,
     events: SimulationEventBus,
+    script_runtime: Option<&'a mut mindustry::modding::scripts::Scripts>,
+    script_bundle: Option<&'a mindustry::ui::Bundle>,
     service: Option<&'a mut ActiveGameService>,
     username: &'a str,
     local_player: EntityId,
@@ -331,6 +337,8 @@ impl DesktopClientContext<'_> {
                 icons: regions.content_icons,
             }),
             events: self.simulation_events.clone(),
+            script_runtime: self.script_runtime.as_deref_mut(),
+            script_bundle: self.script_bundle,
             net,
             net_server: self.server,
             net_client: Some(client),
@@ -729,6 +737,8 @@ impl DesktopClientContext<'_> {
                 icons: regions.content_icons,
             }),
             events: self.simulation_events.clone(),
+            script_runtime: None,
+            script_bundle: None,
             net,
             net_server: self.server,
             net_client: Some(client),
@@ -1000,7 +1010,9 @@ impl super::Application {
                     server: true,
                     ..
                 } => {
-                    self.net_server.connected(&mut self.net, connection)?;
+                    self.with_simulation(|logic, services| {
+                        NetServer::connection_opened(logic, services, connection)
+                    })?;
                 }
                 NetEvent::Connected { address, .. } => {
                     let uuid = get_uuid(&mut self.ui.settings.settings);
@@ -1034,6 +1046,8 @@ impl super::Application {
                                     },
                                 ),
                                 events: self.simulation_events.clone(),
+                                script_runtime: None,
+                                script_bundle: None,
                                 net,
                                 net_server: &mut self.net_server,
                                 net_client: Some(client),
@@ -1070,15 +1084,16 @@ impl super::Application {
                 }
                 NetEvent::ConnectPacket { connection, packet } => {
                     let mods = self.mods.mod_strings();
-                    if let Some(player) = self.net_server.connect_packet(
-                        &mut self.net,
-                        &mut self.logic,
-                        connection,
-                        packet,
-                        &self.ui.settings.settings,
-                        &Version::custom(),
-                        &mods,
-                    )? {
+                    if let Some(player) = self.with_simulation(|logic, services| {
+                        NetServer::receive_connect_packet(
+                            logic,
+                            services,
+                            connection,
+                            packet,
+                            &Version::custom(),
+                            &mods,
+                        )
+                    })? {
                         self.send_network_world(connection, WorldRequest::Initial)?;
                         self.with_simulation(|logic, services| {
                             NetServer::player_connect(logic, services, player)
@@ -1169,7 +1184,8 @@ impl super::Application {
                         self.ui.bundle.resolve("@receiving.assets.fail")
                     ),
                 )
-            })?;
+            })
+            .map_err(io::Error::other)?;
         let chat = &mut self.ui.chat;
         let audio = &mut self.audio;
         self.net_server
@@ -1247,6 +1263,8 @@ impl super::Application {
                 planets: &mut self.planets,
                 presets: &mut self.sector_presets,
                 simulation_events: self.simulation_events.clone(),
+                script_runtime: self.scripts.as_mut(),
+                script_bundle: None,
                 service: self.service.as_mut(),
                 username: &self.os_username,
                 tech_tree: &self.tech_tree,
@@ -1567,7 +1585,7 @@ impl super::Application {
             RpcId::MenuChoose => {
                 let (id, option) =
                     packet.read(|input| Ok((input.read_i32()?, input.read_i32()?)))?;
-                let actor = self.net.connections[&connection].player;
+                let actor = self.net.connections.get(&connection).unwrap().player;
                 self.with_network_client(|client, logic, net, context| {
                     context.menu_choice(client, logic, net, actor, id, option)
                 })
@@ -1575,7 +1593,7 @@ impl super::Application {
             RpcId::TextInputResult => {
                 let (id, text) =
                     packet.read(|input| Ok((input.read_i32()?, type_io::read_string(input)?)))?;
-                let actor = self.net.connections[&connection].player;
+                let actor = self.net.connections.get(&connection).unwrap().player;
                 self.with_network_client(|client, logic, net, context| {
                     context.text_input_result(client, logic, net, actor, id, text.as_deref())
                 })
@@ -1583,7 +1601,7 @@ impl super::Application {
             RpcId::MenuBuilderChoose => {
                 let (id, mut result) =
                     packet.read(|input| Ok((input.read_i32()?, MenuResult::read(input)?)))?;
-                let actor = self.net.connections[&connection].player;
+                let actor = self.net.connections.get(&connection).unwrap().player;
                 self.with_network_client(|client, logic, net, context| {
                     context.menu_builder_choice(client, logic, net, actor, id, &mut result)
                 })
@@ -1607,7 +1625,13 @@ impl super::Application {
                     },
                     &|id| self.logic.units.units.contains_key(&id),
                 );
-                let actor = self.net.connections[&connection].player.unwrap();
+                let actor = self
+                    .net
+                    .connections
+                    .get(&connection)
+                    .unwrap()
+                    .player
+                    .unwrap();
                 let target = self
                     .logic
                     .players
@@ -1622,7 +1646,13 @@ impl super::Application {
             }
             RpcId::SendChatMessage => {
                 let message = packet.read(|input| type_io::read_string(input))?;
-                let actor = self.net.connections[&connection].player.unwrap();
+                let actor = self
+                    .net
+                    .connections
+                    .get(&connection)
+                    .unwrap()
+                    .player
+                    .unwrap();
                 self.receive_chat_message(actor, message.as_deref())
             }
             RpcId::PingLocation => {
@@ -1633,7 +1663,13 @@ impl super::Application {
                         type_io::read_string(input)?,
                     ))
                 })?;
-                let actor = self.net.connections[&connection].player.unwrap();
+                let actor = self
+                    .net
+                    .connections
+                    .get(&connection)
+                    .unwrap()
+                    .player
+                    .unwrap();
                 self.net_server.ping_location(
                     &mut self.net,
                     &mut self.logic,
@@ -1651,12 +1687,18 @@ impl super::Application {
             }
             RpcId::SetPlayerTeamEditor => {
                 let team = packet.read(|input| input.read_u8())?;
-                let actor = self.net.connections[&connection].player.ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::NotConnected,
-                        "Editor team change has no player",
-                    )
-                })?;
+                let actor = self
+                    .net
+                    .connections
+                    .get(&connection)
+                    .unwrap()
+                    .player
+                    .ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::NotConnected,
+                            "Editor team change has no player",
+                        )
+                    })?;
                 if self.logic.state.is_editor() {
                     self.logic.players.player_mut(actor).set_team(
                         team,
@@ -1731,6 +1773,8 @@ impl super::Application {
             planets: &mut self.planets,
             presets: &self.sector_presets,
             events: self.simulation_events.clone(),
+            script_runtime: self.scripts.as_mut(),
+            script_bundle: Some(&self.ui.bundle),
             service: self.service.as_mut(),
             username: &self.os_username,
             local_player: self.local_player_id,
@@ -1933,6 +1977,8 @@ fn admin_request(
         announcements,
         announcement_text,
         events,
+        script_runtime,
+        script_bundle,
         net,
         net_server,
         net_client,
@@ -1965,6 +2011,8 @@ fn admin_request(
                 announcements: announcements.clone(),
                 announcement_text: *announcement_text,
                 events: events.clone(),
+                script_runtime: script_runtime.as_deref_mut(),
+                script_bundle: *script_bundle,
                 net,
                 net_server: server,
                 net_client: net_client.as_deref_mut(),
@@ -2490,6 +2538,50 @@ fn receive_client_rpc(
                     &mut mindustry::entities::UnitCombatAccess::new(units),
                     frame,
                 )
+            })?;
+        }
+        RpcId::LogicExplosion => {
+            let (team, x, y, radius, damage, air, ground, pierce, effect) =
+                packet.read(|input| {
+                    Ok((
+                        Some(input.read_u8()?),
+                        input.read_f32()?,
+                        input.read_f32()?,
+                        input.read_f32()?,
+                        input.read_f32()?,
+                        input.read_bool()?,
+                        input.read_bool()?,
+                        input.read_bool()?,
+                        input.read_bool()?,
+                    ))
+                })?;
+            context.with_frame(client, logic, net, |world, units, combat, frame| {
+                mindustry::world::blocks::logic::runtime::logic_explosion_body(
+                    world, units, combat, frame, team, x, y, radius, damage, air, ground, pierce,
+                    effect,
+                )
+                .map_err(io::Error::other)
+            })?;
+        }
+        RpcId::CreateWeather => {
+            let (weather, intensity, duration, wind_x, wind_y) = packet.read(|input| {
+                Ok((
+                    input.read_i16()?,
+                    input.read_f32()?,
+                    input.read_f32()?,
+                    input.read_f32()?,
+                    input.read_f32()?,
+                ))
+            })?;
+            context.with_services(client, logic, net, |logic, _services| {
+                logic.weather.create_weather(
+                    &mut logic.world,
+                    weather,
+                    intensity,
+                    duration,
+                    mindustry::arc::math::Vec2::new(wind_x, wind_y),
+                );
+                Ok(())
             })?;
         }
         RpcId::LandingPadLanded => {

@@ -197,16 +197,15 @@ pub fn write_entity_snapshots(
     let mut player_ids = Vec::new();
     logic.players.player_group.copy_into(&mut player_ids);
     for player in player_ids {
-        if let Some(connection) = net.connections.values().find(|connection| {
-            connection.player == Some(player)
-                && connection.has_connected
-                && !connection.local_entities.is_empty()
-        }) {
-            let id = connection.id;
-            // Clone only the entity references, after releasing the provider
-            // lookup borrow. The source's local entity list is per-connection
-            // and must retain its exact order.
-            let entities = connection.local_entities.clone();
+        let connection_snapshot = {
+            net.connections.values().find_map(|connection| {
+                (connection.player == Some(player)
+                    && connection.has_connected
+                    && !connection.local_entities.is_empty())
+                .then(|| (connection.id, connection.local_entities.clone()))
+            })
+        };
+        if let Some((id, entities)) = connection_snapshot {
             write_entities(net, logic, &entities, Some(&[id]), None, registry, resolver)?;
         }
     }

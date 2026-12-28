@@ -56,6 +56,9 @@ impl UnitFactory {
         block.commandable = true;
         block.ambient_sound = "loopUnitBuilding".into();
         block.ambient_sound_volume = 0.09;
+        block.add_consumer(crate::world::consumers::Consumer::ItemDynamic(
+            crate::world::consumers::ConsumeItemDynamic::default(),
+        ));
         Self {
             unit,
             capacities: Vec::new(),
@@ -107,7 +110,12 @@ impl UnitFactory {
             items: Some(items),
             liquids: None,
             payloads: None,
+            fixed_payloads: Vec::new(),
             payload_inventory: None,
+            payload_filters: Vec::new(),
+            item_multiplier: None,
+            liquid_multiplier: None,
+            payload_multiplier: None,
             multiplier: Some(rules.unit_cost(team)),
         }
     }

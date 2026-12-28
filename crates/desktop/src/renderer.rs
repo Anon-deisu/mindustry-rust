@@ -36,6 +36,8 @@ pub(crate) mod nv_gpu_info;
 mod pixelator_gpu;
 #[path = "schematic_gpu.rs"]
 mod schematic_gpu;
+#[path = "surface_gpu.rs"]
+mod surface_gpu;
 #[path = "weather_gpu.rs"]
 mod weather_gpu;
 use crate::font::{Fonts, font_size};
@@ -45,8 +47,8 @@ use mindustry::{
     graphics::{
         atlas::{TextureAtlas, index_loose_sprites},
         draw::{
-            BlendMode, DrawCommand, DrawList, FontKind, Primitive, RegionIdentity, RegionSource,
-            TextureRegion, align,
+            BlendMode, DrawCommand, DrawList, FontKind, Primitive, RawVertex, RegionIdentity,
+            RegionSource, TextureBinding, TextureRegion, align,
         },
     },
 };
@@ -179,6 +181,13 @@ pub struct Renderer {
     light_ambient: Option<Color>,
     pixelator: pixelator_gpu::PixelatorGpu,
     environment: env_renderers_gpu::EnvironmentGpu,
+    surface: surface_gpu::SurfaceGpu,
+    surface_camera: Option<[f32; 4]>,
+    surface_time: f32,
+    /// Mirrors Renderer.animateWater.  CacheLayer commands remain tagged when
+    /// animation is disabled so underwater replay still runs, but shader/FBO
+    /// passes are skipped just like Java ShaderLayer.begin/end.
+    surface_animate: bool,
     construction: crate::construct_gpu::ConstructGpu,
     effect_bubbles: Vec<TextureRegion>,
     effect_fire_regions: Option<Vec<TextureRegion>>,
@@ -428,6 +437,7 @@ impl Renderer {
         let light = crate::light_gpu::LightGpu::new(&gl)?;
         let pixelator = pixelator_gpu::PixelatorGpu::new(&gl)?;
         let environment = env_renderers_gpu::EnvironmentGpu::new(&gl, assets, files)?;
+        let surface = surface_gpu::SurfaceGpu::new(&gl, assets, files)?;
         let construction = crate::construct_gpu::ConstructGpu::new(&gl)?;
         let planets = crate::planet_gpu::PlanetGpu::new(&gl, assets)?;
         let (program, vao, buffer, viewport, mix_uniform, transform_uniform, white) = unsafe {
@@ -439,11 +449,13 @@ impl Renderer {
 layout(location=0) in vec2 position;
 layout(location=1) in vec2 texture_coordinates;
 layout(location=2) in vec4 color;
+layout(location=3) in vec4 vertex_mix;
 uniform vec2 viewport;
 uniform mat3 transform;
 out vec2 uv;
 out vec4 tint;
-void main(){ vec2 p=(transform*vec3(position,1.0)).xy; gl_Position=vec4(p/viewport*2.0-1.0,0.0,1.0); uv=texture_coordinates; tint=color; }
+out vec4 mix_tint;
+void main(){ vec2 p=(transform*vec3(position,1.0)).xy; gl_Position=vec4(p/viewport*2.0-1.0,0.0,1.0); uv=texture_coordinates; tint=color; mix_tint=vertex_mix; }
 "#,
             )?;
             let fragment = shader(
@@ -452,10 +464,11 @@ void main(){ vec2 p=(transform*vec3(position,1.0)).xy; gl_Position=vec4(p/viewpo
                 r#"#version 330 core
 in vec2 uv;
 in vec4 tint;
+in vec4 mix_tint;
 uniform sampler2D image;
 uniform vec4 mix_color;
 out vec4 out_color;
-void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_color.rgb,mix_color.a),sampled.a)*tint; }
+void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0.0 ? mix_tint : mix_color; out_color=vec4(mix(sampled.rgb,selected_mix.rgb,selected_mix.a),sampled.a)*tint; }
 "#,
             )?;
             gl.attach_shader(program, vertex);
@@ -483,12 +496,20 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             gl.bind_vertex_array(Some(vao));
             let buffer = gl.create_buffer()?;
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(buffer));
-            for (index, count, offset) in [(0, 2, 0), (1, 2, 8), (2, 4, 16)] {
+            for (index, count, offset) in [(0, 2, 0), (1, 2, 8), (2, 4, 16), (3, 4, 32)] {
                 gl.enable_vertex_attrib_array(index);
-                gl.vertex_attrib_pointer_f32(index, count, glow::FLOAT, false, 32, offset);
+                gl.vertex_attrib_pointer_f32(index, count, glow::FLOAT, false, 48, offset);
             }
             gl.enable(glow::BLEND);
-            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            // Arc's Blending.normal keeps alpha independent of the RGB source
+            // factor (`srcAlpha, 1, 1-srcAlpha`), rather than applying the
+            // color factors to alpha as `blend_func` does.
+            gl.blend_func_separate(
+                glow::SRC_ALPHA,
+                glow::ONE_MINUS_SRC_ALPHA,
+                glow::ONE,
+                glow::ONE_MINUS_SRC_ALPHA,
+            );
             gl.disable(glow::DEPTH_TEST);
             let white = upload(&gl, 1, 1, &[255, 255, 255, 255])?;
             (
@@ -538,6 +559,10 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             light_ambient: None,
             pixelator,
             environment,
+            surface,
+            surface_camera: None,
+            surface_time: 0.0,
+            surface_animate: true,
             construction,
             effect_bubbles: Vec::new(),
             effect_fire_regions: None,
@@ -548,7 +573,21 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         Ok(renderer)
     }
 
-    pub fn weather_enabled(&self) -> bool { self.draw_weather }
+    pub fn weather_enabled(&self) -> bool {
+        self.draw_weather
+    }
+
+    /// Supplies the camera values used by Java SurfaceShader uniforms for the
+    /// next world draw.  The draw command stream itself intentionally remains
+    /// free of camera ownership.
+    pub fn set_surface_frame(&mut self, camera: [f32; 4], time: f32) {
+        self.surface_camera = Some(camera);
+        self.surface_time = time;
+    }
+
+    pub fn set_surface_animation(&mut self, enabled: bool) {
+        self.surface_animate = enabled;
+    }
 
     pub fn sync_planet_meshes(
         &mut self,
@@ -648,8 +687,12 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             self.gl.disable(glow::DEPTH_TEST);
             self.gl.disable(glow::CULL_FACE);
             self.gl.enable(glow::BLEND);
-            self.gl
-                .blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            self.gl.blend_func_separate(
+                glow::SRC_ALPHA,
+                glow::ONE_MINUS_SRC_ALPHA,
+                glow::ONE,
+                glow::ONE_MINUS_SRC_ALPHA,
+            );
             self.gl.use_program(Some(self.program));
             self.gl.bind_vertex_array(Some(self.vao));
             self.gl
@@ -744,12 +787,67 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         }
         self.clips.clear();
         self.transform_cache = None;
-        list.commands.sort_by(|a, b| a.z.total_cmp(&b.z));
+        list.commands
+            .sort_by(|a, b| a.render_sort_z().total_cmp(&b.render_sort_z()));
         let mut composited = false;
         let mut light_composited = false;
         let mut pixel_finished = pixel_size.is_none();
+        let scene_target = target;
+        let surface_extent = extent;
+        let mut surface_layer: Option<mindustry::graphics::cache_layer::SurfaceShader> = None;
+        let surface_buffer_extent = [width, height];
+        let finish_surface =
+            |renderer: &mut Self,
+             active: &mut Option<mindustry::graphics::cache_layer::SurfaceShader>| {
+                if let Some(shader) = active.take() {
+                    renderer.surface.blit(
+                        &renderer.gl,
+                        shader,
+                        scene_target,
+                        surface_extent,
+                        renderer
+                            .surface_camera
+                            .expect("SurfaceShader draw requires the active camera frame"),
+                        renderer.surface_time,
+                    );
+                    unsafe {
+                        renderer.gl.use_program(Some(renderer.program));
+                        renderer.gl.bind_vertex_array(Some(renderer.vao));
+                        renderer.gl.uniform_2_f32(
+                            Some(&renderer.viewport),
+                            surface_extent[0] as f32,
+                            surface_extent[1] as f32,
+                        );
+                    }
+                }
+            };
         for command in &list.commands {
-            if !light_composited && command.z >= mindustry::graphics::Layer::LIGHT {
+            let render_z = command.render_sort_z();
+            let command_surface = if self.surface_animate {
+                command
+                    .cache_layer
+                    .and_then(mindustry::graphics::cache_layer::CacheLayer::shader_for_id)
+            } else {
+                None
+            };
+            if surface_layer != command_surface {
+                finish_surface(self, &mut surface_layer);
+                if let Some(shader) = command_surface {
+                    self.surface.begin(&self.gl, surface_buffer_extent)?;
+                    surface_layer = Some(shader);
+                    unsafe {
+                        self.gl.use_program(Some(self.program));
+                        self.gl.bind_vertex_array(Some(self.vao));
+                        self.gl.uniform_2_f32(
+                            Some(&self.viewport),
+                            surface_buffer_extent[0] as f32,
+                            surface_buffer_extent[1] as f32,
+                        );
+                    }
+                }
+            }
+            if !light_composited && render_z >= mindustry::graphics::Layer::LIGHT {
+                finish_surface(self, &mut surface_layer);
                 if let Some(ambient) = self.light_ambient {
                     self.light
                         .composite(&self.gl, ambient, extent[0], extent[1], target);
@@ -760,7 +858,8 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                 }
                 light_composited = true;
             }
-            if !composited && command.z >= mindustry::graphics::Layer::FOG_OF_WAR {
+            if !composited && render_z >= mindustry::graphics::Layer::FOG_OF_WAR {
+                finish_surface(self, &mut surface_layer);
                 if let Some((frame, view)) = fog {
                     self.fog
                         .composite(&self.gl, frame, view, extent[0], extent[1], target);
@@ -773,7 +872,8 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             }
             // register() is queued at Layer.end, before world end overlays and
             // the full-resolution UI. Fog/light must remain inside the same FBO.
-            if !pixel_finished && command.z >= mindustry::graphics::Layer::END {
+            if !pixel_finished && render_z >= mindustry::graphics::Layer::END {
+                finish_surface(self, &mut surface_layer);
                 self.pixelator.end(&self.gl, [width, height]);
                 extent = [width, height];
                 target = None;
@@ -787,13 +887,14 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             }
             self.command_with_transform(
                 command,
-                if pixel_finished {
+                if pixel_finished || surface_layer.is_some() {
                     None
                 } else {
                     pixel_transform.as_ref()
                 },
             )?;
         }
+        finish_surface(self, &mut surface_layer);
         if !light_composited {
             if let Some(ambient) = self.light_ambient {
                 self.light
@@ -1866,12 +1967,30 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             match command.blend {
                 BlendMode::Normal => {
                     self.gl.enable(glow::BLEND);
-                    self.gl
-                        .blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+                    self.gl.blend_func_separate(
+                        glow::SRC_ALPHA,
+                        glow::ONE_MINUS_SRC_ALPHA,
+                        glow::ONE,
+                        glow::ONE_MINUS_SRC_ALPHA,
+                    );
                 }
                 BlendMode::Additive => {
                     self.gl.enable(glow::BLEND);
-                    self.gl.blend_func(glow::SRC_ALPHA, glow::ONE);
+                    self.gl.blend_func_separate(
+                        glow::SRC_ALPHA,
+                        glow::ONE,
+                        glow::ONE,
+                        glow::ONE_MINUS_SRC_ALPHA,
+                    );
+                }
+                BlendMode::Underwater => {
+                    self.gl.enable(glow::BLEND);
+                    self.gl.blend_func_separate(
+                        glow::SRC_ALPHA,
+                        glow::ONE_MINUS_SRC_ALPHA,
+                        glow::DST_ALPHA,
+                        glow::ONE_MINUS_SRC_ALPHA,
+                    );
                 }
                 BlendMode::Disabled => self.gl.disable(glow::BLEND),
             }
@@ -1903,6 +2022,50 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             }
             Primitive::Minimap { submission } => {
                 self.draw_prepared_minimap(*submission, &transform, command.color)?;
+            }
+            Primitive::RawTextureQuad {
+                binding,
+                vertices,
+                map_region,
+            } => {
+                let (texture, region_uv) = match binding {
+                    TextureBinding::Atlas(name) => {
+                        let (metadata, texture) = self.region(name)?;
+                        (texture, Some(metadata.uv))
+                    }
+                    TextureBinding::Standalone(path) => {
+                        let path = PathBuf::from(path);
+                        let texture =
+                            self.textures.get(&path).copied().ok_or_else(|| {
+                                format!("Standalone texture not resident: {path:?}")
+                            })?;
+                        (texture, None)
+                    }
+                    TextureBinding::Missing(reason) => {
+                        return Err(format!("Marker texture unresolved: {reason}").into());
+                    }
+                };
+                let mut packet = [0.0f32; 72];
+                for (vertex_index, index) in [0usize, 1, 2, 2, 3, 0].into_iter().enumerate() {
+                    let vertex = vertices[index];
+                    let uv = if *map_region {
+                        let [u, v, u2, v2] = region_uv.ok_or_else(
+                            || "Raw texture quad requested atlas UV mapping for standalone texture",
+                        )?;
+                        [
+                            u + vertex.uv[0] * (u2 - u),
+                            v + (1.0 - vertex.uv[1]) * (v2 - v),
+                        ]
+                    } else {
+                        vertex.uv
+                    };
+                    raw_vertex_array(&mut packet, vertex_index * 12, vertex, uv);
+                }
+                unsafe {
+                    self.gl
+                        .uniform_4_f32(Some(&self.mix_uniform), 0.0, 0.0, 0.0, 0.0);
+                }
+                self.submit(&packet, texture);
             }
             Primitive::BlockBuild {
                 region,
@@ -2045,11 +2208,11 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
                     [uv[2], uv[1]],
                     [uv[0], uv[1]],
                 ];
-                let mut vertices = [0.0f32; 48];
+                let mut vertices = [0.0f32; 72];
                 for (vertex_index, index) in [0, 1, 2, 2, 3, 0].into_iter().enumerate() {
                     vertex_array(
                         &mut vertices,
-                        vertex_index * 8,
+                        vertex_index * 12,
                         points[index],
                         uvs[index],
                         colors[index],
@@ -2552,7 +2715,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         // A quad is always exactly six vertices. Keeping this packet on the
         // stack avoids a heap allocation for every sprite, glyph, and line
         // segment while preserving the existing interleaved vertex layout.
-        let mut vertices = [0.0f32; 48];
+        let mut vertices = [0.0f32; 72];
         let uvs = [
             [uv[0], uv[3]],
             [uv[2], uv[3]],
@@ -2562,7 +2725,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
         for (vertex_index, index) in [0, 1, 2, 2, 3, 0].into_iter().enumerate() {
             vertex_array(
                 &mut vertices,
-                vertex_index * 8,
+                vertex_index * 12,
                 points[index],
                 uvs[index],
                 color,
@@ -2582,7 +2745,7 @@ void main(){ vec4 sampled=texture(image,uv); out_color=vec4(mix(sampled.rgb,mix_
             self.gl
                 .buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STREAM_DRAW);
             self.gl
-                .draw_arrays(glow::TRIANGLES, 0, (vertices.len() / 8) as i32);
+                .draw_arrays(glow::TRIANGLES, 0, (vertices.len() / 12) as i32);
         }
     }
 }
@@ -2650,6 +2813,7 @@ impl Drop for Renderer {
         self.light.dispose(&self.gl);
         self.pixelator.dispose(&self.gl);
         self.environment.dispose(&self.gl);
+        self.surface.dispose(&self.gl);
         self.construction.dispose(&self.gl);
         self.planets.dispose(&self.gl);
         self.logic_gpu.dispose(&self.gl);
@@ -2745,18 +2909,34 @@ unsafe fn upload(
 }
 fn vertex(vertices: &mut Vec<f32>, point: [f32; 2], uv: [f32; 2], color: Color) {
     vertices.extend_from_slice(&[
-        point[0], point[1], uv[0], uv[1], color.r, color.g, color.b, color.a,
+        point[0], point[1], uv[0], uv[1], color.r, color.g, color.b, color.a, 0.0, 0.0, 0.0, -1.0,
     ]);
 }
 fn vertex_array(
-    vertices: &mut [f32; 48],
+    vertices: &mut [f32; 72],
     offset: usize,
     point: [f32; 2],
     uv: [f32; 2],
     color: Color,
 ) {
-    vertices[offset..offset + 8].copy_from_slice(&[
-        point[0], point[1], uv[0], uv[1], color.r, color.g, color.b, color.a,
+    vertices[offset..offset + 12].copy_from_slice(&[
+        point[0], point[1], uv[0], uv[1], color.r, color.g, color.b, color.a, 0.0, 0.0, 0.0, -1.0,
+    ]);
+}
+fn raw_vertex_array(vertices: &mut [f32; 72], offset: usize, vertex: RawVertex, uv: [f32; 2]) {
+    vertices[offset..offset + 12].copy_from_slice(&[
+        vertex.position[0],
+        vertex.position[1],
+        uv[0],
+        uv[1],
+        vertex.color.r,
+        vertex.color.g,
+        vertex.color.b,
+        vertex.color.a,
+        vertex.mix.r,
+        vertex.mix.g,
+        vertex.mix.b,
+        vertex.mix.a,
     ]);
 }
 fn rect(x: f32, y: f32, width: f32, height: f32) -> [[f32; 2]; 4] {

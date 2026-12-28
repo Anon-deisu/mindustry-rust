@@ -317,14 +317,11 @@ impl ServerControl {
                     output.extend(selected.into_iter().map(|map| {
                         let name = map.plain_name().replace(' ', "_");
                         if map.custom {
-                            let file = map
-                                .file
-                                .file_name()
-                                .map_or_else(|| map.file.display().to_string(), |name| name.to_string_lossy().into_owned());
-                            format!(
-                                "  {name} ({file}): Custom / {}x{}",
-                                map.width, map.height
-                            )
+                            let file = map.file.file_name().map_or_else(
+                                || map.file.display().to_string(),
+                                |name| name.to_string_lossy().into_owned(),
+                            );
+                            format!("  {name} ({file}): Custom / {}x{}", map.width, map.height)
                         } else {
                             format!("  {name}: Default / {}x{}", map.width, map.height)
                         }
@@ -400,7 +397,9 @@ impl ServerControl {
                                 .connections
                                 .values()
                                 .find(|connection| connection.player == Some(player.id))
-                                .ok_or_else(|| io::Error::other("Server player has no NetConnection"))?;
+                                .ok_or_else(|| {
+                                    io::Error::other("Server player has no NetConnection")
+                                })?;
                             output.push(format!(
                                 "    {} {} / ID: {} / IP: {}",
                                 if player.admin { "[A]" } else { "[P]" },
@@ -434,31 +433,38 @@ impl ServerControl {
                 ));
             }
             "mod" => {
-                let loaded = self
-                    .runtime
-                    .mods
-                    .mods
-                    .iter()
-                    .find(|loaded| {
-                        loaded
-                            .meta
-                            .name
-                            .as_deref()
-                            .is_some_and(|name| name.eq_ignore_ascii_case(args[0]))
-                    });
+                let loaded = self.runtime.mods.mods.iter().find(|loaded| {
+                    loaded
+                        .meta
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(args[0]))
+                });
                 if let Some(loaded) = loaded {
-                    output.push(format!("Name: {}", loaded.meta.display_name.as_deref().unwrap_or("null")));
+                    output.push(format!(
+                        "Name: {}",
+                        loaded.meta.display_name.as_deref().unwrap_or("null")
+                    ));
                     output.push(format!("Internal Name: {}", loaded.name));
-                    output.push(format!("Version: {}", loaded.meta.version.as_deref().unwrap_or("null")));
-                    output.push(format!("Author: {}", loaded.meta.author.as_deref().unwrap_or("null")));
+                    output.push(format!(
+                        "Version: {}",
+                        loaded.meta.version.as_deref().unwrap_or("null")
+                    ));
+                    output.push(format!(
+                        "Author: {}",
+                        loaded.meta.author.as_deref().unwrap_or("null")
+                    ));
                     output.push(format!("Path: {}", loaded.file.display()));
-                    output.push(format!("Description: {}", loaded.meta.description.as_deref().unwrap_or("null")));
+                    output.push(format!(
+                        "Description: {}",
+                        loaded.meta.description.as_deref().unwrap_or("null")
+                    ));
                 } else {
                     output.push(format!("No mod with name '{}' found.", args[0]));
                 }
             }
             "js" => {
-                output.push(self.runtime.scripts.run_console(args[0]));
+                output.push(self.runtime.run_script_console(args[0]));
                 for log in self.runtime.scripts.take_logs().map_err(io::Error::other)? {
                     output.push(format!("[{}] {}: {}", log.level, log.source, log.message));
                 }
@@ -488,11 +494,14 @@ impl ServerControl {
             }
             "rules" => {
                 let path = self.runtime.data_directory.join("rules.hjson");
-                let mut rules = mindustry::io::json_reader::parse_hjson(&fs::read_to_string(&path)?)
-                    .map_err(io::Error::other)?;
+                let mut rules =
+                    mindustry::io::json_reader::parse_hjson(&fs::read_to_string(&path)?)
+                        .map_err(io::Error::other)?;
                 if args.is_empty() {
-                    output.push(mindustry::io::json_reader::normalize_hjson(&fs::read_to_string(&path)?)
-                        .map_err(io::Error::other)?);
+                    output.push(
+                        mindustry::io::json_reader::normalize_hjson(&fs::read_to_string(&path)?)
+                            .map_err(io::Error::other)?,
+                    );
                 } else {
                     if args.len() < 2 {
                         return Err(io::Error::other(
@@ -719,10 +728,7 @@ impl ServerControl {
                         .extension()
                         .is_some_and(|extension| extension == "msav")
                     {
-                        output.push(format!(
-                            "| {}",
-                            path.file_stem().unwrap().to_string_lossy()
-                        ));
+                        output.push(format!("| {}", path.file_stem().unwrap().to_string_lossy()));
                     }
                 }
             }
@@ -764,7 +770,8 @@ impl ServerControl {
                     .logic
                     .players
                     .iter_group()
-                    .find(|player| player.name.as_deref() == Some(args[0])) else {
+                    .find(|player| player.name.as_deref() == Some(args[0]))
+                else {
                     output.push("Nobody with that name could be found...".into());
                     return Ok(output);
                 };
@@ -863,7 +870,11 @@ impl ServerControl {
                 } else {
                     output.push("Banned players [ID]:".into());
                     output.extend(banned.iter().map(|info| {
-                        format!(" {} / Last known name: '{}'", info.id, info.plain_last_name())
+                        format!(
+                            " {} / Last known name: '{}'",
+                            info.id,
+                            info.plain_last_name()
+                        )
                     }));
                 }
                 if self.runtime.net_server.admins.banned_ips.is_empty() {
@@ -872,7 +883,12 @@ impl ServerControl {
                     output.push("Banned players [IP]:".into());
                     output.extend(self.runtime.net_server.admins.banned_ips.iter().map(|ip| {
                         if let Some(info) = self.runtime.net_server.admins.find_by_ip(ip) {
-                            format!("  '{}' / Last known name: '{}' / ID: '{}'", ip, info.plain_last_name(), info.id)
+                            format!(
+                                "  '{}' / Last known name: '{}' / ID: '{}'",
+                                ip,
+                                info.plain_last_name(),
+                                info.id
+                            )
                         } else {
                             format!("  '{}' (No known name or info)", ip)
                         }
@@ -897,10 +913,7 @@ impl ServerControl {
                 if !self.runtime.net_server.admins.pardon(args[0]) {
                     return Err(io::Error::other("That ID can't be found."));
                 }
-                output.push(format!(
-                    "Pardoned player: {}",
-                    display_name.unwrap()
-                ));
+                output.push(format!("Pardoned player: {}", display_name.unwrap()));
             }
             "admin" => {
                 self.require_game()?;
@@ -918,17 +931,32 @@ impl ServerControl {
                         .network
                         .connections
                         .values()
-                        .find(|connection| connection.player == Some(player)),
+                        .find(|connection| connection.player == Some(player))
+                        .map(|connection| {
+                            (
+                                connection.uuid.clone(),
+                                connection.player,
+                                connection.usid.clone(),
+                            )
+                        }),
                     None => self
                         .runtime
                         .network
                         .connections
                         .values()
-                        .find(|connection| connection.uuid == args[1]),
+                        .find(|connection| connection.uuid == args[1])
+                        .map(|connection| {
+                            (
+                                connection.uuid.clone(),
+                                connection.player,
+                                connection.usid.clone(),
+                            )
+                        }),
                 };
-                let uuid =
-                    session.map_or_else(|| args[1].to_owned(), |session| session.uuid.clone());
-                let player = session.and_then(|session| session.player);
+                let uuid = session
+                    .as_ref()
+                    .map_or_else(|| args[1].to_owned(), |session| session.0.clone());
+                let player = session.as_ref().and_then(|session| session.1);
                 let known_usid = self
                     .runtime
                     .net_server
@@ -941,14 +969,15 @@ impl ServerControl {
                     ));
                 }
                 let usid = session
-                    .map(|session| session.usid.clone())
+                    .as_ref()
+                    .map(|session| session.2.clone())
                     .or(known_usid);
                 match args[0] {
                     "add" => {
-                        self.runtime.net_server.admins.admin_player(
-                            &uuid,
-                            usid.as_deref().unwrap_or(""),
-                        );
+                        self.runtime
+                            .net_server
+                            .admins
+                            .admin_player(&uuid, usid.as_deref().unwrap_or(""));
                     }
                     "remove" => {
                         self.runtime.net_server.admins.unadmin_player(&uuid);
@@ -971,7 +1000,12 @@ impl ServerControl {
                 } else {
                     output.push("Admins:".into());
                     output.extend(admins.iter().map(|info| {
-                        format!(" {} / ID: '{}' / IP: '{}'", info.plain_last_name(), info.id, info.last_ip)
+                        format!(
+                            " {} / ID: '{}' / IP: '{}'",
+                            info.plain_last_name(),
+                            info.id,
+                            info.last_ip
+                        )
                     }));
                 }
             }
@@ -988,7 +1022,9 @@ impl ServerControl {
                     for (index, info) in found.into_iter().enumerate() {
                         output.push(format!(
                             "[{index}] Trace info for player '{}' / UUID {} / RAW {}",
-                            info.plain_last_name(), info.id, info.last_name
+                            info.plain_last_name(),
+                            info.id,
+                            info.last_name
                         ));
                         output.push(format!("  all names used: {:?}", info.names));
                         output.push(format!("  IP: {}", info.last_ip));
@@ -999,7 +1035,11 @@ impl ServerControl {
                 } else {
                     output.push(format!("Players found: {}", found.len()));
                     for (index, info) in found.into_iter().enumerate() {
-                        output.push(format!("- [{index}] '{}' / {}", info.plain_last_name(), info.id));
+                        output.push(format!(
+                            "- [{index}] '{}' / {}",
+                            info.plain_last_name(),
+                            info.id
+                        ));
                     }
                 }
             }
@@ -1092,26 +1132,44 @@ impl ServerControl {
                 "subnet-ban" => {
                     output.push(format!(
                         "Subnets banned: {}",
-                        if admins.subnet_bans.is_empty() { "<none>" } else { "" }
+                        if admins.subnet_bans.is_empty() {
+                            "<none>"
+                        } else {
+                            ""
+                        }
                     ));
                     output.extend(admins.subnet_bans.iter().map(|value| format!("\t{value}")));
                 }
                 "dos-ban" => {
                     output.push(format!(
                         "DOS bans: {}",
-                        if admins.dos_blacklist.is_empty() { "<none>" } else { "" }
+                        if admins.dos_blacklist.is_empty() {
+                            "<none>"
+                        } else {
+                            ""
+                        }
                     ));
-                    output.extend(admins.dos_blacklist.iter().map(|value| format!("\t{value}")));
+                    output.extend(
+                        admins
+                            .dos_blacklist
+                            .iter()
+                            .map(|value| format!("\t{value}")),
+                    );
                 }
                 "name-ban" => {
                     output.push(format!(
                         "Name regexes banned: {}",
-                        if admins.banned_names.is_empty() { "<none>" } else { "" }
+                        if admins.banned_names.is_empty() {
+                            "<none>"
+                        } else {
+                            ""
+                        }
                     ));
                     output.extend(admins.banned_names.iter().map(|value| format!("\t{value}")));
                 }
                 "whitelist" => {
-                    let players = admins.get_whitelisted(self.runtime.settings.get_bool("whitelist"));
+                    let players =
+                        admins.get_whitelisted(self.runtime.settings.get_bool("whitelist"));
                     if players.is_empty() {
                         output.push("No whitelisted players found.".into());
                     } else {
@@ -1365,12 +1423,14 @@ impl ServerControl {
             }
         }
         self.runtime.update_logic(delta)?;
+        self.runtime.pump_script_events()?;
         self.runtime.update_snapshots()?;
         for event in std::mem::take(&mut self.runtime.logic.events) {
             if let mindustry::core::logic::LogicEvent::GameOver { winner } = event {
                 self.game_over(winner)?;
             }
         }
+        self.runtime.script_event_cursor = 0;
         if let Some(error) = self.runtime.logic.logic_errors.first() {
             return Err(io::Error::other(format!(
                 "Logic processor error: {error:?}"

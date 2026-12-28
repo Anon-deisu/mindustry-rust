@@ -22,19 +22,26 @@ pub enum Drawable {
 
 impl Drawable {
     pub fn draw(&self, list: &mut DrawList, bounds: Bounds, scale: f32, parent_alpha: f32) {
+        self.draw_tinted(list, bounds, scale, WHITE, parent_alpha);
+    }
+
+    pub fn draw_tinted(
+        &self,
+        list: &mut DrawList,
+        bounds: Bounds,
+        scale: f32,
+        tint: Color,
+        parent_alpha: f32,
+    ) {
+        let mut color = tint;
+        color.a *= parent_alpha;
         match self {
             Self::Glyph(code) => {
-                list.color = Color {
-                    a: parent_alpha,
-                    ..WHITE
-                };
+                list.color = color;
                 list.glyph_drawable(*code, FontKind::Icon, bounds.rect());
             }
             Self::Region(region) => {
-                list.color = Color {
-                    a: parent_alpha,
-                    ..WHITE
-                };
+                list.color = color;
                 list.sprite(
                     &region.name,
                     bounds.x + bounds.width / 2.0,
@@ -45,17 +52,14 @@ impl Drawable {
                 );
             }
             Self::Atlas(name) => {
-                list.color = Color {
-                    a: parent_alpha,
-                    ..WHITE
-                };
+                list.color = color;
                 list.nine_patch(*name, bounds.rect(), scale);
             }
-            Self::Tinted(name, color) => {
-                list.color = Color {
-                    a: color.a * parent_alpha,
-                    ..*color
-                };
+            Self::Tinted(name, base) => {
+                let mut color = *base;
+                color.mul_color(tint);
+                color.a *= parent_alpha;
+                list.color = color;
                 if *name == "whiteui" {
                     list.rect(bounds.x, bounds.y, bounds.width, bounds.height);
                 } else {
@@ -63,17 +67,11 @@ impl Drawable {
                 }
             }
             Self::FlatDown => {
-                list.color = Color {
-                    a: parent_alpha,
-                    ..WHITE
-                };
+                list.color = color;
                 list.nine_patch("flat-down-base", bounds.rect(), scale);
             }
             Self::Icon(name) => {
-                list.color = Color {
-                    a: parent_alpha,
-                    ..WHITE
-                };
+                list.color = color;
                 let code = icon_code(name).expect("Styles references a registered Icon glyph");
                 list.glyph_drawable(code, FontKind::Icon, bounds.rect());
             }
@@ -229,6 +227,26 @@ impl Styles {
         let mut styles = BTreeMap::new();
         Self::load_entries(&drawables, &mut styles);
         Self { drawables, styles }
+    }
+}
+
+#[cfg(test)]
+mod drawable_tests {
+    use super::*;
+
+    #[test]
+    fn drawable_tint_is_saved_into_draw_command_color() {
+        let mut list = DrawList::new();
+        Drawable::Atlas("button").draw_tinted(
+            &mut list,
+            Bounds::new(0.0, 0.0, 20.0, 20.0),
+            1.0,
+            rgba(0x80ff40ff),
+            0.5,
+        );
+        let color = list.commands[0].color;
+        assert_eq!((color.r, color.g, color.b), (128.0 / 255.0, 1.0, 64.0 / 255.0));
+        assert_eq!(color.a, 0.5);
     }
 }
 

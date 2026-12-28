@@ -208,6 +208,11 @@ impl FloorRenderer {
             } else {
                 Layer::FLOOR
             };
+            // Keep the source CacheLayer attached to every cached command.
+            // Desktop consumes this metadata to execute ShaderLayer.begin/end
+            // around the exact floor batch rather than inferring boundaries
+            // from equal Z values.
+            draw.cache_layer = Some(layer);
             for x in x0..x1.min(world.width()) {
                 for y in y0..y1.min(world.height()) {
                     let tile = world.raw_tile(x, y);
@@ -251,6 +256,92 @@ impl FloorRenderer {
             layers.insert(layer, draw);
         }
         self.cache.insert((cx, cy), layers);
+    }
+
+    /// Replays commands queued by Drawf.underwater once per visible liquid
+    /// cache layer.  Java's FloorRenderer executes the deferred runnable from
+    /// drawLayer(layer), after that layer's mesh and before ShaderLayer.end;
+    /// command expansion preserves that ordering in the retained DrawList.
+    pub fn expand_underwater(&self, draw: &mut DrawList) {
+        let liquid_layers: BTreeSet<i32> = draw
+            .commands
+            .iter()
+            .filter_map(|command| command.cache_layer)
+            .filter(|&layer| {
+                CacheLayer::is_liquid_id(layer)
+            })
+            .collect();
+        let mut lights = Vec::with_capacity(draw.lights.len());
+        for request in draw.lights.drain(..) {
+            let underwater = match &request {
+                super::light_renderer::LightRequest::Circle { underwater, .. }
+                | super::light_renderer::LightRequest::Line { underwater, .. }
+                | super::light_renderer::LightRequest::Sprite { underwater, .. } => *underwater,
+            };
+            if !underwater {
+                lights.push(request);
+            } else {
+                for _ in &liquid_layers {
+                    let mut copy = request.clone();
+                    super::light_renderer::LightRenderer::set_underwater(&mut copy, false);
+                    lights.push(copy);
+                }
+            }
+        }
+        draw.lights = lights;
+        if liquid_layers.is_empty() {
+            draw.commands.retain(|command| !command.underwater);
+            return;
+        }
+        let queued: Vec<_> = draw
+            .commands
+            .iter()
+            .filter(|command| command.underwater)
+            .cloned()
+            .collect();
+        let mut expanded = Vec::with_capacity(draw.commands.len() + queued.len() * liquid_layers.len());
+        let mut active_layer = None;
+        for command in draw.commands.drain(..).filter(|command| !command.underwater) {
+            if active_layer.is_some_and(|layer| command.cache_layer != Some(layer)) {
+                let layer = active_layer.take().unwrap();
+                if liquid_layers.contains(&layer) {
+                    for queued_command in &queued {
+                        let mut copy = queued_command.clone();
+                        copy.cache_layer = Some(layer);
+                        copy.blend = super::draw::BlendMode::Underwater;
+                        copy.underwater = false;
+                        expanded.push(copy);
+                    }
+                }
+            }
+            if command.cache_layer.is_some() {
+                active_layer = command.cache_layer;
+            } else if active_layer.is_some() {
+                let layer = active_layer.take().unwrap();
+                if liquid_layers.contains(&layer) {
+                    for queued_command in &queued {
+                        let mut copy = queued_command.clone();
+                        copy.cache_layer = Some(layer);
+                        copy.blend = super::draw::BlendMode::Underwater;
+                        copy.underwater = false;
+                        expanded.push(copy);
+                    }
+                }
+            }
+            expanded.push(command);
+        }
+        if let Some(layer) = active_layer {
+            if liquid_layers.contains(&layer) {
+                for queued_command in &queued {
+                    let mut copy = queued_command.clone();
+                    copy.cache_layer = Some(layer);
+                    copy.blend = super::draw::BlendMode::Underwater;
+                    copy.underwater = false;
+                    expanded.push(copy);
+                }
+            }
+        }
+        draw.commands = expanded;
     }
     /// FloorRenderBatch expands wall rectangles around the rotation pivot.
     /// Raw vertex submissions, including colored quads, are not expanded.

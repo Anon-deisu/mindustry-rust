@@ -60,6 +60,32 @@ impl Application {
     }
 
     pub(super) fn append_native_item_selection(&mut self) {
+        let player = self.logic.players.player(self.local_player_id);
+        if !player.dead(&self.logic.world, &self.logic.units) {
+            let active = self.desktop_input.handler.is_placing()
+                || !self.desktop_input.handler.select_plans.is_empty();
+            self.desktop_input.build_fade = mindustry::arc::math::Mathf::lerp_delta(
+                self.desktop_input.build_fade,
+                if active { 1.0 } else { 0.0 },
+                0.06,
+                self.logic.time.delta,
+            );
+            if self.desktop_input.build_fade > 0.005 {
+                self.draw_list.reset();
+                self.draw_list.z = Layer::OVERLAY_UI;
+                building_selection::draw_protected_core_edges(
+                    &self.logic.world,
+                    &self.logic.units,
+                    &self.logic.state.rules,
+                    &self.logic.state.teams,
+                    player.team,
+                    self.logic.world.time,
+                    self.desktop_input.build_fade,
+                    &mut self.draw_list,
+                );
+            }
+        }
+        self.draw_list.stroke = 2.0;
         if self.desktop_input.handler.block.is_some() || self.native_world_mouse_captured() {
             return;
         }

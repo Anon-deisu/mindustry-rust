@@ -23,7 +23,7 @@ pub fn read_call(
         RpcId::BuildingControlSelect => {
             let (player, build) = packet.read(|input| {
                 let player = match connection {
-                    Some(connection) => frame.services.net.connections[&connection].player,
+                    Some(connection) => frame.services.net.connections.get(&connection).unwrap().player,
                     None => {
                         let id = input.read_i32()?;
                         frame.players.player_group.contains(id).then_some(id)

@@ -113,11 +113,14 @@ pub fn read_client_snapshot(
         ))
     })?;
 
-    let session = &frame.services.net.connections[&connection];
-    if snapshot_id < session.last_received_client_snapshot {
+    let session = frame.services.net.connections.reference(connection);
+    let (last_snapshot, player_id) = {
+        let session = session.borrow();
+        (session.last_received_client_snapshot, session.player.unwrap())
+    };
+    if snapshot_id < last_snapshot {
         return Ok(());
     }
-    let player_id = session.player.unwrap();
 
     for coordinate in [
         &mut x,
@@ -136,14 +139,16 @@ pub fn read_client_snapshot(
 
     let verify_position =
         Administration::is_strict(frame.services.settings) && frame.services.headless;
-    let session = frame.services.net.connections.get_mut(&connection).unwrap();
-    if session.last_received_client_time == 0 {
-        session.last_received_client_time = now_millis().wrapping_sub(16);
+    {
+        let mut session = session.borrow_mut();
+        if session.last_received_client_time == 0 {
+            session.last_received_client_time = now_millis().wrapping_sub(16);
+        }
+        session.view_x = view_x;
+        session.view_y = view_y;
+        session.view_width = view_width;
+        session.view_height = view_height;
     }
-    session.view_x = view_x;
-    session.view_y = view_y;
-    session.view_width = view_width;
-    session.view_height = view_height;
 
     let player = frame.players.player_mut(player_id);
     if !player.dead(world, units) {
@@ -196,8 +201,7 @@ pub fn read_client_snapshot(
                 {
                     continue;
                 }
-                let session = &frame.services.net.connections[&connection];
-                if session.rejected_requests.iter().any(|rejected| {
+                if session.borrow().rejected_requests.iter().any(|rejected| {
                     rejected.breaking == request.breaking
                         && rejected.x == request.x
                         && rejected.y == request.y
@@ -228,7 +232,7 @@ pub fn read_client_snapshot(
                 };
                 if !matches!(
                     frame.services.net_server.admins.allow_action(
-                        &session.uuid,
+                        &session.borrow().uuid,
                         player.local,
                         &action,
                         now_millis(),
@@ -248,10 +252,7 @@ pub fn read_client_snapshot(
                     frame
                         .services
                         .net
-                        .connections
-                        .get_mut(&connection)
-                        .unwrap()
-                        .rejected_requests
+                        .connections.reference(connection).borrow_mut().rejected_requests
                         .push(request.clone());
                     continue;
                 }
@@ -263,14 +264,7 @@ pub fn read_client_snapshot(
             }
         }
     }
-    frame
-        .services
-        .net
-        .connections
-        .get_mut(&connection)
-        .unwrap()
-        .rejected_requests
-        .clear();
+    session.borrow_mut().rejected_requests.clear();
 
     if !player.dead(world, units) {
         let reference = reference.as_ref().unwrap();
@@ -285,9 +279,8 @@ pub fn read_client_snapshot(
             unit.aim(pointer_x, pointer_y, &definition, true);
             unit.mine_tile = mining;
 
-            let elapsed = now_millis()
-                .wrapping_sub(frame.services.net.connections[&connection].last_received_client_time)
-                .min(1500);
+            let last_received = session.borrow().last_received_client_time;
+            let elapsed = now_millis().wrapping_sub(last_received).min(1500);
             let max_speed =
                 unit.speed(&definition, unit.floor_speed_multiplier(&definition, world));
             let max_move = elapsed as f32 / 1000.0 * 60.0 * max_speed * 1.1;
@@ -337,7 +330,7 @@ pub fn read_client_snapshot(
         player.y = y;
     }
 
-    let session = frame.services.net.connections.get_mut(&connection).unwrap();
+    let mut session = session.borrow_mut();
     session.last_received_client_snapshot = snapshot_id;
     session.last_received_client_time = now_millis();
     Ok(())

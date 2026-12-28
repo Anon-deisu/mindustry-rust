@@ -72,10 +72,10 @@ fn allow_action(
         .player
         .is_none_or(|player| frame.players.player(player).local);
     let uuid = connection
-        .map(|id| frame.services.net.connections[&id].uuid.as_str())
-        .unwrap_or("");
+        .map(|id| frame.services.net.connections.reference(id).borrow().uuid.clone())
+        .unwrap_or_default();
     match frame.services.net_server.admins.allow_action(
-        uuid,
+        &uuid,
         local,
         action,
         crate::arc::util::Time::millis(),

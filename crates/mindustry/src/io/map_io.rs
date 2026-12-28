@@ -315,6 +315,34 @@ pub fn generate_preview_tiles(
     image
 }
 
+/// Builds the editor's PNG export from the live tile grid.
+///
+/// This is the direct equivalent of `MapIO.writeImage(Tiles)`: blocks that
+/// provide a map colour and have no building are emitted with that colour;
+/// every other tile uses its floor colour.  Arc's Pixmap rows are top to
+/// bottom while Mindustry tile coordinates are bottom to top, so the Y axis
+/// is inverted here.
+pub fn write_image(world: &World) -> crate::graphics::unit_icons::RgbaImage {
+    use crate::graphics::unit_icons::RgbaImage;
+
+    let mut image = RgbaImage::new(world.width() as u32, world.height() as u32);
+    for tile in world.tiles.iter() {
+        let block = world.resolve_block(&tile.block);
+        let floor = world.resolve_block(&tile.floor);
+        let color = if block.has_color && !block.has_building() {
+            block.map_color.rgba()
+        } else {
+            floor.map_color.rgba()
+        };
+        image.set_raw(
+            tile.x as u32,
+            image.height - 1 - tile.y as u32,
+            color.to_be_bytes(),
+        );
+    }
+    image
+}
+
 fn preview_set(image: &mut crate::graphics::unit_icons::RgbaImage, x: i32, y: i32, rgba: u32) {
     if x >= 0 && y >= 0 && x < image.width as i32 && y < image.height as i32 {
         image.set_raw(x as u32, y as u32, rgba.to_be_bytes());

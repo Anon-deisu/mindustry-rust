@@ -568,6 +568,12 @@ impl PayloadDriverStateData {
     }
 }
 
+impl crate::world::blocks::rot_block::RotBlock for PayloadDriverStateData {
+    fn build_rotation(&self, building: &Building) -> f32 {
+        self.build_rotation(building)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum PayloadDriverReference {
     Unit(UnitRef),

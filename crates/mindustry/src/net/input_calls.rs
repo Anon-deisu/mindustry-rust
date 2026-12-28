@@ -200,7 +200,7 @@ pub fn read_input_call(
             None
         } else {
             match connection {
-                Some(connection) => frame.services.net.connections[&connection].player,
+                Some(connection) => frame.services.net.connections.get(&connection).unwrap().player,
                 None => {
                     let id = input.read_i32()?;
                     frame.players.player_group.contains(id).then_some(id)
@@ -1090,10 +1090,10 @@ fn allow_action(
         .player
         .is_none_or(|player| frame.players.player(player).local);
     let uuid = connection
-        .map(|id| frame.services.net.connections[&id].uuid.as_str())
-        .unwrap_or("");
+        .map(|id| frame.services.net.connections.reference(id).borrow().uuid.clone())
+        .unwrap_or_default();
     match frame.services.net_server.admins.allow_action(
-        uuid,
+        &uuid,
         local,
         action,
         now_millis(),
@@ -1112,10 +1112,14 @@ fn allow_action(
                     )?;
                 }
                 if let Some((message, duration)) = kick {
-                    let session = &frame.services.net.connections[&connection];
+                    let session = frame.services.net.connections.reference(connection);
+                    let (uuid, address) = {
+                        let session = session.borrow();
+                        (session.uuid.clone(), session.address.clone())
+                    };
                     frame.services.net_server.admins.handle_kicked(
-                        &session.uuid,
-                        &session.address,
+                        &uuid,
+                        &address,
                         duration,
                         now_millis(),
                     );

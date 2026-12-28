@@ -653,9 +653,52 @@ impl SectorPresets {
         }
         Ok(Self { all, submissions })
     }
-    pub fn init(&self, planets: &mut [Planet]) {
+    fn resolve_shield_preset_ids(&mut self) -> Result<(), String> {
+        let sectors: std::collections::HashMap<ContentId, crate::type_::SectorId> = self
+            .all
+            .iter()
+            .filter_map(|preset| preset.sector.map(|sector| (preset.id, sector)))
+            .collect();
+        for preset in &mut self.all {
+            for id in std::mem::take(&mut preset.shield_preset_ids) {
+                let sector = sectors
+                    .get(&id)
+                    .copied()
+                    .ok_or_else(|| format!("Shielded sector preset '{id}' has no assigned sector"))?;
+                preset.shield_sectors.push(sector);
+            }
+        }
+        Ok(())
+    }
+    pub fn init(&mut self, planets: &mut [Planet]) -> Result<(), String> {
+        self.resolve_shield_preset_ids()?;
         for preset in &self.all {
             preset.init(planets);
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::type_::SectorId;
+
+    #[test]
+    fn shield_sector_references_resolve_after_all_preset_assignments() {
+        let mut shields = SectorPreset::new(0, "shield", None);
+        shields.shield_preset_ids.push(1);
+        let mut later = SectorPreset::new(1, "later", None);
+        later.planet = Some(0);
+        later.sector = Some(SectorId { planet: 0, id: 7 });
+        let mut presets = SectorPresets {
+            all: vec![shields, later],
+            submissions: SectorSubmissions::default(),
+        };
+
+        presets.resolve_shield_preset_ids().unwrap();
+
+        assert_eq!(presets.all[0].shield_sectors, vec![SectorId { planet: 0, id: 7 }]);
+        assert!(presets.all[0].shield_preset_ids.is_empty());
     }
 }
