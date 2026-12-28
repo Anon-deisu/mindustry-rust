@@ -85,25 +85,32 @@ impl PowerWorld for CarriedPowerWorld<'_> {
 impl World {
     pub fn building_can_pickup(&self, id: EntityId) -> Result<bool, PayloadRuntimeError> {
         let building = &self.buildings[&id];
+        Ok(self.building_can_pickup_state(building, self.logistics.states.get(&building.tile)))
+    }
+    fn building_can_pickup_state(
+        &self,
+        building: &crate::world::Building,
+        logistics: Option<&crate::world::blocks::distribution::runtime::LogisticsState>,
+    ) -> bool {
         let block = self.resolve_block(&building.block);
         if let Some(definition) = self.processors.definitions.get(&building.block.object_id()) {
             use crate::world::blocks::logic::runtime::LogicDefinition;
-            return Ok(block.allowed_in_payloads
+            return block.allowed_in_payloads
                 && matches!(
                     &*definition.borrow(),
                     LogicDefinition::Display(_)
                         | LogicDefinition::Canvas(_)
                         | LogicDefinition::TileableDisplay(_)
                         | LogicDefinition::Light(_)
-                ));
+                );
         }
-        match block.subclass.as_deref() {
-            Some("LogicBlock" | "MemoryBlock" | "MessageBlock" | "TargetDummy" | "Radar") => {
-                Ok(false)
-            }
-            Some("SwitchBlock") => Ok(!block.privileged),
-            _ => Ok(self.can_pickup_logistics(building.tile)),
+        if let Some(allowed) = self.defense.can_pickup(building) {
+            return allowed;
         }
+        if block.switch.is_some() {
+            return !block.privileged;
+        }
+        self.can_pickup_logistics_state(building, logistics)
     }
 }
 
@@ -331,12 +338,26 @@ impl Unit {
         building: EntityId,
     ) -> Result<bool, PayloadRuntimeError> {
         let build = &world.buildings[&building];
+        Ok(self.can_pickup_building_state(
+            definition,
+            world,
+            build,
+            world.logistics.states.get(&build.tile),
+        ))
+    }
+    pub(crate) fn can_pickup_building_state(
+        &self,
+        definition: &UnitType,
+        world: &World,
+        build: &crate::world::Building,
+        logistics: Option<&crate::world::blocks::distribution::runtime::LogisticsState>,
+    ) -> bool {
         let size = world.resolve_block(&build.block).size;
-        Ok(self.payload_used(&world.blocks)
+        self.payload_used(&world.blocks)
             + (size * size) as f32 * crate::world::TILE_SIZE * crate::world::TILE_SIZE
             <= definition.payload_capacity + 0.001
-            && world.building_can_pickup(building)?
-            && build.team == self.team)
+            && world.building_can_pickup_state(build, logistics)
+            && build.team == self.team
     }
     pub fn can_pickup_payload(
         &self,
@@ -951,7 +972,7 @@ impl UnitWorld {
             volume: 1.0,
         });
     }
-    fn count_units_in_square(
+    pub(crate) fn count_units_in_square(
         &self,
         world: &World,
         x: f32,

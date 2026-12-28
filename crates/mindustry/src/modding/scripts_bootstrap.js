@@ -5,6 +5,7 @@
 "use strict";
 var modName = "none";
 var scriptName = "base.js";
+var Call;
 
 (function (global) {
     const classes = new Map();
@@ -22,6 +23,27 @@ var scriptName = "base.js";
     const packages = Object.create(null);
     const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
+    function packagePath(parts) {
+        let target = packages;
+        for (const part of parts) {
+            // importPackage exports classes, not child package names.
+            if (!own(target, part)) Object.defineProperty(target, part, {value: Object.create(null)});
+            target = target[part];
+        }
+        return target;
+    }
+    global.__prepareGlobalScript = function (source) {
+        // The generated file lists the game's Java namespaces, including those
+        // with no bound classes. Declare those namespaces before evaluating it.
+        for (const [, name] of source.matchAll(/^importPackage\(Packages\.([\w.]+)\)/gm)) {
+            packagePath(name.split("."));
+        }
+        // Share the context variables with __scriptContext. Rhino accepts
+        // "new Interface(){...}"; our constructors take the body as an object.
+        return source.replace(/^let (scriptName|modName) =/gm, "var $1 =")
+            .replace(/^(const \w+ = method => new [\w.]+)\(\)\{(run|get): method\}/gm, "$1({$2: method})");
+    };
+
     function installClass(name, ctor, adaptable) {
         if (classes.has(name)) throw new Error("Host class already registered: " + name);
         if (typeof ctor !== "function") throw new TypeError("Host constructor must be callable");
@@ -36,11 +58,7 @@ var scriptName = "base.js";
         Object.defineProperty(wrapped, "__hostClass", {value: descriptor});
         classes.set(name, wrapped);
         const segments = name.split(".");
-        let target = packages;
-        for (let i = 0; i < segments.length - 1; i++) {
-            if (!own(target, segments[i])) target[segments[i]] = Object.create(null);
-            target = target[segments[i]];
-        }
+        const target = packagePath(segments.slice(0, -1));
         target[segments[segments.length - 1]] = wrapped;
         return wrapped;
     }
@@ -114,6 +132,32 @@ var scriptName = "base.js";
         if (Array.isArray(value) || ArrayBuffer.isView(value)) return "[" + Array.from(value, String).join(", ") + "]";
         return String(value);
     };
+    packagePath(["java", "util"]).Arrays = Object.freeze({
+        toString: global.__formatScriptValue,
+        fill(array, ...args) {
+            if (args.length === 1) array.fill(args[0]);
+            else array.fill(args[2], args[0], args[1]);
+        },
+        equals: (a, b) => a === b || (a !== null && b !== null && a.length === b.length &&
+            a.every((value, i) => Object.is(value, b[i])))
+    });
+    // Source: Arc/arc-core/src/arc/graphics/Texture.java
+    function textureEnum(entries, methods) {
+        const type = {};
+        type.all = Object.entries(entries).map(([name, glEnum], ordinal) =>
+            type[name] = Object.freeze({name: () => name, ordinal: () => ordinal, toString: () => name,
+                glEnum, ...methods(glEnum)}));
+        type.values = () => type.all.slice();
+        return Object.freeze(type);
+    }
+    packagePath(["arc", "graphics"]).Texture = Object.freeze({
+        TextureFilter: textureEnum({
+            nearest: 0x2600, linear: 0x2601, mipMap: 0x2703, mipMapNearestNearest: 0x2700,
+            mipMapLinearNearest: 0x2701, mipMapNearestLinear: 0x2702, mipMapLinearLinear: 0x2703
+        }, value => ({isMipMap: () => value !== 0x2600 && value !== 0x2601})),
+        TextureWrap: textureEnum({mirroredRepeat: 0x8370, clampToEdge: 0x812f, repeat: 0x2901},
+            value => ({getGLEnum: () => value}))
+    });
     global.require = id => requireFrom(id, activeMod, "");
     global.importPackage = function (pkg) {
         if (pkg === null || typeof pkg !== "object") throw new TypeError("Package has no native Rust binding");
@@ -176,6 +220,7 @@ var scriptName = "base.js";
         if (className === "mindustry.ctype.ContentType") return new Set(["name", "ordinal"]);
         if (className === "mindustry.game.EventType.Trigger") return new Set(["name", "ordinal"]);
         if (className === "arc.Events") return new Set(["on", "run", "remove", "clear", "fire"]);
+        if (className === "mindustry.gen.Call") return new Set(["sendMessage"]);
         return new Set();
     };
     global.__wrapNativeReceiver = function (native, key, className) {
@@ -208,6 +253,12 @@ var scriptName = "base.js";
                 return true;
             }
         });
+        if (className === "mindustry.mod.Mods") {
+            Object.defineProperties(target, {
+                scripts: {value: scripts},
+                getScripts: {value: () => scripts}
+            });
+        }
         if (className === "arc.Events") {
             const listenerRecords = new WeakMap();
             Object.defineProperties(target, {
@@ -345,15 +396,14 @@ var scriptName = "base.js";
         const getter = () => global.__hostRoot(name);
         Object.defineProperty(global, name, {enumerable: true, configurable: true, get: getter});
         const segments = className.split(".");
-        let target = packages;
-        for (let index = 0; index < segments.length - 1; index++) {
-            if (!own(target, segments[index])) target[segments[index]] = Object.create(null);
-            target = target[segments[index]];
-        }
+        const target = packagePath(segments.slice(0, -1));
         Object.defineProperty(target, segments[segments.length - 1], {
             enumerable: true, configurable: true, get: getter
         });
     }
+    Object.defineProperty(packages.mindustry.gen, "Call", {
+        enumerable: true, get: () => global.__hostRoot("Call")
+    });
     // EventType is a live host receiver, not a package. Resolve its nested
     // enum only inside a runtime scope, just like the other host roots.
     Object.defineProperty(global, "Trigger", {

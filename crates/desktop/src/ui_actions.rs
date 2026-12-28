@@ -54,6 +54,7 @@ pub enum NativeUiFileRequest {
     EditorImageImport,
     EditorExport,
     SchematicImport,
+    ConsoleScript,
     SchematicExport {
         schematic: SchematicHandle,
         index: usize,
@@ -235,6 +236,14 @@ impl super::Application {
                 self.ui.host.load(&self.ui.settings.settings);
                 self.ui.host.show();
                 self.ui.host.show_info_once(&mut self.ui.settings.settings);
+            }
+            UiAction::PauseCommand(PauseCommand::SavePlanetStats) => {
+                self.planets.all[self.logic.state.get_planet() as usize].save_stats(
+                    &self.planets.all,
+                    &mut self.ui.settings.settings,
+                    &self.content,
+                    &self.logic.world.blocks,
+                )?;
             }
             UiAction::PauseCommand(PauseCommand::DisconnectQuietly) => {
                 self.cancel_native_connect()?
@@ -780,14 +789,27 @@ impl super::Application {
                     advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
                     sun_id: mindustry::content::Planets::SUN,
                 };
-                self.desktop_input.use_schematic(
-                    &self.schematics.all()[*index].borrow(),
-                    self.desktop_input.raw_cursor_world,
-                    &self.logic.world,
-                    &environment,
-                    self.logic.network_client,
-                    true,
-                );
+                let schematic = self.schematics.all()[*index].borrow();
+                if let Some(mobile) = &mut self.mobile_input {
+                    mobile.input.use_schematic(
+                        schematic.clone(),
+                        mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y),
+                        &mut self.desktop_input.handler,
+                        &self.logic.world,
+                        &environment,
+                        self.logic.network_client,
+                        true,
+                    );
+                } else {
+                    self.desktop_input.use_schematic(
+                        &schematic,
+                        self.desktop_input.raw_cursor_world,
+                        &self.logic.world,
+                        &environment,
+                        self.logic.network_client,
+                        true,
+                    );
+                }
             }
             SchematicCommand::ImportClipboard => {
                 let text = self.clipboard_text()?.ok_or("@schematic.invalid")?;
@@ -1081,6 +1103,9 @@ impl super::Application {
                             Err(error) => self.ui.show_error_message(error.to_string()),
                         }
                     }
+                }
+                NativeUiFileRequest::ConsoleScript => {
+                    self.run_mobile_console(&std::fs::read_to_string(&files[0])?)?;
                 }
                 NativeUiFileRequest::SchematicExport { schematic, index } => {
                     self.schematics.export_file(
@@ -1712,6 +1737,10 @@ impl super::Application {
             } => {
                 self.submit_text_input_result(text_input_id, text.as_deref())?;
             }
+            MenuCommand::SaveSchematic { name, confirmed } => {
+                self.save_mobile_schematic(name, confirmed)?;
+            }
+            MenuCommand::RunConsole(text) => self.run_mobile_console(&text)?,
             MenuCommand::MenuBuilderChoose {
                 menu_id,
                 mut result,

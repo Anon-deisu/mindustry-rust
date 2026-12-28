@@ -28,6 +28,13 @@ impl LogisticsState {
             _ => None,
         }
     }
+    pub(crate) fn item_bridge_mut(&mut self) -> Option<&mut ItemBridgeBuild> {
+        match self {
+            Self::ItemBridge(state) | Self::LiquidBridge(state) => Some(state),
+            Self::BufferedItemBridge(state) => Some(&mut state.bridge),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -120,11 +127,11 @@ impl ItemBridge {
     }
     pub fn state_mut(world: &mut World, position: TilePosition) -> Option<&mut ItemBridgeBuild> {
         let reference = world.current_build_ref(position)?;
-        match world.logistics.states.get_ref_mut(&reference)? {
-            LogisticsState::ItemBridge(state) | LogisticsState::LiquidBridge(state) => Some(state),
-            LogisticsState::BufferedItemBridge(state) => Some(&mut state.bridge),
-            _ => None,
-        }
+        world
+            .logistics
+            .states
+            .get_ref_mut(&reference)?
+            .item_bridge_mut()
     }
     pub fn link_valid(
         &self,
@@ -136,7 +143,7 @@ impl ItemBridge {
         let (Some(a), Some(b)) = (world.tile_at(position), world.tile_at(link)) else {
             return false;
         };
-        self.link_valid_tiles(world, &a.block, a, b, check_double)
+        a.build.is_some() && self.link_valid_tiles(world, &a.block, a, b, check_double)
     }
     pub fn link_valid_view<K: Copy + Eq>(
         &self,
@@ -147,13 +154,13 @@ impl ItemBridge {
     ) -> bool {
         let world = view.bridge_world();
         let source = view.building(position);
-        let Some(other) = world.tile_at(link) else {
+        let (Some(tile), Some(other)) = (source.tile_ref_opt(), world.tile_at(link)) else {
             return false;
         };
         self.link_valid_tiles(
             view,
             &source.block,
-            world.resolve_tile(source.tile_ref()),
+            world.resolve_tile(tile),
             other,
             check_double,
         )
@@ -197,15 +204,21 @@ impl ItemBridge {
             return false;
         }
         let team = |tile: &Tile| {
-            tile.build.as_ref().map_or(crate::game::team::DERELICT, |reference| {
-                view.building(view.bridge_key(reference)).team
-            })
+            tile.build
+                .as_ref()
+                .map_or(crate::game::team::DERELICT, |reference| {
+                    view.building(view.bridge_key(reference)).team
+                })
         };
         if &a.block == owner && team(a) != team(b) {
             return false;
         }
         !check_double
-            || view.bridge_state(view.bridge_key(b.build.as_ref().unwrap())).unwrap().link != a.pos()
+            || view
+                .bridge_state(view.bridge_key(b.build.as_ref().unwrap()))
+                .unwrap()
+                .link
+                != a.pos()
     }
 }
 #[derive(Clone, Debug)]
@@ -250,10 +263,17 @@ impl ItemBridgeBuild {
         let world = view.bridge_world();
         let receiver = view.building(position);
         let from = view.building(source);
-        let tile = world.resolve_tile(receiver.tile_ref());
+        let Some(tile) = receiver.tile_ref_opt() else {
+            return true;
+        };
         if let Some(state) = view.bridge_state(source)
+            && let Some(source_tile) = from.tile_ref_opt()
             && config.link_valid_tiles(
-                view, &receiver.block, world.resolve_tile(from.tile_ref()), tile, true,
+                view,
+                &receiver.block,
+                world.resolve_tile(source_tile),
+                world.resolve_tile(tile),
+                true,
             )
             && state.link == receiver.tile
         {
@@ -308,9 +328,10 @@ impl ItemBridgeBuild {
         let target = view.building(to);
         if !config.link_valid_view(view, position, self.link, true) {
             let direction = super::DirectionBridge::relative_to_edge(world, receiver, target);
-            !self.incoming.iter().any(|&other| {
-                relative(world, receiver, other) == direction
-            })
+            !self
+                .incoming
+                .iter()
+                .any(|&other| relative(world, receiver, other) == direction)
         } else {
             relative(world, receiver, self.link) != relative(world, receiver, target.tile)
         }
@@ -323,11 +344,11 @@ impl ItemBridgeBuild {
         delta: f32,
     ) -> Option<TilePosition> {
         let time = world.time;
-        if world
-            .build_at_mut(position)
-            .unwrap()
-            .timer(config.timer_check_moved as usize, 30.0, time)
-        {
+        if world.build_at_mut(position).unwrap().timer(
+            config.timer_check_moved as usize,
+            30.0,
+            time,
+        ) {
             self.was_moved = self.moved;
             self.moved = false;
         }
@@ -426,5 +447,52 @@ impl BridgeWorldView<TilePosition> for World {
     }
     fn bridge_state(&self, key: TilePosition) -> Option<&ItemBridgeBuild> {
         ItemBridge::state(self, key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{BlockClass, BlockStore};
+
+    #[test]
+    fn bridge_links_keep_the_addressed_tile_and_share_the_target_state() {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut block = Block::new(1, "wide-bridge");
+        block.size = 2;
+        let bridge = blocks.declare(block, BlockClass::ItemBridge);
+        let mut world = World::new(blocks, 1, 0);
+        world.resize(6, 3);
+        let config = ItemBridge {
+            range: 4,
+            ..Default::default()
+        };
+        world.register_logistics_block(&bridge, LogisticsBlock::ItemBridge(config.clone()));
+        for (id, x, y) in [(1, 0, 1), (2, 4, 0)] {
+            let block = world.blocks.resolve(&bridge);
+            let mut building = Building::new(block, 1, (1, 0), 0);
+            building.set_id(id);
+            for dx in 0..2 {
+                for dy in 0..2 {
+                    let tile = world.tiles.getn_mut(x + dx, y + dy);
+                    tile.block = bridge.clone();
+                    tile.build = Some(building.object_ref());
+                }
+            }
+            building.set_tile(world.raw_tile(x, y), block, 0);
+            world.buildings.insert(id, building);
+            world.initialize_new_logistics_state_for(id);
+        }
+        let source = Point2::pack(0, 1);
+        let center = Point2::pack(4, 0);
+        let edge = Point2::pack(4, 1);
+        assert!(!config.link_valid(&world, source, center, true));
+        assert!(config.link_valid(&world, source, edge, true));
+        assert!(config.link_valid_view(&world, source, edge, true));
+        assert!(world.configure_item_bridge(edge, source));
+        assert_eq!(ItemBridge::state(&world, center).unwrap().link, source);
+        assert!(!config.link_valid(&world, source, edge, true));
+        assert!(config.link_valid(&world, source, edge, false));
     }
 }

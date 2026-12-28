@@ -821,10 +821,40 @@ impl<'a> GameHost<'a> {
     }
 }
 
+// The generated global.js exports the nested classes of EventType even when
+// a particular event isn't fired in the current (headless or client) scope.
+#[rustfmt::skip]
+const EVENT_CLASSES: &[&str] = &[
+    "AdminRequestEvent", "PlayerIpUnbanEvent", "PlayerIpBanEvent", "PlayerUnbanEvent",
+    "PlayerBanEvent", "PlayerLeave", "PlayerConnect", "PlayerJoin",
+    "PlayerConnectionConfirmed", "ConnectPacketEvent", "ConnectionEvent",
+    "UnitChangeEvent", "UnitUnloadEvent", "UnitSpawnEvent", "UnitCreateEvent",
+    "UnitDrownEvent", "UnitDamageEvent", "UnitBulletDestroyEvent", "UnitDestroyEvent",
+    "BuildingBulletDestroyEvent", "GeneratorPressureExplodeEvent", "BlockDestroyEvent",
+    "BuildSelectEvent", "BuildRotateEvent", "BlockBuildEndEvent", "BlockBuildBeginEvent",
+    "RulesLoadEvent", "ResearchEvent", "UnlockEvent", "StateChangeEvent",
+    "CoreChangeEvent", "BuildTeamChangeEvent", "TileOverlayChangeEvent",
+    "TileFloorChangeEvent", "TileChangeEvent", "TilePreChangeEvent", "BulletCreateEvent",
+    "BuildDamageEvent", "GameOverEvent", "BuildingCommandEvent", "UnitControlEvent",
+    "PayloadDropEvent", "PickupEvent", "TapEvent", "ConfigEvent", "DepositEvent",
+    "WithdrawEvent", "SectorCaptureEvent", "ClientChatEvent", "PlayerChatEvent",
+    "TextInputEvent", "MenuBuilderOptionChooseEvent", "MenuOptionChooseEvent",
+    "ClientServerConnectEvent", "ClientPreConnectEvent", "SchematicCreateEvent",
+    "SectorLaunchLoadoutEvent", "SectorLaunchEvent", "LaunchItemEvent",
+    "SectorInvasionEvent", "SectorLoseEvent", "SaveLoadEvent", "TextureStreamEvent",
+    "DataPatchLoadEvent", "WorldLoadEndEvent", "WorldLoadBeginEvent", "WorldLoadEvent",
+    "FileTreeInitEvent", "MusicRegisterEvent", "ClientLoadEvent", "ModContentLoadEvent",
+    "AtlasPackEvent", "ContentInitEvent", "BlockInfoEvent", "LineConfirmEvent",
+    "TurnEvent", "WaveEvent", "HostEvent", "ResetEvent", "PlayEvent", "DisposeEvent",
+    "ServerLoadEvent", "ClientCreateEvent", "SaveWriteEvent", "MapPublishEvent",
+    "MapMakeEvent", "ResizeEvent", "LoseEvent", "WinEvent",
+];
+
 impl HostRuntime for GameHost<'_> {
     fn root(&mut self, name: &str) -> Result<HostValue, HostError> {
         Ok(match name {
             "Vars" => Self::handle("mindustry.Vars", "singleton:Vars"),
+            "Call" => Self::handle("mindustry.gen.Call", "singleton:Call"),
             "Core" => Self::handle("arc.Core", "singleton:Core"),
             "Units" => Self::handle("mindustry.entities.Units", "singleton:Units"),
             "Team" => Self::handle("mindustry.game.Team", "singleton:Team"),
@@ -847,6 +877,7 @@ impl HostRuntime for GameHost<'_> {
     fn get(&mut self, object: &HostHandle, name: &str) -> Result<HostValue, HostError> {
         Ok(match object.key() {
             "singleton:Vars" => match name {
+                "mods" => Self::handle("mindustry.mod.Mods", "singleton:Mods"),
                 "player" => self.local_player.map_or(HostValue::Null, |id| {
                     Self::handle("mindustry.gen.Player", format!("player:{id}"))
                 }),
@@ -996,26 +1027,10 @@ impl HostRuntime for GameHost<'_> {
             "singleton:EventType" if name == "Trigger" => {
                 Self::handle("mindustry.game.EventType.Trigger", "singleton:Trigger")
             }
-            "singleton:EventType"
-                if matches!(
-                    name,
-                    "StateChangeEvent"
-                        | "PlayEvent"
-                        | "ResetEvent"
-                        | "WaveEvent"
-                        | "GameOverEvent"
-                        | "SectorCaptureEvent"
-                        | "UnitDestroyEvent"
-                        | "UnitCreateEvent"
-                        | "ConnectionEvent"
-                        | "ConnectPacketEvent"
-                ) =>
-            {
-                Self::handle(
-                    &format!("mindustry.game.EventType.{name}"),
-                    format!("event-class:{name}"),
-                )
-            }
+            "singleton:EventType" if EVENT_CLASSES.contains(&name) => Self::handle(
+                &format!("mindustry.game.EventType.{name}"),
+                format!("event-class:{name}"),
+            ),
             key if key.starts_with("event-class:") && name == "class" => {
                 HostValue::Object(object.clone())
             }
@@ -1459,6 +1474,16 @@ impl HostRuntime for GameHost<'_> {
         args: &[HostValue],
     ) -> Result<HostValue, HostError> {
         match object.key() {
+            "singleton:Call" if name == "sendMessage" => {
+                let message = string_arg(args, 0)?;
+                let net = self.net.as_deref_mut().ok_or_else(|| {
+                    HostError::new("Call.sendMessage requires an active network scope")
+                })?;
+                // NetClient.sendMessage(String) only updates local UI when present.
+                crate::net::call::send_message(net, message, || Ok(()))
+                    .map_err(|error| HostError::new(error.to_string()))?;
+                Ok(HostValue::Undefined)
+            }
             "singleton:World" => match name {
                 "tile" => {
                     let x = number_arg(args, 0)? as i32;

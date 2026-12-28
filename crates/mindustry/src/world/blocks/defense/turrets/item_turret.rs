@@ -85,12 +85,13 @@ impl ItemTurret {
             return;
         };
         state.total_ammo = (state.total_ammo as f32 + multiplier) as i32;
-        if let Some(index) = state.ammo.iter().position(|entry| entry.item == item) {
-            state.ammo[index].amount = (state.ammo[index].amount as f32 + multiplier) as i32;
-            let last = state.ammo.len() - 1;
-            state.ammo.swap(index, last);
+        let ammo = state.ammo.get_mut();
+        if let Some(index) = ammo.iter().position(|entry| entry.item == item) {
+            ammo[index].amount = (ammo[index].amount as f32 + multiplier) as i32;
+            let last = ammo.len() - 1;
+            ammo.swap(index, last);
         } else {
-            state.ammo.push(ItemEntry {
+            ammo.push(ItemEntry {
                 item,
                 amount: multiplier as i32,
             });
@@ -112,8 +113,9 @@ impl ItemTurret {
     }
     pub fn write_state(&self, state: &TurretBuild, output: &mut impl Write) -> std::io::Result<()> {
         state.write_base(output)?;
-        output.write_all(&[state.ammo.len() as u8])?;
-        for entry in &state.ammo {
+        let ammo = state.ammo.borrow();
+        output.write_all(&[ammo.len() as u8])?;
+        for entry in ammo.iter() {
             output.write_all(&entry.item.to_be_bytes())?;
             output.write_all(&(entry.amount as i16).to_be_bytes())?;
         }
@@ -135,7 +137,8 @@ impl ItemTurret {
         mut item_map: impl FnMut(ContentId) -> Option<ContentId>,
     ) -> std::io::Result<()> {
         state.read_base(input, revision)?;
-        state.ammo.clear();
+        let ammo = state.ammo.get_mut();
+        ammo.clear();
         state.total_ammo = 0;
         let mut size = [0];
         input.read_exact(&mut size)?;
@@ -150,7 +153,7 @@ impl ItemTurret {
             let amount = (read_short(input)? as i32).min(self.max_ammo);
             if let Some(item) = item_map(item).filter(|&item| self.bullet(item).is_some()) {
                 state.total_ammo += amount;
-                state.ammo.push(ItemEntry { item, amount });
+                ammo.push(ItemEntry { item, amount });
             }
         }
         Ok(())

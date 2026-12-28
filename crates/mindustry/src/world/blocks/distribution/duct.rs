@@ -3,6 +3,7 @@ use super::ItemWorld;
 use super::ItemWorldView;
 use crate::{
     ContentId, TilePosition,
+    arc::math::Vec2,
     graphics::building_cache_layer::BuildingCacheLayer,
     world::{Block, meta::BlockGroup},
 };
@@ -161,19 +162,14 @@ impl DuctBuild {
         self.back_capped = self.blend_bits == 0 && !back_connected;
     }
     pub fn item_offset(&self, config: &Duct, rotation: i32, tile_size: f32) -> [f32; 2] {
-        let direction = |r: i32| match r.rem_euclid(4) {
-            0 => [1.0, 0.0],
-            1 => [0.0, 1.0],
-            2 => [-1.0, 0.0],
-            _ => [0.0, -1.0],
+        let direction = |r: i32| {
+            let [dx, dy] = crate::world::blocks::autotiler::direction(r);
+            Vec2::new(dx as f32 * tile_size / 2.0, dy as f32 * tile_size / 2.0)
         };
-        let from = direction(self.received_direction);
-        let to = direction(rotation);
+        let mut offset = direction(self.received_direction);
         let fraction = ((self.progress + 1.0) / (2.0 - 1.0 / config.speed)).clamp(0.0, 1.0);
-        [
-            (from[0] + (to[0] - from[0]) * fraction) * tile_size / 2.0,
-            (from[1] + (to[1] - from[1]) * fraction) * tile_size / 2.0,
-        ]
+        offset.lerp(direction(rotation), fraction);
+        [offset.x, offset.y]
     }
     pub fn write(&self, output: &mut impl Write) -> io::Result<()> {
         output.write_all(&[self.received_direction as u8])

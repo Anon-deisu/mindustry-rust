@@ -1,6 +1,8 @@
 // Source: core/src/mindustry/world/blocks/distribution/ItemBridge.java
+// Source: core/src/mindustry/world/blocks/distribution/DirectionBridge.java
+// Source: Arc/arc-core/src/arc/graphics/g2d/Lines.java
 use super::{
-    ItemBridge, ItemBridgeBuild,
+    DirectionBridge, ItemBridge, ItemBridgeBuild,
     direction_bridge::bridge_line,
     payload_render::PayloadDrawPhase,
     render::sprite,
@@ -19,6 +21,37 @@ use crate::{
 };
 
 impl ItemBridge {
+    /// Lines.line(bridgeRegion, ..., false) with the same end insets in plans and in play.
+    pub(super) fn draw_span(
+        &self,
+        block: &Block,
+        [x1, y1]: [f32; 2],
+        [x2, y2]: [f32; 2],
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) {
+        draw.stroke = self.bridge_width;
+        let mut offset = Vec2::new(x2 - x1, y2 - y1);
+        offset.set_length(TILE_SIZE / 2.0);
+        let (x, y) = (x1 + offset.x, y1 + offset.y);
+        let (x2, y2) = (x2 - offset.x, y2 - offset.y);
+        let half_stroke = draw.stroke / 2.0;
+        let length = Mathf::sqrt((x2 - x) * (x2 - x) + (y2 - y) * (y2 - y));
+        let dx = (x2 - x) / length * half_stroke;
+        let dy = (y2 - y) / length * half_stroke;
+        // DrawList UVs start at the bottom-left; Arc Fill.quad starts at the top-left.
+        draw.textured_quad(
+            regions.region(&format!("{}-bridge", block.name)).name,
+            [
+                [x + dy, y - dx],
+                [x2 + dy, y2 - dx],
+                [x2 - dy, y2 + dx],
+                [x - dy, y + dx],
+            ],
+            [draw.color; 4],
+        );
+    }
+
     pub fn draw_place(
         &self,
         world: &World,
@@ -236,66 +269,45 @@ impl LogisticsRuntime {
         bridge_opacity: f32,
         phase: PayloadDrawPhase,
     ) -> bool {
-        let (config, state) = match (definition, state) {
-            (LogisticsBlock::ItemBridge(config), LogisticsState::ItemBridge(state)) => {
-                (config, state)
-            }
-            (
-                LogisticsBlock::BufferedItemBridge(config),
-                LogisticsState::BufferedItemBridge(state),
-            ) => (&config.bridge, &state.bridge),
-            (LogisticsBlock::LiquidBridge(config), LogisticsState::LiquidBridge(state)) => {
-                (&config.bridge, state)
-            }
-            (LogisticsBlock::DirectionBridge(config), LogisticsState::DirectionBridge(_))
-            | (
-                LogisticsBlock::DuctBridge(super::DuctBridge { bridge: config, .. }),
-                LogisticsState::DuctBridge(_),
-            ) => {
-                return draw_direction_bridge(
-                    world,
-                    build,
-                    config,
-                    None,
-                    regions,
-                    draw,
-                    lod,
-                    bridge_opacity,
-                    phase,
-                );
-            }
-            (
-                LogisticsBlock::DirectionLiquidBridge(config),
-                LogisticsState::DirectionLiquidBridge(_),
-            ) => {
-                return draw_direction_bridge(
-                    world,
-                    build,
-                    &config.bridge,
-                    Some(config),
-                    regions,
-                    draw,
-                    lod,
-                    bridge_opacity,
-                    phase,
-                );
-            }
-            _ => return false,
+        if let Some(config) = definition.direction_bridge() {
+            let liquid = match definition {
+                LogisticsBlock::DirectionLiquidBridge(config) => Some(config),
+                _ => None,
+            };
+            return draw_direction_bridge(
+                world,
+                build,
+                config,
+                liquid,
+                regions,
+                draw,
+                lod,
+                bridge_opacity,
+                phase,
+            );
+        }
+        let Some(config) = definition.item_bridge() else {
+            return false;
         };
+        let state = state.item_bridge().unwrap();
         let block = world.resolve_block(&build.block);
         draw.z = Layer::BLOCK;
-        sprite(regions, draw, &block.name, build.x, build.y, 0.0);
+        crate::graphics::BlockRenderer::draw_building_default(build, block, regions, draw);
         draw.z = Layer::POWER;
-        if !config.link_valid(world, build.tile, state.link, true)
+        let (Some(tile), Some(other)) = (build.tile_ref_opt(), world.tile_at(state.link)) else {
+            return true;
+        };
+        let tile = world.resolve_tile(tile);
+        if !config.link_valid_tiles(world, &build.block, tile, other, true)
             || bridge_opacity.abs() <= 0.000001
         {
             return true;
         }
-        let other = world.build_at(state.link).unwrap();
-        let direction = world.tile_at(build.tile).unwrap().absolute_relative_to(
-            other.tile_x(),
-            other.tile_y(),
-            block.size,
+        let other_block = world.resolve_block(&other.block);
+        let direction = tile.absolute_relative_to(
+            other.x as i32,
+            other.y as i32,
+            world.resolve_block(&tile.block).size,
         ) as i32;
         if config.pulse {
             draw.color = Color::WHITE;
@@ -320,25 +332,20 @@ impl LogisticsRuntime {
             regions,
             draw,
             &format!("{}-end", block.name),
-            other.x,
-            other.y,
+            other.drawx(other_block),
+            other.drawy(other_block),
             direction as f32 * 90.0 + 270.0,
         );
-        let dx = other.x - build.x;
-        let dy = other.y - build.y;
-        let distance = (dx * dx + dy * dy).sqrt();
-        let angle = Mathf::angle(dx, dy);
-        draw.sprite(
-            format!("{}-bridge", block.name),
-            (build.x + other.x) / 2.0,
-            (build.y + other.y) / 2.0,
-            distance - TILE_SIZE,
-            config.bridge_width,
-            angle,
+        config.draw_span(
+            block,
+            [build.x, build.y],
+            [other.worldx(), other.worldy()],
+            regions,
+            draw,
         );
-        let distance = (other.tile_x() - build.tile_x())
+        let distance = (other.x as i32 - tile.x as i32)
             .abs()
-            .max((other.tile_y() - build.tile_y()).abs())
+            .max((other.y as i32 - tile.y as i32).abs())
             - 1;
         draw.color = Color::WHITE;
         if lod.l1 {
@@ -372,7 +379,7 @@ impl LogisticsRuntime {
 fn draw_direction_bridge(
     world: &World,
     build: &Building,
-    config: &super::direction_bridge::DirectionBridge,
+    config: &DirectionBridge,
     liquid_config: Option<&super::direction_liquid_bridge::DirectionLiquidBridge>,
     regions: &impl RegionSource,
     draw: &mut DrawList,
@@ -426,20 +433,49 @@ fn draw_direction_bridge(
     if let Some(link) = config.find_link_building(world, build) {
         let other = world.build_at(link).unwrap();
         draw.z = Layer::POWER - 1.0;
+        let liquid_color = liquid_config.map(|_| {
+            let fluids = build.liquids.as_ref().unwrap();
+            let mut color = world.liquids[fluids.current() as usize].color;
+            color.a *= fluids.current_amount() / block.liquid_capacity;
+            color
+        });
+        DirectionBridge::draw_bridge(
+            block,
+            build.rotation,
+            [build.x, build.y],
+            [other.x, other.y],
+            liquid_color,
+            regions,
+            draw,
+            lod,
+            opacity,
+        );
+    }
+    true
+}
+
+impl DirectionBridge {
+    pub(super) fn draw_bridge(
+        block: &Block,
+        rotation: i32,
+        [x1, y1]: [f32; 2],
+        [x2, y2]: [f32; 2],
+        liquid_color: Option<Color>,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        lod: &Lod,
+        opacity: f32,
+    ) {
         draw.color.a = opacity;
-        let angle = Mathf::angle(other.x - build.x, other.y - build.y);
-        let x = (build.x + other.x) / 2.0;
-        let y = (build.y + other.y) / 2.0;
-        let len = (other.x - build.x).abs().max((other.y - build.y).abs())
-            - block.size as f32 * TILE_SIZE;
+        let angle = Angles::angle_between(x1, y1, x2, y2);
+        let x = (x1 + x2) / 2.0;
+        let y = (y1 + y2) / 2.0;
+        let len = (x1 - x2).abs().max((y1 - y2).abs()) - block.size as f32 * TILE_SIZE;
         let region = regions.region(&format!("{}-bridge", block.name));
         draw.sprite(&region.name, x, y, len, region.height * region.scale, angle);
-        if liquid_config.is_some() {
-            let fluids = build.liquids.as_ref().unwrap();
-            let liquid = &world.liquids[fluids.current() as usize];
-            draw.color = liquid.color;
-            draw.color.a =
-                fluids.current_amount() / block.liquid_capacity * liquid.color.a * opacity;
+        if let Some(color) = liquid_color {
+            draw.color = color;
+            draw.color.a *= opacity;
             let region = regions.region(&format!("{}-bridge-liquid", block.name));
             draw.sprite(&region.name, x, y, len, region.height * region.scale, angle);
             draw.color = Color::WHITE;
@@ -455,15 +491,15 @@ fn draw_direction_bridge(
         draw.color.a = opacity;
         if lod.l1 {
             draw.color.a = lod.alpha1;
-            let [dx, dy] = crate::world::blocks::autotiler::direction(build.rotation);
+            let [dx, dy] = direction(rotation);
             let mut distance = 6.0;
             while distance <= len + block.size as f32 * TILE_SIZE - 5.0 {
                 sprite(
                     regions,
                     draw,
                     &format!("{}-arrow", block.name),
-                    build.x + dx as f32 * distance,
-                    build.y + dy as f32 * distance,
+                    x1 + dx as f32 * distance,
+                    y1 + dy as f32 * distance,
                     angle,
                 );
                 distance += 5.0;
@@ -471,5 +507,4 @@ fn draw_direction_bridge(
         }
         draw.reset();
     }
-    true
 }

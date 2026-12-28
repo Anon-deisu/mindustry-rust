@@ -675,26 +675,48 @@ impl ProductionRuntime {
         base: &Block,
         env_attrs: &Attributes,
     ) -> bool {
+        self.production_consumption(building, &state.state, state.heat.as_ref(), base, env_attrs)
+            .0
+            .should_consume
+    }
+
+    // Building.updateConsumption precedes every production updateTile. Use
+    // the same subclass fields when the receiver is carried or placed.
+    fn production_consumption(
+        &self,
+        building: &Building,
+        state: &ProductionState,
+        heat: Option<&crate::world::blocks::heat::runtime::HeatState>,
+        base: &Block,
+        env_attrs: &Attributes,
+    ) -> (ConsumptionState, CrafterModifiers) {
         let definition = self.blocks[&building.block.object_id()].borrow();
+        let mut consumption = ConsumptionState::base(building);
+        let mut modifiers = CrafterModifiers::default();
         if let Some(crafter) = definition.crafter() {
-            let mut modifiers = CrafterModifiers::default();
-            if let ProductionBlock::AttributeCrafter(attribute) = &*definition {
-                if attribute.output_scale > 0.0 {
-                    let ProductionState::Crafter { attrsum, .. } = &state.state else {
+            let has_heat = match &*definition {
+                ProductionBlock::AttributeCrafter(attribute) => {
+                    let ProductionState::Crafter { attrsum, .. } = state else {
                         unreachable!()
                     };
-                    modifiers.output_multiplier =
-                        attribute.output_multiplier(*attrsum, env_attrs.get(attribute.attribute));
+                    modifiers = attribute.modifiers(*attrsum, env_attrs.get(attribute.attribute));
+                    if attribute.scale_liquid_consumption {
+                        consumption.efficiency_scale = modifiers.progress_multiplier;
+                    }
+                    true
                 }
-            }
-            if let ProductionBlock::HeatCrafter(heat) = &*definition {
-                if !heat.has_heat(state.heat.as_ref().unwrap().heat) {
-                    return false;
+                ProductionBlock::HeatCrafter(config) => {
+                    let current = heat.unwrap().heat;
+                    consumption.efficiency_scale = config.efficiency_scale(current);
+                    config.has_heat(current)
                 }
-            }
-            return GenericCrafterBuild::should_consume_base(building, crafter, base, modifiers);
+                _ => true,
+            };
+            consumption.should_consume = has_heat
+                && GenericCrafterBuild::should_consume_base(building, crafter, base, modifiers);
+            return (consumption, modifiers);
         }
-        match (&*definition, &state.state) {
+        consumption.should_consume = match (&*definition, state) {
             (ProductionBlock::Drill(_), ProductionState::Drill { dominant_item, .. }) => {
                 building.enabled
                     && dominant_item.is_some()
@@ -736,8 +758,9 @@ impl ProductionRuntime {
                 | ProductionBlock::HeatConductor(_),
                 _,
             ) => building.enabled,
-            _ => unreachable!("carried production state matches registered type"),
-        }
+            _ => unreachable!("production state matches registered type"),
+        };
+        (consumption, modifiers)
     }
 
     pub fn state_revision(&self, block: &ContentRef) -> Option<i8> {
@@ -1668,8 +1691,8 @@ impl ProductionRuntime {
         let previous = world.production.states.remove(&id).unwrap();
         let (base, state, result) =
             Self::update_owned(world, combat, access, frame, base, previous, delta, None);
-        world.buildings.insert(id, base);
         world.production.states.insert(id, state);
+        crate::world::blocks::defense::runtime::finish_building_update(world, base);
         result
     }
     fn update_owned(
@@ -1689,18 +1712,36 @@ impl ProductionRuntime {
         base.update_time_scale(delta);
         let content = base.block.clone();
         let definition = world.production.blocks[&content.object_id()].clone();
+        let block = world.resolve_block(&content);
+        let (mut consumption, mut modifiers) = world.production.production_consumption(
+            &base,
+            &previous,
+            world.production.heat_states.get(&id),
+            block,
+            &frame.state.env_attrs,
+        );
+        consumption.cheating = frame.state.rules.teams.get(base.team).cheat;
+        if let Some(pass) = base.update_consumption(
+            block,
+            delta,
+            consumption,
+            ConsumerContext {
+                items: &world.items,
+                liquids: &world.liquids,
+            },
+        ) {
+            if let Err(error) = pass.finish(
+                world,
+                combat,
+                access,
+                frame,
+                detached_unit.as_deref_mut(),
+                Some(&mut base),
+            ) {
+                return (base, previous, Err(error));
+            }
+        }
         if !base.enabled && world.resolve_block(&content).no_update_disabled {
-            let mut consumption = ConsumptionState::base(&base);
-            consumption.cheating = frame.state.rules.teams.get(base.team).cheat;
-            base.update_consumption(
-                world.resolve_block(&content),
-                delta,
-                consumption,
-                ConsumerContext {
-                    items: &world.items,
-                    liquids: &world.liquids,
-                },
-            );
             return (base, previous, Ok(()));
         }
         let previous = Some(previous);
@@ -1711,9 +1752,6 @@ impl ProductionRuntime {
             | ProductionKind::AttributeCrafter
             | ProductionKind::HeatCrafter
             | ProductionKind::HeatProducer => {
-                let config = definition.borrow();
-                let block = config.crafter().unwrap();
-                let canonical = world.resolve_block(&content);
                 let mut build = GenericCrafterBuild::new(base);
                 let Some(ProductionState::Crafter {
                     progress,
@@ -1729,37 +1767,6 @@ impl ProductionRuntime {
                 build.total_progress = total_progress;
                 build.warmup = warmup;
                 build.output_accumulator = accumulator;
-                let mut consumption = ConsumptionState::base(&build.base);
-                consumption.cheating = frame.state.rules.teams.get(build.base.team).cheat;
-                let mut modifiers = CrafterModifiers::default();
-                let has_heat = match &*config {
-                    ProductionBlock::AttributeCrafter(attribute) => {
-                        let env = frame.state.env_attrs.get(attribute.attribute);
-                        modifiers = attribute.modifiers(attrsum, env);
-                        if attribute.scale_liquid_consumption {
-                            consumption.efficiency_scale = modifiers.progress_multiplier;
-                        }
-                        true
-                    }
-                    ProductionBlock::HeatCrafter(heat) => {
-                        let current = world.production.heat_states[&id].heat;
-                        consumption.efficiency_scale = heat.efficiency_scale(current);
-                        heat.has_heat(current)
-                    }
-                    _ => true,
-                };
-                consumption.should_consume =
-                    has_heat && build.should_consume(block, canonical, modifiers);
-                build.base.update_consumption(
-                    canonical,
-                    delta,
-                    consumption,
-                    ConsumerContext {
-                        items: &world.items,
-                        liquids: &world.liquids,
-                    },
-                );
-                drop(config);
                 if matches!(kind, ProductionKind::HeatCrafter) {
                     let (amount, side_heat, _) =
                         crate::world::blocks::heat::runtime::calculate_heat(
@@ -1816,7 +1823,6 @@ impl ProductionRuntime {
                 )
             }
             ProductionKind::Drill => {
-                let canonical = world.resolve_block(&content);
                 let mut build = DrillBuild::new(base);
                 if let Some(ProductionState::Drill {
                     progress,
@@ -1839,18 +1845,6 @@ impl ProductionRuntime {
                 if let Some(item) = build.dominant_item {
                     build.dominant_hardness = world.items[item as usize].hardness;
                 }
-                let mut consumption = ConsumptionState::base(&build.base);
-                consumption.cheating = frame.state.rules.teams.get(build.base.team).cheat;
-                consumption.should_consume = build.should_consume(canonical);
-                build.base.update_consumption(
-                    canonical,
-                    delta,
-                    consumption,
-                    ConsumerContext {
-                        items: &world.items,
-                        liquids: &world.liquids,
-                    },
-                );
                 let optional_efficiency = build.base.optional_efficiency;
                 let mut context = WorldProductionContext::new(
                     world,
@@ -1883,7 +1877,6 @@ impl ProductionRuntime {
                 )
             }
             ProductionKind::Pump => {
-                let canonical = world.resolve_block(&content);
                 let mut build = PumpBuild::new(base);
                 if let Some(ProductionState::Pump {
                     warmup,
@@ -1899,18 +1892,6 @@ impl ProductionRuntime {
                     build.amount = amount;
                     build.liquid_drop = liquid_drop;
                 }
-                let mut consumption = ConsumptionState::base(&build.base);
-                consumption.cheating = frame.state.rules.teams.get(build.base.team).cheat;
-                consumption.should_consume = build.should_consume(canonical);
-                build.base.update_consumption(
-                    canonical,
-                    delta,
-                    consumption,
-                    ConsumerContext {
-                        items: &world.items,
-                        liquids: &world.liquids,
-                    },
-                );
                 let mut context = WorldProductionContext::new(
                     world,
                     combat,
@@ -1939,11 +1920,6 @@ impl ProductionRuntime {
                 )
             }
             ProductionKind::Separator => {
-                let config = definition.borrow();
-                let ProductionBlock::Separator(block) = &*config else {
-                    unreachable!()
-                };
-                let canonical = world.resolve_block(&content);
                 let tile = base.tile;
                 let mut build = SeparatorBuild::new(base, tile);
                 if let Some(ProductionState::Separator {
@@ -1958,19 +1934,6 @@ impl ProductionRuntime {
                     build.warmup = warmup;
                     build.seed = seed;
                 }
-                let mut consumption = ConsumptionState::base(&build.base);
-                consumption.cheating = frame.state.rules.teams.get(build.base.team).cheat;
-                consumption.should_consume = build.should_consume(block, canonical);
-                build.base.update_consumption(
-                    canonical,
-                    delta,
-                    consumption,
-                    ConsumerContext {
-                        items: &world.items,
-                        liquids: &world.liquids,
-                    },
-                );
-                drop(config);
                 let mut context = WorldProductionContext::new(
                     world,
                     combat,
@@ -1997,13 +1960,6 @@ impl ProductionRuntime {
                 )
             }
             ProductionKind::SolidPump | ProductionKind::Fracker => {
-                let config = definition.borrow();
-                let canonical = world.resolve_block(&content);
-                let block = match &*config {
-                    ProductionBlock::SolidPump(pump) => pump,
-                    ProductionBlock::Fracker(fracker) => &fracker.pump,
-                    _ => unreachable!(),
-                };
                 let mut build = SolidPumpBuild::new(base);
                 let mut accumulator = 0.0;
                 match previous {
@@ -2041,19 +1997,6 @@ impl ProductionRuntime {
                     }
                     _ => unreachable!(),
                 }
-                let mut consumption = ConsumptionState::base(&build.pump.base);
-                consumption.cheating = frame.state.rules.teams.get(build.pump.base.team).cheat;
-                consumption.should_consume = build.should_consume(block, canonical);
-                build.pump.base.update_consumption(
-                    canonical,
-                    delta,
-                    consumption,
-                    ConsumerContext {
-                        items: &world.items,
-                        liquids: &world.liquids,
-                    },
-                );
-                drop(config);
                 let mut context = WorldProductionContext::new(
                     world,
                     combat,
@@ -2104,18 +2047,6 @@ impl ProductionRuntime {
                 (pump.base.into_building(), state)
             }
             ProductionKind::Incinerator => {
-                let canonical = world.resolve_block(&content);
-                let mut consumption = ConsumptionState::base(&base);
-                consumption.cheating = frame.state.rules.teams.get(base.team).cheat;
-                base.update_consumption(
-                    canonical,
-                    delta,
-                    consumption,
-                    ConsumerContext {
-                        items: &world.items,
-                        liquids: &world.liquids,
-                    },
-                );
                 let heat = match previous {
                     Some(ProductionState::Incinerator { heat }) => heat,
                     _ => 0.0,
@@ -2123,33 +2054,8 @@ impl ProductionRuntime {
                 let heat = super::approach(heat, base.efficiency, 0.04 * delta);
                 (base, ProductionState::Incinerator { heat })
             }
-            ProductionKind::ItemIncinerator => {
-                let canonical = world.resolve_block(&content);
-                let mut consumption = ConsumptionState::base(&base);
-                consumption.cheating = frame.state.rules.teams.get(base.team).cheat;
-                base.update_consumption(
-                    canonical,
-                    delta,
-                    consumption,
-                    ConsumerContext {
-                        items: &world.items,
-                        liquids: &world.liquids,
-                    },
-                );
-                (base, ProductionState::ItemIncinerator)
-            }
+            ProductionKind::ItemIncinerator => (base, ProductionState::ItemIncinerator),
             ProductionKind::HeatConductor => {
-                let mut consumption = ConsumptionState::base(&base);
-                consumption.cheating = frame.state.rules.teams.get(base.team).cheat;
-                base.update_consumption(
-                    world.resolve_block(&content),
-                    delta,
-                    consumption,
-                    ConsumerContext {
-                        items: &world.items,
-                        liquids: &world.liquids,
-                    },
-                );
                 crate::world::blocks::heat::runtime::update_conductor_ref(
                     world,
                     access,
@@ -2169,18 +2075,6 @@ impl ProductionRuntime {
                 if let Some(ProductionState::BeamDrill(state)) = previous {
                     build.state = state;
                 }
-                let mut consumption = ConsumptionState::base(&build.base);
-                consumption.cheating = frame.state.rules.teams.get(build.base.team).cheat;
-                consumption.should_consume = build.should_consume(canonical);
-                build.base.update_consumption(
-                    canonical,
-                    delta,
-                    consumption,
-                    ConsumerContext {
-                        items: &world.items,
-                        liquids: &world.liquids,
-                    },
-                );
                 // BeamDrill.updateFacing runs in updateTile, after consumption
                 // has used the previous facingAmount. Only proximity changes
                 // or uninitialized lasers move the individual beam origins.
@@ -2210,7 +2104,6 @@ impl ProductionRuntime {
                 )
             }
             ProductionKind::BurstDrill => {
-                let canonical = world.resolve_block(&content);
                 let mut build = BurstDrillBuild::new(DrillBuild::new(base));
                 if let Some(ProductionState::BurstDrill {
                     progress,
@@ -2232,18 +2125,6 @@ impl ProductionRuntime {
                     build.smooth_progress = smooth_progress;
                     build.invert_time = invert_time;
                 }
-                let mut consumption = ConsumptionState::base(&build.drill.base);
-                consumption.cheating = frame.state.rules.teams.get(build.drill.base.team).cheat;
-                consumption.should_consume = build.should_consume(canonical);
-                build.drill.base.update_consumption(
-                    canonical,
-                    delta,
-                    consumption,
-                    ConsumerContext {
-                        items: &world.items,
-                        liquids: &world.liquids,
-                    },
-                );
                 let mut context = WorldProductionContext::new(
                     world,
                     combat,
@@ -2281,18 +2162,6 @@ impl ProductionRuntime {
                 if let Some(ProductionState::WallCrafter(state)) = previous {
                     build.state = state;
                 }
-                let mut consumption = ConsumptionState::base(&build.base);
-                consumption.cheating = frame.state.rules.teams.get(build.base.team).cheat;
-                consumption.should_consume = build.should_consume(block, canonical);
-                build.base.update_consumption(
-                    canonical,
-                    delta,
-                    consumption,
-                    ConsumerContext {
-                        items: &world.items,
-                        liquids: &world.liquids,
-                    },
-                );
                 let item_valid = block.item_consumer.as_ref().is_some_and(|consumer| {
                     consumer.efficiency(
                         &build.base,
@@ -2344,7 +2213,7 @@ pub(super) fn linked_tiles_as<'a>(
     }
     result
 }
-pub(super) fn attribute_sum(
+pub(crate) fn attribute_sum(
     world: &World,
     x: i32,
     y: i32,

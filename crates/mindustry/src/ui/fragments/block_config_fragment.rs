@@ -289,6 +289,15 @@ impl BlockConfigFragment {
         self.selector = None;
         self.panel = None;
         self.hiding = false;
+        self.cancel_pointer();
+    }
+    pub fn cancel_pointer(&mut self) {
+        self.pressed = None;
+        self.dummy_focus = None;
+        self.dummy_dragging = false;
+        if let Some(selector) = &mut self.selector {
+            selector.cancel_pointer();
+        }
     }
     pub fn is_shown(&self) -> bool {
         self.visible && self.selected.is_some()

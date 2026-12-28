@@ -269,16 +269,14 @@ impl BaseShieldContext for LeafRuntimeContext<'_, '_, '_, '_> {
         }
     }
     fn absorb_bullet(&mut self, id: EntityId) -> std::io::Result<()> {
-        let mut access = UnitCombatAccess::new(self.core.units);
-        if let Some(holder) = self.detached_unit.as_deref_mut() {
-            self.core.combat.absorb_with_owner(
-                id, self.core.world, &mut access, holder, self.core.frame,
-            )
-        } else {
-            self.core.combat.absorb_with_units(
-                id, self.core.world, &mut access, self.core.frame,
-            )
-        }
+        self.core.combat.absorb_internal(
+            id,
+            self.core.world,
+            UnitCombatAccess::new(self.core.units),
+            self.core.frame,
+            self.detached_unit.as_deref_mut(),
+            None,
+        )
     }
     fn nearby_enemies(&self, team: TeamId, x: f32, y: f32, range: f32) -> Vec<UnitRef> {
         self.core.units.enemy_units_in_rect(
@@ -319,10 +317,16 @@ impl BaseShieldContext for LeafRuntimeContext<'_, '_, '_, '_> {
             unit.vel.set_zero();
             unit.move_by(&definition, world, dx, dy);
         };
-        if let Some(holder) = self.detached_unit.as_deref_mut().filter(|u| u.reference == *reference) {
+        if let Some(holder) = self
+            .detached_unit
+            .as_deref_mut()
+            .filter(|u| u.reference == *reference)
+        {
             repel(holder, self.core.world);
         } else {
-            self.core.units.with_unit_ref_mut(self.core.world, reference, repel);
+            self.core
+                .units
+                .with_unit_ref_mut(self.core.world, reference, repel);
         }
     }
     fn chance_delta(&mut self, chance: f64, delta: f32) -> bool {

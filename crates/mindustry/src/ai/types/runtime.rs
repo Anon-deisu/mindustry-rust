@@ -75,9 +75,10 @@ impl AiRuntime {
         &mut self,
         world: &mut World,
         units: &UnitWorld,
+        combat: &CombatWorld,
         state: &GameState,
         paths: &mut WorldPathfinder,
-        _delta: f32,
+        spawner: &crate::ai::WaveSpawner,
     ) {
         let now_ms = simulation_time_ms(state.tick);
         self.control_pathfinder.update_world(
@@ -88,18 +89,10 @@ impl AiRuntime {
             now_ms,
             Some(Duration::from_millis(12)),
         );
-        let spawn = world.block_ref(crate::content::Blocks::SPAWN);
-        let spawns: Vec<_> = world
-            .tiles
+        let spawn_positions: Vec<_> = spawner
+            .get_spawns()
             .iter()
-            .filter(|tile| tile.overlay == spawn)
-            .map(|tile| Vec2::new(tile.worldx(), tile.worldy()))
-            .collect();
-        let spawn_positions: Vec<_> = world
-            .tiles
-            .iter()
-            .filter(|tile| tile.overlay == spawn)
-            .map(|tile| tile.x as i32 + tile.y as i32 * world.width())
+            .map(|&pos| world.tile_at(pos).unwrap().array(world.width()) as i32)
             .collect();
         let references: Vec<_> = units
             .unit_group
@@ -176,7 +169,7 @@ impl AiRuntime {
                 building_solid: &building_solid,
             };
             paths.refresh_core_targets(&adapter, state, &spawn_positions, now_ms, |building| {
-                building_status(world, units, building, state) == BlockStatus::NoInput
+                building_status(world, units, combat, building, state) == BlockStatus::NoInput
             });
             for (team, cost) in required {
                 paths.ensure_core_field(
@@ -187,12 +180,11 @@ impl AiRuntime {
                     cost,
                     now_ms,
                     |building| {
-                        building_status(world, units, building, state) == BlockStatus::NoInput
+                        building_status(world, units, combat, building, state) == BlockStatus::NoInput
                     },
                 );
             }
         }
-        self.frame_spawns = spawns;
         for group in &mut self.groups {
             group.poll_formation(|reference, from, to| {
                 let unit = units.resolve_ref(world, reference, None);
@@ -487,7 +479,7 @@ impl AiRuntime {
                     paths: &*frame.paths,
                     combat: &*combat,
                     fog: &*frame.fog,
-                    spawns: &units.ai.frame_spawns,
+                    spawns: frame.spawner.get_spawns(),
                     avoidance: if requested_avoidance {
                         units.ai.avoidance.visible_avoidance()
                     } else {

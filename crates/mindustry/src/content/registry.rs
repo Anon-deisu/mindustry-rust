@@ -44,7 +44,7 @@ pub struct ContentRegistry {
     namespace: Option<ContentNamespace>,
     /// Mod field reads can request assets. A data patch may only see requests
     /// that are already loaded, even when it uses a clone of this registry.
-    pub(crate) mod_sound_tree: Option<crate::core::FileTree>,
+    pub(crate) mod_sound_tree: crate::core::FileTree,
     pub(crate) mod_headless: bool,
     last_added: Option<ContentKey>,
     block_membership: Vec<ContentRef>,
@@ -71,7 +71,7 @@ impl ContentRegistry {
             ids: std::array::from_fn(|_| HashMap::new()),
             all_names: HashMap::new(),
             namespace: None,
-            mod_sound_tree: None,
+            mod_sound_tree: crate::core::FileTree::new(None),
             mod_headless: false,
             last_added: None,
             block_membership: Vec::new(),
@@ -254,6 +254,10 @@ impl ContentRegistry {
     /// declaration order, just like ContentLoader ids.
     pub fn attributes(&self) -> AttributeRegistry {
         self.attributes.borrow().clone()
+    }
+
+    pub(crate) fn restore_attributes(&self, attributes: AttributeRegistry) {
+        *self.attributes.borrow_mut() = attributes;
     }
 
     pub fn attribute_id(&self, name: &str) -> usize {

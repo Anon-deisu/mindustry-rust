@@ -323,10 +323,11 @@ impl AutoDoorContext for AutoDoorRuntimeContext<'_, '_, '_, '_> {
             )
             .into_iter()
             .any(|reference| {
-                let unit = self
-                    .core
-                    .units
-                    .resolve_ref(self.core.world, &reference, self.detached_unit.as_deref());
+                let unit = self.core.units.resolve_ref(
+                    self.core.world,
+                    &reference,
+                    self.detached_unit.as_deref(),
+                );
                 unit.is_grounded() && !self.core.units.unit_type(unit.type_id).allow_leg_step
             })
     }
@@ -338,12 +339,13 @@ impl AutoDoorContext for AutoDoorRuntimeContext<'_, '_, '_, '_> {
         open: bool,
     ) -> io::Result<()> {
         // CallGenerator evaluates the local body before serializing/sending the reliable RPC.
-        if building.tile_ref() != &self.core.world.empty_tile_ref() && self
-            .core
-            .frame
-            .services
-            .net
-            .invokes_locally(RpcId::AutoDoorToggle)
+        if building.tile_ref() != &self.core.world.empty_tile_ref()
+            && self
+                .core
+                .frame
+                .services
+                .net
+                .invokes_locally(RpcId::AutoDoorToggle)
         {
             state.set_open(building, definition, open, self);
         }

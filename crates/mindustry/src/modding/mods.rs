@@ -452,7 +452,7 @@ pub struct Mods {
     /// Mirrors Vars.skipModCode for script loading.
     skip_mod_code: bool,
     headless: bool,
-    file_tree: Option<FileTree>,
+    file_tree: FileTree,
 }
 
 impl Mods {
@@ -468,7 +468,7 @@ impl Mods {
             requires_reload: false,
             skip_mod_code: false,
             headless: false,
-            file_tree: None,
+            file_tree: FileTree::new(None),
         }
     }
     pub fn get_mod(&self, name: &str) -> Option<&LoadedMod> {
@@ -805,7 +805,7 @@ impl Mods {
     ) -> io::Result<ModLoadReport> {
         self.skip_mod_code = options.skip_mod_code;
         self.headless = options.headless;
-        self.file_tree = None;
+        self.file_tree = FileTree::new(None);
         fs::create_dir_all(&self.directory)?;
         let mut report = ModLoadReport::default();
         let mut candidates = Vec::new();
@@ -995,7 +995,7 @@ impl Mods {
             }
         }
         self.bundles = bundles;
-        self.file_tree = Some(tree.clone());
+        self.file_tree = tree.clone();
         Ok(())
     }
     pub fn content_load_runs(&self) -> io::Result<(Vec<ContentLoadRun>, Vec<String>)> {
@@ -1295,7 +1295,9 @@ impl Mods {
                 );
             }
         });
-        world.processors.register_blocks(&world.blocks, registry);
+        world
+            .processors
+            .register_blocks(&world.blocks, registry, units.as_deref());
         Ok(report)
     }
     fn pending_block_ids(&self) -> HashSet<u64> {
@@ -1472,6 +1474,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn final_registration_checks_real_definitions_and_keeps_existing_operands() {
+        use crate::{
+            content::ContentRegistry,
+            core::{Logic, World},
+            type_::UnitType,
+            world::{Block, BlockClass, BlockStore, blocks::legacy::LegacyDefinition},
+        };
+        use std::rc::Rc;
+
+        let mut registry = ContentRegistry::new();
+        let mut blocks = BlockStore::new();
+        let air = registry.register(ContentType::Block, "air").unwrap();
+        registry.bind_block(blocks.declare(Block::new(air, "air"), BlockClass::AirBlock));
+        let id = registry.register(ContentType::Block, "old").unwrap();
+        let mut old = Block::new(id, "old");
+        LegacyDefinition::Block.apply(&mut old);
+        old.subclass = Some("Block".into());
+        registry.bind_block(blocks.declare(old, BlockClass::LegacyBlock));
+        blocks.current_mut(air).subclass = Some("LegacyBlock".into());
+        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 0);
+        for (name, internal) in [("worker", false), ("dummy", true), ("health", true)] {
+            let id = registry.register(ContentType::Unit, name).unwrap();
+            let mut unit = UnitType::new(id, name);
+            unit.internal = internal;
+            unit.hidden = true;
+            logic.units.unit_types.insert(id, unit.into());
+        }
+        logic
+            .world
+            .processors
+            .register_blocks(&logic.world.blocks, &registry, None);
+        let globals = &logic.world.processors.globals.vars;
+        let worker = globals["@worker"].clone();
+        let sensor = globals["@health"].clone();
+        assert!(globals.contains_key("@dummy"));
+
+        let name = "turret-unit-stock-builder";
+        let id = registry.register(ContentType::Unit, name).unwrap();
+        let mut builder = UnitType::new(id, name);
+        builder.internal = true;
+        logic.units.unit_types.insert(id, builder.into());
+        let mut mods = Mods::new(PathBuf::new(), PathBuf::new());
+        mods.prepare_content_with_bundle(
+            &mut logic.world,
+            Some(&mut logic.units),
+            &mut registry,
+            None,
+            Some(&mut logic.combat),
+        )
+        .unwrap();
+        let globals = &logic.world.processors.globals.vars;
+        assert!(globals.contains_key("@air"));
+        assert!(!globals.contains_key("@old"));
+        assert!(Rc::ptr_eq(&globals["@worker"], &worker));
+        assert!(Rc::ptr_eq(&globals["@health"], &sensor));
+        assert!(!globals.contains_key("@dummy"));
+        assert!(!globals.contains_key("@turret-unit-stock-builder"));
+    }
+
+    #[test]
     fn deferred_mod_init_registers_the_builder_in_the_live_content_table() {
         use crate::{
             content::{Bullets, ContentRegistry, Items},
@@ -1615,6 +1677,9 @@ mod tests {
         let unit = logic.units.unit_type(id);
         assert_eq!((unit.build_speed, unit.build_range), (2.5, 168.0));
         assert!(unit.internal && unit.hidden);
+        let globals = &logic.world.processors.globals.vars;
+        assert!(globals.contains_key("@owner-worker"));
+        assert!(!globals.contains_key("@turret-unit-owner-builder"));
     }
 
     #[test]

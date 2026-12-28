@@ -29,7 +29,10 @@ pub(crate) fn needs_reference_update(payload: &Payload, world: &World) -> Option
         .is_some_and(|definition| {
             matches!(
                 &*definition.borrow(),
-                LogisticsBlock::VariableReactor(_)
+                LogisticsBlock::LongPowerNode(_)
+                    | LogisticsBlock::SolarGenerator(_)
+                    | LogisticsBlock::PowerGenerator(_)
+                    | LogisticsBlock::VariableReactor(_)
                     | LogisticsBlock::ConsumeGenerator(_)
                     | LogisticsBlock::HeaterGenerator(_)
                     | LogisticsBlock::ThermalGenerator(_)
@@ -72,6 +75,19 @@ pub(crate) fn update_power_payload_ref(
     // synchronous update. The family helper reborrows its original receiver.
     let kind = definition.borrow().kind();
     match kind {
+        LogisticsBlockKind::SolarGenerator
+        | LogisticsBlockKind::LongPowerNode
+        | LogisticsBlockKind::PowerGenerator => {
+            crate::world::blocks::power::payload::update_power_payload(
+                world,
+                combat,
+                access,
+                frame,
+                receiver,
+                delta,
+                detached_unit,
+            )
+        }
         LogisticsBlockKind::VariableReactor => variable_runtime::update_payload_ref(
             world,
             combat,

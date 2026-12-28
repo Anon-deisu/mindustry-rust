@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/world/blocks/distribution/Router.java
 use super::ItemWorldView;
-use crate::world::ItemContext;
+use crate::world::{ItemContext, TileRef};
 
 use super::{ItemWorld, TransportKind};
 use crate::{ContentId, TilePosition};
@@ -27,7 +27,7 @@ pub struct RouterBuild {
     pub control_unit_id: Option<crate::EntityId>,
     pub cycles: Vec<i8>,
     pub last_item: Option<ContentId>,
-    pub last_input: Option<TilePosition>,
+    pub last_input: Option<TileRef>,
     pub time: f32,
 }
 
@@ -61,19 +61,19 @@ impl RouterBuild {
         source: K,
         item: ContentId,
     ) {
-        let source_tile = world.building(source).tile;
+        let source_tile = world.building(source).tile_ref_opt().cloned();
         self.handle_item_building(world.building_mut(position), source_tile, item);
     }
     pub fn handle_item_building(
         &mut self,
         building: &mut crate::world::Building,
-        source_tile: TilePosition,
+        source_tile: Option<TileRef>,
         item: ContentId,
     ) {
         building.items.as_mut().unwrap().add(item, 1);
         self.last_item = Some(item);
         self.time = 0.0;
-        self.last_input = Some(source_tile);
+        self.last_input = source_tile;
     }
 
     pub fn remove_stack(
@@ -91,9 +91,7 @@ impl RouterBuild {
         item: ContentId,
         amount: i32,
     ) -> i32 {
-        let items = building.items.as_mut().unwrap();
-        let removed = items.get(item).min(amount);
-        items.remove(item, removed);
+        let removed = building.remove_stack(item, amount);
         if removed != 0 && self.last_item == Some(item) {
             self.last_item = None;
         }
@@ -130,7 +128,13 @@ impl RouterBuild {
                 self.cycles[item as usize] =
                     ((self.cycles[item as usize] as usize + 1) % proximity.len()) as i8;
             }
-            if self.last_input == Some(other) && world.kind(other) == TransportKind::OverflowGate {
+            let other_building = world.building(other);
+            if self
+                .last_input
+                .as_ref()
+                .is_some_and(|input| other_building.tile_ref_opt() == Some(input))
+                && world.block(&other_building.block).id == crate::content::Blocks::OVERFLOW_GATE
+            {
                 continue;
             }
             if world.accept_item(other, position, item, item_context) {
@@ -202,5 +206,29 @@ impl crate::world::blocks::control_block::ControlBlock for RouterBuild {
 
     fn should_auto_target(&self) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{Block, Building, Tile};
+
+    #[test]
+    fn router_retains_the_input_tile_and_wakes_only_for_stack_removal() {
+        let mut block = Block::new(1, "router");
+        block.has_items = true;
+        let input = Tile::new(1, 2, block.reference());
+        let replacement = Tile::new(1, 2, block.reference());
+        let mut building = Building::new(&block, 1, (1, 0), 0);
+        let mut state = RouterBuild::new(1);
+        building.sleep(60.0);
+        state.handle_item_building(&mut building, Some(input.object_ref()), 0);
+        assert!(building.sleeping);
+        assert_eq!(state.last_input, Some(input.object_ref()));
+        assert_ne!(state.last_input, Some(replacement.object_ref()));
+        assert_eq!(state.remove_stack_from_building(&mut building, 0, 1), 1);
+        assert!(!building.sleeping);
+        assert_eq!(state.last_item, None);
     }
 }

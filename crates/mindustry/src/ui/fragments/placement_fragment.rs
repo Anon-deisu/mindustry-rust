@@ -17,12 +17,12 @@ use crate::{
         Pal,
         draw::{DrawList, FontKind, TextureRegion, align},
     },
-    input::{Binding, InputState, Key, KeyBindings},
+    input::{Binding, InputHandler, InputState, Key, KeyBindings},
     type_::{Category, UnitEntityKind},
     world::{
         Block, BlockKind, BuildingRef, TILE_SIZE, Tile,
-        build::Build,
         blocks::{payloads::Payload, production::beam_drill::wall_drop},
+        build::Build,
         meta::VisibilityContext,
         modules::ItemModule,
     },
@@ -103,6 +103,254 @@ enum ScrollGesture {
     Pan,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlacementCommand {
+    Unit(ContentId),
+    Command(ContentId),
+    Stance(ContentId),
+}
+
+struct CommandCell {
+    action: PlacementCommand,
+    bounds: Bounds,
+    count: usize,
+    checked: bool,
+}
+
+/// PlacementFragment.commandTable. Coordinates are relative to the table;
+/// both draw and Scene hit testing use the same measured cells.
+#[derive(Default)]
+struct CommandPanel {
+    cells: Vec<CommandCell>,
+    height: f32,
+    divider: Option<f32>,
+    pressed: Option<PlacementCommand>,
+}
+impl CommandPanel {
+    fn update(&mut self, handler: &InputHandler, logic: &Logic) {
+        use crate::ai::types::ControllerState;
+        use std::collections::BTreeMap;
+
+        self.cells.clear();
+        self.divider = None;
+        let selected = handler.command_units.borrow();
+        if selected.is_empty() {
+            self.height = 74.0;
+            return;
+        }
+
+        let world = &logic.world;
+        let units = &logic.units;
+        let mut counts = BTreeMap::<ContentId, usize>::new();
+        let mut commands = Vec::new();
+        let mut stances = Vec::new();
+        let mut active_commands = vec![false; world.unit_commands.len()];
+        let mut active_stances = vec![false; world.unit_stances.all.len()];
+        let mut available = Vec::new();
+        for reference in selected.iter() {
+            let unit = units.resolve_ref(world, reference, None);
+            *counts.entry(unit.type_id).or_default() += 1;
+            if let Some(ControllerState::Command(ai)) = units.controller_ref(world, reference) {
+                let command = ai.current_command() as usize;
+                active_commands[command] = true;
+                available.clear();
+                units.unit_type(unit.type_id).get_unit_stances(
+                    unit,
+                    Some(&world.unit_commands[command]),
+                    world,
+                    &mut available,
+                );
+                for &stance in &available {
+                    if !stances.contains(&stance) {
+                        stances.push(stance);
+                    }
+                    active_stances[stance as usize] |= ai.stances.get(stance);
+                }
+            }
+        }
+        // Stances follow selection order, commands follow ascending type ID.
+        for &id in counts.keys() {
+            for &command in &units.unit_type(id).commands {
+                if !commands.contains(&command) {
+                    commands.push(command);
+                }
+            }
+        }
+        let mut bottom = 4.0;
+        if stances.len() > 1 {
+            bottom = self.add_buttons(&stances, PlacementCommand::Stance, &active_stances, bottom);
+            if commands.len() > 1 {
+                self.divider = Some(bottom + 7.0);
+                bottom += 17.0;
+            }
+        }
+        if commands.len() > 1 {
+            bottom = self.add_buttons(
+                &commands,
+                PlacementCommand::Command,
+                &active_commands,
+                bottom,
+            );
+        }
+        let rows = counts.len().div_ceil(7);
+        for (index, (id, count)) in counts.into_iter().enumerate() {
+            self.cells.push(CommandCell {
+                action: PlacementCommand::Unit(id),
+                bounds: Bounds::new(
+                    8.0 + (index % 7) as f32 * 40.0,
+                    bottom + 4.0 + (rows - 1 - index / 7) as f32 * 40.0,
+                    32.0,
+                    32.0,
+                ),
+                count,
+                checked: false,
+            });
+        }
+        self.height = bottom + rows as f32 * 40.0 + 34.0;
+    }
+    fn add_buttons(
+        &mut self,
+        ids: &[ContentId],
+        action: fn(ContentId) -> PlacementCommand,
+        active: &[bool],
+        bottom: f32,
+    ) -> f32 {
+        let rows = ids.len().div_ceil(6);
+        for (index, &id) in ids.iter().enumerate() {
+            self.cells.push(CommandCell {
+                action: action(id),
+                bounds: Bounds::new(
+                    1.0 + (index % 6) as f32 * 50.0,
+                    bottom + (rows - 1 - index / 6) as f32 * 50.0,
+                    50.0,
+                    50.0,
+                ),
+                count: 0,
+                checked: active[id as usize],
+            });
+        }
+        bottom + rows as f32 * 50.0 + 4.0
+    }
+    fn draw(
+        &self,
+        list: &mut DrawList,
+        frame: Bounds,
+        scale: f32,
+        logic: &Logic,
+        bundle: &Bundle,
+        styles: &Styles,
+    ) {
+        let cx = frame.x + frame.width * 0.5;
+        let top = frame.y + frame.height;
+        list.nine_patch("pane-2", frame.rect(), scale);
+        list.text(
+            bundle.resolve("@commandmode.name"),
+            [cx, top - 14.0 * scale],
+            scale,
+            0.0,
+            align::CENTER,
+            FontKind::Default,
+        );
+        list.color = Pal::ACCENT;
+        list.rect(
+            frame.x + 20.0 * scale,
+            top - 30.0 * scale,
+            frame.width - 40.0 * scale,
+            3.0 * scale,
+        );
+        if let Some(y) = self.divider {
+            list.color = Pal::GRAY;
+            list.rect(
+                frame.x + 7.0 * scale,
+                frame.y + y * scale,
+                frame.width - 14.0 * scale,
+                3.0 * scale,
+            );
+        }
+        if self.cells.is_empty() {
+            list.color = crate::arc::graphics::Color::LIGHT_GRAY;
+            list.text(
+                bundle.resolve("@commandmode.nounits"),
+                [cx, frame.y + 21.0 * scale],
+                scale,
+                0.0,
+                align::CENTER,
+                FontKind::Default,
+            );
+        }
+        for cell in &self.cells {
+            let bounds = cell.screen_bounds(frame, scale);
+            let pressed = self.pressed == Some(cell.action);
+            let icon = match cell.action {
+                PlacementCommand::Unit(id) => {
+                    let icon = logic.units.unit_type(id).ui_icon.as_ref().unwrap();
+                    let fit = (bounds.width / icon.width).min(bounds.height / icon.height);
+                    list.color = if pressed {
+                        crate::arc::graphics::Color::LIGHT_GRAY
+                    } else {
+                        WHITE
+                    };
+                    list.sprite(
+                        &icon.name,
+                        bounds.x + bounds.width * 0.5,
+                        bounds.y + bounds.height * 0.5,
+                        icon.width * fit,
+                        icon.height * fit,
+                        0.0,
+                    );
+                    list.color = WHITE;
+                    list.text(
+                        cell.count.to_string(),
+                        [bounds.x, bounds.y],
+                        scale,
+                        0.0,
+                        align::LEFT | align::BOTTOM,
+                        FontKind::Outline,
+                    );
+                    continue;
+                }
+                PlacementCommand::Command(id) => logic.world.unit_commands[id as usize].get_icon(),
+                PlacementCommand::Stance(id) => {
+                    logic.world.unit_stances.all[id as usize].get_icon(&logic.world.items)
+                }
+            };
+            let state = if pressed {
+                "down"
+            } else if cell.checked {
+                "checked"
+            } else {
+                "up"
+            };
+            styles
+                .get("clearNoneTogglei")
+                .drawable(state)
+                .unwrap()
+                .draw(list, bounds, scale, 1.0);
+            icon.draw(
+                list,
+                Bounds::new(
+                    bounds.x + 9.0 * scale,
+                    bounds.y + 9.0 * scale,
+                    32.0 * scale,
+                    32.0 * scale,
+                ),
+                scale,
+                1.0,
+            );
+        }
+    }
+}
+impl CommandCell {
+    fn screen_bounds(&self, frame: Bounds, scale: f32) -> Bounds {
+        Bounds::new(
+            frame.x + self.bounds.x * scale,
+            frame.y + self.bounds.y * scale,
+            self.bounds.width * scale,
+            self.bounds.height * scale,
+        )
+    }
+}
+
 pub struct PlacementFragment {
     pub current_category: Category,
     pub menu_hover_block: Option<ContentRef>,
@@ -125,6 +373,12 @@ pub struct PlacementFragment {
     scale: f32,
     pointer: [f32; 2],
     pressed: Option<Hit>,
+    mobile_input: bool,
+    mobile_platform: bool,
+    shown: bool,
+    margin_right: f32,
+    margin_bottom: f32,
+    command_panel: Option<CommandPanel>,
 }
 impl Default for PlacementFragment {
     fn default() -> Self {
@@ -150,10 +404,63 @@ impl Default for PlacementFragment {
             scale: 1.0,
             pointer: [0.0, 0.0],
             pressed: None,
+            mobile_input: false,
+            mobile_platform: false,
+            shown: true,
+            margin_right: 0.0,
+            margin_bottom: 0.0,
+            command_panel: None,
         }
     }
 }
 impl PlacementFragment {
+    pub fn set_mobile_input(
+        &mut self,
+        mobile_input: bool,
+        shown: bool,
+        platform: super::menu_fragment::MenuPlatform,
+        handler: &InputHandler,
+        logic: &Logic,
+        pressed: Option<PlacementCommand>,
+    ) {
+        self.mobile_input = mobile_input;
+        self.mobile_platform = platform.mobile;
+        self.shown = shown;
+        self.margin_right = platform.margin_right;
+        self.margin_bottom = platform.margin_bottom;
+        if shown && platform.mobile && handler.command_mode {
+            let panel = self.command_panel.get_or_insert_with(CommandPanel::default);
+            panel.pressed = pressed;
+            panel.update(handler, logic);
+        } else {
+            self.command_panel = None;
+        }
+        if !shown || self.command_panel.is_some() {
+            self.menu_hover_block = None;
+            self.pressed = None;
+            self.scroll_gesture = None;
+        }
+    }
+    pub fn command_at(&self, [x, y]: [f32; 2]) -> Option<PlacementCommand> {
+        let panel = self.command_panel.as_ref()?;
+        let frame = self.frame();
+        panel
+            .cells
+            .iter()
+            .find(|cell| cell.screen_bounds(frame, self.scale).contains(x, y))
+            .map(|cell| cell.action)
+    }
+    pub fn command_panel_contains(&self, point: [f32; 2]) -> bool {
+        self.command_panel.is_some() && self.frame().contains(point[0], point[1])
+    }
+    pub fn stance_checked(&self, id: ContentId) -> bool {
+        self.command_panel
+            .as_ref()
+            .unwrap()
+            .cells
+            .iter()
+            .any(|cell| cell.action == PlacementCommand::Stance(id) && cell.checked)
+    }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
         self.height = height;
@@ -173,6 +480,13 @@ impl PlacementFragment {
     }
     pub fn reset(&mut self) {
         self.selected_blocks = std::array::from_fn(|_| None);
+    }
+    pub fn cancel_pointer(&mut self) {
+        self.pressed = None;
+        self.scroll_gesture = None;
+        if let Some(panel) = &mut self.command_panel {
+            panel.pressed = None;
+        }
     }
     pub fn by_category<U: UnlockContext>(
         &self,
@@ -271,7 +585,7 @@ impl PlacementFragment {
         selected: &mut Option<ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> bool {
-        if keyboard_captured {
+        if keyboard_captured || !self.shown || self.command_panel.is_some() {
             return false;
         }
         for (index, binding) in BLOCK_SELECT.into_iter().enumerate() {
@@ -387,7 +701,7 @@ impl PlacementFragment {
         selected: &mut Option<ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> Vec<UiAction> {
-        if scene_has_dialog {
+        if scene_has_dialog || !self.shown {
             return Vec::new();
         }
         let logic = context.logic;
@@ -485,9 +799,10 @@ impl PlacementFragment {
                 self.hovered(logic, player_id, cursor_world, false)
                     .and_then(|hover| match hover {
                         Hover::Building(reference) => {
-                            let build = logic
-                                .world
-                                .resolve_building_ref(&logic.units, &reference, None);
+                            let build =
+                                logic
+                                    .world
+                                    .resolve_building_ref(&logic.units, &reference, None);
                             logic
                                 .world
                                 .construction
@@ -516,7 +831,7 @@ impl PlacementFragment {
             self.set_category(block.category, context);
         }
     }
-    fn frame(&self) -> Bounds {
+    pub fn frame(&self) -> Bounds {
         // ScrollPane.getPrefWidth includes the smallPane knob only when
         // scrolling. The category table remains anchored at the right edge.
         let width = (if self.scroll_max() > 0.0 {
@@ -524,13 +839,44 @@ impl PlacementFragment {
         } else {
             302.0
         }) * self.scale;
-        Bounds::new(self.width - width, 0.0, width, 250.0 * self.scale)
+        let height = self
+            .command_panel
+            .as_ref()
+            .map_or(250.0, |panel| panel.height);
+        Bounds::new(
+            self.width - self.margin_right - width,
+            self.margin_bottom,
+            width,
+            height * self.scale,
+        )
+    }
+    fn info_y(&self) -> f32 {
+        let frame = self.frame();
+        frame.y + frame.height + 4.0 * self.scale
+    }
+    pub fn toolbar_bounds(&self, index: usize) -> Bounds {
+        let frame = self.frame();
+        Bounds::new(
+            frame.x + (4.0 + index as f32 * 48.0) * self.scale,
+            frame.y,
+            48.0 * self.scale,
+            48.0 * self.scale,
+        )
+    }
+    fn desktop_toolbar_count(&self, campaign: bool) -> usize {
+        if self.mobile_input || self.command_panel.is_some() {
+            0
+        } else if campaign {
+            4
+        } else {
+            2
+        }
     }
     fn grid(&self) -> Bounds {
         let frame = self.frame();
         Bounds::new(
             frame.x + 4.0 * self.scale,
-            52.0 * self.scale,
+            frame.y + 52.0 * self.scale,
             frame.width - 108.0 * self.scale,
             194.0 * self.scale,
         )
@@ -605,7 +951,7 @@ impl PlacementFragment {
         [x, y]: [f32; 2],
         context: &PlacementContext<'_, U>,
     ) -> Option<ContentRef> {
-        if !self.grid().contains(x, y) {
+        if !self.has_scroll_focus([x, y]) {
             return None;
         }
         self.unlocked_by_category(self.current_category, context)
@@ -620,12 +966,12 @@ impl PlacementFragment {
     /// The block ScrollPane requests scroll focus on enter; its update clears
     /// that focus as soon as the hovered actor is outside this pane.
     pub fn has_scroll_focus(&self, point: [f32; 2]) -> bool {
-        self.grid().contains(point[0], point[1])
+        self.shown && self.command_panel.is_none() && self.grid().contains(point[0], point[1])
     }
     fn category_bounds(&self, index: usize) -> Bounds {
         Bounds::new(
-            self.width - (2 - index % 2) as f32 * 50.0 * self.scale,
-            (4 - index / 2) as f32 * 50.0 * self.scale,
+            self.width - self.margin_right - (2 - index % 2) as f32 * 50.0 * self.scale,
+            self.margin_bottom + (4 - index / 2) as f32 * 50.0 * self.scale,
             50.0 * self.scale,
             50.0 * self.scale,
         )
@@ -654,7 +1000,7 @@ impl PlacementFragment {
         };
         Some(Bounds::new(
             self.frame().x,
-            254.0 * self.scale,
+            self.info_y(),
             self.frame().width,
             (50.0 + block.requirements.len() as f32 * 22.0 + extra) * self.scale,
         ))
@@ -721,7 +1067,8 @@ impl PlacementFragment {
         cursor: [f32; 2],
         scene_has_mouse: bool,
     ) -> Option<Hover> {
-        if scene_has_mouse
+        if !self.shown
+            || scene_has_mouse
             || self.frame().contains(self.pointer[0], self.pointer[1])
             || self
                 .hovered_bounds
@@ -811,7 +1158,7 @@ impl PlacementFragment {
         bar_top_width: f32,
         icons: &ContentIcons,
     ) {
-        if self.menu_hover_block.as_ref().or(selected).is_some() {
+        if !self.shown || self.menu_hover_block.as_ref().or(selected).is_some() {
             self.hovered_bounds = None;
             self.building_bars.clear();
             self.building_consumption.clear();
@@ -885,12 +1232,7 @@ impl PlacementFragment {
             bundle,
             metrics,
         );
-        let bounds = Bounds::new(
-            self.frame().x,
-            254.0 * self.scale,
-            self.frame().width,
-            height,
-        );
+        let bounds = Bounds::new(self.frame().x, self.info_y(), self.frame().width, height);
         self.hovered_bounds = Some(bounds);
         super::building_flow_view::draw(
             list,
@@ -925,7 +1267,7 @@ impl PlacementFragment {
         let header_height = (32.0 * scale).max(text_height);
         let bounds = Bounds::new(
             self.frame().x,
-            254.0 * scale,
+            self.info_y(),
             self.frame().width,
             10.0 * scale + header_height + body_height,
         );
@@ -1117,6 +1459,9 @@ impl PlacementFragment {
         selected: Option<&ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> bool {
+        if !self.shown {
+            return false;
+        }
         self.frame().contains(point[0], point[1])
             || self
                 .hovered_bounds
@@ -1161,6 +1506,9 @@ impl PlacementFragment {
         selected: Option<&ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> Option<Hit> {
+        if !self.shown {
+            return None;
+        }
         if self
             .hovered_bounds
             .is_some_and(|bounds| bounds.contains(point[0], point[1]))
@@ -1192,6 +1540,9 @@ impl PlacementFragment {
                 }
             }
         }
+        if self.command_panel.is_some() {
+            return None;
+        }
         for (index, category) in self.categories().into_iter().enumerate() {
             if !self.category_empty[category as usize]
                 && self.category_bounds(index).contains(point[0], point[1])
@@ -1217,19 +1568,8 @@ impl PlacementFragment {
                     .then_some(Hit::Info);
             }
         }
-        for index in 0..if context.logic.state.is_campaign() {
-            4
-        } else {
-            2
-        } {
-            if Bounds::new(
-                self.frame().x + 4.0 * self.scale + index as f32 * 48.0 * self.scale,
-                0.0,
-                48.0 * self.scale,
-                48.0 * self.scale,
-            )
-            .contains(point[0], point[1])
-            {
+        for index in 0..self.desktop_toolbar_count(context.logic.state.is_campaign()) {
+            if self.toolbar_bounds(index).contains(point[0], point[1]) {
                 return Some(Hit::Toolbar(index));
             }
         }
@@ -1244,7 +1584,7 @@ impl PlacementFragment {
         selected: Option<&ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> bool {
-        self.grid().contains(point[0], point[1])
+        self.has_scroll_focus(point)
             || left_button && self.hit_at(point, selected, context).is_some()
     }
     pub fn input<U: UnlockContext>(
@@ -1262,9 +1602,7 @@ impl PlacementFragment {
                 self.drag_grid(previous);
                 self.update_menu_hover(context);
             }
-            UiInput::Scroll { amount }
-                if self.grid().contains(self.pointer[0], self.pointer[1]) =>
-            {
+            UiInput::Scroll { amount } if self.has_scroll_focus(self.pointer) => {
                 // Winit is positive up; SdlInput negates that value before
                 // applying ScrollPane.getMouseWheelY to the content offset.
                 let step = self.grid().height * 0.9 / 4.0;
@@ -1273,7 +1611,7 @@ impl PlacementFragment {
                 self.update_menu_hover(context);
             }
             UiInput::PointerDown => {
-                self.pressed = if self.press_grid() {
+                self.pressed = if self.shown && self.command_panel.is_none() && self.press_grid() {
                     None
                 } else {
                     self.hit(selected.as_ref(), context)
@@ -1379,20 +1717,47 @@ impl PlacementFragment {
         bundle: &Bundle,
         styles: &Styles,
     ) {
+        if !self.shown {
+            return;
+        }
         let frame = self.frame();
-        let grid = self.grid();
         list.z = crate::graphics::Layer::MAX + 1.0;
         list.reset();
+        if frame.y > 0.0 {
+            list.nine_patch(
+                "pane-left",
+                [frame.x, 0.0, frame.width, frame.y],
+                self.scale,
+            );
+        }
+        list.color = Pal::GRAY;
+        list.rect(
+            frame.x,
+            frame.y + frame.height,
+            frame.width,
+            4.0 * self.scale,
+        );
+        list.color = WHITE;
+        if let Some(panel) = &self.command_panel {
+            panel.draw(list, frame, self.scale, context.logic, bundle, styles);
+            list.reset();
+            return;
+        }
+        let grid = self.grid();
         list.nine_patch(
             "pane-2",
-            [frame.x, 0.0, frame.width - 100.0 * self.scale, frame.height],
+            [
+                frame.x,
+                frame.y,
+                frame.width - 100.0 * self.scale,
+                frame.height,
+            ],
             self.scale,
         );
         list.color = rgba(0x454545ff);
-        list.rect(frame.x, 250.0 * self.scale, frame.width, 4.0 * self.scale);
         list.rect(
             frame.x + 4.0 * self.scale,
-            48.0 * self.scale,
+            frame.y + 48.0 * self.scale,
             grid.width,
             4.0 * self.scale,
         );
@@ -1484,15 +1849,10 @@ impl PlacementFragment {
         }
         for (index, icon) in ["paste", "book", "tree", "map"]
             .into_iter()
-            .take(if state.is_campaign() { 4 } else { 2 })
+            .take(self.desktop_toolbar_count(state.is_campaign()))
             .enumerate()
         {
-            let bounds = Bounds::new(
-                frame.x + 4.0 * self.scale + index as f32 * 48.0 * self.scale,
-                0.0,
-                48.0 * self.scale,
-                48.0 * self.scale,
-            );
+            let bounds = self.toolbar_bounds(index);
             let state = if self.pressed == Some(Hit::Toolbar(index)) {
                 "down"
             } else if bounds.contains(self.pointer[0], self.pointer[1]) {

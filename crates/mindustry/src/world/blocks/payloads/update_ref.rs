@@ -19,7 +19,7 @@ use crate::{
     core::{World, runtime_context::UnitFrameContext},
     entities::{Unit, combat_world::CombatWorld, unit_world::UnitWorld},
     world::{
-        BuildingRef, Definition, ItemContext, TILE_SIZE,
+        BuildingRef, Definition, TILE_SIZE,
         building_ref::{BuildingRefTarget, with_building_ref_detached},
         consumers::{ConsumerContext, ConsumptionInputs},
     },
@@ -244,13 +244,14 @@ impl PayloadRuntime {
                         detached.as_deref_mut(),
                     )?;
                 } else {
-                    load_contents_ref(
+                    PayloadLoader::load_contents(
+                        &definition,
                         world,
                         units,
-                        receiver,
-                        &definition,
-                        delta,
+                        combat,
                         frame,
+                        receiver,
+                        delta,
                         detached.as_deref_mut(),
                     )?;
                 }
@@ -445,24 +446,7 @@ impl PayloadRuntime {
                 );
                 let building = resolve_payload_build(world, units, receiver, detached.as_deref());
                 let (team, x, y) = (building.team, building.x, building.y);
-                let graph_id = if world.resolve_block(&recipe).has_power {
-                    let graph = crate::world::blocks::power::PowerGraph::new();
-                    let id = graph.id();
-                    world.logistics.graphs.insert(id, graph);
-                    id
-                } else {
-                    // Building.create constructs no PowerModule for this recipe.
-                    0
-                };
-                let mut payload = BuildPayload::new(
-                    world.resolve_block(&recipe),
-                    team,
-                    (world.item_count, world.liquid_count),
-                    graph_id,
-                    world.empty_tile_ref(),
-                );
-                payload.initialize_state(world, units);
-                let payload = Payload::Build(payload);
+                let payload = Payload::Build(BuildPayload::create(world, units, &recipe, team));
                 let size = payload.size(&world.blocks) / TILE_SIZE;
                 with_payload_state(
                     world,
@@ -517,87 +501,6 @@ impl PayloadRuntime {
             world, units, combat, frame, receiver, definition, delta, detached,
         )
     }
-}
-
-fn load_contents_ref(
-    world: &mut World,
-    units: &mut UnitWorld,
-    receiver: &BuildingRef,
-    definition: &Definition<PayloadDefinition>,
-    delta: f32,
-    frame: &mut UnitFrameContext<'_, '_>,
-    detached: Option<&mut Unit>,
-) -> Result<(), PayloadRuntimeError> {
-    // loadContents only performs synchronous module and subtype item/liquid
-    // operations. The same live pair is moved for this borrow, never recreated.
-    with_building_ref_detached(
-        world,
-        units,
-        receiver,
-        detached,
-        |target, world, _, _| match target {
-            BuildingRefTarget::Live(id) => {
-                let mut building = world.buildings.remove(&id).unwrap();
-                let mut state = world.payloads.states.remove(&id).unwrap();
-                let PayloadState::Loader(loader) = &mut state else {
-                    unreachable!()
-                };
-                let arrived = {
-                    let block = loader_config(definition);
-                    loader.base.move_in_payload(
-                        &building,
-                        world.resolve_block(&building.block),
-                        &block.payload,
-                        delta,
-                        true,
-                    )
-                };
-                let result = if arrived {
-                    PayloadLoader::load_contents(
-                        definition,
-                        world,
-                        &mut building,
-                        loader,
-                        delta,
-                        frame,
-                    )
-                } else {
-                    Ok(())
-                };
-                world.buildings.insert(id, building);
-                world.payloads.states.insert(id, state);
-                result
-            }
-            BuildingRefTarget::Payload(receiver) => {
-                let PayloadState::Loader(loader) = receiver.payloads.as_mut().unwrap().as_mut()
-                else {
-                    unreachable!()
-                };
-                let arrived = {
-                    let block = loader_config(definition);
-                    loader.base.move_in_payload(
-                        &receiver.build,
-                        world.resolve_block(&receiver.build.block),
-                        &block.payload,
-                        delta,
-                        true,
-                    )
-                };
-                if arrived {
-                    PayloadLoader::load_contents(
-                        definition,
-                        world,
-                        &mut receiver.build,
-                        loader,
-                        delta,
-                        frame,
-                    )
-                } else {
-                    Ok(())
-                }
-            }
-        },
-    )
 }
 
 fn unload_contents_ref(
@@ -658,15 +561,6 @@ fn dump_contents_ref(
     .map_err(|error| PayloadRuntimeError::Event {
         block: definition.content_ref().id(),
         error: error.to_string(),
-    })
-}
-
-fn loader_config(definition: &Definition<PayloadDefinition>) -> std::cell::Ref<'_, PayloadLoader> {
-    std::cell::Ref::map(definition.borrow(), |definition| {
-        let PayloadDefinition::Loader(config) = definition else {
-            unreachable!("loader operation uses its original definition")
-        };
-        config
     })
 }
 

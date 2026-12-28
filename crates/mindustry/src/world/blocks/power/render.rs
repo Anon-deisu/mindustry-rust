@@ -13,7 +13,7 @@ use crate::{
     },
     core::World,
     graphics::{
-        DrawList, Drawf, Layer, Lod,
+        DrawList, Drawf, Layer, Lod, TextureRegion,
         draw::RegionSource,
         light_renderer::{LightRenderer, Lighting},
     },
@@ -790,7 +790,7 @@ impl PowerNode {
         );
 
         let block_ref = block.reference();
-        let (laser, end) = {
+        let laser = {
             let definition = world.logistics.definitions[&block_ref.object_id()].borrow();
             power_node_regions(&definition, block, regions)
         };
@@ -804,47 +804,63 @@ impl PowerNode {
                 let other = crate::world::blocks::defense::block_unit_world::resolve_building(
                     world, access, reference, None, None,
                 );
-                let other_block = world.resolve_block(&other.block);
-                draw.color = self.laser_color1;
-                draw.color.a = laser_opacity * 0.5;
-                let [[x1, y1], [x2, y2]] = Self::laser_endpoints_at(
-                    source_x,
-                    source_y,
-                    other.x,
-                    other.y,
+                self.draw_place_link(
+                    [source_x, source_y],
                     block.size,
-                    other_block.size,
-                );
-                Drawf::laser_full(
-                    draw,
+                    other,
+                    world.resolve_block(&other.block).size,
+                    laser_opacity,
                     &laser,
-                    &end,
-                    &end,
-                    x1,
-                    y1,
-                    x2,
-                    y2,
-                    self.laser_scale,
                     lod,
-                    true,
-                    self.use_lod,
-                );
-                let color = crate::graphics::Pal::PLACE;
-                let mut background = crate::graphics::Pal::GRAY;
-                background.a = color.a;
-                Drawf::square(
                     draw,
-                    other.x,
-                    other.y,
-                    other_block.size as f32 * crate::world::TILE_SIZE / 2.0 + 2.0,
-                    45.0,
-                    color,
-                    background,
-                    1.0,
                 );
             },
         );
         draw.reset();
+    }
+
+    pub(super) fn draw_place_link(
+        &self,
+        [x, y]: [f32; 2],
+        size: i32,
+        other: &Building,
+        other_size: i32,
+        opacity: f32,
+        (laser, end): &(TextureRegion, TextureRegion),
+        lod: &Lod,
+        draw: &mut DrawList,
+    ) {
+        draw.color = self.laser_color1;
+        draw.color.a = opacity * 0.5;
+        let [[x1, y1], [x2, y2]] =
+            Self::laser_endpoints_at(x, y, other.x, other.y, size, other_size);
+        Drawf::laser_full(
+            draw,
+            laser,
+            end,
+            end,
+            x1,
+            y1,
+            x2,
+            y2,
+            self.laser_scale,
+            lod,
+            true,
+            self.use_lod,
+        );
+        let color = crate::graphics::Pal::PLACE;
+        let mut background = crate::graphics::Pal::GRAY;
+        background.a = color.a;
+        Drawf::square(
+            draw,
+            other.x,
+            other.y,
+            other_size as f32 * crate::world::TILE_SIZE / 2.0 + 2.0,
+            45.0,
+            color,
+            background,
+            1.0,
+        );
     }
 
     pub fn draw_select(&self, building: &Building, draw: &mut DrawList) {

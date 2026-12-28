@@ -1,0 +1,429 @@
+// Source: ios/src/mindustry/ios/IOSLauncher.java
+// Source: Arc/backends/backend-robovm/src/arc/backend/robovm/IOSApplication.java
+// Source: Arc/backends/backend-robovm/src/arc/backend/robovm/IOSSceneDelegate.java
+// Source: Arc/backends/backend-robovm/src/arc/backend/robovm/IOSGraphics.java
+// Source: Arc/backends/backend-robovm/src/arc/backend/robovm/IOSInput.java
+#define GLES_SILENCE_DEPRECATION
+#import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <OpenGLES/ES2/gl.h>
+#import <GLKit/GLKit.h>
+#include <crt_externs.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <stdbool.h>
+
+typedef enum : int32_t { MIConnect, MIDraw, MIResignActive, MIBecomeActive, MITerminate } MITick;
+typedef enum : int32_t { MIBegan, MIMoved, MIEnded, MICancelled } MIPhase;
+typedef enum : int32_t {
+    MIKeyDown, MIKeyUp, MIText, MIImport, MISelected, MICancel, MIExport
+} MIMessage;
+typedef struct {
+    uintptr_t identity;
+    double x, y, timestamp, pixelsPerPoint;
+    int32_t drawableHeight;
+    MIPhase phase;
+} MITouch;
+typedef struct { int32_t width, height, safeInsets[4]; bool gl30; } MIDrawable;
+typedef struct {
+    const void *context;
+    void (*tick)(const void *, MITick, double, MIDrawable);
+    void (*touch)(const void *, MITouch);
+    void (*message)(const void *, MIMessage, int32_t, const char *);
+} MIDelegate;
+
+static MIDelegate client;
+static NSArray<NSString *> *directories;
+static UIInterfaceOrientationMask orientations = UIInterfaceOrientationMaskAll;
+
+@interface MIGameView : GLKView <UIKeyInput>
+@end
+
+@interface MIController : UIViewController
+@end
+
+@interface MIScene : UIResponder <UIWindowSceneDelegate, GLKViewDelegate, UIDocumentBrowserViewControllerDelegate>
+@property(nonatomic, strong) UIWindow *window;
+@property(nonatomic, strong) MIGameView *game;
+@property(nonatomic, strong) CADisplayLink *displayLink;
+@property(nonatomic, strong) UILabel *rotationPrompt;
+- (void)terminate;
+@end
+
+static __weak MIScene *currentScene;
+
+@implementation MIGameView
+- (void)sendTouches:(NSSet<UITouch *> *)touches phase:(MIPhase)phase {
+    for (UITouch *touch in touches) {
+        CGPoint point = [touch locationInView:self];
+        client.touch(client.context, (MITouch){
+            (uintptr_t)(__bridge void *)touch,
+            point.x - self.bounds.origin.x, point.y - self.bounds.origin.y,
+            touch.timestamp, self.contentScaleFactor, (int32_t)self.drawableHeight, phase
+        });
+    }
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self sendTouches:touches phase:MIBegan];
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self sendTouches:touches phase:MIMoved];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self sendTouches:touches phase:MIEnded];
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self sendTouches:touches phase:MICancelled];
+}
+- (BOOL)canBecomeFirstResponder { return YES; }
+- (BOOL)hasText { return YES; }
+- (void)insertText:(NSString *)text {
+    if ([text isEqualToString:@"\n"]) {
+        [self resignFirstResponder];
+        text = @"\r";
+    }
+    client.message(client.context, MIText, 0, text.UTF8String);
+}
+- (void)deleteBackward {
+    client.message(client.context, MIText, 0, "\b");
+}
+@end
+
+@implementation MIController
+- (BOOL)prefersStatusBarHidden { return YES; }
+- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
+        ? orientations : orientations & UIInterfaceOrientationMaskAllButUpsideDown;
+}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    self.view.contentScaleFactor = self.view.window.windowScene.screen.nativeScale;
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    UILabel *prompt = currentScene.rotationPrompt;
+    if (prompt) {
+        prompt.frame = self.view.bounds;
+        prompt.font = [UIFont systemFontOfSize:MAX(18.0, self.view.bounds.size.width / 42.0)
+            weight:UIFontWeightSemibold];
+    }
+}
+- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    for (UIPress *press in presses) {
+        if (press.key) client.message(client.context, MIKeyDown, (int32_t)press.key.keyCode, NULL);
+    }
+    [super pressesBegan:presses withEvent:event];
+}
+- (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    for (UIPress *press in presses) {
+        UIKey *key = press.key;
+        if (!key) continue;
+        client.message(client.context, MIKeyUp, (int32_t)key.keyCode, NULL);
+        if (!self.view.isFirstResponder) {
+            NSString *text = key.characters;
+            switch (key.keyCode) {
+                case UIKeyboardHIDUsageKeyboardDeleteOrBackspace: text = @"\b"; break;
+                case UIKeyboardHIDUsageKeyboardDeleteForward: text = @"\x7f"; break;
+                case UIKeyboardHIDUsageKeyboardReturnOrEnter: text = @"\r"; break;
+                default: break;
+            }
+            if (text.length == 1) client.message(client.context, MIText, 0, text.UTF8String);
+        }
+    }
+    [super pressesEnded:presses withEvent:event];
+}
+- (void)pressesCancelled:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+    for (UIPress *press in presses) {
+        if (press.key) client.message(client.context, MIKeyUp, (int32_t)press.key.keyCode, NULL);
+    }
+    [super pressesCancelled:presses withEvent:event];
+}
+@end
+
+static MIDrawable drawable(GLKView *view) {
+    UIEdgeInsets insets = view.safeAreaInsets;
+    CGFloat scale = view.contentScaleFactor;
+    return (MIDrawable){
+        (int32_t)view.drawableWidth, (int32_t)view.drawableHeight,
+        {(int32_t)(insets.left * scale), (int32_t)(insets.right * scale),
+         (int32_t)(insets.top * scale), (int32_t)(insets.bottom * scale)},
+        [view.context API] == kEAGLRenderingAPIOpenGLES3
+    };
+}
+
+static void tick(MITick kind, GLKView *view) {
+    // UITouch.timestamp and systemUptime are both measured since boot.
+    client.tick(client.context, kind, NSProcessInfo.processInfo.systemUptime, drawable(view));
+}
+
+static NSString *copyDocument(NSURL *url) {
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+    __block NSString *result;
+    __block NSError *copyError;
+    NSError *coordinationError;
+    @try {
+        NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+        [coordinator coordinateReadingItemAtURL:url options:NSFileCoordinatorReadingForUploading
+            error:&coordinationError byAccessor:^(NSURL *source) {
+                NSString *path = [directories[1] stringByAppendingPathComponent:source.lastPathComponent];
+                if (![source.path.stringByStandardizingPath isEqualToString:path.stringByStandardizingPath]) {
+                    // The coordinated URL can be a temporary upload. Copy it
+                    // inside this accessor, not after returning to the run loop.
+                    NSData *data = [NSData dataWithContentsOfURL:source options:NSDataReadingMappedIfSafe error:&copyError];
+                    if (![data writeToFile:path options:NSDataWritingAtomic error:&copyError]) return;
+                }
+                result = path;
+            }];
+    } @finally {
+        if (scoped) [url stopAccessingSecurityScopedResource];
+    }
+    if (!result) {
+        NSError *error = coordinationError ?: copyError;
+        NSLog(@"Import %@: %@", url, error);
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:url.lastPathComponent
+            message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        UIViewController *root = currentScene.window.rootViewController;
+        [root presentViewController:alert animated:YES completion:nil];
+    }
+    return result;
+}
+
+static void importDocument(NSURL *url) {
+    NSString *path = copyDocument(url);
+    if (path) client.message(client.context, MIImport, 0, path.UTF8String);
+}
+
+@implementation MIScene
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session
+      options:(UISceneConnectionOptions *)options {
+    UIWindowScene *windowScene = (UIWindowScene *)scene;
+    currentScene = self;
+    self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
+    EAGLContext *context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES3];
+    if (!context) context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
+    [EAGLContext setCurrentContext:context];
+    self.game = [[MIGameView alloc] initWithFrame:self.window.bounds context:context];
+    self.game.delegate = self;
+    self.game.multipleTouchEnabled = YES;
+    self.game.enableSetNeedsDisplay = NO;
+    self.game.drawableColorFormat = GLKViewDrawableColorFormatRGBA8888;
+    self.game.drawableDepthFormat = GLKViewDrawableDepthFormat16;
+    MIController *controller = [MIController new];
+    controller.view = self.game;
+    self.window.rootViewController = controller;
+    [self.window makeKeyAndVisible];
+    self.game.contentScaleFactor = windowScene.screen.nativeScale;
+    [self.game bindDrawable];
+    glViewport(0, 0, (GLsizei)self.game.drawableWidth, (GLsizei)self.game.drawableHeight);
+    tick(MIConnect, self.game);
+    [self scene:scene openURLContexts:options.URLContexts];
+    [self.game display];
+    self.displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(drawFrame:)];
+    self.displayLink.preferredFramesPerSecond = 60;
+    [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+- (void)drawFrame:(CADisplayLink *)link {
+    [self.game display];
+}
+- (void)glkView:(GLKView *)view drawInRect:(CGRect)rect {
+    tick(MIDraw, view);
+}
+- (void)sceneWillResignActive:(UIScene *)scene {
+    self.displayLink.paused = YES;
+    [EAGLContext setCurrentContext:self.game.context];
+    tick(MIResignActive, self.game);
+    glFinish();
+}
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+    [EAGLContext setCurrentContext:self.game.context];
+    tick(MIBecomeActive, self.game);
+    self.displayLink.paused = NO;
+}
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)contexts {
+    for (UIOpenURLContext *item in contexts) importDocument(item.URL);
+}
+- (void)terminate {
+    [self.displayLink invalidate];
+    [EAGLContext setCurrentContext:self.game.context];
+    tick(MITerminate, self.game);
+    glFinish();
+    [EAGLContext setCurrentContext:nil];
+    currentScene = nil;
+}
+- (void)sceneDidDisconnect:(UIScene *)scene {
+    [self terminate];
+    exit(0);
+}
+- (void)cancelBrowser:(UIBarButtonItem *)button {
+    [self.window.rootViewController dismissViewControllerAnimated:YES completion:nil];
+    client.message(client.context, MICancel, 0, NULL);
+}
+- (void)documentBrowser:(UIDocumentBrowserViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    [controller dismissViewControllerAnimated:YES completion:^{
+        NSMutableArray<NSString *> *files = [NSMutableArray array];
+        for (NSURL *url in urls) {
+            NSString *path = copyDocument(url);
+            if (path) [files addObject:path];
+        }
+        for (NSUInteger i = 0; i < files.count; ++i) {
+            client.message(client.context, MISelected, i + 1 == files.count, files[i].UTF8String);
+        }
+        if (!files.count) client.message(client.context, MICancel, 0, NULL);
+    }];
+}
+@end
+
+@interface MIApplication : UIResponder <UIApplicationDelegate>
+@end
+
+@implementation MIApplication
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    application.idleTimerDisabled = YES;
+    NSString *library = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES).firstObject;
+    directories = @[NSBundle.mainBundle.bundlePath,
+        NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject,
+        [library stringByAppendingPathComponent:@"local"]];
+    return YES;
+}
+- (UISceneConfiguration *)application:(UIApplication *)application
+    configurationForConnectingSceneSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    if (![session.role isEqualToString:UIWindowSceneSessionRoleApplication]) return nil;
+    UISceneConfiguration *config = [[UISceneConfiguration alloc] initWithName:nil sessionRole:session.role];
+    config.delegateClass = MIScene.class;
+    return config;
+}
+- (BOOL)application:(UIApplication *)application openURL:(NSURL *)url options:(NSDictionary *)options {
+    importDocument(url);
+    return NO;
+}
+- (UIInterfaceOrientationMask)application:(UIApplication *)application
+    supportedInterfaceOrientationsForWindow:(UIWindow *)window {
+    return orientations;
+}
+- (void)applicationWillTerminate:(UIApplication *)application {
+    [currentScene terminate];
+}
+@end
+
+static void uncaughtException(NSException *exception) {
+    NSLog(@"%@\n%@", exception, exception.callStackSymbols);
+}
+
+int32_t mi_application_main(MIDelegate delegate) {
+    NSCAssert(NSThread.isMainThread, @"UIKit and EAGL application must start on the main thread");
+    @autoreleasepool {
+        client = delegate;
+        NSSetUncaughtExceptionHandler(&uncaughtException);
+        int result = UIApplicationMain(*_NSGetArgc(), *_NSGetArgv(), nil, NSStringFromClass(MIApplication.class));
+        client = (MIDelegate){0};
+        return result;
+    }
+}
+
+void mi_log_crash(const char *message) {
+    NSLog(@"Rust: %s", message);
+}
+
+bool mi_is_pad(void) {
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
+}
+
+const char *mi_directory(int32_t index) {
+    return directories[index].UTF8String;
+}
+
+void mi_export_name(const char *title, const char *cancelTitle, const char *acceptTitle) {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithUTF8String:title]
+        message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:nil];
+    [alert addAction:[UIAlertAction actionWithTitle:[NSString stringWithUTF8String:cancelTitle] style:UIAlertActionStyleCancel
+        handler:^(UIAlertAction *action) { client.message(client.context, MICancel, 0, NULL); }]];
+    UITextField *field = alert.textFields.firstObject;
+    [alert addAction:[UIAlertAction actionWithTitle:[NSString stringWithUTF8String:acceptTitle] style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) {
+            client.message(client.context, MIExport, 0, field.text.UTF8String);
+        }]];
+    [currentScene.window.rootViewController presentViewController:alert animated:YES completion:nil];
+}
+
+void mi_open_browser(bool multiple, const char *title) {
+    UIDocumentBrowserViewController *browser =
+        [[UIDocumentBrowserViewController alloc] initForOpeningContentTypes:nil];
+    browser.delegate = currentScene;
+    browser.allowsDocumentCreation = NO;
+    browser.allowsPickingMultipleItems = multiple;
+    browser.modalPresentationStyle = UIModalPresentationFullScreen;
+    browser.additionalLeadingNavigationBarButtonItems = @[
+        [[UIBarButtonItem alloc] initWithTitle:[NSString stringWithUTF8String:title] style:UIBarButtonItemStylePlain
+            target:currentScene action:@selector(cancelBrowser:)]
+    ];
+    [currentScene.window.rootViewController presentViewController:browser animated:YES completion:nil];
+}
+
+void mi_share(const char *path) {
+    NSURL *file = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+    UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[file]
+        applicationActivities:nil];
+    UIViewController *root = currentScene.window.rootViewController;
+    if (mi_is_pad()) {
+        UIPopoverPresentationController *popover = sheet.popoverPresentationController;
+        CGRect bounds = root.view.bounds;
+        popover.sourceView = root.view;
+        popover.sourceRect = CGRectMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds), 0, 0);
+        popover.permittedArrowDirections = 0;
+    }
+    [root presentViewController:sheet animated:YES completion:nil];
+}
+
+void mi_force_landscape(bool force) {
+    orientations = force ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskAll;
+    if (@available(iOS 16.0, *)) {
+        [currentScene.window.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+        UIWindowSceneGeometryPreferencesIOS *geometry =
+            [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:orientations];
+        [currentScene.window.windowScene requestGeometryUpdateWithPreferences:geometry errorHandler:nil];
+    } else {
+        [UIViewController attemptRotationToDeviceOrientation];
+    }
+}
+
+bool mi_is_portrait(void) {
+    return UIInterfaceOrientationIsPortrait(currentScene.window.windowScene.interfaceOrientation);
+}
+
+void mi_landscape_overlay(bool visible) {
+    if (!visible) {
+        [currentScene.rotationPrompt removeFromSuperview];
+        currentScene.rotationPrompt = nil;
+        return;
+    }
+    UIView *root = currentScene.game;
+    UILabel *label = [[UILabel alloc] initWithFrame:root.bounds];
+    label.backgroundColor = [UIColor colorWithWhite:0 alpha:0.9];
+    label.textColor = UIColor.whiteColor;
+    label.textAlignment = NSTextAlignmentCenter;
+    label.numberOfLines = 0;
+    label.userInteractionEnabled = YES;
+    label.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    label.text = @"Rotate the device to landscape orientation to use the editor.";
+    currentScene.rotationPrompt = label;
+    [root addSubview:label];
+    [root setNeedsLayout];
+}
+
+void mi_show_keyboard(bool visible) {
+    if (visible) [currentScene.game becomeFirstResponder];
+    else [currentScene.game resignFirstResponder];
+}
+
+void mi_error(const char *title, const char *message) {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:[NSString stringWithUTF8String:title]
+        message:[NSString stringWithUTF8String:message]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [currentScene.window.rootViewController presentViewController:alert animated:YES completion:nil];
+}

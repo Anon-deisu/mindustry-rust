@@ -311,10 +311,13 @@ impl Application {
             .toggle(available, screen, scale, world, center);
     }
     fn minimap_pan_camera(&mut self, position: Vec2) {
-        if let Some(position) = self
-            .desktop_input
-            .pan_camera(position, self.native_launch.renderer.is_cutscene())
-        {
+        let cutscene = self.native_launch.renderer.is_cutscene();
+        let target = if self.mobile_input.is_some() {
+            (!self.desktop_input.handler.locked(cutscene)).then_some(position)
+        } else {
+            self.desktop_input.pan_camera(position, cutscene)
+        };
+        if let Some(position) = target {
             self.camera.x = position.x;
             self.camera.y = position.y;
         }

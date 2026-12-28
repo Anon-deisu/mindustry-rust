@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 use super::{
     Block, Tile,
-    consumers::{ConsumerContext, ConsumptionInputs, ConsumptionState},
+    consumers::{ConsumerContext, ConsumptionInputs, ConsumptionPass, ConsumptionState},
     modules::{BlockModule, ItemModule, LiquidModule, PowerModule},
 };
 use crate::{ContentId, EntityId, TeamId, TilePosition, ctype::ContentRef};
@@ -305,13 +305,15 @@ impl Building {
             BlockStatus::NoInput
         }
     }
+    /// Runs the local prefix of BuildingComp.updateConsumption. A returned
+    /// pass must be finished by the owner before it evaluates updateTile.
     pub fn update_consumption(
         &mut self,
         block: &Block,
         delta: f32,
         state: ConsumptionState,
         content: ConsumerContext<'_>,
-    ) {
+    ) -> Option<Box<ConsumptionPass>> {
         self.update_consumption_internal(
             block,
             delta,
@@ -323,7 +325,7 @@ impl Building {
                 building.efficiency *= state.efficiency_scale;
                 building.optional_efficiency *= state.efficiency_scale;
             },
-        );
+        )
     }
     pub fn update_consumption_with_extra(
         &mut self,
@@ -332,7 +334,7 @@ impl Building {
         state: ConsumptionState,
         content: ConsumerContext<'_>,
         extra: impl FnOnce(&Building) -> f32,
-    ) {
+    ) -> Option<Box<ConsumptionPass>> {
         self.update_consumption_internal(
             block,
             delta,
@@ -344,7 +346,7 @@ impl Building {
                 building.efficiency *= state.efficiency_scale;
                 building.optional_efficiency *= state.efficiency_scale;
             },
-        );
+        )
     }
     /// Dynamic owner requirements plus a block-specific production/ammo gate.
     pub fn update_consumption_inputs_with_extra(
@@ -355,7 +357,7 @@ impl Building {
         content: ConsumerContext<'_>,
         inputs: ConsumptionInputs,
         extra: impl FnOnce(&Building) -> f32,
-    ) {
+    ) -> Option<Box<ConsumptionPass>> {
         let inputs = inputs.with_block_consumers(block);
         self.update_consumption_internal(
             block,
@@ -368,7 +370,7 @@ impl Building {
                 building.efficiency *= state.efficiency_scale;
                 building.optional_efficiency *= state.efficiency_scale;
             },
-        );
+        )
     }
     /// The original updateEfficiencyMultiplier virtual call, after consumer
     /// efficiencies are known and before the consumer update pass.
@@ -379,7 +381,7 @@ impl Building {
         state: ConsumptionState,
         content: ConsumerContext<'_>,
         multiplier: impl FnOnce(&mut Building),
-    ) {
+    ) -> Option<Box<ConsumptionPass>> {
         self.update_consumption_internal(
             block,
             delta,
@@ -388,7 +390,7 @@ impl Building {
             ConsumptionInputs::default(),
             None::<fn(&Building) -> f32>,
             multiplier,
-        );
+        )
     }
     /// Dynamic requirements borrow the original plan; the Block and its consumers stay canonical.
     pub fn update_consumption_inputs(
@@ -399,20 +401,39 @@ impl Building {
         content: ConsumerContext<'_>,
         inputs: ConsumptionInputs,
         extra: Option<f32>,
-    ) {
-        let inputs = inputs.with_block_consumers(block);
-        self.update_consumption_internal(
+    ) -> Option<Box<ConsumptionPass>> {
+        self.update_consumption_inputs_with_multiplier(
             block,
             delta,
             state,
             content,
             inputs,
-            extra.map(|value| move |_: &Building| value),
+            extra,
             |building| {
                 building.efficiency *= state.efficiency_scale;
                 building.optional_efficiency *= state.efficiency_scale;
             },
-        );
+        )
+    }
+    pub(crate) fn update_consumption_inputs_with_multiplier(
+        &mut self,
+        block: &Block,
+        delta: f32,
+        state: ConsumptionState,
+        content: ConsumerContext<'_>,
+        inputs: ConsumptionInputs,
+        extra: Option<f32>,
+        multiplier: impl FnOnce(&mut Building),
+    ) -> Option<Box<ConsumptionPass>> {
+        self.update_consumption_internal(
+            block,
+            delta,
+            state,
+            content,
+            inputs.with_block_consumers(block),
+            extra.map(|value| move |_: &Building| value),
+            multiplier,
+        )
     }
     fn update_consumption_internal(
         &mut self,
@@ -423,36 +444,13 @@ impl Building {
         inputs: ConsumptionInputs,
         extra: Option<impl FnOnce(&Building) -> f32>,
         multiplier: impl FnOnce(&mut Building),
-    ) {
-        if self
+    ) -> Option<Box<ConsumptionPass>> {
+        if !self
             .prepare_consumption_internal(block, delta, state, content, &inputs, extra, multiplier)
         {
-            for consumer in &block.update_consumers {
-                consumer.update_with_multiplier(self, delta, content, inputs.multiplier);
-            }
-            inputs.update(self, delta);
+            return None;
         }
-    }
-    /// The updateConsumption efficiency phase, before invoking any consumer.
-    /// Reference-owned callers execute the returned update pass with world
-    /// callbacks between consumers, without retaining a Building/Block borrow.
-    pub fn prepare_consumption_with_multiplier(
-        &mut self,
-        block: &Block,
-        delta: f32,
-        state: ConsumptionState,
-        content: ConsumerContext<'_>,
-        multiplier: impl FnOnce(&mut Building),
-    ) -> bool {
-        self.prepare_consumption_internal(
-            block,
-            delta,
-            state,
-            content,
-            &ConsumptionInputs::default(),
-            None::<fn(&Building) -> f32>,
-            multiplier,
-        )
+        ConsumptionPass::begin(self, &block.update_consumers, delta, content, inputs)
     }
     fn prepare_consumption_internal(
         &mut self,

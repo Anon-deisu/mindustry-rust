@@ -130,6 +130,9 @@ pub struct HudFragment {
     pub shown: bool,
     pub logic_hide_hud: bool,
     pub mobile: bool,
+    margin_left: f32,
+    margin_top: f32,
+    margin_right: f32,
     pub network_active: bool,
     pub network_server: bool,
     pub player_admin: bool,
@@ -156,6 +159,9 @@ impl Default for HudFragment {
             shown: true,
             logic_hide_hud: false,
             mobile: false,
+            margin_left: 0.0,
+            margin_top: 0.0,
+            margin_right: 0.0,
             network_active: false,
             network_server: false,
             player_admin: false,
@@ -196,6 +202,20 @@ impl HudFragment {
         self.width = width;
         self.height = height;
         self.scale = scale;
+    }
+    pub fn set_mobile_platform(&mut self, platform: super::menu_fragment::MenuPlatform) {
+        self.mobile = platform.mobile;
+        self.margin_left = platform.margin_left;
+        self.margin_top = platform.margin_top;
+        self.margin_right = platform.margin_right;
+    }
+    pub fn mobile_bar(&self) -> Bounds {
+        Bounds::new(
+            self.margin_left,
+            self.height - self.margin_top - 65.0 * self.scale,
+            329.0 * self.scale,
+            65.0 * self.scale,
+        )
     }
     pub fn update(&mut self, delta_seconds: f32) {
         self.delta = delta_seconds * 60.0;
@@ -313,9 +333,18 @@ impl HudFragment {
         result
     }
     fn skip_bounds(&self) -> Bounds {
-        let top = self.height - if self.mobile { 69.0 * self.scale } else { 0.0 };
+        let top = if self.mobile {
+            self.mobile_bar().y - 4.0 * self.scale
+        } else {
+            self.height
+        };
         let height = 84.0 * self.scale;
-        Bounds::new(289.0 * self.scale, top - height, 40.0 * self.scale, height)
+        Bounds::new(
+            self.margin_left + 289.0 * self.scale,
+            top - height,
+            40.0 * self.scale,
+            height,
+        )
     }
     fn draw_payloads(&self, list: &mut DrawList, logic: &Logic, unit: &crate::entities::Unit) {
         if unit.payload_used(&logic.world.blocks) <= 0.0 {
@@ -333,7 +362,7 @@ impl HudFragment {
             };
             list.sprite(
                 &icon.as_ref().unwrap().name,
-                index as f32 * step + size / 2.0,
+                self.margin_left + index as f32 * step + size / 2.0,
                 y,
                 size,
                 size,
@@ -348,7 +377,8 @@ impl HudFragment {
             return false;
         }
         let skip = self.skip_bounds();
-        Bounds::new(0.0, skip.y, skip.x + skip.width, skip.height).contains(point[0], point[1])
+        Bounds::new(self.margin_left, skip.y, 329.0 * self.scale, skip.height)
+            .contains(point[0], point[1])
     }
     /// The skip Button's ClickListener accepts left down even while disabled.
     /// The wave-status background is touchable but has no active click listener.
@@ -433,10 +463,15 @@ impl HudFragment {
                     [skip.x + skip.width / 2.0, skip.y + skip.height / 2.0],
                 );
             }
-            list.nine_patch("wavepane", [0.0, skip.y, skip.x, skip.height], self.scale);
+            let left = self.margin_left;
+            list.nine_patch(
+                "wavepane",
+                [left, skip.y, skip.x - left, skip.height],
+                self.scale,
+            );
             let cy = skip.y + (skip.height + 4.0 * self.scale) / 2.0;
             if let Some(player) = player {
-                let cx = 64.0 * self.scale;
+                let cx = left + 64.0 * self.scale;
                 let y = cy - 40.0 * self.scale;
                 let radius = 80.0 * self.scale / 3.0_f32.sqrt();
                 list.color = Pal::DARKER_GRAY;
@@ -444,14 +479,22 @@ impl HudFragment {
                     (0..6)
                         .map(|index| {
                             let angle = index as f32 * 60.0 * Mathf::DEG_RAD;
-                            [cx + Mathf::cos(angle) * radius, cy + Mathf::sin(angle) * radius]
+                            [
+                                cx + Mathf::cos(angle) * radius,
+                                cy + Mathf::sin(angle) * radius,
+                            ]
                         })
                         .collect(),
                 ));
                 Drawf::shadow(list, cx, cy, 80.0 * self.scale * 1.13, 1.0);
                 self.health.draw(
                     list,
-                    Bounds::new(4.0 * self.scale, y, 40.0 * self.scale, 80.0 * self.scale),
+                    Bounds::new(
+                        left + 4.0 * self.scale,
+                        y,
+                        40.0 * self.scale,
+                        80.0 * self.scale,
+                    ),
                     player.health_fraction,
                     true,
                     self.delta,
@@ -461,7 +504,12 @@ impl HudFragment {
                     self.shields.draw_back = !player.has_payloads;
                     self.shields.draw(
                         list,
-                        Bounds::new(4.0 * self.scale, y, 40.0 * self.scale, 80.0 * self.scale),
+                        Bounds::new(
+                            left + 4.0 * self.scale,
+                            y,
+                            40.0 * self.scale,
+                            80.0 * self.scale,
+                        ),
                         shield,
                         true,
                         self.delta,
@@ -471,7 +519,12 @@ impl HudFragment {
                 self.right.color = player.right_color;
                 self.right.draw(
                     list,
-                    Bounds::new(84.0 * self.scale, y, 40.0 * self.scale, 80.0 * self.scale),
+                    Bounds::new(
+                        left + 84.0 * self.scale,
+                        y,
+                        40.0 * self.scale,
+                        80.0 * self.scale,
+                    ),
                     player.right_fraction,
                     player.flash_right,
                     self.delta,
@@ -494,7 +547,7 @@ impl HudFragment {
             let status = self.status_text(logic, bundle, objective_texts);
             list.text_wrapped(
                 label_text(bundle, &status),
-                [136.0 * self.scale, cy],
+                [left + 136.0 * self.scale, cy],
                 (if enabled { 133.0 } else { 183.0 }) * self.scale,
                 self.scale,
                 align::LEFT,
@@ -516,9 +569,9 @@ impl HudFragment {
                 a: 0.6,
             };
             list.rect(
-                329.0 * self.scale,
-                self.height - 36.0 * self.scale,
-                self.width - 329.0 * self.scale,
+                self.margin_left + 329.0 * self.scale,
+                self.height - self.margin_top - 36.0 * self.scale,
+                self.width - self.margin_left - self.margin_right - 329.0 * self.scale,
                 36.0 * self.scale,
             );
             list.color = WHITE;
@@ -528,7 +581,10 @@ impl HudFragment {
                 } else {
                     "@paused"
                 }),
-                [self.width / 2.0, self.height - 18.0 * self.scale],
+                [
+                    self.width / 2.0,
+                    self.height - self.margin_top - 18.0 * self.scale,
+                ],
                 self.scale,
                 0.0,
                 align::CENTER,

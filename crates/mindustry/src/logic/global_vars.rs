@@ -268,7 +268,7 @@ impl GlobalVars {
         width: i32,
         height: i32,
         client: bool,
-        player: Option<&crate::entities::comp::player_comp::Player>,
+        player: Option<&crate::entities::comp::Player>,
         control: &ClientControl,
     ) {
         self.update_time(state.tick, state.wave, state.wavetime, width, height);
@@ -348,7 +348,8 @@ mod tests {
         arc::settings::Settings,
         content::{Blocks, Items, Liquids, UnitTypes},
         core::{
-            ContentLoader, Logic,
+            ContentLoader, Logic, State,
+            net_client::NetClient,
             net_server::NetServer,
             runtime_context::{RuntimePlayerUnitResolver, RuntimeServices, UnitFrameContext},
         },
@@ -374,6 +375,7 @@ mod tests {
             loader.registry.count(ContentType::Unit),
         );
         logic.world.resize(8, 6);
+        logic.weather.definitions = loader.weather_defs;
         // Prefixes of the four generated logicids.dat sections. Multi-press
         // and cyanogen have different loader and logic ordinals.
         let mut data = Writes::new(Vec::new());
@@ -417,6 +419,7 @@ mod tests {
         assert_eq!(globals.lookup_logic_id(ContentType::Item as u8, -1), -1);
 
         let mut settings = Settings::new();
+        let mut client = NetClient::new();
         let mut services = RuntimeServices {
             announcements: None,
             announcement_text: None,
@@ -459,7 +462,8 @@ mod tests {
         let filter = LogicFilter {
             code: Some(
                 "lookup block b 1\nsensor bid b @id\nlookup liquid l 7\nsensor lid l @id\n\
-                 lookup unit u 1\nlookup item i 3\nset w @mapw\nset server @server"
+                 lookup unit u 1\nlookup item i 3\nset w @mapw\nset server @server\n\
+                 weathersense before @rain\nweatherset @rain true\nweathersense raining @rain"
                     .into(),
             ),
             looping: false,
@@ -469,6 +473,7 @@ mod tests {
             &mut logic.world,
             &mut logic.units,
             &mut logic.combat,
+            &mut logic.weather,
             &mut frame,
             1.0,
         )
@@ -498,12 +503,39 @@ mod tests {
         assert_eq!(var("lid").borrow().numi(), 7);
         assert_eq!(var("w").borrow().numi(), 8);
         assert_eq!(var("server").borrow().numi(), 1);
+        assert!(!var("before").borrow().bool());
+        assert!(var("raining").borrow().bool());
+        assert!(logic.weather.is_active(crate::content::Weathers::RAIN));
         assert!(
             logic.world.processors.globals.vars["@clientName"]
                 .borrow()
                 .obj()
                 .is_none()
         );
+
+        // The frame publishes globals before the wave countdown and before
+        // entity updates. A paused frame leaves the same operands untouched.
+        let id = logic.players.create();
+        logic.players.player_mut(id).name = Some("local".into());
+        services.local_player_id = Some(id);
+        services.net.set_client_connected();
+        services.net_client = Some(&mut client);
+        services.headless = false;
+        logic.state.set(State::Playing, |_, _| {});
+        logic.state.rules.waves = true;
+        logic.state.wavetime = 120.0;
+        logic.update(1.0 / 60.0, &mut services, None)?;
+        let vars = &logic.world.processors.globals.vars;
+        assert_eq!(vars["@waveTime"].borrow().num(), 2.0);
+        assert_eq!(logic.state.wavetime, 119.0);
+        assert_eq!(vars["@tick"].borrow().num(), 1.0);
+        assert!(vars["@client"].borrow().bool());
+        let name = vars["@clientName"].clone();
+        assert_eq!(name.borrow().objval, Some(LogicObject::string("local")));
+        logic.players.player_mut(id).name = None;
+        logic.state.set(State::Paused, |_, _| {});
+        logic.update(1.0 / 60.0, &mut services, None)?;
+        assert_eq!(name.borrow().objval, Some(LogicObject::string("local")));
         Ok(())
     }
 

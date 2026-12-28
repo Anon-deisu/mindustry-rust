@@ -19,10 +19,7 @@ use crate::{
         },
     },
     type_::{Planet, SectorId, SectorPreset, Weather, WeatherEntry},
-    world::{
-        WorldParams, blocks::logic::LogicBlock,
-        building_configuration::BuildingConfigurationContext, meta::VisibilityContext,
-    },
+    world::{WorldParams, blocks::logic::LogicBlock, meta::VisibilityContext},
 };
 use std::{
     cell::RefCell,
@@ -163,9 +160,15 @@ impl SectorLoader {
                     Ok(config.clone())
                 }
             };
-        let mut placed = |world: &mut World, id: EntityId| {
-            let position = world.buildings[&id].tile;
-            world.auto_link_power(position);
+        let mut placed = |world: &mut World,
+                          combat: &mut CombatWorld,
+                          access: &mut UnitCombatAccess<'_>,
+                          frame: &mut UnitFrameContext<'_, '_>,
+                          id: EntityId| {
+            let reference = world.buildings[&id].reference.clone();
+            crate::world::blocks::power::placement_callbacks::placed(
+                world, combat, access, frame, &reference, None,
+            )?;
             Ok(())
         };
         runtime.logic.world.begin_map_load();
@@ -248,7 +251,7 @@ impl SectorLoader {
                 .waves = true;
         }
         if preset_id.is_none() {
-            with_frame(runtime, |world, _combat, access, frame| {
+            with_frame(runtime, |world, combat, access, frame| {
                 let mut configure = Self::configure;
                 let mut callbacks = BaseGeneratorCallbacks {
                     point_config: &mut point_config,
@@ -258,6 +261,7 @@ impl SectorLoader {
                 let registry = frame.services.registry;
                 self.generators.get_mut(&key.planet).unwrap().post_generate(
                     world,
+                    combat,
                     access,
                     frame,
                     key,
@@ -307,32 +311,22 @@ impl SectorLoader {
 
     fn configure(
         world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         id: EntityId,
         value: &Object,
-        access: &UnitCombatAccess<'_>,
-        frame: &UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
-        let visibility = crate::core::logic::frame_build_visibility(world, frame);
-        let advanced_launch_pad_unlocked = crate::core::logic::advanced_launch_pad_unlocked_for(
+        let reference = world.buildings[&id].reference.clone();
+        crate::net::input_calls::tile_config(
+            frame,
             world,
-            frame.state,
-            frame.services.net.client(),
-        );
-        world
-            .configure_any(
-                id,
-                value,
-                access.world,
-                &BuildingConfigurationContext {
-                    rules: &frame.state.rules,
-                    unit_types: &access.unit_types,
-                    visibility: &visibility,
-                    advanced_launch_pad_unlocked,
-                    planet: frame.state.rules.sector.map(|key| key.planet),
-                    sun_id: crate::content::Planets::SUN,
-                },
-            )
-            .map_err(io::Error::other)
+            access.world,
+            combat,
+            None,
+            Some(&reference),
+            value,
+        )
     }
 
     fn place_launch(
@@ -456,13 +450,9 @@ impl SectorLoader {
         let is_game = state.is_game();
         let mut reset_team = None;
         planet
-            .apply_rules_with_registry(
-                &mut state.rules,
-                !save_info,
-                is_game,
-                registry,
-                |team| reset_team = Some(team),
-            )
+            .apply_rules_with_registry(&mut state.rules, !save_info, is_game, registry, |team| {
+                reset_team = Some(team)
+            })
             .map_err(io::Error::other)?;
         if let Some(team) = reset_team {
             let group = units.unit_group.clone();

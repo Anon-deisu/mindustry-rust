@@ -1456,22 +1456,7 @@ fn update_source(
                 .fire_event(world, units, &mut event, detached.as_deref_mut(), None)
                 .map_err(|error| runtime_error(definition.content_ref().id(), error))?;
         } else if let Some(content) = config_block {
-            let graph_id = if world.resolve_block(&content).has_power {
-                let graph = crate::world::blocks::power::PowerGraph::new();
-                let id = graph.id();
-                world.logistics.graphs.insert(id, graph);
-                id
-            } else {
-                0
-            };
-            let mut payload = BuildPayload::new(
-                world.resolve_block(&content),
-                team,
-                (world.item_count, world.liquid_count),
-                graph_id,
-                world.empty_tile_ref(),
-            );
-            payload.initialize_state(world, units);
+            let payload = BuildPayload::create(world, units, &content, team);
             with_extra(
                 world,
                 units,

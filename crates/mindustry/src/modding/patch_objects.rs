@@ -462,7 +462,10 @@ impl PatchObject for Block {
             "lightLiquid" => Field::OptionalContent(&mut self.light_liquid, ContentType::Liquid),
             "destroyBullet" => Field::OptionalContent(&mut self.destroy_bullet, ContentType::Bullet),
             "destroyEffect" => Field::EffectName(&mut self.destroy_effect),
-            "destroySound" => Field::SoundName(&mut self.destroy_sound),
+            "destroySound" => Field::SoundChoices(
+                &mut self.destroy_sound_choices,
+                Some(&mut self.destroy_sound),
+            ),
             "breakEffect" => Field::EffectName(&mut self.break_effect),
             "placeEffect" => Field::EffectName(&mut self.place_effect),
             "cacheLayer" => Field::I32(&mut self.cache_layer),

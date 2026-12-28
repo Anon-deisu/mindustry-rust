@@ -548,7 +548,7 @@ impl Weapon {
                 paths: frame.paths,
                 combat,
                 fog: frame.fog,
-                spawns: &units.ai.frame_spawns,
+                spawns: frame.spawner.get_spawns(),
                 avoidance: units.ai.avoidance.visible_avoidance(),
                 time: world.time,
                 delta,

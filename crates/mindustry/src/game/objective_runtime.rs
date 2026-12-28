@@ -5,7 +5,7 @@ use crate::{
     ContentId, TeamId,
     core::{World, simulation_events::UnitFrameContext},
     ctype::{ContentRef, ContentType, ContentValue},
-    entities::{CombatWorld, UnitWorld},
+    entities::{CombatWorld, UnitWorld, WeatherWorld},
     logic::{LExecutor, LogicError},
 };
 use std::{collections::HashSet, io};
@@ -16,18 +16,12 @@ pub struct ObjectiveRuntimeEvent {
     pub script_error: Option<LogicError>,
 }
 
-/// The same input-selection container and weather definitions owned by the host.
-pub struct ObjectiveEnvironment<'a> {
-    pub selected_units: Option<crate::input::CommandSelection>,
-    pub weather: &'a [crate::type_::Weather],
-}
-
 pub fn update_map_objectives(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
+    weather: &mut WeatherWorld,
     frame: &mut UnitFrameContext<'_, '_>,
-    environment: &ObjectiveEnvironment<'_>,
     delta: f32,
 ) -> io::Result<Vec<ObjectiveRuntimeEvent>> {
     let network_client = frame.services.net.client();
@@ -37,8 +31,8 @@ pub fn update_map_objectives(
         world,
         units,
         combat,
+        weather,
         frame,
-        environment,
         delta,
         events: Vec::new(),
     };
@@ -50,8 +44,8 @@ struct RuntimeContext<'a, 'frame, 'services> {
     world: &'a mut World,
     units: &'a mut UnitWorld,
     combat: &'a mut CombatWorld,
+    weather: &'a mut WeatherWorld,
     frame: &'a mut UnitFrameContext<'frame, 'services>,
-    environment: &'a ObjectiveEnvironment<'a>,
     delta: f32,
     events: Vec<ObjectiveRuntimeEvent>,
 }
@@ -64,7 +58,7 @@ impl MapObjectiveUpdateContext for RuntimeContext<'_, '_, '_> {
                 ContentType::Liquid => &self.world.liquids[key.id as usize].unlockable,
                 ContentType::Unit => &self.units.unit_type(key.id).unlockable,
                 ContentType::Status => &self.units.status_effects[key.id as usize].unlockable,
-                ContentType::Weather => &self.environment.weather[key.id as usize].unlockable,
+                ContentType::Weather => &self.weather.definitions[key.id as usize].unlockable,
                 ContentType::Planet => &self.frame.services.planets[key.id as usize].unlockable,
                 ContentType::Sector => &self.frame.services.presets[key.id as usize].unlockable,
                 _ => unreachable!("Research/Produce reference UnlockableContent"),
@@ -119,8 +113,9 @@ impl MapObjectiveUpdateContext for RuntimeContext<'_, '_, '_> {
         self.frame.services.headless
     }
     fn selected_commanded_unit(&self) -> bool {
-        self.environment
-            .selected_units
+        self.frame
+            .services
+            .command_selection
             .as_ref()
             .unwrap()
             .borrow()
@@ -146,6 +141,7 @@ impl MapObjectiveUpdateContext for RuntimeContext<'_, '_, '_> {
             self.world,
             self.units,
             self.combat,
+            self.weather,
             self.frame,
             index,
             self.delta,
@@ -164,6 +160,7 @@ pub fn complete_objective_body(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
+    weather: &mut WeatherWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     index: i32,
     delta: f32,
@@ -189,13 +186,14 @@ pub fn complete_objective_body(
     };
     // The synchronous script may replace Rules/its membership. No RefCell
     // borrow crosses this callback; reference retains the original done object.
-    run_objective_script(world, units, combat, frame, code.as_deref(), delta)
+    run_objective_script(world, units, combat, weather, frame, code.as_deref(), delta)
 }
 
 fn run_objective_script(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
+    weather: &mut WeatherWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     script: Option<&str>,
     delta: f32,
@@ -216,7 +214,7 @@ fn run_objective_script(
         globals: &globals,
         current: None,
         frame,
-        weather: None,
+        weather,
     };
     let result = LExecutor::run_logic_script(code, 100_000, false, &globals, &mut host, delta);
     world.processors = runtime;

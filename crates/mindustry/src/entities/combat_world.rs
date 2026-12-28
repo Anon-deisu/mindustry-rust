@@ -85,6 +85,11 @@ pub enum CombatEvent {
         intensity: f32,
         duration: f32,
     },
+    /// LExecutor's cutscene shake calls Renderer.shake without a world position.
+    ShakeGlobal {
+        intensity: f32,
+        duration: f32,
+    },
     UnitCollision {
         unit: EntityId,
         bullet: EntityId,
@@ -1866,7 +1871,7 @@ impl CombatWorld {
     ) -> io::Result<()> {
         self.absorb_internal(id, world, units.reborrow(), frame, Some(owner), None)
     }
-    fn absorb_internal<'u>(
+    pub(crate) fn absorb_internal<'u>(
         &mut self,
         id: EntityId,
         world: &mut World,

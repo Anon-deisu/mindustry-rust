@@ -2,7 +2,7 @@
 //! handlers as WindowEvent; it never edits tiles, inventories, or build plans.
 use std::{collections::VecDeque, error::Error, fs, path::Path};
 use winit::{
-    event::{ElementState, MouseButton},
+    event::{DeviceId, ElementState, MouseButton, Touch, TouchPhase},
     keyboard::KeyCode,
 };
 
@@ -10,6 +10,7 @@ pub enum InspectionEvent {
     Move(f64, f64),
     Scroll(f32),
     Button(MouseButton, ElementState),
+    Touch(Touch),
     Key(KeyCode, ElementState),
     Text(String),
     Capture(String),
@@ -43,6 +44,24 @@ impl Inspection {
             };
             let event = match words[1] {
                 "move" => InspectionEvent::Move(words[2].parse()?, words[3].parse()?),
+                "touch" => InspectionEvent::Touch(Touch {
+                    device_id: DeviceId::dummy(),
+                    id: words[2].parse()?,
+                    phase: match words[3] {
+                        "down" => TouchPhase::Started,
+                        "move" => TouchPhase::Moved,
+                        "up" => TouchPhase::Ended,
+                        "cancel" => TouchPhase::Cancelled,
+                        _ => {
+                            return Err(format!("Invalid touch phase on line {}", index + 1).into());
+                        }
+                    },
+                    location: winit::dpi::PhysicalPosition::new(
+                        words[4].parse()?,
+                        words[5].parse()?,
+                    ),
+                    force: None,
+                }),
                 "scroll" | "wheel" => InspectionEvent::Scroll(words[2].parse()?),
                 "middle" => InspectionEvent::Button(MouseButton::Middle, state(words[2])?),
                 "left" => InspectionEvent::Button(MouseButton::Left, state(words[2])?),

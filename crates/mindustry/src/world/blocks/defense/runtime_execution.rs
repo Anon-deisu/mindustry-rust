@@ -461,7 +461,7 @@ impl DefenseRuntime {
         mut building: Building,
         state: &mut DefenseState,
         delta: f32,
-        detached_unit: Option<&mut crate::entities::Unit>,
+        mut detached_unit: Option<&mut crate::entities::Unit>,
     ) -> (Building, std::io::Result<()>) {
         let config = world.defense.blocks[&building.block.object_id()].clone();
         let block = world.resolve_block(&building.block);
@@ -483,7 +483,7 @@ impl DefenseRuntime {
             }
             _ => {}
         }
-        building.update_consumption(
+        if let Some(pass) = building.update_consumption(
             block,
             delta,
             consumption,
@@ -491,8 +491,20 @@ impl DefenseRuntime {
                 items: &world.items,
                 liquids: &world.liquids,
             },
-        );
-        if !building.enabled && block.no_update_disabled {
+        ) {
+            if let Err(error) = pass.finish_with_defense(
+                world,
+                combat,
+                &mut crate::entities::UnitCombatAccess::new(units),
+                frame,
+                detached_unit.as_deref_mut(),
+                Some(&mut building),
+                Some(state),
+            ) {
+                return (building, Err(error));
+            }
+        }
+        if !building.enabled && world.resolve_block(&building.block).no_update_disabled {
             return (building, Ok(()));
         }
         let mut events = Vec::new();
@@ -913,37 +925,63 @@ mod tests {
         game::{Universe, team::SHARDED},
         net::{Net, administration::Administration},
         service::AchievementContext,
-        type_::UnitType,
+        type_::{Item, UnitType},
         world::{
             BlockClass, BlockStore,
             blocks::{
                 defense::{
                     ShieldWall,
-                    turrets::{PayloadAmmoTurret, TurretDefinition, TurretSpecialState},
+                    turrets::{
+                        ItemTurret, PayloadAmmoTurret, TurretDefinition, TurretSpecialState,
+                    },
                 },
-                payloads::{BuildPayload, Payload, PayloadContent},
+                environment::{AirBlock, EnvironmentBlock},
+                payloads::{BuildPayload, Payload, PayloadContent, PayloadDefinition, PayloadLoader},
             },
         },
     };
 
     #[test]
-    fn carried_defense_updates_shield_and_loaded_turret_without_placing_them() -> std::io::Result<()> {
+    fn carried_defense_updates_shield_and_loaded_turret_without_placing_them() -> std::io::Result<()>
+    {
         let mut blocks = BlockStore::new();
-        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut block = Block::new(0, "air");
+        let floor = AirBlock::new(&mut block);
+        let air = blocks.declare(block, BlockClass::AirBlock);
         let mut block = Block::new(1, "shield");
         let mut wall = ShieldWall::new(&mut block);
         wall.init(&mut block);
         let shield = blocks.declare(block, BlockClass::ShieldWall);
         let mut block = Block::new(2, "turret");
         let mut turret = PayloadAmmoTurret::new(&mut block);
+        turret.heat_requirement = 2.0;
         let ammunition = PayloadContent::Unit(0);
         turret.ammo([(ammunition.clone(), 0)]);
-        let bullet = BasicBulletType::new(2.0, 3.0).into();
+        let mut bullet = BasicBulletType::new(2.0, 3.0);
+        bullet.range_change = 8.0;
+        let bullet = bullet.into();
         turret.init(&mut block, std::slice::from_ref(&bullet));
         block.init_consumers(&[], &[]);
         let gun = blocks.declare(block, BlockClass::PayloadAmmoTurret);
-        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 65);
+        let items = vec![Item::new(0, "copper", Color::WHITE)];
+        let mut block = Block::new(3, "item-turret");
+        let mut item_turret = ItemTurret::new(&mut block);
+        item_turret.ammo_types = vec![(0, 0)];
+        item_turret.init(&mut block, std::slice::from_ref(&bullet));
+        block.init_consumers(&items, &[]);
+        let item_gun = blocks.declare(block, BlockClass::ItemTurret);
+        let mut block = Block::new(4, "loader");
+        let mut loader = PayloadLoader::new(&mut block);
+        loader.init(&mut block);
+        block.init_consumers(&items, &[]);
+        let loader_block = blocks.declare(block, BlockClass::PayloadLoader);
+        let mut logic = Logic::new(World::new(blocks, items.len(), 0), Vec::new(), 65);
         let world = &mut logic.world;
+        world.items = items;
+        world.environment.definitions.insert(
+            air.object_id(),
+            Definition::new(air, EnvironmentBlock::Air(floor)),
+        );
         world.resize(1, 1);
         world
             .defense
@@ -952,6 +990,14 @@ mod tests {
             .defense
             .turrets
             .register(&gun, TurretDefinition::PayloadAmmo(turret));
+        world
+            .defense
+            .turrets
+            .register(&item_gun, TurretDefinition::Item(item_turret));
+        world.payloads.definitions.insert(
+            loader_block.object_id(),
+            Definition::new(loader_block.clone(), PayloadDefinition::Loader(loader)),
+        );
         let units = &mut logic.units;
         units.unit_types.insert(
             UnitTypes::BLOCK,
@@ -998,18 +1044,23 @@ mod tests {
             unit_physics: &mut logic.physics,
             services: &mut services,
         };
-        for block in [&shield, &gun] {
+        frame.state.rules.fog = true;
+        frame.fog.ensure_team(SHARDED).dynamic_updated = false;
+        for block in [&shield, &gun, &item_gun] {
+            frame.state.rules.teams.get_mut(SHARDED).cheat = block == &item_gun;
             let mut carried = BuildPayload::new(
                 world.resolve_block(block),
                 SHARDED,
-                (0, 0),
+                (world.item_count, 0),
                 0,
                 world.empty_tile_ref(),
             );
             carried.initialize_state(world, units);
             let reference = carried.build.object_ref();
             let fields = carried.defense.as_mut().unwrap();
-            if let Some(turret) = &mut fields.turret {
+            if block == &gun {
+                let turret = fields.turret.as_mut().unwrap();
+                turret.heat_req = 3.0;
                 let TurretSpecialState::PayloadAmmo(ammo) = &mut turret.special else {
                     unreachable!()
                 };
@@ -1032,7 +1083,42 @@ mod tests {
             };
             assert_eq!(payload.build.object_ref(), reference);
             assert_eq!(payload.build.tile_ref(), &world.empty_tile_ref());
-            assert_eq!(payload.build.efficiency, 1.0);
+            assert_eq!(payload.build.optional_efficiency, 1.0);
+            assert_eq!(
+                payload.build.efficiency,
+                if block == &gun { 1.5 } else { 1.0 }
+            );
+            assert!(world.buildings.is_empty());
+            assert!(world.defense.states.is_empty());
+            assert!(world.defense.turrets.states.is_empty());
+            if block == &item_gun {
+                let fields = payload.defense.as_ref().unwrap();
+                assert_eq!(fields.turret.as_ref().unwrap().total_ammo, 0);
+                let id = payload.build.id;
+                let resupplied = std::rc::Rc::new(std::cell::Cell::new(false));
+                let fired = resupplied.clone();
+                frame.services.events.run(
+                    crate::game::event_type::Trigger::ResupplyTurret,
+                    move |_, context| {
+                        assert_eq!(context.world.defense.turrets.states[&id].total_ammo, 0);
+                        fired.set(true);
+                        Ok(())
+                    },
+                );
+                payload.place(
+                    world,
+                    0,
+                    0,
+                    0,
+                    &mut logic.combat,
+                    &mut crate::entities::UnitCombatAccess::new(units),
+                    &mut frame,
+                )?;
+                assert!(resupplied.get());
+                assert_eq!(world.buildings[&id].object_ref(), reference);
+                assert_eq!(world.defense.turrets.states[&id].total_ammo, 2);
+                continue;
+            }
             let fields = payload.defense.unwrap();
             if block == &shield {
                 let Some(DefenseState::ShieldWall { radius, .. }) = fields.defense else {
@@ -1042,13 +1128,76 @@ mod tests {
             } else {
                 let turret = fields.turret.unwrap();
                 assert_eq!(turret.total_ammo, 1);
-                assert_eq!(turret.reload_counter, 1.0);
+                assert_eq!(turret.reload_counter, 1.5);
+                assert_eq!(turret.last_range_change, 8.0);
+                assert!(frame.fog.data(SHARDED).unwrap().dynamic_updated);
                 assert!(!units.block_units[&turret.control_unit_id].unit.added);
             }
         }
-        assert!(world.buildings.is_empty());
-        assert!(world.defense.states.is_empty());
-        assert!(world.defense.turrets.states.is_empty());
+
+        // A loader calls handleItem on its carried turret, before its own item
+        // is removed. Both original objects remain visible to the listener.
+        let mut loader = BuildPayload::new(
+            world.resolve_block(&loader_block),
+            SHARDED,
+            (world.item_count, 0),
+            0,
+            world.empty_tile_ref(),
+        );
+        loader.initialize_state(world, units);
+        loader.build.items.as_mut().unwrap().add(0, 1);
+        let mut gun = BuildPayload::new(
+            world.resolve_block(&item_gun),
+            SHARDED,
+            (world.item_count, 0),
+            0,
+            world.empty_tile_ref(),
+        );
+        gun.initialize_state(world, units);
+        let source = loader.build.object_ref();
+        let target = gun.build.object_ref();
+        loader.payloads.as_mut().unwrap().put(Payload::Build(gun));
+        frame.services.events = Default::default();
+        let resupplied = std::rc::Rc::new(std::cell::Cell::new(false));
+        let fired = resupplied.clone();
+        frame.services.events.run(
+            crate::game::event_type::Trigger::ResupplyTurret,
+            move |_, context| {
+                assert_eq!(context.building(&source).items.as_ref().unwrap().get(0), 1);
+                let gun = context
+                    .world
+                    .building_ref_parts(context.units.world)
+                    .find_payload(&target)
+                    .unwrap();
+                let fields = gun.defense.as_ref().unwrap();
+                assert_eq!(fields.turret.as_ref().unwrap().total_ammo, 0);
+                fired.set(true);
+                Ok(())
+            },
+        );
+        world.time = 2.0;
+        let updated = Payload::Build(loader)
+            .update(
+                world,
+                units,
+                &mut logic.combat,
+                &mut frame,
+                None,
+                None,
+                Some(5),
+                1.0,
+            )
+            .map_err(|(error, _)| std::io::Error::other(error))?;
+        let Payload::Build(loader) = updated else {
+            unreachable!()
+        };
+        assert!(resupplied.get());
+        assert_eq!(loader.build.items.as_ref().unwrap().total(), 0);
+        let Payload::Build(gun) = loader.payloads.as_ref().unwrap().payload().unwrap() else {
+            unreachable!()
+        };
+        let fields = gun.defense.as_ref().unwrap();
+        assert_eq!(fields.turret.as_ref().unwrap().total_ammo, 2);
         Ok(())
     }
 }

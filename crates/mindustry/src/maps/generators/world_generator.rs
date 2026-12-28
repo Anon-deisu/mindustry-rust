@@ -438,6 +438,7 @@ impl PlanetGeneratorRuntime {
     pub fn post_generate(
         &mut self,
         world: &mut World,
+        combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
         key: SectorId,
@@ -450,6 +451,7 @@ impl PlanetGeneratorRuntime {
         if let Self::Serpulo(generator) = self {
             generator.post_generate(
                 world,
+                combat,
                 access,
                 frame,
                 key,

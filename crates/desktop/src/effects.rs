@@ -1,23 +1,35 @@
 // Source: core/src/mindustry/entities/Effect.java
 // Source: core/src/mindustry/entities/comp/EffectStateComp.java
 // Source: core/src/mindustry/audio/SoundControl.java
+// Source: core/src/mindustry/core/Renderer.java
+// Source: core/src/mindustry/core/Control.java
 //! Synchronous environment effects and deferred audio/camera-shake delivery.
 //! Gameplay and network events remain in their original simulation queues.
 use crate::audio_backend::NativeAudio;
 use mindustry::{
     EntityId,
-    arc::graphics::Color,
+    arc::{
+        events::EventListener,
+        graphics::Color,
+        math::{Mathf, Vec2},
+        settings::Settings,
+    },
     audio::{SoundControl, SoundLoop},
     content::{Blocks, Fx, UnitTypes},
-    core::{Logic, logic::effect_parent},
+    core::{
+        Logic,
+        logic::effect_parent,
+        simulation_events::{SimulationEventBus, SimulationEvents},
+    },
     entities::{
         combat_world::CombatEvent,
         comp::unit_comp::UnitEvent,
-        effect::{EffectData, EffectSpawn},
+        effect::{Effect, EffectData, EffectSpawn},
         fires::FireEvent,
         unit_abilities::AbilityEvent,
         units::weapon_mount::WeaponEvent,
     },
+    game::event_type::{GameOverEvent, ResetEvent},
     graphics::{
         DrawList, Viewport,
         light_renderer::{LightRenderer, Lighting},
@@ -29,7 +41,11 @@ use mindustry::{
         production::runtime::ProductionEvent,
     },
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 pub struct PendingEffect {
     pub name: String,
@@ -53,19 +69,53 @@ impl PendingEffect {
         }
     }
 }
-#[derive(Clone, Copy)]
-pub struct CameraShake {
-    pub x: f32,
-    pub y: f32,
-    pub intensity: f32,
-    pub duration: f32,
+/// Renderer.shake combines peaks and durations independently, not additively.
+#[derive(Default)]
+struct CameraShake {
+    intensity: f32,
+    time: f32,
+    reduction: f32,
+}
+impl CameraShake {
+    fn add(&mut self, intensity: f32, duration: f32) {
+        self.intensity = self.intensity.max(intensity.clamp(0.0, 100.0));
+        self.time = self.time.max(duration);
+        self.reduction = self.intensity / self.time;
+    }
+
+    fn at(&mut self, camera: Vec2, x: f32, y: f32, intensity: f32, duration: f32) {
+        let shake = Effect::shake(intensity, duration, x, y, camera);
+        self.add(shake.intensity, shake.duration);
+    }
+
+    fn offset(
+        &mut self,
+        delta: f32,
+        settings: &Settings,
+        mut random: impl FnMut(f32, f32) -> f32,
+    ) -> Vec2 {
+        if self.time > 0.0 {
+            let intensity = self.intensity * (settings.get_int_or("screenshake", 4) as f32 / 4.0)
+                * 0.75;
+            // Vec2.setToRandomDirection then Mathf.random(intensity), even at 0%.
+            let angle = random(0.0, Mathf::PI2);
+            let mut offset = Vec2::new(Mathf::cos(angle), Mathf::sin(angle));
+            offset.scl(random(0.0, intensity));
+            self.intensity = (self.intensity - self.reduction * delta).clamp(0.0, 100.0);
+            self.time -= delta;
+            offset
+        } else {
+            self.intensity = 0.0;
+            Vec2::ZERO
+        }
+    }
 }
 
 pub struct VisualEffects {
     /// Exact unimplemented effect invocations retained for completion work.
     pub unsupported: Vec<PendingEffect>,
     reported: BTreeSet<String>,
-    pub shakes: Vec<CameraShake>,
+    shake: Rc<RefCell<CameraShake>>,
     loops: BTreeMap<(u8, EntityId, usize), SoundLoop>,
 }
 impl VisualEffects {
@@ -78,7 +128,7 @@ impl VisualEffects {
         Self {
             unsupported: Vec::new(),
             reported: BTreeSet::new(),
-            shakes: Vec::new(),
+            shake: Default::default(),
             loops: BTreeMap::new(),
         }
     }
@@ -90,7 +140,29 @@ impl VisualEffects {
         }
         self.loops.clear();
         self.unsupported.clear();
-        self.shakes.clear();
+        self.shake.replace(CameraShake::default());
+    }
+    pub fn register_camera_events(&self, events: &SimulationEventBus) {
+        let shake = Rc::clone(&self.shake);
+        events.on(&EventListener::<SimulationEvents, ResetEvent>::new(
+            move |_, _, _| {
+                shake.replace(CameraShake::default());
+                Ok(())
+            },
+        ));
+        let shake = Rc::clone(&self.shake);
+        events.on(&EventListener::<SimulationEvents, GameOverEvent>::new(
+            move |_, _, _| {
+                // Control calls Effect.shake at the camera itself (full intensity).
+                shake.borrow_mut().add(5.0, 6.0);
+                Ok(())
+            },
+        ));
+    }
+    pub fn camera_offset(&self, delta: f32, settings: &Settings) -> Vec2 {
+        self.shake
+            .borrow_mut()
+            .offset(delta, settings, Mathf::random_range)
     }
     /// BlockRenderer.processBlocks invokes this at the original renderUpdate
     /// phase; creation is immediate and never waits in a second visual queue.
@@ -184,6 +256,7 @@ impl VisualEffects {
         camera_y: f32,
         delta: f32,
     ) {
+        let camera = Vec2::new(camera_x, camera_y);
         for event in logic.effects.take_sound_events() {
             if let Some(audio) = audio {
                 if let Some(id) = audio.loaded_sound_id(&event.sound) {
@@ -203,12 +276,7 @@ impl VisualEffects {
                         event.volume,
                     );
                     if event.reconstruction {
-                        self.shakes.push(CameraShake {
-                            x: event.x,
-                            y: event.y,
-                            intensity: 2.0,
-                            duration: 3.0,
-                        });
+                        self.shake.borrow_mut().at(camera, event.x, event.y, 2.0, 3.0);
                     }
                 }
                 PayloadEvent::UnitAux(event) => {
@@ -239,12 +307,7 @@ impl VisualEffects {
                             y,
                             intensity,
                             duration,
-                        }) => self.shakes.push(CameraShake {
-                            x,
-                            y,
-                            intensity,
-                            duration,
-                        }),
+                        }) => self.shake.borrow_mut().at(camera, x, y, intensity, duration),
                     }
                 }
                 PayloadEvent::Incinerate {
@@ -267,12 +330,7 @@ impl VisualEffects {
                     ..
                 } => {
                     play(audio, &sound_name, x, y, pitch, volume);
-                    self.shakes.push(CameraShake {
-                        x,
-                        y,
-                        intensity: shake,
-                        duration: shake,
-                    });
+                    self.shake.borrow_mut().at(camera, x, y, shake, shake);
                 }
                 other => logic.world.production.events.push(other),
             }
@@ -336,14 +394,11 @@ impl VisualEffects {
                     y,
                     intensity,
                     duration,
-                } => {
-                    self.shakes.push(CameraShake {
-                        x,
-                        y,
-                        intensity,
-                        duration,
-                    });
-                }
+                } => self.shake.borrow_mut().at(camera, x, y, intensity, duration),
+                CombatEvent::ShakeGlobal {
+                    intensity,
+                    duration,
+                } => self.shake.borrow_mut().add(intensity, duration),
                 other => logic.combat.events.push(other),
             }
         }
@@ -379,14 +434,7 @@ impl VisualEffects {
                     y,
                     intensity,
                     duration,
-                } => {
-                    self.shakes.push(CameraShake {
-                        x,
-                        y,
-                        intensity,
-                        duration,
-                    });
-                }
+                } => self.shake.borrow_mut().at(camera, x, y, intensity, duration),
             }
         }
         for event in std::mem::take(&mut logic.units.ability_events) {
@@ -408,6 +456,18 @@ impl VisualEffects {
                     name, x, y, volume, ..
                 } => {
                     play(audio, &name, x, y, 1.0, volume);
+                }
+                UnitEvent::SoundLoop {
+                    name,
+                    x,
+                    y,
+                    volume,
+                    pitch,
+                } => {
+                    if let Some(audio) = audio {
+                        let id = audio.sound_id(&name);
+                        sound.add_loop(audio, id, x, y, volume, pitch);
+                    }
                 }
                 UnitEvent::WeaponSoundStop { unit, mount } => {
                     if let Some(mut sound) = self.loops.remove(&(0, unit, mount)) {
@@ -454,6 +514,9 @@ impl VisualEffects {
                 } => {
                     self.loop_sound(audio, (1, building, 0), &name, x, y, playing, volume, delta);
                 }
+                TurretEvent::Shake { x, y, intensity } => {
+                    self.shake.borrow_mut().at(camera, x, y, intensity, intensity);
+                }
                 other => logic.world.defense.turrets.events.push(other),
             }
         }
@@ -490,12 +553,7 @@ impl VisualEffects {
                     y,
                     amount,
                     duration,
-                } => self.shakes.push(CameraShake {
-                    x,
-                    y,
-                    intensity: amount,
-                    duration,
-                }),
+                } => self.shake.borrow_mut().at(camera, x, y, amount, duration),
             }
         }
         if let Some(audio) = audio {

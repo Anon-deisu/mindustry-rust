@@ -27,7 +27,6 @@ pub use generic_crafter::{CrafterModifiers, GenericCrafter, GenericCrafterBuild}
 pub use heat_crafter::{HeatCrafter, HeatCrafterBuild};
 pub use incinerator::{Incinerator, IncineratorBuild};
 pub use item_incinerator::{ItemIncinerator, ItemIncineratorBuild};
-pub use placement::ProductionPlacement;
 pub use pump::{Pump, PumpBuild};
 pub use runtime::{ProductionBlock, ProductionRuntime};
 pub use separator::{Separator, SeparatorBuild};

@@ -205,10 +205,7 @@ impl<'a> PlanRenderer<'a> {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        use crate::world::{
-            blocks::distribution::runtime::LogisticsRuntime,
-            draw::{DrawBehavior, DrawDefault},
-        };
+        use crate::world::draw::{DrawBehavior, DrawDefault};
         let block = world.resolve_block(plan.block.as_ref().unwrap());
         DrawDefault.draw_plan(
             &PlanContext {
@@ -224,7 +221,19 @@ impl<'a> PlanRenderer<'a> {
             regions,
             draw,
         );
-        LogisticsRuntime::draw_plan_config(world, plan, regions, draw);
+        Self::draw_plan_config(world, plan, plans, regions, draw);
+    }
+
+    pub(crate) fn draw_plan_config(
+        world: &World,
+        plan: &BuildPlan,
+        plans: &[&BuildPlan],
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) {
+        crate::world::blocks::distribution::runtime::LogisticsRuntime::draw_plan_config(
+            world, plan, regions, draw,
+        );
         world
             .production
             .draw_plan_config(world, plan, plans, regions, draw);
@@ -317,6 +326,19 @@ impl<'a> PlanRenderer<'a> {
         );
     }
 
+    pub(crate) fn mix_plan(draw: &mut DrawList, valid: bool, global_time: f32) {
+        use crate::{
+            arc::{graphics::Color, math::Mathf},
+            graphics::Pal,
+        };
+        draw.mix = if valid {
+            Color::WHITE
+        } else {
+            Pal::BREAK_INVALID
+        };
+        draw.mix.a = (if valid { 0.24 } else { 0.4 }) + Mathf::absin(global_time, 6.0, 0.28);
+    }
+
     /// Block.drawPlan, shared by live builder ghosts and schematic placement.
     pub fn draw_plan(
         &mut self,
@@ -327,10 +349,6 @@ impl<'a> PlanRenderer<'a> {
         global_time: f32,
         draw: &mut DrawList,
     ) {
-        use crate::{
-            arc::{graphics::Color, math::Mathf},
-            graphics::Pal,
-        };
         draw.reset();
         if let Some(opacity) = self
             .world
@@ -339,12 +357,7 @@ impl<'a> PlanRenderer<'a> {
         {
             draw.color.a = opacity;
         } else {
-            draw.mix = if valid {
-                Color::WHITE
-            } else {
-                Pal::BREAK_INVALID
-            };
-            draw.mix.a = (if valid { 0.24 } else { 0.4 }) + Mathf::absin(global_time, 6.0, 0.28);
+            Self::mix_plan(draw, valid, global_time);
             draw.color.a = alpha;
         }
         let previous = draw.scale;

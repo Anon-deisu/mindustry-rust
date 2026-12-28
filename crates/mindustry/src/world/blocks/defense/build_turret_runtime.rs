@@ -56,7 +56,7 @@ impl DefenseRuntime {
         building: &mut crate::world::Building,
         state: &mut super::build_turret::BuildTurretBuild,
         delta: f32,
-        detached_unit: Option<&mut crate::entities::Unit>,
+        mut detached_unit: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<()> {
         let reference = building.object_ref();
         let definition = world.defense.blocks[&building.block.object_id()].clone();
@@ -69,7 +69,7 @@ impl DefenseRuntime {
             .plans
             .is_empty()
             && !building.is_heal_suppressed(block.suppressable, world.time);
-        building.update_consumption(
+        if let Some(pass) = building.update_consumption(
             block,
             delta,
             consumption,
@@ -77,8 +77,17 @@ impl DefenseRuntime {
                 items: &world.items,
                 liquids: &world.liquids,
             },
-        );
-        if !building.enabled && block.no_update_disabled {
+        ) {
+            pass.finish(
+                world,
+                combat,
+                &mut crate::entities::UnitCombatAccess::new(units),
+                frame,
+                detached_unit.as_deref_mut(),
+                Some(building),
+            )?;
+        }
+        if !building.enabled && world.resolve_block(&building.block).no_update_disabled {
             return Ok(());
         }
         let mut core = BlockUnitWorldContext {
@@ -126,7 +135,7 @@ impl DefenseRuntime {
         let mut consumption = ConsumptionState::base(building);
         consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
         consumption.should_consume = should_consume;
-        building.update_consumption(
+        if let Some(pass) = building.update_consumption(
             block,
             delta,
             consumption,
@@ -134,13 +143,35 @@ impl DefenseRuntime {
                 items: &world.items,
                 liquids: &world.liquids,
             },
-        );
-        if !building.enabled && block.no_update_disabled {
+        ) {
+            pass.finish(
+                world,
+                combat,
+                &mut crate::entities::UnitCombatAccess::new(units),
+                frame,
+                None,
+                None,
+            )?;
+        }
+        let building = world.resolve_building_ref(units, &reference, None);
+        if !building.enabled && world.resolve_block(&building.block).no_update_disabled {
             return Ok(());
         }
 
         // Build/BuilderComp validation must see the actual building in World.
-        let mut state = world.defense.states.remove(&id).unwrap();
+        let mut state = crate::world::building_ref::with_building_ref(
+            world,
+            units,
+            &reference,
+            |target, world, _| match target {
+                crate::world::building_ref::BuildingRefTarget::Live(id) => {
+                    world.defense.states.remove(&id).unwrap()
+                }
+                crate::world::building_ref::BuildingRefTarget::Payload(payload) => {
+                    payload.defense.as_mut().unwrap().defense.take().unwrap()
+                }
+            },
+        );
         let DefenseState::BuildTurret(turret) = &mut state else {
             unreachable!()
         };

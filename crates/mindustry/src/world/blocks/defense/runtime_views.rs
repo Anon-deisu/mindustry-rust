@@ -20,10 +20,13 @@ impl DefenseRuntime {
         block: &crate::ctype::ContentRef,
     ) -> Option<std::cell::Ref<'_, super::turrets::BaseTurret>> {
         if let Some(definition) = self.blocks.get(&block.object_id()) {
-            return std::cell::Ref::filter_map(definition.borrow(), |definition| match definition {
-                DefenseBlock::BuildTurret(config) => Some(&config.base),
-                _ => None,
-            })
+            return std::cell::Ref::filter_map(
+                definition.borrow(),
+                |definition| match definition {
+                    DefenseBlock::BuildTurret(config) => Some(&config.base),
+                    _ => None,
+                },
+            )
             .ok();
         }
         self.turrets.base_config(block)
@@ -37,29 +40,42 @@ impl DefenseRuntime {
     pub fn build_turret_status(
         world: &World,
         units: &UnitWorld,
+        combat: &crate::entities::CombatWorld,
+        rules: &crate::game::Rules,
         building: &Building,
         tick: f64,
     ) -> Option<crate::world::meta::BlockStatus> {
-        if let Some(state) = world.defense.turrets.base_state(building.id) {
-            if state.activation_timer > 0.0 {
-                return Some(crate::world::meta::BlockStatus::Inactive);
+        use crate::world::meta::BlockStatus;
+        let turrets = &world.defense.turrets;
+        let base = world.defense.base_turret_state(building.id)?;
+        let turret = turrets.states.get(&building.id).map(|state| {
+            let config = turrets.blocks[&building.block.object_id()].borrow();
+            (state, config)
+        });
+        if let Some((state, config)) = &turret {
+            if building.enabled
+                && !state.has_ammo(config, building, combat, rules.teams.get(building.team).cheat)
+            {
+                return Some(BlockStatus::NoInput);
             }
-            if world.defense.turrets.standalone_states.contains_key(&building.id) {
-                return Some(building.status(tick, building.should_consume(), true));
-            }
-            return None;
         }
-        let DefenseState::BuildTurret(state) = world.defense.states.get(&building.id)? else {
-            return None;
-        };
-        Some(if state.base.activation_timer > 0.0 {
-            crate::world::meta::BlockStatus::Inactive
-        } else {
+        if base.activation_timer > 0.0 {
+            return Some(BlockStatus::Inactive);
+        }
+        let should_consume = if let Some((state, config)) = turret {
+            state.should_consume(&config, building)
+        } else if let Some(state) = turrets.point_states.get(&building.id) {
+            state.should_consume(building)
+        } else if let Some(state) = turrets.tractor_states.get(&building.id) {
+            state.should_consume(building)
+        } else if let Some(DefenseState::BuildTurret(build)) = world.defense.states.get(&building.id) {
             let block = world.resolve_block(&building.block);
-            let should_consume = !units.resolve_ref(world, &state.unit, None).plans.is_empty()
-                && !building.is_heal_suppressed(block.suppressable, world.time);
-            building.status(tick, should_consume, true)
-        })
+            !units.resolve_ref(world, &build.unit, None).plans.is_empty()
+                && !building.is_heal_suppressed(block.suppressable, world.time)
+        } else {
+            building.should_consume()
+        };
+        Some(building.status(tick, should_consume, true))
     }
     pub fn generated_icons(
         &self,
@@ -447,9 +463,7 @@ impl DefenseRuntime {
     pub fn fog_radius(&self, building: &Building, block: &Block) -> Option<f32> {
         if let Some(definition) = self.turrets.blocks.get(&building.block.object_id()) {
             let config = definition.borrow();
-            // Turret.updateTile samples hasAmmo and peekAmmo before issuing FogChanged.
-            let change = self.turrets.states[&building.id].last_range_change;
-            return Some((config.range + change) / 8.0 * config.fog_radius_multiplier);
+            return Some(self.turrets.states[&building.id].fog_radius(&config));
         }
         let definition = self.blocks.get(&building.block.object_id())?;
         let config = definition.borrow();

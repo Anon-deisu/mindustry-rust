@@ -7,6 +7,7 @@ pub struct DesktopConfig {
     pub width: u32,
     pub height: u32,
     pub maximized: bool,
+    pub test_mobile: bool,
     pub core_profile: bool,
     pub gl: (u8, u8),
     pub samples: u8,
@@ -27,6 +28,7 @@ impl Default for DesktopConfig {
             width: 900,
             height: 700,
             maximized: true,
+            test_mobile: false,
             core_profile: true,
             gl: (3, 3),
             samples: 0,
@@ -61,6 +63,10 @@ fn default_assets_path() -> PathBuf {
     PathBuf::from("target/assets")
 }
 impl DesktopConfig {
+    pub fn is_mobile(&self) -> bool {
+        cfg!(any(target_os = "android", target_os = "ios")) || self.test_mobile
+    }
+
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, Box<dyn Error>> {
         let mut result = Self::default();
         let mut args = args.into_iter();
@@ -70,6 +76,7 @@ impl DesktopConfig {
                 "-width" | "--width" => result.width = value()?.parse()?,
                 "-height" | "--height" => result.height = value()?.parse()?,
                 "-maximized" | "--maximized" => result.maximized = value()?.parse()?,
+                "-testMobile" | "--test-mobile" => result.test_mobile = true,
                 "-gl" | "--gl" => {
                     let text = value()?;
                     let (major, minor) = text

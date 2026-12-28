@@ -99,6 +99,11 @@ impl ItemSelection {
     pub fn has_keyboard_focus(&self) -> bool {
         self.search_focused
     }
+    pub fn cancel_pointer(&mut self) {
+        self.pressed = None;
+        self.search_focused = false;
+        self.search_anchor = None;
+    }
     fn search_field(&self) -> Bounds {
         Bounds::new(
             self.bounds.x + 32.0 * self.scale,

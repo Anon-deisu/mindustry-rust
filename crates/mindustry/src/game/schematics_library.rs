@@ -199,6 +199,7 @@ impl SchematicsLibrary {
         mut dispose_preview: impl FnMut(&SchematicHandle),
     ) -> io::Result<()> {
         dispose_preview(target);
+        let file = target.borrow().file.clone();
         {
             let mut target = target.borrow_mut();
             let mut replacement = replacement.borrow_mut();
@@ -213,24 +214,28 @@ impl SchematicsLibrary {
                     .iter()
                     .map(|(key, value)| (key.clone(), value.clone())),
             );
-            replacement.file = target.file.clone();
+            replacement.file = file.clone();
         }
         for list in self.loadouts.values_mut() {
             remove_identity(list, target);
         }
         self.check_loadout(target, true, context);
-        self.write_file(
-            replacement,
-            target.borrow().file.as_ref().unwrap(),
-            context.registry,
-            context.blocks,
-            &|reference| {
-                context
-                    .world
-                    .resolve_building_ref(context.units, reference, None)
-                    .tile
-            },
-        )
+        if let Some(file) = file {
+            self.write_file(
+                replacement,
+                &file,
+                context.registry,
+                context.blocks,
+                &|reference| {
+                    context
+                        .world
+                        .resolve_building_ref(context.units, reference, None)
+                        .tile
+                },
+            )
+        } else {
+            Ok(())
+        }
     }
     pub fn export_file(
         &self,

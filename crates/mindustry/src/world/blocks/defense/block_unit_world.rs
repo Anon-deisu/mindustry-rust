@@ -245,6 +245,7 @@ fn filter_damage(
     amount: f32,
     detached_unit: Option<&mut Unit>,
     detached_building: Option<&Building>,
+    detached_defense: Option<&mut super::runtime::DefenseState>,
 ) -> Option<f32> {
     let building = resolve_building(
         world,
@@ -266,7 +267,9 @@ fn filter_damage(
         return Some(amount);
     };
     let id = building.id;
-    let amount = if detached_building.is_some_and(|building| building.reference == *reference) {
+    let amount = if let Some(state) = detached_defense {
+        super::runtime::shield_damage_fields(config, state, building, amount)
+    } else if detached_building.is_some_and(|building| building.reference == *reference) {
         super::runtime::shield_damage_fields(
             config,
             world.defense.states.get_mut(&id).unwrap(),
@@ -354,8 +357,34 @@ pub fn damage_building_direct_ref(
     frame: &mut UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
     amount: f32,
+    detached_unit: Option<&mut Unit>,
+    detached_building: Option<&mut Building>,
+) -> io::Result<()> {
+    damage_building_direct_ref_with_defense(
+        world,
+        combat,
+        units,
+        frame,
+        reference,
+        amount,
+        detached_unit,
+        detached_building,
+        None,
+    )
+}
+
+/// While a defense update owns the subclass state, shield absorption must
+/// mutate that same state, including for a turret or wall carried as payload.
+pub(crate) fn damage_building_direct_ref_with_defense(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    units: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    reference: &BuildingRef,
+    amount: f32,
     mut detached_unit: Option<&mut Unit>,
     mut detached_building: Option<&mut Building>,
+    detached_defense: Option<&mut super::runtime::DefenseState>,
 ) -> io::Result<()> {
     if world.defense.accepts_damage(resolve_building(
         world,
@@ -374,6 +403,7 @@ pub fn damage_building_direct_ref(
         amount,
         detached_unit.as_deref_mut(),
         detached_building.as_deref(),
+        detached_defense,
     ) {
         damage_building_base_ref(
             world,
@@ -1245,34 +1275,41 @@ impl World {
     pub fn update_building_proximity(
         &mut self,
         id: crate::EntityId,
+        combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) {
-        self.update_building_proximity_with_context(id, access, frame);
+    ) -> io::Result<()> {
+        self.update_building_proximity_with_context(id, combat, access, frame)
     }
     pub fn update_building_proximity_with_context(
         &mut self,
         id: crate::EntityId,
+        combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) {
+    ) -> io::Result<()> {
         let reference = self.buildings[&id].object_ref();
-        self.update_building_proximity_ref(&reference, access, frame);
+        self.update_building_proximity_ref(&reference, combat, access, frame)
     }
     pub fn update_building_proximity_ref(
         &mut self,
         reference: &BuildingRef,
+        combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) {
+    ) -> io::Result<()> {
         let nearby = self.collect_building_proximity_ref(reference, access);
         self.building_proximity_added_ref(reference, access, frame);
+        super::turrets::runtime::TurretRuntime::item_proximity_added(
+            self, combat, access, frame, reference,
+        )?;
         super::runtime::DefenseRuntime::door_proximity_added_ref(self, reference, access, frame);
         self.building_proximity_updated_ref(reference, access, frame);
         for other in nearby {
             self.building_proximity_updated_ref(&other, access, frame);
         }
         frame.recache_building(self, resolve_building(self, access, reference, None, None));
+        Ok(())
     }
     pub fn building_proximity_updated_with_context(
         &mut self,
@@ -1397,7 +1434,7 @@ pub fn change_team(
 }
 pub fn change_team_base(
     world: &mut World,
-    _combat: &mut CombatWorld,
+    combat: &mut CombatWorld,
     units: &mut UnitWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
@@ -1503,7 +1540,7 @@ pub fn change_team_base(
             &mut access.world.ai.control_pathfinder,
             frame.services.net.client(),
         );
-        world.update_building_proximity_ref(reference, &mut access, frame);
+        world.update_building_proximity_ref(reference, combat, &mut access, frame)?;
     }
     check_allow_update(
         world,

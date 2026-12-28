@@ -36,7 +36,7 @@ pub fn update_payload_ref(
     delta: f32,
     mut detached_unit: Option<&mut Unit>,
 ) -> io::Result<()> {
-    let update_tile = super::reactor_runtime::with_reactor_detached(
+    let pass = super::reactor_runtime::with_reactor_detached(
         world,
         access,
         receiver,
@@ -57,11 +57,22 @@ pub fn update_payload_ref(
                 consumption,
                 content,
                 |building| state.update_efficiency_multiplier(config, building, delta),
-            );
-            building.enabled || !block.no_update_disabled
+            )
         },
     );
-    if update_tile {
+    if let Some(pass) = pass {
+        pass.finish(
+            world,
+            combat,
+            access,
+            frame,
+            detached_unit.as_deref_mut(),
+            None,
+        )?;
+    }
+    let building =
+        block_unit_world::resolve_building(world, access, receiver, detached_unit.as_deref(), None);
+    if building.enabled || !world.resolve_block(&building.block).no_update_disabled {
         update_ref(world, combat, access, frame, receiver, delta, detached_unit)?;
     }
     Ok(())

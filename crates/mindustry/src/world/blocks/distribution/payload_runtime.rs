@@ -42,10 +42,19 @@ impl World {
         }
     }
     pub fn can_pickup_logistics(&self, position: TilePosition) -> bool {
-        let b = self.build_at(position).unwrap();
-        match self.logistics.states.get(&position) {
+        self.can_pickup_logistics_state(
+            self.build_at(position).unwrap(),
+            self.logistics.states.get(&position),
+        )
+    }
+    pub(crate) fn can_pickup_logistics_state(
+        &self,
+        building: &Building,
+        state: Option<&LogisticsState>,
+    ) -> bool {
+        match state {
             Some(LogisticsState::Storage { linked_core }) => linked_core.is_none(),
-            _ => self.resolve_block(&b.block).allowed_in_payloads,
+            _ => self.resolve_block(&building.block).allowed_in_payloads,
         }
     }
     /// Called before removal; only subclass state moves. The subsequent normal

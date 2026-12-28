@@ -14,6 +14,8 @@
 // Source: Arc/arc-core/src/arc/graphics/g2d/GlyphLayout.java
 // Source: Arc/arc-core/src/arc/graphics/Colors.java
 //! Native OpenGL submission backend for the ported Arc draw command stream.
+#[path = "darkness_gpu.rs"]
+mod darkness_gpu;
 #[path = "effect_assets.rs"]
 mod effect_assets;
 #[path = "effect_preview.rs"]
@@ -175,6 +177,7 @@ pub struct Renderer {
     fonts: Fonts,
     clips: Vec<[f32; 4]>,
     linear: bool,
+    darkness: darkness_gpu::DarknessGpu,
     fog: crate::fog_gpu::FogGpu,
     logic_gpu: logic_gpu::LogicGpu,
     light: crate::light_gpu::LightGpu,
@@ -433,6 +436,7 @@ impl Renderer {
             .get("error")
             .cloned()
             .map(|region| ("error".into(), region));
+        let darkness = darkness_gpu::DarknessGpu::new(&gl, files)?;
         let fog = crate::fog_gpu::FogGpu::new(&gl)?;
         let light = crate::light_gpu::LightGpu::new(&gl)?;
         let pixelator = pixelator_gpu::PixelatorGpu::new(&gl)?;
@@ -553,6 +557,7 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             save_previews: HashMap::new(),
             clips: Vec::new(),
             linear: true,
+            darkness,
             fog,
             logic_gpu: logic_gpu::LogicGpu::default(),
             light,
@@ -730,7 +735,7 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             mindustry::graphics::Viewport,
         )>,
     ) -> Result<(), Box<dyn Error>> {
-        self.draw_world(list, width, height, fog, None)
+        self.draw_world(list, width, height, None, fog, None)
     }
 
     pub fn draw_world(
@@ -738,12 +743,16 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         list: &mut DrawList,
         width: u32,
         height: u32,
+        mut darkness: Option<&mindustry::graphics::block_renderer::DarknessFrame>,
         fog: Option<(
             &mindustry::graphics::fog_renderer::FogFrame,
             mindustry::graphics::Viewport,
         )>,
         pixel_size: Option<[u32; 2]>,
     ) -> Result<(), Box<dyn Error>> {
+        if let Some(frame) = darkness {
+            self.darkness.prepare(&self.gl, frame)?;
+        }
         if let Some((frame, _)) = fog {
             self.fog.prepare(&self.gl, frame)?;
         }
@@ -846,6 +855,12 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                     }
                 }
             }
+            if render_z >= mindustry::graphics::Layer::DARKNESS {
+                if let Some(frame) = darkness.take() {
+                    finish_surface(self, &mut surface_layer);
+                    self.composite_darkness(frame.uv);
+                }
+            }
             if !light_composited && render_z >= mindustry::graphics::Layer::LIGHT {
                 finish_surface(self, &mut surface_layer);
                 if let Some(ambient) = self.light_ambient {
@@ -895,6 +910,9 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             )?;
         }
         finish_surface(self, &mut surface_layer);
+        if let Some(frame) = darkness {
+            self.composite_darkness(frame.uv);
+        }
         if !light_composited {
             if let Some(ambient) = self.light_ambient {
                 self.light
@@ -2802,6 +2820,7 @@ impl mindustry::ui::menu_builder::MenuAssetSource for Renderer {
 impl Drop for Renderer {
     fn drop(&mut self) {
         self.schematics.dispose(&self.gl);
+        self.darkness.dispose(&self.gl);
         self.fog.dispose(&self.gl);
         self.light.dispose(&self.gl);
         self.pixelator.dispose(&self.gl);

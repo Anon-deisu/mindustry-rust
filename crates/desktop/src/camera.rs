@@ -28,6 +28,22 @@ impl Default for Camera {
     }
 }
 impl Camera {
+    pub fn scale_bounds(
+        ui_scale: f32,
+        settings: &mindustry::arc::settings::Settings,
+        logic_cutscene: bool,
+    ) -> [f32; 2] {
+        if logic_cutscene {
+            [1.5 * ui_scale, (6.0 * ui_scale + 0.5).floor()]
+        } else {
+            [
+                1.5 / settings.get_float_or("minzoomingamemultiplier", 1.0) * ui_scale,
+                (6.0 * settings.get_float_or("maxzoomingamemultiplier", 1.0) * ui_scale + 0.5)
+                    .floor(),
+            ]
+        }
+    }
+
     pub fn update(&mut self, delta: f32) {
         self.scale += (self.target_scale - self.scale) * (1.0 - 0.9_f32.powf(delta));
         if (self.scale - self.target_scale).abs() < 0.001 {

@@ -149,6 +149,7 @@ impl super::Application {
                 fog_renderer: &mut self.fog_renderer,
                 local_player_id: self.local_player_id,
                 command_selection: self.desktop_input.handler.command_units.clone(),
+                mobile_input: self.mobile_input.as_mut(),
                 effect_viewport,
                 world_ui: mindustry::ui::WorldUiReset {
                     announcements: self.ui.announcements.clone(),
@@ -486,6 +487,7 @@ impl super::Application {
                                 world,
                                 &mut *access.world,
                                 combat,
+                                &mut logic.weather,
                                 frame,
                                 1.0,
                             )

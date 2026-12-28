@@ -309,22 +309,18 @@ impl CargoRuntime {
         Ok(())
     }
     /// Building.updateConsumption and timeScale have already run in Groups.build order.
-    pub fn update_tile(
+    pub fn update_tile_ref(
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
-        id: EntityId,
+        receiver: &BuildingRef,
         delta: f32,
     ) -> Result<(), CargoRuntimeError> {
-        let receiver = world.buildings[&id].object_ref();
-        let body = world.cargo.state_ref(&receiver);
-        let loader = matches!(
-            &*world.cargo.definitions[&world.buildings[&id].block.object_id()].borrow(),
-            CargoDefinition::Loader(_)
-        );
+        let body = world.cargo.state_ref(receiver);
+        let loader = matches!(&*body.borrow(), CargoState::Loader(_));
         match loader {
-            true => Self::update_loader(world, units, frame, &receiver, &body, delta, None, None),
+            true => Self::update_loader(world, units, frame, receiver, &body, delta, None, None),
             false => {
                 let mut access = UnitCombatAccess::new(units);
                 Self::update_unload_point_ref(
@@ -332,7 +328,7 @@ impl CargoRuntime {
                     combat,
                     &mut access,
                     frame,
-                    &receiver,
+                    receiver,
                     &body,
                     delta,
                     None,
@@ -352,14 +348,14 @@ impl CargoRuntime {
         building: &mut Building,
         body: &CargoStateRef,
         delta: f32,
-        detached_unit: Option<&mut Unit>,
+        mut detached_unit: Option<&mut Unit>,
     ) -> Result<(), CargoRuntimeError> {
         use crate::world::consumers::{ConsumerContext, ConsumptionState};
         building.update_time_scale(delta);
         let mut consumption = ConsumptionState::base(building);
         consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
         consumption.should_consume = body.borrow().should_consume(building);
-        building.update_consumption(
+        if let Some(pass) = building.update_consumption(
             world.resolve_block(&building.block),
             delta,
             consumption,
@@ -367,7 +363,17 @@ impl CargoRuntime {
                 items: &world.items,
                 liquids: &world.liquids,
             },
-        );
+        ) {
+            pass.finish(
+                world,
+                combat,
+                &mut UnitCombatAccess::new(units),
+                frame,
+                detached_unit.as_deref_mut(),
+                Some(building),
+            )
+            .map_err(CargoRuntimeError::Network)?;
+        }
         if building.enabled || !world.resolve_block(&building.block).no_update_disabled {
             let receiver = building.object_ref();
             let loader = matches!(

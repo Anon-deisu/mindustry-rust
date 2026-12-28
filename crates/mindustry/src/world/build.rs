@@ -202,7 +202,11 @@ impl Build {
             }
         }
         if let Some(tile) = context.world.tile(x, y) {
-            if let Some(result) = context.world.environment.can_place_on(context.world, tile, block) {
+            if let Some(result) = context
+                .world
+                .environment
+                .can_place_on(context.world, tile, block)
+            {
                 return result;
             }
         }
@@ -379,27 +383,28 @@ impl Build {
         x: i32,
         y: i32,
     ) -> Option<EntityId> {
-        if team == DERELICT {
-            return None;
-        }
-        let px = x as f32 * TILE_SIZE + block.size as f32;
-        let py = y as f32 * TILE_SIZE + block.size as f32;
-        let radius = block.place_overlap_range + 4.0;
-        context
-            .world
-            .buildings
-            .values()
-            .filter(|b| {
-                b.team != team
-                    && b.team != DERELICT
-                    && context.state.rules.teams.get(b.team).check_placement
-            })
-            .filter(|b| (b.x - px).powi(2) + (b.y - py).powi(2) <= radius * radius)
-            .min_by(|a, b| {
-                ((a.x - px).powi(2) + (a.y - py).powi(2))
-                    .total_cmp(&((b.x - px).powi(2) + (b.y - py).powi(2)))
-            })
-            .map(|b| b.id)
+        let world = context.world;
+        let rules = &context.state.rules;
+        world.block_indexer.find_enemy_tile(
+            world,
+            team,
+            x as f32 * TILE_SIZE + block.size as f32,
+            y as f32 * TILE_SIZE + block.size as f32,
+            block.place_overlap_range + 4.0,
+            rules.core_capture,
+            |other| world.resolve_block(&other.block).priority,
+            |other| rules.teams.get(other.team).check_placement,
+            |other| {
+                context.fog.building_is_discovered(
+                    other,
+                    Some(team),
+                    world,
+                    rules,
+                    context.state.is_campaign(),
+                )
+            },
+            None,
+        )
     }
     pub fn contacts_ground(world: &World, x: i32, y: i32, block: &Block) -> bool {
         edges::get_edges(block.size).iter().any(|point| {
@@ -727,5 +732,74 @@ impl Build {
             None,
         )?;
         Ok(Some(id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{BlockClass, BlockStore, Building};
+
+    #[test]
+    fn enemy_overlap_obeys_discovery_priority_and_hitbox_range() {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let near = blocks.declare(Block::new(1, "near"), BlockClass::Block);
+        let mut large = Block::new(2, "large");
+        large.priority = 2.0;
+        large.size = 3;
+        large.size_offset = -1;
+        let large = blocks.declare(large, BlockClass::Block);
+        let mut world = World::new(blocks, 0, 0);
+        world.resize(16, 16);
+        let mut state = GameState::default();
+        state.rules.fog = true;
+        state.rules.static_fog = true;
+        let mut index = crate::ai::BlockIndexer::default();
+        index.bind_team_indices(state.teams.building_indices());
+        for (id, x, reference) in [(1, 8, near), (2, 11, large)] {
+            let block = world.resolve_block(&reference);
+            let mut building = Building::new(block, 2, (0, 0), 0);
+            building.set_id(id);
+            building.set_tile(world.raw_tile(x, 7), block, 0);
+            let tile = world.tiles.getn_mut(x, 7);
+            tile.block = reference;
+            tile.build = Some(building.object_ref());
+            world.buildings.insert(id, building);
+            index.add_index(&world, world.raw_tile(x, 7));
+        }
+        world.block_indexer = index;
+        let units = UnitWorld::new(
+            world.sync_entities.clone(),
+            world.draw_entities.clone(),
+            state.teams.unit_counts(),
+            0,
+        );
+        let mut placing = Block::new(3, "placing");
+        placing.place_overlap_range = 18.0;
+        let mut fog = FogControl::default();
+        fog.world_loaded(16, 16);
+        let visibility = crate::core::logic::build_visibility_for(&world, &state, false);
+        let overlap = |fog: &FogControl| {
+            let environment = BuildEnvironment {
+                state: &state,
+                fog,
+                visibility: &visibility,
+                advanced_launch_pad_unlocked: false,
+                sun_id: crate::content::Planets::SUN,
+            };
+            Build::enemy_overlap(&environment.context(&world, &units), &placing, 1, 7, 7)
+        };
+        assert_eq!(overlap(&fog), None);
+        fog.ensure_team(1)
+            .static_data
+            .set_range(8 + 7 * 16, 9 + 7 * 16);
+        assert_eq!(overlap(&fog), Some(1));
+        // Only one corner of the larger, higher-priority block is visible.
+        // Its center is outside the range, but its hitbox reaches the cursor.
+        fog.ensure_team(1)
+            .static_data
+            .set_range(10 + 6 * 16, 11 + 6 * 16);
+        assert_eq!(overlap(&fog), Some(2));
     }
 }

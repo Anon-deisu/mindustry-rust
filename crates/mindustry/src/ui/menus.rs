@@ -27,6 +27,11 @@ pub enum MenuCommand {
         text_input_id: i32,
         text: Option<String>,
     },
+    SaveSchematic {
+        name: String,
+        confirmed: bool,
+    },
+    RunConsole(String),
     MenuBuilderChoose {
         menu_id: i32,
         result: MenuResult,
@@ -37,6 +42,13 @@ pub enum MenuCommand {
 type MenuListener = Rc<dyn Fn(&mut Player, i32)>;
 type TextInputListener = Rc<dyn Fn(&mut Player, Option<&str>)>;
 type MenuBuilderListener = Rc<dyn Fn(&mut Player, &mut MenuResult)>;
+
+#[derive(Clone, Copy)]
+enum TextInputTarget {
+    Remote(i32),
+    SaveSchematic,
+    Console,
+}
 
 enum RemoteDialogKind {
     Menu {
@@ -51,7 +63,7 @@ enum RemoteDialogKind {
         tree: UiTree,
     },
     TextInput {
-        text_input_id: i32,
+        target: TextInputTarget,
         title: String,
         message: String,
         text: String,
@@ -299,7 +311,7 @@ impl Menus {
         let text = default.unwrap_or_default();
         let cursor = text.len();
         self.push(RemoteDialogKind::TextInput {
-            text_input_id,
+            target: TextInputTarget::Remote(text_input_id),
             title: title.unwrap_or_default(),
             message: message.unwrap_or_default(),
             text,
@@ -307,6 +319,42 @@ impl Menus {
             numeric,
             allow_empty,
             cursor,
+            selected: false,
+        });
+    }
+    // InputHandler.showSchematicSave uses UI.showTextInput, not Call.textInputResult.
+    pub fn schematic_name(&mut self) {
+        self.push(RemoteDialogKind::TextInput {
+            target: TextInputTarget::SaveSchematic,
+            title: "@schematic.add".into(),
+            message: "@name".into(),
+            text: String::new(),
+            max_length: 1000,
+            numeric: false,
+            allow_empty: false,
+            cursor: 0,
+            selected: false,
+        });
+    }
+    pub fn confirm_schematic_replace(&mut self, name: String) {
+        self.push(RemoteDialogKind::Confirm {
+            message: "@schematic.replace".into(),
+            command: MenuCommand::SaveSchematic {
+                name,
+                confirmed: true,
+            },
+        });
+    }
+    pub fn console_text_input(&mut self) {
+        self.push(RemoteDialogKind::TextInput {
+            target: TextInputTarget::Console,
+            title: String::new(),
+            message: String::new(),
+            text: String::new(),
+            max_length: 1000,
+            numeric: false,
+            allow_empty: false,
+            cursor: 0,
             selected: false,
         });
     }
@@ -371,13 +419,24 @@ impl Menus {
                     option: -1,
                 }]
             }
-            RemoteDialogKind::TextInput { text_input_id, .. } => {
+            RemoteDialogKind::TextInput {
+                target: TextInputTarget::Remote(text_input_id),
+                ..
+            } => {
                 vec![MenuCommand::TextInputResult {
                     text_input_id,
                     text: None,
                 }]
             }
-            RemoteDialogKind::Confirm { .. } => Vec::new(),
+            RemoteDialogKind::TextInput {
+                target: TextInputTarget::SaveSchematic,
+                ..
+            }
+            | RemoteDialogKind::TextInput {
+                target: TextInputTarget::Console,
+                ..
+            }
+            | RemoteDialogKind::Confirm { .. } => Vec::new(),
             RemoteDialogKind::Builder { .. } => unreachable!(),
         }
     }
@@ -397,17 +456,20 @@ impl Menus {
                 vec![command]
             }
             RemoteDialogKind::Builder { .. } => self.cancel(),
-            RemoteDialogKind::TextInput {
-                text_input_id,
-                text,
-                ..
-            } => {
+            RemoteDialogKind::TextInput { target, text, .. } => {
                 if id == 0 {
                     return self.cancel();
                 }
-                let command = MenuCommand::TextInputResult {
-                    text_input_id: *text_input_id,
-                    text: Some(text.clone()),
+                let command = match *target {
+                    TextInputTarget::Remote(text_input_id) => MenuCommand::TextInputResult {
+                        text_input_id,
+                        text: Some(std::mem::take(text)),
+                    },
+                    TextInputTarget::SaveSchematic => MenuCommand::SaveSchematic {
+                        name: std::mem::take(text),
+                        confirmed: false,
+                    },
+                    TextInputTarget::Console => MenuCommand::RunConsole(std::mem::take(text)),
                 };
                 self.dialogs.pop();
                 vec![command]
@@ -760,16 +822,18 @@ fn is_web_link(uri: &str) -> bool {
     if authority.is_empty() || authority.chars().any(char::is_whitespace) {
         return false;
     }
-    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
     if host.starts_with('[') {
         host.strip_prefix('[')
             .and_then(|value| value.split_once(']'))
             .is_some_and(|(value, suffix)| {
                 !value.is_empty()
                     && (suffix.is_empty()
-                        || suffix
-                            .strip_prefix(':')
-                            .is_some_and(|port| !port.is_empty() && port.chars().all(|c| c.is_ascii_digit())))
+                        || suffix.strip_prefix(':').is_some_and(|port| {
+                            !port.is_empty() && port.chars().all(|c| c.is_ascii_digit())
+                        }))
             })
     } else {
         let mut parts = host.split(':');
@@ -779,9 +843,7 @@ fn is_web_link(uri: &str) -> bool {
             None => true,
             Some(port) => !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()),
         };
-        !host.is_empty()
-            && parts.next().is_none()
-            && valid_port
+        !host.is_empty() && parts.next().is_none() && valid_port
     }
 }
 fn intersection_menu(a: Bounds, b: Bounds) -> Bounds {

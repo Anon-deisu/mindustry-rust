@@ -291,60 +291,63 @@ impl ContentParser {
             }
             ContentType::Unit => {
                 let units = units.ok_or("New UnitType requires the canonical UnitWorld")?;
-                let id = registry
-                    .register(ContentType::Unit, name)
-                    .map_err(|error| error.to_string())?;
                 let template = fields
                     .iter()
                     .find(|(key, _)| key == "template")
                     .map(|(_, value)| string(value))
                     .transpose()?;
                 let constructor = class.as_deref().or(template.as_deref()).unwrap_or("flying");
-                let mut value = match constructor {
-                    "flying" | "UnitType" | "unit" => UnitType::new(id, name),
-                    "mech" => {
+                // Resolve the factory before publishing its name and ordinal.
+                // BuildTurret.init appends hidden units to this same table.
+                let create: fn(crate::ContentId, &str) -> UnitType = match constructor {
+                    "flying" | "UnitType" | "unit" => |id, name| UnitType::new(id, name),
+                    "mech" => |id, name| {
                         let mut unit = UnitType::new(id, name);
                         unit.constructor = crate::type_::UnitEntityKind::Mech;
                         unit
-                    }
-                    "legs" => {
+                    },
+                    "legs" => |id, name| {
                         let mut unit = UnitType::new(id, name);
                         unit.constructor = crate::type_::UnitEntityKind::Legs;
                         unit
-                    }
-                    "naval" => {
+                    },
+                    "naval" => |id, name| {
                         let mut unit = UnitType::new(id, name);
                         unit.constructor = crate::type_::UnitEntityKind::WaterMove;
                         unit.naval = true;
                         unit
-                    }
-                    "payload" => {
+                    },
+                    "payload" => |id, name| {
                         let mut unit = UnitType::new(id, name);
                         unit.constructor = crate::type_::UnitEntityKind::Payload;
                         unit
-                    }
-                    "missile" => MissileUnitType::new(id, name),
-                    "tank" => TankUnitType::new(id, name),
-                    "hover" => {
+                    },
+                    "missile" => |id, name| MissileUnitType::new(id, name),
+                    "tank" => |id, name| TankUnitType::new(id, name),
+                    "hover" => |id, name| {
                         let mut unit = UnitType::new(id, name);
                         unit.constructor = crate::type_::UnitEntityKind::ElevationMove;
                         unit.hovering = true;
                         unit
-                    }
-                    "tether" => {
+                    },
+                    "tether" => |id, name| {
                         let mut unit = UnitType::new(id, name);
                         unit.constructor = crate::type_::UnitEntityKind::BuildingTetherPayload;
                         unit
-                    }
-                    "crawl" => {
+                    },
+                    "crawl" => |id, name| {
                         let mut unit = UnitType::new(id, name);
                         unit.constructor = crate::type_::UnitEntityKind::Crawl;
                         unit
-                    }
-                    "erekir" | "ErekirUnitType" => ErekirUnitType::new(id, name),
-                    "neoplasm" | "NeoplasmUnitType" => NeoplasmUnitType::new(id, name),
+                    },
+                    "erekir" | "ErekirUnitType" => |id, name| ErekirUnitType::new(id, name),
+                    "neoplasm" | "NeoplasmUnitType" => |id, name| NeoplasmUnitType::new(id, name),
                     value => return Err(format!("Invalid unit type: '{value}'")),
                 };
+                let id = registry
+                    .register(ContentType::Unit, name)
+                    .map_err(|error| error.to_string())?;
+                let mut value = create(id, name);
                 metadata(&mut value.unlockable, asset, origin, &mut fields)?;
                 fields.retain(|(key, _)| key != "type" && key != "template");
                 units.unit_types.insert(id, Arc::new(value));
@@ -827,6 +830,7 @@ impl ContentParser {
                 super::block_content_fields::read_fields(world, reference, fields, registry, combat)
             }
             PatchTarget::Other(key) => {
+                let mut warnings = Vec::new();
                 match key.content_type {
                     ContentType::Planet => {
                         let campaign = campaign
@@ -936,6 +940,7 @@ impl ContentParser {
                             &mut CampaignFields::Planet(planet),
                             &remaining,
                             registry,
+                            &mut warnings,
                         )?;
                     }
                     ContentType::Sector => {
@@ -1019,16 +1024,17 @@ impl ContentParser {
                             &mut CampaignFields::Sector(preset),
                             &remaining,
                             registry,
+                            &mut warnings,
                         )?;
                     }
                     ContentType::Weather => registry
                         .with_weather_mut(key.id, |weather| {
-                            Self::read_fields(weather, fields, registry)
+                            Self::read_fields(weather, fields, registry, &mut warnings)
                         })
                         .ok_or("Missing weather owner")??,
                     ContentType::Team => registry
                         .with_team_entry_mut(key.id, |entry| {
-                            Self::read_fields(entry, fields, registry)
+                            Self::read_fields(entry, fields, registry, &mut warnings)
                         })
                         .ok_or("Missing team entry owner")??,
                     ContentType::Unit => {
@@ -1041,16 +1047,22 @@ impl ContentParser {
                             )?;
                         }
                         for field in fields.iter().filter(|(name, _)| name != "requirements") {
-                            Self::read_fields(unit, std::slice::from_ref(field), registry)?;
+                            Self::read_fields(
+                                unit,
+                                std::slice::from_ref(field),
+                                registry,
+                                &mut warnings,
+                            )?;
                         }
                     }
                     _ => Self::read_fields(
                         definition_mut(world, units, *key, registry)?,
                         fields,
                         registry,
+                        &mut warnings,
                     )?,
                 }
-                Ok(Vec::new())
+                Ok(warnings)
             }
         }
     }
@@ -1059,13 +1071,14 @@ impl ContentParser {
         object: &mut dyn PatchObject,
         fields: &[(String, Jval)],
         registry: &ContentRegistry,
+        warnings: &mut Vec<String>,
     ) -> Result<(), String> {
         for (name, value) in fields {
             let mut field = Field::Object(object);
             for segment in name.replace(' ', "_").split('.') {
                 field = field.child(segment, registry)?;
             }
-            read_field(field, value, registry)?;
+            read_field(field, value, registry, warnings)?;
         }
         Ok(())
     }
@@ -1796,17 +1809,27 @@ pub(crate) fn read_field(
     field: Field<'_>,
     value: &Jval,
     registry: &ContentRegistry,
+    warnings: &mut Vec<String>,
 ) -> Result<(), String> {
+    if let Field::SoundName(target) = field {
+        warnings.extend(super::patch_fields::assign_sound(
+            target,
+            value,
+            registry,
+            registry.patch_audio(),
+        )?);
+        return Ok(());
+    }
     if field.nested() && !matches!(field, Field::Attributes(_)) {
         if let Jval::Object(children) = value {
             // New content properties are ordinary ContentParser object reads,
             // not DataPatcher append expressions.
             match field {
                 Field::Object(object) => {
-                    return ContentParser::read_fields(object, children, registry);
+                    return ContentParser::read_fields(object, children, registry, warnings);
                 }
                 Field::Color(color) => {
-                    return ContentParser::read_fields(color, children, registry);
+                    return ContentParser::read_fields(color, children, registry, warnings);
                 }
                 field => return field.assign(value, registry),
             }

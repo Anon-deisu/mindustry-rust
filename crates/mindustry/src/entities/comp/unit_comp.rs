@@ -50,6 +50,13 @@ pub enum UnitEvent {
         y: f32,
         volume: f32,
     },
+    SoundLoop {
+        name: String,
+        x: f32,
+        y: f32,
+        volume: f32,
+        pitch: f32,
+    },
     Trigger(String),
     Pickup {
         carrier: EntityId,
@@ -179,6 +186,34 @@ pub struct Unit {
     pub events: Vec<UnitEvent>,
 }
 impl Unit {
+    pub(in crate::entities) fn update_loop_sounds(&mut self, definition: &UnitType) {
+        let mut emit = |name: &str, volume: f32, pitch: f32| {
+            if name == "none" || volume <= 0.00001 {
+                return;
+            }
+            self.events.push(UnitEvent::SoundLoop {
+                name: name.into(),
+                x: self.x,
+                y: self.y,
+                volume,
+                pitch,
+            });
+        };
+        emit(&definition.loop_sound, definition.loop_sound_volume, 1.0);
+        if definition.move_sound != "none" {
+            let progress = Mathf::clamp(self.vel.len() / definition.speed);
+            let pitch = Mathf::lerp(
+                definition.move_sound_pitch_min,
+                definition.move_sound_pitch_max,
+                progress,
+            );
+            emit(
+                &definition.move_sound,
+                definition.move_sound_volume * progress,
+                pitch,
+            );
+        }
+    }
     pub fn new(id: EntityId, def: &UnitType, team: TeamId) -> Self {
         Self::new_loaded(id, def, team, def.constructor)
     }
@@ -831,6 +866,9 @@ impl Unit {
                 return Angles::angle(plan.draw_x(world) - self.x, plan.draw_y(world) - self.y);
             }
         }
+        self.pref_rotation_without_building(def)
+    }
+    pub(crate) fn pref_rotation_without_building(&self, def: &UnitType) -> f32 {
         if let Some(tile) = self.mine_tile {
             return Angles::angle(
                 ((tile >> 16) as i16) as f32 * 8.0 - self.x,

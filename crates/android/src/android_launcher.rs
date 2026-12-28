@@ -1,4 +1,9 @@
 // Source: android/src/mindustry/android/AndroidLauncher.java
+pub use crate::android_input::Touch;
+use crate::android_input::{AndroidInput, FrameClock, KeyboardEvent, android_key};
+pub use mindustry::input::TouchPhase;
+use mindustry::input::mobile_input::{MobileClient, MobileDriver};
+use mindustry::input::{Key, MobileAction, MobileInput};
 use std::{
     collections::{BTreeMap, VecDeque},
     fs, io,
@@ -15,6 +20,11 @@ pub struct AndroidConfiguration {
     pub hide_status_bar: bool,
     pub use_gl30: bool,
 }
+pub const CONFIGURATION: AndroidConfiguration = AndroidConfiguration {
+    immersive: true,
+    hide_status_bar: true,
+    use_gl30: true,
+};
 #[derive(Clone, Debug)]
 pub struct FileChooserParams {
     pub open: bool,
@@ -47,65 +57,82 @@ pub enum Orientation {
     SensorLandscape,
     User,
 }
-#[derive(Clone, Copy, Debug)]
-pub enum TouchPhase {
-    Down,
-    Dragged,
-    Up,
-    Cancelled,
-}
-#[derive(Clone, Copy, Debug)]
-pub struct Touch {
-    pub pointer: i32,
-    pub x: f32,
-    pub y: f32,
-    pub phase: TouchPhase,
+
+/// Requests produced by the UI and client while processing this frame.
+pub enum AndroidRequest {
+    ClientLoaded,
+    Reset,
+    Action(MobileAction),
+    Choose(FileChooserParams),
+    ForceLandscape(bool),
+    ShowKeyboard(bool),
+    Hide,
+    LoadJar(PathBuf),
+    ScriptContext,
 }
 
-/// Required Android SDK and canonical ClientLauncher operations. No desktop
-/// backend or default implementation is substituted for an absent JNI owner.
-pub trait AndroidHost {
-    fn sdk_version(&self) -> i32;
-    fn phone_type(&self) -> Option<i32>;
-    fn external_files_directory(&self) -> io::Result<PathBuf>;
-    fn local_storage_directory(&self) -> PathBuf;
-    fn cache_directory(&self) -> PathBuf;
-    fn install_crash_handler(&mut self) -> io::Result<()>;
-    fn log_error(&mut self, message: &str, error: &io::Error);
+/// ContentResolver access remains lazy. The display path of a document is
+/// not a filesystem path; only its content URI can be opened for I/O.
+pub trait AndroidDocuments {
+    fn read(&self, file: &ContentUri) -> io::Result<Vec<u8>>;
+    fn write(&self, file: &ContentUri, bytes: &[u8]) -> io::Result<()>;
+}
+
+/// Operations on the application-owned world, UI and renderer. All callbacks
+/// run on the GL thread, including the MobileClient borrows during input.
+pub trait AndroidClient: MobileClient {
     fn set_scale_addition(&mut self, addition: f32);
     fn initialize_client(&mut self, configuration: &AndroidConfiguration) -> io::Result<()>;
     fn set_data_directory(&mut self, directory: &Path) -> io::Result<()>;
     fn pause_client(&mut self) -> io::Result<()>;
     fn resume_client(&mut self) -> io::Result<()>;
+    fn restore_gl(&mut self) -> io::Result<()>;
     fn resize_client(&mut self, width: i32, height: i32) -> io::Result<()>;
-    fn render_client(&mut self, delta_seconds: f32) -> io::Result<()>;
+    fn render_client(
+        &mut self,
+        delta_seconds: f32,
+        mobile: &MobileInput,
+    ) -> io::Result<Vec<AndroidRequest>>;
     fn dispose_client(&mut self) -> io::Result<()>;
-    fn touch_client(&mut self, event: Touch) -> io::Result<()>;
-    fn key_client(&mut self, android_key_code: i32, down: bool) -> io::Result<()>;
+    fn key_client(&mut self, key: Key, down: bool) -> io::Result<()>;
+    fn catch_key(&self, key: Key) -> bool;
     fn text_client(&mut self, text: &str) -> io::Result<()>;
-    fn move_task_to_back(&mut self, non_root: bool) -> io::Result<()>;
-    fn set_requested_orientation(&mut self, orientation: Orientation) -> io::Result<()>;
-    fn permission_granted(&self, permission: &str) -> bool;
-    fn request_permissions(&mut self, permissions: &[&str], code: i32) -> io::Result<()>;
-    fn start_document_activity(&mut self, intent: &DocumentIntent) -> io::Result<i32>;
     fn show_legacy_file_chooser(&mut self, params: &FileChooserParams) -> io::Result<()>;
-    fn read_content_uri(&mut self, uri: &str) -> io::Result<Vec<u8>>;
-    fn write_content_uri(&mut self, uri: &str, mode: &str, bytes: &[u8]) -> io::Result<()>;
     fn choose_result(
         &mut self,
         params: &FileChooserParams,
         files: Vec<ContentUri>,
+        documents: &dyn AndroidDocuments,
     ) -> io::Result<()>;
-    fn consume_intent_data(&mut self) -> io::Result<()>;
     fn confirm_connect(&mut self, host: &str, port: u16) -> io::Result<()>;
     fn import_file(&mut self, file: &Path) -> io::Result<()>;
+    fn enter_android_script_context(&mut self, cache_directory: &Path) -> io::Result<()>;
+}
+
+/// Activity / ContentResolver services used by the launcher policy.
+pub trait AndroidHost {
+    type Client: AndroidClient;
+    fn client(&mut self) -> &mut Self::Client;
+    fn client_and_documents(&mut self) -> (&mut Self::Client, &dyn AndroidDocuments);
+    fn sdk_version(&self) -> i32;
+    fn phone_type(&self) -> Option<i32>;
+    fn external_files_directory(&self) -> io::Result<PathBuf>;
+    fn local_storage_directory(&self) -> PathBuf;
+    fn cache_directory(&self) -> PathBuf;
+    fn log_error(&mut self, message: &str, error: &io::Error) -> io::Result<()>;
+    fn move_task_to_back(&mut self, non_root: bool) -> io::Result<()>;
+    fn show_keyboard(&self, visible: bool) -> io::Result<()>;
+    fn set_requested_orientation(&mut self, orientation: Orientation) -> io::Result<()>;
+    fn permission_granted(&self, permission: &str) -> io::Result<bool>;
+    fn request_permissions(&mut self, permissions: &[&str], code: i32) -> io::Result<()>;
+    fn start_document_activity(&mut self, intent: &DocumentIntent) -> io::Result<i32>;
+    fn consume_intent_data(&mut self) -> io::Result<()>;
     fn load_dex_jar_child_first(
         &mut self,
         jar: &Path,
         optimized_directory: &Path,
     ) -> io::Result<()>;
     fn internal_files_directory(&self) -> PathBuf;
-    fn enter_android_script_context(&mut self, cache_directory: &Path) -> io::Result<()>;
 }
 
 enum Posted<H: AndroidHost> {
@@ -124,6 +151,9 @@ pub struct AndroidLauncher<H: AndroidHost> {
     pub host: H,
     pub double_scale_tablets: bool,
     pub client_loaded: bool,
+    pub mobile: MobileDriver,
+    pub(crate) input: AndroidInput,
+    clock: FrameClock,
     chooser: Option<FileChooserParams>,
     permission_callback: Option<Box<dyn FnOnce(&mut H) -> io::Result<()>>>,
     posted: VecDeque<Posted<H>>,
@@ -135,6 +165,9 @@ impl<H: AndroidHost> AndroidLauncher<H> {
             host,
             double_scale_tablets: true,
             client_loaded: false,
+            mobile: MobileDriver::default(),
+            input: AndroidInput::default(),
+            clock: FrameClock::default(),
             chooser: None,
             permission_callback: None,
             posted: VecDeque::new(),
@@ -142,15 +175,12 @@ impl<H: AndroidHost> AndroidLauncher<H> {
         }
     }
     pub fn on_create(&mut self, intent: Option<IntentData>) -> io::Result<()> {
-        self.host.install_crash_handler()?;
+        // AndroidLauncher.onCreate installs the uncaught exception handler on
+        // the Activity thread, before the GL thread and this client exist.
         if self.double_scale_tablets && self.host.phone_type() == Some(0) {
-            self.host.set_scale_addition(0.5);
+            self.host.client().set_scale_addition(0.5);
         }
-        self.host.initialize_client(&AndroidConfiguration {
-            immersive: true,
-            hide_status_bar: true,
-            use_gl30: true,
-        })?;
+        self.host.client().initialize_client(&CONFIGURATION)?;
         if let Some(intent) = intent {
             self.posted.push_back(Posted::ClientLoadIntent(intent));
         }
@@ -160,20 +190,20 @@ impl<H: AndroidHost> AndroidLauncher<H> {
             Ok(data) => data,
             Err(error) => {
                 self.host
-                    .log_error("Failed to set external data directory", &error);
+                    .log_error("Failed to set external data directory", &error)?;
                 return Ok(());
             }
         };
-        if let Err(error) = self.host.set_data_directory(&data) {
+        if let Err(error) = self.host.client().set_data_directory(&data) {
             self.host
-                .log_error("Failed to set external data directory", &error);
+                .log_error("Failed to set external data directory", &error)?;
             return Ok(());
         }
         let cache = data.join("cache");
         if cache.exists() {
             if let Err(error) = fs::remove_dir_all(&cache) {
                 self.host
-                    .log_error("Failed to delete cached folder", &error);
+                    .log_error("Failed to delete cached folder", &error)?;
             }
         }
         let local = self.host.local_storage_directory();
@@ -191,7 +221,7 @@ impl<H: AndroidHost> AndroidLauncher<H> {
                 fs::write(local.join("files_moved_103"), "files moved again")
             })();
             if let Err(error) = migration {
-                self.host.log_error("Failed to move files", &error);
+                self.host.log_error("Failed to move files", &error)?;
             }
         }
         Ok(())
@@ -199,19 +229,36 @@ impl<H: AndroidHost> AndroidLauncher<H> {
     pub fn on_client_load(&mut self) {
         self.client_loaded = true;
     }
-    pub fn on_pause(&mut self) -> io::Result<()> {
-        self.host.pause_client()
+    pub fn on_focus_lost(&mut self, now_ns: u64) -> io::Result<()> {
+        if self.client_loaded {
+            let client = self.host.client();
+            client.input_state().release_all();
+            for key in self.input.take_held_keys() {
+                client.key_client(key, false)?;
+            }
+            self.mobile.cancel(now_ns, client)?;
+        }
+        self.input.clear();
+        Ok(())
+    }
+    pub fn on_pause(&mut self, now_ns: u64) -> io::Result<()> {
+        self.on_focus_lost(now_ns)?;
+        self.host.client().pause_client()
     }
     pub fn on_resume(&mut self) -> io::Result<()> {
-        self.host.resume_client()
+        self.clock.resume();
+        self.host.client().resume_client()
     }
-    pub fn on_destroy(&mut self) -> io::Result<()> {
-        self.host.dispose_client()
+    pub fn on_destroy(&mut self, now_ns: u64) -> io::Result<()> {
+        self.on_focus_lost(now_ns)?;
+        self.host.client().dispose_client()
     }
     pub fn on_surface_changed(&mut self, width: i32, height: i32) -> io::Result<()> {
-        self.host.resize_client(width, height)
+        self.input.set_surface_height(height);
+        self.host.client().resize_client(width, height)
     }
-    pub fn on_frame(&mut self, delta_seconds: f32) -> io::Result<()> {
+    pub fn on_frame(&mut self, now_ns: u64) -> io::Result<()> {
+        let delta_seconds = self.clock.frame(now_ns);
         let tasks = self.posted.len();
         for _ in 0..tasks {
             match self.posted.pop_front().unwrap() {
@@ -228,30 +275,86 @@ impl<H: AndroidHost> AndroidLauncher<H> {
                     params,
                     files,
                 }),
-                Posted::Choose { params, files, .. } => self.host.choose_result(&params, files)?,
-                Posted::Connect(host, port) => self.host.confirm_connect(&host, port)?,
-                Posted::Import(file) => self.host.import_file(&file)?,
-                Posted::LegacyChooser(params) => self.host.show_legacy_file_chooser(&params)?,
+                Posted::Choose { params, files, .. } => {
+                    let (client, documents) = self.host.client_and_documents();
+                    client.choose_result(&params, files, documents)?;
+                }
+                Posted::Connect(host, port) => self.host.client().confirm_connect(&host, port)?,
+                Posted::Import(file) => self.host.client().import_file(&file)?,
+                Posted::LegacyChooser(params) => {
+                    self.host.client().show_legacy_file_chooser(&params)?
+                }
                 Posted::PermissionCallback(callback) => callback(&mut self.host)?,
             }
         }
-        self.host.render_client(delta_seconds)
+        // AndroidGraphics.onDrawFrame: posted tasks, input, update, postUpdate.
+        let client = self.host.client();
+        if self.client_loaded {
+            let keyboard = self.input.keys.drain(..).collect::<Vec<_>>();
+            for event in keyboard {
+                match event {
+                    KeyboardEvent::Key(key, down) => {
+                        self.input.apply_key_event(key, down);
+                        if down {
+                            client.input_state().key_down(key);
+                        } else {
+                            client.input_state().key_up(key);
+                        }
+                        client.key_client(key, down)?;
+                    }
+                    KeyboardEvent::Text(text) => client.text_client(&text)?,
+                }
+            }
+            for event in self.input.drain() {
+                self.mobile.touch(event, client)?;
+            }
+            let delta_ticks = (delta_seconds * 60.0).clamp(0.0001, 4.0);
+            self.mobile.update(now_ns, delta_ticks, client)?;
+        }
+        let requests = client.render_client(delta_seconds, &self.mobile.input)?;
+        client.input_state().end_frame();
+        for request in requests {
+            match request {
+                AndroidRequest::ClientLoaded => self.on_client_load(),
+                AndroidRequest::Reset => {
+                    self.input.clear();
+                    self.mobile.reset(now_ns, self.host.client())?;
+                }
+                AndroidRequest::Action(action) => self.mobile.action(action, self.host.client())?,
+                AndroidRequest::Choose(params) => self.show_file_chooser(params)?,
+                AndroidRequest::ForceLandscape(true) => self.begin_force_landscape()?,
+                AndroidRequest::ForceLandscape(false) => self.end_force_landscape()?,
+                AndroidRequest::ShowKeyboard(visible) => self.host.show_keyboard(visible)?,
+                AndroidRequest::Hide => self.hide()?,
+                AndroidRequest::LoadJar(jar) => self.load_jar(&jar)?,
+                AndroidRequest::ScriptContext => self.get_script_context()?,
+            }
+        }
+        Ok(())
     }
-    pub fn on_touch(&mut self, touch: Touch) -> io::Result<()> {
-        self.host.touch_client(touch)
+    pub fn on_touch(&mut self, touch: Touch) {
+        if self.client_loaded {
+            self.input.post(touch);
+        }
     }
-    pub fn on_key(&mut self, code: i32, down: bool) -> io::Result<()> {
-        self.host.key_client(code, down)
+    pub fn on_key(&mut self, code: i32, down: bool, alt: bool) -> Key {
+        let key = android_key(code, alt);
+        if self.client_loaded {
+            self.input.keys.push_back(KeyboardEvent::Key(key, down));
+        }
+        key
     }
-    pub fn on_text(&mut self, text: &str) -> io::Result<()> {
-        self.host.text_client(text)
+    pub fn on_text(&mut self, text: String) {
+        if self.client_loaded {
+            self.input.keys.push_back(KeyboardEvent::Text(text));
+        }
     }
     pub fn hide(&mut self) -> io::Result<()> {
         self.host.move_task_to_back(true)
     }
     pub fn get_script_context(&mut self) -> io::Result<()> {
-        self.host
-            .enter_android_script_context(&self.host.cache_directory())
+        let cache = self.host.cache_directory();
+        self.host.client().enter_android_script_context(&cache)
     }
     pub fn begin_force_landscape(&mut self) -> io::Result<()> {
         self.host
@@ -282,19 +385,22 @@ impl<H: AndroidHost> AndroidLauncher<H> {
             };
             let request = self.host.start_document_activity(&intent)?;
             self.document_requests.insert(request, params);
-        } else if self.host.sdk_version() >= 23
-            && (!self.host.permission_granted(WRITE_EXTERNAL_STORAGE)
-                || !self.host.permission_granted(READ_EXTERNAL_STORAGE))
-        {
-            let permissions: Vec<_> = [WRITE_EXTERNAL_STORAGE, READ_EXTERNAL_STORAGE]
-                .into_iter()
-                .filter(|permission| !self.host.permission_granted(permission))
-                .collect();
-            self.chooser = Some(params);
-            self.host
-                .request_permissions(&permissions, PERMISSION_REQUEST_CODE)?;
         } else {
-            self.host.show_legacy_file_chooser(&params)?;
+            let mut permissions = Vec::new();
+            if self.host.sdk_version() >= 23 {
+                for permission in [WRITE_EXTERNAL_STORAGE, READ_EXTERNAL_STORAGE] {
+                    if !self.host.permission_granted(permission)? {
+                        permissions.push(permission);
+                    }
+                }
+            }
+            if permissions.is_empty() {
+                self.host.client().show_legacy_file_chooser(&params)?;
+            } else {
+                self.chooser = Some(params);
+                self.host
+                    .request_permissions(&permissions, PERMISSION_REQUEST_CODE)?;
+            }
         }
         Ok(())
     }
@@ -329,10 +435,10 @@ impl<H: AndroidHost> AndroidLauncher<H> {
         Ok(())
     }
     pub fn read_document(&mut self, file: &ContentUri) -> io::Result<Vec<u8>> {
-        self.host.read_content_uri(&file.uri)
+        self.host.client_and_documents().1.read(file)
     }
     pub fn write_document(&mut self, file: &ContentUri, bytes: &[u8]) -> io::Result<()> {
-        self.host.write_content_uri(&file.uri, "rwt", bytes)
+        self.host.client_and_documents().1.write(file, bytes)
     }
     pub fn on_request_permissions_result(
         &mut self,
@@ -375,7 +481,7 @@ impl<H: AndroidHost> AndroidLauncher<H> {
             }
         } else {
             let file = self.host.cache_directory().join("imported");
-            fs::write(&file, self.host.read_content_uri(&intent.source.uri)?)?;
+            fs::write(&file, self.read_document(&intent.source)?)?;
             self.posted.push_back(Posted::Import(file));
         }
         Ok(())

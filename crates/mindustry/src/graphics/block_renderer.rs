@@ -9,6 +9,7 @@ use super::{
     cache_layer::CacheLayer,
     draw::{DrawList, RegionSource},
     floor_renderer::{FloorRenderer, Viewport},
+    minimap_renderer::{MinimapRenderer, MinimapWorld},
 };
 use crate::{
     arc::{
@@ -21,6 +22,25 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+/// Initial contents of BlockRenderer.dark. A limited map starts black, with
+/// just Fill.crect(limitX, limitY, limitWidth, limitHeight) cleared to white.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DarknessBase {
+    White,
+    Limited([i32; 4]),
+}
+
+/// Work for the persistent, tile-resolution darkness framebuffer. A frame
+/// without a clear only overwrites changed texels, including newly white ones.
+pub struct DarknessFrame {
+    pub size: [i32; 2],
+    pub clear: Option<DarknessBase>,
+    /// Tile-center x/y and Draw.colorl brightness.
+    pub points: Vec<[f32; 3]>,
+    /// Arc Draw.fbo texture region in (u, v2, u2, v) order.
+    pub uv: [f32; 4],
+}
+
 struct UpdateRenderState {
     tile: crate::TilePosition,
     floor: crate::ctype::ContentRef,
@@ -30,6 +50,8 @@ pub struct BlockRenderer {
     update_floors: Vec<UpdateRenderState>,
     event_cursor: usize,
     static_tiles: Vec<bool>,
+    darkness_base: Option<(DarknessBase, bool)>,
+    dark_events: BTreeSet<(i32, i32)>,
     environment_lights: BTreeSet<usize>,
     restore_visibility: bool,
     pub floor: FloorRenderer,
@@ -46,6 +68,8 @@ impl Default for BlockRenderer {
             update_floors: Vec::new(),
             event_cursor: 0,
             static_tiles: Vec::new(),
+            darkness_base: None,
+            dark_events: BTreeSet::new(),
             environment_lights: BTreeSet::new(),
             restore_visibility: false,
             floor: FloorRenderer::new(),
@@ -80,6 +104,7 @@ impl BlockRenderer {
     }
     pub fn reload(&mut self, world: &World, regions: &impl RegionSource) {
         self.floor.reload(world, regions, false);
+        self.update_darkness();
         self.event_cursor = world.events.len();
         self.restore_visibility = true;
         self.static_tiles.clear();
@@ -100,6 +125,87 @@ impl BlockRenderer {
             }
         }
     }
+    /// Renderer.updateAllDarkness and WorldLoadEvent invalidate the entire
+    /// mask. Build it on the next draw, once checkChanges has updated tile.data.
+    pub fn update_darkness(&mut self) {
+        self.dark_events.clear();
+        self.darkness_base = None;
+    }
+
+    pub fn draw_darkness(
+        &mut self,
+        context: &MinimapWorld<'_>,
+        view: Viewport,
+        minimap: &mut MinimapRenderer,
+    ) -> DarknessFrame {
+        let world = context.world;
+        let rules = context.rules;
+        let base = if rules.limit_map_area {
+            DarknessBase::Limited([
+                rules.limit_x,
+                rules.limit_y,
+                rules.limit_width,
+                rules.limit_height,
+            ])
+        } else {
+            DarknessBase::White
+        };
+        let next = (base, rules.border_darkness);
+        let mut points = Vec::new();
+        let mut paint = |x: i32, y: i32, darkness: f32| {
+            let brightness = if darkness <= 0.0 {
+                1.0
+            } else {
+                1.0 - ((darkness + 0.5) / 4.0).min(1.0)
+            };
+            points.push([x as f32 + 0.5, y as f32 + 0.5, brightness]);
+        };
+        let clear = (self.darkness_base != Some(next)).then_some(base);
+        if clear.is_some() {
+            // Trigger.newGame can remove an existing map limit without calling
+            // SetMapArea. Its normal updateAllDarkness path already refreshed
+            // the minimap and invalidated darkness_base.
+            if self.darkness_base.is_some() {
+                minimap.update_all(context);
+            }
+            for tile in &world.tiles {
+                let (x, y) = (i32::from(tile.x), i32::from(tile.y));
+                if let DarknessBase::Limited([lx, ly, w, h]) = base {
+                    // Rect.contains uses inclusive edges with width/height - 1.
+                    if x < lx || y < ly || x >= lx + w || y >= ly + h {
+                        continue;
+                    }
+                }
+                let darkness = (context.darkness)(x, y);
+                if darkness > 0.0 {
+                    paint(x, y, darkness);
+                }
+            }
+            self.darkness_base = Some(next);
+        }
+        for &(x, y) in &self.dark_events {
+            minimap.update_pixel(world.raw_tile(x, y));
+            if clear.is_none() {
+                paint(x, y, (context.darkness)(x, y));
+            }
+        }
+        self.dark_events.clear();
+
+        let x = view.x + TILE_SIZE / 2.0;
+        let y = view.y + TILE_SIZE / 2.0;
+        DarknessFrame {
+            size: [world.width(), world.height()],
+            clear,
+            points,
+            uv: [
+                (x - view.width / 2.0) / world.unit_width(),
+                (y + view.height / 2.0) / world.unit_height(),
+                (x + view.width / 2.0) / world.unit_width(),
+                (y - view.height / 2.0) / world.unit_height(),
+            ],
+        }
+    }
+
     /// Tile.recache and BlockRenderer.checkChanges run before the floor draw.
     /// TileChanged contains the position, not the block that was just removed.
     fn check_changes(
@@ -119,7 +225,6 @@ impl BlockRenderer {
             self.restore_visibility = false;
         }
 
-        let mut dark_events = BTreeSet::new();
         for event in &world.events[self.event_cursor..] {
             let pos = match event {
                 WorldEvent::FloorChanged { tile, .. }
@@ -156,13 +261,13 @@ impl BlockRenderer {
                 for cy in (y - radius).max(0)..=(y + radius).min(world.height() - 1) {
                     self.floor.recache_tile(cx, cy);
                     if matches!(event, WorldEvent::TileChanged(_)) {
-                        dark_events.insert((cx, cy));
+                        self.dark_events.insert((cx, cy));
                     }
                 }
             }
         }
         self.event_cursor = world.events.len();
-        for (x, y) in dark_events {
+        for &(x, y) in &self.dark_events {
             let tile = world.raw_tile(x, y);
             if world.resolve_block(&tile.block).fills_tile {
                 let darkness = world.wall_darkness_with_rules(tile, rules);
@@ -966,4 +1071,154 @@ fn sprite(
 ) {
     let r = regions.region(name);
     draw.sprite(name, x, y, r.width * r.scale, r.height * r.scale, rotation);
+}
+
+#[cfg(test)]
+mod darkness_tests {
+    use super::*;
+    use crate::world::{
+        BlockClass, BlockStore, Definition,
+        blocks::environment::{AirBlock, EnvironmentBlock, StaticWall},
+    };
+
+    fn world(width: i32, height: i32) -> World {
+        let mut blocks = BlockStore::new();
+        let mut air = Block::new(0, "air");
+        let floor = AirBlock::new(&mut air);
+        let air = blocks.declare(air, BlockClass::AirBlock);
+        let mut world = World::new(blocks, 0, 0);
+        world.environment.definitions.insert(
+            air.object_id(),
+            Definition::new(air, EnvironmentBlock::Air(floor)),
+        );
+        world.resize(width, height);
+        world
+    }
+
+    fn frame(
+        blocks: &mut BlockRenderer,
+        minimap: &mut MinimapRenderer,
+        world: &World,
+        rules: &Rules,
+        darkness: &dyn Fn(i32, i32) -> f32,
+    ) -> DarknessFrame {
+        blocks.draw_darkness(
+            &MinimapWorld {
+                world,
+                rules,
+                darkness,
+            },
+            Viewport {
+                x: (world.unit_width() - TILE_SIZE) / 2.0,
+                y: (world.unit_height() - TILE_SIZE) / 2.0,
+                width: world.unit_width(),
+                height: world.unit_height(),
+            },
+            minimap,
+        )
+    }
+
+    #[test]
+    fn limited_mask_skips_exterior_and_resets_when_limit_is_removed() {
+        let world = world(9, 7);
+        let mut blocks = BlockRenderer::new();
+        let mut minimap = MinimapRenderer::new();
+        minimap.reset(&world);
+        let mut rules = Rules {
+            limit_map_area: true,
+            limit_x: 2,
+            limit_y: 1,
+            limit_width: 5,
+            limit_height: 1,
+            border_darkness: false,
+            ..Rules::default()
+        };
+        let first = frame(&mut blocks, &mut minimap, &world, &rules, &|x, y| {
+            assert_eq!(y, 1);
+            assert!((2..7).contains(&x));
+            (x - 2) as f32
+        });
+        assert_eq!(first.size, [9, 7]);
+        assert_eq!(first.clear, Some(DarknessBase::Limited([2, 1, 5, 1])));
+        assert_eq!(first.uv, [0., 1., 1., 0.]);
+        assert_eq!(
+            first.points,
+            [
+                [3.5, 1.5, 0.625],
+                [4.5, 1.5, 0.375],
+                [5.5, 1.5, 0.125],
+                [6.5, 1.5, 0.],
+            ]
+        );
+        let steady = frame(&mut blocks, &mut minimap, &world, &rules, &|_, _| {
+            panic!("An unchanged mask must not rescan the world")
+        });
+        assert_eq!(steady.clear, None);
+        assert!(steady.points.is_empty());
+
+        minimap.take_texture_updates();
+        rules.limit_map_area = false;
+        let reset = frame(&mut blocks, &mut minimap, &world, &rules, &|x, y| {
+            world.get_darkness(x, y, &rules)
+        });
+        assert_eq!(reset.clear, Some(DarknessBase::White));
+        assert!(reset.points.is_empty());
+        assert!(minimap.take_texture_updates().full);
+    }
+
+    #[test]
+    fn removing_a_static_wall_rewrites_only_the_dark_radius_and_restores_white() {
+        let mut world = world(13, 13);
+        let mut wall = Block::new(1, "stone-wall");
+        let config = StaticWall::new(&mut wall);
+        let wall = world.blocks.declare(wall, BlockClass::StaticWall);
+        world.environment.definitions.insert(
+            wall.object_id(),
+            Definition::new(wall.clone(), EnvironmentBlock::StaticWall(config)),
+        );
+        for tile in world.tiles.iter_mut() {
+            tile.update_block_reference(wall.clone());
+        }
+        let rules = Rules {
+            border_darkness: false,
+            ..Rules::default()
+        };
+        world.add_darkness_with_rules(&rules);
+        let mut blocks = BlockRenderer::new();
+        blocks.static_tiles = vec![true; world.tiles.array.len()];
+        let mut minimap = MinimapRenderer::new();
+        minimap.reset(&world);
+        minimap.take_texture_updates();
+        let first = frame(&mut blocks, &mut minimap, &world, &rules, &|x, y| {
+            world.get_darkness(x, y, &rules)
+        });
+        assert_eq!(first.points.len(), 13 * 13);
+        assert!(first.points.iter().all(|point| point[2] == 0.));
+
+        let air = world.block_ref(0);
+        let center = world.tiles.getn_mut(6, 6);
+        center.update_block_reference(air);
+        world.events.push(WorldEvent::TileChanged(center.pos()));
+        blocks.check_changes(&mut world, 1, &rules, &|_, _| true);
+        let change = frame(&mut blocks, &mut minimap, &world, &rules, &|x, y| {
+            world.get_darkness(x, y, &rules)
+        });
+        assert_eq!(change.clear, None);
+        assert_eq!(change.points.len(), 9 * 9);
+        assert!(change.points.contains(&[6.5, 6.5, 1.]));
+        assert!(change.points.contains(&[7.5, 6.5, 1.]));
+        assert!(change.points.contains(&[8.5, 6.5, 0.625]));
+        assert!(change.points.contains(&[10.5, 6.5, 0.125]));
+        assert_eq!(world.raw_tile(11, 6).data, 5);
+        minimap.update(
+            &MinimapWorld {
+                world: &world,
+                rules: &rules,
+                darkness: &|x, y| world.get_darkness(x, y, &rules),
+            },
+            2.0,
+            true,
+        );
+        assert_eq!(minimap.take_texture_updates().pixels.len(), 9 * 9);
+    }
 }

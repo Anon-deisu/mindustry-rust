@@ -358,10 +358,13 @@ mod tests {
         modding::{block_content, block_content_fields, patch_consumers},
         type_::{Item, Liquid, UnitType},
         world::{
-            BlockClass, BlockStore, Building,
+            BlockClass, BlockStore, Building, Definition,
             blocks::{
-                defense::runtime::DefenseState, distribution::runtime::requested_power_of,
-                payloads::PayloadDefinition, units::repair_turret::RepairPointBuild,
+                defense::runtime::DefenseState,
+                distribution::runtime::requested_power_of,
+                environment::{AirBlock, EnvironmentBlock},
+                payloads::PayloadDefinition,
+                units::repair_turret::RepairPointBuild,
             },
         },
     };
@@ -370,8 +373,15 @@ mod tests {
         let mut registry = ContentRegistry::new();
         let mut blocks = BlockStore::new();
         let air = registry.register(ContentType::Block, "air").unwrap();
-        registry.bind_block(blocks.declare(Block::new(air, "air"), BlockClass::AirBlock));
+        let mut air_block = Block::new(air, "air");
+        let air_definition = AirBlock::new(&mut air_block);
+        let air_reference = blocks.declare(air_block, BlockClass::AirBlock);
+        registry.bind_block(air_reference.clone());
         let mut world = World::new(blocks, 3, 1);
+        world.environment.definitions.insert(
+            air_reference.object_id(),
+            Definition::new(air_reference, EnvironmentBlock::Air(air_definition)),
+        );
         for name in ["ore", "test-ore", "catalyst"] {
             let id = registry.register(ContentType::Item, name).unwrap();
             world.items.push(Item::new(id, name, Color::WHITE));
@@ -429,7 +439,11 @@ mod tests {
         inventory.add(1, 2);
         inventory.add(2, 1);
         build.handle_liquid(0, 1.0);
-        build.update_consumption(block, 1.0, ConsumptionState::base(&build), content);
+        assert!(
+            build
+                .update_consumption(block, 1.0, ConsumptionState::base(&build), content)
+                .is_none()
+        );
         assert_eq!(build.efficiency, 1.0);
         assert_eq!(build.liquids.as_ref().unwrap().get(0), 0.5);
         assert_eq!(
@@ -541,5 +555,240 @@ mod tests {
         patcher.unapply(&mut context).unwrap();
         assert!(coolant().consumer().ptr_eq(original.consumer()));
         assert_eq!(original.amount(), 0.25);
+    }
+
+    #[test]
+    fn explosive_updates_resume_on_the_same_receiver_and_original_consumer_array()
+    -> std::io::Result<()> {
+        use crate::{
+            arc::settings::Settings,
+            core::{
+                Logic,
+                net_server::NetServer,
+                runtime_context::{RuntimePlayerUnitResolver, RuntimeServices, UnitFrameContext},
+            },
+            game::{Universe, event_type::Trigger, team::SHARDED},
+            net::{Net, administration::Administration},
+            service::AchievementContext,
+            world::blocks::{
+                payloads::{BuildPayload, Payload},
+                production::runtime::ProductionState,
+            },
+        };
+        use std::{cell::Cell, rc::Rc};
+
+        for (class, live) in [
+            (BlockClass::Block, true),
+            (BlockClass::Block, false),
+            (BlockClass::GenericCrafter, false),
+            (BlockClass::ShieldWall, false),
+            (BlockClass::ConsumeGenerator, false),
+            (BlockClass::PowerGenerator, false),
+            (BlockClass::SolarGenerator, false),
+            (BlockClass::LongPowerNode, false),
+        ] {
+            let (mut world, registry, reference) = declare(
+                class,
+                r#"{"consumes":{"item":"ore","liquid":"water/0.25",
+                    "itemExplode":{"damage":4,"baseChance":1},
+                    "liquids":["water/0.5"]}}"#,
+            );
+            world.items[0].explosiveness = 1.5;
+            let mut logic = Logic::new(world, Vec::new(), 0);
+            logic.state.rules.reactor_explosions = true;
+            logic.state.rules.unit_payload_update = true;
+            let world = &mut logic.world;
+            world.resize(1, 1);
+            let in_unit = matches!(
+                class,
+                BlockClass::PowerGenerator | BlockClass::SolarGenerator
+            );
+            let lethal = class == BlockClass::PowerGenerator;
+            if in_unit {
+                world.resolve_block_mut(&reference).update_in_units = true;
+            }
+            let mut carried = BuildPayload::new(
+                world.resolve_block(&reference),
+                SHARDED,
+                (world.items.len(), world.liquids.len()),
+                0,
+                world.empty_tile_ref(),
+            );
+            carried.initialize_state(world, &mut logic.units);
+            carried.build.health = if lethal { 4.0 } else { 100.0 };
+            carried.build.items.as_mut().unwrap().add(0, 1);
+            carried.build.handle_liquid(0, 2.0);
+            let receiver = carried.build.object_ref();
+            let mut holder = Unit::new(23, &UnitType::new(0, "holder"), SHARDED);
+            let holder_ref = holder.unit_ref();
+            let mut settings = Settings::new();
+            let mut services = RuntimeServices {
+                announcements: None,
+                announcement_text: None,
+                events: Default::default(),
+                script_runtime: None,
+                script_bundle: None,
+                net: &mut Net::default(),
+                net_server: &mut NetServer::new(Administration::load(&settings)?, false),
+                net_client: None,
+                planets: &mut [],
+                presets: &[],
+                universe: &mut Universe::new(&settings, 0),
+                registry: &registry,
+                settings: &mut settings,
+                service: None,
+                achievement: AchievementContext {
+                    console_shown: false,
+                    username: "",
+                },
+                regions: None,
+                blocks: None,
+                fog_renderer: None,
+                minimap: None,
+                player_units: &mut RuntimePlayerUnitResolver::new(),
+                local_player_id: None,
+                command_selection: None,
+                headless: true,
+                effect_viewport: None,
+            };
+            let count = Rc::new(Cell::new(0));
+            let observed = count.clone();
+            let target = receiver.clone();
+            services
+                .events
+                .run(Trigger::BlastGenerator, move |_, context| {
+                    let build = context.building(&target);
+                    assert_eq!(context.unit(&holder_ref).id, 23);
+                    assert_eq!(
+                        context.unit(&holder_ref).payloads.len(),
+                        usize::from(in_unit)
+                    );
+                    assert_eq!(build.dead, lethal);
+                    assert_eq!(
+                        build.health,
+                        if lethal {
+                            0.0
+                        } else if class == BlockClass::ShieldWall {
+                            100.0
+                        } else {
+                            96.0
+                        }
+                    );
+                    assert_eq!(build.liquids.as_ref().unwrap().get(0), 1.75);
+                    // A synchronous listener can replace the published array and
+                    // edit an original member before it runs.
+                    let block = context.world.resolve_block_mut(&reference);
+                    let next = block.update_consumers.last().unwrap().clone();
+                    block.update_consumers.clear();
+                    next.base_mut().multiplier = ConsumeMultiplier::Constant(2.0);
+                    if live {
+                        let original = context.world.buildings.remove(&target.id()).unwrap();
+                        context.world.finish_removed_building(original);
+                    }
+                    if class == BlockClass::SolarGenerator {
+                        context.state.rules.solar_multiplier = 2.0;
+                        context.state.rules.lighting = false;
+                    }
+                    observed.set(observed.get() + 1);
+                    Ok(())
+                });
+            let mut frame = UnitFrameContext {
+                state: &mut logic.state,
+                paths: &mut logic.pathfinder,
+                fog: &mut logic.fog,
+                players: &mut logic.players,
+                effects: &mut logic.effects,
+                spawner: &mut logic.spawner,
+                unit_physics: &mut logic.physics,
+                services: &mut services,
+            };
+            let payload = if live {
+                let id = carried.build.id;
+                world.buildings.insert(id, carried.build);
+                let build = world.buildings.get_mut(&id).unwrap();
+                let pass = build
+                    .update_consumption(
+                        world.blocks.resolve(&build.block),
+                        1.0,
+                        ConsumptionState::base(build),
+                        ConsumerContext {
+                            items: &world.items,
+                            liquids: &world.liquids,
+                        },
+                    )
+                    .unwrap();
+                pass.finish(
+                    world,
+                    &mut logic.combat,
+                    &mut crate::entities::UnitCombatAccess::new(&mut logic.units),
+                    &mut frame,
+                    Some(&mut holder),
+                    None,
+                )?;
+                world
+                    .retired_buildings
+                    .remove(&receiver.object_id())
+                    .unwrap()
+            } else if in_unit {
+                holder.payloads.push(Payload::Build(carried));
+                let mut removed = holder
+                    .update_carried_payloads(
+                        world,
+                        &mut logic.units,
+                        &mut logic.combat,
+                        &mut frame,
+                        1.0,
+                    )
+                    .map_err(std::io::Error::other)?;
+                assert_eq!(removed.len(), usize::from(lethal));
+                let result = if lethal {
+                    removed.pop().unwrap()
+                } else {
+                    holder.payloads.pop().unwrap()
+                };
+                let Payload::Build(payload) = result else {
+                    unreachable!()
+                };
+                payload
+            } else {
+                let updated = Payload::Build(carried)
+                    .update(
+                        world,
+                        &mut logic.units,
+                        &mut logic.combat,
+                        &mut frame,
+                        Some(&mut holder),
+                        None,
+                        Some(5),
+                        1.0,
+                    )
+                    .map_err(|(error, _)| std::io::Error::other(error))?;
+                let Payload::Build(payload) = updated else {
+                    unreachable!()
+                };
+                payload
+            };
+            assert_eq!(count.get(), 1, "{class:?}");
+            assert_eq!(payload.build.object_ref(), receiver);
+            assert_eq!(payload.build.liquids.as_ref().unwrap().get(0), 0.75);
+            if class == BlockClass::GenericCrafter {
+                assert!(
+                    matches!(payload.production.unwrap().state, ProductionState::Crafter { progress, .. } if progress > 0.0)
+                );
+            }
+            if class == BlockClass::ShieldWall {
+                assert!(
+                    matches!(payload.defense.unwrap().defense, Some(DefenseState::ShieldWall { shield, .. }) if shield == 898.0)
+                );
+            }
+            if class == BlockClass::SolarGenerator {
+                use crate::world::blocks::distribution::runtime::LogisticsState;
+                assert!(
+                    matches!(payload.logistics.as_deref(), Some(LogisticsState::SolarGenerator(generator)) if generator.production_efficiency == 2.0)
+                );
+            }
+            assert!(world.buildings.is_empty() && world.retired_buildings.is_empty());
+        }
+        Ok(())
     }
 }

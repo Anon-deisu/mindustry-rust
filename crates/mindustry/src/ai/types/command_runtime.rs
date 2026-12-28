@@ -55,7 +55,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
             paths: self.frame.paths,
             combat: self.combat,
             fog: self.frame.fog,
-            spawns: &self.units.ai.frame_spawns,
+            spawns: self.frame.spawner.get_spawns(),
             avoidance: self.units.ai.avoidance.visible_avoidance(),
             time: self.time,
             delta: self.delta,

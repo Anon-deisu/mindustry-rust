@@ -268,7 +268,6 @@ pub struct AiRuntime {
     pub control_pathfinder: ControlPathfinder,
     pub groups: Vec<UnitGroup>,
     pub errors: Vec<(EntityId, command_ai::CommandError)>,
-    pub(crate) frame_spawns: Vec<Vec2>,
 }
 impl Default for AiRuntime {
     fn default() -> Self {
@@ -279,7 +278,6 @@ impl Default for AiRuntime {
             control_pathfinder: ControlPathfinder::new(0, 0),
             groups: Vec::new(),
             errors: Vec::new(),
-            frame_spawns: Vec::new(),
         }
     }
 }
@@ -368,7 +366,7 @@ pub struct AiContext<'a> {
     pub paths: &'a WorldPathfinder,
     pub combat: &'a CombatWorld,
     pub fog: &'a FogControl,
-    pub spawns: &'a [Vec2],
+    pub spawns: &'a [crate::TilePosition],
     pub avoidance: Option<&'a [i32]>,
     pub time: f32,
     pub delta: f32,
@@ -411,35 +409,13 @@ impl AiContext<'_> {
         }
     }
     pub fn building_discovered(&self, building: &Building, viewer: TeamId) -> bool {
-        let (x, y) = (building.tile_x(), building.tile_y());
-        if self.state.rules.limit_map_area
-            && self.world.get_darkness(x, y, &self.state.rules) >= 3.0
-        {
-            return false;
-        }
-        if !self.state.rules.static_fog || !self.state.rules.fog {
-            return true;
-        }
-        let size = self.world.resolve_block(&building.block).size;
-        let discovered = |x, y| {
-            self.fog.is_discovered(
-                Some(viewer),
-                x,
-                y,
-                &self.state.rules,
-                self.state.is_campaign(),
-            )
-        };
-        if size <= 2 {
-            discovered(x, y)
-        } else {
-            let offset = size / 2;
-            discovered(x, y)
-                || discovered(x - offset, y - offset)
-                || discovered(x - offset, y + offset)
-                || discovered(x + offset, y + offset)
-                || discovered(x + offset, y - offset)
-        }
+        self.fog.building_is_discovered(
+            building,
+            Some(viewer),
+            self.world,
+            &self.state.rules,
+            self.state.is_campaign(),
+        )
     }
     pub fn target(&self, reference: &WeaponTargetRef) -> WeaponTarget {
         self.target_with_detached(reference, None)
@@ -697,10 +673,13 @@ impl AiContext<'_> {
             .closest_enemy_core(unit.x, unit.y, unit.team, self.world, self.units)
     }
     pub fn closest_spawner(&self, x: f32, y: f32) -> Option<Vec2> {
-        self.spawns
-            .iter()
-            .min_by(|a, b| Mathf::dst2(x, y, a.x, a.y).total_cmp(&Mathf::dst2(x, y, b.x, b.y)))
-            .copied()
+        let position = |&packed: &crate::TilePosition| {
+            let tile = self.world.tile_at(packed).unwrap();
+            let block = self.world.resolve_block(&tile.block);
+            Vec2::new(tile.drawx(block), tile.drawy(block))
+        };
+        crate::arc::math::geom::Geometry::find_closest(x, y, self.spawns, position, |_| true)
+            .map(position)
     }
     pub fn target_flag(
         &self,
@@ -728,7 +707,7 @@ impl AiContext<'_> {
                 let block = self.world.resolve_block(&building.block);
                 !active
                     || ((building.items.as_ref().is_some_and(|items| items.any())
-                        || building_status(self.world, self.units, building, self.state)
+                        || building_status(self.world, self.units, self.combat, building, self.state)
                             != BlockStatus::NoInput)
                         && block.targetable)
             })
@@ -750,6 +729,7 @@ pub fn path_cost(id: i32) -> PathCost {
 pub(crate) fn building_status(
     world: &World,
     units: &UnitWorld,
+    combat: &CombatWorld,
     building: &Building,
     state: &GameState,
 ) -> BlockStatus {
@@ -768,7 +748,7 @@ pub(crate) fn building_status(
     }
     if let Some(status) =
         crate::world::blocks::defense::runtime::DefenseRuntime::build_turret_status(
-            world, units, building, state.tick,
+            world, units, combat, &state.rules, building, state.tick,
         )
     {
         return status;

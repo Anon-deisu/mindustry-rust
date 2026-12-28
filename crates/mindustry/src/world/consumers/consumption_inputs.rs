@@ -128,16 +128,29 @@ impl ConsumptionInputs {
                 continue;
             }
             let inventory = self.payload_inventory.as_ref().unwrap();
-            if !filter.fitting.iter().any(|content| inventory.contains(content)) {
+            if !filter
+                .fitting
+                .iter()
+                .any(|content| inventory.contains(content))
+            {
                 return 0.0;
             }
         }
         result
     }
-    pub fn update(&self, build: &mut Building, delta: f32) {
+    /// ConsumeLiquidsDynamic runs at its own position in updateConsumers.
+    /// The multiplier may have changed in an earlier damage/event callback.
+    pub(super) fn update_liquids(
+        &self,
+        consumer: &super::ConsumerRef,
+        build: &mut Building,
+        delta: f32,
+    ) {
         if let Some(liquids) = &self.liquids {
+            let multiplier = self
+                .multiplier
+                .unwrap_or_else(|| consumer.multiplier(build));
             let edelta = build.edelta(delta);
-            let multiplier = self.effective_multiplier(build, self.liquid_multiplier.as_ref());
             for stack in liquids.borrow().iter() {
                 let stack = stack.borrow();
                 build
@@ -191,7 +204,11 @@ impl ConsumptionInputs {
             };
             let inventory = self.payload_inventory.as_ref().unwrap();
             let mut inventory = inventory.clone();
-            if let Some(content) = filter.fitting.iter().find(|content| inventory.contains(content)) {
+            if let Some(content) = filter
+                .fitting
+                .iter()
+                .find(|content| inventory.contains(content))
+            {
                 inventory.remove_one(content.clone());
             }
         }
@@ -324,7 +341,7 @@ mod tests {
             ..ConsumptionInputs::default()
         };
         let state = ConsumptionState::base(&building);
-        building.update_consumption_inputs(
+        let pass = building.update_consumption_inputs(
             &block,
             1.0,
             state,
@@ -335,6 +352,7 @@ mod tests {
             inputs.clone(),
             None,
         );
+        assert!(pass.is_none());
         assert_eq!(building.efficiency, 1.0);
 
         building.consume_inputs(
@@ -351,7 +369,7 @@ mod tests {
     #[test]
     fn liquids_dynamic_uses_owner_plan_for_efficiency_and_update() {
         let mut block = Block::new(0, "liquid-dynamic-owner");
-        block.add_consumer(crate::world::consumers::Consumer::LiquidsDynamic(
+        let consumer = block.add_consumer(crate::world::consumers::Consumer::LiquidsDynamic(
             ConsumeLiquidsDynamic::default(),
         ));
         block.init_consumers(&[], &[]);
@@ -364,17 +382,19 @@ mod tests {
             ..ConsumptionInputs::default()
         };
         let state = ConsumptionState::base(&building);
-        building.update_consumption_inputs(
-            &block,
-            1.0,
-            state,
-            ConsumerContext {
-                items: &[],
-                liquids: &[],
-            },
-            inputs,
-            None,
-        );
+        let content = ConsumerContext {
+            items: &[],
+            liquids: &[],
+        };
+        let pass =
+            building.update_consumption_inputs(&block, 1.0, state, content, inputs.clone(), None);
+        assert!(pass.is_none());
+        assert_eq!(building.liquids.as_ref().unwrap().get(0), 8.0);
+        consumer.base_mut().update = false;
+        block.reinitialize_consumers(&[], &[]);
+        let pass = building.update_consumption_inputs(&block, 1.0, state, content, inputs, None);
+        assert!(pass.is_none());
+        assert_eq!(building.efficiency, 1.0);
         assert_eq!(building.liquids.as_ref().unwrap().get(0), 8.0);
     }
 

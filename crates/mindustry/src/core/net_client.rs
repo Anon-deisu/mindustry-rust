@@ -383,6 +383,40 @@ impl NetClient {
         logic.state.rules = packet.read(|input| type_io::read_rules(input, registry))?;
         Ok(())
     }
+    // NetClient.setRule reads a single field into the live Rules object. A
+    // malformed JSON field is logged by the remote method, not a transport error.
+    pub fn apply_rule(
+        &mut self,
+        logic: &mut Logic,
+        packet: &RpcPacket,
+        registry: &ContentRegistry,
+    ) -> io::Result<()> {
+        let (rule, json) = packet
+            .read(|input| Ok((type_io::read_string(input)?, type_io::read_string(input)?)))?;
+        let read = || {
+            let name = rule.ok_or("Null rule name")?;
+            let value = crate::io::json_reader::parse(&json.ok_or("Null rule value")?)
+                .map_err(|e| e.to_string())?;
+            logic
+                .state
+                .rules
+                .read_json_fields(&serde_json::json!({ (name): value }), registry)
+        };
+        if let Err(error) = read() {
+            eprintln!("Failed to read rule: {error}");
+        }
+        Ok(())
+    }
+    pub fn apply_objectives(
+        &mut self,
+        logic: &mut Logic,
+        packet: &RpcPacket,
+        registry: &ContentRegistry,
+    ) -> io::Result<()> {
+        logic.state.rules.objectives =
+            packet.read(|input| type_io::read_objectives(input, registry))?;
+        Ok(())
+    }
 
     // Source: core/src/mindustry/logic/LExecutor.java:checkMapArea
     pub fn set_map_area(
@@ -551,6 +585,7 @@ impl NetClient {
         logic: &mut Logic,
         local_player: EntityId,
         input: &crate::input::input_handler::InputHandler,
+        preview_plans: &[crate::entities::units::BuildPlan],
         chatting: bool,
         camera: crate::graphics::Viewport,
     ) -> io::Result<()> {
@@ -579,16 +614,7 @@ impl NetClient {
             let player = logic.players.player_mut(local_player);
             player.last_preview_plan_group = player.last_preview_plan_group.wrapping_add(1);
             let group = player.last_preview_plan_group;
-            // InputHandler.getSyncedPlans visits lastPlans in order, excluding breaks.
-            let plans = input
-                .last_plans
-                .iter()
-                .filter_map(|plan| {
-                    let plan = plan.borrow();
-                    (!plan.breaking).then(|| plan.clone())
-                })
-                .take(1000)
-                .collect::<Vec<_>>();
+            let plans = &preview_plans[..preview_plans.len().min(1000)];
             let mut send = |plans: &[crate::entities::units::BuildPlan]| -> io::Result<()> {
                 net.send_rpc(&RpcPacket::new(RpcId::ClientPlanSnapshot, |output| {
                     output.write_i32(group)?;

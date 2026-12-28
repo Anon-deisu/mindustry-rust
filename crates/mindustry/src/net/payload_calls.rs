@@ -316,7 +316,7 @@ fn with_carrier(
     result
 }
 
-fn request_unit_payload(
+pub(crate) fn request_unit_payload(
     frame: &mut UnitFrameContext<'_, '_>,
     world: &mut World,
     units: &mut UnitWorld,
@@ -381,7 +381,7 @@ pub(crate) fn picked_unit_payload(
     Ok(())
 }
 
-fn request_build_payload(
+pub(crate) fn request_build_payload(
     frame: &mut UnitFrameContext<'_, '_>,
     world: &mut World,
     units: &mut UnitWorld,
@@ -549,7 +549,7 @@ pub(crate) fn picked_build_payload(
     Ok(())
 }
 
-fn request_drop_payload(
+pub(crate) fn request_drop_payload(
     frame: &mut UnitFrameContext<'_, '_>,
     world: &mut World,
     units: &mut UnitWorld,

@@ -39,6 +39,13 @@ pub fn solid_for(unit: &Unit, def: &UnitType, world: &World, x: i32, y: i32) -> 
     }
 }
 impl Unit {
+    pub fn vel_add_net(&mut self, velocity: Vec2) {
+        self.vel.add(velocity);
+        if self.is_remote() {
+            self.x += velocity.x;
+            self.y += velocity.y;
+        }
+    }
     pub fn move_by(&mut self, def: &UnitType, world: &World, dx: f32, dy: f32) {
         let mut position = Vec2::new(self.x, self.y);
         if !has_solidity(self) {

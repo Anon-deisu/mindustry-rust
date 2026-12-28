@@ -1,5 +1,6 @@
 // Source: Arc/arc-core/src/arc/audio/Audio.java
 // Source: Arc/arc-core/src/arc/audio/Sound.java
+// Source: Arc/arc-core/src/arc/audio/RandomSound.java
 // Source: Arc/arc-core/src/arc/audio/Music.java
 // Source: Arc/arc-core/src/arc/audio/AudioSource.java
 // Source: Arc/arc-core/src/arc/audio/AudioBus.java
@@ -23,7 +24,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     error::Error,
     fs,
-    io::{BufReader, Cursor},
+    io::BufReader,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
@@ -608,7 +609,13 @@ impl AmbientEnvironment for AmbientCameraSnapshot {
     fn falloff(&self, sound: SoundId, x: f32, y: f32) -> f32 {
         let dx = x - f32::from_bits(self.x.load(Ordering::Relaxed));
         let dy = y - f32::from_bits(self.y.load(Ordering::Relaxed));
-        let offset = self.offsets.read().unwrap()[&sound];
+        // Only generated Sounds receive SoundPriority's falloff offsets.
+        // Dynamic assets and RandomSound parents keep Sound's zero offset.
+        let offset = if sound < 0 {
+            0.0
+        } else {
+            self.offsets.read().unwrap()[&sound]
+        };
         let distance = (dx * dx + dy * dy - offset * offset).max(0.0);
         (1.0 / (distance / f32::from_bits(self.falloff.load(Ordering::Relaxed)))).clamp(0.0, 1.0)
     }
@@ -621,8 +628,6 @@ pub struct NativeAudio {
     file_tree: Rc<FileTree>,
     has_ordered_mods: bool,
     sounds: BTreeMap<SoundId, SoundAsset>,
-    next_sound: SoundId,
-    next_patch_sound: SoundId,
     patch_audio: HashMap<usize, PatchAudio>,
     sound_names: HashMap<String, SoundId>,
     registered_sound_ids: HashMap<SoundId, SoundId>,
@@ -814,6 +819,7 @@ impl NativeAudio {
         world: &mut mindustry::core::World,
         headless: bool,
     ) -> AudioResult<()> {
+        self.file_tree.bind_random_sounds(&self.sound_names);
         let patch = self.patch_audio.entry(owner).or_default();
         let mut next_sound = 100_001;
         for asset in sounds {
@@ -828,8 +834,7 @@ impl NativeAudio {
             next_sound += 1;
             // Sound object identity is separate from its network registry ID;
             // a new map may reuse 100001 while old loop objects are disposed.
-            let id = self.next_patch_sound;
-            self.next_patch_sound -= 1;
+            let id = self.file_tree.allocate_sound_object();
             // Sound.createStream bypasses Sound.load's default concurrency cap.
             let max_concurrent = if matches!(&data, SoundAssetData::Lazy(_)) {
                 6
@@ -853,11 +858,6 @@ impl NativeAudio {
                 },
             );
             patch.sounds.push(id);
-            self.ambient_environment
-                .offsets
-                .write()
-                .unwrap()
-                .insert(id, 0.0);
             patch.sound_ids.push(registered_id);
             self.registered_sound_ids.insert(registered_id, id);
             if headless || file.is_none() {
@@ -915,6 +915,7 @@ impl NativeAudio {
         let Some(patch) = self.patch_audio.remove(&owner) else {
             return;
         };
+        self.file_tree.bind_random_sounds(&self.sound_names);
         for sound in patch.sounds {
             let voices: Vec<_> = self
                 .voices
@@ -1027,8 +1028,6 @@ impl NativeAudio {
             file_tree,
             has_ordered_mods,
             sounds: BTreeMap::new(),
-            next_sound: 0,
-            next_patch_sound: -3,
             patch_audio: HashMap::new(),
             sound_names: HashMap::new(),
             registered_sound_ids: HashMap::new(),
@@ -1071,17 +1070,42 @@ impl NativeAudio {
                 .music_names
                 .insert(path.file_stem().unwrap().to_string_lossy().into_owned(), id);
         }
-        for path in audio_files(&assets.join("sounds"))? {
+        for (index, path) in audio_files(&assets.join("sounds"))?.into_iter().enumerate() {
             let logical = path
                 .strip_prefix(assets)?
                 .to_string_lossy()
                 .replace(char::from(92), "/");
-            let id = audio.register_sound(&audio.file_tree.resolve(&logical), &logical)?;
+            let id = index as SoundId;
+            let clip = decode_clip(&audio.file_tree.resolve(&logical))?;
+            audio.register_sound(id, &logical, SoundAssetData::Decoded(clip));
             audio
                 .sound_names
                 .insert(path.file_stem().unwrap().to_string_lossy().into_owned(), id);
             audio.registered_sound_ids.insert(id, id);
         }
+        // FileTree.loadSound queues only names actually used by mod content.
+        // These are Sound objects, not generated Sounds protocol registrations.
+        for (name, logical) in audio.file_tree.requested_sounds() {
+            let id = if let Some(&id) = audio.sound_names.get(&logical) {
+                id
+            } else {
+                let id = audio.file_tree.allocate_sound_object();
+                let file = audio.file_tree.resolve(&logical);
+                let data = match decode_clip(&file) {
+                    Ok(clip) => SoundAssetData::Decoded(clip),
+                    Err(error) => {
+                        eprintln!("Failed loading sound from {}: {error}", file.display());
+                        SoundAssetData::Empty
+                    }
+                };
+                audio.register_sound(id, &logical, data);
+                id
+            };
+            let stem = Path::new(&logical).file_stem().unwrap().to_string_lossy();
+            audio.sound_names.entry(stem.into_owned()).or_insert(id);
+            audio.sound_names.insert(name, id);
+        }
+        audio.file_tree.bind_random_sounds(&audio.sound_names);
         SoundPriority::default().init(&mut audio);
         eprintln!(
             "[Audio] CPAL output: {} / {} Hz / {} channels; {} music, {} sounds",
@@ -1113,26 +1137,16 @@ impl NativeAudio {
         Ok(id)
     }
 
-    fn register_sound(&mut self, path: &Path, logical: &str) -> AudioResult<SoundId> {
-        let bytes: Arc<[u8]> = fs::read(path)?.into();
-        let decoder = Decoder::new(Cursor::new(bytes))?;
-        let sample_rate = decoder.sample_rate();
-        let samples: Arc<[f32]> =
-            UniformSourceIterator::new(decoder.convert_samples::<f32>(), 2, sample_rate)
-                .collect::<Vec<_>>()
-                .into();
-        let duration = samples.len() as f32 / (sample_rate as f32 * 2.0);
-        let id = self.next_sound;
-        self.next_sound += 1;
+    fn register_sound(&mut self, id: SoundId, logical: &str, data: SoundAssetData) {
+        let inspected_duration = match &data {
+            SoundAssetData::Decoded(clip) => Some(clip.duration),
+            _ => None,
+        };
         self.sounds.insert(
             id,
             SoundAsset {
-                inspected_duration: Some(duration),
-                data: SoundAssetData::Decoded(Clip {
-                    samples,
-                    sample_rate,
-                    duration,
-                }),
+                inspected_duration,
+                data,
                 ui: Path::new(logical)
                     .parent()
                     .and_then(Path::file_name)
@@ -1148,27 +1162,33 @@ impl NativeAudio {
             },
         );
         self.sound_names.insert(logical.to_owned(), id);
-        Ok(id)
     }
 
     pub fn music_id(&self, name: &str) -> MusicId {
         self.music_names[name]
     }
     pub fn sound_id(&self, name: &str) -> SoundId {
+        if name.starts_with('/') {
+            return self.file_tree.random_sound_id(name).unwrap();
+        }
         self.sound_names[name]
     }
     /// GlobalVars.init exposes the registered file stems, not the full asset
     /// paths or the unloaded Sounds.none and Sounds.unset objects.
     pub(crate) fn register_logic_sounds(&self, globals: &mut mindustry::logic::GlobalVars) {
         for (name, &id) in &self.sound_names {
-            if id >= 0 && !name.contains('/') {
-                globals.put_number(&format!("@sfx-{name}"), f64::from(id), false);
+            if !name.contains('/') && self.sounds.contains_key(&id) {
+                let registered = self.registered_sound_id(id);
+                globals.put_number(&format!("@sfx-{name}"), f64::from(registered), false);
             }
         }
     }
     /// ContentParser.Sound resolves unknown names to Sounds.none; preserve that
     /// behavior for inline effects whose asset-manager lookup happens here.
     pub fn loaded_sound_id(&self, name: &str) -> Option<SoundId> {
+        if name.starts_with('/') {
+            return self.file_tree.random_sound_id(name);
+        }
         let id = self.sound_names.get(name).copied()?;
         self.sounds.contains_key(&id).then_some(id)
     }
@@ -1304,6 +1324,7 @@ impl NativeAudio {
             *self.ambient_environment.offsets.write().unwrap() = self
                 .sounds
                 .iter()
+                .filter(|(id, _)| **id >= 0)
                 .map(|(&id, sound)| (id, sound.falloff_offset))
                 .collect();
             if let Some(thread) = &self.ambient_thread {
@@ -1454,7 +1475,15 @@ impl NativeAudio {
         }
         let index = random.random_int_max(names.len() as i32 - 1) as usize;
         let sound = self.sound_id(&names[index]);
-        self.play_sound(sound, volume, pitch, self.calc_pan(-1, x, y), false, true)
+        self.play_sound_on_bus(
+            sound,
+            volume,
+            pitch,
+            self.calc_pan(-1, x, y),
+            false,
+            true,
+            false,
+        )
     }
 
     pub fn play_sound(
@@ -1474,7 +1503,7 @@ impl NativeAudio {
         if sound == -1 || sound == -2 {
             return -1;
         }
-        let ui_bus = self.sounds[&sound].ui;
+        let ui_bus = !self.file_tree.is_random_sound(sound) && self.sounds[&sound].ui;
         self.play_sound_on_bus(sound, volume, pitch, pan, looping, check_frame, ui_bus)
     }
 
@@ -1488,6 +1517,13 @@ impl NativeAudio {
         check_frame: bool,
         ui_bus: bool,
     ) -> i32 {
+        // Sound.at has already culled inaudible parents. RandomSound forwards
+        // the parent's bus and checkFrame to the selected child, so calls
+        // through different groups still share the child's last voice.
+        let sound = self.file_tree.sound_for_playback(sound, &self.sound_names);
+        if matches!(sound, -1 | -2) {
+            return -1;
+        }
         let now = Instant::now();
         let asset = self.sounds.get_mut(&sound).unwrap();
         if let SoundAssetData::Lazy(path) = &asset.data {
@@ -1633,7 +1669,7 @@ impl SoundBackend for NativeAudio {
         } else {
             sound
         };
-        let offset = if sound == -1 || sound == -2 {
+        let offset = if sound < 0 {
             0.0
         } else {
             self.sounds[&sound].falloff_offset

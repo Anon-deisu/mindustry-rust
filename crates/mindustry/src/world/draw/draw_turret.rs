@@ -75,10 +75,10 @@ impl DrawTurret {
         b: &Building,
     ) -> Option<ContentValue> {
         match config {
-            TurretDefinition::Item(_) => state.ammo.last().map(|entry| {
+            TurretDefinition::Item(_) => state.current_item().map(|id| {
                 ContentValue::Other(ContentKey {
                     content_type: ContentType::Item,
-                    id: entry.item,
+                    id,
                 })
             }),
             TurretDefinition::Liquid(_) | TurretDefinition::ContinuousLiquid(_) => b

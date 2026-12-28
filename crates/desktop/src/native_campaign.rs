@@ -5,7 +5,6 @@
 // Source: reference/Mindustry/core/src/mindustry/core/UI.java (loadAnd)
 //! Native campaign commands borrow the application's one simulation and persistence graph.
 use mindustry::{
-    ai::BaseRegistry,
     arc::settings::SettingValue,
     content::{Blocks, Loadouts, Planets},
     core::{
@@ -14,13 +13,10 @@ use mindustry::{
         sector_loader::{SectorLoadEnvironment, SectorLoader},
     },
     entities::UnitCombatAccess,
-    game::saves::SaveBackend,
-    game::{
-        SchematicBlockKind,
-        event_type::{
-            PlayEvent, ResetEvent, SectorLaunchEvent, SectorLaunchLoadoutEvent, Trigger, WaveEvent,
-        },
+    game::event_type::{
+        PlayEvent, ResetEvent, SectorLaunchEvent, SectorLaunchLoadoutEvent, Trigger, WaveEvent,
     },
+    game::saves::SaveBackend,
     net::world_reloader::WorldReloader,
     type_::{ItemSeq, SectorId},
     ui::{
@@ -41,11 +37,7 @@ use mindustry::{
         },
     },
 };
-use std::{
-    cell::{Cell, RefCell},
-    io,
-    rc::Rc,
-};
+use std::{cell::Cell, io, rc::Rc};
 
 enum SectorListener {
     LaunchDestination,
@@ -138,13 +130,9 @@ impl super::Application {
                 context.players.add(local);
                 context.set_state(events, State::Playing)
             }));
-        let mut bases = BaseRegistry::new();
-        bases.load(
-            &self.config.assets,
-            &self.logic.world,
-            &self.content,
-            |reference| SchematicBlockKind::for_block(self.logic.world.resolve_block(reference)),
-        )?;
+        self.logic
+            .load_ai_bases(&self.config.assets, &self.content)?;
+        mindustry::ai::RtsAI::register_build_damage(&self.simulation_events);
         // These are the same schematic objects, not a second loadout library.
         let loadouts = Loadouts {
             basic_shard: Rc::clone(&self.loadouts.basic_shard),
@@ -154,7 +142,7 @@ impl super::Application {
         };
         self.native_campaign.loader = Some(SectorLoader::new(
             &self.planets.all,
-            Rc::new(RefCell::new(bases)),
+            Rc::clone(&self.logic.bases),
             loadouts,
         ));
         Ok(())
@@ -987,7 +975,7 @@ impl super::Application {
                             &mut mindustry::entities::UnitCombatAccess::new(&mut logic.units),
                             &mut frame, registry, default_team, wave_team, |filter, world, combat, access, frame| {
                             mindustry::world::blocks::logic::runtime::LogicRuntime::run_map_filter(
-                                filter, world, &mut *access.world, combat, frame, 1.0,
+                                filter, world, &mut *access.world, combat, &mut logic.weather, frame, 1.0,
                             ).map(|_| ()).map_err(|error| error.to_string())
                         }).map_err(io::Error::other)
                     })
@@ -1276,9 +1264,12 @@ impl super::Application {
                     .world
                     .resolve_building_ref(access.world, &reference, None);
                 if logic.world.building_is_valid(building) {
-                    logic
-                        .world
-                        .update_building_proximity_ref(&reference, &mut access, &mut frame);
+                    logic.world.update_building_proximity_ref(
+                        &reference,
+                        &mut logic.combat,
+                        &mut access,
+                        &mut frame,
+                    )?;
                 }
             }
             let team = frame

@@ -149,30 +149,13 @@ impl LogisticsState {
             }
             Self::Conveyor(state) => state.handle_item_building(build, -1, item),
             Self::Router(state) => {
-                build.handle_item(item);
-                state.last_item = Some(item);
-                state.time = 0.0;
-                state.last_input = Some(build.tile);
+                let input = build.tile_ref_opt().cloned();
+                state.handle_item_building(build, input, item);
             }
             Self::Duct(state) => state.handle_item_building(build, -1, item),
-            Self::DuctRouter(state) => {
-                state.current = Some(item);
-                state.progress = -1.0;
-                build.handle_item(item);
-                build.no_sleep();
-            }
-            Self::StackRouter(state) => {
-                state.router.current = Some(item);
-                state.router.progress = -1.0;
-                build.handle_item(item);
-                build.no_sleep();
-            }
-            Self::OverflowDuct(state) => {
-                state.current = Some(item);
-                state.progress = -1.0;
-                build.handle_item(item);
-                build.no_sleep();
-            }
+            Self::DuctRouter(state) => state.handle_item_building(build, item),
+            Self::StackRouter(state) => state.router.handle_item_building(build, item),
+            Self::OverflowDuct(state) => state.handle_item_building(build, item),
             // Both source overrides explicitly do nothing for source == this.
             Self::DuctJunction(_) | Self::OverflowGate => {}
             Self::Junction(_) | Self::Sorter(_) => {

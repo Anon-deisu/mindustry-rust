@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/ai/RtsAI.java
 use super::{
-    ControlPathGrid, WaveSpawnEvent, WorldPathfinder,
+    ControlPathGrid, WorldPathfinder,
     base_builder_ai::{core_unit_type, spawn_core_unit},
     types::{AiContext, ControllerState, command_target::CommandTarget},
 };
@@ -24,8 +24,7 @@ pub struct RtsContext<'a> {
     pub paths: &'a WorldPathfinder,
     pub combat: &'a CombatWorld,
     pub fog: &'a FogControl,
-    pub spawns: &'a [Vec2],
-    pub avoidance: Option<&'a [i32]>,
+    pub spawns: &'a [TilePosition],
     pub delta: f32,
 }
 impl RtsContext<'_> {
@@ -38,7 +37,7 @@ impl RtsContext<'_> {
             combat: self.combat,
             fog: self.fog,
             spawns: self.spawns,
-            avoidance: self.avoidance,
+            avoidance: units.ai.avoidance.visible_avoidance(),
             time: world.time,
             delta: self.delta,
         }
@@ -70,6 +69,7 @@ impl std::fmt::Display for RtsError {
 }
 impl std::error::Error for RtsError {}
 
+#[derive(Debug)]
 pub struct RtsAI {
     pub team: TeamId,
     timer: Interval,
@@ -100,7 +100,29 @@ impl RtsAI {
         }
     }
 
-    /// Call from the source BuildDamageEvent listener for the building's team AI.
+    pub fn register_build_damage(events: &crate::core::simulation_events::SimulationEventBus) {
+        use crate::{
+            arc::events::EventListener, core::simulation_events::SimulationEvents,
+            game::event_type::BuildDamageEvent,
+        };
+        events.on(&EventListener::<SimulationEvents, BuildDamageEvent>::new(
+            |_, context, event| {
+                let reference = event.build.as_ref().unwrap();
+                let team = context.building(reference).team;
+                if let Some(ai) = context
+                    .state
+                    .teams
+                    .get(team)
+                    .and_then(|data| data.rts_ai.as_ref())
+                {
+                    ai.borrow_mut()
+                        .build_damaged(reference.clone(), context.state);
+                }
+                Ok(())
+            },
+        ));
+    }
+
     pub fn build_damaged(&mut self, handle: BuildingRef, state: &GameState) {
         if state.rules.teams.get(self.team).rts_ai {
             self.damaged_set.add(handle);
@@ -113,10 +135,7 @@ impl RtsAI {
         units: &mut UnitWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         combat: &CombatWorld,
-        spawns: &[Vec2],
-        avoidance: Option<&[i32]>,
         delta: f32,
-        _effects: &mut Vec<WaveSpawnEvent>,
     ) -> std::io::Result<()> {
         if self.timer.get(0, 120.0, world.time) {
             let rts = RtsContext {
@@ -124,8 +143,7 @@ impl RtsAI {
                 paths: frame.paths,
                 combat,
                 fog: frame.fog,
-                spawns,
-                avoidance,
+                spawns: frame.spawner.get_spawns(),
                 delta,
             };
             self.assign_squads(world, units, &rts)
@@ -231,7 +249,7 @@ impl RtsAI {
             x += unit.x;
             y += unit.y;
             health += unit.health;
-            dps += definition.dps_estimate.get();
+            dps += units.estimate_dps(unit.type_id, &combat.bullet_types);
         }
         x /= squad.len() as f32;
         y /= squad.len() as f32;
@@ -545,7 +563,7 @@ impl RtsAI {
                 <= definition.max_range + 50.0
             {
                 health += unit.health;
-                dps += definition.dps_estimate.get();
+                dps += units.estimate_dps(unit.type_id, &combat.bullet_types);
             }
         }
         let other_time = if Mathf::zero_tolerance(self_dps, 0.001) {

@@ -34,11 +34,10 @@ impl OverflowGateBuild {
         flip: bool,
         item_context: ItemContext<'_>,
     ) -> Option<K> {
-        let incoming = world.facing_direction(source, position);
-        if incoming == -1 {
+        let direction = world.relative_to_edge(position, source);
+        if direction == -1 {
             return None;
         }
-        let direction = (incoming + 2) % 4;
         let b = world.building(position);
         let from_instant = world.block(&world.building(source).block).instant_transfer;
         let can_accept = |id: K| {

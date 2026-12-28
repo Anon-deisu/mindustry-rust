@@ -1124,7 +1124,7 @@ impl World {
         delta: f32,
         mut detached_unit: Option<&mut Unit>,
     ) -> std::io::Result<()> {
-        let update = super::reactor_runtime::with_reactor_detached(
+        let pass = super::reactor_runtime::with_reactor_detached(
             self,
             access,
             receiver,
@@ -1133,11 +1133,27 @@ impl World {
                 building.update_time_scale(delta);
                 let mut consumption = ConsumptionState::base(building);
                 consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
-                building.update_consumption(block, delta, consumption, content);
-                building.enabled || !block.no_update_disabled
+                building.update_consumption(block, delta, consumption, content)
             },
         );
-        if update {
+        if let Some(pass) = pass {
+            pass.finish(
+                self,
+                combat,
+                access,
+                frame,
+                detached_unit.as_deref_mut(),
+                None,
+            )?;
+        }
+        let building = crate::world::blocks::defense::block_unit_world::resolve_building(
+            self,
+            access,
+            receiver,
+            detached_unit.as_deref(),
+            None,
+        );
+        if building.enabled || !self.resolve_block(&building.block).no_update_disabled {
             self.update_thermal_generator_ref_with_detached(
                 combat,
                 access,

@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/world/blocks/power/BeamNode.java
-// Source: core/src/mindustry/world/Block.java (drawPotentialLinks, beam-node branch)
+// Source: core/src/mindustry/world/Block.java (drawPotentialLinks)
 use crate::{
     TeamId,
     arc::math::geom::Point2,
@@ -105,6 +105,35 @@ pub fn draw_potential_links(
     let Some(tile) = world.tile(x, y) else {
         return;
     };
+    let (center_x, center_y) = (
+        x as f32 * TILE_SIZE + block.offset,
+        y as f32 * TILE_SIZE + block.offset,
+    );
+    super::placement_callbacks::each_node_link(
+        world,
+        access,
+        &tile.object_ref(),
+        &block.reference(),
+        team,
+        |reference| {
+            let other = super::super::defense::block_unit_world::resolve_building(
+                world, access, reference, None, None,
+            );
+            let definition = world.logistics.definitions[&other.block.object_id()].borrow();
+            let node = world.resolve_block(&other.block);
+            let laser = super::render::power_node_regions(&definition, node, regions);
+            definition.power_node().unwrap().draw_place_link(
+                [center_x, center_y],
+                block.size,
+                other,
+                node.size,
+                opacity,
+                &laser,
+                lod,
+                draw,
+            );
+        },
+    );
     super::beam_node::get_node_links(
         world,
         access,
@@ -122,13 +151,9 @@ pub fn draw_potential_links(
             let node = world.resolve_block(&other.block);
             draw.color = config.laser_color1;
             draw.color.a = opacity * 0.5;
-            let (x2, y2) = (
-                x as f32 * TILE_SIZE + block.offset,
-                y as f32 * TILE_SIZE + block.offset,
-            );
-            let distance = (other.x - x2).abs().max((y2 - other.y).abs()) / TILE_SIZE;
+            let distance = (other.x - center_x).abs().max((center_y - other.y).abs()) / TILE_SIZE;
             if distance > (1 + node.size / 2) as f32 {
-                let direction = Tile::relative_float(other.x, other.y, x2, y2) as usize;
+                let direction = Tile::relative_float(other.x, other.y, center_x, center_y) as usize;
                 let (dx, dy) = DIRECTIONS[direction];
                 let offset = TILE_SIZE / 2.0 * node.size as f32;
                 let end = offset + distance * TILE_SIZE

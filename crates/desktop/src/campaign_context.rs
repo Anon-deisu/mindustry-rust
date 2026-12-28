@@ -218,6 +218,7 @@ pub struct DesktopCampaignHooks<'a> {
     pub fog_renderer: &'a mut FogRenderer,
     pub local_player_id: EntityId,
     pub command_selection: mindustry::input::CommandSelection,
+    pub(super) mobile_input: Option<&'a mut super::native_mobile_input::NativeMobileInput>,
     pub world_ui: WorldUiReset<'a>,
     pub effect_viewport: Option<mindustry::graphics::Viewport>,
 }
@@ -320,7 +321,11 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_> {
     ) -> io::Result<()> {
         if let Some(client) = client {
             let player = logic.players.player_mut(client.player_id);
-            client.input.reset(player);
+            if let Some(mobile) = &mut self.mobile_input {
+                mobile.reset(client.input, player);
+            } else {
+                client.input.reset(player);
+            }
             player
                 .reset(&mut logic.world, &mut logic.units, &logic.state.rules)
                 .map_err(io::Error::other)?;

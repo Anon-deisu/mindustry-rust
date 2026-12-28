@@ -11,80 +11,18 @@ use crate::{
     arc::{
         graphics::Color,
         math::{Mathf, geom::Geometry},
-        util::strings,
     },
     core::World,
     entities::UnitWorld,
     graphics::{
         DrawList, Drawf, Pal,
-        draw::{FontKind, RegionSource, TextureRegion, align},
+        block_placement::BlockPlacement,
+        draw::{RegionSource, TextureRegion},
     },
-    ui::Bundle,
     world::{Block, Building, TILE_SIZE, draw::sprite},
 };
 
-/// Cursor preview in world coordinates. The host measures the same outline
-/// font used by the renderer at FontData scale 1 / 4 / Scl.
-pub struct ProductionPlacement<'a> {
-    pub world: &'a World,
-    pub block: &'a Block,
-    pub x: i32,
-    pub y: i32,
-    pub rotation: i32,
-    pub valid: bool,
-    pub bundle: &'a Bundle,
-    pub pixelate: bool,
-    pub measure: &'a dyn Fn(&str) -> [f32; 2],
-}
-
-impl ProductionPlacement<'_> {
-    fn center(&self) -> (f32, f32) {
-        (
-            self.x as f32 * TILE_SIZE + self.block.offset,
-            self.y as f32 * TILE_SIZE + self.block.offset,
-        )
-    }
-
-    fn text(&self, draw: &mut DrawList, text: &str, valid: bool) -> f32 {
-        if self.pixelate {
-            return 0.0;
-        }
-        let color = if valid { Pal::ACCENT } else { Pal::REMOVE };
-        let [width, height] = (self.measure)(text);
-        let (x, y) = self.center();
-        let y = y + self.block.size as f32 * TILE_SIZE / 2.0 + 3.0;
-        let integer = draw.text_integer_positions;
-        draw.text_integer_positions = false;
-        draw.color = color;
-        draw.text(
-            text,
-            [x, y + height + 1.0],
-            0.25,
-            0.0,
-            align::CENTER | align::TOP,
-            FontKind::Outline,
-        );
-        draw.text_integer_positions = integer;
-        let from = [x - width / 2.0 - 2.0, y - 1.0];
-        let to = [x + width / 2.0 + 1.5, y - 1.0];
-        draw.stroke = 2.0;
-        draw.color = Color::DARK_GRAY;
-        draw.line(from, to);
-        draw.stroke = 1.0;
-        draw.color = color;
-        draw.line(from, to);
-        draw.reset();
-        width
-    }
-
-    fn speed(&self, draw: &mut DrawList, key: &str, rate: f32, decimals: i32) -> f32 {
-        self.text(
-            draw,
-            &self.bundle.format(key, &[&strings::fixed(rate, decimals)]),
-            self.valid,
-        )
-    }
-
+impl BlockPlacement<'_> {
     fn icon(&self, draw: &mut DrawList, width: f32, icon: &TextureRegion, ratio: f32) {
         let (x, y) = self.center();
         let x = x - width / 2.0 - 4.0;
@@ -263,7 +201,7 @@ impl ProductionPlacement<'_> {
         self.text(draw, &text, self.valid);
     }
 
-    pub fn draw_place(
+    pub(crate) fn draw_production(
         &self,
         definition: &ProductionBlock,
         regions: &impl RegionSource,
@@ -404,6 +342,7 @@ mod tests {
     use crate::{
         graphics::draw::Primitive,
         type_::Item,
+        ui::Bundle,
         world::{BlockClass, BlockStore},
     };
 
@@ -434,7 +373,7 @@ mod tests {
         let mut bundle = Bundle::default();
         bundle.put("bar.drillspeed", "speed {0}");
         bundle.put("bar.drilltierreq", "tier");
-        let preview = ProductionPlacement {
+        let preview = BlockPlacement {
             world: &world,
             block: &block,
             x: 0,

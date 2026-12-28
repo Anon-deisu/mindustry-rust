@@ -404,10 +404,7 @@ impl BuildingConsumption {
                     }
                 }
                 Predicate::TurretItemAmmo(items) => {
-                    let current = dynamic::turret_state(logic, building)
-                        .ammo
-                        .last()
-                        .map(|entry| entry.item);
+                    let current = dynamic::turret_state(logic, building).current_item();
                     for (requirement, &item) in requirements.iter_mut().zip(items) {
                         requirement.image.valid = current == Some(item);
                     }

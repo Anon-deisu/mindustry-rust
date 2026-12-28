@@ -105,6 +105,7 @@ pub struct Logic {
     pub effects: crate::entities::effect::EffectSystem,
     pub pathfinder: WorldPathfinder,
     pub spawner: WaveSpawner,
+    pub bases: std::rc::Rc<std::cell::RefCell<crate::ai::BaseRegistry>>,
     pub weather: WeatherWorld,
     pub fog: FogControl,
     pub fog_render_events: Vec<FogEvent>,
@@ -168,6 +169,7 @@ impl Logic {
             effects,
             pathfinder,
             spawner: WaveSpawner::new(),
+            bases: Default::default(),
             weather: WeatherWorld::default(),
             fog: FogControl::default(),
             fog_render_events: Vec::new(),
@@ -795,14 +797,10 @@ impl Logic {
             self.sync_runtime_rules();
             if !self.network_client && !self.state.is_editor() {
                 self.update_weather(delta);
-                self.fill_core_items();
+                self.update_team_ai(delta, services)?;
             }
 
             if !self.state.is_editor() {
-                let environment = crate::game::objective_runtime::ObjectiveEnvironment {
-                    selected_units: services.command_selection.clone(),
-                    weather: &self.weather.definitions,
-                };
                 let mut frame = UnitFrameContext {
                     state: &mut self.state,
                     paths: &mut self.pathfinder,
@@ -817,8 +815,8 @@ impl Logic {
                     &mut self.world,
                     &mut self.units,
                     &mut self.combat,
+                    &mut self.weather,
                     &mut frame,
-                    &environment,
                     delta,
                 )?;
                 for event in events {
@@ -1193,9 +1191,10 @@ impl Logic {
             runtime.prepare_frame(
                 &mut self.world,
                 &self.units,
+                &self.combat,
                 &self.state,
                 &mut self.pathfinder,
-                delta,
+                &self.spawner,
             );
             self.units.ai = runtime;
         }
@@ -1271,43 +1270,6 @@ impl Logic {
                     duration,
                     wind,
                 );
-            }
-        }
-    }
-
-    fn fill_core_items(&mut self) {
-        let planet = self.state.get_planet();
-        for team in self.state.teams.active.clone() {
-            if !self.state.rules.teams.get(team).fill_items {
-                continue;
-            }
-            let Some(reference) = self.state.teams.cores(team).first() else {
-                continue;
-            };
-            let capacity = crate::world::blocks::storage::core_lifecycle::core_state_in_world(
-                &self.world,
-                &self.units,
-                reference,
-            )
-            .storage_capacity;
-            let items: Vec<_> = self
-                .world
-                .items
-                .iter()
-                .filter(|item| {
-                    item.is_on_planet(Some(planet), crate::content::Planets::SUN)
-                        && !item.is_hidden()
-                })
-                .map(|item| item.id)
-                .collect();
-            let inventory = self
-                .world
-                .resolve_building_ref_mut(&mut self.units, reference, None)
-                .items
-                .as_mut()
-                .unwrap();
-            for item in items {
-                inventory.set(item, capacity);
             }
         }
     }
@@ -1500,6 +1462,45 @@ impl Logic {
         self.pathfinder.pathfinder.update(Some(MAX_UPDATE));
     }
 
+    fn finish_building_consumption(
+        &mut self,
+        id: crate::EntityId,
+        pass: Option<Box<crate::world::consumers::ConsumptionPass>>,
+        services: &mut RuntimeServices<'_>,
+    ) -> io::Result<Option<crate::world::BuildingRef>> {
+        let building = if let Some(pass) = pass {
+            let receiver = pass.receiver.clone();
+            let mut frame = UnitFrameContext {
+                state: &mut self.state,
+                paths: &mut self.pathfinder,
+                fog: &mut self.fog,
+                players: &mut self.players,
+                effects: &mut self.effects,
+                spawner: &mut self.spawner,
+                unit_physics: &mut self.physics,
+                services,
+            };
+            pass.finish(
+                &mut self.world,
+                &mut self.combat,
+                &mut crate::entities::UnitCombatAccess::new(&mut self.units),
+                &mut frame,
+                None,
+                None,
+            )?;
+            // Building.update re-reads enabled on the same receiver after
+            // synchronous damage. Its current owner may now be a payload.
+            self.world
+                .resolve_building_ref(&self.units, &receiver, None)
+        } else {
+            &self.world.buildings[&id]
+        };
+        Ok(
+            (building.enabled || !self.world.resolve_block(&building.block).no_update_disabled)
+                .then(|| building.object_ref()),
+        )
+    }
+
     fn update_buildings(
         &mut self,
         delta: f32,
@@ -1577,30 +1578,29 @@ impl Logic {
                 let mut consumption = ConsumptionState::base(building);
                 consumption.cheating = self.state.rules.teams.get(building.team).cheat;
                 consumption.should_consume = body.borrow().should_consume(building);
-                building.update_consumption(
+                let pass = building.update_consumption(
                     block, delta, consumption,
                     ConsumerContext { items: &self.world.items, liquids: &self.world.liquids },
                 );
-                if building.enabled || !block.no_update_disabled {
+                if let Some(receiver) = self.finish_building_consumption(id, pass, services)? {
                     let mut frame = UnitFrameContext {
                         state: &mut self.state, paths: &mut self.pathfinder, fog: &mut self.fog,
                         players: &mut self.players, effects: &mut self.effects, spawner: &mut self.spawner,
                         unit_physics: &mut self.physics, services,
                     };
-                    crate::world::blocks::units::CargoRuntime::update_tile(
-                        &mut self.world, &mut self.units, &mut self.combat, &mut frame, id, delta,
+                    crate::world::blocks::units::CargoRuntime::update_tile_ref(
+                        &mut self.world, &mut self.units, &mut self.combat, &mut frame, &receiver, delta,
                     ).map_err(io::Error::other)?;
                 }
             } else if self.world.payloads.definitions.contains_key(&block_object) {
-                crate::world::blocks::payloads::PayloadRuntime::update_consumption(
+                let pass = crate::world::blocks::payloads::PayloadRuntime::update_consumption(
                     &mut self.world,
                     &self.units,
                     id,
                     delta,
                     &self.state,
                 );
-                let building = &self.world.buildings[&id];
-                if building.enabled || !self.world.resolve_block(&block_ref).no_update_disabled {
+                if let Some(receiver) = self.finish_building_consumption(id, pass, services)? {
                     let mut frame = UnitFrameContext {
                         state: &mut self.state,
                         paths: &mut self.pathfinder,
@@ -1611,13 +1611,14 @@ impl Logic {
                         unit_physics: &mut self.physics,
                         services,
                     };
-                    let result = crate::world::blocks::payloads::PayloadRuntime::update_one(
+                    let result = crate::world::blocks::payloads::PayloadRuntime::update_one_ref(
                         &mut self.world,
                         &mut self.units,
                         &mut self.combat,
                         &mut frame,
-                        id,
+                        &receiver,
                         delta,
+                        None,
                     );
                     result.map_err(io::Error::other)?;
                 }
@@ -1642,7 +1643,7 @@ impl Logic {
                     content,
                     consumption,
                 );
-                {
+                let pass = {
                     let definition = self.world.logistics.definitions.get(&block_object).map(|definition| definition.borrow());
                     if let Some(crate::world::blocks::distribution::runtime::LogisticsBlock::VariableReactor(config)) = definition.as_deref() {
                         let crate::world::blocks::distribution::runtime::LogisticsState::VariableReactor(state) =
@@ -1651,12 +1652,16 @@ impl Logic {
                         building.update_consumption_with_multiplier(
                             block, delta, consumption, content,
                             |building| state.update_efficiency_multiplier(config, building, delta),
-                        );
+                        )
                     } else {
-                        building.update_consumption(block, delta, consumption, content);
+                        building.update_consumption(block, delta, consumption, content)
                     }
-                }
-                if building.enabled || !block.no_update_disabled {
+                };
+                // Position-based updates must still belong to this receiver,
+                // not to a replacement installed by a destruction listener.
+                if let Some(receiver) = self.finish_building_consumption(id, pass, services)?
+                    && self.world.buildings.get(&id).is_some_and(|b| b.reference == receiver)
+                {
                     if self.world.construction.states.contains_key(&id) {
                         let mut frame = UnitFrameContext {
                             state: &mut self.state,
@@ -1743,35 +1748,6 @@ impl Logic {
                     &mut frame,
                     liquid_context,
                 )?;
-            }
-            let mut changed = Vec::new();
-            self.world.defense.turrets.events.retain(|event| {
-                if let crate::world::blocks::defense::turrets::turret::TurretEvent::FogChanged(id) =
-                    event
-                {
-                    changed.push(*id);
-                    false
-                } else {
-                    true
-                }
-            });
-            for changed in changed {
-                if let Some(building) = self.world.buildings.get(&changed) {
-                    let event = FogEvent::new(
-                        building.tile_x(),
-                        building.tile_y(),
-                        crate::arc::math::Mathf::round(self.world.fog_radius(changed)),
-                        building.team,
-                    );
-                    let render_events = &mut self.fog_render_events;
-                    self.fog.force_update(
-                        building.team,
-                        event,
-                        &self.state.rules,
-                        (!self.units.headless).then_some(self.player_team),
-                        |event| render_events.push(event),
-                    );
-                }
             }
             self.dispatch_environment_triggers();
         }

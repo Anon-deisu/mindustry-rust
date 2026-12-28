@@ -32,6 +32,7 @@ impl std::error::Error for ScriptError {}
 pub struct Scripts {
     context: Context,
     errored: bool,
+    global_loaded: bool,
     current_mod: Option<String>,
     event_hub: HostEventHub,
 }
@@ -41,10 +42,11 @@ impl Scripts {
         let mut context = Context::default();
         context
             .eval(Source::from_bytes(include_str!("scripts_bootstrap.js")))
-            .map_err(|error| script_error("global.js", error))?;
+            .map_err(|error| script_error("scripts_bootstrap.js", error))?;
         let mut scripts = Self {
             context,
             errored: false,
+            global_loaded: false,
             current_mod: None,
             event_hub: HostEventHub::default(),
         };
@@ -54,6 +56,46 @@ impl Scripts {
                 .map_err(|error| script_error("native-host", error))?;
         }
         Ok(scripts)
+    }
+    /// Scripts.java loads the generated global.js once in the shared realm,
+    /// before evaluating any mod. Its class aliases require the live host.
+    pub fn load_global(
+        &mut self,
+        assets: &Path,
+        runtime: &mut dyn HostRuntime,
+    ) -> Result<(), ScriptError> {
+        if self.global_loaded {
+            return Err(ScriptError {
+                file: "global.js".into(),
+                message: "Global script is already loaded in this realm".into(),
+            });
+        }
+        let result = script_host::with_runtime(runtime, || self.eval_global(assets));
+        if result.is_err() {
+            self.errored = true;
+        } else {
+            self.global_loaded = true;
+        }
+        result
+    }
+    pub fn global_loaded(&self) -> bool {
+        self.global_loaded
+    }
+    fn eval_global(&mut self, assets: &Path) -> Result<(), ScriptError> {
+        let path = assets.join("scripts/global.js");
+        let source = fs::read_to_string(&path).map_err(|error| ScriptError {
+            file: path.display().to_string(),
+            message: error.to_string(),
+        })?;
+        let source = call_global(
+            &mut self.context,
+            "__prepareGlobalScript",
+            &[JsString::from(source).into()],
+        )
+        .and_then(|value| value.to_string(&mut self.context))
+        .map_err(|error| script_error("global.js", error))?;
+        self.eval(&source.to_std_string_escaped(), "global.js")
+            .map(|_| ())
     }
     pub fn context(&mut self) -> &mut Context {
         &mut self.context
@@ -301,5 +343,150 @@ fn script_error(file: &str, error: JsError) -> ScriptError {
     ScriptError {
         file: file.into(),
         message: error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        arc::settings::Settings,
+        content::ContentRegistry,
+        core::{Logic, World, logic::LogicEvent},
+        game::event_type::Trigger,
+        ui::Bundle,
+        world::{Block, BlockClass, BlockStore},
+    };
+
+    #[test]
+    fn global_script_runs_in_the_shared_host_realm() {
+        let root = std::env::temp_dir().join(format!("mindustry-global-{}", uuid::Uuid::new_v4()));
+        let file = root.join("scripts/global.js");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(
+            &file,
+            r#""use strict";
+let modName = "none"
+let scriptName = "base.js"
+const run = method => new java.lang.Runnable(){run: method}
+const cons = method => new Cons(){get: method}
+const print = value => Vars.mods.getScripts().log(modName + "/" + scriptName, value)
+const Arrays = Packages.java.util.Arrays
+Call = Packages.mindustry.gen.Call
+importPackage(Packages.arc.graphics.g2d)
+importPackage(Packages.mindustry.world.blocks.defense.turrets)
+const WaveEvent = Packages.mindustry.game.EventType.WaveEvent
+const Trigger = Packages.mindustry.game.EventType.Trigger
+const generated = [Call === Packages.mindustry.gen.Call, WaveEvent === EventType.WaveEvent]
+"#,
+        )
+        .unwrap();
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 0);
+        let mut scripts = Scripts::new().unwrap();
+        let registry = ContentRegistry::new();
+        let mut settings = Settings::new();
+        let bundle = Bundle::default();
+        let mut cursor = 0;
+        let mut host = script_host::GameHost::new(
+            &mut logic,
+            &registry,
+            &mut settings,
+            &bundle,
+            None,
+            None,
+            true,
+            scripts.event_hub(),
+            &mut cursor,
+        );
+        scripts.load_global(&root, &mut host).unwrap();
+        assert!(scripts.global_loaded());
+        let result = scripts.run_console_with_runtime(
+            "__scriptContext('test', 'main.js');
+             Events.run(Trigger.update, run(() => print('update')));
+             Events.on(WaveEvent, cons(e => print('wave')));
+             generated",
+            &mut host,
+        );
+        assert_eq!(result, "[true, true]");
+        host.logic.events.push(LogicEvent::Trigger(Trigger::Update));
+        host.logic.events.push(LogicEvent::Wave);
+        scripts.pump_events(&mut host).unwrap();
+        let logs = scripts.take_logs().unwrap();
+        assert_eq!(logs.len(), 2);
+        assert_eq!(logs[0].source, "test/main.js");
+        assert_eq!(logs[0].message, "update");
+        assert_eq!(logs[1].message, "wave");
+
+        let mod_root = root.join("mods/demo");
+        fs::create_dir_all(mod_root.join("scripts")).unwrap();
+        fs::write(
+            mod_root.join("mod.json"),
+            r#"{"name":"demo","version":"1.0","minGameVersion":"149"}"#,
+        )
+        .unwrap();
+        fs::write(
+            mod_root.join("scripts/dep.js"),
+            "exports.increment = func(value => value + 1);",
+        )
+        .unwrap();
+        fs::write(
+            mod_root.join("scripts/main.js"),
+            r#"const dep = require("./dep");
+const values = newFloats(2);
+Arrays.fill(values, dep.increment.get(6));
+globalThis.modResult = [Arrays.toString(values), getRealClass(WaveEvent).name];
+print(modResult);
+Events.on(WaveEvent, cons(event => print(getRealClass(event).name)));
+"#,
+        )
+        .unwrap();
+        let mut mods = Mods::new(root.join("mods"), root.join("mods-cache"));
+        let mod_report = mods
+            .load(
+                host.settings,
+                &super::super::mods::ModLoadOptions {
+                    version: &crate::core::Version::custom(),
+                    headless: true,
+                    failed_to_launch: false,
+                    skip_mod_code: false,
+                    workshop_files: &[],
+                },
+            )
+            .unwrap();
+        assert!(mod_report.failures.is_empty(), "{mod_report:?}");
+        let scripts_report = scripts.load_mods_with_runtime(&mods, &mut host).unwrap();
+        assert!(scripts_report.failures.is_empty(), "{scripts_report:?}");
+        assert_eq!(
+            scripts.run_console_with_runtime("modResult", &mut host),
+            "[[7, 7], mindustry.game.EventType.WaveEvent]"
+        );
+        assert_eq!(
+            scripts.take_logs().unwrap()[0].message,
+            "[7, 7],mindustry.game.EventType.WaveEvent"
+        );
+        host.logic.events.push(LogicEvent::Wave);
+        scripts.pump_events(&mut host).unwrap();
+        let mod_event_logs = scripts.take_logs().unwrap();
+        assert_eq!(mod_event_logs.len(), 2);
+        assert_eq!(mod_event_logs[0].message, "wave");
+        assert_eq!(
+            mod_event_logs[1].message,
+            "mindustry.game.EventType.WaveEvent"
+        );
+
+        fs::write(&file, "throw new Error('asset error')").unwrap();
+        let mut failed = Scripts::new().unwrap();
+        let error = failed.load_global(&root, &mut host).unwrap_err();
+        assert!(failed.has_errored());
+        assert!(!failed.global_loaded());
+        assert_eq!(error.file, "global.js");
+        assert!(error.message.contains("asset error"), "{error}");
+        assert!(
+            failed.load_global(&root, &mut host).is_err(),
+            "the global realm should report its actual exception"
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 }

@@ -148,19 +148,22 @@ mod tests {
         };
         let mut state = ConsumptionState::base(&building);
         building.items.as_mut().unwrap().add(1, 1);
-        building.update_consumption(&block, 1.0, state, content);
+        let pass = building.update_consumption(&block, 1.0, state, content);
+        assert!(pass.is_none());
         assert_eq!(building.efficiency, 0.0);
         assert!(!building.should_consume_power);
         state.turret_ammo_ready = true;
         building.items.as_mut().unwrap().remove(1, 1);
-        building.update_consumption(&block, 1.0, state, content);
+        let pass = building.update_consumption(&block, 1.0, state, content);
+        assert!(pass.is_none());
         assert_eq!(building.efficiency, 1.0);
 
         block.remove_consumers(Consumer::is_item_filter);
         block.reinitialize_consumers(&items, &[]);
         assert_eq!(block.item_filter, [false, false]);
         state.turret_ammo_ready = false;
-        building.update_consumption(&block, 1.0, state, content);
+        let pass = building.update_consumption(&block, 1.0, state, content);
+        assert!(pass.is_none());
         assert_eq!(building.efficiency, 1.0);
     }
 
@@ -191,7 +194,8 @@ mod tests {
             let mut building = Building::new(&block, 1, (0, 2), 0);
             let state = ConsumptionState::base(&building);
             building.liquids.as_mut().unwrap().add(1, 0.5);
-            building.update_consumption(&block, 1.0, state, content);
+            let pass = building.update_consumption(&block, 1.0, state, content);
+            assert!(pass.is_none());
             assert_eq!(building.efficiency, if continuous { 1.0 } else { 0.5 });
             assert_eq!(
                 building.liquids.as_ref().unwrap().current_amount(),

@@ -1467,6 +1467,9 @@ impl Application {
             &self.logic.units,
             &self.ui.bundle,
         );
+        if self.ui.menu.platform.mobile {
+            self.draw_native_mobile_ui();
+        }
     }
 }
 

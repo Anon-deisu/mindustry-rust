@@ -5,7 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Android platform policies for the Rust Mindustry port"
+description = "Android launcher and JNI input for the Rust Mindustry port"
 
 [lib]
 path = "src/lib.rs"
+
+[dependencies]
+jni = "=0.21.1"
+mindustry.workspace = true

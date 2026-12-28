@@ -1,23 +1,52 @@
 // Source: core/src/mindustry/entities/comp/UnitComp.java
-//! Live-unit numeric, item, payload, and status sensors. Player/controller and
-//! build/mining sensors require their corresponding live component integration.
+//! Live-unit numeric, item, payload, controller and camera sensors.
 use super::{GlobalVars, LAccess, LVar, LogicObject};
 use crate::{
-    core::World,
-    entities::{PlayerWorld, unit_world::UnitWorld},
+    core::{World, runtime_context::UnitFrameContext},
+    entities::{unit_world::UnitWorld, units::unit_controller::UnitControllerKind},
     game::Team,
+    graphics::Viewport,
+    net::ConnectionStore,
     world::blocks::payloads::Payload,
 };
+
+fn camera(
+    controller: &UnitControllerKind,
+    sensor: LAccess,
+    connections: &ConnectionStore,
+    local: Option<Viewport>,
+) -> f64 {
+    let UnitControllerKind::Player(player) = controller else {
+        return 0.0;
+    };
+    let view = match connections.values().find(|c| c.player == Some(*player)) {
+        Some(connection) => Viewport {
+            x: connection.view_x,
+            y: connection.view_y,
+            width: connection.view_width,
+            height: connection.view_height,
+        },
+        None => local.unwrap(),
+    };
+    World::conv(match sensor {
+        LAccess::CameraX => view.x,
+        LAccess::CameraY => view.y,
+        LAccess::CameraWidth => view.width,
+        LAccess::CameraHeight => view.height,
+        _ => unreachable!(),
+    }) as f64
+}
+
 pub fn sense(
     units: &UnitWorld,
     reference: &crate::entities::unit_ref::UnitRef,
     property: &LogicObject,
     output: &mut LVar,
     world: &World,
-    rules: &crate::game::Rules,
-    players: &PlayerWorld,
-    _globals: &GlobalVars,
+    frame: &UnitFrameContext<'_, '_>,
 ) {
+    let rules = &frame.state.rules;
+    let players = &*frame.players;
     let unit = units.resolve_ref(world, reference, None);
     let def = &units.unit_type(unit.type_id);
     if let LogicObject::Block(reference) = property {
@@ -77,7 +106,6 @@ pub fn sense(
             return;
         }
         LAccess::Controller => {
-            use crate::entities::units::unit_controller::UnitControllerKind;
             output.setobj(if !unit.is_valid() {
                 None
             } else {
@@ -92,9 +120,10 @@ pub fn sense(
         }
         LAccess::Name => {
             let name = match &unit.controller {
-                crate::entities::units::unit_controller::UnitControllerKind::Player(id) => {
-                    players.players.get(id).and_then(|player| player.name.clone())
-                }
+                UnitControllerKind::Player(id) => players
+                    .players
+                    .get(id)
+                    .and_then(|player| player.name.clone()),
                 _ => None,
             };
             output.setobj(name.map(|name| LogicObject::string(&name)));
@@ -102,12 +131,10 @@ pub fn sense(
         }
         LAccess::SelectedBlock => {
             let block = match &unit.controller {
-                crate::entities::units::unit_controller::UnitControllerKind::Player(id) => {
-                    players
-                        .players
-                        .get(id)
-                        .and_then(|player| player.selected_block.clone())
-                }
+                UnitControllerKind::Player(id) => players
+                    .players
+                    .get(id)
+                    .and_then(|player| player.selected_block.clone()),
                 _ => None,
             };
             output.setobj(block.map(LogicObject::Block));
@@ -115,13 +142,11 @@ pub fn sense(
         }
         LAccess::PingText => {
             let text = match &unit.controller {
-                crate::entities::units::unit_controller::UnitControllerKind::Player(id) => {
-                    players.players.get(id).and_then(|player| {
-                        (player.ping_time > 0.0)
-                            .then(|| player.ping_text.clone())
-                            .flatten()
-                    })
-                }
+                UnitControllerKind::Player(id) => players.players.get(id).and_then(|player| {
+                    (player.ping_time > 0.0)
+                        .then(|| player.ping_text.clone())
+                        .flatten()
+                }),
                 _ => None,
             };
             output.setobj(text.map(|text| LogicObject::string(&text)));
@@ -157,16 +182,23 @@ pub fn sense(
         LAccess::Range => (def.max_range / 8.0) as f64,
         LAccess::ShootX => World::conv(unit.aim_x) as f64,
         LAccess::ShootY => World::conv(unit.aim_y) as f64,
-        LAccess::CameraX | LAccess::CameraY | LAccess::CameraWidth | LAccess::CameraHeight => 0.0,
+        LAccess::CameraX | LAccess::CameraY | LAccess::CameraWidth | LAccess::CameraHeight => {
+            camera(
+                &unit.controller,
+                *access,
+                &frame.services.net.connections,
+                frame.services.effect_viewport,
+            )
+        }
         LAccess::SelectedRotation => match &unit.controller {
-            crate::entities::units::unit_controller::UnitControllerKind::Player(id) => players
+            UnitControllerKind::Player(id) => players
                 .players
                 .get(id)
                 .map_or(0.0, |player| player.selected_rotation as f64),
             _ => 0.0,
         },
         LAccess::PingX => match &unit.controller {
-            crate::entities::units::unit_controller::UnitControllerKind::Player(id) => players
+            UnitControllerKind::Player(id) => players
                 .players
                 .get(id)
                 .filter(|player| player.ping_time > 0.0)
@@ -174,7 +206,7 @@ pub fn sense(
             _ => f64::NAN,
         },
         LAccess::PingY => match &unit.controller {
-            crate::entities::units::unit_controller::UnitControllerKind::Player(id) => players
+            UnitControllerKind::Player(id) => players
                 .players
                 .get(id)
                 .filter(|player| player.ping_time > 0.0)
@@ -207,17 +239,23 @@ pub fn sense(
             }
         }
         LAccess::Controlled => {
-            use crate::{
-                ai::types::ControllerState, entities::units::unit_controller::UnitControllerKind,
-            };
+            use crate::ai::types::ControllerState;
             if !unit.is_valid() {
                 0.0
             } else {
-                match &unit.controller{
-                UnitControllerKind::Logic(_)=>GlobalVars::CTRL_PROCESSOR as f64,
-                UnitControllerKind::Player(_)=>GlobalVars::CTRL_PLAYER as f64,
-                UnitControllerKind::Command=>if units.controller_ref(world, reference).is_some_and(|state|matches!(state,ControllerState::Command(command)if command.has_command())){GlobalVars::CTRL_COMMAND as f64}else{0.0},_=>0.0,
-            }
+                match &unit.controller {
+                    UnitControllerKind::Logic(_) => GlobalVars::CTRL_PROCESSOR as f64,
+                    UnitControllerKind::Player(_) => GlobalVars::CTRL_PLAYER as f64,
+                    UnitControllerKind::Command
+                        if matches!(
+                            units.controller_ref(world, reference),
+                            Some(ControllerState::Command(command)) if command.has_command()
+                        ) =>
+                    {
+                        GlobalVars::CTRL_COMMAND as f64
+                    }
+                    _ => 0.0,
+                }
             }
         }
         LAccess::Speed => (def.speed * 60.0 / 8.0 * unit.speed_multiplier) as f64,
@@ -233,4 +271,47 @@ pub fn sense(
         _ => f64::NAN,
     };
     output.setnum(value);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::NetConnection;
+
+    #[test]
+    fn camera_reads_the_controlling_players_view_in_tile_units() {
+        let mut sessions = ConnectionStore::default();
+        let mut remote = NetConnection::new(1, "127.0.0.1".into(), 0);
+        remote.player = Some(7);
+        remote.view_x = 24.0;
+        remote.view_y = 16.0;
+        remote.view_width = 160.0;
+        remote.view_height = 96.0;
+        sessions.insert(1, remote);
+        let local = Some(Viewport {
+            x: 80.0,
+            y: 40.0,
+            width: 256.0,
+            height: 144.0,
+        });
+        for (sensor, remote_value, local_value) in [
+            (LAccess::CameraX, 3.0, 10.0),
+            (LAccess::CameraY, 2.0, 5.0),
+            (LAccess::CameraWidth, 20.0, 32.0),
+            (LAccess::CameraHeight, 12.0, 18.0),
+        ] {
+            assert_eq!(
+                camera(&UnitControllerKind::Player(7), sensor, &sessions, None),
+                remote_value
+            );
+            assert_eq!(
+                camera(&UnitControllerKind::Player(8), sensor, &sessions, local),
+                local_value
+            );
+            assert_eq!(
+                camera(&UnitControllerKind::Ai, sensor, &sessions, None),
+                0.0
+            );
+        }
+    }
 }

@@ -7,14 +7,17 @@
 use super::runtime::{LogisticsBlock, LogisticsRuntime, LogisticsState};
 use crate::{
     ContentId,
-    arc::{graphics::Color, math::Mathf},
+    arc::{graphics::Color, math::Vec2},
     core::World,
     graphics::{
-        DrawList, Layer,
+        BlockRenderer, DrawList, Layer,
         draw::{BlendMode, RegionSource, TextureRegion},
     },
     world::{Building, TILE_SIZE},
 };
+
+/// Vars.itemSize, in world units.
+pub(super) const ITEM_SIZE: f32 = 5.0;
 
 pub(crate) fn sprite(
     regions: &impl RegionSource,
@@ -59,7 +62,7 @@ pub(crate) fn sliced(
     rotation: f32,
     bottom: bool,
 ) {
-    let width = region.width / 2.0;
+    let width = (region.width as i32 / 2) as f32;
     draw.sprite_slice(
         &region.name,
         [
@@ -150,8 +153,13 @@ impl LogisticsRuntime {
                 true
             }
             (LogisticsBlock::StackConveyor(config), LogisticsState::StackConveyor(state)) => {
-                state.draw_cached(world, building, regions, draw);
-                state.draw(config, world, building, regions, draw);
+                if phase.cached() && block.draw_cached {
+                    draw.z = block.building_cache_layer.layer();
+                    state.draw_cached(world, building, regions, draw);
+                }
+                if phase.dynamic() && block.draw_dynamic {
+                    state.draw(config, world, building, regions, draw);
+                }
                 true
             }
             (LogisticsBlock::LaunchPad(config), LogisticsState::LaunchPad(state)) => {
@@ -168,7 +176,7 @@ impl LogisticsRuntime {
             }
             (LogisticsBlock::Unloader(_), LogisticsState::Unloader(state)) => {
                 draw.z = Layer::BLOCK;
-                sprite(regions, draw, &block.name, building.x, building.y, 0.0);
+                BlockRenderer::draw_building_default(building, block, regions, draw);
                 draw.color = state
                     .sort_item
                     .map_or(Color::CLEAR, |item| world.items[item as usize].color);
@@ -270,28 +278,40 @@ impl LogisticsRuntime {
                     TILE_SIZE * state.blend_scale_y as f32,
                     rotation as f32 * 90.0,
                 );
+                let angle = rotation as f32 * 90.0;
+                let mut along = Vec2::ZERO;
+                along.trns_xy(angle, TILE_SIZE, 0.0);
+                draw.z = Layer::BLOCK - 0.1;
                 for i in 0..state.len {
                     if state.ids[i] < 0 {
                         continue;
                     }
-                    let angle = rotation as f32 * 90.0;
-                    let cos = Mathf::cos_deg(angle);
-                    let sin = Mathf::sin_deg(angle);
-                    let ix = building.x + cos * TILE_SIZE * state.ys[i]
-                        - cos * TILE_SIZE / 2.0
-                        - sin * state.xs[i] * TILE_SIZE / 2.0;
-                    let iy = building.y + sin * TILE_SIZE * state.ys[i] - sin * TILE_SIZE / 2.0
-                        + cos * state.xs[i] * TILE_SIZE / 2.0;
+                    let mut offset = Vec2::ZERO;
+                    offset.trns_xy(angle, -TILE_SIZE / 2.0, state.xs[i] * TILE_SIZE / 2.0);
+                    let ix = building.x + along.x * state.ys[i] + offset.x;
+                    let iy = building.y + along.y * state.ys[i] + offset.y;
                     draw.z = Layer::BLOCK - 0.1
                         + (ix / world.unit_width() + iy / world.unit_height()) * 0.01;
                     let icon = item_icon(world, state.ids[i], regions);
-                    draw.sprite(icon.name, ix, iy, 4.0, 4.0, 0.0);
+                    draw.sprite(icon.name, ix, iy, ITEM_SIZE, ITEM_SIZE, 0.0);
                 }
                 true
             }
             (LogisticsBlock::Duct(config), LogisticsState::Duct(state)) => {
                 for under in [true, false] {
-                    draw.z = Layer::BLOCK_UNDER + 0.2;
+                    // CacheBatch records the entire bottom pass at its chunk layer.
+                    let layer = if under {
+                        if !(phase.cached() && block.draw_cached) {
+                            continue;
+                        }
+                        block.building_cache_layer.layer()
+                    } else {
+                        if !(phase.dynamic() && block.draw_dynamic) {
+                            continue;
+                        }
+                        Layer::BLOCK_UNDER + 0.2
+                    };
+                    draw.z = layer;
                     for i in 0..4 {
                         if state.blending & (1 << i) != 0 {
                             let dir = rotation - i;
@@ -321,14 +341,14 @@ impl LogisticsRuntime {
                                 icon.name,
                                 building.x + offset[0],
                                 building.y + offset[1],
-                                4.0,
-                                4.0,
+                                ITEM_SIZE,
+                                ITEM_SIZE,
                                 0.0,
                             );
                         }
                     }
                     draw.scale = [state.x_scale as f32, state.y_scale as f32];
-                    draw.z = Layer::BLOCK_UNDER + 0.2;
+                    draw.z = layer;
                     let name = duct_region(&block.name, state.blend_bits, under, regions);
                     sprite(
                         regions,
@@ -386,8 +406,8 @@ impl LogisticsRuntime {
                             icon.name,
                             building.x + offset[0],
                             building.y + offset[1],
-                            4.0,
-                            4.0,
+                            ITEM_SIZE,
+                            ITEM_SIZE,
                             0.0,
                         );
                     }
@@ -500,7 +520,7 @@ impl LogisticsRuntime {
             (LogisticsBlock::ItemSource(_), LogisticsState::ItemSource(state)) => {
                 draw.z = Layer::BLOCK;
                 state.draw_underlay(building, &world.items, regions, draw);
-                sprite(regions, draw, &block.name, building.x, building.y, 0.0);
+                BlockRenderer::draw_building_default(building, block, regions, draw);
                 true
             }
             (LogisticsBlock::Sorter(_), LogisticsState::Sorter(state)) => {
@@ -525,7 +545,7 @@ impl LogisticsRuntime {
                         0.0,
                     );
                 }
-                sprite(regions, draw, &block.name, building.x, building.y, 0.0);
+                BlockRenderer::draw_building_default(building, block, regions, draw);
                 true
             }
             _ => false,
@@ -603,5 +623,69 @@ fn duct_region(name: &str, bits: i32, under: bool, regions: &impl RegionSource) 
         format!("duct-bottom-{bits}")
     } else {
         requested
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        graphics::Primitive,
+        type_::Item,
+        world::{Block, BlockClass, BlockStore, blocks::distribution::DuctBuild},
+    };
+
+    struct Regions;
+    impl RegionSource for Regions {
+        fn region(&self, name: &str) -> TextureRegion {
+            TextureRegion::new(name, 32.0, 32.0)
+        }
+        fn has_region(&self, name: &str) -> bool {
+            matches!(name, "duct-bottom-0" | "duct-top-0" | "copper")
+        }
+        fn is_found(&self, region: &TextureRegion) -> bool {
+            self.has_region(&region.name)
+        }
+    }
+
+    #[test]
+    fn duct_cargo_draws_above_the_cached_bottom_and_below_the_cover() {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let duct = blocks.declare(Block::new(1, "duct"), BlockClass::Duct);
+        let mut world = World::new(blocks, 1, 0);
+        let mut item = Item::new(0, "copper", Color::WHITE);
+        item.unlockable.full_icon = Some(Regions.region("copper"));
+        world.items.push(item);
+        let config = LogisticsBlock::Duct(Default::default());
+        config.apply(world.blocks.resolve_mut(&duct));
+        let building = Building::new(world.resolve_block(&duct), 1, (1, 0), 0);
+        let state = LogisticsState::Duct(DuctBuild {
+            current: Some(0),
+            progress: -1.0,
+            received_direction: 2,
+            x_scale: 1,
+            y_scale: 1,
+            ..Default::default()
+        });
+        let mut draw = DrawList::new();
+        LogisticsRuntime::draw_distribution_state(
+            &world,
+            &building,
+            &config,
+            &state,
+            &Regions,
+            &mut draw,
+            crate::world::blocks::distribution::payload_render::PayloadDrawPhase::Complete,
+        );
+        let [bottom, cargo, cover] = draw.commands.as_slice() else {
+            unreachable!()
+        };
+        assert!(bottom.z < cargo.z && cargo.z < cover.z);
+        assert!(matches!(
+            &cargo.primitive,
+            Primitive::Sprite { region, center, size, .. }
+                if region == "copper" && *center == [-4.0, 0.0] && *size == [5.0, 5.0]
+        ));
     }
 }

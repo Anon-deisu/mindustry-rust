@@ -375,6 +375,47 @@ pub fn call_input(
     call_input_detached(frame, world, units, combat, player, call, None)
 }
 
+/// InputHandler.pingLocation: one generated Call path supplies permission,
+/// network forwarding and the local ping presentation to native clients.
+pub fn call_ping_location(
+    frame: &mut UnitFrameContext<'_, '_>,
+    actor: Option<EntityId>,
+    x: f32,
+    y: f32,
+) -> io::Result<()> {
+    use crate::net::administration::{ActionType, PlayerAction};
+    let text: Option<&str> = None;
+    if frame.services.net.server() {
+        let mut decision = action(actor, ActionType::PingLocation);
+        decision.ping_x = x;
+        decision.ping_y = y;
+        if !allow_action(frame, &decision)? {
+            return Err(ValidateException::io(actor.unwrap(), "Player was not allowed to ping a location."));
+        }
+    }
+    if let (Some(actor), Some(local)) = (actor, frame.services.local_player_id)
+        && frame.players.player(actor).team == frame.players.player(local).team
+    {
+        let player = frame.players.player_mut(actor);
+        player.ping_x = x;
+        player.ping_y = y;
+        player.ping_time = 1.0;
+        player.ping_text = text.map(str::to_owned);
+    }
+    if frame.services.net.transmits(RpcId::PingLocation) {
+        let packet = RpcPacket::new(RpcId::PingLocation, |output| {
+            if frame.services.net.server() {
+                output.write_i32(actor.unwrap_or(-1))?;
+            }
+            output.write_f32(x)?;
+            output.write_f32(y)?;
+            type_io::write_string(output, text)
+        })?;
+        frame.services.net.send_rpc(&packet)?;
+    }
+    Ok(())
+}
+
 fn call_input_detached(
     frame: &mut UnitFrameContext<'_, '_>,
     world: &mut World,

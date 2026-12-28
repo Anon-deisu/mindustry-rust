@@ -39,8 +39,11 @@ mod native_control;
 mod native_draw_group;
 mod native_file_dialog;
 mod native_minimap;
+mod native_mobile_input;
+mod native_mobile_ui;
 mod native_network;
 mod native_payload_draw;
+mod native_placement;
 mod native_text;
 mod native_tooltips;
 mod native_ui_scene;
@@ -178,8 +181,11 @@ struct Application {
     local_player_id: mindustry::EntityId,
     bindings: mindustry::input::KeyBindings,
     desktop_input: mindustry::input::DesktopInput,
+    mobile_input: Option<native_mobile_input::NativeMobileInput>,
+    mobile_button: Option<native_mobile_ui::MobileButton>,
+    mobile_ui: native_mobile_ui::MobileUiState,
     command_gesture: native_command_selection::CommandGesture,
-    /// The first active touch is forwarded through the desktop left-button
+    /// In desktop mode the first touch is forwarded through the left-button
     /// path.  Additional contacts remain available to the tooltip dispatcher
     /// without releasing the primary game pointer.
     touch_pointer: Option<u64>,
@@ -231,6 +237,15 @@ impl Application {
         )?)?;
         let mut settings =
             mindustry::ui::dialogs::settings_menu_dialog::SettingsMenuDialog::new(&bundle);
+        if config.is_mobile() {
+            settings.configure_platform(
+                mindustry::ui::dialogs::settings_menu_dialog::SettingsPlatform {
+                    mobile: true,
+                    ios: cfg!(target_os = "ios"),
+                    steam: false,
+                },
+            );
+        }
         settings.settings.set_app_name("MindustryRust");
         if let Some(directory) = &config.data_directory {
             settings.settings.set_data_directory(directory);
@@ -371,6 +386,7 @@ impl Application {
             settings,
         );
         ui.system_locale = system_locale;
+        let mobile_input = native_mobile_input::configure_platform(&mut ui);
         ui.language.set_locales(locales);
         ui.load_persistent_ui();
         ui.set_contributors(&contributors);
@@ -446,6 +462,7 @@ impl Application {
                 scripts.event_hub(),
                 &mut script_event_cursor,
             );
+            scripts.load_global(&config.assets, &mut host)?;
             mod_messages.extend(mod_load_messages(
                 scripts.load_mods_with_runtime(&mods, &mut host)?,
             ));
@@ -542,7 +559,7 @@ impl Application {
         let menu_renderer = MenuRenderer::generate(
             &mut logic.world,
             &mut mindustry::arc::math::Rand::new(seed),
-            false,
+            ui.menu.platform.mobile,
         );
         loading
             .stage_settings("audio", &mut ui.settings.settings)
@@ -692,6 +709,9 @@ impl Application {
             local_player_id,
             bindings: mindustry::input::KeyBindings::default(),
             desktop_input: mindustry::input::DesktopInput::default(),
+            mobile_input,
+            mobile_button: None,
+            mobile_ui: native_mobile_ui::MobileUiState::default(),
             command_gesture: native_command_selection::CommandGesture::default(),
             touch_pointer: None,
             touch_pointer_position: [0.0; 2],
@@ -714,6 +734,7 @@ impl Application {
             .stage_settings("renderer", &mut self.ui.settings.settings)
             .await?;
         let mut renderer = Renderer::new(loading.gl.clone(), &self.config.assets, &self.file_tree)?;
+        renderer.set_mobile_schematic_cache(self.ui.menu.platform.mobile);
         loading
             .stage_settings("mod-atlas", &mut self.ui.settings.settings)
             .await?;
@@ -761,14 +782,13 @@ impl Application {
         loading
             .stage_settings("contentinit", &mut self.ui.settings.settings)
             .await?;
-        self.mod_messages.extend(mod_load_messages(
-            self.mods.initialize_content(
+        self.mod_messages
+            .extend(mod_load_messages(self.mods.initialize_content(
                 &mut self.logic.world,
                 Some(&mut self.logic.units),
                 &mut self.content,
                 Some(&self.logic.combat),
-            )?,
-        ));
+            )?));
         mindustry::content::runtime_context::initialize_progression(
             &mut self.logic,
             &self.content,
@@ -886,7 +906,14 @@ impl Application {
             .stage_settings("uiicons", &mut self.ui.settings.settings)
             .await?;
         renderer.load_content_icons(&self.config.assets)?;
-        renderer.prepare_icons(&["warning", "cancel", "adminSmall", "download", "upload", "units"])?;
+        renderer.prepare_icons(&[
+            "warning",
+            "cancel",
+            "adminSmall",
+            "download",
+            "upload",
+            "units",
+        ])?;
         renderer.prepare_effect_regions()?;
         renderer.prepare_large_icons(
             mindustry::ui::dialogs::planet_dialog::PlanetDialog::projection_icon_names(),
@@ -992,7 +1019,12 @@ impl Application {
         event_loop: &ActiveEventLoop,
     ) {
         let height = self.native.as_ref().unwrap().window.inner_size().height;
-        self.input.pointer = [position.x as f32, height as f32 - position.y as f32];
+        let point = [position.x as f32, height as f32 - position.y as f32];
+        if self.mobile_input.is_some() {
+            self.mobile_mouse_event(mindustry::input::TouchPhase::Drag, point, event_loop);
+            return;
+        }
+        self.input.pointer = point;
         self.ui_input(
             UiInput::PointerMoved {
                 x: self.input.pointer[0],
@@ -1008,7 +1040,17 @@ impl Application {
         button: MouseButton,
         event_loop: &ActiveEventLoop,
     ) {
-        let scene_handled = state == ElementState::Pressed
+        if self.mobile_input.is_some() && button == MouseButton::Left {
+            let phase = match state {
+                ElementState::Pressed => mindustry::input::TouchPhase::Down,
+                ElementState::Released => mindustry::input::TouchPhase::Up,
+            };
+            self.mobile_mouse_event(phase, self.input.pointer, event_loop);
+            return;
+        }
+        let desktop = self.mobile_input.is_none();
+        let scene_handled = desktop
+            && state == ElementState::Pressed
             && mouse_key(button).is_some_and(|key| {
                 self.native_minimap_pointer_down_handled(key)
                     || self.command_scene_pointer_down_handled(key)
@@ -1037,9 +1079,11 @@ impl Application {
         } else if button == MouseButton::Middle && state == ElementState::Pressed {
             self.ui_input(UiInput::PointerMiddleDown, event_loop);
         }
-        if let Some(key) = mouse_key(button) {
-            if let Err(error) = self.native_command_pointer_button(state, key, scene_handled) {
-                self.fail(event_loop, error);
+        if desktop {
+            if let Some(key) = mouse_key(button) {
+                if let Err(error) = self.native_command_pointer_button(state, key, scene_handled) {
+                    self.fail(event_loop, error);
+                }
             }
         }
     }
@@ -1141,7 +1185,8 @@ impl Application {
         }
         let field_focus = self.native_text_focus();
         let modifiers = self.text_modifiers();
-        if self.ui.editor.shown && !repeat && matches!(code, KeyCode::ShiftLeft | KeyCode::AltLeft) {
+        if self.ui.editor.shown && !repeat && matches!(code, KeyCode::ShiftLeft | KeyCode::AltLeft)
+        {
             let held = self.input.pressed(Key::ShiftLeft) || self.input.pressed(Key::AltLeft);
             if !held || (!field_focus && self.ui.editor_selection_active()) {
                 self.ui.editor.set_pick_shortcut(held);
@@ -1330,7 +1375,9 @@ impl Application {
     fn ui_input_inner(&mut self, event: UiInput, event_loop: &ActiveEventLoop) {
         self.ui
             .prepare(self.native.as_ref().unwrap().renderer.font_metrics());
-        match self.input_context_ui(event.clone()) {
+        let context = self.input_context_ui(event.clone());
+        self.sync_mobile_console_focus();
+        match context {
             Ok(Some((actions, saves))) => {
                 if let Err(error) = self.ui.prepare_map_rules(
                     &self.content,
@@ -1357,6 +1404,9 @@ impl Application {
         if let Ok(true) = self.input_native_minimap(&event) {
             return;
         }
+        if self.ui.menu.platform.mobile && self.input_mobile_button(&event, event_loop) {
+            return;
+        }
         let mut actions = Vec::new();
         if self.ui.controls.shown {
             let actions = self.ui.input_controls(event, &self.bindings);
@@ -1372,7 +1422,7 @@ impl Application {
                 .reference
                 .clone();
             let inventory_consumed =
-                self.with_input_simulation(|desktop, _, _, _, inventory, _, logic, services| {
+                self.with_input_simulation(|desktop, _, _, _, _, inventory, _, logic, services| {
                     let mut frame = mindustry::core::runtime_context::UnitFrameContext {
                         state: &mut logic.state,
                         paths: &mut logic.pathfinder,
@@ -1799,6 +1849,7 @@ impl Application {
         &mut self,
         action: impl FnOnce(
             &mut mindustry::input::DesktopInput,
+            Option<&mut mindustry::input::MobileInput>,
             &InputState,
             &mindustry::input::KeyBindings,
             &mut mindustry::ui::fragments::block_config_fragment::BlockConfigFragment,
@@ -1850,6 +1901,7 @@ impl Application {
         };
         action(
             &mut self.desktop_input,
+            self.mobile_input.as_mut().map(|mobile| &mut mobile.input),
             &self.input,
             &self.bindings,
             &mut self.ui.config,
@@ -1860,6 +1912,11 @@ impl Application {
         )
     }
     fn apply_setting(&mut self, name: &str) -> Result<(), Box<dyn Error>> {
+        if name == "keyboard" && self.ui.menu.platform.mobile {
+            self.switch_mobile_keyboard();
+            self.ui.settings.settings.autosave()?;
+            return Ok(());
+        }
         let settings = &self.ui.settings.settings;
         match name {
             "fpscap" => self.fps_cap = settings.get_int("fpscap"),
@@ -2005,11 +2062,19 @@ impl Application {
         delta: f32,
         event_loop: &ActiveEventLoop,
     ) -> Result<(), Box<dyn Error>> {
+        if self.ui.menu.platform.mobile {
+            self.sync_native_mobile_ui();
+        }
         if !self.logic.state.is_game() {
+            if let Some(mobile) = self.mobile_input.as_mut() {
+                mobile
+                    .input
+                    .update_state(&mut self.desktop_input.handler, &self.logic.state);
+                self.ui.config.force_hide();
+            }
             self.ui.inventory.snapshot_requests.clear();
             return Ok(());
         }
-        self.desktop_input.double_tap_mine = self.ui.settings.settings.get_bool("doubletapmine");
         let size = self.native.as_ref().unwrap().window.inner_size();
         let (accessible, can_withdraw) = self.inventory_access();
         let (camera_x, camera_y, camera_scale) = (self.camera.x, self.camera.y, self.camera.scale);
@@ -2024,7 +2089,7 @@ impl Application {
             self.ui.menu.platform.margin_left,
             self.ui.menu.platform.margin_bottom,
         ];
-        self.with_input_simulation(|desktop, _, _, _, inventory, _, logic, services| {
+        self.with_input_simulation(|desktop, _, _, _, _, inventory, _, logic, services| {
             let mut frame = mindustry::core::runtime_context::UnitFrameContext {
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
@@ -2071,6 +2136,8 @@ impl Application {
         let visibility = visibility(&self.logic);
         let advanced = advanced_launch_unlocked(&self.logic);
         let minimap_mouse = self.native_minimap_has_mouse();
+        let mobile_button =
+            self.ui.menu.platform.mobile && self.mobile_hit(self.input.pointer).is_some();
         let keyboard_captured =
             self.ui.has_dialog() || self.ui.config.has_keyboard_focus() || self.ui.chat.shown;
         let (mouse_captured, placement_shortcut_actions) = {
@@ -2150,6 +2217,7 @@ impl Application {
             (
                 keyboard_captured
                     || minimap_mouse
+                    || mobile_button
                     || self.ui.placement.has_mouse(
                         self.input.pointer,
                         self.desktop_input.handler.block.as_ref(),
@@ -2163,6 +2231,11 @@ impl Application {
         if !placement_shortcut_actions.is_empty() {
             self.dispatch_ui_actions(placement_shortcut_actions, event_loop);
         }
+        if self.mobile_input.is_some() {
+            self.update_native_minimap_input()?;
+            return self.update_mobile_input(delta * 60.0, event_loop);
+        }
+        self.desktop_input.double_tap_mine = self.ui.settings.settings.get_bool("doubletapmine");
         let scene_has_field =
             self.native_text_focus() || self.ui.config.has_keyboard_focus() || self.ui.chat.shown;
         let mut scene_has_dialog = self.ui.has_dialog();
@@ -2346,7 +2419,7 @@ impl Application {
             .reference
             .clone();
         let events = self.with_input_simulation(
-            |desktop, input, bindings, config, _, unlock_events, logic, services| {
+            |desktop, _, input, bindings, config, _, unlock_events, logic, services| {
                 let mut frame = mindustry::core::runtime_context::UnitFrameContext {
                     state: &mut logic.state,
                     paths: &mut logic.pathfinder,
@@ -2379,6 +2452,13 @@ impl Application {
                 )
             },
         )?;
+        self.handle_input_events(events, event_loop)
+    }
+    fn handle_input_events(
+        &mut self,
+        events: Vec<mindustry::input::DesktopInputEvent>,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<(), Box<dyn Error>> {
         for event in events {
             match event {
                 mindustry::input::DesktopInputEvent::TappedBuilding(reference) => {
@@ -2457,7 +2537,10 @@ impl Application {
     fn sample_logic_control(&mut self) {
         let control = &mut self.logic.world.processors.client_control;
         control.mobile = self.ui.menu.platform.mobile;
-        control.music_playing = self.audio.as_ref().is_some_and(|audio| self.sound.is_playing(audio));
+        control.music_playing = self
+            .audio
+            .as_ref()
+            .is_some_and(|audio| self.sound.is_playing(audio));
         control.current_music = self.audio.as_ref().and_then(|audio| {
             audio.logic_music_name(&self.logic.state.data, self.sound.current()?)
         });
@@ -2602,6 +2685,7 @@ impl Application {
                 inspection::InspectionEvent::Button(button, state) => {
                     self.pointer_button(state, button, event_loop)
                 }
+                inspection::InspectionEvent::Touch(touch) => self.touch_input(&touch, event_loop),
                 inspection::InspectionEvent::Key(code, state) => {
                     self.physical_key(code, state, false, None, event_loop)
                 }
@@ -2753,6 +2837,10 @@ impl Application {
         }
         self.update_native_launch(self.logic.time.delta)?;
         let weather_alpha = self.native_launch.renderer.weather_alpha;
+        let placement_keyboard_focus = self.ui.has_dialog()
+            || self.native_text_focus()
+            || self.ui.config.has_keyboard_focus()
+            || self.ui.chat.shown;
         let native_pre = self.native.as_mut().unwrap();
         native_pre
             .renderer
@@ -2761,37 +2849,32 @@ impl Application {
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
-        let pixelator = if !self.logic.state.is_menu()
-            && self.ui.settings.settings.get_bool("pixelate")
-        {
-            let ui_scale = native_pre.window.scale_factor() as f32 * self.ui_scale;
-            let settings = &self.ui.settings.settings;
-            let bounds = if self.desktop_input.handler.logic_cutscene {
-                [1.5 * ui_scale, (6.0 * ui_scale + 0.5).floor()]
+        let pixelator =
+            if !self.logic.state.is_menu() && self.ui.settings.settings.get_bool("pixelate") {
+                let ui_scale = native_pre.window.scale_factor() as f32 * self.ui_scale;
+                let settings = &self.ui.settings.settings;
+                let bounds = Camera::scale_bounds(
+                    ui_scale,
+                    settings,
+                    self.desktop_input.handler.logic_cutscene,
+                );
+                let frame = mindustry::graphics::pixelator::Pixelator::draw_pixelate(
+                    self.camera.display_view(size.width, size.height),
+                    self.camera.target_scale,
+                    bounds,
+                    [size.width, size.height],
+                    self.native_launch.renderer.is_cutscene(),
+                    self.native_launch.renderer.land_scale(self.camera.scale),
+                );
+                self.camera.x = frame.view.x;
+                self.camera.y = frame.view.y;
+                self.camera.target_scale = frame.target_scale;
+                self.camera.pixelated_view = Some(frame.view);
+                Some(frame)
             } else {
-                [
-                    1.5 / settings.get_float_or("minzoomingamemultiplier", 1.0) * ui_scale,
-                    (6.0 * settings.get_float_or("maxzoomingamemultiplier", 1.0) * ui_scale + 0.5)
-                        .floor(),
-                ]
+                self.camera.pixelated_view = None;
+                None
             };
-            let frame = mindustry::graphics::pixelator::Pixelator::draw_pixelate(
-                self.camera.display_view(size.width, size.height),
-                self.camera.target_scale,
-                bounds,
-                [size.width, size.height],
-                self.native_launch.renderer.is_cutscene(),
-                self.native_launch.renderer.land_scale(self.camera.scale),
-            );
-            self.camera.x = frame.view.x;
-            self.camera.y = frame.view.y;
-            self.camera.target_scale = frame.target_scale;
-            self.camera.pixelated_view = Some(frame.view);
-            Some(frame)
-        } else {
-            self.camera.pixelated_view = None;
-            None
-        };
         let world_view = pixelator.as_ref().map_or_else(
             || self.camera.view(size.width, size.height),
             |frame| frame.view,
@@ -3034,17 +3117,18 @@ impl Application {
                 [size.width, size.height],
                 weather_alpha,
             )?;
+            let plan_options = mindustry::graphics::schematic_renderer::PlanRenderOptions {
+                player_team: Some(self.logic.player_team),
+                bridge_opacity: self.blocks.bridge_opacity,
+                laser_opacity: self.blocks.laser_opacity,
+                lod: self.blocks.lod,
+            };
             builder_plan_textures = native_builder_plan::draw_building_plans(
                 &self.logic,
                 &self.desktop_input.handler,
                 self.local_player_id,
                 &mut native_pre.renderer,
-                mindustry::graphics::schematic_renderer::PlanRenderOptions {
-                    player_team: Some(self.logic.player_team),
-                    bridge_opacity: self.blocks.bridge_opacity,
-                    laser_opacity: self.blocks.laser_opacity,
-                    lod: self.blocks.lod,
-                },
+                plan_options,
                 &mut self.draw_list,
             )?;
             if self.ui.settings.settings.get_bool("drawhitboxes") {
@@ -3066,239 +3150,24 @@ impl Application {
                 &mut self.draw_list,
                 self.camera.scale,
             );
-            if self.desktop_input.mode != mindustry::input::PlaceMode::Placing
-                && !self
-                    .logic
-                    .players
-                    .player(self.local_player_id)
-                    .dead(&self.logic.world, &self.logic.units)
-                && self
-                    .logic
-                    .players
-                    .player(self.local_player_id)
-                    .is_builder(&self.logic.world, &self.logic.units)
-            {
-                if let Some(reference) = &self.desktop_input.handler.block {
-                    let world = &self.logic.world;
-                    let block = world.resolve_block(reference);
-                    let team = self.logic.players.player(self.local_player_id).team;
-                    let (x, y) = (self.desktop_input.cursor_x, self.desktop_input.cursor_y);
-                    let production = world.production.blocks.get(&reference.object_id()).map(|config| {
-                        let rotation = if !block.rotate && block.lock_rotation {
-                            0
-                        } else {
-                            self.desktop_input.handler.rotation
-                        };
-                        let visibility = self.logic.build_visibility();
-                        let environment = mindustry::world::build::BuildEnvironment {
-                            state: &self.logic.state,
-                            fog: &self.logic.fog,
-                            visibility: &visibility,
-                            advanced_launch_pad_unlocked: self.logic.advanced_launch_pad_unlocked(),
-                            sun_id: mindustry::content::Planets::SUN,
-                        };
-                        let valid = self.desktop_input.handler.valid_place(
-                            &environment.context(world, &self.logic.units),
-                            self.logic.players.player(self.local_player_id),
-                            x,
-                            y,
-                            reference,
-                            rotation,
-                            false,
-                        );
-                        (config, rotation, valid)
-                    });
-                    let access = mindustry::entities::UnitCombatAccess::new(&mut self.logic.units);
-                    self.draw_list.z = mindustry::graphics::Layer::PLANS;
-                    let logistics = world
-                        .logistics
-                        .definitions
-                        .get(&reference.object_id())
-                        .map(|definition| definition.borrow());
-                    let direction_bridge = logistics
-                        .as_deref()
-                        .and_then(|definition| definition.direction_bridge());
-                    let item_bridge = logistics
-                        .as_deref()
-                        .and_then(|definition| definition.item_bridge());
-                    let mass_driver = match logistics.as_deref() {
-                        Some(
-                            mindustry::world::blocks::distribution::runtime::LogisticsBlock::MassDriver(
-                                config,
-                            ),
-                        ) => Some(config),
-                        _ => None,
-                    };
-                    let defense = world
-                        .defense
-                        .blocks
-                        .get(&reference.object_id())
-                        .map(|definition| definition.borrow());
-                    if let Some((config, rotation, valid)) = production {
-                        let fonts = native_pre.renderer.font_metrics();
-                        mindustry::world::blocks::production::ProductionPlacement {
-                            world,
-                            block,
-                            x,
-                            y,
-                            rotation,
-                            valid,
-                            bundle: &self.ui.bundle,
-                            pixelate: pixelator.is_some(),
-                            measure: &|text| fonts.glyph_layout_metrics(
-                                mindustry::graphics::draw::FontKind::Outline,
-                                text,
-                                0.25 / draw_ui_scale,
-                            ),
-                        }
-                        .draw_place(
-                            &config.borrow(),
-                            &native_pre.renderer,
-                            &mut self.draw_list,
-                            |draw| {
-                                mindustry::world::blocks::power::beam_placement::draw_potential_links(
-                                    world,
-                                    &access,
-                                    block,
-                                    team,
-                                    x,
-                                    y,
-                                    self.blocks.laser_opacity,
-                                    &native_pre.renderer,
-                                    &self.blocks.lod,
-                                    draw,
-                                );
-                            },
-                        );
-                    } else if let Some(
-                        mindustry::world::blocks::distribution::runtime::LogisticsBlock::BeamNode(
-                            config,
-                        ),
-                    ) = logistics.as_deref()
-                    {
-                        mindustry::world::blocks::power::beam_placement::draw_place(
-                            world,
-                            &access,
-                            block,
-                            config.range,
-                            team,
-                            x,
-                            y,
-                            &mut self.draw_list,
-                        );
-                    } else if let Some(config) = logistics.as_deref().and_then(
-                        mindustry::world::blocks::distribution::runtime::LogisticsBlock::power_node,
-                    ) {
-                        config.draw_place(
-                            world,
-                            &access,
-                            block,
-                            team,
-                            x,
-                            y,
-                            self.blocks.laser_opacity,
-                            &native_pre.renderer,
-                            &self.blocks.lod,
-                            &mut self.draw_list,
-                        );
-                    } else if let Some(config) = world.defense.base_turret_config(reference) {
-                        mindustry::world::blocks::power::beam_placement::draw_potential_links(
-                            world,
-                            &access,
-                            block,
-                            team,
-                            x,
-                            y,
-                            self.blocks.laser_opacity,
-                            &native_pre.renderer,
-                            &self.blocks.lod,
-                            &mut self.draw_list,
-                        );
-                        world.defense.draw_base_turret_place(
-                            &config, block, x, y, self.logic.state.rules.fog, &mut self.draw_list,
-                        );
-                    } else if let Some(
-                        mindustry::world::blocks::defense::runtime::DefenseBlock::RepairTurret(
-                            config,
-                        ),
-                    ) = defense.as_deref()
-                    {
-                        mindustry::world::blocks::power::beam_placement::draw_potential_links(
-                            world,
-                            &access,
-                            block,
-                            team,
-                            x,
-                            y,
-                            self.blocks.laser_opacity,
-                            &native_pre.renderer,
-                            &self.blocks.lod,
-                            &mut self.draw_list,
-                        );
-                        config.draw_place(block, x, y, &mut self.draw_list);
-                    } else if block.subclass.is_none()
-                        || direction_bridge.is_some()
-                        || item_bridge.is_some()
-                        || mass_driver.is_some()
-                        || logistics
-                            .as_deref()
-                            .is_some_and(|definition| definition.power_generator().is_some())
-                    {
-                        mindustry::world::blocks::power::beam_placement::draw_potential_links(
-                            world,
-                            &access,
-                            block,
-                            team,
-                            x,
-                            y,
-                            self.blocks.laser_opacity,
-                            &native_pre.renderer,
-                            &self.blocks.lod,
-                            &mut self.draw_list,
-                        );
-                        if let Some(bridge) = direction_bridge {
-                            let rotation = if !block.rotate && block.lock_rotation {
-                                0
-                            } else {
-                                self.desktop_input.handler.rotation
-                            };
-                            bridge.draw_place(
-                                world,
-                                block,
-                                team,
-                                x,
-                                y,
-                                rotation,
-                                true,
-                                &mut self.draw_list,
-                            );
-                        } else if let Some(bridge) = item_bridge {
-                            bridge.draw_place(
-                                world,
-                                &access,
-                                block,
-                                x,
-                                y,
-                                &native_pre.renderer,
-                                &mut self.draw_list,
-                            );
-                        } else if let Some(config) = mass_driver {
-                            let selected = self.ui.config.is_shown().then(|| {
-                                let reference = self.ui.config.selected_reference().unwrap();
-                                world.resolve_building_ref(&access, reference, None)
-                            });
-                            config.draw_place(
-                                block,
-                                x,
-                                y,
-                                selected,
-                                world.time,
-                                &mut self.draw_list,
-                            );
-                        }
-                    }
-                }
-            }
+            native_placement::draw_bottom(
+                &mut self.logic,
+                &self.desktop_input,
+                self.mobile_input.as_mut().map(|mobile| &mut mobile.input),
+                self.camera.scale,
+                &self.input,
+                &self.bindings,
+                placement_keyboard_focus,
+                self.local_player_id,
+                &self.ui,
+                &mut native_pre.renderer,
+                view,
+                plan_options,
+                pixelator.is_some(),
+                draw_ui_scale,
+                &mut self.draw_list,
+                &mut builder_plan_textures,
+            )?;
             drop(native_pre);
             self.append_native_power_configuration();
             let command_cursor =
@@ -3429,6 +3298,19 @@ impl Application {
             None
         };
         if !planet_presented {
+            let darkness = self.logic.state.is_game().then(|| {
+                let world = &self.logic.world;
+                let rules = &self.logic.state.rules;
+                self.blocks.draw_darkness(
+                    &mindustry::graphics::minimap_renderer::MinimapWorld {
+                        world,
+                        rules,
+                        darkness: &|x, y| map_darkness(world, rules, &self.planets, x, y),
+                    },
+                    world_view,
+                    &mut native.renderer.minimap,
+                )
+            });
             native.renderer.set_surface_frame(
                 [
                     world_view.x,
@@ -3445,6 +3327,7 @@ impl Application {
                 &mut self.draw_list,
                 size.width,
                 size.height,
+                darkness.as_ref(),
                 fog.as_ref().map(|frame| (frame, world_view)),
                 pixelator.as_ref().map(|frame| frame.buffer_size),
             )?;
@@ -3479,6 +3362,9 @@ impl Application {
         Ok(())
     }
     fn trace_input(&self, label: &str) {
+        if self.ui.menu.platform.mobile {
+            self.trace_mobile_input(label);
+        }
         let inventory: Vec<_> = self
             .logic
             .players
@@ -3761,14 +3647,7 @@ impl ApplicationHandler for Application {
             }
             WindowEvent::CursorMoved { position, .. } => self.pointer_motion(position, event_loop),
             WindowEvent::CursorLeft { .. } => self.leave_native_tooltips(),
-            WindowEvent::Touch(touch) => {
-                self.touch_native_tooltips(&touch);
-                match self.touch_native_minimap(&touch) {
-                    Ok(true) => {}
-                    Ok(false) => self.touch_pointer_input(&touch, event_loop),
-                    Err(error) => self.fail(event_loop, error),
-                }
-            }
+            WindowEvent::Touch(touch) => self.touch_input(&touch, event_loop),
             WindowEvent::MouseInput { state, button, .. } => {
                 self.pointer_button(state, button, event_loop)
             }
@@ -3801,6 +3680,7 @@ impl ApplicationHandler for Application {
                 self.leave_native_tooltips();
                 self.ui.editor.set_pick_shortcut(false);
                 self.touch_pointer = None;
+                self.cancel_mobile_input();
                 if self.native_text_focus() {
                     use mindustry::arc::scene::ui::text_field::TextFieldInput;
                     self.ui_input(

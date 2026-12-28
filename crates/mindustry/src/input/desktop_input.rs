@@ -11,7 +11,7 @@ use crate::{
     entities::{
         CombatWorld, UnitWorld, comp::Player, entity_pool::EntityHandle, units::BuildPlanRef,
     },
-    game::{Schematic, Teams},
+    game::Schematic,
     ui::fragments::block_config_fragment::{BlockConfigFragment, BuildingConfigContext},
     world::{TILE_SIZE, build::BuildEnvironment, meta::VisibilityContext},
 };
@@ -519,7 +519,7 @@ impl DesktopInput {
                     } else {
                         if let Some(tile) = world.tile_world(cursor_world.x, cursor_world.y) {
                             let building = tile.build_id();
-                            self.tile_tapped(
+                            self.handler.tile_tapped(
                                 building,
                                 player,
                                 world,
@@ -706,7 +706,7 @@ impl DesktopInput {
                         let building = world
                             .build_world(cursor_world.x, cursor_world.y)
                             .map(|build| build.id);
-                        if !self.tile_tapped(
+                        if !self.handler.tile_tapped(
                             building,
                             player,
                             world,
@@ -938,22 +938,18 @@ impl DesktopInput {
                     if let Some(plan) = self.selected_plan.take() {
                         let overlaps = {
                             let plan_value = plan.borrow();
-                            let bounds = plan_value.bounds(world);
-                            player
-                                .unit(world, units)
-                                .unwrap()
-                                .plans
-                                .iter()
-                                .any(|other| {
-                                    !other.ptr_eq(&plan)
-                                        && other.borrow().tile(world).is_some()
-                                        && other.borrow().bounds(world).overlaps(bounds)
-                                })
-                                || self.handler.select_plans.iter().any(|other| {
-                                    !other.ptr_eq(&plan)
-                                        && other.borrow().tile(world).is_some()
-                                        && other.borrow().bounds(world).overlaps(bounds)
-                                })
+                            let block = world.resolve_block(plan_value.block.as_ref().unwrap());
+                            self.handler
+                                .plan_at_except(
+                                    player,
+                                    units,
+                                    world,
+                                    plan_value.x,
+                                    plan_value.y,
+                                    block.size,
+                                    Some(&plan),
+                                )
+                                .is_some()
                         };
                         if overlaps {
                             player
@@ -1135,69 +1131,6 @@ impl DesktopInput {
             self.schem_x = -1;
             self.schem_y = -1;
         }
-    }
-    /// InputHandler.tileTapped: selected building arbitration precedes opening
-    /// another actor, inventory selection, mining, and shooting.
-    fn tile_tapped(
-        &mut self,
-        building: Option<EntityId>,
-        player: &Player,
-        world: &World,
-        config: &mut BlockConfigFragment,
-        unlocks: &impl UnlockContext,
-        context: &BuildingConfigContext<'_>,
-        pointer: [f32; 2],
-        events: &mut Vec<DesktopInputEvent>,
-    ) -> bool {
-        let Some(id) = building else {
-            events.push(DesktopInputEvent::HideInventory);
-            config.hide_config();
-            self.handler.command_buildings.clear();
-            return false;
-        };
-        let building = &world.buildings[&id];
-        let block = world.resolve_block(&building.block);
-        let interactable = Teams::can_interact(player.team, building.team);
-        let mut consumed = false;
-        if block.configurable && interactable {
-            consumed = true;
-            if !config.is_shown() || config.on_configure_build_tapped(world, id, context) {
-                if config.show_config(world, id, unlocks, context) {
-                    config.play_ui_sound(id, block.configure_sound.clone());
-                }
-            }
-        } else if !config.has_config_mouse(pointer) {
-            if config.is_shown() && config.on_configure_build_tapped(world, id, context) {
-                consumed = true;
-                config.hide_config();
-            }
-            consumed |= config.is_shown();
-        }
-        if !consumed && interactable {
-            events.push(DesktopInputEvent::TappedBuilding(
-                building.reference.clone(),
-            ));
-        }
-        let mut showed_inventory = false;
-        if interactable && block.consumes_tap {
-            consumed = true;
-        } else if interactable
-            && block.synthetic()
-            && (!consumed || block.allow_config_inventory)
-            && block.has_items
-            && building
-                .items
-                .as_ref()
-                .is_some_and(|items| items.total() > 0)
-        {
-            events.push(DesktopInputEvent::ShowInventory(id));
-            consumed = true;
-            showed_inventory = true;
-        }
-        if !showed_inventory {
-            events.push(DesktopInputEvent::HideInventory);
-        }
-        consumed
     }
     fn shoot_or_mine(
         &mut self,

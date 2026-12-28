@@ -7,6 +7,7 @@ pub mod item_unit_stance;
 pub mod pathfind_queue;
 pub mod pathfinder;
 pub mod rts_ai;
+mod team_runtime;
 pub mod types;
 pub mod unit_command;
 pub mod unit_group;

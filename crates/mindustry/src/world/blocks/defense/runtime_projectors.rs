@@ -151,16 +151,14 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
         id: EntityId,
     ) -> std::io::Result<crate::entities::entity_pool::EntityHandle> {
         let reference = self.combat.bullet_ref(id).identity.clone();
-        let mut access = crate::entities::UnitCombatAccess::new(self.units);
-        if let Some(holder) = self.detached_unit.as_deref_mut() {
-            self.combat.absorb_with_owner(
-                id, self.common.world, &mut access, holder, self.common.frame,
-            )?;
-        } else {
-            self.combat.absorb_with_units(
-                id, self.common.world, &mut access, self.common.frame,
-            )?;
-        }
+        self.combat.absorb_internal(
+            id,
+            self.common.world,
+            crate::entities::UnitCombatAccess::new(self.units),
+            self.common.frame,
+            self.detached_unit.as_deref_mut(),
+            None,
+        )?;
         Ok(reference)
     }
     fn absorbed_bullet(

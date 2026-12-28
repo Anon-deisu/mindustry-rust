@@ -112,6 +112,9 @@ impl BlockInventoryFragment {
         self.last_item = None;
         self.hold_time = 0.0;
     }
+    pub fn cancel_pointer(&mut self) {
+        self.cancel_press();
+    }
     pub fn force_hide(&mut self) {
         self.hide();
         self.visible = false;

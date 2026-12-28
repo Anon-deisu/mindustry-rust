@@ -1059,6 +1059,66 @@ impl UnitWorld {
         }
         Ok(())
     }
+    fn update_floor_effects(
+        &mut self,
+        unit: &mut Unit,
+        definition: &UnitType,
+        world: &mut World,
+        frame: &mut UnitFrameContext<'_, '_>,
+        floor_ref: &crate::ctype::ContentRef,
+        tile_ref: Option<&crate::world::TileRef>,
+    ) {
+        let flying = unit.is_flying();
+        if !flying
+            && unit.was_flying
+            && let Some(tile) = tile_ref
+        {
+            let tile = world.resolve_tile(tile);
+            let size = if world.floor(floor_ref).unwrap().is_liquid {
+                1.0
+            } else {
+                0.5
+            };
+            let color = crate::graphics::minimap_renderer::block_color(world, tile, &tile.floor);
+            frame.emit_position_effect(world, "unitLand", unit.x, unit.y, size, color);
+        }
+        unit.was_flying = flying;
+        if !definition.hovering && unit.is_grounded() && definition.emit_walk_effect {
+            unit.splash_timer += Vec2::new(unit.delta_x, unit.delta_y).len();
+            if unit.splash_timer >= 7.0 + unit.hit_size / 8.0 {
+                let color = if let Some(tile) = tile_ref {
+                    let tile = world.resolve_tile(tile);
+                    crate::graphics::minimap_renderer::block_color(world, tile, &tile.floor)
+                } else {
+                    world.resolve_block(floor_ref).map_color
+                };
+                let floor = world.environment.floor(floor_ref).unwrap();
+                frame.emit_position_effect(
+                    world,
+                    &floor.walk_effect,
+                    unit.x,
+                    unit.y,
+                    unit.hit_size / 8.0,
+                    color,
+                );
+                unit.splash_timer = 0.0;
+                if definition.emit_walk_sound {
+                    let pitch = world
+                        .rng
+                        .random(floor.walk_sound_pitch_min, floor.walk_sound_pitch_max);
+                    if !self.headless && floor.walk_sound != "none" {
+                        self.weapon_events.push(WeaponEvent::Sound {
+                            name: floor.walk_sound.clone(),
+                            x: unit.x,
+                            y: unit.y,
+                            pitch,
+                            volume: floor.walk_sound_volume,
+                        });
+                    }
+                }
+            }
+        }
+    }
     pub(crate) fn restore_updated_unit(&mut self, unit: Unit, occupied_lookup: bool) {
         // The update does not add the object again. If a callback has inserted
         // a different unit at this ID, retain this original in its own store.
@@ -1298,10 +1358,12 @@ impl UnitWorld {
                 }
             }
             let air = world.block_ref(crate::content::Blocks::AIR);
-            let floor_ref = world
-                .tile_world(unit.x, unit.y)
+            let tile = world.tile_world(unit.x, unit.y);
+            let floor_ref = tile
                 .filter(|tile| tile.block == air)
                 .map_or_else(|| air.clone(), |tile| tile.floor.clone());
+            let tile_ref = tile.map(|tile| tile.object_ref());
+            self.update_floor_effects(&mut unit, def, world, frame, &floor_ref, tile_ref.as_ref());
             let drown_floor = if unit.entity_kind == UnitEntityKind::Tank {
                 unit.tank_last_deep_floor.clone()
             } else if let Some(crawl) = &unit.crawl {
@@ -1374,6 +1436,29 @@ impl UnitWorld {
             }
             unit.heal_time -= delta / 20.0;
             unit.was_healed = false;
+            if let Some(key) = frame.state.rules.sector
+                && crate::game::Team::get(unit.team.into()).is_only_ai(
+                    &frame.state.rules,
+                    true,
+                    frame.state.teams.get_mut(unit.team).players.len(),
+                )
+                && frame.services.planets[key.planet as usize].sectors[key.id as usize]
+                    .is_captured(frame.state, frame.services.net.client())
+            {
+                if let Err(error) = super::unit_combat_access::UnitCombatAccess::new(self).kill_ref(
+                    world,
+                    combat,
+                    frame,
+                    &reference,
+                    Some(&mut unit),
+                ) {
+                    self.restore_updated_unit(unit, occupied_lookup);
+                    return Err(error);
+                }
+            }
+            if !self.headless {
+                unit.update_loop_sounds(def);
+            }
             if !def.supports_env(frame.state.rules.env) && !unit.dead {
                 let reference = unit.unit_ref();
                 if let Err(error) =
@@ -1420,8 +1505,59 @@ impl UnitWorld {
             };
             unit.drag =
                 def.drag * floor_drag * unit.drag_multiplier * frame.state.rules.drag_multiplier;
+            if unit.team != frame.state.rules.wave_team
+                && frame.state.has_spawns()
+                && (!frame.services.net.client() || unit.local)
+                && unit.hittable(def)
+            {
+                let radius = frame.state.rules.drop_zone_radius + unit.hit_size / 2.0 + 1.0;
+                for &position in frame.spawner.get_spawns() {
+                    let spawn = world.tile_at(position).unwrap();
+                    if unit.within(spawn.worldx(), spawn.worldy(), radius) {
+                        // dst(Tile) uses the block's draw offset, unlike the push direction.
+                        let block = world.resolve_block(&spawn.block);
+                        let distance =
+                            Mathf::dst(unit.x, unit.y, spawn.drawx(block), spawn.drawy(block));
+                        let mut push = Vec2::new(unit.x - spawn.worldx(), unit.y - spawn.worldy());
+                        push.set_length(1.1 - distance / radius).scl(0.45 * delta);
+                        unit.vel_add_net(push);
+                    }
+                }
+            }
             if unit.dead || unit.health <= 0.0 {
                 unit.drag = 0.01;
+                if Mathf::chance_delta(&mut world.rng, 0.1, delta) {
+                    let distance = world.rng.range(unit.hit_size);
+                    let mut offset = Vec2::ZERO;
+                    offset.rnd(&mut world.rng, distance);
+                    frame.emit_position_effect(
+                        world,
+                        &def.fall_effect,
+                        unit.x + offset.x,
+                        unit.y + offset.y,
+                        0.0,
+                        Color::WHITE,
+                    );
+                }
+                if Mathf::chance_delta(&mut world.rng, 0.2, delta) {
+                    let offset = def.engine_offset / 2.0 + def.engine_offset / 2.0 * unit.elevation;
+                    let range = world.rng.range(def.engine_size);
+                    let x = unit.x
+                        + crate::arc::math::Angles::trnsx(unit.rotation + 180.0, offset)
+                        + world.rng.range(range);
+                    let y = unit.y
+                        + crate::arc::math::Angles::trnsy(unit.rotation + 180.0, offset)
+                        + world.rng.range(range);
+                    let rotation = world.rng.next_float();
+                    frame.emit_position_effect(
+                        world,
+                        &def.fall_engine_effect,
+                        x,
+                        y,
+                        rotation,
+                        Color::WHITE,
+                    );
+                }
                 unit.elevation -= def.fall_speed * delta;
                 if unit.is_grounded()
                     || unit.health <= -unit.max_health * def.wreck_health_multiplier
@@ -1440,10 +1576,11 @@ impl UnitWorld {
                     }
                 }
             }
-            if unit.is_grounded() && !def.hovering {
-                let building = world
-                    .tile_world(unit.x, unit.y)
-                    .and_then(|tile| tile.build.clone());
+            if let Some(tile) = &tile_ref
+                && unit.is_grounded()
+                && !def.hovering
+            {
+                let building = world.resolve_tile(tile).build.clone();
                 if let Some(building) = building {
                     if let Err(error) =
                         crate::world::blocks::defense::runtime::DefenseRuntime::unit_on(
@@ -1489,9 +1626,7 @@ impl UnitWorld {
                     }
                 }
             }
-            if world.tile_world(unit.x, unit.y).is_some()
-                && !unit.can_pass(unit.tile_x(), unit.tile_y(), def, world)
-            {
+            if tile_ref.is_some() && !unit.can_pass(unit.tile_x(), unit.tile_y(), def, world) {
                 if def.can_boost {
                     unit.elevation = 1.0;
                 } else if !frame.services.net.client() && !(!self.headless && unit.is_remote()) {
@@ -1529,7 +1664,11 @@ impl UnitWorld {
             }
             // PlayerComp is the only controller whose validity depends on group membership.
             if let UnitControllerKind::Player(player) = unit.controller
-                && frame.players.players.get(&player).is_none_or(|player| !player.is_valid_controller())
+                && frame
+                    .players
+                    .players
+                    .get(&player)
+                    .is_none_or(|player| !player.is_valid_controller())
             {
                 self.restore_updated_unit(unit, occupied_lookup);
                 self.reset_controller_ref(world, &reference, &frame.state.rules)
@@ -1539,7 +1678,12 @@ impl UnitWorld {
             }
             if unit.spawned_by_core && !unit.is_player() && !unit.dead {
                 if let Err(error) = crate::net::call::unit_despawn_parts(
-                    world, self, combat, frame, Some(&reference), Some(&mut unit),
+                    world,
+                    self,
+                    combat,
+                    frame,
+                    Some(&reference),
+                    Some(&mut unit),
                 ) {
                     self.restore_updated_unit(unit, occupied_lookup);
                     return Err(error);
@@ -1929,14 +2073,10 @@ fn update_bounds(
             dy -= (unit.y - (top - 8.0)) / 8.0;
         }
         let max = 10.0 / delta.max(1.0);
-        let velocity_x = (dx * delta).clamp(-max, max);
-        let velocity_y = (dy * delta).clamp(-max, max);
-        unit.vel.x += velocity_x;
-        unit.vel.y += velocity_y;
-        if unit.is_remote() {
-            unit.x += velocity_x;
-            unit.y += velocity_y;
-        }
+        unit.vel_add_net(Vec2::new(
+            (dx * delta).clamp(-max, max),
+            (dy * delta).clamp(-max, max),
+        ));
         unit.x = unit.x.clamp(left - 8.0, right);
         unit.y = unit.y.clamp(bottom - 8.0, top);
     }
@@ -1948,4 +2088,133 @@ fn update_bounds(
         || unit.y < bottom - 250.0
         || unit.x >= right + 250.0
         || unit.y >= top + 250.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        arc::settings::Settings,
+        core::{
+            Logic,
+            net_server::NetServer,
+            runtime_context::{RuntimePlayerUnitResolver, RuntimeServices},
+        },
+        game::{Universe, team::SHARDED},
+        net::{Net, administration::Administration},
+        service::AchievementContext,
+        type_::{ControllerFactory, ControllerSelection},
+        world::{
+            Block, BlockClass, BlockStore, Definition,
+            blocks::environment::{AirBlock, EnvironmentBlock},
+        },
+    };
+
+    #[test]
+    fn unit_update_releases_stale_players_and_despawns_only_abandoned_core_units() -> io::Result<()>
+    {
+        let mut blocks = BlockStore::new();
+        let mut block = Block::new(0, "air");
+        let floor = AirBlock::new(&mut block);
+        let air = blocks.declare(block, BlockClass::AirBlock);
+        let spawn = blocks.declare(Block::new(1, "spawn"), BlockClass::SpawnBlock);
+        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 1);
+        let world = &mut logic.world;
+        world.environment.definitions.insert(
+            air.object_id(),
+            Definition::new(air, EnvironmentBlock::Air(floor)),
+        );
+        world.resize(4, 1);
+        world.tiles.getn_mut(0, 0).overlay = spawn.clone();
+        logic.spawner.reset(world, &spawn);
+        logic.state.rules.waves = true;
+        logic.state.rules.spawns.push(Default::default());
+        logic.state.rules.drop_zone_radius = 12.0;
+        let player = logic.players.create();
+        logic.players.add(player);
+        let departed = logic.players.create();
+        let units = &mut logic.units;
+        units.headless = true;
+        let mut definition = UnitType::new(0, "test");
+        definition.item_capacity = 0;
+        definition.controller = ControllerSelection::Always(ControllerFactory::Ground);
+        units.unit_types.insert(0, definition.into());
+        for (id, owner, core) in [(3, departed, false), (4, departed, true), (5, player, true)] {
+            let mut unit = Unit::new(id, units.unit_type(0), SHARDED);
+            unit.x = 8.0;
+            unit.added = true;
+            unit.controller = UnitControllerKind::Player(owner);
+            unit.spawned_by_core = core;
+            units.unit_group.add(unit.unit_ref());
+            units.update_count(SHARDED, 0, 1);
+            units.units.insert(id, unit);
+        }
+        let abandoned = units.unit_ref(4).unwrap();
+        let mut settings = Settings::new();
+        let mut services = RuntimeServices {
+            announcements: None,
+            announcement_text: None,
+            events: Default::default(),
+            script_runtime: None,
+            script_bundle: None,
+            net: &mut Net::default(),
+            net_server: &mut NetServer::new(Administration::load(&settings)?, true),
+            net_client: None,
+            planets: &mut [],
+            presets: &[],
+            universe: &mut Universe::new(&settings, 0),
+            registry: &Default::default(),
+            settings: &mut settings,
+            service: None,
+            achievement: AchievementContext {
+                console_shown: false,
+                username: "",
+            },
+            regions: None,
+            blocks: None,
+            fog_renderer: None,
+            minimap: None,
+            player_units: &mut RuntimePlayerUnitResolver::new(),
+            local_player_id: None,
+            command_selection: None,
+            headless: true,
+            effect_viewport: None,
+        };
+        let mut frame = UnitFrameContext {
+            state: &mut logic.state,
+            paths: &mut logic.pathfinder,
+            fog: &mut logic.fog,
+            players: &mut logic.players,
+            effects: &mut logic.effects,
+            spawner: &mut logic.spawner,
+            unit_physics: &mut logic.physics,
+            services: &mut services,
+        };
+        units.update_with_hooks(
+            world,
+            &mut logic.combat,
+            &mut frame,
+            1.0,
+            |_, _, _, _, _, _| Ok(()),
+            crate::ai::types::AiRuntime::update_one,
+        )?;
+        let released = &units.units[&3];
+        assert_eq!(released.controller, UnitControllerKind::Ground);
+        assert_eq!(
+            units.ai.controllers[&3].bound_unit_object(),
+            Some(released.object_id)
+        );
+        // VelComp.velAddNet adds the displacement immediately for remote players.
+        let push = (1.1 - 8.0 / 16.0) * 0.45;
+        assert!(Mathf::equal(released.vel.x, push));
+        assert!(Mathf::equal(released.x, 8.0 + push));
+        assert!(units.unit_ref(4).is_none());
+        assert!(!units.resolve_ref(world, &abandoned, None).added);
+        assert_eq!(
+            units.units[&5].controller,
+            UnitControllerKind::Player(player)
+        );
+        assert_eq!(units.count_type(SHARDED, 0), 2);
+        Ok(())
+    }
 }

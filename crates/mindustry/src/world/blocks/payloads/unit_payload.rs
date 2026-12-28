@@ -23,6 +23,11 @@ impl UnitPayload {
             controller_state: None,
         }
     }
+    pub(crate) fn from_detached(newborn: crate::entities::unit_creation::DetachedUnit) -> Self {
+        let mut payload = Self::new(newborn.unit);
+        payload.controller_state = Some(Box::new(newborn.controller));
+        payload
+    }
     pub fn show_overlay(&mut self, region: impl Into<String>) {
         let mut overlay = self.overlay.borrow_mut();
         overlay.region = Some(region.into());

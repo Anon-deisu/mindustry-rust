@@ -5,7 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "iOS platform policies for the Rust Mindustry port"
+description = "UIKit launcher and Arc input backend for the Rust Mindustry port"
 
 [lib]
 path = "src/lib.rs"
+
+[dependencies]
+mindustry.workspace = true
+
+[build-dependencies]
+cc = "=1.2.61"

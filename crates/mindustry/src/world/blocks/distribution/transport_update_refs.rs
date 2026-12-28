@@ -540,7 +540,7 @@ fn router_target(
         unreachable!()
     };
     let counter = state.cycles[item as usize] as usize;
-    let from = state.last_input;
+    let from = state.last_input.clone();
     let count = building(world, access, source).proximity.len();
     for i in 0..count {
         let other = building(world, access, source).proximity[(i + counter) % count].clone();
@@ -553,8 +553,9 @@ fn router_target(
             state.cycles[item as usize] =
                 ((state.cycles[item as usize] as usize + 1) % count) as i8;
         }
-        if from == Some(building(world, access, &other).tile)
-            && building(world, access, &other).block
+        if let Some(input) = &from
+            && building(world, access, &other).tile_ref_opt() == Some(input)
+            && world.resolve_tile(input).block
                 == world.block_ref(crate::content::Blocks::OVERFLOW_GATE)
         {
             continue;
@@ -807,22 +808,20 @@ fn bridge_state<'a>(
     access: &'a UnitCombatAccess<'_>,
     source: &BuildingRef,
 ) -> &'a super::super::ItemBridgeBuild {
-    match state_refs::state(world, access, source, None, None).unwrap() {
-        LogisticsState::ItemBridge(state) | LogisticsState::LiquidBridge(state) => state,
-        LogisticsState::BufferedItemBridge(state) => &state.bridge,
-        _ => unreachable!(),
-    }
+    state_refs::state(world, access, source, None, None)
+        .unwrap()
+        .item_bridge()
+        .unwrap()
 }
 fn bridge_state_mut<'a>(
     world: &'a mut World,
     access: &'a mut UnitCombatAccess<'_>,
     source: &BuildingRef,
 ) -> &'a mut super::super::ItemBridgeBuild {
-    match state_refs::state_mut(world, access, source, None, None).unwrap() {
-        LogisticsState::ItemBridge(state) | LogisticsState::LiquidBridge(state) => state,
-        LogisticsState::BufferedItemBridge(state) => &mut state.bridge,
-        _ => unreachable!(),
-    }
+    state_refs::state_mut(world, access, source, None, None)
+        .unwrap()
+        .item_bridge_mut()
+        .unwrap()
 }
 fn buffered_state_mut<'a>(
     world: &'a mut World,
@@ -846,14 +845,7 @@ pub fn item_bridge(
     definition: &Definition<LogisticsBlock>,
     delta: f32,
 ) -> io::Result<()> {
-    let config = || {
-        Ref::map(definition.borrow(), |value| match value {
-            LogisticsBlock::ItemBridge(config) => config,
-            LogisticsBlock::LiquidBridge(config) => &config.bridge,
-            LogisticsBlock::BufferedItemBridge(config) => &config.bridge,
-            _ => unreachable!("Original logistics definition matches its building subtype"),
-        })
-    };
+    let config = || Ref::map(definition.borrow(), |value| value.item_bridge().unwrap());
     let buffered = matches!(&*definition.borrow(), LogisticsBlock::BufferedItemBridge(_));
     let buffered_config = || {
         Ref::map(definition.borrow(), |value| match value {

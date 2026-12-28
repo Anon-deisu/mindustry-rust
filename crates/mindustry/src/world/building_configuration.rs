@@ -246,105 +246,12 @@ impl World {
         Ok(())
     }
 
-    /// Reads the source Building.config() value, including the recursive-copy
-    /// behavior used when a Building object is supplied as a configuration.
+    /// Schematics and rebuilding read the same Building.config() overrides as RPCs.
     pub fn building_configuration(&self, id: EntityId) -> Result<Object, String> {
-        let building = &self.buildings[&id];
-        let (block, position) = (building.block.clone(), building.tile);
-        if definition_matches(
-            self.cargo.definitions.get(&block.object_id()),
-            |definition| matches!(definition, CargoDefinition::UnloadPoint(_)),
-        ) {
-            return Ok(cargo_configuration(self, &building.object_ref()));
-        }
-        if let Some(definition) = self.payloads.definitions.get(&block.object_id()).cloned() {
-            let definition = definition.borrow();
-            if let PayloadDefinition::Units(definition) = &*definition {
-                let PayloadState::Units(state) = &self.payloads.states[&id] else {
-                    unreachable!("unit block owns its unit production state");
-                };
-                return Ok(definition.configuration(state));
-            }
-        }
-
-        if let Some(state) = self.logistics.states.get(&position) {
-            if let LogisticsState::LiquidSource(state) = state {
-                return Ok(state
-                    .source
-                    .map_or(Object::Null, |id| Object::Content(ContentType::Liquid, id)));
-            }
-            let item = match state {
-                LogisticsState::ItemSource(state) => Some(state.output_item),
-                LogisticsState::Sorter(state) => Some(state.sort_item),
-                LogisticsState::DuctRouter(state) => Some(state.sort_item),
-                LogisticsState::StackRouter(state) => Some(state.router.sort_item),
-                LogisticsState::Unloader(state) => Some(state.sort_item),
-                LogisticsState::DirectionalUnloader(state) => Some(state.unload_item),
-                _ => None,
-            };
-            if let Some(item) = item {
-                return Ok(item.map_or(Object::Null, |item| {
-                    Object::Content(ContentType::Item, item)
-                }));
-            }
-        }
-        if definition_matches(
-            self.logistics.definitions.get(&block.object_id()),
-            |definition| {
-                matches!(
-                    definition,
-                    LogisticsBlock::ItemBridge(_)
-                        | LogisticsBlock::BufferedItemBridge(_)
-                        | LogisticsBlock::LiquidBridge(_)
-                )
-            },
-        ) {
-            let offset = self
-                .item_bridge_offset(position)
-                .ok_or_else(|| unavailable(self, &block, "bridge configuration state"))?;
-            return Ok(Object::Point2(Point2::new(offset[0], offset[1])));
-        }
-        if PowerNode::definition(self, position).is_some() {
-            return Ok(Object::Point2Array(
-                self.power_link_offsets(position)
-                    .into_iter()
-                    .map(|offset| Point2::new(offset[0], offset[1]))
-                    .collect(),
-            ));
-        }
-        if definition_matches(
-            self.payloads.definitions.get(&block.object_id()),
-            |definition| matches!(definition, PayloadDefinition::Router(_)),
-        ) {
-            let PayloadState::Router(state) = &self.payloads.states[&id] else {
-                unreachable!()
-            };
-            return Ok(state
-                .sorted
-                .as_ref()
-                .map_or(Object::Null, payload_content_object));
-        }
-        if definition_matches(
-            self.payloads.definitions.get(&block.object_id()),
-            |definition| matches!(definition, PayloadDefinition::Constructor(_)),
-        ) {
-            let PayloadState::Producer(state) = &self.payloads.states[&id] else {
-                unreachable!()
-            };
-            return Ok(state
-                .recipe
-                .as_ref()
-                .map_or(Object::Null, |block| Object::Block(block.clone())));
-        }
-        if let Some(value) =
-            LogicRuntime::configuration(self, id).map_err(|error| error.to_string())?
-        {
+        if let Some(value) = LogicRuntime::configuration(self, id).map_err(|e| e.to_string())? {
             return Ok(value);
         }
-        if has_configuration(self.resolve_block(&block).subclass.as_deref()) {
-            return Err(unavailable(self, &block, "Building.config override"));
-        }
-        Ok(Object::Null)
+        configuration_for_body(self, &self.buildings[&id], None).map_err(|e| e.to_string())
     }
 }
 
@@ -418,6 +325,15 @@ pub fn configuration_for_reference_detached(
         .find_map(|unit| crate::world::building_ref::find_in_unit(unit, reference))
         .or_else(|| parts.find_payload(reference));
     let building = parts.resolve(reference, detached_buildings, detached_units, &[]);
+    configuration_for_body(world, building, payload)
+}
+
+fn configuration_for_body(
+    world: &World,
+    building: &Building,
+    payload: Option<&crate::world::blocks::payloads::BuildPayload>,
+) -> io::Result<Object> {
+    let reference = &building.reference;
     if definition_matches(
         world.cargo.definitions.get(&building.block.object_id()),
         |definition| matches!(definition, CargoDefinition::UnloadPoint(_)),
@@ -451,18 +367,19 @@ pub fn configuration_for_reference_detached(
             }));
         }
         let link = match state {
-            LogisticsState::ItemBridge(state) | LogisticsState::LiquidBridge(state) => {
-                Some(state.link)
+            LogisticsState::MassDriver(_)
+                if building.tile_ref_opt().is_none()
+                    || building.tile_ref().object_id() == world.tiles.empty().object_id() =>
+            {
+                return Ok(Object::Null);
             }
-            LogisticsState::BufferedItemBridge(state) => Some(state.bridge.link),
             LogisticsState::MassDriver(state) => Some(state.link),
-            _ => None,
+            _ => state.item_bridge().map(|bridge| bridge.link),
         };
         if let Some(link) = link {
-            return Ok(Object::Point2(Point2::new(
-                (link >> 16) as i16 as i32 - building.tile_x(),
-                link as i16 as i32 - building.tile_y(),
-            )));
+            let mut offset = Point2::unpack(link);
+            offset.sub_xy(building.tile_x(), building.tile_y());
+            return Ok(Object::Point2(offset));
         }
         if matches!(
             state,
@@ -595,15 +512,20 @@ pub fn configured_parts_detached(
         )
         .block
         .clone();
-    let recache = definition_matches(
-        world.logistics.definitions.get(&block.object_id()),
-        |definition| {
-            matches!(
-                definition,
-                LogisticsBlock::ItemSource(_) | LogisticsBlock::Unloader(_)
-            )
-        },
-    );
+    let (recache, minimap) = match world.logistics.definition(&block).as_deref() {
+        Some(
+            LogisticsBlock::Sorter(_)
+            | LogisticsBlock::DuctRouter(_)
+            | LogisticsBlock::StackRouter(_),
+        ) => (true, true),
+        Some(LogisticsBlock::ItemSource(_) | LogisticsBlock::Unloader(_)) => (true, false),
+        // DirectionalUnloader recaches inside its Item and configClear handlers.
+        Some(LogisticsBlock::DirectionalUnloader(_)) => (
+            matches!(value, Object::Null | Object::Content(ContentType::Item, _)),
+            false,
+        ),
+        _ => (false, false),
+    };
     configured_base_parts_detached(
         world,
         units,
@@ -614,7 +536,7 @@ pub fn configured_parts_detached(
         value,
         detached.as_deref_mut(),
     )?;
-    if recache {
+    if recache && !frame.services.headless {
         let building = world.resolve_building_ref_with_detached(
             units,
             reference,
@@ -623,6 +545,15 @@ pub fn configured_parts_detached(
             &[],
         );
         frame.recache_building(world, building);
+        if minimap {
+            if let Some(minimap) = frame.services.minimap.as_deref_mut() {
+                minimap.update_tile(
+                    world,
+                    world.resolve_tile(building.tile_ref()),
+                    frame.state.is_game(),
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -870,9 +801,10 @@ fn configure_logistics_reference(
     };
     let link = match value {
         Object::Integer(link) => Some(*link),
-        Object::Point2(point) => {
-            Some(((building.tile_x() + point.x) << 16) | ((building.tile_y() + point.y) & 0xffff))
-        }
+        Object::Point2(point) => Some(Point2::pack(
+            building.tile_x().wrapping_add(point.x),
+            building.tile_y().wrapping_add(point.y),
+        )),
         _ => None,
     };
     let item = if definition_matches(
@@ -918,13 +850,12 @@ fn configure_logistics_reference(
         return true;
     }
     if let Some(link) = link {
-        match state {
-            LogisticsState::ItemBridge(state) | LogisticsState::LiquidBridge(state) => {
-                state.link = link
-            }
-            LogisticsState::BufferedItemBridge(state) => state.bridge.link = link,
-            LogisticsState::MassDriver(state) => state.configure(link),
-            _ => return false,
+        if let LogisticsState::MassDriver(driver) = state {
+            driver.configure(link);
+        } else if let Some(bridge) = state.item_bridge_mut() {
+            bridge.link = link;
+        } else {
+            return false;
         }
         return true;
     }
@@ -1090,13 +1021,12 @@ fn configure_payload_reference(
 pub fn update_proximity_parts(
     world: &mut World,
     units: &mut UnitWorld,
-    _combat: &mut CombatWorld,
+    combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
 ) -> io::Result<()> {
     let mut access = UnitCombatAccess::new(units);
-    world.update_building_proximity_ref(reference, &mut access, frame);
-    Ok(())
+    world.update_building_proximity_ref(reference, combat, &mut access, frame)
 }
 
 /// Exact registered parameter classes for the fixed official constructors,

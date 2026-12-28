@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/ai/BaseBuilderAI.java
-use super::{BasePart, BaseRegistry, BlockIndexer, PathCost, WaveSpawnEvent, WorldPathAdapter};
+use super::{BasePart, BaseRegistry, BlockIndexer, PathCost, WorldPathAdapter};
 use crate::{
     ContentId, TeamId, TilePosition,
     arc::{
@@ -7,20 +7,19 @@ use crate::{
         util::Interval,
     },
     core::{World, runtime_context::UnitFrameContext},
-    ctype::{ContentKey, ContentRef, ContentType},
+    ctype::{ContentKey, ContentType},
     entities::{UnitWorld, unit_creation::UnitCreateContext},
     game::{BlockPlan, BlockPlanRef, Schematics},
-    io::type_io::Object,
     world::{
         Building, BuildingRef, TILE_SIZE,
         build::{Build, BuildEnvironment},
-        building_ref::{self, BuildingRefTarget},
         edges,
-        meta::{BlockFlag, BlockStatus, VisibilityContext},
+        meta::{BlockFlag, BlockStatus},
     },
 };
 use std::{collections::HashSet, rc::Rc};
 
+#[derive(Debug)]
 pub struct BaseBuilderAI {
     pub team: TeamId,
     timer: Interval,
@@ -49,52 +48,17 @@ impl BaseBuilderAI {
         }
     }
 
-    pub fn update<E: From<std::io::Error>>(
+    pub fn update(
         &mut self,
         world: &mut World,
         units: &mut UnitWorld,
+        combat: &crate::entities::CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
-        visibility: &VisibilityContext,
-        advanced_launch_pad_unlocked: bool,
-        sun_id: ContentId,
         bases: &mut BaseRegistry,
-        now_ms: u64,
-        _effects: &mut Vec<WaveSpawnEvent>,
-        mut point_config: impl FnMut(
-            &ContentRef,
-            &Object,
-            &mut dyn FnMut(&mut Point2),
-        ) -> Result<Object, E>,
-    ) -> Result<(), E> {
+    ) -> std::io::Result<()> {
         let state = &*frame.state;
         let data = state.teams.get(self.team).unwrap();
-        if let Some(core) = data.cores.first() {
-            building_ref::with_building_ref(world, units, core, |target, world, _units| {
-                let (building, logistics) = match target {
-                    BuildingRefTarget::Live(id) => {
-                        let building = world.buildings.get_mut(&id).unwrap();
-                        let logistics = &world.logistics.states[&building.tile];
-                        (building, logistics)
-                    }
-                    BuildingRefTarget::Payload(payload) => {
-                        (&mut payload.build, payload.logistics.as_deref().unwrap())
-                    }
-                };
-                let crate::world::blocks::distribution::runtime::LogisticsState::Core(core) =
-                    logistics
-                else {
-                    unreachable!()
-                };
-                for item in 0..world.items.len() {
-                    let amount = core.maximum_accepted(state.rules.core_incinerates);
-                    building
-                        .items
-                        .as_mut()
-                        .unwrap()
-                        .set(item as ContentId, amount);
-                }
-            });
-        }
+        super::team_runtime::fill_core_items(world, units, state, self.team, true);
         if state.rules.teams.get(self.team).ai_core_spawn
             && self.timer.get(1, 360.0, world.time)
             && data.has_core()
@@ -108,13 +72,6 @@ impl BaseBuilderAI {
         let data = state.teams.get(self.team).unwrap();
         let spawner = &*frame.spawner;
         let paths = &mut *frame.paths;
-        let environment = BuildEnvironment {
-            state,
-            fog: frame.fog,
-            visibility,
-            advanced_launch_pad_unlocked,
-            sun_id,
-        };
         if !self.calculating
             && (self.timer.get(2, 3.0 * 60.0 * 60.0, world.time) || !self.started_calculating)
             && data.has_core()
@@ -160,9 +117,9 @@ impl BaseBuilderAI {
                     &spawn_positions,
                     self.team,
                     PathCost::Ground,
-                    now_ms,
+                    super::types::simulation_time_ms(state.tick),
                     |building| {
-                        super::types::building_status(world, units, building, state)
+                        super::types::building_status(world, units, combat, building, state)
                             == BlockStatus::NoInput
                     },
                 );
@@ -240,7 +197,8 @@ impl BaseBuilderAI {
                         .random_int_max(spawner.get_spawns().len() as i32 - 1)
                         as usize;
                     let tile = world.tile_at(spawner.get_spawns()[index]).unwrap();
-                    Some(Vec2::new(tile.worldx(), tile.worldy()))
+                    let block = world.resolve_block(&tile.block);
+                    Some(Vec2::new(tile.drawx(block), tile.drawy(block)))
                 } else {
                     None
                 };
@@ -254,10 +212,23 @@ impl BaseBuilderAI {
                     (World::to_tile(position.x) as f32 + offset.x) as i32,
                     (World::to_tile(position.y) as f32 + offset.y) as i32,
                 );
-                let (x, y, wx, wy) = (tile.x as i32, tile.y as i32, tile.worldx(), tile.worldy());
+                let block = world.resolve_block(&tile.block);
+                let (x, y, wx, wy) = (
+                    tile.x as i32,
+                    tile.y as i32,
+                    tile.drawx(block),
+                    tile.drawy(block),
+                );
                 if spawner.get_spawns().iter().any(|&position| {
                     let other = world.tile_at(position).unwrap();
-                    Mathf::dst2(other.worldx(), other.worldy(), wx, wy) < (TILE_SIZE * 40.0).powi(2)
+                    let block = world.resolve_block(&other.block);
+                    Mathf::within(
+                        other.drawx(block),
+                        other.drawy(block),
+                        wx,
+                        wy,
+                        TILE_SIZE * 40.0,
+                    )
                 }) {
                     continue;
                 }
@@ -278,7 +249,10 @@ impl BaseBuilderAI {
                     let part = Rc::clone(
                         &parts[world.rng.random_int_max(parts.len() as i32 - 1) as usize],
                     );
-                    if self.try_place(&part, x, y, world, units, &environment, &mut point_config)? {
+                    let visibility = crate::core::logic::frame_build_visibility(world, frame);
+                    let environment =
+                        crate::core::logic::frame_build_environment(world, frame, &visibility);
+                    if self.try_place(&part, x, y, world, units, &environment)? {
                         break;
                     }
                 }
@@ -287,7 +261,7 @@ impl BaseBuilderAI {
         Ok(())
     }
 
-    pub fn try_place<E>(
+    pub fn try_place(
         &self,
         part: &BasePart,
         x: i32,
@@ -295,8 +269,7 @@ impl BaseBuilderAI {
         world: &mut World,
         units: &UnitWorld,
         environment: &BuildEnvironment<'_>,
-        point_config: impl FnMut(&ContentRef, &Object, &mut dyn FnMut(&mut Point2)) -> Result<Object, E>,
-    ) -> Result<bool, E> {
+    ) -> std::io::Result<bool> {
         let rotation = world.rng.range_int(2);
         let source = part.schematic.borrow();
         let axis = Vec2::new(
@@ -304,8 +277,29 @@ impl BaseBuilderAI {
             (source.height as f32 / 2.0) as i32 as f32,
         );
         drop(source);
-        let result =
-            Schematics::rotate_fallible(&part.schematic, rotation, &world.blocks, point_config)?;
+        let result = Schematics::rotate_fallible(
+            &part.schematic,
+            rotation,
+            &world.blocks,
+            |block, config, transform| {
+                if world
+                    .processors
+                    .definitions
+                    .get(&block.object_id())
+                    .is_some_and(|definition| {
+                        matches!(
+                            &*definition.borrow(),
+                            crate::world::blocks::logic::runtime::LogicDefinition::Processor(_)
+                        )
+                    })
+                {
+                    crate::world::blocks::logic::LogicBlock::point_config(config, transform)
+                        .map_err(std::io::Error::other)
+                } else {
+                    Ok(config.clone())
+                }
+            },
+        )?;
         let mut center = Vec2::new(part.center_x as f32, part.center_y as f32);
         center.rotate_around(axis, rotation as f32 * 90.0);
         let (cx, cy) = (x - center.x as i32, y - center.y as i32);

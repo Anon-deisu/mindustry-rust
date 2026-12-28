@@ -628,7 +628,7 @@ impl World {
                 continue;
             }
             if let Some(id) = self.tiles.geti(index).build_id() {
-                self.update_building_proximity_with_context(id, access, frame);
+                self.update_building_proximity_with_context(id, combat, access, frame)?;
             }
         }
         self.add_darkness_with_rules(&frame.state.rules);
@@ -1173,7 +1173,7 @@ impl World {
             && (!self.resolve_tile(&original_tile).is_editor_tile() || frame.state.is_game())
         {
             if let Some(id) = self.resolve_tile(&original_tile).build_id() {
-                self.update_building_proximity_with_context(id, access, frame);
+                self.update_building_proximity_with_context(id, combat, access, frame)?;
             } else {
                 for (dx, dy) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
                     if let Some(build) = self.build(original_tile.x() + dx, original_tile.y() + dy)
@@ -1470,7 +1470,7 @@ impl World {
         &mut self,
         id: EntityId,
         changing: Option<crate::world::TileRef>,
-        _combat: &mut crate::entities::CombatWorld,
+        combat: &mut crate::entities::CombatWorld,
         units: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         mut detached_unit: Option<&mut crate::entities::Unit>,
@@ -1535,7 +1535,7 @@ impl World {
                         world.building_proximity_updated_ref(&reference, units, frame)
                     }
                     Step::ProximityRebuild(reference) => {
-                        world.update_building_proximity_ref(&reference, units, frame);
+                        world.update_building_proximity_ref(&reference, combat, units, frame)?;
                     }
                     Step::BeforeTile(position) if !world.generating => {
                         frame.fire_event(
@@ -1641,7 +1641,7 @@ impl World {
     pub fn remove_detached_building_with_context(
         &mut self,
         building: &mut Building,
-        _combat: &mut crate::entities::CombatWorld,
+        combat: &mut crate::entities::CombatWorld,
         units: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         mut detached_unit: Option<&mut crate::entities::Unit>,
@@ -1699,7 +1699,7 @@ impl World {
                         world.building_proximity_updated_ref(&reference, units, frame)
                     }
                     Step::ProximityRebuild(reference) => {
-                        world.update_building_proximity_ref(&reference, units, frame);
+                        world.update_building_proximity_ref(&reference, combat, units, frame)?;
                     }
                     Step::BeforeTile(position) if !world.generating => frame.fire_event(
                         world,

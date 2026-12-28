@@ -1610,13 +1610,7 @@ impl SerpuloPlanetGenerator {
             .map(|&index| (rooms[index].x, rooms[index].y))
             .collect();
         for &(x, y) in &enemy_positions {
-            world.set_overlay_ref_with_context(
-                x,
-                y,
-                world.block_ref(Blocks::SPAWN),
-                access,
-                frame,
-            );
+            world.set_overlay_ref_with_context(x, y, world.block_ref(Blocks::SPAWN), access, frame);
         }
         let difficulty =
             frame.services.planets[key.planet as usize].sectors[key.id as usize].threat;
@@ -1836,6 +1830,7 @@ impl SerpuloPlanetGenerator {
     pub fn post_generate(
         &mut self,
         world: &mut World,
+        combat: &mut CombatWorld,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
         key: SectorId,
@@ -1847,7 +1842,7 @@ impl SerpuloPlanetGenerator {
     ) -> io::Result<()> {
         if has_enemy_base {
             self.basegen
-                .post_generate(world, access, frame, callbacks)?;
+                .post_generate(world, combat, access, frame, callbacks)?;
             if count_ground_spawns(world, access, frame) == 0 {
                 frame.state.rules.spawns = Waves::generate(
                     frame.services.planets[key.planet as usize].sectors[key.id as usize].threat,

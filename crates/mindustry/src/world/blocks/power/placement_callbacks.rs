@@ -296,23 +296,56 @@ fn next_link<'a>(
     }
 }
 
-/// Drawing and double-tap configuration both visit getPotentialLinks in the
-/// team's quadtree order, including ties in the stable distance sort.
+/// Drawing and double-tap configuration follow the placement callbacks'
+/// quadtree order, including ties in the stable distance sort.
+fn each_link<'a>(
+    world: &World,
+    resolve: impl Fn(&BuildingRef) -> &'a Building,
+    tile: &TileRef,
+    block: &ContentRef,
+    team: TeamId,
+    potential: bool,
+    mut each: impl FnMut(&BuildingRef),
+) {
+    if !prepare_links(world, &resolve, tile, block, team, potential) {
+        return;
+    }
+    let mut index = 0;
+    while let Some(other) = next_link(world, &resolve, tile, block, team, potential, &mut index) {
+        each(&other);
+    }
+}
+
 pub(super) fn each_potential_link<'a>(
     world: &World,
     resolve: impl Fn(&BuildingRef) -> &'a Building,
     tile: &TileRef,
     block: &ContentRef,
     team: TeamId,
-    mut each: impl FnMut(&BuildingRef),
+    each: impl FnMut(&BuildingRef),
 ) {
-    if !prepare_links(world, &resolve, tile, block, team, true) {
-        return;
-    }
-    let mut index = 0;
-    while let Some(other) = next_link(world, &resolve, tile, block, team, true, &mut index) {
-        each(&other);
-    }
+    each_link(world, resolve, tile, block, team, true, each);
+}
+
+/// PowerNode.getNodeLinks: the cursor is a power consumer or generator;
+/// each eligible target owns the laser range and link limit.
+pub(super) fn each_node_link(
+    world: &World,
+    access: &UnitCombatAccess<'_>,
+    tile: &TileRef,
+    block: &ContentRef,
+    team: TeamId,
+    each: impl FnMut(&BuildingRef),
+) {
+    each_link(
+        world,
+        |reference| resolve_building(world, access, reference, None, None),
+        tile,
+        block,
+        team,
+        false,
+        each,
+    );
 }
 
 pub fn preview_links(

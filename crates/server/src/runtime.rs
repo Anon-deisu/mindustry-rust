@@ -166,6 +166,7 @@ impl ServerRuntime {
                 scripts.event_hub(),
                 &mut script_event_cursor,
             );
+            scripts.load_global(&assets, &mut host)?;
             initial_messages.extend(report_mod_load(
                 scripts.load_mods_with_runtime(&mods, &mut host)?,
             ));
@@ -246,6 +247,7 @@ impl ServerRuntime {
             None,
             &tree,
         )?;
+        logic.load_ai_bases(&assets, &loader.registry)?;
         logic.world.processors.globals.init_logic_ids(
             &assets,
             &loader.registry,
@@ -274,6 +276,7 @@ impl ServerRuntime {
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_destroyed(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_created(&simulation_events);
+        mindustry::ai::RtsAI::register_build_damage(&simulation_events);
         mindustry::core::simulation_events::register_logic_campaign_stats(&simulation_events);
         let username = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" })?;
         let mut runtime = Self {
@@ -451,9 +454,6 @@ impl ServerRuntime {
                         logic, services, connection, packet,
                     )
                 }),
-            RpcId::SyncVariable => self.with_runtime_services(|logic, services| {
-                mindustry::net::logic_media_calls::read_sync_variable(logic, services, packet)
-            }),
             RpcId::ConnectConfirm => {
                 packet.read(|_| Ok(()))?;
                 self.with_runtime_services(|logic, services| {
@@ -1350,6 +1350,7 @@ fn apply_map_filters(
                     world,
                     &mut *access.world,
                     combat,
+                    &mut logic.weather,
                     frame,
                     1.0,
                 )

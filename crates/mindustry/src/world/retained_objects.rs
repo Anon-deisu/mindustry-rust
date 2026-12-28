@@ -718,6 +718,11 @@ fn scan_logistics(
                 g.building(node, &entry.building);
             }
         }
+        LogisticsState::Router(s) => {
+            if let Some(input) = &s.last_input {
+                g.edge(node, Node::Tile(input.object_id()));
+            }
+        }
         LogisticsState::Duct(s) => {
             for reference in [&s.next, &s.previous].into_iter().flatten() {
                 g.building(node, reference);
@@ -757,7 +762,6 @@ fn scan_logistics(
         | LogisticsState::ItemBridge(_)
         | LogisticsState::BufferedItemBridge(_)
         | LogisticsState::LiquidBridge(_)
-        | LogisticsState::Router(_)
         | LogisticsState::Junction(_)
         | LogisticsState::OverflowGate
         | LogisticsState::Sorter(_)

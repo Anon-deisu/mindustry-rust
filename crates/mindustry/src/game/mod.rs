@@ -47,7 +47,7 @@ pub use map_objectives::{
     ObjectiveMembership, ObjectiveRef, collect_map_objectives,
 };
 pub use objective_markers::{MarkerKind, ObjectiveMarker};
-pub use objective_runtime::{ObjectiveEnvironment, ObjectiveRuntimeEvent, update_map_objectives};
+pub use objective_runtime::{ObjectiveRuntimeEvent, update_map_objectives};
 pub use objectives::{Objective, ObjectiveContext};
 pub use rules::{Rules, TeamRule, TeamRules};
 pub use saves::{

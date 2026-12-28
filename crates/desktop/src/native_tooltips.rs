@@ -47,7 +47,8 @@ impl Application {
             self.native.as_ref().unwrap().renderer.font_metrics(),
         );
         let clickable = if editor {
-            self.ui.tooltips.mouse_over_scene() && self.ui.editor.selection_button_at(self.input.pointer)
+            self.ui.tooltips.mouse_over_scene()
+                && self.ui.editor.selection_button_at(self.input.pointer)
         } else if hover_enabled
             && self.ui.tooltips.mouse_over_scene()
             && !self.ui.menu.platform.mobile

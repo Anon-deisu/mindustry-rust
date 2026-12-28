@@ -87,6 +87,9 @@ impl ConsumerRef {
     pub fn is_item_explode(&self) -> bool {
         matches!(&*self.borrow(), Consumer::ItemExplode(_))
     }
+    pub(super) fn is_liquids_dynamic(&self) -> bool {
+        matches!(&*self.borrow(), Consumer::LiquidsDynamic(_))
+    }
     pub fn is_item_filter(&self) -> bool {
         self.borrow().is_item_filter()
     }
@@ -210,7 +213,7 @@ impl ConsumerRef {
         }
         1.0
     }
-    fn multiplier(&self, build: &Building) -> f32 {
+    pub(super) fn multiplier(&self, build: &Building) -> f32 {
         let multiplier = self.base().multiplier.clone();
         multiplier.get(build)
     }

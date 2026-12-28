@@ -83,22 +83,6 @@ pub(crate) fn read_fields(
             }
             "itemFilter" => Field::BoolVec(&mut block.item_filter).assign(value, registry)?,
             "liquidFilter" => Field::BoolVec(&mut block.liquid_filter).assign(value, registry)?,
-            "destroySound" => {
-                // Block.init supplies a RandomSound for small vanilla blocks.
-                // Replacing it with a scalar must replace that choice set too.
-                if let Jval::Array(values) = value {
-                    block.destroy_sound_choices = sound_choices(values, registry, &mut warnings)?;
-                    block.destroy_sound = "none".into();
-                } else {
-                    assign_declared(
-                        Field::SoundName(&mut block.destroy_sound),
-                        value,
-                        registry,
-                        &mut warnings,
-                    )?;
-                    block.destroy_sound_choices.clear();
-                }
-            }
             "category" => {
                 let text = string(value)?;
                 block.category = Category::ALL
@@ -206,20 +190,12 @@ pub(super) fn read_campaign_field(
     world: &mut World,
     reference: &ContentRef,
     name: &str,
-    value: &Jval,
-    registry: &ContentRegistry,
-    warnings: &mut Vec<String>,
+    _: &Jval,
+    _: &ContentRegistry,
+    _: &mut Vec<String>,
 ) -> Result<bool, String> {
-    let mut definition = world.logistics.definitions[&reference.object_id()].borrow_mut();
-    match (&mut *definition, name) {
-        (LogisticsBlock::Accelerator(accelerator), "lightningSound") => {
-            let choices = match value {
-                Jval::Array(values) => values.as_slice(),
-                value => std::slice::from_ref(value),
-            };
-            accelerator.lightning_sounds = sound_choices(choices, registry, warnings)?;
-            Ok(true)
-        }
+    let definition = world.logistics.definitions[&reference.object_id()].borrow();
+    match (&*definition, name) {
         (LogisticsBlock::LaunchPad(_), "lightRegion" | "podRegion" | "previewRegion")
         | (LogisticsBlock::LandingPad(_), "podRegion")
         | (LogisticsBlock::Accelerator(_), "arrowRegion" | "selectArrowRegion") => Err(format!(
@@ -227,21 +203,6 @@ pub(super) fn read_campaign_field(
         )),
         _ => Ok(false),
     }
-}
-
-fn sound_choices(
-    values: &[Jval],
-    registry: &ContentRegistry,
-    warnings: &mut Vec<String>,
-) -> Result<Vec<String>, String> {
-    values
-        .iter()
-        .map(|value| {
-            let mut name = String::new();
-            assign_declared(Field::SoundName(&mut name), value, registry, warnings)?;
-            Ok(name)
-        })
-        .collect()
 }
 
 pub(crate) fn assign_declared(
@@ -298,14 +259,22 @@ pub(crate) fn assign_declared(
             Field::F64(target).assign(value, registry)
         }
         Field::SoundName(target) => {
-            if let Some((headless, sounds)) = registry.patch_audio() {
-                warnings.extend(
-                    Field::SoundName(target)
-                        .assign_with_assets(value, registry, None, sounds, headless)?,
-                );
-                return Ok(());
-            }
-            warnings.extend(super::patch_fields::assign_sound(target, value, registry, None)?);
+            warnings.extend(super::patch_fields::assign_sound(
+                target,
+                value,
+                registry,
+                registry.patch_audio(),
+            )?);
+            Ok(())
+        }
+        Field::SoundChoices(choices, scalar) => {
+            warnings.extend(super::patch_fields::assign_sound_choices(
+                choices,
+                scalar,
+                value,
+                registry,
+                registry.patch_audio(),
+            )?);
             Ok(())
         }
         // internalRead does a content-name lookup before Arc Json can assign

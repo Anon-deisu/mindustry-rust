@@ -95,10 +95,11 @@ impl Schematics {
         overwrite: bool,
         mut configure: impl FnMut(
             &mut World,
+            &mut CombatWorld,
+            &mut UnitCombatAccess<'_>,
+            &mut UnitFrameContext<'_, '_>,
             EntityId,
             &Object,
-            &UnitCombatAccess<'_>,
-            &UnitFrameContext<'_, '_>,
         ) -> Result<(), E>,
     ) -> Result<(), E> {
         let (ox, oy) = (x - schematic.width / 2, y - schematic.height / 2);
@@ -133,7 +134,7 @@ impl Schematics {
                 frame,
             )?;
             if let Some(building) = building {
-                configure(world, building, &tile.config, access, frame)?;
+                configure(world, combat, access, frame, building, &tile.config)?;
             }
         }
         Ok(())
@@ -151,10 +152,11 @@ impl Schematics {
         check: bool,
         mut configure: impl FnMut(
             &mut World,
+            &mut CombatWorld,
+            &mut UnitCombatAccess<'_>,
+            &mut UnitFrameContext<'_, '_>,
             EntityId,
             &Object,
-            &UnitCombatAccess<'_>,
-            &UnitFrameContext<'_, '_>,
         ) -> Result<(), E>,
     ) -> Result<(), E> {
         let core = schematic
@@ -205,7 +207,7 @@ impl Schematics {
                 access,
                 frame,
             )? {
-                configure(world, building, &tile.config, access, frame)?;
+                configure(world, combat, access, frame, building, &tile.config)?;
             }
         }
         Ok(())
@@ -222,10 +224,11 @@ impl Schematics {
         y: i32,
         configure: impl FnMut(
             &mut World,
+            &mut CombatWorld,
+            &mut UnitCombatAccess<'_>,
+            &mut UnitFrameContext<'_, '_>,
             EntityId,
             &Object,
-            &UnitCombatAccess<'_>,
-            &UnitFrameContext<'_, '_>,
         ) -> Result<(), E>,
     ) -> Result<(), E> {
         Self::place_loadout(

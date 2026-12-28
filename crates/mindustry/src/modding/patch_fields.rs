@@ -33,6 +33,21 @@ pub(crate) trait PatchObject {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String>;
 }
 
+fn sound_children(
+    values: &[Jval],
+    registry: &ContentRegistry,
+    patch: Option<(bool, &HashSet<String>)>,
+) -> Result<(Vec<String>, Option<String>), String> {
+    let mut children = Vec::with_capacity(values.len());
+    let mut warnings = Vec::new();
+    for child in values {
+        let mut name = String::new();
+        warnings.extend(assign_sound(&mut name, child, registry, patch)?);
+        children.push(name);
+    }
+    Ok((children, (!warnings.is_empty()).then(|| warnings.join("\n"))))
+}
+
 /// ContentParser.Sound: generated fields precede AssetManager keys. Ordinary
 /// mods may then request a new file, whereas DataPatcher disables asset loads.
 pub(super) fn assign_sound(
@@ -41,6 +56,12 @@ pub(super) fn assign_sound(
     registry: &ContentRegistry,
     patch: Option<(bool, &HashSet<String>)>,
 ) -> Result<Option<String>, String> {
+    let tree = &registry.mod_sound_tree;
+    if let Jval::Array(values) = value {
+        let (children, warnings) = sound_children(values, registry, patch)?;
+        *target = tree.random_sound(children);
+        return Ok(warnings);
+    }
     if patch.map_or(registry.mod_headless, |(headless, _)| headless) {
         *target = "none".into();
         return Ok(None);
@@ -52,15 +73,13 @@ pub(super) fn assign_sound(
         *target = name;
         return Ok(None);
     }
-    if let Some(tree) = &registry.mod_sound_tree {
-        if let Some(path) = tree.loaded_sound_path(&name) {
-            *target = path;
-            return Ok(None);
-        }
-        if patch.is_none() && tree.load_sound(&name).is_some() {
-            *target = name;
-            return Ok(None);
-        }
+    if let Some(path) = tree.loaded_sound_path(&name) {
+        *target = path;
+        return Ok(None);
+    }
+    if patch.is_none() && tree.load_sound(&name).is_some() {
+        *target = name;
+        return Ok(None);
     }
     *target = "none".into();
     Ok(Some(if patch.is_some() {
@@ -68,6 +87,30 @@ pub(super) fn assign_sound(
     } else {
         format!("Audio file not found: sounds/{name} (.mp3 or .ogg)")
     }))
+}
+
+/// Block has a constructor-owned default choice set as well as a sound name.
+/// Replacing either with a mod Sound must supersede both. Accelerator instead
+/// keeps the explicit choices for its world-RNG launch animation.
+pub(super) fn assign_sound_choices(
+    choices: &mut Vec<String>,
+    scalar: Option<&mut String>,
+    value: &Jval,
+    registry: &ContentRegistry,
+    patch: Option<(bool, &HashSet<String>)>,
+) -> Result<Option<String>, String> {
+    if let Some(target) = scalar {
+        let warning = assign_sound(target, value, registry, patch)?;
+        choices.clear();
+        return Ok(warning);
+    }
+    let values = match value {
+        Jval::Array(values) => values.as_slice(),
+        value => std::slice::from_ref(value),
+    };
+    let (children, warnings) = sound_children(values, registry, patch)?;
+    *choices = children;
+    Ok(warnings)
 }
 
 pub(crate) enum Field<'a> {
@@ -91,6 +134,7 @@ pub(crate) enum Field<'a> {
     AiController(&'a mut Option<ControllerFactory>),
     Text(&'a mut String),
     SoundName(&'a mut String),
+    SoundChoices(&'a mut Vec<String>, Option<&'a mut String>),
     EffectName(&'a mut String),
     OptionalEffectName(&'a mut Option<String>),
     OptionalText(&'a mut Option<String>),
@@ -174,6 +218,7 @@ pub(crate) enum Stored {
     Controller(ControllerSelection),
     AiController(Option<ControllerFactory>),
     Text(String),
+    SoundChoices(Vec<String>, Option<String>),
     OptionalText(Option<String>),
     Color(Color),
     Colors(Vec<Color>),
@@ -305,23 +350,6 @@ impl<'a> Field<'a> {
     }
     /// BulletType strings refer to fields of Bullets, not ContentLoader's
     /// MappableContent name table. The IDs come from the live CombatWorld.
-    pub fn assign_with_assets(
-        self,
-        value: &Jval,
-        registry: &ContentRegistry,
-        bullets: Option<crate::content::bullets::Bullets>,
-        sound_assets: &HashSet<String>,
-        headless: bool,
-    ) -> Result<Option<String>, String> {
-        self.assign_with_assets_and_combat(
-            value,
-            registry,
-            bullets,
-            sound_assets,
-            headless,
-            None,
-        )
-    }
     pub fn assign_with_assets_and_combat(
         self,
         value: &Jval,
@@ -338,6 +366,11 @@ impl<'a> Field<'a> {
         match self {
             Self::SoundName(target) => {
                 return assign_sound(target, value, registry, Some((headless, sound_assets)));
+            }
+            Self::SoundChoices(choices, scalar) => {
+                return assign_sound_choices(
+                    choices, scalar, value, registry, Some((headless, sound_assets)),
+                );
             }
             Self::Content(target, ContentType::Bullet) => {
                 *target = projectile(value)?;
@@ -702,6 +735,9 @@ impl<'a> Field<'a> {
             Self::AiController(v) => Stored::AiController(**v),
             Self::Text(v) => Stored::Text((**v).clone()),
             Self::SoundName(v) => Stored::Text((**v).clone()),
+            Self::SoundChoices(choices, scalar) => {
+                Stored::SoundChoices((**choices).clone(), scalar.as_deref().cloned())
+            }
             Self::EffectName(v) => Stored::Text((**v).clone()),
             Self::OptionalEffectName(v) => Stored::OptionalText((**v).clone()),
             Self::OptionalText(v) => Stored::OptionalText((**v).clone()),
@@ -807,6 +843,12 @@ impl<'a> Field<'a> {
             (Self::AiController(v), Stored::AiController(p)) => *v = p,
             (Self::Text(v), Stored::Text(p)) => *v = p,
             (Self::SoundName(v), Stored::Text(p)) => *v = p,
+            (Self::SoundChoices(choices, scalar), Stored::SoundChoices(previous, name)) => {
+                *choices = previous;
+                if let (Some(target), Some(name)) = (scalar, name) {
+                    *target = name;
+                }
+            }
             (Self::EffectName(v), Stored::Text(p)) => *v = p,
             (Self::OptionalEffectName(v), Stored::OptionalText(p)) => *v = p,
             (Self::OptionalText(v), Stored::OptionalText(p)) => *v = p,
@@ -946,16 +988,23 @@ impl<'a> Field<'a> {
             Self::Controller(v) => *v = ControllerSelection::Always(controller(value)?),
             Self::AiController(v) => *v = Some(controller(value)?),
             Self::Text(v) => *v = string(value)?,
-            Self::EffectName(v) => *v = effect_name(value)?,
+            Self::EffectName(v) => *v = effect_name(value, Some(registry))?,
             Self::OptionalEffectName(v) => {
                 *v = if matches!(value, Jval::Null) {
                     None
                 } else {
-                    Some(effect_name(value)?)
+                    Some(effect_name(value, Some(registry))?)
                 };
             }
             Self::SoundName(v) => {
                 if let Some(warning) = assign_sound(v, value, registry, registry.patch_audio())? {
+                    eprintln!("{warning}");
+                }
+            }
+            Self::SoundChoices(choices, scalar) => {
+                if let Some(warning) =
+                    assign_sound_choices(choices, scalar, value, registry, registry.patch_audio())?
+                {
                     eprintln!("{warning}");
                 }
             }
@@ -1985,6 +2034,10 @@ fn color_value(value: &Jval) -> Result<Color, String> {
 }
 
 fn effect_reference(value: &Jval) -> Result<String, String> {
+    effect_name(value, None)
+}
+
+fn effect_name(value: &Jval, registry: Option<&ContentRegistry>) -> Result<String, String> {
     if let Jval::String(name) = value {
         if inline_effects().lock().unwrap().contains_key(name) {
             return Ok(name.clone());
@@ -1998,7 +2051,7 @@ fn effect_reference(value: &Jval) -> Result<String, String> {
         Jval::Array(values) => Jval::Array(
             values
                 .iter()
-                .map(effect_reference)
+                .map(|value| effect_name(value, registry))
                 .collect::<Result<Vec<_>, _>>()?
                 .into_iter()
                 .map(Jval::String)
@@ -2006,20 +2059,31 @@ fn effect_reference(value: &Jval) -> Result<String, String> {
         ),
         Jval::Object(values) => {
             let mut values = values.clone();
+            let sound_effect = values.iter().any(|(name, value)| {
+                name == "type" && matches!(value, Jval::String(class)
+                    if matches!(class.as_str(), "SoundEffect" | "soundEffect"
+                        | "mindustry.entities.effect.SoundEffect"))
+            });
             for (name, value) in &mut values {
                 if name == "effect" {
-                    *value = Jval::String(effect_reference(value)?);
+                    *value = Jval::String(effect_name(value, registry)?);
                 } else if name == "effects" {
                     let children = array(value)?;
                     *value = Jval::Array(
                         children
                             .iter()
-                            .map(effect_reference)
+                            .map(|value| effect_name(value, registry))
                             .collect::<Result<Vec<_>, _>>()?
                             .into_iter()
                             .map(Jval::String)
                             .collect(),
                     );
+                } else if name == "sound" && sound_effect && let Some(registry) = registry {
+                    // The renderer registers the effect lazily. Its sounds
+                    // must be requested now, during the mod asset pass.
+                    let mut sound = String::new();
+                    Field::SoundName(&mut sound).assign(value, registry)?;
+                    *value = Jval::String(sound);
                 }
             }
             Jval::Object(values)
@@ -2038,9 +2102,6 @@ fn effect_reference(value: &Jval) -> Result<String, String> {
     Ok(name)
 }
 
-fn effect_name(value: &Jval) -> Result<String, String> {
-    effect_reference(value)
-}
 fn attribute_id(value: &Jval, registry: &ContentRegistry) -> Result<usize, String> {
     let name = string(value)?;
     Ok(registry.attribute_id(&name))

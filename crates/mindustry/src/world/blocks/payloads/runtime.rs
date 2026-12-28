@@ -299,13 +299,34 @@ impl PayloadRuntime {
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         payload: BuildPayload,
         delta: f32,
-        detached: Option<&mut Unit>,
+        mut detached: Option<&mut Unit>,
     ) -> Result<BuildPayload, (PayloadRuntimeError, BuildPayload)> {
         let object_id = payload.build.object_id;
         let reference = payload.build.object_ref();
         world.retired_buildings.insert(object_id, payload);
-        Self::update_consumption_carried(world, units, object_id, delta, frame.state);
-        let result = Self::update_one_ref(world, units, combat, frame, &reference, delta, detached);
+        let result = (|| {
+            if let Some(pass) =
+                Self::update_consumption_carried(world, units, object_id, delta, frame.state)
+            {
+                pass.finish(
+                    world,
+                    combat,
+                    &mut crate::entities::UnitCombatAccess::new(units),
+                    frame,
+                    detached.as_deref_mut(),
+                    None,
+                )
+                .map_err(|error| PayloadRuntimeError::Event {
+                    block: world.retired_buildings[&object_id].build.block.id(),
+                    error: error.to_string(),
+                })?;
+            }
+            let building = &world.retired_buildings[&object_id].build;
+            if building.enabled || !world.resolve_block(&building.block).no_update_disabled {
+                Self::update_one_ref(world, units, combat, frame, &reference, delta, detached)?;
+            }
+            Ok(())
+        })();
         let payload = world.retired_buildings.remove(&object_id).unwrap();
         match result {
             Ok(()) => Ok(payload),

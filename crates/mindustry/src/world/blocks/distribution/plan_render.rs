@@ -23,7 +23,6 @@
 // Source: core/src/mindustry/world/blocks/campaign/Accelerator.java
 // Source: core/src/mindustry/world/blocks/power/Battery.java
 // Source: core/src/mindustry/world/Block.java (drawPlanConfigCenter)
-// Source: Arc/arc-core/src/arc/graphics/g2d/Lines.java (uncapped textured line)
 //! Logistics block overrides for the region pass and subsequent config-top pass.
 //! `false` denotes source inheritance; an override which draws nothing is true.
 use super::{
@@ -35,7 +34,7 @@ use crate::{
     TeamId,
     arc::{
         graphics::Color,
-        math::{Angles, Mathf, Vec2},
+        math::{Angles, Mathf},
     },
     core::World,
     ctype::ContentType,
@@ -43,7 +42,7 @@ use crate::{
     graphics::{DrawList, Drawf, Lod, draw::RegionSource},
     io::type_io::Object,
     world::{
-        Block, TILE_SIZE,
+        Block,
         blocks::{autotiler, plan_autotiler, power::PowerNode},
         draw::{Drawer, PlanContext},
     },
@@ -347,35 +346,15 @@ impl LogisticsRuntime {
     ) -> bool {
         let block = world.resolve_block(plan.block.as_ref().unwrap());
         match world.logistics.definition(&block.reference()).as_deref() {
-            Some(LogisticsBlock::ItemBridge(config)) => {
+            Some(
+                definition @ (LogisticsBlock::ItemBridge(_)
+                | LogisticsBlock::BufferedItemBridge(_)
+                | LogisticsBlock::LiquidBridge(_)),
+            ) => {
                 item_bridge_top(
                     world,
                     block,
-                    config,
-                    plan,
-                    plans,
-                    regions,
-                    draw,
-                    bridge_opacity,
-                );
-            }
-            Some(LogisticsBlock::BufferedItemBridge(config)) => {
-                item_bridge_top(
-                    world,
-                    block,
-                    &config.bridge,
-                    plan,
-                    plans,
-                    regions,
-                    draw,
-                    bridge_opacity,
-                );
-            }
-            Some(LogisticsBlock::LiquidBridge(config)) => {
-                item_bridge_top(
-                    world,
-                    block,
-                    &config.bridge,
+                    definition.item_bridge().unwrap(),
                     plan,
                     plans,
                     regions,
@@ -577,21 +556,11 @@ fn item_bridge_top(
         return;
     }
     draw.color.a = opacity;
-    draw.stroke = config.bridge_width;
     let x = plan.draw_x(world);
     let y = plan.draw_y(world);
     let other_x = other.draw_x(world);
     let other_y = other.draw_y(world);
-    let mut offset = Vec2::new(other_x - x, other_y - y);
-    offset.set_length(TILE_SIZE / 2.0);
-    textured_line(
-        draw,
-        &regions.region(&format!("{}-bridge", block.name)).name,
-        x + offset.x,
-        y + offset.y,
-        other_x - offset.x,
-        other_y - offset.y,
-    );
+    config.draw_span(block, [x, y], [other_x, other_y], regions, draw);
     sprite(
         regions,
         draw,
@@ -601,26 +570,6 @@ fn item_bridge_top(
         Angles::angle_between(x, y, other_x, other_y),
     );
     draw.reset();
-}
-
-/// Lines.line(region, ..., false), retaining its uncapped endpoints and UVs.
-fn textured_line(draw: &mut DrawList, region: &str, x: f32, y: f32, x2: f32, y2: f32) {
-    let half_stroke = draw.stroke / 2.0;
-    let length = Mathf::sqrt((x2 - x) * (x2 - x) + (y2 - y) * (y2 - y));
-    let dx = (x2 - x) / length * half_stroke;
-    let dy = (y2 - y) / length * half_stroke;
-    // DrawList's UV order is bottom-left, bottom-right, top-right, top-left;
-    // Arc Fill.quad's first point is the top-left.
-    draw.textured_quad(
-        region,
-        [
-            [x + dy, y - dx],
-            [x2 + dy, y2 - dx],
-            [x2 - dy, y2 + dx],
-            [x - dy, y + dx],
-        ],
-        [draw.color; 4],
-    );
 }
 
 fn direction_bridge_top(
@@ -655,56 +604,18 @@ fn direction_bridge_top(
     let Some(other) = other_plan else {
         return;
     };
-    let x = plan.draw_x(world);
-    let y = plan.draw_y(world);
-    let other_x = other.draw_x(world);
-    let other_y = other.draw_y(world);
-    draw.color.a = opacity;
-    let angle = Angles::angle_between(x, y, other_x, other_y);
-    let center_x = (x + other_x) / 2.0;
-    let center_y = (y + other_y) / 2.0;
-    let length = (x - other_x).abs().max((y - other_y).abs()) - block.size as f32 * TILE_SIZE;
-    let bridge = regions.region(&format!("{}-bridge", block.name));
-    draw.sprite(
-        &bridge.name,
-        center_x,
-        center_y,
-        length,
-        bridge.height * bridge.scale,
-        angle,
-    );
     // drawPlanConfigTop supplies null liquidColor, including liquid bridges.
-    let bottom_name = format!("{}-bridge-bottom", block.name);
-    if regions.has_region(&bottom_name) {
-        let bottom = regions.region(&bottom_name);
-        draw.color = Color::new(0.4, 0.4, 0.4, 0.4 * opacity);
-        draw.sprite(
-            &bottom.name,
-            center_x,
-            center_y,
-            length,
-            bottom.height * bottom.scale,
-            angle,
-        );
-        draw.reset();
-    }
-    draw.color.a = opacity;
-    if lod.l1 {
-        draw.color.a = lod.alpha1;
-        let mut distance = 6.0;
-        while distance <= length + block.size as f32 * TILE_SIZE - 5.0 {
-            sprite(
-                regions,
-                draw,
-                &format!("{}-arrow", block.name),
-                x + dx as f32 * distance,
-                y + dy as f32 * distance,
-                angle,
-            );
-            distance += 5.0;
-        }
-    }
-    draw.reset();
+    DirectionBridge::draw_bridge(
+        block,
+        plan.rotation,
+        [plan.draw_x(world), plan.draw_y(world)],
+        [other.draw_x(world), other.draw_y(world)],
+        None,
+        regions,
+        draw,
+        lod,
+        opacity,
+    );
 }
 
 fn power_node_top(

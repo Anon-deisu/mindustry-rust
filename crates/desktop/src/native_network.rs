@@ -248,6 +248,7 @@ struct DesktopClientContext<'a> {
     planet_renderer: &'a mut mindustry::graphics::g3d::PlanetRenderer,
     landing_buildings: &'a mut LandingBuildings,
     input: &'a mut mindustry::input::InputHandler,
+    mobile_input: Option<&'a mut super::native_mobile_input::NativeMobileInput>,
     blocks: &'a mut mindustry::graphics::BlockRenderer,
     fog_renderer: &'a mut mindustry::graphics::fog_renderer::FogRenderer,
 }
@@ -559,6 +560,7 @@ impl DesktopClientContext<'_> {
             fog_renderer: self.fog_renderer,
             local_player_id: *self.local_player,
             command_selection: self.input.command_units.clone(),
+            mobile_input: self.mobile_input.as_deref_mut(),
             world_ui: mindustry::ui::WorldUiReset {
                 announcements: self.ui.announcements.clone(),
                 labels: &mut self.ui.labels,
@@ -645,6 +647,24 @@ impl DesktopClientContext<'_> {
             &mut UnitFrameContext<'_, '_>,
         ) -> io::Result<T>,
     ) -> io::Result<T> {
+        self.with_weather_frame(client, logic, net, |world, units, combat, _, frame| {
+            run(world, units, combat, frame)
+        })
+    }
+
+    fn with_weather_frame<T>(
+        &mut self,
+        client: &mut NetClient,
+        logic: &mut Logic,
+        net: &mut Net,
+        run: impl FnOnce(
+            &mut mindustry::core::World,
+            &mut mindustry::entities::UnitWorld,
+            &mut mindustry::entities::CombatWorld,
+            &mut mindustry::entities::WeatherWorld,
+            &mut UnitFrameContext<'_, '_>,
+        ) -> io::Result<T>,
+    ) -> io::Result<T> {
         self.with_services(client, logic, net, |logic, services| {
             let mut frame = UnitFrameContext {
                 state: &mut logic.state,
@@ -660,6 +680,7 @@ impl DesktopClientContext<'_> {
                 &mut logic.world,
                 &mut logic.units,
                 &mut logic.combat,
+                &mut logic.weather,
                 &mut frame,
             )
         })
@@ -954,6 +975,28 @@ impl super::Application {
         })
     }
 
+    fn synced_preview_plans(&self) -> Vec<mindustry::entities::units::BuildPlan> {
+        if !self.net.active() || !self.logic.state.is_game() {
+            return Vec::new();
+        }
+        let handler = &self.desktop_input.handler;
+        let mut mobile_plans = Vec::new();
+        let plans = if let Some(mobile) = &self.mobile_input {
+            mobile.input.get_synced_plans(handler, &mut mobile_plans);
+            &mobile_plans
+        } else {
+            &handler.last_plans
+        };
+        plans
+            .iter()
+            .filter_map(|plan| {
+                let plan = plan.borrow();
+                (!plan.breaking).then(|| plan.clone())
+            })
+            .take(1000)
+            .collect()
+    }
+
     fn poll_native_network(&mut self, delta_seconds: f32) -> io::Result<()> {
         if self.network_state.cancel_loading.replace(false) {
             self.cancel_native_connect()?;
@@ -1036,7 +1079,7 @@ impl super::Application {
                         &Version::custom(),
                         &uuid,
                         &mods,
-                        false,
+                        self.ui.menu.platform.mobile,
                         &self.ui.system_locale,
                         |client, net, logic, settings| {
                             let size = self.native.as_ref().unwrap().window.inner_size();
@@ -1208,18 +1251,9 @@ impl super::Application {
             .update_client_commands(&mut self.net, &self.logic, |message| {
                 present_command(chat, audio.as_mut(), message)
             })?;
-        // Source: InputHandler.getSyncedPlans reads the plans recorded by input
-        // drawing, not the unit's accepted construction queue.
-        let plans = self
-            .desktop_input
-            .handler
-            .last_plans
-            .iter()
-            .filter_map(|plan| {
-                let plan = plan.borrow();
-                (!plan.breaking).then(|| plan.clone())
-            })
-            .collect::<Vec<_>>();
+        // Both snapshot paths use the same getSyncedPlans result, including
+        // mobile placements which the local builder has not yet confirmed.
+        let plans = self.synced_preview_plans();
         let fps = self.network_state.fps;
         let local_player = self.local_player_id;
         self.with_simulation(|logic, services| {
@@ -1231,6 +1265,7 @@ impl super::Application {
             &mut self.logic,
             self.local_player_id,
             &self.desktop_input.handler,
+            &plans,
             self.ui.chat.shown,
             self.camera.view(size.width, size.height),
         )?;
@@ -1289,6 +1324,7 @@ impl super::Application {
                 planet_renderer: &mut self.planet_renderer,
                 landing_buildings: &mut self.landing_buildings,
                 input: &mut self.desktop_input.handler,
+                mobile_input: self.mobile_input.as_mut(),
                 blocks: &mut self.blocks,
                 fog_renderer: &mut self.fog_renderer,
             },
@@ -2215,9 +2251,15 @@ fn receive_client_rpc(
             .map(UiAction::MenuCommand),
     );
     match packet.id {
-        RpcId::SyncVariable => {
+        RpcId::SyncVariable
+        | RpcId::SetFlag
+        | RpcId::CreateMarker
+        | RpcId::RemoveMarker
+        | RpcId::UpdateMarker
+        | RpcId::UpdateMarkerText
+        | RpcId::UpdateMarkerTexture => {
             context.with_services(client, logic, net, |logic, services| {
-                mindustry::net::logic_media_calls::read_sync_variable(logic, services, &packet)
+                mindustry::net::logic_media_calls::read_client(logic, services, &packet)
             })?;
         }
         RpcId::ClientPacketReliable | RpcId::ClientPacketUnreliable => {
@@ -2566,6 +2608,8 @@ fn receive_client_rpc(
             client.client_plan_snapshot_received(logic, &packet, context.registry)?
         }
         RpcId::SetRules => client.apply_rules(logic, &packet, context.registry)?,
+        RpcId::SetRule => client.apply_rule(logic, &packet, context.registry)?,
+        RpcId::SetObjectives => client.apply_objectives(logic, &packet, context.registry)?,
         RpcId::SetMapArea => {
             context.with_frame(client, logic, net, |world, units, _, frame| {
                 NetClient::set_map_area(world, units, frame, &packet)
@@ -2608,11 +2652,16 @@ fn receive_client_rpc(
         RpcId::CompleteObjective => {
             let index = packet.read(|input| input.read_i32())?;
             let delta = logic.time.delta;
-            let error = context.with_frame(client, logic, net, |world, units, combat, frame| {
-                mindustry::game::objective_runtime::complete_objective_body(
-                    world, units, combat, frame, index, delta,
-                )
-            })?;
+            let error = context.with_weather_frame(
+                client,
+                logic,
+                net,
+                |world, units, combat, weather, frame| {
+                    mindustry::game::objective_runtime::complete_objective_body(
+                        world, units, combat, weather, frame, index, delta,
+                    )
+                },
+            )?;
             if let Some(error) = error {
                 eprintln!("[ObjectiveScript] {error}");
             }

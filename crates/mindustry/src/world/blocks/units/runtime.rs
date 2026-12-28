@@ -73,9 +73,7 @@ pub(crate) fn create_unit_payload_base(
             block,
             error: error.to_string(),
         })?;
-    let mut payload = UnitPayload::new(newborn.unit);
-    payload.controller_state = Some(Box::new(newborn.controller));
-    Ok(payload)
+    Ok(UnitPayload::from_detached(newborn))
 }
 pub(crate) fn create_unit_payload(
     world: &mut World,
@@ -551,7 +549,9 @@ impl UnitDefinition {
                     let stack = stack.borrow();
                     stack.item == PayloadContent::Unit(unit.type_id)
                         && state.blocks.get(&stack.item)
-                            < Mathf::round(stack.amount as f32 * game.rules.unit_cost(building.team))
+                            < Mathf::round(
+                                stack.amount as f32 * game.rules.unit_cost(building.team),
+                            )
                 }),
             (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => false,
             _ => unreachable!("unit block definition matches its state"),

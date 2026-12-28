@@ -57,7 +57,7 @@ impl ContentLoader {
         world.unit_stances = stances;
         world
             .processors
-            .register_blocks(&world.blocks, &self.registry);
+            .register_blocks(&world.blocks, &self.registry, None);
         Ok(BaseContent {
             world,
             statuses: statuses.all,

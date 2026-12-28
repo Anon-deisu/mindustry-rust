@@ -828,6 +828,22 @@ pub fn read_color<R: Read>(input: &mut Reads<R>) -> io::Result<Color> {
     Ok(Color::rgba8888(input.read_i32()? as u32))
 }
 
+pub fn write_marker_control<W: Write>(
+    output: &mut Writes<W>,
+    control: crate::logic::LMarkerControl,
+) -> io::Result<()> {
+    output.write_u8(control as u8)
+}
+pub fn read_marker_control<R: Read>(
+    input: &mut Reads<R>,
+) -> io::Result<crate::logic::LMarkerControl> {
+    let index = input.read_u8()? as usize;
+    crate::logic::LMarkerControl::ALL
+        .get(index)
+        .copied()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Unknown marker control"))
+}
+
 pub fn write_rules<W: Write>(
     output: &mut Writes<W>,
     rules: &crate::game::Rules,
@@ -849,6 +865,70 @@ pub fn read_rules<R: Read>(
     }
     let bytes = input.read_bytes(length)?;
     super::json_io::read(&String::from_utf8_lossy(&bytes), registry)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+// TypeIO sends objective data as length-prefixed UTF-8 JSON, not the UBJSON
+// used by the save file's markers region or a TypeIO nullable string.
+fn write_objective_json<W: Write>(
+    output: &mut Writes<W>,
+    value: Result<serde_json::Value, String>,
+) -> io::Result<()> {
+    let value = value.map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let bytes = serde_json::to_vec(&value)?;
+    output.write_i32(bytes.len() as i32)?;
+    output.write_all(&bytes)
+}
+fn read_objective_json<R: Read>(
+    input: &mut Reads<R>,
+    length: usize,
+) -> io::Result<serde_json::Value> {
+    let bytes = input.read_bytes(length)?;
+    super::json_reader::parse(&String::from_utf8_lossy(&bytes).replace("io.anuke.", ""))
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+pub fn write_objectives<W: Write>(
+    output: &mut Writes<W>,
+    objectives: &crate::game::MapObjectives,
+    registry: &crate::content::ContentRegistry,
+    blocks: &crate::world::BlockStore,
+) -> io::Result<()> {
+    write_objective_json(output, objectives.to_json(registry, blocks))
+}
+pub fn read_objectives<R: Read>(
+    input: &mut Reads<R>,
+    registry: &crate::content::ContentRegistry,
+) -> io::Result<crate::game::MapObjectives> {
+    let length = array_length(input.read_i32()?)?;
+    if length >= 60_000 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Objectives bytes too long: {length}"),
+        ));
+    }
+    crate::game::MapObjectives::from_json(&read_objective_json(input, length)?, registry)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+pub fn write_objective_marker<W: Write>(
+    output: &mut Writes<W>,
+    marker: &crate::game::ObjectiveMarker,
+    registry: &crate::content::ContentRegistry,
+    blocks: &crate::world::BlockStore,
+) -> io::Result<()> {
+    write_objective_json(output, marker.to_json(registry, blocks))
+}
+pub fn read_objective_marker<R: Read>(
+    input: &mut Reads<R>,
+    registry: &crate::content::ContentRegistry,
+) -> io::Result<crate::game::ObjectiveMarker> {
+    let length = array_length(input.read_i32()?)?;
+    if length > MAX_BYTE_ARRAY_SIZE {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Objective marker too long",
+        ));
+    }
+    crate::game::ObjectiveMarker::from_json(&read_objective_json(input, length)?, registry)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 

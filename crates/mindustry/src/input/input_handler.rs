@@ -1,16 +1,21 @@
 // Source: core/src/mindustry/input/InputHandler.java
-use super::{placement::Placement, placement_chain, placement_hooks};
+use super::{
+    DesktopInputEvent, command_selection_queries::is_commandable_building, placement::Placement,
+    placement_chain, placement_hooks,
+};
 use crate::{
     ContentId, EntityId, TilePosition,
     core::{World, runtime_context::UnitFrameContext},
-    ctype::ContentRef,
+    ctype::{ContentRef, UnlockContext},
     entities::{
         CombatWorld, UnitCombatAccess, UnitWorld,
         comp::Player,
         entity_pool::EntityHandle,
         units::{BuildPlan, BuildPlanRef},
     },
+    game::Teams,
     net::{rpc::RpcPacket, rpc_schema::RpcId},
+    ui::fragments::block_config_fragment::{BlockConfigFragment, BuildingConfigContext},
     world::{
         TILE_SIZE,
         build::{Build, BuildContext, BuildEnvironment},
@@ -627,6 +632,72 @@ impl InputHandler {
             crate::net::input_calls::InputCall::DropItem { angle },
         )
     }
+    /// InputHandler.tileTapped: selected building arbitration precedes opening
+    /// another actor, inventory selection, mining, and shooting.
+    pub(crate) fn tile_tapped(
+        &mut self,
+        building: Option<EntityId>,
+        player: &Player,
+        world: &World,
+        config: &mut BlockConfigFragment,
+        unlocks: &impl UnlockContext,
+        context: &BuildingConfigContext<'_>,
+        pointer: [f32; 2],
+        events: &mut Vec<DesktopInputEvent>,
+    ) -> bool {
+        let Some(id) = building else {
+            events.push(DesktopInputEvent::HideInventory);
+            config.hide_config();
+            self.command_buildings.clear();
+            return false;
+        };
+        let building = &world.buildings[&id];
+        let block = world.resolve_block(&building.block);
+        let interactable = Teams::can_interact(player.team, building.team);
+        let mut consumed = false;
+        if self.command_mode && is_commandable_building(world, building, &context.game.rules) {
+            consumed = true;
+        } else if block.configurable && interactable {
+            consumed = true;
+            if !config.is_shown() || config.on_configure_build_tapped(world, id, context) {
+                if config.show_config(world, id, unlocks, context) {
+                    config.play_ui_sound(id, block.configure_sound.clone());
+                }
+            }
+        } else if !config.has_config_mouse(pointer) {
+            if config.is_shown() && config.on_configure_build_tapped(world, id, context) {
+                consumed = true;
+                config.hide_config();
+            }
+            consumed |= config.is_shown();
+        }
+        if !consumed && interactable {
+            events.push(DesktopInputEvent::TappedBuilding(
+                building.reference.clone(),
+            ));
+        }
+        let mut showed_inventory = false;
+        if interactable && block.consumes_tap {
+            consumed = true;
+        } else if interactable
+            && block.synthetic()
+            && (!consumed || block.allow_config_inventory)
+            && block.has_items
+            && building
+                .items
+                .as_ref()
+                .is_some_and(|items| items.total() > 0)
+        {
+            events.push(DesktopInputEvent::ShowInventory(id));
+            consumed = true;
+            showed_inventory = true;
+        }
+        if !showed_inventory {
+            events.push(DesktopInputEvent::HideInventory);
+        }
+        consumed
+    }
+
     pub fn can_tap_player(
         &self,
         x: f32,
@@ -753,6 +824,19 @@ impl InputHandler {
         rotation: i32,
         ignore_units: bool,
     ) -> bool {
+        self.valid_place_except(context, player, x, y, id, rotation, ignore_units, None)
+    }
+    pub(super) fn valid_place_except(
+        &self,
+        context: &BuildContext<'_>,
+        player: &Player,
+        x: i32,
+        y: i32,
+        id: &ContentRef,
+        rotation: i32,
+        ignore_units: bool,
+        ignore: Option<&BuildPlanRef>,
+    ) -> bool {
         let valid = if ignore_units {
             Build::valid_place_ignore_units(context, id, player.team, x, y, rotation, true, true)
         } else {
@@ -766,7 +850,7 @@ impl InputHandler {
         if let Some(unit) = player.unit(context.world, context.units) {
             if player.is_builder(context.world, context.units) {
                 for plan in &unit.plans {
-                    if plan.is_null() {
+                    if plan.is_null() || ignore.is_some_and(|other| plan.ptr_eq(other)) {
                         continue;
                     }
                     let plan = plan.borrow();
@@ -796,6 +880,18 @@ impl InputHandler {
         y: i32,
         size: i32,
     ) -> Option<&'a BuildPlanRef> {
+        self.plan_at_except(player, units, world, x, y, size, None)
+    }
+    pub(super) fn plan_at_except<'a>(
+        &'a self,
+        player: &Player,
+        units: &'a UnitWorld,
+        world: &'a World,
+        x: i32,
+        y: i32,
+        size: i32,
+        skip: Option<&BuildPlanRef>,
+    ) -> Option<&'a BuildPlanRef> {
         let offset = ((size + 1) % 2) as f32 * TILE_SIZE / 2.0;
         let width = size as f32 * TILE_SIZE;
         let bounds = crate::arc::math::geom::Rect::new(
@@ -805,6 +901,9 @@ impl InputHandler {
             width,
         );
         let overlaps = |plan: &&BuildPlanRef| {
+            if skip.is_some_and(|other| plan.ptr_eq(other)) {
+                return false;
+            }
             let plan = plan.borrow();
             let Some(tile) = plan.tile(world) else {
                 return false;
@@ -981,6 +1080,22 @@ impl InputHandler {
         state: &mut crate::game::GameState,
         world: &World,
     ) -> usize {
+        self.remove_team_plan_positions(x, y, x2, y2, team, state, world)
+            .len()
+    }
+
+    /// Remove covered team rebuild plans and return their original wire positions.
+    /// Mobile break selection sends these positions through InputCall::DeletePlans.
+    pub fn remove_team_plan_positions(
+        &self,
+        x: i32,
+        y: i32,
+        x2: i32,
+        y2: i32,
+        team: crate::TeamId,
+        state: &mut crate::game::GameState,
+        world: &World,
+    ) -> Vec<i32> {
         let area = Placement::normalize_area(x, y, x2, y2, self.rotation, false, Self::MAX_LENGTH);
         let bounds = crate::arc::math::geom::Rect::new(
             area.x as f32 * TILE_SIZE,
@@ -989,20 +1104,23 @@ impl InputHandler {
             (area.y2 - area.y) as f32 * TILE_SIZE,
         );
         let mut plans = state.teams.get_mut(team).plans.borrow_mut();
-        let mut removed = 0;
+        let mut removed = Vec::new();
         plans.retain(|plan| {
-            let overlaps = {
+            let (overlaps, position) = {
                 let value = plan.borrow();
-                Build::bounds(
-                    world.resolve_block(&value.block),
-                    value.x as i32,
-                    value.y as i32,
+                (
+                    Build::bounds(
+                        world.resolve_block(&value.block),
+                        value.x as i32,
+                        value.y as i32,
+                    )
+                    .overlaps(bounds),
+                    crate::arc::math::geom::Point2::pack(value.x as i32, value.y as i32),
                 )
-                .overlaps(bounds)
             };
             if overlaps {
+                removed.push(position);
                 plan.borrow_mut().removed = true;
-                removed += 1;
             }
             !overlaps
         });

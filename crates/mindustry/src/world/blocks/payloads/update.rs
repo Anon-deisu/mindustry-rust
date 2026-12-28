@@ -38,7 +38,7 @@ impl PayloadRuntime {
         object_id: u64,
         delta: f32,
         game: &GameState,
-    ) {
+    ) -> Option<Box<crate::world::consumers::ConsumptionPass>> {
         let (building, state) = {
             let payload = world.retired_buildings.get(&object_id).unwrap();
             (
@@ -110,7 +110,7 @@ impl PayloadRuntime {
             },
             inputs,
             extra,
-        );
+        )
     }
 
     pub fn after_handle_payload(
@@ -162,7 +162,7 @@ impl PayloadRuntime {
         id: EntityId,
         delta: f32,
         game: &GameState,
-    ) {
+    ) -> Option<Box<crate::world::consumers::ConsumptionPass>> {
         let reference = world.buildings[&id].block.clone();
         let handle = world.payloads.definitions[&reference.object_id()].clone();
         let guard = handle.borrow();
@@ -233,7 +233,7 @@ impl PayloadRuntime {
             },
             inputs,
             extra,
-        );
+        )
     }
     pub(crate) fn move_out(
         world: &mut World,

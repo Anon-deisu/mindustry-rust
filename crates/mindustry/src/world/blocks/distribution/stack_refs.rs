@@ -413,9 +413,7 @@ pub fn remove_stack_ref(
                     state.remove_stack_from_building(build, item, amount)
                 }
                 Some(LogisticsState::Router(state)) => {
-                    let value = state.remove_stack_from_building(build, item, amount);
-                    build.no_sleep();
-                    value
+                    state.remove_stack_from_building(build, item, amount)
                 }
                 Some(LogisticsState::Duct(state)) => {
                     state.remove_stack_from_building(build, item, amount)

@@ -76,6 +76,9 @@ impl super::Application {
         if self.ui.has_dialog() {
             return true;
         }
+        if self.ui.menu.platform.mobile && self.mobile_hit(self.input.pointer).is_some() {
+            return true;
+        }
         let left = button == Key::MouseLeft;
         if left && self.ui.inventory.consumes_pointer_down(self.input.pointer) {
             return true;
@@ -178,7 +181,7 @@ impl super::Application {
             .player(self.local_player_id)
             .reference
             .clone();
-        self.with_input_simulation(|desktop, _, bindings, _, _, _, logic, services| {
+        self.with_input_simulation(|desktop, _, _, bindings, _, _, _, logic, services| {
             let mut frame = UnitFrameContext {
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,

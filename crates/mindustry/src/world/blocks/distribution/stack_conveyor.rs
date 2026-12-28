@@ -5,7 +5,7 @@ use crate::{
     arc::{
         graphics::Color,
         math::{
-            Mathf,
+            Mathf, Vec2,
             interp::{Interp, Interpolation},
         },
     },
@@ -742,8 +742,13 @@ impl StackConveyorBuild {
         let rotation_from = world
             .build_at(self.link)
             .map_or(building.rotation, |b| b.rotation);
-        let x = Mathf::lerp(from.x as f32 * TILE_SIZE, building.x, 1.0 - self.cooldown);
-        let y = Mathf::lerp(from.y as f32 * TILE_SIZE, building.y, 1.0 - self.cooldown);
+        let mut position = Vec2::new(from.worldx(), from.worldy());
+        position.interpolate(
+            Vec2::new(building.x, building.y),
+            1.0 - self.cooldown,
+            Interp::LINEAR,
+        );
+        let (x, y) = (position.x, position.y);
         let mut a = (rotation_from % 4) as f32 * 90.0;
         let b = (building.rotation % 4) as f32 * 90.0;
         if rotation_from % 4 == 3 && building.rotation % 4 == 0 {
@@ -768,7 +773,7 @@ impl StackConveyorBuild {
             y,
             rotation,
         );
-        let size = 5.0
+        let size = super::render::ITEM_SIZE
             * Mathf::lerp(
                 Mathf::min(
                     building.items.as_ref().unwrap().total() as f32 / block.item_capacity as f32,

@@ -76,6 +76,8 @@ impl TeamBuildingIndex {
 #[derive(Clone, Debug)]
 pub struct TeamData {
     pub team: TeamId,
+    pub build_ai: Option<Rc<RefCell<crate::ai::BaseBuilderAI>>>,
+    pub rts_ai: Option<Rc<RefCell<crate::ai::RtsAI>>>,
     pub core_enemies: Vec<TeamId>,
     pub plans: RefCell<VecDeque<BlockPlanRef>>,
     pub cores: Vec<BuildingRef>,
@@ -93,6 +95,8 @@ impl TeamData {
     pub fn new(team: TeamId) -> Self {
         Self {
             team,
+            build_ai: None,
+            rts_ai: None,
             core_enemies: Vec::new(),
             plans: RefCell::new(VecDeque::with_capacity(16)),
             cores: Vec::new(),

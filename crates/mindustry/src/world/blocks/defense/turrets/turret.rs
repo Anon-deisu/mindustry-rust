@@ -310,7 +310,6 @@ pub enum TurretEvent {
         intensity: f32,
     },
     Trigger(String),
-    FogChanged(EntityId),
 }
 
 #[derive(Clone)]
@@ -319,7 +318,8 @@ pub struct TurretBuild {
     pub control_unit_id: EntityId,
     pub base: ReloadTurretBuild,
     pub recoil_offset: Vec2,
-    pub ammo: Vec<ItemEntry>,
+    /// hasAmmo may promote a different entry, even during a status query.
+    pub ammo: std::cell::RefCell<Vec<ItemEntry>>,
     pub total_ammo: i32,
     pub cur_recoil: f32,
     pub heat: f32,
@@ -349,7 +349,7 @@ impl Default for TurretBuild {
             control_unit_id: crate::entities::entity_group::next_id(),
             base: ReloadTurretBuild::default(),
             recoil_offset: Vec2::ZERO,
-            ammo: Vec::new(),
+            ammo: Default::default(),
             total_ammo: 0,
             cur_recoil: 0.0,
             heat: 0.0,
@@ -460,6 +460,10 @@ impl TurretBuild {
     pub fn charging(&self, config: &Turret) -> bool {
         self.queued_bullets > 0 && config.shoot.base().first_shot_delay > 0.0
     }
+    /// updateTile samples hasAmmo and peekAmmo immediately before the fog update.
+    pub fn fog_radius(&self, config: &TurretDefinition) -> f32 {
+        (config.range + self.last_range_change) / 8.0 * config.fog_radius_multiplier
+    }
     pub fn logic_controlled(&self) -> bool {
         self.logic_control_time > 0.0
     }
@@ -497,9 +501,12 @@ impl TurretBuild {
         !(config.heat_requirement > 0.0 && self.heat_req <= 0.0)
             && building.potential_efficiency > 0.0
     }
+    pub fn current_item(&self) -> Option<ContentId> {
+        self.ammo.borrow().last().map(|entry| entry.item)
+    }
     pub fn peek_ammo(&self, config: &TurretDefinition, building: &Building) -> Option<ContentId> {
         match config {
-            TurretDefinition::Item(c) => self.ammo.last().and_then(|entry| c.bullet(entry.item)),
+            TurretDefinition::Item(c) => self.current_item().and_then(|item| c.bullet(item)),
             TurretDefinition::Power(c) => Some(c.shoot_type),
             TurretDefinition::Liquid(c) => c.bullet(building.liquids.as_ref().unwrap().current()),
             TurretDefinition::Continuous(c) => Some(c.shoot_type),
@@ -517,7 +524,7 @@ impl TurretBuild {
         }
     }
     pub fn has_ammo(
-        &mut self,
+        &self,
         config: &TurretDefinition,
         building: &Building,
         combat: &crate::entities::CombatWorld,
@@ -543,19 +550,18 @@ impl TurretBuild {
                     >= 1.0 / combat.bullet_types[id as usize].ammo_multiplier
             }),
             _ => {
-                if self.ammo.len() >= 2 && self.ammo.last().unwrap().amount < config.ammo_per_shot {
-                    if let Some(index) = self
-                        .ammo
+                let mut ammo = self.ammo.borrow_mut();
+                if ammo.len() >= 2 && ammo.last().unwrap().amount < config.ammo_per_shot {
+                    if let Some(index) = ammo
                         .iter()
                         .position(|entry| entry.amount >= config.ammo_per_shot)
                     {
-                        let last = self.ammo.len() - 1;
-                        self.ammo.swap(index, last);
+                        let last = ammo.len() - 1;
+                        ammo.swap(index, last);
                     }
                 }
                 self.can_consume(config, building, combat)
-                    && self
-                        .ammo
+                    && ammo
                         .last()
                         .is_some_and(|entry| entry.amount >= config.ammo_per_shot || cheating)
             }
@@ -592,10 +598,11 @@ impl TurretBuild {
                     .remove(liquid, 1.0 / bullets[bullet as usize].ammo_multiplier);
             }
             _ => {
-                let entry = self.ammo.last_mut().unwrap();
+                let ammo = self.ammo.get_mut();
+                let entry = ammo.last_mut().unwrap();
                 entry.amount -= config.ammo_per_shot;
                 if entry.amount <= 0 {
-                    self.ammo.pop();
+                    ammo.pop();
                 }
                 self.total_ammo = (self.total_ammo - config.ammo_per_shot).max(0);
             }

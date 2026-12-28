@@ -285,7 +285,7 @@ impl CargoContext for CargoWorld<'_, '_, '_> {
             paths: self.frame.paths,
             combat: self.combat,
             fog: self.frame.fog,
-            spawns: &self.units.ai.frame_spawns,
+            spawns: self.frame.spawner.get_spawns(),
             avoidance: None,
             time: self.world.time,
             delta: self.delta,

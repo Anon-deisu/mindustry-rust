@@ -3,6 +3,8 @@ pub mod consumer_ref;
 pub use consumer_ref::ConsumerRef;
 pub mod consumption_inputs;
 pub use consumption_inputs::ConsumptionInputs;
+mod consumption_pass;
+pub use consumption_pass::ConsumptionPass;
 pub mod requirement_array;
 pub use requirement_array::{
     RequirementArray, RequirementRef, empty_item_requirements, empty_liquid_requirements,

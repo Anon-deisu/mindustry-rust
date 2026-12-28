@@ -68,13 +68,21 @@ pub type PointConfigCallback<'a, E> =
     dyn FnMut(&ContentRef, &Object, &mut dyn FnMut(&mut Point2)) -> Result<Object, E> + 'a;
 pub type ConfigureCallback<'a, E> = dyn FnMut(
         &mut World,
+        &mut CombatWorld,
+        &mut UnitCombatAccess<'_>,
+        &mut UnitFrameContext<'_, '_>,
         EntityId,
         &Object,
-        &UnitCombatAccess<'_>,
-        &UnitFrameContext<'_, '_>,
     ) -> Result<(), E>
     + 'a;
-pub type PlacedCallback<'a, E> = dyn FnMut(&mut World, EntityId) -> Result<(), E> + 'a;
+pub type PlacedCallback<'a, E> = dyn FnMut(
+        &mut World,
+        &mut CombatWorld,
+        &mut UnitCombatAccess<'_>,
+        &mut UnitFrameContext<'_, '_>,
+        EntityId,
+    ) -> Result<(), E>
+    + 'a;
 
 pub struct BaseGeneratorCallbacks<'a, E> {
     pub point_config: &'a mut PointConfigCallback<'a, E>,
@@ -172,8 +180,8 @@ impl BaseGenerator {
                 y,
                 team,
                 false,
-                |world, building, config, access, frame| {
-                    (callbacks.configure)(world, building, config, access, frame)
+                |world, combat, access, frame, building, config| {
+                    (callbacks.configure)(world, combat, access, frame, building, config)
                 },
             )?;
             let building = world
@@ -397,8 +405,9 @@ impl BaseGenerator {
     pub fn post_generate<E>(
         &self,
         world: &mut World,
-        access: &UnitCombatAccess<'_>,
-        frame: &UnitFrameContext<'_, '_>,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
         callbacks: &mut BaseGeneratorCallbacks<'_, E>,
     ) -> Result<(), E> {
         if !self.initialized {
@@ -418,8 +427,15 @@ impl BaseGenerator {
                 block.subclass.as_deref(),
                 Some("PowerNode" | "LongPowerNode" | "PowerSource")
             ) {
-                (callbacks.configure)(world, id, &Object::Point2Array(Vec::new()), access, frame)?;
-                (callbacks.placed)(world, id)?;
+                (callbacks.configure)(
+                    world,
+                    combat,
+                    access,
+                    frame,
+                    id,
+                    &Object::Point2Array(Vec::new()),
+                )?;
+                (callbacks.placed)(world, combat, access, frame, id)?;
             } else if block.subclass.as_deref() == Some("Battery") {
                 world
                     .buildings
@@ -557,8 +573,8 @@ impl BaseGenerator {
             cy + result.height / 2,
             team,
             false,
-            |world, building, config, access, frame| {
-                (callbacks.configure)(world, building, config, access, frame)
+            |world, combat, access, frame, building, config| {
+                (callbacks.configure)(world, combat, access, frame, building, config)
             },
         )?;
         if let Some(ContentKey {

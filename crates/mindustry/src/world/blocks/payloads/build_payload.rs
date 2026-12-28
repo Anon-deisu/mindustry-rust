@@ -669,6 +669,32 @@ impl BuildPayload {
         world.dropped_payload(id).map_err(std::io::Error::other)?;
         Ok(id)
     }
+    /// A synthetic Building.create starts on emptyTile, not in the tile or
+    /// entity groups. Its own power graph and subclass state exist immediately.
+    pub(crate) fn create(
+        world: &mut World,
+        units: &mut UnitWorld,
+        block: &crate::ctype::ContentRef,
+        team: TeamId,
+    ) -> Self {
+        let graph_id = if world.resolve_block(block).has_power {
+            let graph = crate::world::blocks::power::PowerGraph::new();
+            let id = graph.id();
+            world.logistics.graphs.insert(id, graph);
+            id
+        } else {
+            0
+        };
+        let mut payload = Self::new(
+            world.resolve_block(block),
+            team,
+            (world.item_count, world.liquid_count),
+            graph_id,
+            world.empty_tile_ref(),
+        );
+        payload.initialize_state(world, units);
+        payload
+    }
     pub fn new(
         block: &Block,
         team: TeamId,

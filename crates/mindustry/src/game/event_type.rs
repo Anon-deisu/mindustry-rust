@@ -262,7 +262,9 @@ event!(UnitChangeEvent {
     player: EntityHandle,
     unit: Option<crate::entities::unit_ref::UnitRef>
 });
-event!(ConnectionEvent { connection: crate::net::net_connection::NetConnectionRef });
+event!(ConnectionEvent {
+    connection: crate::net::net_connection::NetConnectionRef
+});
 event!(ConnectPacketEvent {
     connection: crate::net::net_connection::NetConnectionRef,
     packet: crate::net::packets::ConnectPacketRef
@@ -327,8 +329,8 @@ pub struct RulesLoadEvent<'a> {
     pub rules: &'a mut super::Rules,
     pub from_save: bool,
 }
-pub struct SchematicCreateEvent<'a> {
-    pub schematic: &'a mut super::Schematic,
+pub struct SchematicCreateEvent {
+    pub schematic: super::SchematicHandle,
 }
 pub struct SectorLaunchLoadoutEvent {
     pub sector: SectorId,

@@ -4,8 +4,7 @@ use super::{
     item_bridge::ItemBridge,
     runtime::{LogisticsBlock, LogisticsRuntime, LogisticsState},
 };
-use crate::world::blocks::liquid::LiquidWorld;
-use crate::{ContentId, TilePosition, core::World, world::Building};
+use crate::{TilePosition, core::World, world::Building};
 impl LogisticsRuntime {
     pub fn should_consume(&self, building: &Building) -> bool {
         match self.definition(&building.block).as_deref() {
@@ -17,21 +16,14 @@ impl LogisticsRuntime {
                 };
                 state.should_consume(config)
             }
-            Some(LogisticsBlock::ItemBridge(_) | LogisticsBlock::LiquidBridge(_)) => {
-                let (LogisticsState::ItemBridge(state) | LogisticsState::LiquidBridge(state)) =
-                    self.states.get_ref(&building.reference).unwrap()
-                else {
-                    unreachable!("ItemBridge definition owns ItemBridgeBuild");
-                };
+            Some(definition) if definition.item_bridge().is_some() => {
+                let state = self
+                    .states
+                    .get_ref(&building.reference)
+                    .unwrap()
+                    .item_bridge()
+                    .unwrap();
                 state.had_valid_link && building.enabled
-            }
-            Some(LogisticsBlock::BufferedItemBridge(_)) => {
-                let LogisticsState::BufferedItemBridge(state) =
-                    self.states.get_ref(&building.reference).unwrap()
-                else {
-                    unreachable!("BufferedItemBridge definition owns BufferedItemBridgeBuild");
-                };
-                state.bridge.had_valid_link && building.enabled
             }
             _ => building.should_consume(),
         }

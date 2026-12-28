@@ -12,26 +12,15 @@ use crate::{
         BuildingRef, TileRef,
         blocks::{
             defense::block_unit_world::{resolve_building, resolve_building_mut},
-            distribution::{ItemBridge, ItemBridgeBuild, runtime::LogisticsBlock, state_refs},
+            distribution::{
+                ItemBridge, ItemBridgeBuild, runtime::LogisticsBlock, state_refs,
+                transfer_refs::TransferView,
+            },
         },
     },
 };
-use std::{
-    cell::{Ref, RefMut},
-    io,
-};
+use std::{cell::RefMut, io};
 
-fn bridge_definition<'a>(world: &'a World, block: &ContentRef) -> Option<Ref<'a, ItemBridge>> {
-    Ref::filter_map(
-        world
-            .logistics
-            .definitions
-            .get(&block.object_id())?
-            .borrow(),
-        LogisticsBlock::item_bridge,
-    )
-    .ok()
-}
 fn bridge_definition_mut<'a>(world: &'a World, block: &ContentRef) -> RefMut<'a, ItemBridge> {
     RefMut::map(
         world.logistics.definitions[&block.object_id()].borrow_mut(),
@@ -54,58 +43,6 @@ fn bridge_state<'a>(
         .item_bridge()
         .unwrap()
 }
-/// ItemBridge.linkValid operates on original Tile objects, not positions in the new grid.
-fn bridge_link_valid(
-    world: &World,
-    access: &UnitCombatAccess<'_>,
-    block: &ContentRef,
-    a: &TileRef,
-    b: &TileRef,
-    detached: Option<&Unit>,
-) -> bool {
-    let config = bridge_definition(world, block).unwrap();
-    let a = world.resolve_tile(a);
-    let b = world.resolve_tile(b);
-    let ab = world.resolve_block(&a.block);
-    let bb = world.resolve_block(&b.block);
-    let ad = bridge_definition(world, &a.block);
-    let bd = bridge_definition(world, &b.block);
-    let range = if config.link_same_type {
-        config.range
-    } else {
-        ad.as_ref()
-            .map_or(config.range, |d| d.range)
-            .max(bd.as_ref().map_or(config.range, |d| d.range))
-    };
-    if !ItemBridge::positions_valid(a.x as i32, a.y as i32, b.x as i32, b.y as i32, range) {
-        return false;
-    }
-    if !config.link_same_type
-        && !(ab.has_items && bb.has_items)
-        && !(ab.has_liquids && bb.has_liquids)
-    {
-        return false;
-    }
-    let same_type = if config.link_same_type {
-        b.block == a.block && &a.block == block
-    } else {
-        ad.is_some() && bd.is_some()
-    };
-    if !(same_type || (ad.is_none() && &b.block == block)) {
-        return false;
-    }
-    let team = |tile: &crate::world::Tile| {
-        tile.build
-            .as_ref()
-            .map_or(crate::game::team::DERELICT, |reference| {
-                resolve_building(world, access, reference, detached, None).team
-            })
-    };
-    if team(a) != team(b) && &a.block == block {
-        return false;
-    }
-    bridge_state(world, access, b.build.as_ref().unwrap(), detached).link != a.pos()
-}
 
 impl ItemBridge {
     /// The placement preview and playerPlaced use the same lastBuild and original Tile.
@@ -118,11 +55,12 @@ impl ItemBridge {
         y: i32,
         detached: Option<&Unit>,
     ) -> Option<TileRef> {
-        let current = world.tile(x, y)?.object_ref();
+        let current = world.tile(x, y)?;
         let last = self.last_build.as_ref()?;
         let old = resolve_building(world, access, last, detached, None).tile_ref();
-        (bridge_link_valid(world, access, block, &current, old, detached)
-            && *old != current
+        let view = TransferView::new(world, access, detached, None);
+        (self.link_valid_tiles(&view, block, current, world.resolve_tile(old), true)
+            && *old != current.object_ref()
             && bridge_state(world, access, last, detached).link == -1)
             .then(|| old.clone())
     }
@@ -141,7 +79,7 @@ pub fn player_placed(
     let building = resolve_building(world, access, receiver, detached.as_deref(), None);
     let block = building.block.clone();
     let own_tile = building.tile_ref().clone();
-    let Some(definition) = bridge_definition(world, &block) else {
+    let Some(definition) = ItemBridge::definition_for(world, &block) else {
         return Ok(());
     };
     let tile = world.resolve_tile(&own_tile);
@@ -153,26 +91,28 @@ pub fn player_placed(
         tile.y as i32,
         detached.as_deref(),
     );
+    let link = link.filter(|link| {
+        let view = TransferView::new(world, access, detached.as_deref(), None);
+        definition.link_valid_tiles(&view, &block, tile, world.resolve_tile(link), true)
+    });
     drop(definition);
     if let Some(link) = link {
-        if bridge_link_valid(world, access, &block, &own_tile, &link, detached.as_deref()) {
-            let target = world.tile_build_ref(&link).unwrap();
-            let link_pos = world.resolve_tile(&link).pos();
-            let building = resolve_building(world, access, receiver, detached.as_deref(), None);
-            if bridge_state(world, access, receiver, detached.as_deref()).link != link_pos
-                && !building.proximity.contains(&target)
-            {
-                let value = Object::Integer(world.resolve_tile(&own_tile).pos());
-                crate::net::input_calls::building_configure_detached(
-                    frame,
-                    world,
-                    access.world,
-                    combat,
-                    &target,
-                    &value,
-                    detached.as_deref_mut(),
-                )?;
-            }
+        let target = world.tile_build_ref(&link).unwrap();
+        let link_pos = world.resolve_tile(&link).pos();
+        let building = resolve_building(world, access, receiver, detached.as_deref(), None);
+        if bridge_state(world, access, receiver, detached.as_deref()).link != link_pos
+            && !building.proximity.contains(&target)
+        {
+            let value = Object::Integer(world.resolve_tile(&own_tile).pos());
+            crate::net::input_calls::building_configure_detached(
+                frame,
+                world,
+                access.world,
+                combat,
+                &target,
+                &value,
+                detached.as_deref_mut(),
+            )?;
         }
     }
     bridge_definition_mut(world, &block).last_build = Some(receiver.clone());

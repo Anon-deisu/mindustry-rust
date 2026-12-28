@@ -695,7 +695,7 @@ pub fn handle_item_ref(
                     }
                     _ => -1,
                 };
-                (direction, view.building(from).tile)
+                (direction, view.building(from).tile_ref_opt().cloned())
             };
             let time = world.time;
             let timers = world.timers.clone();
@@ -754,14 +754,6 @@ pub fn handle_item_ref(
         )
         .handle_item(item),
     }
-    resolve_building_mut(
-        world,
-        access,
-        destination,
-        detached_unit.as_deref_mut(),
-        detached_building.as_deref_mut(),
-    )
-    .no_sleep();
     Ok(())
 }
 
@@ -1097,6 +1089,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn overflow_gate_routes_across_a_gap_from_the_receivers_facing_edge() {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let router = blocks.declare(Block::new(1, "router"), BlockClass::Router);
+        let gate = blocks.declare(Block::new(2, "overflow-gate"), BlockClass::OverflowGate);
+        let mut world = World::new(blocks, 1, 0);
+        world.resize(4, 1);
+        world.register_logistics_block(&router, LogisticsBlock::Router(Default::default()));
+        world.register_logistics_block(&gate, LogisticsBlock::OverflowGate(Default::default()));
+        for (x, reference) in [(0, router.clone()), (2, gate), (3, router)] {
+            let block = world.blocks.resolve(&reference);
+            let mut building = Building::new(block, 1, (1, 0), 0);
+            building.set_id(x + 1);
+            let tile = world.tiles.getn_mut(x, 0);
+            tile.block = reference;
+            tile.build = Some(building.object_ref());
+            building.set_tile(tile, block, 0);
+            world.buildings.insert(building.id, building);
+            world.initialize_new_logistics_state_for(x + 1);
+        }
+        let mut units = UnitWorld::new(
+            world.sync_entities.clone(),
+            world.draw_entities.clone(),
+            std::array::from_fn(|_| Default::default()),
+            0,
+        );
+        let access = UnitCombatAccess::new(&mut units);
+        let view = TransferView::new(&world, &access, None, None);
+        let gate = view.capture(&world.build(2, 0).unwrap().reference);
+        let source = view.capture(&world.build(0, 0).unwrap().reference);
+        let rules = crate::game::Rules::default();
+        assert_eq!(view.facing_direction(source, gate), -1);
+        assert_eq!(view.relative_to_edge(gate, source), 2);
+        assert!(view.accept_item(gate, source, 0, ItemContext { rules: &rules }));
+        assert!(!view.accept_item(gate, gate, 0, ItemContext { rules: &rules }));
     }
 
     #[test]
