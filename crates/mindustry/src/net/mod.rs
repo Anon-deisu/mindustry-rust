@@ -21,6 +21,7 @@ pub mod call;
 pub mod client_commands;
 pub mod client_snapshot;
 pub mod dns;
+pub mod hud_calls;
 pub mod input_calls;
 pub mod snapshot;
 pub mod validate_exception;

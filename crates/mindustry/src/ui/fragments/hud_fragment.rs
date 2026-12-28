@@ -191,6 +191,11 @@ impl HudFragment {
     pub fn toggle_menus(&mut self) {
         self.shown = !self.shown;
     }
+    pub(crate) fn reset_world(&mut self) {
+        self.core_items.reset_used();
+        self.show_hud_text = false;
+        self.hud_alpha = 0.0;
+    }
     pub fn set_hud_text(&mut self, text: impl Into<String>) {
         self.show_hud_text = true;
         self.hud_text = text.into();
@@ -690,4 +695,36 @@ pub(crate) fn label_text<'a>(bundle: &'a Bundle, text: &'a str) -> &'a str {
         .or_else(|| text.strip_prefix('$'))
         .and_then(|key| bundle.get(key))
         .unwrap_or(text)
+}
+
+#[cfg(test)]
+mod hud_text_tests {
+    use super::HudFragment;
+    use crate::{
+        io::type_io,
+        net::{hud_calls::read_client, rpc::RpcPacket, rpc_schema::RpcId},
+    };
+
+    #[test]
+    fn hud_text_overloads_hide_null_and_reset() -> std::io::Result<()> {
+        let mut hud = HudFragment::default();
+        let messages = Default::default();
+        for rpc in [RpcId::SetHudText, RpcId::SetHudTextReliable] {
+            let set = RpcPacket::new(rpc, |out| type_io::write_string(out, Some("visible")))?;
+            let null = RpcPacket::new(rpc, |out| type_io::write_string(out, None))?;
+            read_client(&mut hud, &messages, &set)?;
+            read_client(&mut hud, &messages, &null)?;
+            assert!(hud.show_hud_text);
+            assert_eq!(hud.hud_text, "visible");
+            hud.update(1.0 / 60.0);
+            assert!(hud.hud_alpha > 0.0);
+            let hide = RpcPacket::new(RpcId::HideHudText, |_| Ok(()))?;
+            read_client(&mut hud, &messages, &hide)?;
+            assert!(!hud.show_hud_text);
+            assert!(hud.hud_alpha > 0.0);
+            hud.reset_world();
+            assert_eq!(hud.hud_alpha, 0.0);
+        }
+        Ok(())
+    }
 }

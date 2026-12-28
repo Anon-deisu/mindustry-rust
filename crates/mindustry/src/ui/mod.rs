@@ -227,6 +227,7 @@ impl WorldUiReset<'_> {
         self.research_dialog.shown = false;
         self.planet_dialog.shown = false;
         self.restart.hide(&mut self.hud.shown);
+        self.hud.reset_world();
     }
 }
 
@@ -2092,9 +2093,12 @@ impl Ui {
         metrics: &impl element::TextMetrics,
         in_menu: bool,
     ) {
-        self.announcements.update(0.0, !in_menu && self.hud.shown);
-        self.announcements
-            .draw(list, metrics, self.viewport, self.scale);
+        if in_menu {
+            self.announcements.clear_messages();
+        } else if self.hud.shown {
+            self.announcements
+                .draw(list, metrics, &self.bundle, self.viewport, self.scale);
+        }
     }
     pub fn draw_overlays(
         &mut self,

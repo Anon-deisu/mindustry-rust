@@ -2957,6 +2957,21 @@ fn receive_client_rpc(
                 (sender != -1).then_some(sender),
             )?;
         }
+        RpcId::SetHudText
+        | RpcId::SetHudTextReliable
+        | RpcId::HideHudText
+        | RpcId::Announce
+        | RpcId::InfoToast
+        | RpcId::InfoPopup
+        | RpcId::InfoPopup2
+        | RpcId::InfoPopupReliable
+        | RpcId::InfoPopupReliable2 => {
+            mindustry::net::hud_calls::read_client(
+                &mut context.ui.hud,
+                &context.ui.announcements,
+                &packet,
+            )?;
+        }
         RpcId::InfoMessage => {
             if let Some(message) = packet.read(|input| type_io::read_string(input))? {
                 context.ui.show_info(message);
