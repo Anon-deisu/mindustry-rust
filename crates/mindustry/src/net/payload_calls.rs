@@ -164,7 +164,7 @@ fn request_item(
         .remove(&pref.id())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "player unit missing"))?;
     crate::net::item_transfer_calls::take_items(
-        world, units, combat, frame, &build, item, amount, &mut unit,
+        world, units, combat, frame, &build, item, accepted, &mut unit,
     )?;
     units.units.insert(unit.id, unit);
     frame.fire_event(
