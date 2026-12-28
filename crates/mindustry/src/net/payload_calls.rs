@@ -159,6 +159,14 @@ fn request_item(
         }
     }
     let pref = frame.players.player(player).unit.clone().unwrap();
+    let accepted = {
+        let unit = units.resolve_ref(world, &pref, None);
+        let definition = units.unit_type_ref(unit.type_id);
+        unit.max_accepted(item, &definition).min(amount)
+    };
+    if accepted <= 0 {
+        return Ok(());
+    }
     let mut unit = units
         .units
         .remove(&pref.id())
