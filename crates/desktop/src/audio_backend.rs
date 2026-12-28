@@ -1142,6 +1142,12 @@ impl NativeAudio {
     pub fn sound_id(&self, name: &str) -> SoundId {
         self.sound_names[name]
     }
+    /// ContentParser.Sound resolves unknown names to Sounds.none; preserve that
+    /// behavior for inline effects whose asset-manager lookup happens here.
+    pub fn loaded_sound_id(&self, name: &str) -> Option<SoundId> {
+        let id = self.sound_names.get(name).copied()?;
+        self.sounds.contains_key(&id).then_some(id)
+    }
     /// Generated Sounds.getSound uses the registry, not native object identity.
     pub fn sound_from_registry(&self, id: i32) -> SoundId {
         self.registered_sound_ids.get(&id).copied().unwrap_or(-1)

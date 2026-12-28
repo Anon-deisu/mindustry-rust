@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     ContentId, TeamId,
+    graphics::cache_layer::CacheLayer,
     type_::{Category, ItemStack},
 };
 
@@ -236,7 +237,7 @@ impl Block {
             break_effect: "breakBlock".into(),
             place_effect: "placeBlock".into(),
             ambient_sound: "none".into(),
-            cache_layer: 7,
+            cache_layer: CacheLayer::NORMAL,
             building_cache_layer: crate::graphics::building_cache_layer::BuildingCacheLayer::Normal,
             subclass: None,
             legacy: None,
@@ -723,7 +724,7 @@ impl Block {
         matches!(self.kind, BlockKind::OverlayFloor | BlockKind::OreBlock)
     }
     pub fn is_static(&self) -> bool {
-        self.cache_layer == 8
+        self.cache_layer == CacheLayer::WALLS
     }
     pub fn is_darkened(&self) -> bool {
         self.solid && ((!self.synthetic() && self.fills_tile) || self.force_dark)

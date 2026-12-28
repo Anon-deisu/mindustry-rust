@@ -7,7 +7,6 @@ use mindustry::{
         World,
         runtime_context::{RuntimeServices, UnitFrameContext},
     },
-    ctype::ContentType,
     entities::{CombatWorld, UnitCombatAccess, UnitWorld},
     modding::{
         data::PatchAsset,
@@ -27,6 +26,8 @@ where
         &mut UnitWorld,
         &mut CombatWorld,
         &ContentRegistry,
+        &mut mindustry::content::Planets,
+        &mut mindustry::content::SectorPresets,
         &TileRef,
     ) -> io::Result<()>,
 {
@@ -36,9 +37,19 @@ where
         units: &mut UnitWorld,
         combat: &mut CombatWorld,
         registry: &ContentRegistry,
+        planets: &mut mindustry::content::Planets,
+        sector_presets: &mut mindustry::content::SectorPresets,
         tile: &TileRef,
     ) -> io::Result<()> {
-        (self.0)(world, units, combat, registry, tile)
+        (self.0)(
+            world,
+            units,
+            combat,
+            registry,
+            planets,
+            sector_presets,
+            tile,
+        )
     }
 }
 
@@ -72,10 +83,7 @@ impl super::Application {
         let (regions, minimap) = native.renderer.runtime_region_parts();
         let data = self.logic.state.data.clone();
         let content_array_fix = data.borrow().content_array_fix.clone();
-        let planet = self
-            .content
-            .name(ContentType::Planet, self.logic.state.rules.planet)
-            .map(str::to_owned);
+        let planet = self.logic.state.rules.planet;
         let editor = self.ui.editor.shown;
         let local_player_id = self.local_player_id;
         let command_selection = self.desktop_input.handler.command_units.clone();
@@ -94,8 +102,6 @@ impl super::Application {
         let net = &mut self.net;
         let net_server = &mut self.net_server;
         let net_client = &mut self.net_client;
-        let planets = &mut self.planets.all;
-        let presets = &self.sector_presets.all;
         let universe = &mut self.universe;
         let settings = &mut self.ui.settings.settings;
         let service = &mut self.service;
@@ -111,6 +117,8 @@ impl super::Application {
              units: &mut UnitWorld,
              combat: &mut CombatWorld,
              registry: &ContentRegistry,
+             planets: &mut mindustry::content::Planets,
+             sector_presets: &mut mindustry::content::SectorPresets,
              tile: &TileRef| {
                 let mut services = RuntimeServices {
                     announcements: Some(announcements.clone()),
@@ -124,8 +132,8 @@ impl super::Application {
                     net: &mut *net,
                     net_server: &mut *net_server,
                     net_client: Some(&mut *net_client),
-                    planets: &mut *planets,
-                    presets,
+                    planets: &mut planets.all,
+                    presets: &sector_presets.all,
                     universe: &mut *universe,
                     registry,
                     settings: &mut *settings,
@@ -173,9 +181,11 @@ impl super::Application {
             units: Some(&mut self.logic.units),
             combat: Some(&mut self.logic.combat),
             registry: &mut self.content,
+            planets: &mut self.planets,
+            sector_presets: &mut self.sector_presets,
             headless: false,
             editor,
-            planet: planet.as_deref(),
+            planet: Some(planet),
             world_lifecycle: Some(&mut lifecycle),
             content_array_fix,
         };

@@ -30,15 +30,18 @@ pub trait CacheLayerBackend {
 impl CacheLayer {
     pub const WATER: i32 = 0;
     pub const MUD: i32 = 1;
-    pub const CRYOFLUID: i32 = 2;
-    pub const TAR: i32 = 3;
-    pub const SLAG: i32 = 4;
-    pub const ARKYCITE: i32 = 5;
+    pub const TAR: i32 = 2;
+    pub const SLAG: i32 = 3;
+    pub const ARKYCITE: i32 = 4;
+    pub const CRYOFLUID: i32 = 5;
     pub const SPACE: i32 = 6;
     pub const NORMAL: i32 = 7;
     pub const WALLS: i32 = 8;
     pub const fn is_liquid_id(id: i32) -> bool {
-        matches!(id, Self::WATER | Self::MUD | Self::CRYOFLUID | Self::TAR | Self::SLAG | Self::ARKYCITE)
+        matches!(
+            id,
+            Self::WATER | Self::MUD | Self::CRYOFLUID | Self::TAR | Self::SLAG | Self::ARKYCITE
+        )
     }
     pub const fn shader_for_id(id: i32) -> Option<SurfaceShader> {
         match id {
@@ -109,10 +112,10 @@ impl CacheLayers {
         result.add_last([
             CacheLayer::shader(Water, true),
             CacheLayer::shader(Mud, true),
-            CacheLayer::shader(Cryofluid, true),
             CacheLayer::shader(Tar, true),
             CacheLayer::shader(Slag, true),
             CacheLayer::shader(Arkycite, true),
+            CacheLayer::shader(Cryofluid, true),
             CacheLayer::shader(Space, false),
             CacheLayer::new(),
             CacheLayer::new(),
@@ -121,7 +124,7 @@ impl CacheLayers {
     }
     pub fn add(&mut self, layers: impl IntoIterator<Item = CacheLayer>) {
         for layer in layers {
-            self.add_at(7, layer);
+            self.add_at(CacheLayer::NORMAL, layer);
         }
     }
     pub fn add_last(&mut self, layers: impl IntoIterator<Item = CacheLayer>) {
@@ -136,6 +139,35 @@ impl CacheLayers {
     fn reindex(&mut self) {
         for (i, layer) in self.all.iter_mut().enumerate() {
             layer.id = i as i32;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CacheLayer, CacheLayers, SurfaceShader};
+
+    #[test]
+    fn default_cache_layer_ids_match_java_registration_order() {
+        let layers = CacheLayers::init();
+        let expected = [
+            (CacheLayer::WATER, Some(SurfaceShader::Water), true),
+            (CacheLayer::MUD, Some(SurfaceShader::Mud), true),
+            (CacheLayer::TAR, Some(SurfaceShader::Tar), true),
+            (CacheLayer::SLAG, Some(SurfaceShader::Slag), true),
+            (CacheLayer::ARKYCITE, Some(SurfaceShader::Arkycite), true),
+            (CacheLayer::CRYOFLUID, Some(SurfaceShader::Cryofluid), true),
+            (CacheLayer::SPACE, Some(SurfaceShader::Space), false),
+            (CacheLayer::NORMAL, None, false),
+            (CacheLayer::WALLS, None, false),
+        ];
+        assert_eq!(layers.all.len(), expected.len());
+        for (layer, (id, shader, liquid)) in layers.all.iter().zip(expected) {
+            assert_eq!(layer.id, id);
+            assert_eq!(layer.shader, shader);
+            assert_eq!(layer.liquid, liquid);
+            assert_eq!(CacheLayer::shader_for_id(id), shader);
+            assert_eq!(CacheLayer::is_liquid_id(id), liquid);
         }
     }
 }

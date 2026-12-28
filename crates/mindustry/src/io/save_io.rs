@@ -117,31 +117,11 @@ pub fn get_meta_file(
     registry: &crate::content::ContentRegistry,
     maps: Option<&[crate::maps::Map]>,
 ) -> io::Result<super::SaveMeta> {
-    // Metadata is used to decide whether a slot is loadable. Drain the
-    // decompressor after parsing it so a damaged zlib trailer cannot pass as a
-    // valid save and mask a usable backup.
     get_stream(file)
-        .and_then(|mut input| get_meta_checked(&mut input, registry, maps))
+        .and_then(|mut input| get_meta(&mut input, registry, maps))
         .or_else(|_| {
-            get_backup_stream(file)
-                .and_then(|mut input| get_meta_checked(&mut input, registry, maps))
+            get_backup_stream(file).and_then(|mut input| get_meta(&mut input, registry, maps))
         })
-}
-
-fn get_meta_checked<R: Read>(
-    input: &mut Reads<R>,
-    registry: &crate::content::ContentRegistry,
-    maps: Option<&[crate::maps::Map]>,
-) -> io::Result<super::SaveMeta> {
-    let tags = read_meta_tags(input)?;
-    drain_to_end(input)?;
-    meta_from_tags(tags, registry, maps)
-}
-
-fn drain_to_end<R: Read>(input: &mut Reads<R>) -> io::Result<()> {
-    let mut bytes = [0; 8192];
-    while input.read(&mut bytes)? != 0 {}
-    Ok(())
 }
 
 pub fn is_save_valid(
@@ -175,7 +155,19 @@ impl SaveDocument {
         let bytes = self
             .region("meta")
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing meta region"))?;
-        read_string_map(&mut Reads::new(bytes))
+        let mut input = Reads::new(bytes);
+        let tags = read_string_map(&mut input)?;
+        if input.position() as usize != bytes.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "meta region read length mismatch: {} / {}",
+                    input.position(),
+                    bytes.len()
+                ),
+            ));
+        }
+        Ok(tags)
     }
 }
 pub fn region_names(version: i32) -> io::Result<&'static [&'static str]> {
@@ -208,19 +200,31 @@ pub fn read_document<R: Read>(input: &mut Reads<R>) -> io::Result<SaveDocument> 
             bytes: input.read_bytes(length)?,
         });
     }
-    // Consume the decoder to its end.  Besides rejecting bytes after the last
-    // save region, this makes zlib verify its checksum; stopping exactly at the
-    // final region otherwise lets a damaged trailer pass as a valid save.
-    if input.has_remaining()? {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "trailing bytes after save regions",
-        ));
-    }
     Ok(SaveDocument { version, regions })
 }
 pub fn read_file(file: &Path) -> io::Result<SaveDocument> {
     read_document(&mut get_stream(file)?)
+}
+/// MapIO reads only metadata, patches, content and map for its map preview/info
+/// paths; entities, markers, and custom data remain untouched.
+pub fn read_map_file(file: &Path) -> io::Result<SaveDocument> {
+    read_map_document(&mut get_stream(file)?)
+}
+fn read_map_document<R: Read>(input: &mut Reads<R>) -> io::Result<SaveDocument> {
+    read_header(input)?;
+    let version = read_version(input)?;
+    let mut regions = Vec::new();
+    for &name in region_names(version)? {
+        let length = array_length(input.read_i32()?)?;
+        regions.push(SaveRegion {
+            name,
+            bytes: input.read_bytes(length)?,
+        });
+        if name == "map" {
+            break;
+        }
+    }
+    Ok(SaveDocument { version, regions })
 }
 pub fn write_document<W: Write>(output: &mut Writes<W>, document: &SaveDocument) -> io::Result<()> {
     let names = region_names(document.version)?;
@@ -256,4 +260,55 @@ pub(crate) fn open_output(file: &Path) -> io::Result<Writes<ZlibEncoder<File>>> 
         File::create(file)?,
         Compression::default(),
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SaveDocument, SaveRegion, read_document};
+    use crate::io::data::{Reads, Writes};
+
+    #[test]
+    fn metadata_region_must_be_consumed_exactly() {
+        let mut document = SaveDocument {
+            version: 13,
+            regions: vec![SaveRegion {
+                name: "meta",
+                bytes: vec![0, 0],
+            }],
+        };
+        assert!(document.metadata().unwrap().is_empty());
+        document.regions[0].bytes.push(0);
+        assert!(document.metadata().is_err());
+    }
+
+    #[test]
+    fn document_reader_stops_after_the_declared_save_regions() {
+        let mut bytes = Writes::new(Vec::new());
+        bytes.write_all(&super::HEADER).unwrap();
+        bytes.write_i32(13).unwrap();
+        for _ in super::region_names(13).unwrap() {
+            bytes.write_i32(0).unwrap();
+        }
+        bytes.write_i32(0x12345678).unwrap();
+        let document = read_document(&mut Reads::new(bytes.into_inner().as_slice())).unwrap();
+        assert_eq!(
+            document.regions.len(),
+            super::region_names(13).unwrap().len()
+        );
+    }
+
+    #[test]
+    fn map_reader_stops_before_entities_and_later_regions() {
+        let mut bytes = Writes::new(Vec::new());
+        bytes.write_all(&super::HEADER).unwrap();
+        bytes.write_i32(13).unwrap();
+        for _ in ["meta", "patches", "content", "map"] {
+            bytes.write_i32(0).unwrap();
+        }
+        bytes.write_i32(100).unwrap();
+        let document =
+            super::read_map_document(&mut Reads::new(bytes.into_inner().as_slice())).unwrap();
+        assert_eq!(document.regions.last().unwrap().name, "map");
+        assert_eq!(document.regions.len(), 4);
+    }
 }

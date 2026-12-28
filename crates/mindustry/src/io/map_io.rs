@@ -56,7 +56,7 @@ fn map_content(
     let header = if let Some(header) = installed_header {
         header.clone()
     } else {
-        let mut header = save_version::read_content_header(&mut Reads::new(content))?;
+        let mut header = read_content_header_region(content)?;
         header.install_mapper(registry);
         header
     };
@@ -91,8 +91,23 @@ fn read_installed_header(
     let content = document
         .region("content")
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing content region"))?;
-    let mut header = save_version::read_content_header(&mut Reads::new(content))?;
+    let mut header = read_content_header_region(content)?;
     header.install_mapper(registry);
+    Ok(header)
+}
+fn read_content_header_region(bytes: &[u8]) -> io::Result<ContentHeader> {
+    let mut input = Reads::new(bytes);
+    let header = save_version::read_content_header(&mut input)?;
+    if input.position() as usize != bytes.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "content region read length mismatch: {} / {}",
+                input.position(),
+                bytes.len()
+            ),
+        ));
+    }
     Ok(header)
 }
 fn resolve_block(header: &ContentHeader, registry: &ContentRegistry, id: ContentId) -> ContentId {
@@ -148,7 +163,7 @@ fn info(
 
 /// Reads exact spawn and core-team information without mutating the active world.
 pub fn read_map_info(file: &Path, world: &World, registry: &ContentRegistry) -> io::Result<Map> {
-    let document = save_io::read_file(file)?;
+    let document = save_io::read_map_file(file)?;
     let (header, stored) = map_content(&document, world, registry, None)?;
     info(file, &document, &header, &stored, world, registry)
 }
@@ -164,7 +179,8 @@ pub fn generate_preview(
         minimap_renderer::{block_minimap_color, map_color_for},
         unit_icons::RgbaImage,
     };
-    let document = save_io::read_file(&map.file)?;
+    let document = save_io::read_map_file(&map.file)?;
+    document.metadata()?;
     let (header, stored) = map_content(&document, world, registry, None)?;
     let mut floors = RgbaImage::new(map.width as u32, map.height as u32);
     let mut walls = RgbaImage::new(map.width as u32, map.height as u32);
@@ -411,9 +427,11 @@ pub struct MapPatchContext<'a> {
     pub cache: &'a mut crate::modding::data_asset_cache::DataAssetCache,
     pub units: Option<&'a mut crate::entities::UnitWorld>,
     pub combat: Option<&'a mut crate::entities::CombatWorld>,
+    pub planets: &'a mut crate::content::Planets,
+    pub sector_presets: &'a mut crate::content::SectorPresets,
     pub headless: bool,
     pub random_uuid: &'a mut dyn FnMut() -> String,
-    pub planet: Option<&'a str>,
+    pub planet: Option<ContentId>,
     pub runtime: Option<&'a mut dyn crate::modding::data_manager::DataAssetRuntime>,
     /// Runtime loads dispatch the original synchronous, mutable-asset event here.
     /// Standalone map tools have no event listeners.
@@ -465,14 +483,44 @@ pub fn apply_document_patches(
     document: &save_io::SaveDocument,
     context: MapPatchContext<'_>,
 ) -> io::Result<()> {
-    use crate::modding::data_patcher::PatchContext;
-    let mut assets = if let Some(bytes) = document.region("patches") {
+    let mut assets = read_document_patches(document, context.cache, context.random_uuid)?;
+    if let Some(on_load) = context.on_load {
+        on_load(&mut assets)?;
+    }
+    let patch_context = crate::modding::data_patcher::PatchContext {
+        world,
+        units: context.units,
+        combat: context.combat,
+        registry,
+        planets: context.planets,
+        sector_presets: context.sector_presets,
+        headless: context.headless,
+        editor: false,
+        planet: context.planet,
+        world_lifecycle: None,
+        content_array_fix: context.state.content_array_fix.clone(),
+    };
+    apply_loaded_patches(
+        assets,
+        patch_context,
+        context.state,
+        context.cache,
+        context.runtime,
+    )
+}
+
+pub(super) fn read_document_patches(
+    document: &save_io::SaveDocument,
+    cache: &mut crate::modding::data_asset_cache::DataAssetCache,
+    random_uuid: &mut dyn FnMut() -> String,
+) -> io::Result<Vec<crate::modding::data::Asset>> {
+    if let Some(bytes) = document.region("patches") {
         let mut input = Reads::new(bytes);
         let assets = super::data_patches::read_data_patches(
             &mut input,
             document.version,
-            context.cache,
-            context.random_uuid,
+            cache,
+            random_uuid,
         )?;
         if input.position() as usize != bytes.len() {
             return Err(io::Error::new(
@@ -480,43 +528,28 @@ pub fn apply_document_patches(
                 "patch region read length mismatch",
             ));
         }
-        assets
+        Ok(assets)
     } else {
-        Vec::new()
-    };
-    if let Some(on_load) = context.on_load {
-        on_load(&mut assets)?;
+        Ok(Vec::new())
     }
-    let mut patch_context = PatchContext {
-        world,
-        units: context.units,
-        combat: context.combat,
-        registry,
-        headless: context.headless,
-        editor: false,
-        planet: context.planet,
-        world_lifecycle: None,
-        content_array_fix: context.state.content_array_fix.clone(),
-    };
-    let mut runtime = context.runtime;
+}
+
+pub(super) fn apply_loaded_patches(
+    assets: Vec<crate::modding::data::Asset>,
+    mut patch_context: crate::modding::data_patcher::PatchContext<'_>,
+    state: &mut MapPatchState,
+    cache: &mut crate::modding::data_asset_cache::DataAssetCache,
+    mut runtime: Option<&mut dyn crate::modding::data_manager::DataAssetRuntime>,
+) -> io::Result<()> {
     let report = match runtime.as_mut() {
-        Some(backend) => context.state.load(
-            assets,
-            &mut patch_context,
-            context.cache,
-            Some(&mut **backend),
-        ),
-        None => context
-            .state
-            .load(assets, &mut patch_context, context.cache, None),
+        Some(backend) => state.load(assets, &mut patch_context, cache, Some(&mut **backend)),
+        None => state.load(assets, &mut patch_context, cache, None),
     }
     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     if !report.unimplemented.is_empty() {
         match runtime.as_mut() {
-            Some(backend) => context
-                .state
-                .unload(&mut patch_context, Some(&mut **backend)),
-            None => context.state.unload(&mut patch_context, None),
+            Some(backend) => state.unload(&mut patch_context, Some(&mut **backend)),
+            None => state.unload(&mut patch_context, None),
         }
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         return Err(io::Error::new(
@@ -816,4 +849,15 @@ pub(super) fn read_legacy_base<R: Read>(
     }
     input.read_u8()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_content_header_region;
+
+    #[test]
+    fn content_region_must_be_consumed_exactly() {
+        assert!(read_content_header_region(&[0]).is_ok());
+        assert!(read_content_header_region(&[0, 0]).is_err());
+    }
 }

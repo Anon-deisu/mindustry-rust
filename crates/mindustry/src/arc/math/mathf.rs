@@ -1,6 +1,6 @@
 // Source: Arc/arc-core/src/arc/math/Mathf.java
 use super::{Rand, Vec2};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 pub const FLOAT_ROUNDING_ERROR: f32 = 0.000001;
 pub const PI: f32 = 3.1415927;
@@ -20,6 +20,7 @@ const SIN_MASK: i32 = (SIN_COUNT - 1) as i32;
 const RAD_TO_INDEX: f32 = SIN_COUNT as f32 / PI2;
 const DEG_TO_INDEX: f32 = SIN_COUNT as f32 / 360.0;
 static SIN_TABLE: OnceLock<Box<[f32; SIN_COUNT]>> = OnceLock::new();
+static RANDOM: OnceLock<Mutex<Rand>> = OnceLock::new();
 
 fn table() -> &'static [f32; SIN_COUNT] {
     SIN_TABLE.get_or_init(|| {
@@ -35,7 +36,7 @@ fn table() -> &'static [f32; SIN_COUNT] {
     })
 }
 
-/// Static mathematical operations. Random methods take the simulation-owned Rand.
+/// Static mathematical operations.
 pub struct Mathf;
 impl Mathf {
     pub const PI: f32 = PI;
@@ -48,6 +49,22 @@ impl Mathf {
     /// even when both endpoints are equal.
     pub fn random_int(rand: &mut Rand, start: i32, end: i32) -> i32 {
         start.wrapping_add(rand.next_int_bound(end.wrapping_sub(start).wrapping_add(1)))
+    }
+    /// Arc Mathf.random(float, float), using the process-global `Mathf.rand`.
+    pub fn random_range(minimum: f32, maximum: f32) -> f32 {
+        RANDOM
+            .get_or_init(|| Mutex::new(Rand::default()))
+            .lock()
+            .unwrap()
+            .random(minimum, maximum)
+    }
+    /// Arc Mathf.random(int), inclusive at both ends.
+    pub fn random_int_max(maximum: i32) -> i32 {
+        RANDOM
+            .get_or_init(|| Mutex::new(Rand::default()))
+            .lock()
+            .unwrap()
+            .random_int_max(maximum)
     }
     pub fn sin(radians: f32) -> f32 {
         table()[((radians * RAD_TO_INDEX) as i32 & SIN_MASK) as usize]

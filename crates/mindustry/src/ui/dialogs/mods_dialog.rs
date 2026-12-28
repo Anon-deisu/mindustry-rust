@@ -1,10 +1,13 @@
 // Source: core/src/mindustry/ui/dialogs/ModsDialog.java
 use super::network_widgets::{DialogFrame, append_text};
 use crate::{
-    arc::{settings::Settings, util::strings::strip_colors},
+    arc::{
+        settings::Settings,
+        util::strings::{check_newer_semver, strip_colors},
+    },
     core::Version,
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
-    modding::{LoadedMod, ModState, Mods},
+    modding::{LoadedMod, ModListing, ModState, Mods},
     ui::{
         Bundle, Styles, UiInput,
         element::{Bounds, WHITE, rgba},
@@ -30,6 +33,15 @@ pub enum ModsCommand {
     Reload,
     ViewWorkshop(String),
     Publish(String),
+    Update(ModUpdate),
+    UpdateAll(Vec<ModUpdate>),
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModUpdate {
+    pub repo: String,
+    pub is_java: bool,
+    pub release: Option<String>,
+    pub version: String,
 }
 #[derive(Default)]
 pub struct ModsCapabilities {
@@ -65,6 +77,7 @@ pub struct ModsDialog {
     frame: DialogFrame,
     directory: PathBuf,
     rows: Vec<ModRow>,
+    updates: BTreeMap<String, ModUpdate>,
     icons: BTreeMap<String, TextureRegion>,
     content_counts: BTreeMap<String, usize>,
     search: String,
@@ -88,6 +101,7 @@ impl Default for ModsDialog {
             frame: DialogFrame::default(),
             directory: PathBuf::new(),
             rows: Vec::new(),
+            updates: BTreeMap::new(),
             icons: BTreeMap::new(),
             content_counts: BTreeMap::new(),
             search: String::new(),
@@ -115,6 +129,47 @@ impl ModsDialog {
                 failed: loaded.failed(settings),
             })
             .collect();
+        self.updates
+            .retain(|name, _| self.rows.iter().any(|row| &row.loaded.name == name));
+    }
+    /// ModsDialog.refreshModUpdates compares the compatible catalog release (if
+    /// any), otherwise the listing version, against each installed mod version.
+    pub fn set_updates(&mut self, listings: &[ModListing], version: &Version) {
+        self.updates.clear();
+        for row in &self.rows {
+            if row.loaded.workshop_id.is_some() {
+                continue;
+            }
+            let Some(repo) = row.repo.as_deref() else {
+                continue;
+            };
+            let Some(listing) = listings
+                .iter()
+                .find(|listing| listing.repo.as_deref() == Some(repo))
+            else {
+                continue;
+            };
+            let release = listing.matching_game_release(version);
+            let update_version = release
+                .map(|release| release.version.as_str())
+                .or(listing.version.as_deref());
+            if check_newer_semver(update_version, row.loaded.meta.version.as_deref()) {
+                self.updates.insert(
+                    row.loaded.name.clone(),
+                    ModUpdate {
+                        repo: repo.to_owned(),
+                        is_java: row.loaded.is_java(),
+                        // ModsDialog's update callback passes null to githubImportMod;
+                        // the catalog release chooses the displayed version only.
+                        release: None,
+                        version: update_version.unwrap().to_owned(),
+                    },
+                );
+            }
+        }
+    }
+    fn has_update(&self, name: &str) -> bool {
+        self.updates.contains_key(name)
     }
     pub fn show(&mut self) {
         self.shown = true;
@@ -136,6 +191,16 @@ impl ModsDialog {
         self.popup = None;
         self.error = None;
         self.sync(mods, settings, version);
+    }
+    pub fn update_completed(
+        &mut self,
+        repo: &str,
+        mods: &Mods,
+        settings: &Settings,
+        version: &Version,
+    ) {
+        self.operation_completed(mods, settings, version);
+        self.updates.retain(|_, update| update.repo != repo);
     }
     pub fn operation_failed(&mut self, message: String) {
         self.busy = false;
@@ -224,12 +289,22 @@ impl ModsDialog {
     fn pane(&self) -> Bounds {
         let s = self.frame.scale;
         let w = (556.0 * s).min(self.frame.width - 24.0 * s);
+        let update_row = if self.updates.len() > 1 {
+            72.0 * s
+        } else {
+            0.0
+        };
         Bounds::new(
             (self.frame.width - w) / 2.0,
-            102.0 * s,
+            102.0 * s + update_row,
             w,
-            self.frame.height - 340.0 * s,
+            self.frame.height - 340.0 * s - update_row,
         )
+    }
+    fn update_all_bounds(&self) -> Bounds {
+        let pane = self.pane();
+        let s = self.frame.scale;
+        Bounds::new(pane.x, 78.0 * s, pane.width, 60.0 * s)
     }
     fn top_button(&self, index: usize) -> Bounds {
         let p = self.pane();
@@ -250,14 +325,33 @@ impl ModsDialog {
             48.0 * self.frame.scale,
         )
     }
-    fn card(&self, position: usize) -> Bounds {
+    fn card(&self, position: usize, visible: &[usize]) -> Bounds {
         let p = self.pane();
         let s = self.frame.scale;
+        let prior_height: f32 = visible[..position]
+            .iter()
+            .map(|&index| {
+                122.0
+                    + if self.has_update(&self.rows[index].loaded.name) {
+                        48.0
+                    } else {
+                        0.0
+                    }
+            })
+            .sum();
         Bounds::new(
             p.x,
-            p.y + p.height + self.scroll - (position + 1) as f32 * 122.0 * s,
+            p.y + p.height + self.scroll - (prior_height + 122.0) * s,
             p.width,
             110.0 * s,
+        )
+    }
+    fn update_bounds(&self, card: Bounds) -> Bounds {
+        Bounds::new(
+            card.x,
+            card.y - 48.0 * self.frame.scale,
+            card.width,
+            48.0 * self.frame.scale,
         )
     }
     fn import_button(&self, index: usize) -> Bounds {
@@ -349,8 +443,9 @@ impl ModsDialog {
         }
         let p = self.pane();
         let s = self.frame.scale;
-        for (position, index) in self.visible().into_iter().enumerate() {
-            let b = self.card(position);
+        let visible = self.visible();
+        for (position, &index) in visible.iter().enumerate() {
+            let b = self.card(position, &visible);
             let row = &self.rows[index];
             if b.y + b.height <= p.y || b.y >= p.y + p.height {
                 continue;
@@ -384,6 +479,9 @@ impl ModsDialog {
                 )),
                 !self.busy && (row.loaded.workshop_id.is_none() || self.capabilities.workshop),
             ));
+            if self.has_update(&row.loaded.name) {
+                buttons.push((2000 + index, clip(self.update_bounds(b)), !self.busy));
+            }
             if self.steam && row.loaded.workshop_id.is_none() {
                 buttons.push((
                     1003 + index * 4,
@@ -396,6 +494,9 @@ impl ModsDialog {
                     self.capabilities.workshop && !self.busy,
                 ));
             }
+        }
+        if self.updates.len() > 1 {
+            buttons.push((6, self.update_all_bounds(), !self.busy));
         }
         buttons.reverse();
         buttons
@@ -429,6 +530,18 @@ impl ModsDialog {
                 )];
             }
             5 => return vec![ModsCommand::OpenFolder(self.directory.clone())],
+            6 => {
+                self.busy = true;
+                return vec![ModsCommand::UpdateAll(
+                    self.updates.values().cloned().collect(),
+                )];
+            }
+            2000..3000 => {
+                let row = &self.rows[id - 2000];
+                let update = self.updates.get(&row.loaded.name).unwrap();
+                self.busy = true;
+                return vec![ModsCommand::Update(update.clone())];
+            }
             20 => self.popup = None,
             21 => {
                 self.popup = None;
@@ -557,7 +670,19 @@ impl ModsDialog {
                 } else if self.popup.is_none() {
                     self.scroll = (self.scroll + amount * 40.0 * self.frame.scale).clamp(
                         0.0,
-                        (self.visible().len() as f32 * 122.0 * self.frame.scale
+                        (self
+                            .visible()
+                            .iter()
+                            .map(|&index| {
+                                122.0
+                                    + if self.has_update(&self.rows[index].loaded.name) {
+                                        48.0
+                                    } else {
+                                        0.0
+                                    }
+                            })
+                            .sum::<f32>()
+                            * self.frame.scale
                             - self.pane().height)
                             .max(0.0),
                     );
@@ -847,10 +972,10 @@ impl ModsDialog {
                     p,
                 );
             }
-            for (position, index) in visible.into_iter().enumerate() {
+            for (position, &index) in visible.iter().enumerate() {
                 let row = &self.rows[index];
                 let loaded = &row.loaded;
-                let b = self.card(position);
+                let b = self.card(position, &visible);
                 if !loaded.enabled() && !disabled {
                     disabled = true;
                     list.color = rgba(0x707070ff);
@@ -960,8 +1085,53 @@ impl ModsDialog {
                         false,
                     );
                 }
+                if let Some(update) = self.updates.get(&loaded.name) {
+                    let update_bounds = self.update_bounds(b);
+                    self.frame.button(
+                        list,
+                        bundle,
+                        styles,
+                        2000 + index,
+                        update_bounds,
+                        "",
+                        !self.busy,
+                    );
+                    list.color = WHITE;
+                    crate::ui::icon_draw::centered_font(
+                        list,
+                        crate::ui::fonts::icon_code("download").unwrap(),
+                        crate::ui::fonts::icon_font("download"),
+                        [
+                            update_bounds.x + 28.0 * s,
+                            update_bounds.y + update_bounds.height / 2.0,
+                        ],
+                    );
+                    let text = bundle.format("mods.update.available", &[&update.version]);
+                    list.text(
+                        text,
+                        [
+                            update_bounds.x + 48.0 * s,
+                            update_bounds.y + update_bounds.height / 2.0,
+                        ],
+                        s,
+                        0.0,
+                        align::LEFT,
+                        FontKind::Default,
+                    );
+                }
             }
             list.pop_clip();
+            if self.updates.len() > 1 {
+                self.frame.button(
+                    list,
+                    bundle,
+                    styles,
+                    6,
+                    self.update_all_bounds(),
+                    "@mods.update.all",
+                    !self.busy,
+                );
+            }
             if !self.capabilities.browser {
                 self.frame.label(
                     list,
@@ -1027,5 +1197,66 @@ impl ModsDialog {
                 .label(list, bundle, error, self.frame.center(500.0, 80.0));
         }
         list.reset();
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::ModsDialog;
+    use crate::{
+        arc::settings::Settings,
+        core::Version,
+        modding::{LoadedMod, ModListing, ModMeta, ModState, Mods},
+    };
+    use std::path::PathBuf;
+
+    fn installed(name: &str, repo: &str, current: &str, workshop_id: Option<&str>) -> LoadedMod {
+        let mut meta = ModMeta::default();
+        meta.name = Some(name.into());
+        meta.internal_name = Some(name.into());
+        meta.display_name = Some(name.into());
+        meta.repo = Some(repo.into());
+        meta.version = Some(current.into());
+        LoadedMod {
+            file: PathBuf::from(format!("{name}.zip")),
+            root: PathBuf::from(name),
+            name: name.into(),
+            meta,
+            state: ModState::Enabled,
+            dependencies: Vec::new(),
+            soft_dependencies: Vec::new(),
+            missing_dependencies: Vec::new(),
+            missing_soft_dependencies: Vec::new(),
+            errored_content: Vec::new(),
+            java_entrypoint: None,
+            workshop_id: workshop_id.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn update_discovery_uses_catalog_version_and_skips_workshop_mods() {
+        let mut mods = Mods::new(PathBuf::new(), PathBuf::new());
+        mods.mods = vec![
+            installed("older", "owner/older", "1.9", None),
+            installed("current", "owner/current", "2.0", None),
+            installed("workshop", "owner/workshop", "1.0", Some("44")),
+        ];
+        let mut dialog = ModsDialog::default();
+        dialog.sync(&mods, &Settings::new(), &Version::custom());
+
+        let mut newer = ModListing::default();
+        newer.repo = Some("owner/older".into());
+        newer.version = Some("1.10".into());
+        let mut equal = ModListing::default();
+        equal.repo = Some("owner/current".into());
+        equal.version = Some("2.0".into());
+        let mut workshop = ModListing::default();
+        workshop.repo = Some("owner/workshop".into());
+        workshop.version = Some("9.0".into());
+
+        dialog.set_updates(&[newer, equal, workshop], &Version::custom());
+        assert_eq!(dialog.updates.len(), 1);
+        assert_eq!(dialog.updates["older"].version, "1.10");
+        assert_eq!(dialog.updates["older"].release, None);
     }
 }

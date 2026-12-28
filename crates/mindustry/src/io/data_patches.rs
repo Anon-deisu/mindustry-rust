@@ -6,7 +6,7 @@ use super::{
     type_io::array_length,
 };
 use crate::modding::{
-    data::{Asset, DataAsset, DataAssetType, ImageAsset, PatchAsset},
+    data::{Asset, DataAssetType, ImageAsset, PatchAsset},
     data_asset_cache::DataAssetCache,
 };
 use std::io::{self, Read, Write};
@@ -45,10 +45,7 @@ pub fn read_data_patches<R: Read>(
                 input.read_i16()?;
                 let length = array_length(input.read_i32()?)?;
                 let bytes = input.read_bytes(length)?;
-                // Save12 only installs images whose paths pass DataAsset.validPath.
-                if DataAsset::valid_path(&name) {
-                    assets.push(Asset::Image(ImageAsset::new(&name, cache.add(&bytes)?)));
-                }
+                assets.push(Asset::Image(ImageAsset::new(&name, cache.add(&bytes)?)));
             }
         }
         return Ok(assets);
@@ -79,13 +76,85 @@ pub fn read_data_patches<R: Read>(
             input.read_exact(&mut hash)?;
             asset.base_mut().set_hash(hash);
         }
-        // SaveVersion.readDataPatches reads every asset body, then skips assets
-        // with unsafe paths instead of exposing them to DataManager.
-        if DataAsset::valid_path(&path) {
-            assets.push(asset);
-        }
+        assets.push(asset);
     }
     Ok(assets)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_data_patches;
+    use crate::{
+        io::data::{Reads, Writes},
+        modding::{data::Asset, data_asset_cache::DataAssetCache},
+    };
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    static NEXT_CACHE: AtomicUsize = AtomicUsize::new(0);
+
+    fn cache_directory() -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "mindustry-save-data-assets-{}-{}",
+            std::process::id(),
+            NEXT_CACHE.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn save12_keeps_image_asset_paths_verbatim() {
+        let directory = cache_directory();
+        let mut cache = DataAssetCache::new(&directory);
+        let mut bytes = Writes::new(Vec::new());
+        bytes.write_i32(0).unwrap(); // ignored patch format version
+        bytes.write_i32(0).unwrap(); // patches
+        bytes.write_i32(1).unwrap(); // images
+        bytes.write_utf("../outside.png").unwrap();
+        bytes.write_i16(1).unwrap();
+        bytes.write_i16(1).unwrap();
+        bytes.write_i32(2).unwrap();
+        bytes.write_all(&[1, 2]).unwrap();
+
+        let assets = read_data_patches(
+            &mut Reads::new(bytes.into_inner().as_slice()),
+            12,
+            &mut cache,
+            || "unused".into(),
+        )
+        .unwrap();
+        assert!(matches!(&assets[0], Asset::Image(image) if image.base.path == "../outside.png"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn save13_keeps_asset_paths_verbatim() {
+        let directory = cache_directory();
+        let mut cache = DataAssetCache::new(&directory);
+        let mut bytes = Writes::new(Vec::new());
+        bytes.write_i32(0).unwrap(); // ignored patch format version
+        bytes.write_i32(1).unwrap(); // assets
+        bytes.write_u8(2).unwrap(); // bundle
+        bytes.write_utf("../outside.properties").unwrap();
+        bytes.write_bool(false).unwrap();
+        bytes.write_all(&[7; 32]).unwrap();
+
+        let assets = read_data_patches(
+            &mut Reads::new(bytes.into_inner().as_slice()),
+            13,
+            &mut cache,
+            || "unused".into(),
+        )
+        .unwrap();
+        assert!(
+            matches!(&assets[0], Asset::Bundle(bundle) if bundle.base.path == "../outside.properties")
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
 }
 
 pub fn write_data_patches<W: Write>(

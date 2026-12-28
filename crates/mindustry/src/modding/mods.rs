@@ -561,8 +561,9 @@ impl Mods {
             .any(|loaded| loaded.enabled() && loaded.root.join("scripts").is_dir())
     }
     pub fn mod_strings(&self) -> Vec<String> {
-        let mut values: Vec<_> = self
-            .mods
+        // Mods.getModStrings projects the current list; the ':' in a formatted
+        // entry would change the order of prefix names such as "a" and "a-b".
+        self.mods
             .iter()
             .filter(|loaded| loaded.enabled() && !loaded.meta.hidden)
             .map(|loaded| {
@@ -572,9 +573,14 @@ impl Mods {
                     loaded.meta.version.as_deref().unwrap_or("0")
                 )
             })
-            .collect();
-        values.sort();
-        values
+            .collect()
+    }
+    fn sort_mods(&mut self) {
+        self.mods.sort_by(|a, b| {
+            a.state
+                .cmp(&b.state)
+                .then_with(|| a.name.encode_utf16().cmp(b.name.encode_utf16()))
+        });
     }
     pub fn set_enabled(
         &mut self,
@@ -599,8 +605,7 @@ impl Mods {
         };
         self.requires_reload = true;
         self.update_dependencies();
-        self.mods
-            .sort_by(|a, b| a.state.cmp(&b.state).then_with(|| a.name.cmp(&b.name)));
+        self.sort_mods();
         Ok(())
     }
     fn update_dependencies(&mut self) {
@@ -735,8 +740,7 @@ impl Mods {
         self.new_imports.push(name.clone());
         self.requires_reload = true;
         self.update_dependencies();
-        self.mods
-            .sort_by(|a, b| a.state.cmp(&b.state).then_with(|| a.name.cmp(&b.name)));
+        self.sort_mods();
         Ok(name)
     }
     pub fn remove_mod(&mut self, name: &str) -> Result<(), String> {
@@ -804,7 +808,7 @@ impl Mods {
                 candidates.push(file);
             }
         }
-        candidates.sort();
+        // Mods.load visits Fi.list() in filesystem order, then Workshop subscriptions.
         candidates.extend_from_slice(options.workshop_files);
         let skip_loading =
             options.failed_to_launch && settings.get_bool_or("modcrashdisable", true);
@@ -812,6 +816,8 @@ impl Mods {
         self.new_imports.clear();
         self.research.clear();
         self.pending_initialization.clear();
+        let mut metas = Vec::new();
+        let mut by_name = HashMap::new();
         for file in candidates {
             let loaded = (|| -> Result<Option<LoadedMod>, String> {
                 let root = super::mod_source::open_root(&file, &self.cache_directory)
@@ -826,9 +832,6 @@ impl Mods {
                     .internal_name
                     .clone()
                     .ok_or("Mod metadata has no name")?;
-                if self.get_mod(&name).is_some() {
-                    return Err(format!("A mod with the name '{name}' is already imported."));
-                }
                 let camel = meta.name.as_ref().unwrap().replace(' ', "");
                 let main = meta
                     .main
@@ -839,11 +842,6 @@ impl Mods {
                         .join(format!("{}.class", main.replace('.', "/")))
                         .is_file())
                 .then_some(main);
-                if skip_loading {
-                    let enabled = settings.get_bool_or(&format!("mod-{name}-enabled"), true);
-                    settings.put(format!("mod-{name}-enabled"), SettingValue::Bool(false));
-                    settings.put(format!("mod-{name}-failed"), SettingValue::Bool(enabled));
-                }
                 Ok(Some(LoadedMod {
                     workshop_id: options
                         .workshop_files
@@ -863,25 +861,31 @@ impl Mods {
                 }))
             })();
             match loaded {
-                Ok(Some(loaded)) => self.mods.push(loaded),
+                Ok(Some(loaded)) => {
+                    // Both the dependency table and the source mapping use the
+                    // last candidate with this internal name.
+                    metas.push(loaded.meta.clone());
+                    by_name.insert(loaded.name.clone(), loaded);
+                }
                 Ok(None) => {}
                 Err(message) => report.failures.push(ModLoadFailure { file, message }),
             }
         }
-        let states = resolve_dependencies(
-            &self
-                .mods
-                .iter()
-                .map(|loaded| loaded.meta.clone())
-                .collect::<Vec<_>>(),
-            |name| settings.get_bool_or(&format!("mod-{name}-enabled"), true),
-        );
+        let states = resolve_dependencies(&metas, |name| {
+            settings.get_bool_or(&format!("mod-{name}-enabled"), true)
+        });
         for (name, state) in states {
-            self.mods
-                .iter_mut()
-                .find(|loaded| loaded.name == name)
-                .unwrap()
-                .state = state;
+            let mut loaded = by_name.remove(&name).unwrap();
+            if skip_loading {
+                let enabled = loaded.should_be_enabled(settings);
+                settings.put(format!("mod-{name}-enabled"), SettingValue::Bool(false));
+                settings.put(format!("mod-{name}-failed"), SettingValue::Bool(enabled));
+            }
+            loaded.state = state;
+            if let Some(id) = &loaded.workshop_id {
+                settings.put(format!("{name}-steamid"), SettingValue::String(id.clone()));
+            }
+            self.mods.push(loaded);
         }
         for loaded in &mut self.mods {
             if loaded.state == ModState::Enabled {
@@ -927,8 +931,7 @@ impl Mods {
             }
         }
         self.update_dependencies();
-        self.mods
-            .sort_by(|a, b| a.state.cmp(&b.state).then_with(|| a.name.cmp(&b.name)));
+        self.sort_mods();
         self.requires_reload = false;
         Ok(report)
     }
@@ -1421,4 +1424,95 @@ impl Mods {
 fn extension(path: &Path, expected: &str) -> bool {
     path.extension()
         .is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case(expected))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_workshop_candidate_supplies_both_source_and_dependencies() {
+        let root = std::env::temp_dir().join(format!("mindustry-mods-{}", uuid::Uuid::new_v4()));
+        let local = root.join("mods").join("local");
+        let workshop = [root.join("20"), root.join("10")];
+        for folder in [&local, &workshop[0], &workshop[1]] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        fs::write(
+            local.join("mod.json"),
+            r#"{"name":"Example Mod","dependencies":["missing"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            workshop[0].join("mod.json"),
+            r#"{"name":"EXAMPLE MOD","dependencies":["other"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            workshop[1].join("mod.json"),
+            r#"{"name":"example-mod","version":"3"}"#,
+        )
+        .unwrap();
+
+        let mut mods = Mods::new(root.join("mods"), root.join("cache"));
+        let mut settings = Settings::new();
+        let report = mods
+            .load(
+                &mut settings,
+                &ModLoadOptions {
+                    version: &Version::custom(),
+                    headless: true,
+                    failed_to_launch: false,
+                    skip_mod_code: false,
+                    workshop_files: &workshop,
+                },
+            )
+            .unwrap();
+        assert!(report.failures.is_empty(), "{report:?}");
+        assert_eq!(mods.mods.len(), 1);
+        assert_eq!(mods.mods[0].file, workshop[1]);
+        assert_eq!(mods.mods[0].workshop_id.as_deref(), Some("10"));
+        assert_eq!(settings.get_string("example-mod-steamid"), Some("10"));
+        assert_eq!(mods.mod_strings(), ["example-mod:3"]);
+
+        for folder in [&local, &workshop[0], &workshop[1]] {
+            fs::remove_file(folder.join("mod.json")).unwrap();
+            fs::remove_dir(folder).unwrap();
+        }
+        fs::remove_dir(mods.directory).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn mod_strings_keep_state_and_name_order_before_version_formatting() {
+        let mut mods = Mods::new(PathBuf::new(), PathBuf::new());
+        for (name, state, hidden) in [
+            ("a-b", ModState::Enabled, false),
+            ("a", ModState::Enabled, false),
+            ("0", ModState::ContentErrors, false),
+            ("private", ModState::Enabled, true),
+            ("off", ModState::Disabled, false),
+        ] {
+            mods.mods.push(LoadedMod {
+                file: PathBuf::new(),
+                root: PathBuf::new(),
+                name: name.into(),
+                meta: ModMeta {
+                    version: Some("1".into()),
+                    hidden,
+                    ..ModMeta::default()
+                },
+                state,
+                dependencies: Vec::new(),
+                soft_dependencies: Vec::new(),
+                missing_dependencies: Vec::new(),
+                missing_soft_dependencies: Vec::new(),
+                errored_content: Vec::new(),
+                java_entrypoint: None,
+                workshop_id: None,
+            });
+        }
+        mods.sort_mods();
+        assert_eq!(mods.mod_strings(), ["a:1", "a-b:1", "0:1"]);
+    }
 }

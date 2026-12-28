@@ -74,13 +74,17 @@ pub(crate) fn sliced(
     );
 }
 impl LogisticsRuntime {
-    /// Campaign subclasses override Building.drawLight independently of draw.
+    /// Campaign blocks and cores override Building.drawLight independently of draw.
     pub fn draw_campaign_light(world: &World, building: &Building, draw: &mut DrawList) -> bool {
         let Some(definition) = world.logistics.definition(&building.block) else {
             return false;
         };
         let block = world.resolve_block(&building.block);
         match &*definition {
+            LogisticsBlock::Core(_) => {
+                super::super::storage::CoreBuild::draw_light(block, building, world.time, draw);
+                true
+            }
             LogisticsBlock::LandingPad(_) => {
                 let LogisticsState::LandingPad(state) =
                     world.logistics.states.get_ref(&building.reference).unwrap()

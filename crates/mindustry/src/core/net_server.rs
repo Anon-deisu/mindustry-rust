@@ -1839,99 +1839,218 @@ fn fire_network_event<E: 'static>(
     services: &mut crate::core::runtime_context::RuntimeServices<'_>,
     event: &mut E,
 ) -> io::Result<()> {
-    if let Some(scripts) = services.script_runtime.as_deref_mut() {
-        use std::any::Any;
-        let network_event = {
-            let event_any = event as &mut dyn Any;
-            if let Some(event) =
-                event_any.downcast_mut::<crate::game::event_type::ConnectionEvent>()
-            {
-                Some((
-                    crate::modding::script_host::HostEvent {
-                        class: "ConnectionEvent".into(),
-                        trigger: None,
-                        payload: crate::modding::script_host::HostValue::Object(
-                            crate::modding::script_host::HostHandle::new(
-                                "mindustry.game.EventType.ConnectionEvent",
-                                format!(
-                                    "event:ConnectionEvent:{}:{}",
-                                    event.connection.id(),
-                                    event.connection.allocation_id()
+    let mut dispatcher = RuntimeNetworkEventDispatcher { logic, services };
+    dispatch_ordered_network_event(&mut dispatcher, event)
+}
+
+/// Arc dispatches every listener from its single registration-ordered `Seq`.
+/// The Rust host stores JS and native listeners in separate registries, so run
+/// the script registrations first (their load stage precedes native event
+/// registration in both application launchers), then the native bus.
+trait NetworkEventDispatcher<E> {
+    fn dispatch_scripts(&mut self, event: &mut E) -> io::Result<()>;
+    fn dispatch_native(&mut self, event: &mut E) -> io::Result<()>;
+}
+
+fn dispatch_ordered_network_event<E>(
+    dispatcher: &mut impl NetworkEventDispatcher<E>,
+    event: &mut E,
+) -> io::Result<()> {
+    dispatcher.dispatch_scripts(event)?;
+    dispatcher.dispatch_native(event)
+}
+
+struct RuntimeNetworkEventDispatcher<'a, 'services> {
+    logic: &'a mut Logic,
+    services: &'a mut crate::core::runtime_context::RuntimeServices<'services>,
+}
+
+impl<E: 'static> NetworkEventDispatcher<E> for RuntimeNetworkEventDispatcher<'_, '_> {
+    fn dispatch_scripts(&mut self, event: &mut E) -> io::Result<()> {
+        let logic = &mut *self.logic;
+        let services = &mut *self.services;
+        if let Some(scripts) = services.script_runtime.as_deref_mut() {
+            use std::any::Any;
+            let network_event = {
+                let event_any = event as &mut dyn Any;
+                if let Some(event) =
+                    event_any.downcast_mut::<crate::game::event_type::ConnectionEvent>()
+                {
+                    Some((
+                        crate::modding::script_host::HostEvent {
+                            class: "ConnectionEvent".into(),
+                            trigger: None,
+                            payload: crate::modding::script_host::HostValue::Object(
+                                crate::modding::script_host::HostHandle::new(
+                                    "mindustry.game.EventType.ConnectionEvent",
+                                    format!(
+                                        "event:ConnectionEvent:{}:{}",
+                                        event.connection.id(),
+                                        event.connection.allocation_id()
+                                    ),
                                 ),
                             ),
-                        ),
-                    },
-                    event.connection.clone(),
-                    None,
-                ))
-            } else if let Some(event) =
-                event_any.downcast_mut::<crate::game::event_type::ConnectPacketEvent>()
-            {
-                Some((
-                    crate::modding::script_host::HostEvent {
-                        class: "ConnectPacketEvent".into(),
-                        trigger: None,
-                        payload: crate::modding::script_host::HostValue::Object(
-                            crate::modding::script_host::HostHandle::new(
-                                "mindustry.game.EventType.ConnectPacketEvent",
-                                format!(
-                                    "event:ConnectPacketEvent:{}:{}:{}",
-                                    event.connection.id(),
-                                    event.connection.allocation_id(),
-                                    event.packet.allocation_id()
+                        },
+                        event.connection.clone(),
+                        None,
+                    ))
+                } else if let Some(event) =
+                    event_any.downcast_mut::<crate::game::event_type::ConnectPacketEvent>()
+                {
+                    Some((
+                        crate::modding::script_host::HostEvent {
+                            class: "ConnectPacketEvent".into(),
+                            trigger: None,
+                            payload: crate::modding::script_host::HostValue::Object(
+                                crate::modding::script_host::HostHandle::new(
+                                    "mindustry.game.EventType.ConnectPacketEvent",
+                                    format!(
+                                        "event:ConnectPacketEvent:{}:{}:{}",
+                                        event.connection.id(),
+                                        event.connection.allocation_id(),
+                                        event.packet.allocation_id()
+                                    ),
                                 ),
                             ),
-                        ),
-                    },
-                    event.connection.clone(),
-                    Some(event.packet.clone()),
-                ))
-            } else {
-                None
-            }
-        };
-        if let Some((host_event, connection, packet)) = network_event {
-            let Some(bundle) = services.script_bundle else {
-                return Err(io::Error::other(
-                    "Script network event has no application Bundle",
-                ));
+                        },
+                        event.connection.clone(),
+                        Some(event.packet.clone()),
+                    ))
+                } else {
+                    None
+                }
             };
-            let mut cursor = 0;
-            let hub = scripts.event_hub();
-            let mut host = crate::modding::script_host::GameHost::new(
-                logic,
-                services.registry,
-                &mut *services.settings,
-                bundle,
-                Some(&mut *services.net),
-                services.local_player_id,
-                services.headless,
-                hub,
-                &mut cursor,
-            );
-            host.with_network_event(connection, packet);
-            scripts
-                .dispatch_host_event(&mut host, host_event)
-                .map_err(io::Error::other)?;
+            if let Some((host_event, connection, packet)) = network_event {
+                let bundle = services.script_bundle.ok_or_else(|| {
+                    io::Error::other("Script network event has no application Bundle")
+                })?;
+                let mut cursor = 0;
+                let hub = scripts.event_hub();
+                let mut host = crate::modding::script_host::GameHost::new(
+                    logic,
+                    services.registry,
+                    &mut *services.settings,
+                    bundle,
+                    Some(&mut *services.net),
+                    services.local_player_id,
+                    services.headless,
+                    hub,
+                    &mut cursor,
+                );
+                host.with_network_event(connection, packet);
+                scripts
+                    .dispatch_host_event(&mut host, host_event)
+                    .map_err(io::Error::other)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn dispatch_native(&mut self, event: &mut E) -> io::Result<()> {
+        let logic = &mut *self.logic;
+        let mut frame = crate::core::runtime_context::UnitFrameContext {
+            state: &mut logic.state,
+            paths: &mut logic.pathfinder,
+            fog: &mut logic.fog,
+            players: &mut logic.players,
+            effects: &mut logic.effects,
+            spawner: &mut logic.spawner,
+            unit_physics: &mut logic.physics,
+            services: &mut *self.services,
+        };
+        frame.fire_combat_event(
+            &mut logic.world,
+            &mut logic.units,
+            &mut logic.combat,
+            event,
+            None,
+            None,
+            None,
+        )
+    }
+}
+
+#[cfg(test)]
+mod network_event_order_tests {
+    use super::*;
+    use crate::{
+        game::event_type::{ConnectPacketEvent, ConnectionEvent},
+        net::{
+            arc_net_provider::ConnectionId,
+            net_connection::{NetConnection, NetConnectionRef},
+            packets::{ConnectPacket, ConnectPacketRef},
+        },
+    };
+
+    struct RegistrationOrder(Vec<&'static str>);
+
+    impl NetworkEventDispatcher<ConnectionEvent> for RegistrationOrder {
+        fn dispatch_scripts(&mut self, event: &mut ConnectionEvent) -> io::Result<()> {
+            self.0.push("script");
+            event.connection.borrow_mut().kicked = true;
+            Ok(())
+        }
+
+        fn dispatch_native(&mut self, event: &mut ConnectionEvent) -> io::Result<()> {
+            self.0.push(if event.connection.borrow().kicked {
+                "native-after-script-mutation"
+            } else {
+                "native-before-script-mutation"
+            });
+            Ok(())
         }
     }
-    let mut frame = crate::core::runtime_context::UnitFrameContext {
-        state: &mut logic.state,
-        paths: &mut logic.pathfinder,
-        fog: &mut logic.fog,
-        players: &mut logic.players,
-        effects: &mut logic.effects,
-        spawner: &mut logic.spawner,
-        unit_physics: &mut logic.physics,
-        services,
-    };
-    frame.fire_combat_event(
-        &mut logic.world,
-        &mut logic.units,
-        &mut logic.combat,
-        event,
-        None,
-        None,
-        None,
-    )
+
+    impl NetworkEventDispatcher<ConnectPacketEvent> for RegistrationOrder {
+        fn dispatch_scripts(&mut self, event: &mut ConnectPacketEvent) -> io::Result<()> {
+            self.0.push("script");
+            event.packet.borrow_mut().uuid = "script-mutated-uuid".into();
+            Ok(())
+        }
+
+        fn dispatch_native(&mut self, event: &mut ConnectPacketEvent) -> io::Result<()> {
+            self.0
+                .push(if event.packet.borrow().uuid == "script-mutated-uuid" {
+                    "native-after-script-mutation"
+                } else {
+                    "native-before-script-mutation"
+                });
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn connection_script_mutation_precedes_native_listener_and_admission() {
+        let connection = NetConnectionRef::new(NetConnection::new(
+            ConnectionId::from(7),
+            "127.0.0.1".into(),
+            0,
+        ));
+        let admission_connection = connection.clone();
+        let mut event = ConnectionEvent::new(connection);
+        let mut order = RegistrationOrder(Vec::new());
+
+        dispatch_ordered_network_event(&mut order, &mut event).unwrap();
+
+        assert_eq!(order.0, ["script", "native-after-script-mutation"]);
+        assert!(admission_connection.borrow().kicked);
+    }
+
+    #[test]
+    fn connect_packet_script_mutation_precedes_native_listener_and_admission() {
+        let connection = NetConnectionRef::new(NetConnection::new(
+            ConnectionId::from(8),
+            "127.0.0.1".into(),
+            0,
+        ));
+        let packet = ConnectPacketRef::new(ConnectPacket::default());
+        let admission_packet = packet.clone();
+        let mut event = ConnectPacketEvent::new(connection, packet);
+        let mut order = RegistrationOrder(Vec::new());
+
+        dispatch_ordered_network_event(&mut order, &mut event).unwrap();
+
+        assert_eq!(order.0, ["script", "native-after-script-mutation"]);
+        assert_eq!(admission_packet.borrow().uuid, "script-mutated-uuid");
+    }
 }

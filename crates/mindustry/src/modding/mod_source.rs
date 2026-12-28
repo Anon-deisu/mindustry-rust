@@ -10,7 +10,8 @@ use std::{
 /// A ZIP is materialized by its complete byte hash. FileTree and native streaming
 /// audio retain the same persistent files for the lifetime of the loaded mod.
 pub fn open_root(source: &Path, cache_directory: &Path) -> io::Result<PathBuf> {
-    let directory = if source.is_dir() {
+    let source_is_directory = source.is_dir();
+    let directory = if source_is_directory {
         source.to_owned()
     } else {
         let bytes = fs::read(source)?;
@@ -40,10 +41,21 @@ pub fn open_root(source: &Path, cache_directory: &Path) -> io::Result<PathBuf> {
         }
         directory
     };
-    resolve_root(&directory)
+    resolve_root_with_ds_store_cleanup(&directory, source_is_directory && cfg!(target_os = "macos"))
 }
 
 pub fn resolve_root(directory: &Path) -> io::Result<PathBuf> {
+    resolve_root_with_ds_store_cleanup(directory, cfg!(target_os = "macos"))
+}
+
+fn resolve_root_with_ds_store_cleanup(
+    directory: &Path,
+    remove_ds_store: bool,
+) -> io::Result<PathBuf> {
+    if remove_ds_store {
+        // Mods.resolveRoot ignores Fi.delete's result and lists the directory as it stands.
+        let _ = fs::remove_file(directory.join(".DS_Store"));
+    }
     let entries: Vec<_> = fs::read_dir(directory)?.collect::<io::Result<_>>()?;
     if entries.len() == 1 && entries[0].file_type()?.is_dir() {
         Ok(entries[0].path())
@@ -64,4 +76,30 @@ pub fn files_recursive(directory: &Path) -> io::Result<Vec<PathBuf>> {
     }
     files.sort();
     Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fs, resolve_root_with_ds_store_cleanup};
+
+    #[test]
+    fn mac_directory_root_ignores_ds_store_before_single_folder_resolution() {
+        let directory =
+            std::env::temp_dir().join(format!("mindustry-mod-{}", uuid::Uuid::new_v4()));
+        let nested = directory.join("mod");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(directory.join(".DS_Store"), []).unwrap();
+
+        assert_eq!(
+            resolve_root_with_ds_store_cleanup(&directory, false).unwrap(),
+            directory
+        );
+        assert_eq!(
+            resolve_root_with_ds_store_cleanup(&directory, true).unwrap(),
+            nested
+        );
+        assert!(!directory.join(".DS_Store").exists());
+        fs::remove_dir(nested).unwrap();
+        fs::remove_dir(directory).unwrap();
+    }
 }

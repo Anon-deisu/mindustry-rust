@@ -97,6 +97,7 @@ pub struct Unit {
     pub drag: f32,
     pub delta_x: f32,
     pub delta_y: f32,
+    pub(crate) movement_delta: f32,
     pub health_comp: HealthComp,
     pub shield_comp: ShieldComp,
     pub shield_color: Color,
@@ -214,6 +215,7 @@ impl Unit {
             drag: def.drag,
             delta_x: 0.0,
             delta_y: 0.0,
+            movement_delta: 1.0,
             health_comp: HealthComp {
                 health: def.health,
                 max_health: def.health,
@@ -353,6 +355,7 @@ impl Unit {
             drag: 0.0,
             delta_x: 0.0,
             delta_y: 0.0,
+            movement_delta: 1.0,
             health_comp: HealthComp {
                 health: 0.0,
                 max_health: 1.0,
@@ -668,7 +671,7 @@ impl Unit {
         crate::core::World::to_tile(self.y)
     }
     pub fn moving(&self) -> bool {
-        !self.vel.is_zero_margin(0.01)
+        super::segment_comp::moving(self)
     }
     pub fn can_shoot(&self) -> bool {
         !self.disarmed && !(self.can_boost && self.is_flying())

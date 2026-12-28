@@ -2,6 +2,7 @@
 // Upstream: 19a0f40d44514f4802a8b79770456e7e32e34da0
 use super::{ContentRegistry, DuplicateContentName, Items, Liquids, StatusEffects, UnitTypes};
 use crate::graphics::building_cache_layer::BuildingCacheLayer;
+use crate::graphics::cache_layer::CacheLayer;
 use crate::world::blocks::environment::{
     AirBlock, CharacterOverlay, Cliff, ColoredFloor, ColoredWall, EmptyFloor, EnvironmentBlock,
     EnvironmentRuntime, OreBlock, OverlayFloor, Prop, RemoveOre, RemoveWall, RuneOverlay, SeaBush,
@@ -653,7 +654,7 @@ impl Blocks {
             b.breakable = false;
             b.always_replace = false;
             b.solid = true;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.fills_tile = false;
             b.has_shadow = false;
             b.in_editor = false;
@@ -982,7 +983,7 @@ impl Blocks {
             let air = all.current_ref(Self::AIR);
             let mut config = Floor::with_variants(&mut b, &air, 3);
             b.variants = 0;
-            b.cache_layer = 0;
+            b.cache_layer = CacheLayer::WATER;
             b.albedo = 0.9;
             b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.2;
@@ -1012,7 +1013,7 @@ impl Blocks {
             let air = all.current_ref(Self::AIR);
             let mut config = Floor::with_variants(&mut b, &air, 3);
             b.variants = 0;
-            b.cache_layer = 0;
+            b.cache_layer = CacheLayer::WATER;
             b.albedo = 0.9;
             b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.5;
@@ -1040,7 +1041,7 @@ impl Blocks {
             let air = all.current_ref(Self::AIR);
             let mut config = Floor::with_variants(&mut b, &air, 3);
             b.variants = 0;
-            b.cache_layer = 0;
+            b.cache_layer = CacheLayer::WATER;
             b.albedo = 0.9;
             b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.5;
@@ -1069,7 +1070,7 @@ impl Blocks {
             let air = all.current_ref(Self::AIR);
             let mut config = Floor::with_variants(&mut b, &air, 3);
             b.variants = 0;
-            b.cache_layer = 0;
+            b.cache_layer = CacheLayer::WATER;
             b.albedo = 0.9;
             b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.18;
@@ -1170,7 +1171,7 @@ impl Blocks {
             let air = all.current_ref(Self::AIR);
             let mut config = Floor::with_variants(&mut b, &air, 3);
             b.variants = 0;
-            b.cache_layer = 2;
+            b.cache_layer = CacheLayer::TAR;
             b.obstructs_light = true;
             b.subclass = Some("Floor".into());
             config.drown_time = 230.0;
@@ -1198,7 +1199,7 @@ impl Blocks {
             let air = all.current_ref(Self::AIR);
             let mut config = Floor::with_variants(&mut b, &air, 3);
             b.variants = 0;
-            b.cache_layer = 5;
+            b.cache_layer = CacheLayer::CRYOFLUID;
             b.emit_light = true;
             b.light_radius = 25.0;
             b.light_color = {
@@ -1237,7 +1238,7 @@ impl Blocks {
             let air = all.current_ref(Self::AIR);
             let mut config = Floor::with_variants(&mut b, &air, 3);
             b.variants = 0;
-            b.cache_layer = 3;
+            b.cache_layer = CacheLayer::SLAG;
             b.emit_light = true;
             b.light_radius = 40.0;
             b.light_color = {
@@ -1273,7 +1274,7 @@ impl Blocks {
             let mut b = Block::new(id, "space");
             let air = all.current_ref(Self::AIR);
             let mut config = Floor::with_variants(&mut b, &air, 3);
-            b.cache_layer = 6;
+            b.cache_layer = CacheLayer::SPACE;
             b.placeable_on = false;
             b.solid = true;
             b.variants = 0;
@@ -1518,7 +1519,7 @@ impl Blocks {
             let air = all.current_ref(Self::AIR);
             let mut config = Floor::with_variants(&mut b, &air, 3);
             b.variants = 3;
-            b.cache_layer = 1;
+            b.cache_layer = CacheLayer::MUD;
             b.subclass = Some("Floor".into());
             config.speed_multiplier = 0.6;
             config.status = Some(StatusEffects::MUDDY);
@@ -1872,7 +1873,7 @@ impl Blocks {
             let air = all.current_ref(Self::AIR);
             let mut config = Floor::with_variants(&mut b, &air, 3);
             b.variants = 0;
-            b.cache_layer = 4;
+            b.cache_layer = CacheLayer::ARKYCITE;
             b.albedo = 0.9;
             b.obstructs_light = true;
             b.subclass = Some("Floor".into());
@@ -2345,7 +2346,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -2381,7 +2382,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -2428,7 +2429,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -2460,7 +2461,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -2492,7 +2493,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -2532,7 +2533,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -2564,7 +2565,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -2620,7 +2621,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -2660,7 +2661,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -2708,7 +2709,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -2756,7 +2757,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -2796,7 +2797,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -2836,7 +2837,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -2876,7 +2877,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -2920,7 +2921,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -2964,7 +2965,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -3003,7 +3004,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -3047,7 +3048,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -3084,7 +3085,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -3136,7 +3137,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -3168,7 +3169,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -3200,7 +3201,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -3232,7 +3233,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -3272,7 +3273,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -3305,7 +3306,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -4304,7 +4305,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -4641,7 +4642,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -4677,7 +4678,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -4714,7 +4715,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -4775,7 +4776,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -5297,7 +5298,7 @@ impl Blocks {
             b.unit_move_breakable = false;
             b.solid = true;
             b.variants = 2;
-            b.cache_layer = 8;
+            b.cache_layer = CacheLayer::WALLS;
             b.allow_rectangle_placement = true;
             b.place_effect = "rotateBlock".into();
             b.instant_build = true;
@@ -12671,35 +12672,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "core-shard")?;
             let mut b = Block::new(id, "core-shard");
             let mut config = CoreBlock::default();
-            b.has_items = true;
-            b.solid = true;
-            b.update = false;
-            b.sync = true;
-            b.destructible = true;
-            b.separate_item_capacity = true;
-            b.group = BlockGroup::Transportation;
-            b.flags = vec![BlockFlag::Storage];
-            b.allow_resupply = true;
-            b.env_enabled = env::ANY;
-            b.draw_cached = true;
-            b.draw_dynamic = false;
-            b.solid = true;
-            b.update = true;
-            b.has_items = true;
-            b.always_allow_deposit = true;
-            b.flags = vec![BlockFlag::Core];
-            b.unit_cap_modifier = 10;
-            b.sync = false;
-            b.draw_disabled = false;
-            b.can_overdrive = false;
-            b.commandable = true;
-            b.env_enabled |= env::SPACE;
-            b.draw_cached = false;
-            b.draw_dynamic = true;
-            b.allowed_in_payloads = false;
-            b.replaceable = false;
-            b.destroy_sound = "explosionCore".into();
-            b.destroy_sound_volume = 1.6;
+            config.apply(&mut b);
             b.always_unlocked = true;
             b.health = 1100;
             b.item_capacity = 4000;
@@ -12715,6 +12688,7 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 1000),
                 ItemStack::new(Items::LEAD, 800),
             ];
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(
                 b,
@@ -12732,35 +12706,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "core-foundation")?;
             let mut b = Block::new(id, "core-foundation");
             let mut config = CoreBlock::default();
-            b.has_items = true;
-            b.solid = true;
-            b.update = false;
-            b.sync = true;
-            b.destructible = true;
-            b.separate_item_capacity = true;
-            b.group = BlockGroup::Transportation;
-            b.flags = vec![BlockFlag::Storage];
-            b.allow_resupply = true;
-            b.env_enabled = env::ANY;
-            b.draw_cached = true;
-            b.draw_dynamic = false;
-            b.solid = true;
-            b.update = true;
-            b.has_items = true;
-            b.always_allow_deposit = true;
-            b.flags = vec![BlockFlag::Core];
-            b.unit_cap_modifier = 10;
-            b.sync = false;
-            b.draw_disabled = false;
-            b.can_overdrive = false;
-            b.commandable = true;
-            b.env_enabled |= env::SPACE;
-            b.draw_cached = false;
-            b.draw_dynamic = true;
-            b.allowed_in_payloads = false;
-            b.replaceable = false;
-            b.destroy_sound = "explosionCore".into();
-            b.destroy_sound_volume = 1.6;
+            config.apply(&mut b);
             b.health = 3500;
             b.item_capacity = 9000;
             b.size = 4;
@@ -12776,6 +12722,7 @@ impl Blocks {
                 ItemStack::new(Items::LEAD, 3000),
                 ItemStack::new(Items::SILICON, 2000),
             ];
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(
                 b,
@@ -12793,35 +12740,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "core-nucleus")?;
             let mut b = Block::new(id, "core-nucleus");
             let mut config = CoreBlock::default();
-            b.has_items = true;
-            b.solid = true;
-            b.update = false;
-            b.sync = true;
-            b.destructible = true;
-            b.separate_item_capacity = true;
-            b.group = BlockGroup::Transportation;
-            b.flags = vec![BlockFlag::Storage];
-            b.allow_resupply = true;
-            b.env_enabled = env::ANY;
-            b.draw_cached = true;
-            b.draw_dynamic = false;
-            b.solid = true;
-            b.update = true;
-            b.has_items = true;
-            b.always_allow_deposit = true;
-            b.flags = vec![BlockFlag::Core];
-            b.unit_cap_modifier = 10;
-            b.sync = false;
-            b.draw_disabled = false;
-            b.can_overdrive = false;
-            b.commandable = true;
-            b.env_enabled |= env::SPACE;
-            b.draw_cached = false;
-            b.draw_dynamic = true;
-            b.allowed_in_payloads = false;
-            b.replaceable = false;
-            b.destroy_sound = "explosionCore".into();
-            b.destroy_sound_volume = 1.6;
+            config.apply(&mut b);
             b.health = 6000;
             b.item_capacity = 13000;
             b.size = 5;
@@ -12838,6 +12757,7 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 5000),
                 ItemStack::new(Items::THORIUM, 4000),
             ];
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(
                 b,
@@ -12855,35 +12775,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "core-bastion")?;
             let mut b = Block::new(id, "core-bastion");
             let mut config = CoreBlock::default();
-            b.has_items = true;
-            b.solid = true;
-            b.update = false;
-            b.sync = true;
-            b.destructible = true;
-            b.separate_item_capacity = true;
-            b.group = BlockGroup::Transportation;
-            b.flags = vec![BlockFlag::Storage];
-            b.allow_resupply = true;
-            b.env_enabled = env::ANY;
-            b.draw_cached = true;
-            b.draw_dynamic = false;
-            b.solid = true;
-            b.update = true;
-            b.has_items = true;
-            b.always_allow_deposit = true;
-            b.flags = vec![BlockFlag::Core];
-            b.unit_cap_modifier = 10;
-            b.sync = false;
-            b.draw_disabled = false;
-            b.can_overdrive = false;
-            b.commandable = true;
-            b.env_enabled |= env::SPACE;
-            b.draw_cached = false;
-            b.draw_dynamic = true;
-            b.allowed_in_payloads = false;
-            b.replaceable = false;
-            b.destroy_sound = "explosionCore".into();
-            b.destroy_sound_volume = 1.6;
+            config.apply(&mut b);
             b.health = 4500;
             b.item_capacity = 2000;
             b.size = 4;
@@ -12905,6 +12797,7 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 1000),
                 ItemStack::new(Items::BERYLLIUM, 800),
             ];
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(
                 b,
@@ -12922,35 +12815,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "core-citadel")?;
             let mut b = Block::new(id, "core-citadel");
             let mut config = CoreBlock::default();
-            b.has_items = true;
-            b.solid = true;
-            b.update = false;
-            b.sync = true;
-            b.destructible = true;
-            b.separate_item_capacity = true;
-            b.group = BlockGroup::Transportation;
-            b.flags = vec![BlockFlag::Storage];
-            b.allow_resupply = true;
-            b.env_enabled = env::ANY;
-            b.draw_cached = true;
-            b.draw_dynamic = false;
-            b.solid = true;
-            b.update = true;
-            b.has_items = true;
-            b.always_allow_deposit = true;
-            b.flags = vec![BlockFlag::Core];
-            b.unit_cap_modifier = 10;
-            b.sync = false;
-            b.draw_disabled = false;
-            b.can_overdrive = false;
-            b.commandable = true;
-            b.env_enabled |= env::SPACE;
-            b.draw_cached = false;
-            b.draw_dynamic = true;
-            b.allowed_in_payloads = false;
-            b.replaceable = false;
-            b.destroy_sound = "explosionCore".into();
-            b.destroy_sound_volume = 1.6;
+            config.apply(&mut b);
             b.health = 16000;
             b.item_capacity = 3000;
             b.size = 5;
@@ -12972,6 +12837,7 @@ impl Blocks {
                 ItemStack::new(Items::OXIDE, 1000),
             ];
             b.research_cost_multipliers.insert(Items::SILICON, 0.5);
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(
                 b,
@@ -12989,35 +12855,7 @@ impl Blocks {
             let id = registry.register(ContentType::Block, "core-acropolis")?;
             let mut b = Block::new(id, "core-acropolis");
             let mut config = CoreBlock::default();
-            b.has_items = true;
-            b.solid = true;
-            b.update = false;
-            b.sync = true;
-            b.destructible = true;
-            b.separate_item_capacity = true;
-            b.group = BlockGroup::Transportation;
-            b.flags = vec![BlockFlag::Storage];
-            b.allow_resupply = true;
-            b.env_enabled = env::ANY;
-            b.draw_cached = true;
-            b.draw_dynamic = false;
-            b.solid = true;
-            b.update = true;
-            b.has_items = true;
-            b.always_allow_deposit = true;
-            b.flags = vec![BlockFlag::Core];
-            b.unit_cap_modifier = 10;
-            b.sync = false;
-            b.draw_disabled = false;
-            b.can_overdrive = false;
-            b.commandable = true;
-            b.env_enabled |= env::SPACE;
-            b.draw_cached = false;
-            b.draw_dynamic = true;
-            b.allowed_in_payloads = false;
-            b.replaceable = false;
-            b.destroy_sound = "explosionCore".into();
-            b.destroy_sound_volume = 1.6;
+            config.apply(&mut b);
             b.health = 30000;
             b.item_capacity = 4000;
             b.size = 6;
@@ -13040,6 +12878,7 @@ impl Blocks {
                 ItemStack::new(Items::OXIDE, 3000),
             ];
             b.research_cost_multipliers.insert(Items::SILICON, 0.4);
+            config.init(&mut b);
             initialize(&mut b, items, liquids);
             let reference = all.declare(
                 b,

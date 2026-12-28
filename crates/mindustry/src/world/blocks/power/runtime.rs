@@ -592,6 +592,42 @@ impl ReferencePowerWorld<'_, '_> {
 }
 
 impl World {
+    /// Tile.setTeams bulk conversion creates a fresh graph for each captured
+    /// network branch and retires every replaced graph updater.
+    pub(crate) fn reflow_team_power_ref(
+        &mut self,
+        receiver: &BuildingRef,
+        access: &mut UnitCombatAccess<'_>,
+    ) {
+        let mut context = ReferencePowerWorld {
+            world: self,
+            access,
+            detached_unit: None,
+            detached_building: None,
+        };
+        let mut graph = PowerGraph::new();
+        let replaced = graph.reflow(&mut context, receiver);
+        for old in replaced {
+            context.world.retire_power_graph(old);
+        }
+        context.world.logistics.graphs.insert(graph.id(), graph);
+    }
+
+    /// Tile.setTeams reflows first, then merges only same-team linked graphs.
+    pub(crate) fn update_team_power_ref(
+        &mut self,
+        receiver: &BuildingRef,
+        access: &mut UnitCombatAccess<'_>,
+    ) {
+        ReferencePowerWorld {
+            world: self,
+            access,
+            detached_unit: None,
+            detached_building: None,
+        }
+        .update_power_graph(receiver);
+    }
+
     /// PowerNode's registered Integer handler on the original live, carried,
     /// retired, or synchronously detached receiver.
     pub fn configure_power_link_ref(

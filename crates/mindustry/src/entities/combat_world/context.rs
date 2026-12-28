@@ -1255,6 +1255,24 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             }
         }
         definition.update_weaving(bullet, delta);
+        if definition.circle_shooter {
+            let owner = if let Some(reference) = &bullet.owner_unit {
+                let unit = self
+                    .units
+                    .resolve_ref(self.world, reference, self.detached.as_deref());
+                unit.is_valid().then_some(Vec2::new(unit.x, unit.y))
+            } else {
+                bullet.owner_building.as_ref().and_then(|reference| {
+                    let building = self.building_reference(reference);
+                    self.world
+                        .building_is_valid(building)
+                        .then_some(Vec2::new(building.x, building.y))
+                })
+            };
+            if let Some(position) = owner {
+                definition.update_circle_shooter(bullet, position, delta);
+            }
+        }
         let can_spawn = definition.trail_min_velocity <= 0.0
             || bullet.vel.len2() >= definition.trail_min_velocity * definition.trail_min_velocity;
         let chance = definition.trail_chance > 0.0

@@ -22,7 +22,7 @@ use super::{
 use crate::{
     EntityId, TeamId,
     arc::math::geom::Geometry,
-    content::ContentRegistry,
+    content::{ContentRegistry, Planets, SectorPresets},
     core::{
         Logic,
         runtime_context::{RuntimeServices, UnitFrameContext},
@@ -58,6 +58,7 @@ pub struct NetworkWriteContext<'a> {
 /// The original mutable DataPatchLoadEvent and application UUID source.
 /// Asset installation itself uses DataManager, not an application replacement.
 pub trait NetworkReadHooks {
+    fn campaign_owners(&mut self) -> (&mut Planets, &mut SectorPresets);
     fn random_uuid(&mut self) -> String;
     fn data_patch_load_event(&mut self, assets: &mut Vec<Asset>) -> io::Result<()>;
     /// Temporarily borrows the application's real synchronous event/network/
@@ -413,50 +414,27 @@ fn read_patches(
         context.hooks.random_uuid()
     })?;
     context.hooks.data_patch_load_event(&mut assets)?;
-    let planet = context
-        .registry
-        .name(ContentType::Planet, logic.state.rules.planet)
-        .map(str::to_owned);
     let data = logic.state.data.clone();
     if let Some(runtime) = context.asset_runtime.as_mut() {
         runtime.bind_owner(data.clone());
     }
-    let mut patch_context = PatchContext {
-        world: &mut logic.world,
-        units: Some(&mut logic.units),
-        combat: Some(&mut logic.combat),
-        registry: context.registry,
-        headless: context.headless,
-        editor: false,
-        planet: planet.as_deref(),
-        world_lifecycle: None,
-        content_array_fix: data.borrow().content_array_fix.clone(),
-    };
-    let report = match context.asset_runtime.as_mut() {
-        Some(runtime) => data.borrow_mut().load(
-            assets,
-            &mut patch_context,
-            context.asset_cache,
-            Some(&mut **runtime),
-        ),
-        None => data
-            .borrow_mut()
-            .load(assets, &mut patch_context, context.asset_cache, None),
-    }
-    .map_err(invalid)?;
-    if !report.unimplemented.is_empty() {
-        match context.asset_runtime.as_mut() {
-            Some(runtime) => data
-                .borrow_mut()
-                .unload(&mut patch_context, Some(&mut **runtime)),
-            None => data.borrow_mut().unload(&mut patch_context, None),
-        }
-        .map_err(invalid)?;
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            report.unimplemented.join("; "),
-        ));
-    }
+    let mut patch_context = PatchContext::from_logic(
+        logic,
+        context.registry,
+        context.hooks.campaign_owners(),
+        context.headless,
+    );
+    patch_context.editor = false;
+    map_io::apply_loaded_patches(
+        assets,
+        patch_context,
+        &mut data.borrow_mut(),
+        context.asset_cache,
+        context
+            .asset_runtime
+            .as_mut()
+            .map(|backend| &mut **backend as &mut dyn DataAssetRuntime),
+    )?;
     // SaveReadState.ruleString is null in NetworkIO, so readRules is a no-op.
     // The explicit rules string follows this phase in the network stream.
     Ok(())

@@ -6,7 +6,7 @@ use crate::entities::comp::bullet_comp::Bullet;
 use crate::graphics::{Pal, Trail, draw::DrawList, layer::Layer};
 use crate::{
     ContentId,
-    arc::math::{Mathf, Rand},
+    arc::math::{Mathf, Rand, Vec2},
 };
 
 #[derive(Clone, Debug)]
@@ -499,6 +499,18 @@ impl BulletType {
             bullet.vel.rotate(self.rotate_speed * delta);
         }
     }
+    /// Final step of BulletType.updateWeaving, after weave and constant rotation.
+    pub(crate) fn update_circle_shooter(&self, bullet: &mut Bullet, mut owner: Vec2, delta: f32) {
+        owner.sub_xy(bullet.x, bullet.y);
+        let turn = 1.0
+            - Mathf::clamp(
+                (owner.len() - self.circle_shooter_radius) / self.circle_shooter_radius_smooth,
+            );
+        owner
+            .rotate(90.0 * turn)
+            .limit(self.speed * self.circle_shooter_rotate_speed * delta);
+        bullet.vel.add(owner).limit(self.speed);
+    }
     pub fn building_damage(&self, bullet: &Bullet) -> f32 {
         bullet.damage * bullet.building_damage_multiplier
     }
@@ -551,5 +563,32 @@ impl BulletType {
             .draw_size
             .max(self.trail_length as f32 * self.speed * 2.0);
         self.range = self.calculate_range(None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn circle_shooter_turns_tangentially_near_owner_and_inwards_at_range() {
+        let mut definition = BulletType::new(4.0, 1.0);
+        definition.circle_shooter = true;
+        definition.circle_shooter_rotate_speed = 0.5;
+        let mut bullet = Bullet::new(1, 0, 0);
+        bullet.x = 12.0;
+        bullet.y = 6.0;
+
+        definition.update_circle_shooter(&mut bullet, Vec2::new(25.0, 6.0), 0.5);
+        assert_eq!(bullet.vel, Vec2::new(0.0, 1.0));
+
+        bullet.vel = Vec2::ZERO;
+        definition.update_circle_shooter(&mut bullet, Vec2::new(30.0, 6.0), 1.0);
+        assert!((bullet.vel.x - std::f32::consts::SQRT_2).abs() < 0.001);
+        assert!((bullet.vel.y - std::f32::consts::SQRT_2).abs() < 0.001);
+
+        bullet.vel = Vec2::new(3.0, 0.0);
+        definition.update_circle_shooter(&mut bullet, Vec2::new(35.0, 6.0), 1.0);
+        assert_eq!(bullet.vel, Vec2::new(4.0, 0.0));
     }
 }

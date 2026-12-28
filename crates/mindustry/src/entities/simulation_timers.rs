@@ -8,6 +8,7 @@ pub enum SimulationTask {
     ControlLanding(crate::core::control_landing::LandingTask),
     CoreLanding(crate::world::blocks::storage::core_lifecycle::CoreLandingTask),
     Effect(super::effect::EffectSpawn),
+    EffectSound(super::effect::EffectSoundSpawn),
     ShockwaveDust(super::effect::shockwave_dust::ShockwaveDustTask),
     PowerGeneratorIgnition(
         crate::world::blocks::power::generator_explosion::PowerGeneratorIgnition,
@@ -24,6 +25,7 @@ pub enum SimulationTask {
     Turret(crate::world::blocks::defense::turrets::runtime::TurretShotTask),
     Mining(super::comp::miner_comp::MiningTask),
     BuildingSplash(crate::world::blocks::defense::block_unit_world::BuildingSplashTask),
+    TeamCleanup(crate::game::team_cleanup::TeamCleanupTask),
 }
 #[derive(Clone)]
 pub enum CombatTask {

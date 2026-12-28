@@ -71,6 +71,7 @@ pub trait AndroidHost {
     fn local_storage_directory(&self) -> PathBuf;
     fn cache_directory(&self) -> PathBuf;
     fn install_crash_handler(&mut self) -> io::Result<()>;
+    fn log_error(&mut self, message: &str, error: &io::Error);
     fn set_scale_addition(&mut self, addition: f32);
     fn initialize_client(&mut self, configuration: &AndroidConfiguration) -> io::Result<()>;
     fn set_data_directory(&mut self, directory: &Path) -> io::Result<()>;
@@ -153,24 +154,45 @@ impl<H: AndroidHost> AndroidLauncher<H> {
         if let Some(intent) = intent {
             self.posted.push_back(Posted::ClientLoadIntent(intent));
         }
-        let data = self.host.external_files_directory()?;
-        self.host.set_data_directory(&data)?;
+        // AndroidLauncher.onCreate logs data-directory and file-migration
+        // failures without aborting the initialized client.
+        let data = match self.host.external_files_directory() {
+            Ok(data) => data,
+            Err(error) => {
+                self.host
+                    .log_error("Failed to set external data directory", &error);
+                return Ok(());
+            }
+        };
+        if let Err(error) = self.host.set_data_directory(&data) {
+            self.host
+                .log_error("Failed to set external data directory", &error);
+            return Ok(());
+        }
         let cache = data.join("cache");
         if cache.exists() {
-            fs::remove_dir_all(&cache)?;
+            if let Err(error) = fs::remove_dir_all(&cache) {
+                self.host
+                    .log_error("Failed to delete cached folder", &error);
+            }
         }
         let local = self.host.local_storage_directory();
         if !local.join("files_moved").exists() {
-            fs::create_dir_all(&data)?;
-            for entry in fs::read_dir(&local)? {
-                let entry = entry?;
-                copy_path(&entry.path(), &data.join(entry.file_name()))?;
+            let migration = (|| {
+                fs::create_dir_all(&data)?;
+                for entry in fs::read_dir(&local)? {
+                    let entry = entry?;
+                    copy_path(&entry.path(), &data.join(entry.file_name()))?;
+                }
+                fs::write(
+                    local.join("files_moved"),
+                    format!("files moved to {}", data.display()),
+                )?;
+                fs::write(local.join("files_moved_103"), "files moved again")
+            })();
+            if let Err(error) = migration {
+                self.host.log_error("Failed to move files", &error);
             }
-            fs::write(
-                local.join("files_moved"),
-                format!("files moved to {}", data.display()),
-            )?;
-            fs::write(local.join("files_moved_103"), "files moved again")?;
         }
         Ok(())
     }
@@ -287,16 +309,15 @@ impl<H: AndroidHost> AndroidLauncher<H> {
             .document_requests
             .remove(&request)
             .ok_or_else(|| io::Error::other("Document activity has no file chooser request"))?;
-        // With ACTION_OPEN_DOCUMENT and multiple selection Android may provide
-        // only ClipData (the `data` URI is optional). Accept either source and
-        // reject the result only when no URI was returned at all.
-        if !result_ok || (data_uri.is_none() && clip_data.is_none()) {
+        // AndroidLauncher requires data.getData() even when ClipData contains
+        // the selected documents.
+        if !result_ok {
             return Ok(());
         }
-        let files = match clip_data {
-            Some(files) => files,
-            None => vec![data_uri.unwrap()],
+        let Some(data_uri) = data_uri else {
+            return Ok(());
         };
+        let files = clip_data.map_or_else(|| vec![data_uri], |files| files);
         if files.is_empty() || files[0].path.contains("(invalid)") {
             return Ok(());
         }

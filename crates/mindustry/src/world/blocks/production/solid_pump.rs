@@ -128,9 +128,11 @@ impl SolidPumpBuild {
                     .add(block.result, amount);
                 self.last_pump = amount / delta;
                 self.warmup = lerp_delta(self.warmup, 1.0, 0.02, delta);
-                // The source uses raw Time.delta for this visual effect chance;
-                // timeScale affects pumping, not the chance roll.
-                Some((delta * block.update_effect_chance) as f64)
+                Some(pump_effect_chance(
+                    &self.pump.base,
+                    block.update_effect_chance,
+                    delta,
+                ))
             } else {
                 self.warmup = lerp_delta(self.warmup, 0.0, 0.02, delta);
                 self.last_pump = 0.0;
@@ -157,5 +159,24 @@ impl SolidPumpBuild {
     }
     pub fn sensed_efficiency(&self) -> f64 {
         ((self.valid_tiles + self.boost) * self.pump.base.efficiency) as f64
+    }
+}
+
+fn pump_effect_chance(building: &Building, chance: f32, delta: f32) -> f64 {
+    (building.delta(delta) * chance) as f64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pump_effect_chance;
+    use crate::world::Block;
+
+    #[test]
+    fn solid_pump_effect_chance_uses_building_scaled_delta() {
+        let block = Block::new(0, "pump");
+        let mut building = crate::world::Building::new(&block, 0, (0, 0), 0);
+        building.time_scale = 2.5;
+
+        assert!((pump_effect_chance(&building, 0.02, 4.0) - 0.2).abs() < 1e-6);
     }
 }

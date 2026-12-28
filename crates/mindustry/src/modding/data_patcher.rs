@@ -4,8 +4,9 @@ use super::{
     patch_fields::{Field, RequirementFieldIdentity, Stored, string},
 };
 use crate::{
-    content::ContentRegistry,
-    core::World,
+    ContentId,
+    content::{ContentRegistry, Planets, SectorPresets},
+    core::{Logic, World},
     ctype::{ContentKey, ContentRef, ContentType},
     entities::{CombatWorld, UnitWorld},
     io::json_reader::{Jval, parse_hjson_document},
@@ -27,6 +28,8 @@ pub trait PatchWorldLifecycle {
         units: &mut UnitWorld,
         combat: &mut CombatWorld,
         registry: &ContentRegistry,
+        planets: &mut Planets,
+        sector_presets: &mut SectorPresets,
         tile: &crate::world::TileRef,
     ) -> std::io::Result<()>;
 }
@@ -38,14 +41,37 @@ pub struct PatchContext<'a> {
     pub units: Option<&'a mut UnitWorld>,
     pub combat: Option<&'a mut CombatWorld>,
     pub registry: &'a mut ContentRegistry,
+    pub planets: &'a mut Planets,
+    pub sector_presets: &'a mut SectorPresets,
     pub headless: bool,
     pub editor: bool,
-    pub planet: Option<&'a str>,
+    pub planet: Option<ContentId>,
     pub world_lifecycle: Option<&'a mut dyn PatchWorldLifecycle>,
     pub content_array_fix: Rc<Cell<bool>>,
 }
 
-impl PatchContext<'_> {
+impl<'a> PatchContext<'a> {
+    pub fn from_logic(
+        logic: &'a mut Logic,
+        registry: &'a mut ContentRegistry,
+        (planets, sector_presets): (&'a mut Planets, &'a mut SectorPresets),
+        headless: bool,
+    ) -> Self {
+        Self {
+            world: &mut logic.world,
+            units: Some(&mut logic.units),
+            combat: Some(&mut logic.combat),
+            registry,
+            planets,
+            sector_presets,
+            headless,
+            editor: logic.state.rules.editor,
+            planet: Some(logic.state.rules.planet),
+            world_lifecycle: None,
+            content_array_fix: logic.state.data.borrow().content_array_fix.clone(),
+        }
+    }
+
     fn root_other(&mut self, key: ContentKey) -> Result<Field<'_>, String> {
         let index = usize::try_from(key.id).map_err(|_| "Negative content ID")?;
         Ok(match key.content_type {
@@ -83,6 +109,18 @@ impl PatchContext<'_> {
                     .bullet_types
                     .get_mut(index)
                     .ok_or("Missing concrete bullet definition")?,
+            ),
+            ContentType::Planet => Field::Object(
+                self.planets
+                    .all
+                    .get_mut(index)
+                    .ok_or("Planet exists in registry but has no live definition")?,
+            ),
+            ContentType::Sector => Field::Object(
+                self.sector_presets
+                    .all
+                    .get_mut(index)
+                    .ok_or("Sector exists in registry but has no live definition")?,
             ),
             kind => {
                 return Err(format!(
@@ -239,6 +277,14 @@ impl PatchContext<'_> {
                     let range = definitions[index].range_with_units(&definitions, &mut |_| None);
                     combat.bullet_types[index].range = range;
                 }
+            }
+            ContentType::Planet => {
+                self.planets.all[key.id as usize].unlockable.after_patch();
+            }
+            ContentType::Sector => {
+                self.sector_presets.all[key.id as usize]
+                    .unlockable
+                    .after_patch();
             }
             kind => return Err(format!("afterPatch for {} is not implemented", kind.name())),
         }
@@ -472,7 +518,10 @@ impl DataPatcher {
                     continue;
                 }
             };
-            if let Some(planet) = context.planet {
+            if let Some(planet) = context
+                .planet
+                .and_then(|id| registry.name(ContentType::Planet, id))
+            {
                 if let Some(required_index) =
                     value.iter().position(|(name, _)| name == "requiredPlanets")
                 {
@@ -981,8 +1030,16 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
                         .combat
                         .as_deref_mut()
                         .ok_or("Editor data patch removal requires the actual CombatWorld")?;
-                    host.remove_tile(context.world, units, combat, context.registry, &tile)
-                        .map_err(|error| error.to_string())?;
+                    host.remove_tile(
+                        context.world,
+                        units,
+                        combat,
+                        context.registry,
+                        context.planets,
+                        context.sector_presets,
+                        &tile,
+                    )
+                    .map_err(|error| error.to_string())?;
                 } else {
                     context
                         .world
@@ -1014,4 +1071,80 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
     }
     context.content_array_fix.set(false);
     Ok(())
+}
+
+#[cfg(test)]
+mod campaign_tests {
+    use super::*;
+    use crate::{
+        content::SectorPresets, core::ContentLoader, modding::data::PatchAsset, type_::SectorPreset,
+    };
+
+    #[test]
+    fn planet_and_sector_patches_mutate_live_owners_and_rollback() {
+        let mut loader = ContentLoader::new();
+        let base = loader.create_base_content().unwrap();
+        let mut world = base.world;
+        let mut planets = base.planets;
+        let mut registry = loader.registry;
+        let sector_id = registry
+            .register(ContentType::Sector, "patchTarget")
+            .unwrap();
+        let mut presets = SectorPresets {
+            all: vec![SectorPreset::new(sector_id, "patchTarget", None)],
+            submissions: Default::default(),
+        };
+        let original_orbit_time = planets.all[Planets::SERPULO as usize].orbit_time;
+        let original_campaign_difficulty = planets.all[Planets::SERPULO as usize]
+            .campaign_rules
+            .difficulty;
+        let original_difficulty = presets.all[0].difficulty;
+        let mut context = PatchContext {
+            world: &mut world,
+            units: None,
+            combat: None,
+            registry: &mut registry,
+            planets: &mut planets,
+            sector_presets: &mut presets,
+            headless: false,
+            editor: false,
+            planet: None,
+            world_lifecycle: None,
+            content_array_fix: Rc::new(Cell::new(false)),
+        };
+        let mut patches = vec![PatchAsset::new(
+            "planet.serpulo.orbitTime: 4321\nplanet.serpulo.campaignRules.difficulty: hard\nsector.patchTarget.difficulty: 7.5".into(),
+            || "patch-owner-test".into(),
+        )];
+        let mut patcher = DataPatcher::default();
+        let report = patcher.apply(&mut patches, &mut [], &mut context).unwrap();
+        assert_eq!(report.assignments, 3);
+        assert_eq!(
+            context.planets.all[Planets::SERPULO as usize].orbit_time,
+            4321.0
+        );
+        assert_eq!(
+            context.planets.all[Planets::SERPULO as usize]
+                .campaign_rules
+                .difficulty,
+            crate::game::Difficulty::Hard
+        );
+        assert_eq!(context.sector_presets.all[0].difficulty, 7.5);
+
+        patcher.unapply(&mut context).unwrap();
+        assert_eq!(
+            context.planets.all[Planets::SERPULO as usize].orbit_time,
+            original_orbit_time
+        );
+        assert_eq!(
+            context.planets.all[Planets::SERPULO as usize]
+                .campaign_rules
+                .difficulty,
+            original_campaign_difficulty
+        );
+        assert_eq!(
+            context.sector_presets.all[0].difficulty,
+            original_difficulty
+        );
+    }
 }

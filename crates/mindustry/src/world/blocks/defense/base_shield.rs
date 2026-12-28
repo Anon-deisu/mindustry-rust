@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/defense/BaseShield.java
 use super::{force_projector::ShieldBulletSnapshot, lerp_delta, read_f32};
 use crate::{
-    ContentId, EntityId, TeamId,
+    EntityId, TeamId,
     arc::{
         graphics::Color,
         math::{Mathf, Vec2},
@@ -116,10 +116,8 @@ impl BaseShieldBuild {
                     } else {
                         offset.set_length(overlap + 0.01);
                         context.repel_unit(&reference, offset.x, offset.y);
-                        // Mathf.chanceDelta already multiplies the supplied chance by Time.delta.
-                        // Passing a pre-scaled value here made the spark probability delta² lower
-                        // than the source implementation.
-                        if context.chance_delta(0.12, delta) {
+                        // BaseShield scales the float argument before chanceDelta applies delta again.
+                        if context.chance_delta((0.12_f32 * delta) as f64, delta) {
                             context.circle_spark(&reference, building.team);
                         }
                     }
@@ -189,5 +187,74 @@ impl BaseShieldBuild {
             self.broken = byte[0] != 0;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{Definition, blocks::defense::runtime::DefenseBlock};
+
+    #[derive(Default)]
+    struct ShieldProbe {
+        repelled: usize,
+        probabilities: Vec<f64>,
+    }
+
+    impl BaseShieldContext for ShieldProbe {
+        fn bullets_in_rect(&self, _: f32, _: f32, _: f32, _: f32) -> Vec<EntityId> {
+            Vec::new()
+        }
+        fn bullet(&self, _: EntityId) -> ShieldBulletSnapshot {
+            unreachable!()
+        }
+        fn absorb_bullet(&mut self, _: EntityId) -> std::io::Result<()> {
+            unreachable!()
+        }
+        fn nearby_enemies(&self, _: TeamId, _: f32, _: f32, _: f32) -> Vec<UnitRef> {
+            vec![UnitRef::new(1, 1)]
+        }
+        fn unit(&self, _: &UnitRef) -> BaseShieldUnit {
+            BaseShieldUnit {
+                x: 200.0,
+                y: 0.0,
+                hit_size: 8.0,
+            }
+        }
+        fn kill_unit(&mut self, _: &UnitRef) -> std::io::Result<()> {
+            unreachable!()
+        }
+        fn repel_unit(&mut self, _: &UnitRef, dx: f32, dy: f32) {
+            assert!((dx - 4.01).abs() < 0.00001 && dy == 0.0);
+            self.repelled += 1;
+        }
+        fn chance_delta(&mut self, chance: f64, delta: f32) -> bool {
+            assert_eq!(self.repelled, self.probabilities.len() + 1);
+            self.probabilities.push(chance * delta as f64);
+            false
+        }
+        fn circle_spark(&mut self, _: &UnitRef, _: TeamId) {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn repelling_an_enemy_scales_spark_chance_before_chance_delta() {
+        let mut block = Block::new(0, "base-shield");
+        let shield = BaseShield::new(&mut block);
+        let mut state = BaseShieldBuild {
+            smooth_radius: shield.radius,
+            ..Default::default()
+        };
+        let definition = Definition::new(block.reference(), DefenseBlock::BaseShield(shield));
+        let mut building = Building::new(&block, 1, (0, 0), 0);
+        building.efficiency = 1.0;
+        let mut probe = ShieldProbe::default();
+        for delta in [0.5, 2.0] {
+            state
+                .update_tile(&building, &definition, delta, &mut probe)
+                .unwrap();
+        }
+        assert_eq!(probe.probabilities, [0.03_f32 as f64, 0.48_f32 as f64]);
     }
 }

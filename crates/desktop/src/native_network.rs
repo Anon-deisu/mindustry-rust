@@ -26,11 +26,12 @@ use mindustry::{
         runtime_context::{RuntimePlayerUnitResolver, RuntimeServices, UnitFrameContext},
         simulation_events::{ActiveGameService, SimulationEventBus},
     },
+    ctype::{ContentKey, ContentType, ContentValue},
     game::{
         Saves, Universe,
         event_type::{
             DataPatchLoadEvent, MenuBuilderOptionChooseEvent, MenuOptionChooseEvent,
-            PlayerChatEvent, TextInputEvent,
+            PlayerChatEvent, TextInputEvent, UnlockEvent,
         },
     },
     io::{
@@ -115,7 +116,7 @@ struct DesktopReadHooks<'a> {
     client: &'a mut NetClient,
     server: &'a mut NetServer,
     planets: &'a mut Planets,
-    presets: &'a SectorPresets,
+    presets: &'a mut SectorPresets,
     universe: &'a mut Universe,
     settings: &'a mut mindustry::arc::settings::Settings,
     service: Option<&'a mut ActiveGameService>,
@@ -127,6 +128,10 @@ struct DesktopReadHooks<'a> {
     frame_size: [u32; 2],
 }
 impl NetworkReadHooks for DesktopReadHooks<'_> {
+    fn campaign_owners(&mut self) -> (&mut Planets, &mut SectorPresets) {
+        (self.planets, self.presets)
+    }
+
     fn random_uuid(&mut self) -> String {
         mindustry::service::random_uuid()
     }
@@ -2229,6 +2234,67 @@ fn receive_client_rpc(
         RpcId::ClearObjectives => {
             packet.read(|_| Ok(()))?;
             logic.state.rules.objectives.clear();
+        }
+        RpcId::Researched => {
+            let (content_type, id) = packet.read(|input| type_io::read_content(input))?;
+            let key = ContentKey { content_type, id };
+            let content = match content_type {
+                ContentType::Block => {
+                    if context.registry.name(content_type, id).is_none() {
+                        return Ok(());
+                    }
+                    ContentValue::Block(context.registry.block_reference(id))
+                }
+                ContentType::Item
+                | ContentType::Liquid
+                | ContentType::Status
+                | ContentType::Unit
+                | ContentType::Weather
+                | ContentType::Sector
+                | ContentType::Planet => {
+                    if context.registry.name(content_type, id).is_none() {
+                        return Ok(());
+                    }
+                    ContentValue::Other(key)
+                }
+                ContentType::Team => {
+                    if context.registry.team_entry(id).is_none() {
+                        return Ok(());
+                    }
+                    ContentValue::Other(key)
+                }
+                _ => return Ok(()),
+            };
+            let campaign = logic.state.is_campaign();
+            let was = if content_type == ContentType::Team {
+                context
+                    .registry
+                    .team_entry(id)
+                    .unwrap()
+                    .unlockable
+                    .unlocked_now_host_rules(campaign, true, &logic.state.rules.researched)
+            } else {
+                mindustry::content::runtime_context::unlockable_content_value(
+                    &logic.world,
+                    &logic.units,
+                    &logic.weather.definitions,
+                    context.planets,
+                    context.presets,
+                    &content,
+                )
+                .unlocked_now_host_rules(
+                    campaign,
+                    true,
+                    &logic.state.rules.researched,
+                )
+            };
+            logic.state.rules.researched.insert(content.clone());
+            if !was {
+                let mut event = UnlockEvent { content };
+                context.with_frame(client, logic, net, |world, units, _, frame| {
+                    frame.fire_event(world, units, &mut event, None, None)
+                })?;
+            }
         }
         RpcId::SetTile => {
             context.with_editor_services(client, logic, net, |logic, services, editor| {

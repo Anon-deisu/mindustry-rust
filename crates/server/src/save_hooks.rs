@@ -124,6 +124,10 @@ impl MetaWriteHooks for ServerSaveHooks<'_> {
     }
 }
 impl SaveRuntimeHooks for ServerSaveHooks<'_> {
+    fn campaign_owners(&mut self) -> (&mut Planets, &mut SectorPresets) {
+        (self.planets, self.presets)
+    }
+
     fn world_load_event(
         &mut self,
         logic: &mut Logic,

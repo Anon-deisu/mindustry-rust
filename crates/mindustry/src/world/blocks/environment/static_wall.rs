@@ -1,6 +1,9 @@
 // Source: core/src/mindustry/world/blocks/environment/StaticWall.java
 use super::Prop;
-use crate::{arc::math::Mathf, core::World, ctype::ContentRef, world::Block};
+use crate::{
+    arc::math::Mathf, core::World, ctype::ContentRef, graphics::cache_layer::CacheLayer,
+    world::Block,
+};
 
 #[derive(Debug)]
 pub struct StaticWall {
@@ -15,7 +18,7 @@ impl StaticWall {
         block.always_replace = false;
         block.unit_move_breakable = false;
         block.solid = true;
-        block.cache_layer = 8;
+        block.cache_layer = CacheLayer::WALLS;
         block.variants = 2;
         block.allow_rectangle_placement = true;
         block.instant_build = true;

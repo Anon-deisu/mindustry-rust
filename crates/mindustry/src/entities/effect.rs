@@ -337,6 +337,29 @@ pub struct EffectSpawn {
     pub parent: Option<EntityId>,
 }
 
+/// Sound whose random pitch/volume have been sampled at source create time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectSoundEvent {
+    pub sound: String,
+    pub x: f32,
+    pub y: f32,
+    pub pitch: f32,
+    pub volume: f32,
+}
+
+/// Delayed SoundEffect callback. Randomness is consumed when this expires.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectSoundSpawn {
+    pub sounds: Vec<String>,
+    pub random_sound: bool,
+    pub x: f32,
+    pub y: f32,
+    pub min_pitch: f32,
+    pub max_pitch: f32,
+    pub min_volume: f32,
+    pub max_volume: f32,
+}
+
 // Source: core/src/mindustry/entities/effect/MultiEffect.java
 // Source: core/src/mindustry/entities/effect/WrapEffect.java
 // Source: core/src/mindustry/entities/effect/RadialEffect.java
@@ -355,6 +378,15 @@ enum EffectCreation {
         rotation_offset: f32,
         length_offset: f32,
         effect_rotation_offset: f32,
+    },
+    Sound {
+        sounds: Vec<String>,
+        random_sound: bool,
+        min_pitch: f32,
+        max_pitch: f32,
+        min_volume: f32,
+        max_volume: f32,
+        effect: i32,
     },
 }
 
@@ -383,10 +415,12 @@ pub struct EffectSystem {
     overflow: Vec<EffectState>,
     next_effect: i32,
     creation: BTreeMap<i32, EffectCreation>,
+    sound_events: Vec<EffectSoundEvent>,
 }
 
 impl EffectSystem {
     pub fn clear(&mut self, queue: &EntityFreeQueue<EntityPoolTask>) {
+        self.sound_events.clear();
         let group = self.group.clone();
         group.clear(|reference| self.remove_ref(&reference.0, queue));
     }
@@ -451,6 +485,7 @@ impl EffectSystem {
             overflow: Vec::new(),
             next_effect: 0,
             creation: BTreeMap::new(),
+            sound_events: Vec::new(),
         }
     }
     pub fn register(&mut self, mut effect: Effect) -> i32 {
@@ -616,6 +651,33 @@ impl EffectSystem {
                     effect_rotation_offset,
                 )
             }
+            InlineEffect::Sound {
+                sounds,
+                random_sound,
+                min_pitch,
+                max_pitch,
+                min_volume,
+                max_volume,
+                effect,
+                mut base,
+            } => {
+                let child = self.resolve_inline_child(&effect)?;
+                base.name = name.to_owned();
+                let id = self.register(base);
+                self.creation.insert(
+                    id,
+                    EffectCreation::Sound {
+                        sounds,
+                        random_sound,
+                        min_pitch,
+                        max_pitch,
+                        min_volume,
+                        max_volume,
+                        effect: child,
+                    },
+                );
+                id
+            }
         };
         Ok(effect)
     }
@@ -653,6 +715,52 @@ impl EffectSystem {
             return false;
         }
         match self.creation.get(&spawn.effect).cloned() {
+            Some(EffectCreation::Sound {
+                sounds,
+                random_sound,
+                min_pitch,
+                max_pitch,
+                min_volume,
+                max_volume,
+                effect: child,
+            }) => {
+                let child_start_delay = self.definitions[&child].start_delay;
+                let definition = self.definitions.get_mut(&spawn.effect).unwrap();
+                if !definition.initialized {
+                    definition.initialized = true;
+                    if definition.start_delay < 0.0 {
+                        definition.start_delay = child_start_delay;
+                    }
+                    definition.init();
+                }
+                let sound = EffectSoundSpawn {
+                    sounds,
+                    random_sound,
+                    x: spawn.x,
+                    y: spawn.y,
+                    min_pitch,
+                    max_pitch,
+                    min_volume,
+                    max_volume,
+                };
+                if definition.start_delay > 0.0 {
+                    timers.run(definition.start_delay, SimulationTask::EffectSound(sound));
+                } else {
+                    self.sound_events.push(sample_effect_sound(sound));
+                }
+                self.create_inner(
+                    EffectSpawn {
+                        effect: child,
+                        ..spawn
+                    },
+                    camera,
+                    headless,
+                    enable_effects,
+                    timers,
+                    parent,
+                );
+                return true;
+            }
             Some(EffectCreation::Radial {
                 effect,
                 amount,
@@ -739,6 +847,12 @@ impl EffectSystem {
             timers.run(effect.start_delay, SimulationTask::Effect(spawn));
         }
         true
+    }
+    pub fn play_delayed_sound(&mut self, sound: EffectSoundSpawn) {
+        self.sound_events.push(sample_effect_sound(sound));
+    }
+    pub fn take_sound_events(&mut self) -> Vec<EffectSoundEvent> {
+        std::mem::take(&mut self.sound_events)
     }
     fn add(&mut self, spawn: EffectSpawn, parent: &dyn Fn(EntityId) -> Option<ParentTransform>) {
         let effect = &self.definitions[&spawn.effect];
@@ -881,6 +995,29 @@ impl EffectSystem {
     }
 }
 
+fn sample_effect_sound(spawn: EffectSoundSpawn) -> EffectSoundEvent {
+    let pitch = crate::arc::math::Mathf::random_range(spawn.min_pitch, spawn.max_pitch);
+    let volume = crate::arc::math::Mathf::random_range(spawn.min_volume, spawn.max_volume);
+    let sound = if spawn.random_sound {
+        match spawn.sounds.as_slice() {
+            [] => "none".to_owned(),
+            sounds => {
+                let index = crate::arc::math::Mathf::random_int_max(sounds.len() as i32 - 1);
+                sounds[index as usize].clone()
+            }
+        }
+    } else {
+        spawn.sounds[0].clone()
+    };
+    EffectSoundEvent {
+        sound,
+        x: spawn.x,
+        y: spawn.y,
+        pitch,
+        volume,
+    }
+}
+
 // Wrapped effects override create instead of rendering an entity of their own.
 fn wrapper_renderer(
     _: &mut EffectContainer,
@@ -888,4 +1025,136 @@ fn wrapper_renderer(
     _: &mut LightRenderer,
     _: &Lighting,
 ) {
+}
+
+#[cfg(test)]
+mod sound_effect_tests {
+    use super::*;
+    use crate::io::json_reader::Jval;
+
+    fn number(value: i64) -> Jval {
+        Jval::Number(value.into())
+    }
+
+    fn sound_effect(start_delay: Option<i64>, child_delay: Option<i64>) -> Jval {
+        let mut child = vec![
+            ("type".into(), Jval::String("ParticleEffect".into())),
+            ("lifetime".into(), number(20)),
+            ("clip".into(), number(80)),
+        ];
+        if let Some(delay) = child_delay {
+            child.push(("startDelay".into(), number(delay)));
+        }
+        let mut fields = vec![
+            ("type".into(), Jval::String("SoundEffect".into())),
+            ("sound".into(), Jval::String("shoot".into())),
+            ("minPitch".into(), number(1)),
+            ("maxPitch".into(), number(2)),
+            ("minVolume".into(), number(1)),
+            ("maxVolume".into(), number(3)),
+            ("effect".into(), Jval::Object(child)),
+        ];
+        if let Some(delay) = start_delay {
+            fields.push(("startDelay".into(), number(delay)));
+        }
+        Jval::Object(fields)
+    }
+
+    fn spawn(effect: i32) -> EffectSpawn {
+        EffectSpawn {
+            effect,
+            x: 0.0,
+            y: 0.0,
+            rotation: 17.0,
+            color: Color::WHITE,
+            data: None,
+            parent: None,
+        }
+    }
+
+    #[test]
+    fn sound_effect_creates_child_and_schedules_audio_at_its_start_delay() {
+        let mut system = EffectSystem::new(crate::entities::draw_group::DrawGroup::new());
+        let immediate = system
+            .register_inline("inline-immediate", &sound_effect(None, None))
+            .unwrap();
+        let delayed = system
+            .register_inline("inline-delayed", &sound_effect(None, Some(4)))
+            .unwrap();
+        let camera = Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 100.0,
+        };
+        let timers = DelayQueue::new();
+
+        assert!(system.create(spawn(immediate), camera, false, true, &timers, |_| None));
+        let immediate_child = system.states.values().next().unwrap();
+        assert_ne!(immediate_child.effect, immediate);
+        assert_eq!(immediate_child.rotation, 17.0);
+        assert_eq!(system.take_sound_events().len(), 1);
+        assert!(timers.is_empty());
+
+        assert!(system.create(spawn(delayed), camera, false, true, &timers, |_| None));
+        assert_eq!(system.states.len(), 1);
+        assert!(system.take_sound_events().is_empty());
+        assert_eq!(timers.len(), 2);
+        timers.begin_update(4.0);
+        match timers.next_due().unwrap() {
+            SimulationTask::EffectSound(sound) => system.play_delayed_sound(sound),
+            _ => panic!("SoundEffect startDelay must schedule its sound event"),
+        }
+        timers.finish_task();
+        match timers.next_due().unwrap() {
+            SimulationTask::Effect(spawn) => system.add_delayed(spawn, |_| None),
+            _ => panic!("SoundEffect must invoke its child Effect.create"),
+        }
+        timers.finish_task();
+        timers.finish_update();
+        assert_eq!(system.states.len(), 2);
+        let event = system.take_sound_events().pop().unwrap();
+        assert_eq!(event.sound, "shoot");
+        assert_eq!((event.x, event.y), (0.0, 0.0));
+        assert!((1.0..=2.0).contains(&event.pitch));
+        assert!((1.0..=3.0).contains(&event.volume));
+
+        let active_states = system.states.len();
+        assert!(system.create(
+            EffectSpawn {
+                x: 1000.0,
+                ..spawn(immediate)
+            },
+            camera,
+            false,
+            true,
+            &timers,
+            |_| None,
+        ));
+        assert_eq!(system.states.len(), active_states);
+        assert_eq!(system.take_sound_events().len(), 1);
+
+        assert!(!system.create(spawn(immediate), camera, true, true, &timers, |_| None));
+        assert!(!system.create(spawn(immediate), camera, false, false, &timers, |_| None));
+        assert!(system.take_sound_events().is_empty());
+        assert!(timers.is_empty());
+
+        let Jval::Object(mut fields) = sound_effect(None, None) else {
+            unreachable!()
+        };
+        fields
+            .iter_mut()
+            .find(|(name, _)| name == "sound")
+            .unwrap()
+            .1 = Jval::Array(vec![
+            Jval::String("shoot".into()),
+            Jval::String("shootAlt".into()),
+        ]);
+        let random_sound = system
+            .register_inline("inline-random-sound", &Jval::Object(fields))
+            .unwrap();
+        assert!(system.create(spawn(random_sound), camera, false, true, &timers, |_| None));
+        let event = system.take_sound_events().pop().unwrap();
+        assert!(event.sound == "shoot" || event.sound == "shootAlt");
+    }
 }

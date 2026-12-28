@@ -8,6 +8,7 @@ use mindustry::{
     ui::dialogs::mod_browser_dialog::{BrowserRelease, ModBrowserCommand},
 };
 use std::{
+    collections::VecDeque,
     error::Error,
     fs,
     io::{Read, Write},
@@ -72,6 +73,8 @@ pub(super) struct NativeModCatalog {
     download: Option<Arc<DownloadControl>>,
     import_control: Arc<DownloadControl>,
     pending_dependencies: Vec<Vec<String>>,
+    update_queue: VecDeque<DownloadRequest>,
+    active_update_repo: Option<String>,
 }
 impl Default for NativeModCatalog {
     fn default() -> Self {
@@ -83,11 +86,59 @@ impl Default for NativeModCatalog {
             download: None,
             import_control: Arc::new(DownloadControl::default()),
             pending_dependencies: Vec::new(),
+            update_queue: VecDeque::new(),
+            active_update_repo: None,
         }
     }
 }
 
 impl super::Application {
+    pub(super) fn refresh_installed_mod_updates(&mut self) -> Result<(), Box<dyn Error>> {
+        if let Some(listings) = self
+            .ui
+            .mod_browser
+            .cached_catalog()
+            .map(|listings| listings.to_vec())
+        {
+            self.ui.mods.set_updates(&listings, &Version::custom());
+        } else {
+            self.mod_browser_command(ModBrowserCommand::FetchCatalog)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn update_installed_mods(
+        &mut self,
+        updates: Vec<mindustry::ui::dialogs::mods_dialog::ModUpdate>,
+    ) -> Result<(), Box<dyn Error>> {
+        self.mod_catalog.update_queue = updates
+            .into_iter()
+            .map(|update| DownloadRequest {
+                repo: update.repo,
+                is_java: update.is_java,
+                release: update.release,
+                force_enable: false,
+            })
+            .collect();
+        self.start_next_installed_mod_update()
+    }
+
+    fn start_next_installed_mod_update(&mut self) -> Result<(), Box<dyn Error>> {
+        if self.mod_catalog.download.is_some() {
+            return Ok(());
+        }
+        if let Some(update) = self.mod_catalog.update_queue.pop_front() {
+            self.mod_catalog.active_update_repo = Some(update.repo.clone());
+            self.mod_browser_command(ModBrowserCommand::Install {
+                repo: update.repo,
+                is_java: update.is_java,
+                release: update.release,
+                force_enable: update.force_enable,
+            })?;
+        }
+        Ok(())
+    }
+
     pub(super) fn mod_browser_command(
         &mut self,
         command: ModBrowserCommand,
@@ -291,10 +342,14 @@ impl super::Application {
             self.mod_catalog.download.take();
             self.ui.loading.hide();
             self.ui.mods.busy = false;
+            self.mod_catalog.update_queue.clear();
+            self.mod_catalog.active_update_repo = None;
         }
         while let Ok(event) = self.mod_catalog.incoming.try_recv() {
             let result = self.accept_mod_catalog_event(event);
             if let Err(error) = result {
+                self.mod_catalog.update_queue.clear();
+                self.mod_catalog.active_update_repo = None;
                 self.ui.loading.hide();
                 self.ui.mods.operation_failed(error.to_string());
                 self.ui.show_error_message(error.to_string());
@@ -329,6 +384,7 @@ impl super::Application {
                 self.mod_catalog.fetching = false;
                 match result {
                     Ok(listings) => {
+                        self.ui.mods.set_updates(&listings, &Version::custom());
                         self.ui.mod_browser.set_catalog(listings);
                         let callbacks = std::mem::take(&mut self.mod_catalog.pending_dependencies);
                         for names in callbacks {
@@ -411,15 +467,25 @@ impl super::Application {
                             .set_repo(&mut self.ui.settings.settings, request.repo);
                         fs::remove_file(path)?;
                         self.ui.settings.settings.force_save()?;
-                        self.ui.mods.operation_completed(
-                            &self.mods,
-                            &self.ui.settings.settings,
-                            &Version::custom(),
-                        );
+                        if let Some(repo) = self.mod_catalog.active_update_repo.take() {
+                            self.ui.mods.update_completed(
+                                &repo,
+                                &self.mods,
+                                &self.ui.settings.settings,
+                                &Version::custom(),
+                            );
+                        } else {
+                            self.ui.mods.operation_completed(
+                                &self.mods,
+                                &self.ui.settings.settings,
+                                &Version::custom(),
+                            );
+                        }
                         self.ui
                             .mod_browser
                             .sync_installed(&self.mods, &self.ui.settings.settings);
                         self.ui.mod_browser.download_finished();
+                        self.start_next_installed_mod_update()?;
                     }
                     DownloadResult::Cancelled => {}
                 }

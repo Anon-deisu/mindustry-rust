@@ -24,7 +24,7 @@ pub struct MapLoadDialog {
     pub shown: bool,
     pub import_shown: bool,
     frame: DialogFrame,
-    selected: Option<usize>,
+    selected: Option<MapRef>,
     scroll: f32,
 }
 impl MapLoadDialog {
@@ -66,6 +66,21 @@ impl MapLoadDialog {
             w,
             h,
         )
+    }
+    fn message_position(&self, count: usize) -> [f32; 2] {
+        let pane = self.pane(count);
+        if count == 0 {
+            [pane.x + pane.width / 2.0, pane.y + pane.height / 2.0]
+        } else {
+            [
+                self.frame.width / 2.0,
+                pane.y + pane.height + 20.0 * self.frame.scale,
+            ]
+        }
+    }
+    fn selected_index(&self, maps: &[Map]) -> Option<usize> {
+        let selected = self.selected.as_ref()?;
+        maps.iter().position(|map| map.reference() == *selected)
     }
     fn card(&self, index: usize, count: usize) -> Bounds {
         let s = self.frame.scale;
@@ -163,8 +178,8 @@ impl MapLoadDialog {
                 if hit.is_some() && hit == self.hit(maps.len()) {
                     match hit.unwrap() {
                         0 => self.hide(),
-                        1 => return self.selected,
-                        i => self.selected = Some(i - 2),
+                        1 => return self.selected_index(maps),
+                        i => self.selected = Some(maps[i - 2].reference()),
                     }
                 }
             }
@@ -270,7 +285,7 @@ impl MapLoadDialog {
                 } else {
                     "@editor.selectmap"
                 }),
-                [self.frame.width / 2., p.y + p.height + 20. * s],
+                self.message_position(maps.len()),
                 s,
                 0.,
                 align::CENTER,
@@ -281,7 +296,7 @@ impl MapLoadDialog {
                 let b = self.card(i, maps.len());
                 let state = if self.frame.pressed == Some(i + 2) {
                     "down"
-                } else if self.selected == Some(i) {
+                } else if self.selected.as_ref() == Some(&map.reference()) {
                     "checked"
                 } else if b.contains(self.frame.pointer[0], self.frame.pointer[1]) {
                     "over"
@@ -343,5 +358,35 @@ impl MapLoadDialog {
             );
         }
         list.reset();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MapLoadDialog;
+
+    #[test]
+    fn empty_catalog_message_is_centered_in_the_map_pane() {
+        let mut dialog = MapLoadDialog::default();
+        dialog.resize(1280.0, 800.0, 1.0);
+
+        let pane = dialog.pane(0);
+        let message = dialog.message_position(0);
+        assert_eq!(
+            message,
+            [pane.x + pane.width / 2.0, pane.y + pane.height / 2.0]
+        );
+    }
+
+    #[test]
+    fn populated_catalog_prompt_remains_above_the_map_pane() {
+        let mut dialog = MapLoadDialog::default();
+        dialog.resize(1280.0, 800.0, 1.0);
+
+        let pane = dialog.pane(4);
+        assert_eq!(
+            dialog.message_position(4),
+            [dialog.frame.width / 2.0, pane.y + pane.height + 20.0]
+        );
     }
 }

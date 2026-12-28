@@ -507,7 +507,9 @@ impl Logic {
                         &mut context,
                     );
                 }
-                DrawEntity::Weather(reference) => self.weather.remove_ref(&mut self.world, &reference),
+                DrawEntity::Weather(reference) => {
+                    self.weather.remove_ref(&mut self.world, &reference)
+                }
             }
             Ok::<(), io::Error>(())
         })?;
@@ -1015,6 +1017,7 @@ impl Logic {
                             .or_else(|| effect_parent(&self.world, &self.units, &self.combat, id))
                     });
                 }
+                SimulationTask::EffectSound(sound) => frame.effects.play_delayed_sound(sound),
                 SimulationTask::BuildingSplash(task) => {
                     let context = PuddleContext::from_state(
                         frame.state,
@@ -1030,6 +1033,16 @@ impl Logic {
                         &mut frame,
                         task,
                         context,
+                    )?;
+                }
+                SimulationTask::TeamCleanup(task) => {
+                    let mut access = crate::entities::UnitCombatAccess::new(&mut self.units);
+                    crate::game::team_cleanup::run_task(
+                        &mut self.world,
+                        &mut self.combat,
+                        &mut access,
+                        &mut frame,
+                        task,
                     )?;
                 }
                 SimulationTask::Weapon(task) => crate::type_::weapon::run_weapon_shot(
@@ -1770,6 +1783,14 @@ impl Logic {
         services: &mut RuntimeServices<'_>,
     ) -> io::Result<()> {
         self.state.game_over = true;
+        self.fire_game_over_event(winner, services)
+    }
+
+    fn fire_game_over_event(
+        &mut self,
+        winner: TeamId,
+        services: &mut RuntimeServices<'_>,
+    ) -> io::Result<()> {
         self.events.push(LogicEvent::GameOver { winner });
         let mut frame = UnitFrameContext {
             state: &mut self.state,
@@ -1863,7 +1884,10 @@ impl Logic {
                 })
                 .collect();
             if (alive.len() <= 1 || (!rules.pvp && no_player_core)) && !self.state.game_over {
-                self.announce_game_over(alive.first().copied().unwrap_or(0), services)?;
+                // Attack-mode source fires GameOverEvent before publishing the
+                // terminal flag; listeners observe the still-live game state.
+                self.fire_game_over_event(alive.first().copied().unwrap_or(0), services)?;
+                self.state.game_over = true;
             }
         } else if !self.state.game_over && rules.waves && wave_complete {
             self.announce_game_over(self.state.rules.default_team, services)?;
@@ -1884,6 +1908,70 @@ impl Logic {
         let info = &mut services.planets[sector.planet as usize].sectors[sector.id as usize].info;
         let initial_capture = !info.was_captured;
         info.was_captured = true;
+        if !services.net.client() && self.state.is_game() && !self.state.game_over {
+            let team = self.state.rules.wave_team;
+            let mut frame = UnitFrameContext {
+                state: &mut self.state,
+                paths: &mut self.pathfinder,
+                fog: &mut self.fog,
+                players: &mut self.players,
+                effects: &mut self.effects,
+                spawner: &mut self.spawner,
+                unit_physics: &mut self.physics,
+                services,
+            };
+            let mut units = crate::entities::UnitCombatAccess::new(&mut self.units);
+            crate::game::team_cleanup::destroy_to_derelict(
+                &mut self.world,
+                &mut self.combat,
+                &mut units,
+                &mut frame,
+                team,
+            )?;
+        }
+        let replacements = services.planets[sector.planet as usize]
+            .sector_capture_replacements
+            .clone();
+        let replacement_floors: Vec<_> = replacements
+            .into_iter()
+            .filter(|(block, _)| {
+                self.world
+                    .block_indexer
+                    .is_block_present(self.world.resolve_block(block).id)
+            })
+            .collect();
+        if !replacement_floors.is_empty() {
+            let mut floor_map = std::collections::HashMap::new();
+            for (from, to) in replacement_floors {
+                floor_map.insert(from, to);
+            }
+            let tiles: Vec<_> = self
+                .world
+                .tiles
+                .iter()
+                .map(|tile| (tile.x, tile.y, tile.floor.clone()))
+                .collect();
+            for (x, y, current_floor) in tiles {
+                if let Some(floor) = floor_map.get(&current_floor) {
+                    self.world.set_floor_ref_with_context(
+                        i32::from(x),
+                        i32::from(y),
+                        floor.clone(),
+                        &mut crate::entities::UnitCombatAccess::new(&mut self.units),
+                        &mut UnitFrameContext {
+                            state: &mut self.state,
+                            paths: &mut self.pathfinder,
+                            fog: &mut self.fog,
+                            players: &mut self.players,
+                            effects: &mut self.effects,
+                            spawner: &mut self.spawner,
+                            unit_physics: &mut self.physics,
+                            services,
+                        },
+                    );
+                }
+            }
+        }
         UnitFrameContext {
             state: &mut self.state,
             paths: &mut self.pathfinder,

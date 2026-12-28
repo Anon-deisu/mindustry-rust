@@ -4,7 +4,7 @@ use super::{
     SaveMeta, SaveOptions,
     data::{Reads, Writes},
     entity_save::EntityWriter,
-    map_io::{self, MapPatchContext, MapReadState},
+    map_io::{self, MapReadState},
     save_io::{self, SaveDocument, SaveRegion},
     save_runtime_meta::{
         self, MetaReadClient, MetaReadContext, MetaWriteContext, MetaWriteControl, MetaWriteHooks,
@@ -14,7 +14,7 @@ use super::{
 use crate::{
     ContentId, EntityId,
     arc::math::Vec2,
-    content::ContentRegistry,
+    content::{ContentRegistry, Planets, SectorPresets},
     core::{
         Logic,
         runtime_context::{RuntimeServices, UnitFrameContext},
@@ -63,6 +63,7 @@ pub type SaveMapFilter<'a, H> = dyn for<'resources> FnMut(
     + 'a;
 /// Application event/campaign listeners are required; the save backend does not emulate them.
 pub trait SaveRuntimeHooks: MetaWriteHooks {
+    fn campaign_owners(&mut self) -> (&mut Planets, &mut SectorPresets);
     fn with_runtime_services(
         &mut self,
         logic: &mut Logic,
@@ -602,29 +603,26 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             .asset_runtime
             .as_mut()
             .map(|backend| &mut **backend as &mut dyn DataAssetRuntime);
-        let hooks = std::cell::RefCell::new(&mut *self.hooks);
         if let Some(runtime) = runtime.as_mut() {
             runtime.bind_owner(data.clone());
         }
-        let planet = self
-            .registry
-            .name(ContentType::Planet, self.logic.state.rules.planet)
-            .map(str::to_owned);
-        map_io::apply_document_patches(
-            &mut self.logic.world,
+        let mut assets = map_io::read_document_patches(document, self.asset_cache, &mut || {
+            self.hooks.random_uuid()
+        })?;
+        self.hooks.data_patch_load_event(&mut assets)?;
+        let mut patch_context = PatchContext::from_logic(
+            self.logic,
             self.registry,
-            document,
-            MapPatchContext {
-                state: &mut data.borrow_mut(),
-                cache: self.asset_cache,
-                units: Some(&mut self.logic.units),
-                combat: Some(&mut self.logic.combat),
-                headless: self.client.is_none(),
-                planet: planet.as_deref(),
-                random_uuid: &mut || hooks.borrow_mut().random_uuid(),
-                runtime,
-                on_load: Some(&mut |assets| hooks.borrow_mut().data_patch_load_event(assets)),
-            },
+            self.hooks.campaign_owners(),
+            self.client.is_none(),
+        );
+        patch_context.editor = false;
+        map_io::apply_loaded_patches(
+            assets,
+            patch_context,
+            &mut data.borrow_mut(),
+            self.asset_cache,
+            runtime,
         )?;
         if document.version == 13 {
             pending.apply(
@@ -846,7 +844,6 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
         logic,
         registry,
         runtime,
-        headless,
         |logic, registry, runtime| {
             let mut clear = |logic: &mut Logic, services: &mut RuntimeServices<'_>| {
                 logic.clear_groups(services)
@@ -894,6 +891,16 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
             )?;
             hooks.borrow_mut().reset_event(logic, registry, client)
         },
+        |logic, registry, mut runtime| {
+            let data = logic.state.data.clone();
+            let mut hooks = hooks.borrow_mut();
+            let mut context =
+                PatchContext::from_logic(logic, registry, hooks.campaign_owners(), headless);
+            if let Some(backend) = runtime.as_mut() {
+                backend.bind_owner(data.clone());
+            }
+            data.borrow_mut().unload(&mut context, runtime)
+        },
         |logic, registry, event| hooks.borrow_mut().reset_completed(logic, registry, event),
     )
 }
@@ -903,13 +910,17 @@ pub fn reset_game(
     logic: &mut Logic,
     registry: &mut ContentRegistry,
     runtime: Option<&mut dyn DataAssetRuntime>,
-    headless: bool,
     clear_groups: impl FnOnce(
         &mut Logic,
         &ContentRegistry,
         Option<&mut dyn DataAssetRuntime>,
     ) -> io::Result<()>,
     reset_event: impl FnOnce(&mut Logic, &ContentRegistry) -> io::Result<()>,
+    unload: impl FnOnce(
+        &mut Logic,
+        &mut ContentRegistry,
+        Option<&mut dyn DataAssetRuntime>,
+    ) -> Result<(), String>,
     reset_completed: impl FnOnce(
         &mut Logic,
         &ContentRegistry,
@@ -932,30 +943,15 @@ pub fn reset_game(
             },
             |logic| reset_event(logic, &registry.borrow()),
             |logic| {
-                let data = logic.state.data.clone();
                 let mut registry = registry.borrow_mut();
-                let planet = registry
-                    .name(ContentType::Planet, logic.state.rules.planet)
-                    .map(str::to_owned);
-                let mut context = PatchContext {
-                    world: &mut logic.world,
-                    units: Some(&mut logic.units),
-                    combat: Some(&mut logic.combat),
-                    registry: &mut registry,
-                    headless,
-                    editor: logic.state.rules.editor,
-                    planet: planet.as_deref(),
-                    // Logic.reset has already replaced the current grid with 0x0.
-                    world_lifecycle: None,
-                    content_array_fix: data.borrow().content_array_fix.clone(),
-                };
-                match runtime.borrow_mut().as_mut() {
-                    Some(backend) => {
-                        backend.bind_owner(data.clone());
-                        data.borrow_mut().unload(&mut context, Some(&mut **backend))
-                    }
-                    None => data.borrow_mut().unload(&mut context, None),
-                }
+                let mut runtime = runtime.borrow_mut();
+                unload(
+                    logic,
+                    &mut registry,
+                    runtime
+                        .as_mut()
+                        .map(|runtime| &mut **runtime as &mut dyn DataAssetRuntime),
+                )
             },
             |logic, event| reset_completed(logic, &registry.borrow(), event),
         )

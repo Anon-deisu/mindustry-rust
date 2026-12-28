@@ -267,6 +267,7 @@ impl super::Application {
                     .mods
                     .sync(&self.mods, &self.ui.settings.settings, &Version::custom());
                 self.ui.mods.show();
+                self.refresh_installed_mod_updates()?;
             }
             UiAction::Schematics => self.ui.schematics.show(),
             UiAction::Editor => {
@@ -1590,6 +1591,14 @@ impl super::Application {
                 }
                 ModsCommand::Reload => {
                     self.reload_mods();
+                    return Ok(false);
+                }
+                ModsCommand::Update(update) => {
+                    self.update_installed_mods(vec![update])?;
+                    return Ok(false);
+                }
+                ModsCommand::UpdateAll(updates) => {
+                    self.update_installed_mods(updates)?;
                     return Ok(false);
                 }
                 ModsCommand::Publish(_) => {

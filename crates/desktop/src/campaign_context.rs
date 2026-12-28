@@ -274,6 +274,10 @@ impl MetaWriteHooks for DesktopCampaignHooks<'_> {
 }
 
 impl SaveRuntimeHooks for DesktopCampaignHooks<'_> {
+    fn campaign_owners(&mut self) -> (&mut Planets, &mut SectorPresets) {
+        (self.planets, self.presets)
+    }
+
     fn world_load_event(
         &mut self,
         logic: &mut Logic,

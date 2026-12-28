@@ -163,6 +163,13 @@ impl VisualEffects {
         camera_y: f32,
         delta: f32,
     ) {
+        for event in logic.effects.take_sound_events() {
+            if let Some(audio) = audio {
+                if let Some(id) = audio.loaded_sound_id(&event.sound) {
+                    audio.play_at(id, event.x, event.y, event.pitch, event.volume);
+                }
+            }
+        }
         for event in std::mem::take(&mut logic.world.payloads.events) {
             match event {
                 PayloadEvent::UnitCreated(event) => {

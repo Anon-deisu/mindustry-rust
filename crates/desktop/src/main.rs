@@ -600,6 +600,7 @@ impl Application {
         );
         mindustry::core::simulation_events::register_logic_block_built(&simulation_events);
         mindustry::core::simulation_events::register_logic_play(&simulation_events);
+        mindustry::core::simulation_events::register_logic_unlock(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_destroyed(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_created(&simulation_events);
@@ -855,22 +856,12 @@ impl Application {
             .stage_settings("modpatches", &mut self.ui.settings.settings)
             .await?;
         {
-            let content_array_fix = self.logic.state.data.borrow().content_array_fix.clone();
-            let mut patch_context = mindustry::modding::data_patcher::PatchContext {
-                world: &mut self.logic.world,
-                units: Some(&mut self.logic.units),
-                combat: Some(&mut self.logic.combat),
-                registry: &mut self.content,
-                headless: false,
-                editor: self.logic.state.rules.editor,
-                planet: Some(
-                    self.planets.all[self.logic.state.rules.planet as usize]
-                        .name
-                        .as_str(),
-                ),
-                world_lifecycle: None,
-                content_array_fix,
-            };
+            let mut patch_context = mindustry::modding::data_patcher::PatchContext::from_logic(
+                &mut self.logic,
+                &mut self.content,
+                (&mut self.planets, &mut self.sector_presets),
+                false,
+            );
             for message in mod_load_messages(self.mods.load_mod_patches(&mut patch_context)) {
                 eprintln!("[Mods] {message}");
             }

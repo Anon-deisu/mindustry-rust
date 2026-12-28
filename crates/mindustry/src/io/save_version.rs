@@ -10,8 +10,6 @@ use std::{
     io::{self, Read, Write},
 };
 
-pub const MAX_MAP_SIZE: i32 = 8192;
-
 #[derive(Clone, Debug)]
 pub struct ContentHeader {
     pub entries: Vec<(ContentType, Vec<String>)>,
@@ -253,12 +251,6 @@ pub fn read_short_chunk_map<R: Read>(input: &mut Reads<R>) -> io::Result<StoredM
 fn read_floors<R: Read>(input: &mut Reads<R>) -> io::Result<StoredTiles> {
     let width = input.read_u16()? as i32;
     let height = input.read_u16()? as i32;
-    if width > MAX_MAP_SIZE || height > MAX_MAP_SIZE {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("Map is too large: {width}x{height}"),
-        ));
-    }
     let mut tiles = StoredTiles::new(width, height);
     let mut index = 0;
     while index < tiles.array.len() {
@@ -561,4 +553,19 @@ pub fn write_custom_chunks<W: Write>(
         output.write_all(bytes)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_map;
+    use crate::io::data::Reads;
+
+    #[test]
+    fn map_dimensions_use_the_full_unsigned_short_range() {
+        let mut input = Reads::new([0x20, 0x01, 0x00, 0x00].as_slice());
+        let map = read_map(&mut input).unwrap();
+        assert_eq!(map.tiles.width, 8193);
+        assert_eq!(map.tiles.height, 0);
+        assert!(map.tiles.array.is_empty());
+    }
 }

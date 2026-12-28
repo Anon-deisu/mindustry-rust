@@ -1096,6 +1096,7 @@ impl UnitWorld {
         group.begin_update();
         while let Some(reference) = group.next_update() {
             let (mut unit, occupied_lookup) = self.take_group_unit(&reference);
+            unit.movement_delta = delta;
             if frame.state.rules.editor && !unit.is_player() && !unit.spawned_by_core {
                 self.restore_updated_unit(unit, occupied_lookup);
                 continue;

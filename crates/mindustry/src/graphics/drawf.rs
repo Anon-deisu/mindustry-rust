@@ -4,7 +4,10 @@ use super::{
     Layer, Pal,
     draw::{BlendMode, DrawList, FontKind, Primitive, TextureRegion},
 };
-use crate::arc::{graphics::Color, math::Mathf};
+use crate::arc::{
+    graphics::Color,
+    math::{Mathf, Vec2},
+};
 
 pub struct Drawf;
 
@@ -209,34 +212,38 @@ impl Drawf {
         if alpha >= 1.0 / 255.0 {
             if fade > 0.0001 {
                 draw.color.a = fade * alpha;
-                draw.sprite(
-                    &start.name,
-                    x,
-                    y,
-                    start.width * scale * start.scale,
-                    start.height * scale * start.scale,
-                    rotation + 180.0,
-                );
-                draw.sprite(
-                    &end.name,
-                    x2,
-                    y2,
-                    end.width * scale * end.scale,
-                    end.height * scale * end.scale,
-                    rotation,
-                );
+                for (region, center, angle) in
+                    [(start, [x, y], rotation + 180.0), (end, [x2, y2], rotation)]
+                {
+                    sized_sprite(
+                        draw,
+                        region,
+                        center,
+                        [
+                            region.width * scale * region.scale,
+                            region.height * scale * region.scale,
+                        ],
+                        angle,
+                    );
+                }
                 draw.color.a = alpha;
             }
             draw.stroke = 12.0 * scale;
-            let dx = x2 - x - 2.0 * vx;
-            let dy = y2 - y - 2.0 * vy;
-            draw.sprite(
+            // Arc Lines.line(region, ..., false) emits a flat-ended quad.
+            // DrawList's texture coordinates start at the bottom left.
+            let (ax, ay, bx, by) = (x + vx, y + vy, x2 - vx, y2 - vy);
+            let length = Mathf::len(bx - ax, by - ay);
+            let dx = (bx - ax) / length * (draw.stroke / 2.0);
+            let dy = (by - ay) / length * (draw.stroke / 2.0);
+            draw.textured_quad(
                 &line.name,
-                (x + x2) / 2.0,
-                (y + y2) / 2.0,
-                (dx * dx + dy * dy).sqrt(),
-                draw.stroke,
-                Mathf::angle(dx, dy),
+                [
+                    [ax + dy, ay - dx],
+                    [bx + dy, by - dx],
+                    [bx - dy, by + dx],
+                    [ax - dy, ay + dx],
+                ],
+                [draw.color; 4],
             );
             draw.stroke = 1.0;
         }
@@ -404,7 +411,7 @@ impl Drawf {
         draw.z = layer;
         draw.color = with_alpha(color, alpha * color.a);
         draw.blend = BlendMode::Additive;
-        draw.sprite(&region.name, x, y, width, height, 0.0);
+        sized_sprite(draw, region, [x, y], [width, height], 0.0);
         draw.blend = BlendMode::Normal;
         draw.color = white();
         draw.z = z;
@@ -417,19 +424,20 @@ impl Drawf {
         len2: f32,
         color: Color,
     ) {
-        let dx = dest[0] - start[0];
-        let dy = dest[1] - start[1];
-        let distance = (dx * dx + dy * dy).sqrt();
-        if distance * distance <= (len1 + len2) * (len1 + len2) {
+        let mut first = Vec2::new(dest[0] - start[0], dest[1] - start[1]);
+        if first.len2() < (len1 + len2) * (len1 + len2) {
             return;
         }
+        first.set_length(len1);
+        let mut second = first;
+        second.scl(-1.0).set_length(len2);
         Self::line(
             draw,
             color,
-            start[0] + dx / distance * len1,
-            start[1] + dy / distance * len1,
-            dest[0] - dx / distance * len2,
-            dest[1] - dy / distance * len2,
+            start[0] + first.x,
+            start[1] + first.y,
+            dest[0] + second.x,
+            dest[1] + second.y,
         );
     }
     pub fn line(draw: &mut DrawList, color: Color, x: f32, y: f32, x2: f32, y2: f32) {
@@ -590,7 +598,7 @@ impl Drawf {
         rotation: f32,
     ) {
         draw.color = Pal::SHADOW;
-        draw.sprite(&region.name, x, y, width, height, rotation);
+        sized_sprite(draw, region, [x, y], [width, height], rotation);
         draw.color = white();
     }
     pub fn liquid(
@@ -767,6 +775,23 @@ fn sprite(draw: &mut DrawList, region: &TextureRegion, x: f32, y: f32, rotation:
         rotation,
     );
 }
+// Arc Draw.rect(region, x, y, w, h, rotation) takes explicit world dimensions.
+// Only the overload that infers them from the region applies Draw.xscl/yscl.
+fn sized_sprite(
+    draw: &mut DrawList,
+    region: &TextureRegion,
+    center: [f32; 2],
+    size: [f32; 2],
+    rotation: f32,
+) {
+    draw.push(Primitive::Sprite {
+        region: region.name.clone(),
+        center,
+        size,
+        origin: [size[0] / 2.0, size[1] / 2.0],
+        rotation,
+    });
+}
 fn trns(angle: f32, length: f32) -> [f32; 2] {
     [
         Mathf::cos_deg(angle) * length,
@@ -874,5 +899,73 @@ fn spikes(
         let [a, b] = trns(angle, radius);
         let [c, d] = trns(angle, radius + length);
         draw.line([x + a, y + b], [x + c, y + d]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graphics::{Lod, light_renderer::LightRequest};
+
+    #[test]
+    fn laser_uses_world_dimensions_and_flat_ends_under_sprite_scaling() {
+        let mut draw = DrawList::new();
+        draw.scale = [-2.0, 3.0];
+        draw.color = with_alpha(Color::ORANGE, 0.75);
+        let lod = Lod {
+            alpha1: 0.5,
+            ..Lod::default()
+        };
+        Drawf::laser(
+            &mut draw,
+            &TextureRegion::new("beam", 24.0, 48.0),
+            &TextureRegion::new("start", 16.0, 24.0),
+            &TextureRegion::new("end", 32.0, 8.0),
+            0.0,
+            0.0,
+            0.0,
+            16.0,
+            1.0,
+            &lod,
+        );
+        assert_eq!(draw.scale, [-2.0, 3.0]);
+        assert_eq!(draw.commands.len(), 3);
+        for (cap, expected_size) in draw.commands.iter().zip([[4.0, 6.0], [8.0, 2.0]]) {
+            let Primitive::Sprite { size, .. } = &cap.primitive else {
+                panic!("missing laser cap")
+            };
+            assert_eq!(*size, expected_size);
+            assert_eq!(cap.color.a, 0.375);
+        }
+        assert_eq!(
+            draw.commands[2].primitive,
+            Primitive::TexturedQuad {
+                region: "beam".into(),
+                points: [[6.0, 2.0], [6.0, 14.0], [-6.0, 14.0], [-6.0, 2.0]],
+                colors: [with_alpha(Color::ORANGE, 0.75); 4],
+            }
+        );
+        assert!(matches!(
+            draw.lights.as_slice(),
+            [LightRequest::Line {
+                y: 0.0,
+                y2: 16.0,
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn limit_line_clips_only_overlapping_radii_and_reuses_the_first_offset() {
+        let mut draw = DrawList::new();
+        Drawf::limit_line(&mut draw, [0.0, 0.0], [12.0, 0.0], 6.5, 6.5, Pal::ACCENT);
+        assert!(draw.commands.is_empty());
+        Drawf::limit_line(&mut draw, [0.0, 0.0], [13.0, 0.0], 6.5, 6.5, Pal::ACCENT);
+        assert_eq!(draw.commands.len(), 2);
+        Drawf::limit_line(&mut draw, [0.0, 0.0], [12.0, 0.0], 0.0, 6.5, Pal::ACCENT);
+        let Primitive::Polyline { points, .. } = &draw.commands[3].primitive else {
+            panic!("missing foreground line")
+        };
+        assert_eq!(points, &[[-0.5, 0.0], [12.5, 0.0]]);
     }
 }

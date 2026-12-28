@@ -97,6 +97,7 @@ impl UnitWorld {
         controller: Option<Box<ControllerState>>,
         context: &mut UnitCreateContext<'_, '_, '_>,
     ) -> io::Result<EntityId> {
+        unit.movement_delta = self.last_delta;
         let id = unit.id;
         if let Some(previous) = self.units.remove(&id) {
             // Replacing an ID lookup does not remove the previous object from
@@ -342,15 +343,8 @@ impl UnitWorld {
                 next.unit.rotation = rotation;
                 let next_reference = next.unit.unit_ref();
                 let next_id = self.add_detached(next, context)?;
-                if let Some(child) = self.units[&last].child_segment {
-                    self.units.get_mut(&child).unwrap().parent_segment = None;
-                }
                 if self.units[&next_id].entity_kind == UnitEntityKind::Segment {
-                    if let Some(parent) = self.units[&next_id].parent_segment {
-                        self.units.get_mut(&parent).unwrap().child_segment = None;
-                    }
-                    self.units.get_mut(&last).unwrap().child_segment = Some(next_id);
-                    self.units.get_mut(&next_id).unwrap().parent_segment = Some(last);
+                    super::comp::segment_comp::add_child(&mut self.units, last, next_id);
                 }
                 if let Some(consumer) = &mut consumer {
                     consumer(self, &next_reference, context)?;

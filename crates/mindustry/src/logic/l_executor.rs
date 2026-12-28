@@ -609,6 +609,34 @@ impl LExecutor {
             processor: self.processor.clone(),
         }
     }
+    fn run_query(&self, kind: super::QueryType, query: impl FnOnce() -> Vec<LogicObject>) {
+        let Some(result) = &self.query_result else {
+            return;
+        };
+        // QueryI reuses the same unordered Seq, including through aliases of @queries.
+        let sequence = {
+            let mut result = result.borrow_mut();
+            match result.obj() {
+                Some(LogicObject::Sequence(sequence)) => sequence.clone(),
+                _ => {
+                    let sequence = Rc::new(RefCell::new(LogicSequence {
+                        ordered: false,
+                        items: Vec::new(),
+                    }));
+                    result.setconst(Some(LogicObject::Sequence(sequence.clone())));
+                    sequence
+                }
+            }
+        };
+        sequence.borrow_mut().items.clear();
+        if kind != super::QueryType::Bullet {
+            let values = query();
+            sequence
+                .borrow_mut()
+                .items
+                .extend(values.into_iter().map(Some));
+        }
+    }
     pub fn run_once(
         &mut self,
         host: &mut dyn LogicHost,
@@ -644,22 +672,7 @@ impl LExecutor {
                 y,
                 w,
                 h,
-            } => {
-                let values = host.query(shape, kind, &team, &x, &y, &w, &h);
-                if let Some(result) = &self.query_result {
-                    let mut sequence = match result.borrow().obj() {
-                        Some(LogicObject::Sequence(sequence)) => sequence.clone(),
-                        _ => Rc::new(LogicSequence {
-                            ordered: false,
-                            items: Vec::new(),
-                        }),
-                    };
-                    Rc::make_mut(&mut sequence).items = values.into_iter().map(Some).collect();
-                    result
-                        .borrow_mut()
-                        .setconst(Some(LogicObject::Sequence(sequence)));
-                }
-            }
+            } => self.run_query(kind, || host.query(shape, kind, &team, &x, &y, &w, &h)),
             LInstruction::Spawn {
                 unit_type,
                 x,
@@ -1122,7 +1135,7 @@ impl LExecutor {
                         let result = if address < 0 {
                             None
                         } else {
-                            value.get(address as usize).cloned().flatten()
+                            value.borrow().get(address as usize).cloned().flatten()
                         };
                         output.borrow_mut().setobj(result);
                     }
@@ -1159,7 +1172,7 @@ impl LExecutor {
                 ) {
                     let size = match &target {
                         Some(LogicObject::String(text)) => Some(text.len()),
-                        Some(LogicObject::Sequence(seq)) => Some(seq.len()),
+                        Some(LogicObject::Sequence(seq)) => Some(seq.borrow().len()),
                         _ => None,
                     };
                     if let Some(size) = size {
@@ -1339,5 +1352,35 @@ fn print_value(value: &LVar, host: &dyn LogicHost) -> Vec<u16> {
             super::logic_op::java_double_string(value.numval)
         };
         value.encode_utf16().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::logic::{GlobalVars, QueryType};
+
+    #[test]
+    fn query_reuses_the_sequence_held_by_saved_variables() {
+        let executor = LExecutor::load(LAssembler::new(true, &GlobalVars::new(1)), 0);
+        let result = executor.query_result.as_ref().unwrap();
+        executor.run_query(QueryType::Unit, || vec![LogicObject::Object(1)]);
+        let mut saved = LVar::new("saved");
+        saved.set(&result.borrow());
+        let Some(LogicObject::Sequence(sequence)) = saved.obj() else {
+            panic!("expected @queries to contain a sequence");
+        };
+
+        executor.run_query(QueryType::Building, || {
+            assert!(sequence.borrow().is_empty());
+            vec![LogicObject::Object(2), LogicObject::Object(3)]
+        });
+        assert!(ConditionOp::StrictEqual.test(&saved, &result.borrow()));
+        assert_eq!(sequence.borrow().len(), 2);
+        assert_eq!(sequence.borrow()[0], Some(LogicObject::Object(2)));
+
+        executor.run_query(QueryType::Bullet, || unreachable!());
+        assert!(sequence.borrow().is_empty());
+        assert!(ConditionOp::StrictEqual.test(&saved, &result.borrow()));
     }
 }

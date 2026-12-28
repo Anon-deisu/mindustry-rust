@@ -28,7 +28,7 @@ use crate::{
         event_type::{
             BlockDestroyEvent, BuildingBulletDestroyEvent, GameOverEvent, PlayEvent,
             SectorCaptureEvent, Trigger, UnitCreateEvent, UnitDestroyEvent, UnitDrownEvent,
-            WaveEvent, WorldLoadEvent,
+            UnlockEvent, WaveEvent, WorldLoadEvent,
         },
     },
     net::Net,
@@ -674,6 +674,53 @@ pub fn register_logic_play(events: &SimulationEventBus) {
             Ok(())
         },
     ));
+}
+
+/// Logic.java broadcasts host-side unlocks so campaign clients can apply the
+/// shared research state and fire the corresponding local UnlockEvent.
+pub fn register_logic_unlock(events: &SimulationEventBus) {
+    events.on(&EventListener::<SimulationEvents, UnlockEvent>::new(
+        |_, context, event| {
+            if context.net.server() {
+                let rpc = crate::net::rpc_schema::RpcId::Researched;
+                if context.net.transmits(rpc) {
+                    context.net.send_rpc(&researched_packet(&event.content)?)?;
+                }
+            }
+            Ok(())
+        },
+    ));
+}
+
+fn researched_packet(
+    content: &crate::ctype::ContentValue,
+) -> io::Result<crate::net::rpc::RpcPacket> {
+    let key = content.key();
+    crate::net::rpc::RpcPacket::new(crate::net::rpc_schema::RpcId::Researched, |output| {
+        crate::io::type_io::write_content(output, key.content_type, key.id)
+    })
+}
+
+#[cfg(test)]
+mod progression_tests {
+    use super::*;
+    use crate::ctype::{ContentKey, ContentType, ContentValue};
+
+    #[test]
+    fn unlock_broadcast_uses_content_type_and_id_wire_fields() {
+        let content = ContentValue::Other(ContentKey {
+            content_type: ContentType::Unit,
+            id: 37,
+        });
+        let packet = researched_packet(&content).unwrap();
+        assert_eq!(packet.id, crate::net::rpc_schema::RpcId::Researched);
+        assert_eq!(
+            packet
+                .read(|input| crate::io::type_io::read_content(input))
+                .unwrap(),
+            (ContentType::Unit, 37)
+        );
+    }
 }
 
 /// Logic registers this listener during construction, before activated service listeners.

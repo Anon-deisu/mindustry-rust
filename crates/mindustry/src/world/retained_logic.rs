@@ -101,7 +101,7 @@ pub(crate) fn scan_object(graph: &mut Graph, owner: Node, object: &LogicObject) 
         LogicObject::Sequence(sequence) => {
             let node = Node::Shared(SEQUENCE, Rc::as_ptr(sequence) as usize);
             if graph.shared(owner, node, Rc::strong_count(sequence)) {
-                for object in sequence.items.iter().flatten() {
+                for object in sequence.borrow().items.iter().flatten() {
                     scan_object(graph, node, object);
                 }
             }

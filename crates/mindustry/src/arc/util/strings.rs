@@ -1,6 +1,38 @@
 // Source: Arc/arc-core/src/arc/util/Strings.java
 use crate::arc::graphics::colors::Colors;
 
+/// Arc Strings.checkNewerSemver's loose version comparison used by the mod
+/// updater. Non-version text compares unequal unless both inputs are identical.
+pub fn check_newer_semver(version: Option<&str>, target: Option<&str>) -> bool {
+    let (Some(version), Some(target)) = (version, target) else {
+        return false;
+    };
+    let version_numbers = sanitize_version(version);
+    let target_numbers = sanitize_version(target);
+    match (version_numbers, target_numbers) {
+        (Some(version), Some(target)) => version > target,
+        _ => version != target,
+    }
+}
+
+pub fn sanitize_version(raw: &str) -> Option<[i32; 4]> {
+    // Arc tests individual UTF-16 chars: BMP decimal digits count, surrogate pairs do not.
+    let core =
+        raw.trim_matches(|c: char| c.len_utf16() != 1 || character_digit(c as u16, 10).is_none());
+    let mut numbers = [0; 4];
+    for (index, part) in core.split('.').enumerate() {
+        if part.is_empty() {
+            return None;
+        }
+        *numbers.get_mut(index)? = part.encode_utf16().try_fold(0_i32, |value, unit| {
+            value
+                .checked_mul(10)?
+                .checked_add(character_digit(unit, 10)?)
+        })?;
+    }
+    Some(numbers)
+}
+
 /// Arc Strings.sanitizeFilename, including the original ASCII-insensitive
 /// Windows reserved-name pattern rather than host filesystem rules.
 pub fn sanitize_filename(value: &str) -> String {
@@ -178,6 +210,30 @@ pub fn strip_glyphs(value: &str) -> String {
         .collect()
 }
 
+#[cfg(test)]
+mod version_tests {
+    use super::{check_newer_semver, sanitize_version};
+
+    #[test]
+    fn loose_versions_compare_numeric_components_and_suffixes() {
+        assert!(check_newer_semver(Some("[v155.1.0]"), Some("154.9")));
+        assert!(check_newer_semver(Some("v1.10"), Some("1.9.9")));
+        assert!(!check_newer_semver(Some("1.2.0"), Some("1.2")));
+        assert!(check_newer_semver(Some("development"), Some("release")));
+        assert!(!check_newer_semver(None, Some("1.0")));
+    }
+
+    #[test]
+    fn version_components_use_java_char_digits_and_integer_range() {
+        assert_eq!(sanitize_version("v１２.٣.4 release"), Some([12, 3, 4, 0]));
+        assert!(!check_newer_semver(Some("v１.٠"), Some("1.0.0")));
+        assert_eq!(sanitize_version("𝟙.2"), Some([2, 0, 0, 0]));
+        assert_eq!(sanitize_version("1..2"), None);
+        assert_eq!(sanitize_version("1.2.3.4.5"), None);
+        assert_eq!(sanitize_version("2147483648"), None);
+    }
+}
+
 /// Arc Strings.parseInt; invalid syntax or Java integer overflow returns the supplied default.
 pub fn parse_int(value: &str, default: i32) -> i32 {
     parse_int_radix(value, 10, default)
@@ -303,7 +359,7 @@ pub fn parse_double(value: &str, default: f64) -> f64 {
     if length == 0 {
         return default;
     }
-    let (mut sign, mut start, mut end) = (1.0, 0, length);
+    let (mut sign, mut start, mut end) = (1_i64, 0, length);
     if matches!(units[length - 1], 0x46 | 0x66 | 0x2e) {
         end -= 1;
     }
@@ -312,7 +368,7 @@ pub fn parse_double(value: &str, default: f64) -> f64 {
     }
     if units[0] == b'-' as u16 {
         start = 1;
-        sign = -1.0;
+        sign = -1;
     }
     if start >= end {
         return default;
@@ -359,7 +415,7 @@ pub fn parse_double(value: &str, default: f64) -> f64 {
         }
         let digits = mantissa_end - (dot + 1);
         if digits == 0 {
-            return whole as f64 * 10f64.powf(exponent as f64) * sign;
+            return whole as f64 * 10f64.powf(exponent as f64) * sign as f64;
         }
         let used = digits.min(18);
         let decimal = parse(dot + 1, dot + 1 + used);
@@ -378,19 +434,38 @@ pub fn parse_double(value: &str, default: f64) -> f64 {
         } else {
             whole as f64 + decimal as f64 / power
         };
-        return mantissa * 10f64.powf(exponent as f64) * sign;
+        return mantissa * 10f64.powf(exponent as f64) * sign as f64;
     }
     if let Some(index) = exponent_index {
         let whole = parse(start, index);
         if whole == i64::MIN {
             return default;
         }
-        return whole as f64 * 10f64.powf(exponent as f64) * sign;
+        return whole as f64 * 10f64.powf(exponent as f64) * sign as f64;
     }
     let result = parse(start, end);
     if result == i64::MIN {
         default
     } else {
-        result as f64 * sign
+        // The integer branch multiplies two integers before widening to double.
+        (result * sign) as f64
+    }
+}
+
+#[cfg(test)]
+mod decimal_tests {
+    use super::parse_double;
+
+    #[test]
+    fn only_floating_mantissas_and_exponents_retain_negative_zero() {
+        for integer in ["-0", "-0.", "-0f"] {
+            assert_eq!(parse_double(integer, f64::NAN).to_bits(), 0.0_f64.to_bits());
+        }
+        for decimal in ["-0.0", "-0e0", "-0.f"] {
+            assert_eq!(
+                parse_double(decimal, f64::NAN).to_bits(),
+                (-0.0_f64).to_bits()
+            );
+        }
     }
 }

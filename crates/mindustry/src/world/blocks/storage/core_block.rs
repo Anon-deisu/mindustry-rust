@@ -3,8 +3,10 @@
 use super::StorageBlock;
 use crate::{
     ContentId, TeamId,
-    arc::math::{Interp, Vec2},
-    world::{Block, command_building::CommandPositionRef, meta::BlockFlag},
+    arc::math::{Interp, Mathf, Vec2},
+    entities::target_priority,
+    graphics::{DrawList, Drawf, Pal},
+    world::{Block, Building, command_building::CommandPositionRef, meta::BlockFlag},
 };
 use std::cell::RefCell;
 use std::io::{self, Read, Write};
@@ -261,7 +263,7 @@ impl CoreBlock {
         block.update = true;
         block.has_items = true;
         block.always_allow_deposit = true;
-        block.priority = 2.0;
+        block.priority = target_priority::CORE;
         block.flags = vec![BlockFlag::Core];
         block.unit_cap_modifier = 10;
         block.sync = false;
@@ -275,6 +277,15 @@ impl CoreBlock {
         block.replaceable = false;
         block.destroy_sound = "explosionCore".into();
         block.destroy_sound_volume = 1.6;
+    }
+
+    /// CoreBlock.init sets these before Block.init derives flags and light clipping.
+    pub fn init(&self, block: &mut Block) {
+        block.light_radius = 30.0 + 20.0 * block.size as f32;
+        block.fog_radius = block
+            .fog_radius
+            .max((block.light_radius / 8.0 * 3.0) as i32 + 13);
+        block.emit_light = true;
     }
 }
 
@@ -307,6 +318,16 @@ impl CoreBuild {
     pub fn update(&mut self, delta: f32) {
         self.iframes -= delta;
         self.thruster_time -= delta / 90.0;
+    }
+    pub fn draw_light(block: &Block, building: &Building, time: f32, draw: &mut DrawList) {
+        Drawf::light_circle(
+            draw,
+            building.x,
+            building.y,
+            block.light_radius,
+            Pal::ACCENT,
+            0.65 + Mathf::absin(time, 20.0, 0.1),
+        );
     }
     pub fn is_commandable(team: TeamId, default_team: TeamId, editor: bool) -> bool {
         team != default_team && editor
@@ -358,5 +379,58 @@ impl CoreBuild {
             };
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        content::Blocks, core::ContentLoader, graphics::light_renderer::LightRequest,
+        world::blocks::distribution::runtime::LogisticsRuntime,
+    };
+
+    #[test]
+    fn built_in_cores_reveal_fog_and_pulse_at_their_own_light_radius() {
+        let mut world = ContentLoader::new().create_base_content().unwrap().world;
+        world.time = std::f32::consts::PI * 20.0;
+        for (id, radius, fog) in [
+            (Blocks::CORE_SHARD, 90.0, 46),
+            (Blocks::CORE_FOUNDATION, 110.0, 54),
+            (Blocks::CORE_NUCLEUS, 130.0, 61),
+            (Blocks::CORE_BASTION, 110.0, 54),
+            (Blocks::CORE_CITADEL, 130.0, 61),
+            (Blocks::CORE_ACROPOLIS, 150.0, 69),
+        ] {
+            let block = world.block(id);
+            assert_eq!(block.priority, target_priority::CORE);
+            assert!(block.flags.contains(&BlockFlag::HasFogRadius));
+            assert_eq!(block.fog_radius, fog);
+            assert!(block.emit_light);
+            assert_eq!(block.light_clip_size, radius * 2.0);
+            let mut building = Building::new(block, 1, (world.item_count, world.liquid_count), 0);
+            building.x = 48.0;
+            building.y = 72.0;
+            let mut draw = DrawList::new();
+            assert!(LogisticsRuntime::draw_campaign_light(
+                &world, &building, &mut draw
+            ));
+            let [
+                LightRequest::Circle {
+                    x,
+                    y,
+                    radius: actual,
+                    color,
+                    opacity,
+                    ..
+                },
+            ] = draw.lights.as_slice()
+            else {
+                panic!("a core emits a single circular light")
+            };
+            assert_eq!((*x, *y, *actual), (48.0, 72.0, radius));
+            assert_eq!(*color, Pal::ACCENT);
+            assert!((*opacity - 0.75).abs() < 0.00001);
+        }
     }
 }

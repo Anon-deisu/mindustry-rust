@@ -19,6 +19,7 @@ pub mod mods;
 mod patch_assets;
 mod patch_blocks;
 mod patch_bullets;
+mod patch_campaign;
 mod patch_consumers;
 mod patch_defense;
 pub(crate) mod patch_fields;

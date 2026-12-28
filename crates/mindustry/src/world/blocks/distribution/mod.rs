@@ -1,9 +1,11 @@
 pub mod bridge_render;
 pub mod bridge_runtime;
 pub mod buffered_item_bridge;
+pub mod chained_building;
 pub mod conveyor;
 pub mod item_bridge;
 pub use buffered_item_bridge::{BufferedItemBridge, BufferedItemBridgeBuild};
+pub use chained_building::ChainedBuilding;
 pub use item_bridge::{ItemBridge, ItemBridgeBuild};
 pub mod direction_bridge;
 pub mod direction_liquid_bridge;

@@ -71,6 +71,8 @@ pub trait IosHost {
     fn client_resize(&mut self, width: i32, height: i32) -> io::Result<()>;
     fn client_render(&mut self, delta_seconds: f32) -> io::Result<()>;
     fn client_touch(&mut self, touch: Touch) -> io::Result<()>;
+    /// Forward physical-keyboard key-down/key-up events to the client input.
+    fn client_key(&mut self, key_code: i32, down: bool) -> io::Result<()>;
     fn client_text(&mut self, text: &str) -> io::Result<()>;
     fn ask_export_name(&mut self, localized_title: &str) -> io::Result<()>;
     fn localized(&self, key: &str) -> String;
@@ -151,6 +153,9 @@ impl<H: IosHost> IosLauncher<H> {
     }
     pub fn touch(&mut self, touch: Touch) -> io::Result<()> {
         self.host.client_touch(touch)
+    }
+    pub fn key(&mut self, key_code: i32, down: bool) -> io::Result<()> {
+        self.host.client_key(key_code, down)
     }
     pub fn insert_text(&mut self, text: &str) -> io::Result<()> {
         self.host.client_text(text)

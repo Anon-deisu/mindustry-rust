@@ -196,6 +196,23 @@ impl LogisticsRuntime {
             .get(&building.block.object_id())
             .map(|definition| definition.borrow());
         match definition.as_deref() {
+            Some(LogisticsBlock::ThermalGenerator(_)) => {
+                let LogisticsState::ThermalGenerator(state) =
+                    world.logistics.states.get_ref(&building.reference).unwrap()
+                else {
+                    unreachable!();
+                };
+                let block = world.resolve_block(&building.block);
+                draw_thermal_generator_light(
+                    draw,
+                    building.x,
+                    building.y,
+                    world.time,
+                    state.generator.production_efficiency,
+                    block.size,
+                );
+                true
+            }
             Some(LogisticsBlock::NuclearReactor(config)) => {
                 let LogisticsState::NuclearReactor(state) = world
                     .logistics
@@ -662,6 +679,50 @@ impl LogisticsRuntime {
                 )
             }
         }
+    }
+}
+
+fn draw_thermal_generator_light(
+    draw: &mut DrawList,
+    x: f32,
+    y: f32,
+    time: f32,
+    production_efficiency: f32,
+    size: i32,
+) {
+    Drawf::light_circle(
+        draw,
+        x,
+        y,
+        (40.0 + Mathf::absin(time, 10.0, 5.0)) * production_efficiency.min(2.0) * size as f32,
+        Color::SCARLET,
+        0.4,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::draw_thermal_generator_light;
+    use crate::{
+        arc::graphics::Color,
+        graphics::{DrawList, light_renderer::LightRequest},
+    };
+
+    #[test]
+    fn thermal_generator_light_matches_source_radius_and_tint() {
+        let mut draw = DrawList::new();
+        draw_thermal_generator_light(&mut draw, 12.0, 20.0, 0.0, 3.0, 2);
+        assert!(matches!(
+            draw.lights.as_slice(),
+            [LightRequest::Circle {
+                x: 12.0,
+                y: 20.0,
+                radius: 170.0,
+                color,
+                opacity: 0.4,
+                underwater: false,
+            }] if *color == Color::SCARLET
+        ));
     }
 }
 

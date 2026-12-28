@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/world/blocks/environment/Cliff.java
 use crate::{
     arc::graphics::Color,
+    graphics::cache_layer::CacheLayer,
     graphics::draw::{DrawList, RegionSource},
     world::{Block, Tile, draw::sprite},
 };
@@ -13,7 +14,7 @@ impl Cliff {
         block.breakable = false;
         block.always_replace = false;
         block.solid = true;
-        block.cache_layer = 8;
+        block.cache_layer = CacheLayer::WALLS;
         block.fills_tile = false;
         block.has_shadow = false;
         Self { size: 11.0 }

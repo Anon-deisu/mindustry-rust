@@ -51,6 +51,7 @@ pub(crate) enum Field<'a> {
     OptionalTeam(&'a mut Option<crate::TeamId>),
     Rect(&'a mut crate::arc::math::geom::Rect),
     UnitSort(&'a mut UnitSort),
+    Difficulty(&'a mut crate::game::Difficulty),
     UnitKind(&'a mut UnitEntityKind),
     Controller(&'a mut ControllerSelection),
     AiController(&'a mut Option<ControllerFactory>),
@@ -126,6 +127,7 @@ pub(crate) enum Stored {
     OptionalTeam(Option<crate::TeamId>),
     Rect(crate::arc::math::geom::Rect),
     UnitSort(UnitSort),
+    Difficulty(crate::game::Difficulty),
     UnitKind(UnitEntityKind),
     Controller(ControllerSelection),
     AiController(Option<ControllerFactory>),
@@ -647,6 +649,7 @@ impl<'a> Field<'a> {
             Self::OptionalTeam(v) => Stored::OptionalTeam(**v),
             Self::Rect(v) => Stored::Rect(**v),
             Self::UnitSort(v) => Stored::UnitSort(**v),
+            Self::Difficulty(v) => Stored::Difficulty(**v),
             Self::UnitKind(v) => Stored::UnitKind(**v),
             Self::Controller(v) => Stored::Controller(**v),
             Self::AiController(v) => Stored::AiController(**v),
@@ -744,6 +747,7 @@ impl<'a> Field<'a> {
             (Self::OptionalTeam(v), Stored::OptionalTeam(p)) => *v = p,
             (Self::Rect(v), Stored::Rect(p)) => *v = p,
             (Self::UnitSort(v), Stored::UnitSort(p)) => *v = p,
+            (Self::Difficulty(v), Stored::Difficulty(p)) => *v = p,
             (Self::UnitKind(v), Stored::UnitKind(p)) => *v = p,
             (Self::Controller(v), Stored::Controller(p)) => *v = p,
             (Self::AiController(v), Stored::AiController(p)) => *v = p,
@@ -863,6 +867,16 @@ impl<'a> Field<'a> {
             }
             Self::Rect(v) => *v = rect(value)?,
             Self::UnitSort(v) => *v = unit_sort(value)?,
+            Self::Difficulty(target) => {
+                *target = match string(value)?.as_str() {
+                    "casual" => crate::game::Difficulty::Casual,
+                    "easy" => crate::game::Difficulty::Easy,
+                    "normal" => crate::game::Difficulty::Normal,
+                    "hard" => crate::game::Difficulty::Hard,
+                    "eradication" => crate::game::Difficulty::Eradication,
+                    name => return Err(format!("Unknown Difficulty '{name}'")),
+                }
+            }
             Self::UnitKind(v) => *v = unit_kind(value)?,
             Self::Controller(v) => *v = ControllerSelection::Always(controller(value)?),
             Self::AiController(v) => *v = Some(controller(value)?),
@@ -1450,6 +1464,16 @@ pub(crate) enum InlineEffect {
         length_offset: f32,
         effect_rotation_offset: f32,
     },
+    Sound {
+        sounds: Vec<String>,
+        random_sound: bool,
+        min_pitch: f32,
+        max_pitch: f32,
+        min_volume: f32,
+        max_volume: f32,
+        effect: String,
+        base: Effect,
+    },
 }
 
 pub(crate) fn inline_effect_source(name: &str) -> Option<Jval> {
@@ -1524,9 +1548,49 @@ pub(crate) fn parse_inline_effect(value: &Jval) -> Result<InlineEffect, String> 
         || class == "ParticleEffect"
         || (!mapped_effect && !raw_type.contains('.'));
     if class == "SoundEffect" {
-        return Err(format!(
-            "Effect class '{class}' has no native runtime representation"
-        ));
+        let mut base = Effect::new("", 50.0, 0.0, inline_empty_renderer as EffectRenderer);
+        base.start_delay = -1.0;
+        let mut sounds = vec!["none".to_owned()];
+        let mut random_sound = false;
+        let mut min_pitch = 0.8;
+        let mut max_pitch = 1.2;
+        let mut min_volume = 1.0;
+        let mut max_volume = 1.0;
+        let mut effect = None;
+        for (name, value) in object_fields.drain(..) {
+            if assign_effect_base(&mut base, name, value)? {
+                continue;
+            }
+            match name.as_str() {
+                "sound" => match value {
+                    Jval::String(sound) => {
+                        sounds = vec![sound.clone()];
+                        random_sound = false;
+                    }
+                    Jval::Array(sounds_value) => {
+                        sounds = sounds_value.iter().map(string).collect::<Result<_, _>>()?;
+                        random_sound = true;
+                    }
+                    _ => return Err("SoundEffect sound requires a sound name or array".into()),
+                },
+                "minPitch" => min_pitch = number(value)? as f32,
+                "maxPitch" => max_pitch = number(value)? as f32,
+                "minVolume" => min_volume = number(value)? as f32,
+                "maxVolume" => max_volume = number(value)? as f32,
+                "effect" => effect = Some(effect_reference(value)?),
+                _ => {}
+            }
+        }
+        return Ok(InlineEffect::Sound {
+            sounds,
+            random_sound,
+            min_pitch,
+            max_pitch,
+            min_volume,
+            max_volume,
+            effect: effect.ok_or_else(|| "SoundEffect requires an effect".to_owned())?,
+            base,
+        });
     }
     if class == "NoiseEffect" {
         let mut effect = NoiseEffect::default();

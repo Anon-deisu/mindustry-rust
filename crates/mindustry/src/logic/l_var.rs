@@ -1,8 +1,8 @@
 // Source: core/src/mindustry/logic/LVar.java
 use super::LAccess;
 use crate::{ContentId, TeamId, world::BuildingRef};
-use std::rc::Rc;
-pub type VarRef = Rc<std::cell::RefCell<LVar>>;
+use std::{cell::RefCell, rc::Rc};
+pub type VarRef = Rc<RefCell<LVar>>;
 
 /// Unit and building references share canonical object identity.
 /// Java strings are UTF-16 code units, including unpaired surrogate characters.
@@ -21,7 +21,7 @@ pub enum LogicObject {
         id: ContentId,
     },
     Access(LAccess),
-    Sequence(Rc<LogicSequence>),
+    Sequence(Rc<RefCell<LogicSequence>>),
     Boolean(bool),
     Data(Rc<LogicData>),
     Object(u64),
