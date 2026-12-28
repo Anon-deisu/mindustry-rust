@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/logic/LParser.java
-use super::{LStatement, l_statements};
-use crate::arc::util::strings::{character_digit, parse_long};
+use super::{LAssembler, LStatement, l_statements};
+use crate::arc::util::strings::{character_digit, parse_int};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -169,18 +169,12 @@ impl LParser {
                 }
                 continue;
             }
-            // Arc Strings.canParseInt reserves Integer.MIN_VALUE as its failure sentinel.
-            // `Strings.canParseInt` accepts Integer.MIN_VALUE. Using
-            // parseInt with i32::MIN as a failure sentinel would mistake the
-            // valid address -2147483648 for a label, so parse in i64 first and
-            // perform the range check separately.
-            let label = if tokens[0] == "jump" && tokens.len() > 1 {
-                let parsed = parse_long(&tokens[1], i64::MIN);
-                if parsed == i64::MIN || i32::try_from(parsed).is_err() {
-                    Some(std::mem::replace(&mut tokens[1], "-1".into()))
-                } else {
-                    None
-                }
+            // Arc Strings.canParseInt treats Integer.MIN_VALUE as a label.
+            let label = if tokens[0] == "jump"
+                && tokens.len() > 1
+                && parse_int(&tokens[1], i32::MIN) == i32::MIN
+            {
+                Some(std::mem::replace(&mut tokens[1], "-1".into()))
             } else {
                 None
             };
@@ -192,7 +186,11 @@ impl LParser {
                     *token = "config".into();
                 }
             }
-            let mut statement = l_statements::read(&tokens);
+            // LogicIO returns null only for an unknown name. A malformed
+            // built-in instruction remains a noop, even if a mod uses its name.
+            let mut statement = l_statements::read_builtin(&tokens)
+                .or_else(|| LAssembler::parse_custom(&tokens))
+                .unwrap_or_else(LStatement::invalid);
             if !self.privileged && statement.privileged {
                 statement = LStatement::invalid();
             }

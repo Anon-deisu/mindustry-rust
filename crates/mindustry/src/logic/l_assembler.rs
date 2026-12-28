@@ -8,7 +8,12 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
+    sync::{Arc, LazyLock, RwLock},
 };
+
+type CustomParser = dyn Fn(&[String]) -> Option<LStatement> + Send + Sync;
+static CUSTOM_PARSERS: LazyLock<RwLock<HashMap<String, Arc<CustomParser>>>> =
+    LazyLock::new(Default::default);
 
 #[derive(Debug)]
 pub enum AssembleError {
@@ -40,6 +45,24 @@ pub struct LAssembler {
     globals: HashMap<String, VarRef>,
 }
 impl LAssembler {
+    /// Mod parsers receive the complete token list, including the opcode.
+    pub fn register_parser(
+        name: impl Into<String>,
+        parser: impl Fn(&[String]) -> Option<LStatement> + Send + Sync + 'static,
+    ) {
+        CUSTOM_PARSERS
+            .write()
+            .unwrap()
+            .insert(name.into(), Arc::new(parser));
+    }
+    pub fn remove_parser(name: &str) {
+        CUSTOM_PARSERS.write().unwrap().remove(name);
+    }
+    pub(super) fn parse_custom(tokens: &[String]) -> Option<LStatement> {
+        let parser = CUSTOM_PARSERS.read().unwrap().get(&tokens[0]).cloned()?;
+        parser(tokens)
+    }
+
     pub fn new(privileged: bool, globals: &GlobalVars) -> Self {
         let mut out = Self {
             logic_fx: globals.logic_fx.clone(),
@@ -72,13 +95,7 @@ impl LAssembler {
         globals: &GlobalVars,
         allow_logic_data: bool,
     ) -> Result<Self, AssembleError> {
-        let mut parser = LParser::new(text, privileged);
-        parser.status_names = globals
-            .vars
-            .keys()
-            .filter_map(|s| s.strip_prefix("@status-").map(str::to_owned))
-            .collect();
-        let statements = parser.parse()?;
+        let statements = Self::read(text, privileged, globals)?;
         let mut assembler = Self::new(privileged, globals);
         for statement in statements {
             // ClientDataStatement.build returns null before resolving any
@@ -90,6 +107,19 @@ impl LAssembler {
             assembler.instructions.push(instruction);
         }
         Ok(assembler)
+    }
+    pub fn read(
+        text: &str,
+        privileged: bool,
+        globals: &GlobalVars,
+    ) -> Result<Vec<LStatement>, ParseError> {
+        let mut parser = LParser::new(text, privileged);
+        parser.status_names = globals
+            .vars
+            .keys()
+            .filter_map(|s| s.strip_prefix("@status-").map(str::to_owned))
+            .collect();
+        parser.parse()
     }
     pub fn write(statements: &[LStatement]) -> String {
         statements
@@ -733,6 +763,49 @@ fn parse_long(chars: &[u16]) -> Option<i64> {
 mod tests {
     use super::*;
     use crate::logic::LExecutor;
+
+    #[test]
+    fn min_int_jump_resolves_a_label_before_assembly() {
+        let globals = GlobalVars::new(1);
+        let jump = "jump -2147483648 strictEqual \"x\" \"\\u0078\"";
+        assert!(LAssembler::read(jump, false, &globals).is_err());
+        let code = format!("{jump}\nnoop\n-2147483648:\njump -2147483647 always 0 0");
+        let asm = LAssembler::assemble(&code, false, &globals).unwrap();
+        let LInstruction::Jump { address, op, a, b } = &asm.instructions[0] else {
+            unreachable!()
+        };
+        assert_eq!(*address, 2);
+        assert!(op.test(&a.borrow(), &b.borrow()));
+        assert!(matches!(
+            asm.instructions[2],
+            LInstruction::Jump {
+                address: -2147483647,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn custom_parser_normalizes_tokens_and_obeys_processor_privileges() {
+        let globals = GlobalVars::new(1);
+        LAssembler::register_parser("test-alias", |tokens| {
+            (tokens.len() > 1).then(|| crate::logic::l_statements::read(&tokens[1..]))
+        });
+        let source = "test-alias op ushr result 0xffffffffffffffff -1\ntest-alias setflag @configure true\ntest-alias";
+        let normal = LAssembler::assemble(source, false, &globals).unwrap();
+        let privileged = LAssembler::assemble(source, true, &globals).unwrap();
+        LAssembler::remove_parser("test-alias");
+        let LInstruction::Op { op, a, b, .. } = &normal.instructions[0] else {
+            unreachable!()
+        };
+        assert_eq!(op.eval(&a.borrow(), &b.borrow(), &mut Rand::new(1)), 1.0);
+        assert!(matches!(normal.instructions[1], LInstruction::Noop));
+        assert!(matches!(normal.instructions[2], LInstruction::Noop));
+        let LInstruction::SetFlag { flag, .. } = &privileged.instructions[1] else {
+            unreachable!()
+        };
+        assert_eq!(flag.borrow().name, "@config");
+    }
 
     #[test]
     fn disabled_clientdata_leaves_no_instruction_or_variable_slots() {

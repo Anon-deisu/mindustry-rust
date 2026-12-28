@@ -799,9 +799,15 @@ pub fn enum_values(kind: &str) -> &'static [&'static str] {
 }
 
 pub fn read(tokens: &[String]) -> LStatement {
-    let Some(spec) = STATEMENTS.iter().find(|spec| spec.opcode == tokens[0]) else {
-        return LStatement::invalid();
-    };
+    read_builtin(tokens).unwrap_or_else(LStatement::invalid)
+}
+
+pub(super) fn read_builtin(tokens: &[String]) -> Option<LStatement> {
+    let spec = STATEMENTS.iter().find(|spec| spec.opcode == tokens[0])?;
+    Some(read_fields(spec, tokens))
+}
+
+fn read_fields(spec: &StatementSpec, tokens: &[String]) -> LStatement {
     let mut fields: Vec<String> = spec.fields.iter().map(|f| f.2.to_owned()).collect();
     for (index, value) in tokens.iter().skip(1).take(fields.len()).enumerate() {
         let kind = spec.fields[index].0;

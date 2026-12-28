@@ -1001,8 +1001,8 @@ impl LExecutor {
                 self.stop = true;
             }
             LInstruction::Set { to, from } => {
-                let value = from.borrow().clone();
                 if !to.borrow().constant {
+                    let value = from.borrow().clone();
                     to.borrow_mut().set(&value);
                 }
             }
@@ -1018,15 +1018,16 @@ impl LExecutor {
                 a,
                 b,
             } => {
+                if result.borrow().constant {
+                    return Ok(());
+                }
                 let source = if op.test(&comp0.borrow(), &comp1.borrow()) {
                     a
                 } else {
                     b
                 };
                 let value = source.borrow().clone();
-                if !result.borrow().constant {
-                    result.borrow_mut().set(&value);
-                }
+                result.borrow_mut().set(&value);
             }
             LInstruction::Jump { address, op, a, b } => {
                 if address != -1 && op.test(&a.borrow(), &b.borrow()) {
