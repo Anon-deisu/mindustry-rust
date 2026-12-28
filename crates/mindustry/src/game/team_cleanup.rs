@@ -82,6 +82,25 @@ impl crate::world::blocks::power::team_change::TeamChangeContext
     }
 }
 
+/// The local and received Tile.setTeams calls share the same two-pass power reflow.
+pub(crate) fn apply_team_changes(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    units: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    positions: &[TilePosition],
+    team: TeamId,
+) -> io::Result<()> {
+    let mut change = CleanupTeamChange {
+        world,
+        combat,
+        units,
+        frame,
+        scratch: Default::default(),
+    };
+    crate::world::blocks::power::team_change::set_teams(&mut change, Some(positions), team)
+}
+
 thread_local! {
     // TeamData's source static buffer is shared across teams, including synchronous re-entry.
     static DERELICT_BUFFER: RefCell<Vec<TilePosition>> = const { RefCell::new(Vec::new()) };
@@ -295,18 +314,7 @@ fn finish_schedule_derelict(
             break;
         };
         if frame.services.net.invokes_locally(RpcId::SetTeams) {
-            let mut change = CleanupTeamChange {
-                world,
-                combat,
-                units,
-                frame,
-                scratch: Default::default(),
-            };
-            crate::world::blocks::power::team_change::set_teams(
-                &mut change,
-                Some(&chunk),
-                DERELICT,
-            )?;
+            apply_team_changes(world, combat, units, frame, &chunk, DERELICT)?;
         }
         if frame.services.net.transmits(RpcId::SetTeams) {
             let packet = RpcPacket::new(RpcId::SetTeams, |output| {

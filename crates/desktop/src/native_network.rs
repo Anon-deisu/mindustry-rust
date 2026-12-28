@@ -2379,7 +2379,18 @@ fn receive_client_rpc(
                 })?;
             }
         }
-        RpcId::SetTile | RpcId::SetFloor | RpcId::SetOverlay => {
+        RpcId::SetTile
+        | RpcId::SetFloor
+        | RpcId::SetOverlay
+        | RpcId::SetTileBlocks
+        | RpcId::SetTileFloors
+        | RpcId::SetTileOverlays
+        | RpcId::FillTileBlocks
+        | RpcId::FillTileFloors
+        | RpcId::FillTileOverlays
+        | RpcId::RemoveTile
+        | RpcId::SetTeam
+        | RpcId::SetTeams => {
             context.with_editor_services(client, logic, net, |logic, services, editor| {
                 let mut frame = UnitFrameContext {
                     state: &mut logic.state,
