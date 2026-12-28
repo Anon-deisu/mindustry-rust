@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/ui/fragments/ChatFragment.java
 use crate::{
     graphics::draw::{DrawList, FontKind, align},
+    input::{Binding, InputState, KeyBindings},
     ui::{
         Bundle, Styles, UiInput,
         dialogs::network_widgets::append_text,
@@ -55,6 +56,7 @@ pub struct ChatFragment {
     history: Vec<String>,
     history_pos: usize,
     scroll_pos: usize,
+    last_frame_had_focus: bool,
     fade_time: f32,
     viewport: [f32; 2],
     world_size: [i32; 2],
@@ -77,6 +79,7 @@ impl Default for ChatFragment {
             history: vec![String::new()],
             history_pos: 0,
             scroll_pos: 0,
+            last_frame_had_focus: false,
             fade_time: 0.0,
             viewport: [0.0; 2],
             world_size: [0; 2],
@@ -101,6 +104,7 @@ impl ChatFragment {
         self.hud_shown = hud_shown;
         self.admin = admin;
         if !network_active {
+            self.last_frame_had_focus = false;
             self.clear_messages();
             self.hide();
         }
@@ -243,26 +247,52 @@ impl ChatFragment {
             self.fade_time -= delta_ticks / 180.0;
         }
     }
-    pub fn input(&mut self, event: UiInput, _bundle: &Bundle) -> Vec<ChatCommand> {
+    /// ChatFragment.update reads key taps and the held scroll axis once per frame.
+    pub fn update_bindings(
+        &mut self,
+        input: &InputState,
+        bindings: &KeyBindings,
+        has_other_focus: bool,
+        console_shown: bool,
+    ) -> Option<ChatCommand> {
+        let had_focus = self.last_frame_had_focus;
+        self.last_frame_had_focus = has_other_focus;
+        if !self.network_active || has_other_focus || console_shown {
+            return None;
+        }
+
+        let command = if !had_focus && input.tap(bindings, Binding::Chat) {
+            self.toggle()
+        } else {
+            None
+        };
+        if self.shown {
+            if input.tap(bindings, Binding::ChatHistoryPrev) {
+                self.history_previous();
+            }
+            if input.tap(bindings, Binding::ChatHistoryNext) {
+                self.history_next();
+            }
+            if input.tap(bindings, Binding::ChatMode) {
+                self.next_mode();
+            }
+            let amount = input.axis(bindings, Binding::ChatScroll);
+            self.scroll_pos = (self.scroll_pos as f32 + amount).clamp(
+                0.0,
+                self.messages.len().saturating_sub(MESSAGES_SHOWN) as f32,
+            ) as usize;
+        }
+        command
+    }
+    pub fn input(&mut self, event: UiInput) {
         match event {
-            UiInput::KeyEnter => return self.toggle().into_iter().collect(),
             UiInput::KeyEscape if self.shown => self.hide(),
             UiInput::Text(text) if self.shown => self.type_text(&text),
             UiInput::KeyBackspace if self.shown => {
                 self.input_text.pop();
             }
-            UiInput::KeyUp if self.shown => self.history_previous(),
-            UiInput::KeyDown if self.shown => self.history_next(),
-            UiInput::KeyTab if self.shown => self.next_mode(),
-            UiInput::Scroll { amount } if self.shown => {
-                self.scroll_pos = (self.scroll_pos as f32 + amount).clamp(
-                    0.0,
-                    self.messages.len().saturating_sub(MESSAGES_SHOWN) as f32,
-                ) as usize;
-            }
             _ => {}
         }
-        Vec::new()
     }
     /// GlyphLayout heights must come from the same fonts that render DrawList.
     pub fn draw(
@@ -348,5 +378,124 @@ impl ChatFragment {
             );
         }
         list.reset();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{BindingValue, Key};
+
+    #[test]
+    fn chat_bindings_use_taps_for_history_mode_and_send() {
+        let mut chat = ChatFragment::default();
+        chat.sync(true, true, true);
+        let mut keys = KeyBindings::default();
+        keys.set(Binding::Chat, BindingValue::Key(Key::F2));
+        keys.set(Binding::ChatHistoryPrev, BindingValue::Key(Key::Left));
+        keys.set(Binding::ChatHistoryNext, BindingValue::Key(Key::Right));
+        keys.set(Binding::ChatMode, BindingValue::Key(Key::F3));
+        let mut input = InputState::default();
+        let mut tap = |chat: &mut ChatFragment, key| {
+            input.key_down(key);
+            input.key_up(key);
+            let command = chat.update_bindings(&input, &keys, false, false);
+            input.end_frame();
+            command
+        };
+        assert_eq!(tap(&mut chat, Key::Enter), None);
+        assert!(!chat.shown);
+        assert_eq!(tap(&mut chat, Key::F2), None);
+        assert!(chat.shown);
+        chat.input(UiInput::Text("sent".into()));
+        chat.input(UiInput::KeyEnter);
+        assert_eq!(tap(&mut chat, Key::Enter), None);
+        assert_eq!(tap(&mut chat, Key::F2), Some(ChatCommand::ScheduleSend));
+        assert!(chat.shown);
+        assert_eq!(
+            chat.finish_send(),
+            [ChatCommand::SendMessage("sent".into())]
+        );
+
+        tap(&mut chat, Key::F2);
+        chat.input(UiInput::Text("draft".into()));
+        chat.input(UiInput::KeyUp);
+        tap(&mut chat, Key::Up);
+        assert_eq!(chat.input_text, "draft");
+        tap(&mut chat, Key::Left);
+        chat.input(UiInput::KeyDown);
+        tap(&mut chat, Key::Down);
+        assert_eq!(chat.input_text, "sent");
+        tap(&mut chat, Key::Right);
+        chat.input(UiInput::KeyTab);
+        tap(&mut chat, Key::Tab);
+        assert_eq!(chat.input_text, "draft");
+        tap(&mut chat, Key::F3);
+        assert_eq!(chat.input_text, "/t draft");
+        tap(&mut chat, Key::F3);
+        assert_eq!(chat.input_text, "/a draft");
+    }
+
+    #[test]
+    fn chat_scroll_uses_wheel_once_or_rebound_held_axis() {
+        let mut chat = ChatFragment::default();
+        chat.sync(true, true, false);
+        chat.show();
+        for index in 0..MESSAGES_SHOWN + 3 {
+            chat.add_message(index.to_string());
+        }
+        let mut keys = KeyBindings::default();
+        let mut input = InputState::default();
+        input.scroll = 1.0;
+        input.key_down(Key::Tab);
+        chat.input(UiInput::Scroll { amount: 1.0 });
+        chat.input(UiInput::KeyTab);
+        chat.update_bindings(&input, &keys, false, false);
+        assert_eq!((chat.scroll_pos, chat.mode), (1, ChatMode::Team));
+        input.end_frame();
+        keys.set(
+            Binding::ChatScroll,
+            BindingValue::Axis(Key::PageDown, Key::PageUp),
+        );
+        input.scroll = -1.0;
+        input.key_down(Key::PageUp);
+        chat.update_bindings(&input, &keys, false, false);
+        assert_eq!((chat.scroll_pos, chat.mode), (2, ChatMode::Team));
+        input.end_frame();
+        chat.update_bindings(&input, &keys, false, false);
+        assert_eq!(chat.scroll_pos, 3);
+        input.key_down(Key::PageDown);
+        input.key_up(Key::PageUp);
+        chat.update_bindings(&input, &keys, false, false);
+        assert_eq!(chat.scroll_pos, 2);
+    }
+
+    #[test]
+    fn chat_toggle_respects_other_focus_console_and_network() {
+        let mut chat = ChatFragment::default();
+        let keys = KeyBindings::default();
+        let mut input = InputState::default();
+        let mut enter = |chat: &mut ChatFragment, focused, console| {
+            input.key_down(Key::Enter);
+            input.key_up(Key::Enter);
+            let command = chat.update_bindings(&input, &keys, focused, console);
+            input.end_frame();
+            command
+        };
+        enter(&mut chat, false, false);
+        assert!(!chat.shown);
+        chat.sync(true, true, false);
+        enter(&mut chat, false, true);
+        assert!(!chat.shown);
+        enter(&mut chat, true, false);
+        assert!(!chat.shown);
+        enter(&mut chat, false, false);
+        assert!(!chat.shown);
+        assert_eq!(enter(&mut chat, false, false), None);
+        assert!(chat.shown);
+        assert_eq!(
+            enter(&mut chat, false, false),
+            Some(ChatCommand::ScheduleSend)
+        );
     }
 }

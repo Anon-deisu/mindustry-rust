@@ -1552,16 +1552,9 @@ impl Ui {
                 .map(UiAction::PlayerListCommand)
                 .collect();
         }
-        if (!self.menu.visible || event != UiInput::KeyEnter)
-            && (self.chat.shown
-                || (self.chat.network_active && event == UiInput::KeyEnter))
-        {
-            return self
-                .chat
-                .input(event, &self.bundle)
-                .into_iter()
-                .map(UiAction::ChatCommand)
-                .collect();
+        if self.chat.shown && !self.menu.visible && !self.has_dialog() {
+            self.chat.input(event);
+            return Vec::new();
         }
         if self.admins.shown {
             return self

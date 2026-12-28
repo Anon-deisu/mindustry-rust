@@ -2364,29 +2364,6 @@ impl Application {
         // movement/placement phases behind the newly opened modal, while
         // preserving the pre-existing modal state when PlayerList closes.
         scene_has_dialog |= self.ui.has_dialog();
-        // ChatFragment's Java update listens to the configurable chat binding
-        // every frame, including when the text field is hidden.  The default
-        // Enter event is already routed through Ui::input; custom bindings
-        // and hidden-chat Enter are handled here.
-        let chat_binding = self.bindings.get(mindustry::input::Binding::Chat);
-        let default_enter = matches!(
-            chat_binding,
-            mindustry::input::BindingValue::Key(Key::Enter)
-        );
-        if self.net.active()
-            && !self.ui.menu.visible
-            && !scene_has_dialog
-            && (!self.native_text_focus() || self.ui.chat.shown)
-            && (!self.ui.config.has_keyboard_focus() || self.ui.chat.shown)
-            && self
-                .input
-                .tap(&self.bindings, mindustry::input::Binding::Chat)
-            && (!default_enter || !self.ui.chat.shown)
-        {
-            if let Some(command) = self.ui.chat.toggle() {
-                self.dispatch_ui_actions(vec![UiAction::ChatCommand(command)], event_loop);
-            }
-        }
         self.camera.x = position.x;
         self.camera.y = position.y;
         self.update_native_minimap_input()?;
@@ -2760,6 +2737,19 @@ impl Application {
             .act_overlay(delta, self.logic.state.is_menu());
         self.performance_overlay.sync_settings(&self.ui.settings.settings);
         self.sync_native_ui_state();
+        if self.logic.state.is_game() && self.net.active() && !self.ui.menu.visible {
+            let other_focus = self.ui.has_dialog()
+                || self.native_text_focus()
+                || self.ui.config.has_keyboard_focus();
+            if let Some(command) = self.ui.chat.update_bindings(
+                &self.input,
+                &self.bindings,
+                other_focus,
+                self.ui.menu.console_shown,
+            ) {
+                self.dispatch_ui_actions(vec![UiAction::ChatCommand(command)], event_loop);
+            }
+        }
         self.logic.players.player_mut(self.local_player_id).typing = self.ui.chat.shown;
         if self.ui_actions.exit_requested {
             event_loop.exit();
