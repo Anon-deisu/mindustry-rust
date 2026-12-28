@@ -24,7 +24,7 @@ pub struct ConsumptionInputs {
     pub payload_inventory: Option<PayloadSeq>,
     /// Filter-backed payload consumers (PayloadAmmoTurret is the stock owner).
     /// Content order is the consumer's original fitting cache order.
-    pub payload_filters: Vec<Vec<crate::world::blocks::payloads::PayloadContent>>,
+    pub payload_filters: Vec<super::ConsumerRef>,
     pub item_multiplier: Option<ConsumeMultiplier>,
     pub liquid_multiplier: Option<ConsumeMultiplier>,
     pub payload_multiplier: Option<ConsumeMultiplier>,
@@ -118,9 +118,17 @@ impl ConsumptionInputs {
                 }
             }
         }
-        for filter in &self.payload_filters {
+        for reference in &self.payload_filters {
+            let super::Consumer::PayloadFilter(filter) = &*reference.borrow() else {
+                unreachable!()
+            };
+            // Anonymous turret efficiency runs within the original optional/required
+            // consumer pass; only its inherited trigger uses the fitting cache.
+            if filter.turret_ammo {
+                continue;
+            }
             let inventory = self.payload_inventory.as_ref().unwrap();
-            if !filter.iter().any(|content| inventory.contains(content)) {
+            if !filter.fitting.iter().any(|content| inventory.contains(content)) {
                 return 0.0;
             }
         }
@@ -177,10 +185,13 @@ impl ConsumptionInputs {
                 );
             }
         }
-        for filter in &self.payload_filters {
+        for reference in &self.payload_filters {
+            let super::Consumer::PayloadFilter(filter) = &*reference.borrow() else {
+                unreachable!()
+            };
             let inventory = self.payload_inventory.as_ref().unwrap();
             let mut inventory = inventory.clone();
-            if let Some(content) = filter.iter().find(|content| inventory.contains(content)) {
+            if let Some(content) = filter.fitting.iter().find(|content| inventory.contains(content)) {
                 inventory.remove_one(content.clone());
             }
         }
@@ -247,8 +258,8 @@ impl ConsumptionInputs {
                     self.fixed_payloads
                         .push((payloads.payloads.clone(), payloads.base.multiplier.clone()));
                 }
-                crate::world::consumers::Consumer::PayloadFilter(filter) => {
-                    self.payload_filters.push(filter.fitting.clone());
+                crate::world::consumers::Consumer::PayloadFilter(_) => {
+                    self.payload_filters.push(consumer.clone());
                 }
                 _ => {}
             }

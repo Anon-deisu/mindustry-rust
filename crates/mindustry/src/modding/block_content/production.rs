@@ -188,7 +188,9 @@ pub(super) fn read_field(
             config.consumed_items = match value {
                 Jval::Null => None,
                 _ => Some(ConsumerRef::new(super::consumers::read_concrete(
-                    "ConsumeItems", value, registry,
+                    "ConsumeItems",
+                    value,
+                    registry,
                 )?)),
             };
         }
@@ -318,8 +320,15 @@ mod tests {
         let pending = ContentParser::declare(&mut asset, 0, world, None, registry, None).unwrap();
         registry.set_data_patch_namespace(false, world.processors.globals.vars.keys());
         let warnings = ContentParser::read_definition_fields(
-            world, None, &pending.target, &pending.fields, registry, None, None,
-        ).unwrap();
+            world,
+            None,
+            &pending.target,
+            &pending.fields,
+            registry,
+            None,
+            None,
+        )
+        .unwrap();
         registry.set_current_mod(None);
         assert!(warnings.is_empty(), "{warnings:?}");
         content_parser::initialize(world, None, &pending.target, registry, None).unwrap();
@@ -391,12 +400,17 @@ mod tests {
             ProductionBlock::BurstDrill(config) if config.drill.drill_effect_rnd == 4.0
                 && config.drill.blocked_items.as_ref().unwrap().is_empty())
         );
-        let Jval::Object(add) = parse_document(r#"{"blockedItems":{"add":["coal","lead"]}}"#).unwrap()
-        else { unreachable!() };
+        let Jval::Object(add) =
+            parse_document(r#"{"blockedItems":{"add":["coal","lead"]}}"#).unwrap()
+        else {
+            unreachable!()
+        };
         read_fields(&mut world, &burst, &add, &loader.registry, None).unwrap();
-        assert!(matches!(&*world.production.blocks[&burst.object_id()].borrow(),
+        assert!(
+            matches!(&*world.production.blocks[&burst.object_id()].borrow(),
             ProductionBlock::BurstDrill(config)
-                if config.drill.blocked_items == Some(vec![Items::COAL, Items::LEAD])));
+                if config.drill.blocked_items == Some(vec![Items::COAL, Items::LEAD]))
+        );
 
         let beam = world.block_ref(Blocks::PLASMA_BORE);
         assert!(matches!(
@@ -434,20 +448,30 @@ mod tests {
     fn wall_crafter_keeps_standalone_item_consumer_separate_from_boosters() {
         let (mut world, mut registry) = setup();
         let reference = declare(
-            &mut world, &mut registry, "crusher.json", r#"{
+            &mut world,
+            &mut registry,
+            "crusher.json",
+            r#"{
                 "type":"WallCrafter", "hasLiquidBooster":false,
                 "itemConsumer":{"type":"ConsumeItems","items":["sand/3"]},
                 "consumes":{"liquid":{"liquid":"water","amount":0.2,"booster":true}}
             }"#,
         );
         let definition = world.production.blocks[&reference.object_id()].borrow();
-        let ProductionBlock::WallCrafter(config) = &*definition else { unreachable!() };
+        let ProductionBlock::WallCrafter(config) = &*definition else {
+            unreachable!()
+        };
         assert!(config.has_liquid_booster);
         let item = config.item_consumer.as_ref().unwrap();
         assert!(!world.resolve_block(&reference).has_consumer(item));
         let consumer = item.borrow();
-        let Consumer::Items(input) = &*consumer else { unreachable!() };
-        assert_eq!(*input.items.borrow()[0].borrow(), ItemStack::new(Items::SAND, 3));
+        let Consumer::Items(input) = &*consumer else {
+            unreachable!()
+        };
+        assert_eq!(
+            *input.items.borrow()[0].borrow(),
+            ItemStack::new(Items::SAND, 3)
+        );
     }
 
     #[test]
@@ -478,13 +502,25 @@ mod tests {
             unreachable!()
         };
         let base = world.resolve_block(&reference);
-        assert!(config.consumed_items.as_ref().unwrap().ptr_eq(&base.consumers[0]));
+        assert!(
+            config
+                .consumed_items
+                .as_ref()
+                .unwrap()
+                .ptr_eq(&base.consumers[0])
+        );
         let mut building = Building::new(base, 1, (world.item_count, world.liquid_count), 0);
-        building.items.as_mut().unwrap().set(Items::COPPER, base.item_capacity);
+        building
+            .items
+            .as_mut()
+            .unwrap()
+            .set(Items::COPPER, base.item_capacity);
         assert!(config.should_consume(&building, base));
         {
             let mut consumer = base.consumers[0].borrow_mut();
-            let Consumer::Items(items) = &mut *consumer else { unreachable!() };
+            let Consumer::Items(items) = &mut *consumer else {
+                unreachable!()
+            };
             items.items = vec![ItemStack::new(Items::SAND, 1)].into();
         }
         assert!(!config.should_consume(&building, base));

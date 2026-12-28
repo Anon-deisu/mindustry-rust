@@ -48,13 +48,15 @@ impl PayloadAmmoTurret {
             .map(|entry| entry.1)
     }
     pub fn init(&mut self, block: &mut crate::world::Block, _bullets: &[BulletDefinition]) {
+        use crate::world::consumers::{ConsumePayloadFilter, Consumer};
         self.ammo_keys = self
             .ammo_types
             .iter()
             .map(|entry| entry.0.clone())
             .collect();
-        block.add_consumer(crate::world::consumers::Consumer::PayloadFilter(
-            crate::world::consumers::ConsumePayloadFilter::new(self.ammo_keys.clone()),
+        block.remove_consumers(|c| matches!(c, Consumer::PayloadFilter(filter) if filter.turret_ammo));
+        block.add_consumer(Consumer::PayloadFilter(
+            ConsumePayloadFilter::turret_ammo(&self.ammo_keys),
         ));
         self.turret.init(block);
     }

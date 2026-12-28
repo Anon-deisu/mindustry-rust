@@ -34,7 +34,6 @@ pub(super) struct DynamicConsumption {
     liquids: Option<CapturedArray<LiquidStack>>,
     payloads: Option<CapturedArray<PayloadStack>>,
     payload_inventory: Option<crate::type_::PayloadSeq>,
-    payload_ammo: Vec<PayloadContent>,
 }
 
 impl DynamicConsumption {
@@ -156,61 +155,52 @@ impl DynamicConsumption {
                 _ => {}
             }
         }
-        if let Some(definition) = world
-            .defense
-            .turrets
-            .blocks
-            .get(&building.block.object_id())
-        {
-            let config = definition.borrow();
-            match &*config {
-                TurretDefinition::PayloadAmmo(config) => {
-                    let state = turret_state(logic, building);
-                    let TurretSpecialState::PayloadAmmo(state) = &state.special else {
-                        unreachable!("PayloadAmmoTurret keeps its original PayloadAmmoState")
-                    };
-                    if rebuild {
-                        let mut requirements = Vec::new();
-                        for block in world.blocks.iter() {
-                            let content = PayloadContent::Block(block.reference());
-                            if config.bullet(&content).is_some() && unlocked(logic, block) {
-                                self.payload_ammo.push(content);
-                                let mut requirement =
-                                    Requirement::new(block.ui_icon.as_ref().unwrap(), None, false);
-                                requirement.stretch = true;
-                                requirements.push(requirement);
-                            }
-                        }
-                        for (&id, unit) in &logic.units.unit_types {
-                            let content = PayloadContent::Unit(id);
-                            if config.bullet(&content).is_some()
-                                && unlocked(logic, &unit.unlockable)
-                            {
-                                self.payload_ammo.push(content);
-                                let mut requirement = Requirement::new(
-                                    unit.unlockable.ui_icon.as_ref().unwrap(),
-                                    None,
-                                    false,
-                                );
-                                requirement.stretch = true;
-                                requirements.push(requirement);
-                            }
-                        }
-                        self.after.push(ConsumptionGroup::cycle(requirements));
-                    }
-                    let current = state.current_ammo(config);
-                    for (content, requirement) in self
-                        .payload_ammo
-                        .iter()
-                        .zip(self.after[0].requirements_mut())
-                    {
-                        requirement.image.valid =
-                            !state.payloads.is_empty() && current.as_ref() == Some(content);
-                    }
-                }
-                _ => {}
-            }
+    }
+}
+
+pub(super) fn payload_ammo(
+    logic: &Logic,
+    building: &Building,
+) -> (super::Predicate, ConsumptionGroup) {
+    let world = &logic.world;
+    let definition = world.defense.turrets.blocks[&building.block.object_id()].borrow();
+    let TurretDefinition::PayloadAmmo(config) = &*definition else {
+        unreachable!()
+    };
+    let mut contents = Vec::new();
+    let mut requirements = Vec::new();
+    let mut display = |content: PayloadContent, item: &UnlockableContent| {
+        if config.bullet(&content).is_some() && unlocked(logic, item) {
+            contents.push(content);
+            let mut requirement = Requirement::new(item.ui_icon.as_ref().unwrap(), None, false);
+            requirement.stretch = true;
+            requirements.push(requirement);
         }
+    };
+    for block in world.blocks.iter() {
+        display(PayloadContent::Block(block.reference()), block);
+    }
+    for (&id, unit) in &logic.units.unit_types {
+        display(PayloadContent::Unit(id), &unit.unlockable);
+    }
+    (
+        super::Predicate::TurretPayloadAmmo(contents),
+        ConsumptionGroup::cycle(requirements),
+    )
+}
+
+pub(super) fn current_payload_ammo(logic: &Logic, building: &Building) -> Option<PayloadContent> {
+    let definition = logic.world.defense.turrets.blocks[&building.block.object_id()].borrow();
+    let TurretDefinition::PayloadAmmo(config) = &*definition else {
+        unreachable!()
+    };
+    let TurretSpecialState::PayloadAmmo(state) = &turret_state(logic, building).special else {
+        unreachable!()
+    };
+    if state.payloads.is_empty() {
+        None
+    } else {
+        state.current_ammo(config)
     }
 }
 

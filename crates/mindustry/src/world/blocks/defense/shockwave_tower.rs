@@ -76,7 +76,11 @@ pub trait ShockwaveContext {
     fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<ShockwaveBullet>;
     fn bullet(&self, reference: &EntityHandle) -> ShockwaveBullet;
     fn set_bullet_damage(&mut self, reference: &EntityHandle, damage: f32);
-    fn remove_bullet(&mut self, reference: &EntityHandle) -> std::io::Result<()>;
+    fn remove_bullet(
+        &mut self,
+        reference: &EntityHandle,
+        source: &mut Building,
+    ) -> std::io::Result<()>;
     fn effect(&mut self, name: &str, x: f32, y: f32, rotation: f32, color: Color);
     fn random_range(&mut self, range: f32) -> f32;
     fn sound(&mut self, name: &str, x: f32, y: f32, pitch: f32, volume: f32);
@@ -168,7 +172,7 @@ impl ShockwaveTowerBuild {
                         if target.damage > damage {
                             context.set_bullet_damage(reference, target.damage - damage);
                         } else {
-                            context.remove_bullet(reference)?;
+                            context.remove_bullet(reference, building)?;
                         }
                         let target = context.bullet(reference);
                         context.effect(

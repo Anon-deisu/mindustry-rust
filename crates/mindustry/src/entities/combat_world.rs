@@ -70,12 +70,14 @@ pub enum CombatEvent {
         y: f32,
         pitch: f32,
         volume: f32,
+        check_frame: bool,
     },
     SoundGlobalId {
         id: i32,
         pitch: f32,
         volume: f32,
         pan: f32,
+        check_frame: bool,
     },
     Shake {
         x: f32,
@@ -1690,12 +1692,25 @@ impl CombatWorld {
         units: &mut super::UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
+        self.remove_captured_bullet_detached(world, handle, units.reborrow(), frame, None, None)
+    }
+    pub(crate) fn remove_captured_bullet_detached<'u>(
+        &mut self,
+        world: &mut World,
+        handle: &super::entity_pool::EntityHandle,
+        units: super::UnitCombatAccess<'u>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        detached: Option<&'u mut super::Unit>,
+        detached_building: Option<&'u mut Building>,
+    ) -> io::Result<()> {
         if !self.captured_bullet_ref(handle).added {
             return Ok(());
         }
         let mut bullet = self.take_captured_bullet(handle);
         let definition = self.bullet_types[bullet.type_id as usize].clone();
-        let mut context = CombatContext::new(self, world, units.reborrow(), frame);
+        let mut context = CombatContext::new(self, world, units, frame);
+        context.detached = detached;
+        context.detached_building = detached_building;
         let result = bullet.remove(&definition, &mut context);
         self.store_bullet(bullet);
         result

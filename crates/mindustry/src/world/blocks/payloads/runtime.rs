@@ -1448,107 +1448,64 @@ impl World {
             },
         )
     }
-    pub fn handle_unit_payload(
-        &mut self,
-        id: EntityId,
-        payload: Payload,
-        source_position: (f32, f32),
-        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    ) -> Result<(), PayloadRuntimeError> {
-        if !matches!(payload, Payload::Unit(_)) {
-            return Err(PayloadRuntimeError::InvalidPayloadKind(
-                self.buildings[&id].block.id(),
-            ));
-        }
-        self.payloads.states.get_mut(&id).unwrap().put(payload);
-        let payload = self.payloads.states[&id].payload().unwrap();
-        frame.emit_plain_effect(
-            &self.timers,
-            "unitDrop",
-            payload.x(),
-            payload.y(),
-            0.0,
-            crate::arc::graphics::Color::WHITE,
-        );
-        let building = &self.buildings[&id];
-        let definition = self
-            .payloads
-            .definitions
-            .get(&building.block.object_id())
-            .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?;
-        let state = self.payloads.states.get_mut(&id).unwrap();
-        let finish = |state: &mut PayloadBlockState| {
-            let rotation = state.payload.as_ref().unwrap().rotation();
-            state.finish_unit_payload(
-                building,
-                self.blocks.resolve(&building.block),
-                source_position,
-                rotation,
-            );
-        };
-        match (&*definition.borrow(), state) {
-            (PayloadDefinition::Extra(_), PayloadState::Extra(state)) => finish(state.base_mut()),
-            (PayloadDefinition::Units(_), PayloadState::Units(state)) => finish(state.base_mut()),
-            (PayloadDefinition::Block(_), PayloadState::Block(state)) => finish(state),
-            (PayloadDefinition::Void(_), PayloadState::Void(state)) => finish(state),
-            (PayloadDefinition::Conveyor(_), PayloadState::Conveyor(_)) => {}
-            (PayloadDefinition::Router(block), PayloadState::Router(state)) => {
-                state.rec_dir = building.rotation;
-                state.check_match(block);
-            }
-            _ => unreachable!("payload state matches its registered block"),
-        }
-        Ok(())
-    }
-    pub fn handle_unit_payload_ref(
+    /// BuildingComp.handleUnitPayload assigns the slot and emits unitDrop before
+    /// PayloadBlock or PayloadRouter finishes its own onControlSelect override.
+    pub(crate) fn handle_unit_payload_ref(
         &mut self,
         receiver: &crate::world::BuildingRef,
-        payload: Payload,
+        payload: super::UnitPayload,
+        source_position: (f32, f32),
         units: &mut UnitWorld,
-        detached: Option<&mut Unit>,
-    ) -> Result<(), PayloadRuntimeError> {
-        crate::world::building_ref::with_building_ref_detached(
-            self,
-            units,
-            receiver,
-            detached,
-            |target, world, _, _| {
-                use crate::world::building_ref::BuildingRefTarget;
-                match target {
-                    BuildingRefTarget::Live(id) => {
-                        let building = &world.buildings[&id];
-                        let definition = world
-                            .payloads
-                            .definitions
-                            .get(&building.block.object_id())
-                            .ok_or(PayloadRuntimeError::RuntimeUnavailable(building.block.id()))?;
-                        handle_unit_payload_state(
-                            &definition.borrow(),
-                            building,
-                            world.blocks.resolve(&building.block),
-                            world.payloads.states.get_mut(&id).unwrap(),
-                            payload,
-                        )
-                    }
-                    BuildingRefTarget::Payload(receiver) => {
-                        let definition = world
-                            .payloads
-                            .definitions
-                            .get(&receiver.build.block.object_id())
-                            .ok_or(PayloadRuntimeError::RuntimeUnavailable(
-                                receiver.build.block.id(),
-                            ))?;
-                        handle_unit_payload_state(
-                            &definition.borrow(),
-                            &receiver.build,
-                            world.blocks.resolve(&receiver.build.block),
-                            receiver.payloads.as_mut().unwrap(),
-                            payload,
-                        )
-                    }
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) {
+        use crate::world::building_ref::{BuildingRefTarget, with_building_ref};
+        let previous = with_building_ref(self, units, receiver, |target, world, _| {
+            let (building, state) = match target {
+                BuildingRefTarget::Live(id) => (
+                    &world.buildings[&id],
+                    world.payloads.states.get_mut(&id).unwrap(),
+                ),
+                BuildingRefTarget::Payload(held) => {
+                    (&held.build, held.payloads.as_deref_mut().unwrap())
                 }
-            },
-        )
+            };
+            let previous = state.take();
+            state.put(Payload::Unit(payload));
+            let payload = state.payload().unwrap();
+            let rotation = payload.rotation();
+            frame.emit_plain_effect(
+                &world.timers,
+                "unitDrop",
+                payload.x(),
+                payload.y(),
+                0.0,
+                crate::arc::graphics::Color::WHITE,
+            );
+            match state {
+                PayloadState::Conveyor(_) => {}
+                PayloadState::Router(state) => {
+                    let definition =
+                        world.payloads.definitions[&building.block.object_id()].borrow();
+                    let PayloadDefinition::Router(block) = &*definition else {
+                        unreachable!()
+                    };
+                    state.rec_dir = building.rotation;
+                    state.check_match(block);
+                }
+                state => state.block_state_mut().finish_unit_payload(
+                    building,
+                    world.blocks.resolve(&building.block),
+                    source_position,
+                    rotation,
+                ),
+            }
+            previous
+        });
+        // Clients skip canControlSelect; the local slot can still contain the
+        // previous payload when an authoritative selection arrives.
+        if let Some(previous) = previous {
+            units.retire_payload(self, previous);
+        }
     }
     pub fn can_enter_unit_payload(
         &self,
@@ -1753,41 +1710,6 @@ fn handle_payload_state(
         }
         _ => unreachable!("payload state matches its registered block"),
     }
-}
-fn handle_unit_payload_state(
-    definition: &PayloadDefinition,
-    building: &Building,
-    base: &Block,
-    state: &mut PayloadState,
-    payload: Payload,
-) -> Result<(), PayloadRuntimeError> {
-    if !matches!(payload, Payload::Unit(_)) {
-        return Err(PayloadRuntimeError::InvalidPayloadKind(building.block.id()));
-    }
-    match (definition, state) {
-        (PayloadDefinition::Extra(config), PayloadState::Extra(state)) => state
-            .base_mut()
-            .handle_unit_payload(building, base, config.payload_block(), payload),
-        (PayloadDefinition::Units(config), PayloadState::Units(state)) => state
-            .base_mut()
-            .handle_unit_payload(building, base, config.payload_block(), payload),
-        (PayloadDefinition::Block(block), PayloadState::Block(state)) => {
-            state.handle_unit_payload(building, base, block, payload)
-        }
-        (PayloadDefinition::Void(block), PayloadState::Void(state)) => {
-            state.handle_unit_payload(building, base, &block.payload, payload)
-        }
-        (PayloadDefinition::Conveyor(_), PayloadState::Conveyor(state)) => {
-            state.item = Some(payload)
-        }
-        (PayloadDefinition::Router(block), PayloadState::Router(state)) => {
-            state.conveyor.item = Some(payload);
-            state.rec_dir = building.rotation;
-            state.check_match(block);
-        }
-        _ => unreachable!("payload state matches its registered block"),
-    }
-    Ok(())
 }
 
 fn show_acceptance_overlay(payload: &mut Payload, overlay: Option<&'static str>) {

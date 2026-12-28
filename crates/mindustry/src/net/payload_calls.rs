@@ -320,6 +320,7 @@ fn request_unit_payload(
     frame: &mut UnitFrameContext<'_, '_>,
     world: &mut World,
     units: &mut UnitWorld,
+    combat: &mut CombatWorld,
     player: EntityId,
     target: Option<UnitRef>,
 ) -> io::Result<()> {
@@ -343,7 +344,7 @@ fn request_unit_payload(
                 definition.hit_size * 2.0 + other_type.hit_size * 2.0,
             )
         {
-            picked_unit_payload(world, units, frame, carrier, &target)?;
+            picked_unit_payload(world, units, combat, frame, carrier, &target)?;
         }
         Ok(())
     })
@@ -352,12 +353,13 @@ fn request_unit_payload(
 pub(crate) fn picked_unit_payload(
     world: &mut World,
     units: &mut UnitWorld,
+    combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     carrier: &mut Unit,
     target: &UnitRef,
 ) -> io::Result<()> {
     if frame.services.net.invokes_locally(RpcId::PickedUnitPayload) {
-        units.pickup_unit_payload_ref(world, carrier, target, frame)?;
+        units.pickup_unit_payload_ref(world, combat, carrier, target, frame)?;
     }
     if frame.services.net.transmits(RpcId::PickedUnitPayload) {
         // CallGenerator serializes after pickup: target now lives inside carrier.
@@ -778,7 +780,7 @@ pub fn read_call(
                     frame.services.player_units,
                 )
             })?;
-            request_unit_payload(frame, world, units, player, target)
+            request_unit_payload(frame, world, units, combat, player, target)
         }
         RpcId::RequestBuildPayload => {
             let build = packet.read(|i| {
@@ -822,7 +824,7 @@ pub fn read_call(
             };
             with_carrier(world, units, carrier.as_ref(), |world, units, carrier| {
                 if let Some(carrier) = carrier {
-                    units.pickup_unit_payload_ref(world, carrier, &target, frame)
+                    units.pickup_unit_payload_ref(world, combat, carrier, &target, frame)
                 } else {
                     units.remove_ref(world, combat, &target, None);
                     Ok(())
@@ -1026,6 +1028,49 @@ mod tests {
         read_call(&mut frame, world, units, &mut logic.combat, None, &pickup)?;
         assert!(units.unit_ref(4).is_none());
         assert_eq!(units.count_type(SHARDED, 0), 0);
+
+        // An authoritative control-select replaces a stale client payload. The
+        // player's unit gets a fresh client ID, unlike the CommandAI call above.
+        let selected_id = crate::entities::entity_group::next_id();
+        let mut unit = Unit::new(selected_id, units.unit_type(0), SHARDED);
+        unit.added = true;
+        unit.x = 8.0;
+        unit.y = -6.0;
+        let selected = unit.unit_ref();
+        units.unit_group.add(selected.clone());
+        units.update_count(SHARDED, 0, 1);
+        units.units.insert(selected_id, unit);
+        let player = frame.players.create();
+        let handle = frame.players.player(player).reference.clone();
+        frame.set_player_unit(world, units, &handle, Some(selected.clone()))?;
+        let select = RpcPacket::new(RpcId::UnitBuildingControlSelect, |out| {
+            out.write_u8(2)?;
+            out.write_i32(selected_id)?;
+            out.write_i32(0)
+        })?;
+        crate::net::building_control_calls::read_call(
+            &mut frame,
+            world,
+            units,
+            &mut logic.combat,
+            None,
+            &select,
+            None,
+        )?;
+        assert!(frame.players.player(player).unit.is_none());
+        assert!(units.unit_ref(selected_id).is_none());
+        assert_ne!(selected.id(), selected_id);
+        assert!(!units.resolve_ref(world, &entering, None).added);
+        let crate::world::blocks::payloads::PayloadState::Block(state) =
+            &world.payloads.states[&receiver_id]
+        else {
+            unreachable!()
+        };
+        assert_eq!(state.pay_vector, Vec2::new(4.0, -4.0));
+        assert!(matches!(
+            &state.payload,
+            Some(Payload::Unit(payload)) if payload.unit.unit_ref() == selected && !payload.unit.is_player()
+        ));
         Ok(())
     }
 }

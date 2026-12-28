@@ -12,11 +12,7 @@ use crate::{
         BuildingRef, TileRef,
         blocks::{
             defense::block_unit_world::{resolve_building, resolve_building_mut},
-            distribution::{
-                ItemBridge, ItemBridgeBuild,
-                runtime::LogisticsBlock,
-                state_refs,
-            },
+            distribution::{ItemBridge, ItemBridgeBuild, runtime::LogisticsBlock, state_refs},
         },
     },
 };

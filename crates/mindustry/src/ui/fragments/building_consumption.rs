@@ -271,6 +271,7 @@ enum Predicate {
     LandingPad,
     ItemFilter(Vec<ContentId>),
     TurretItemAmmo(Vec<ContentId>),
+    TurretPayloadAmmo(Vec<crate::world::blocks::payloads::PayloadContent>),
     LiquidFilter(Vec<ContentId>),
 }
 
@@ -409,6 +410,12 @@ impl BuildingConsumption {
                         .map(|entry| entry.item);
                     for (requirement, &item) in requirements.iter_mut().zip(items) {
                         requirement.image.valid = current == Some(item);
+                    }
+                }
+                Predicate::TurretPayloadAmmo(contents) => {
+                    let current = dynamic::current_payload_ammo(logic, building);
+                    for (requirement, content) in requirements.iter_mut().zip(contents) {
+                        requirement.image.valid = current.as_ref() == Some(content);
                     }
                 }
                 Predicate::LiquidFilter(liquids) => {
@@ -614,6 +621,9 @@ fn make_static(logic: &Logic, building: &Building, reference: &ConsumerRef) -> O
     } else {
         let consumer = reference.borrow();
         match &*consumer {
+            Consumer::PayloadFilter(filter) if filter.turret_ammo => {
+                dynamic::payload_ammo(logic, building)
+            }
             Consumer::Power(_)
             | Consumer::PowerDynamic(_)
             | Consumer::ItemDynamic(_)

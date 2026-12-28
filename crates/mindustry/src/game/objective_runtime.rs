@@ -204,14 +204,6 @@ fn run_objective_script(
         return Ok(None);
     };
     let mut runtime = std::mem::take(&mut world.processors);
-    runtime.globals.update_time(
-        frame.state.tick,
-        frame.state.wave,
-        frame.state.wavetime,
-        world.width(),
-        world.height(),
-    );
-    runtime.globals.update_network(frame.services.net.client());
     runtime.rules = frame.state.rules.clone();
     runtime.net_client = frame.services.net.client();
     runtime.delta = delta;

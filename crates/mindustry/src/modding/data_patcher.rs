@@ -13,6 +13,7 @@ use crate::{
     world::blocks::{
         distribution::runtime::{LogisticsBlock, LogisticsRuntime},
         payloads::{PayloadDefinition, PayloadRuntime},
+        units::UnitDefinition,
     },
 };
 use std::{cell::Cell, collections::HashSet, rc::Rc};
@@ -144,6 +145,18 @@ impl<'a> PatchContext<'a> {
             PatchTarget::Block(reference) => {
                 if let Some((first, rest)) = path.split_first() {
                     super::patch_blocks::with_field(self.world, reference, first, |mut field| {
+                        // Nested coolant edits address the same consumer retained
+                        // by Block. Only a constructor replaces the field itself.
+                        if !rest.is_empty()
+                            && let Field::TurretCoolant(Some(coolant)) = field
+                        {
+                            let mut consumer = coolant.consumer().borrow_mut();
+                            let mut member = Field::Object(&mut *consumer);
+                            for part in rest {
+                                member = member.child(part, registry)?;
+                            }
+                            return operation(member);
+                        }
                         for part in rest {
                             field = field.child(part, registry)?;
                         }
@@ -195,7 +208,9 @@ impl<'a> PatchContext<'a> {
             _ => unreachable!(),
         };
         let result = operation(field, self.combat.as_deref_mut())?;
-        self.with_field(target, path, registry, |field| field.restore(slot, registry))?;
+        self.with_field(target, path, registry, |field| {
+            field.restore(slot, registry)
+        })?;
         Ok(result)
     }
     fn canonical_path(
@@ -408,6 +423,17 @@ impl DataPatcher {
         &self.added_content
     }
 
+    fn record_bullet_field(&mut self, id: ContentId, field: &str, previous: Stored) {
+        let content = PatchTarget::Other(ContentKey {
+            content_type: ContentType::Bullet,
+            id,
+        });
+        let path = vec![field.to_owned()];
+        if self.recorded.insert((content.clone(), path.clone())) {
+            self.records.push(PatchRecord { content, path, previous });
+        }
+    }
+
     fn initialize_new_bullets(
         &mut self,
         context: &mut PatchContext<'_>,
@@ -422,22 +448,13 @@ impl DataPatcher {
             .filter_map(|bullet| bullet.frag_bullet)
             .filter(|&id| (id as usize) < start)
         {
-            let target = PatchTarget::Other(ContentKey {
-                content_type: ContentType::Bullet,
-                id: frag,
-            });
             let original = &combat.bullet_types[frag as usize];
             for (field, value) in [
                 ("keepVelocity", original.keep_velocity),
                 ("scaleKeepVelocity", original.scale_keep_velocity),
             ] {
-                let path = vec![field.to_owned()];
-                if value && self.recorded.insert((target.clone(), path.clone())) {
-                    self.records.push(PatchRecord {
-                        content: target.clone(),
-                        path,
-                        previous: Stored::Bool(value),
-                    });
+                if value {
+                    self.record_bullet_field(frag, field, Stored::Bool(value));
                 }
             }
         }
@@ -559,11 +576,27 @@ impl DataPatcher {
         let initialized_bullets = self.initialize_new_bullets(context, self.original_bullet_count);
         if let Some(units) = context.units.as_deref_mut() {
             units.content_unit_count = context.registry.count(ContentType::Unit);
-            // BuildTurret.init creates its hidden unit after the asset pass.
-            for index in declared_units..units.content_unit_count {
-                let unit = units.canonical_unit_type_mut(index as ContentId)?;
+            // BuildTurret.init appends hidden units after the asset declarations.
+            let unit_ids = pending
+                .iter()
+                .filter(|value| value.key.content_type == ContentType::Unit)
+                .map(|value| value.key.id)
+                .chain((declared_units..units.content_unit_count).map(|id| id as ContentId));
+            for id in unit_ids {
+                let unit = units.canonical_unit_type_mut(id)?;
                 if let Some(combat) = context.combat.as_deref_mut() {
+                    // RepairBeamWeapon.init writes through its BulletType reference.
+                    for weapon in &unit.weapons {
+                        if matches!(weapon.behavior, crate::type_::weapon::WeaponBehavior::RepairBeam(_)) {
+                            self.record_bullet_field(
+                                weapon.bullet,
+                                "healPercent",
+                                Stored::F32(combat.bullet_types[weapon.bullet as usize].heal_percent),
+                            );
+                        }
+                    }
                     unit.init_gameplay(combat);
+                    units.estimate_dps(id, &combat.bullet_types);
                 } else {
                     unit.init_path_type();
                 }
@@ -586,7 +619,9 @@ impl DataPatcher {
         }
         if let Some(units) = context.units.as_deref_mut() {
             for index in declared_units..units.content_unit_count {
-                units.canonical_unit_type_mut(index as ContentId)?.post_init();
+                units
+                    .canonical_unit_type_mut(index as ContentId)?
+                    .post_init();
             }
         }
         for value in &pending {
@@ -1013,10 +1048,8 @@ impl DataPatcher {
         }
         // Restoring loader membership never destroys original Block bodies/configurations.
         // Keep patch names available to resetters resolving keys such as ammoTypes.<item>.
-        let mut reset_registry = std::mem::replace(
-            context.registry,
-            self.original_registry.take().unwrap(),
-        );
+        let mut reset_registry =
+            std::mem::replace(context.registry, self.original_registry.take().unwrap());
         reset_registry.set_data_patch_namespace(
             context.headless,
             context.world.processors.globals.vars.keys(),
@@ -1031,17 +1064,45 @@ impl DataPatcher {
             if record.previous.restore_requirement_receiver() {
                 continue;
             }
-            if let Err(error) = context.with_field(
-                &record.content,
-                &record.path,
-                &reset_registry,
-                |field| field.restore(record.previous, &reset_registry),
-            ) {
+            if let Err(error) =
+                context.with_field(&record.content, &record.path, &reset_registry, |field| {
+                    field.restore(record.previous, &reset_registry)
+                })
+            {
                 eprintln!("Failed to un-apply patch: {error}");
             }
         }
         for variable in self.added_vars.drain(..) {
             context.world.processors.globals.vars.remove(&variable);
+        }
+        let added_units =
+            context.registry.count(ContentType::Unit)..reset_registry.count(ContentType::Unit);
+        if !added_units.is_empty() {
+            // Unit.requirements appends directly to an existing factory or
+            // reconstructor, outside the reflected-field resetter list.
+            for definition in context.world.payloads.definitions.values() {
+                let block = context.world.blocks.resolve_mut(definition.content_ref());
+                if block.content.removed {
+                    continue;
+                }
+                match &mut *definition.borrow_mut() {
+                    PayloadDefinition::Units(UnitDefinition::Factory(factory)) => {
+                        let before = factory.plans.len();
+                        factory
+                            .plans
+                            .retain(|plan| !added_units.contains(&(plan.unit as usize)));
+                        if factory.plans.len() != before {
+                            factory.init_capacities(block, self.original_item_count);
+                        }
+                    }
+                    PayloadDefinition::Units(UnitDefinition::Reconstructor(reconstructor)) => {
+                        reconstructor
+                            .upgrades
+                            .retain(|[_, to]| !added_units.contains(&(*to as usize)));
+                    }
+                    _ => {}
+                }
+            }
         }
         context.refresh_ammo_views();
         for target in &self.after_callbacks {
@@ -1069,7 +1130,7 @@ impl DataPatcher {
         if let Some(units) = context.units.as_deref_mut() {
             units.content_unit_count = context.registry.count(ContentType::Unit);
             // Includes the implicit unit declarations made by BuildTurret.init.
-            for index in units.content_unit_count..reset_registry.count(ContentType::Unit) {
+            for index in added_units {
                 units.unit_types.remove(&(index as ContentId));
             }
         }
@@ -1249,15 +1310,13 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
 #[cfg(test)]
 mod block_tests {
     use super::*;
+    use crate::{
+        content::{Bullets, Items},
+        entities::bullet::BulletDefinition,
+        world::{Block, BlockClass, BlockStore, blocks::defense::turrets::TurretDefinition},
+    };
 
-    #[test]
-    fn patch_turret_units_and_projectiles_share_runtime_owners_and_unload() {
-        use crate::{
-            content::{Bullets, Items},
-            entities::bullet::BulletDefinition,
-            world::{Block, BlockClass, BlockStore, blocks::defense::turrets::TurretDefinition},
-        };
-
+    fn owners() -> (Logic, ContentRegistry, Planets, SectorPresets) {
         let mut registry = ContentRegistry::new();
         let mut blocks = BlockStore::new();
         let air = registry.register(ContentType::Block, "air").unwrap();
@@ -1266,13 +1325,88 @@ mod block_tests {
         let mut world = World::new(blocks, items.len(), 0);
         world.items = items;
         let mut logic = Logic::new(world, Vec::new(), 0);
-        let symbols = Bullets::load(&mut logic.combat);
-        let original_bullets = logic.combat.bullet_types.len();
-        let mut planets = Planets { all: Vec::new() };
-        let mut presets = SectorPresets {
+        Bullets::load(&mut logic.combat);
+        let planets = Planets { all: Vec::new() };
+        let presets = SectorPresets {
             all: Vec::new(),
             submissions: Default::default(),
         };
+        (logic, registry, planets, presets)
+    }
+
+    #[test]
+    fn unapply_removes_patch_unit_plans_from_existing_production_blocks() {
+        let (mut logic, mut registry, mut planets, mut presets) = owners();
+        let mut install = |class, name: &str| {
+            let id = registry.register(ContentType::Block, name).unwrap();
+            let reference =
+                crate::modding::block_content::install(&mut logic.world, class, id, name, None)
+                    .unwrap();
+            registry.bind_block(reference.clone());
+            crate::modding::block_content::initialize(
+                &mut logic.world,
+                &reference,
+                Some(&mut logic.units),
+                &mut registry,
+                None,
+            )
+            .unwrap();
+            reference
+        };
+        let factory = install(BlockClass::UnitFactory, "factory");
+        let rebuilder = install(BlockClass::Reconstructor, "rebuilder");
+        let mut assets = [
+            ContentAsset::new("ore.json", ContentType::Item, "{}".into()),
+            ContentAsset::new(
+                "worker.json",
+                ContentType::Unit,
+                r#"{"requirements":{"block":"factory","requirements":["ore/9"]}}"#.into(),
+            ),
+            ContentAsset::new(
+                "upgraded.json",
+                ContentType::Unit,
+                r#"{"requirements":{"block":"rebuilder","previous":"worker"}}"#.into(),
+            ),
+        ];
+        let mut patcher = DataPatcher::default();
+        let mut context = PatchContext::from_logic(
+            &mut logic,
+            &mut registry,
+            (&mut planets, &mut presets),
+            true,
+        );
+        let report = patcher
+            .apply(&mut Vec::new(), &mut assets, &mut context)
+            .unwrap();
+        assert!(report.unimplemented.is_empty(), "{report:?}");
+        let ore = context.registry.id(ContentType::Item, "dp-ore").unwrap() as usize;
+        let worker = context.registry.id(ContentType::Unit, "dp-worker").unwrap();
+        let upgraded = context
+            .registry
+            .id(ContentType::Unit, "dp-upgraded")
+            .unwrap();
+        let factory_def = context.world.payloads.definitions[&factory.object_id()].clone();
+        let rebuilder_def = context.world.payloads.definitions[&rebuilder.object_id()].clone();
+        assert!(matches!(&*factory_def.borrow(),
+            PayloadDefinition::Units(UnitDefinition::Factory(f))
+            if f.plans[0].unit == worker && f.capacities[ore] == 18));
+        assert!(matches!(&*rebuilder_def.borrow(),
+            PayloadDefinition::Units(UnitDefinition::Reconstructor(r))
+            if r.upgrade(worker) == Some(upgraded)));
+        patcher.unapply(&mut context).unwrap();
+        assert!(matches!(&*factory_def.borrow(),
+            PayloadDefinition::Units(UnitDefinition::Factory(f))
+            if f.plans.is_empty() && f.capacities.len() == ore));
+        assert_eq!(context.world.resolve_block(&factory).item_capacity, 10);
+        assert!(matches!(&*rebuilder_def.borrow(),
+            PayloadDefinition::Units(UnitDefinition::Reconstructor(r)) if r.upgrades.is_empty()));
+    }
+
+    #[test]
+    fn patch_turret_units_and_projectiles_share_runtime_owners_and_unload() {
+        let (mut logic, mut registry, mut planets, mut presets) = owners();
+        let symbols = logic.combat.special_bullets.unwrap();
+        let original_bullets = logic.combat.bullet_types.len();
         let mut context = PatchContext::from_logic(
             &mut logic,
             &mut registry,
@@ -1366,6 +1500,59 @@ mod campaign_tests {
     use crate::{
         content::SectorPresets, core::ContentLoader, modding::data::PatchAsset, type_::SectorPreset,
     };
+
+    #[test]
+    fn patch_block_post_init_assigns_planet_tabs_and_uses_registered_sounds() {
+        let mut loader = ContentLoader::new();
+        let mut base = loader.create_base_content().unwrap();
+        base.world
+            .processors
+            .globals
+            .put_object("@sfx-custom-break", None, false);
+        let mut presets = SectorPresets {
+            all: Vec::new(),
+            submissions: Default::default(),
+        };
+        let mut context = PatchContext {
+            world: &mut base.world,
+            units: None,
+            combat: None,
+            registry: &mut loader.registry,
+            planets: &mut base.planets,
+            sector_presets: &mut presets,
+            headless: false,
+            editor: false,
+            planet: None,
+            world_lifecycle: None,
+            content_array_fix: Rc::new(Cell::new(false)),
+        };
+        let mut assets = [ContentAsset::new(
+            "sample.json",
+            ContentType::Block,
+            r#"{"requirements":["copper/2"],"breakSound":"custom-break"}"#.into(),
+        )];
+        let mut patcher = DataPatcher::default();
+        let report = patcher
+            .apply(&mut Vec::new(), &mut assets, &mut context)
+            .unwrap();
+        assert!(report.unimplemented.is_empty(), "{report:?}");
+        let Some(PatchTarget::Block(reference)) = &assets[0].content else {
+            unreachable!()
+        };
+        let block = context.world.resolve_block(reference);
+        assert_eq!(block.break_sound, "custom-break");
+        assert!(block.shown_planets.contains(&Planets::SERPULO));
+        assert!(!block.shown_planets.contains(&Planets::SUN));
+        assert!(
+            block
+                .database_tabs
+                .contains(&PatchTarget::Other(ContentKey {
+                    content_type: ContentType::Planet,
+                    id: Planets::SERPULO,
+                }))
+        );
+        patcher.unapply(&mut context).unwrap();
+    }
 
     #[test]
     fn planet_and_sector_patches_mutate_live_owners_and_rollback() {

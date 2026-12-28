@@ -40,12 +40,30 @@ impl ConsumePayloads {
 pub struct ConsumePayloadFilter {
     pub base: Consume,
     pub fitting: Vec<PayloadContent>,
+    /// PayloadAmmoTurret's anonymous override uses payloads.any() for efficiency.
+    pub turret_ammo: bool,
 }
 impl ConsumePayloadFilter {
     pub fn new(fitting: Vec<PayloadContent>) -> Self {
         Self {
             base: Consume::default(),
             fitting,
+            turret_ammo: false,
+        }
+    }
+    pub fn turret_ammo(types: &[PayloadContent]) -> Self {
+        // ConsumePayloadFilter caches content.blocks() followed by content.units().
+        // This is independent of the owner's ammoKeys iteration order used to shoot.
+        let mut fitting: Vec<_> = types
+            .iter()
+            .filter(|content| !matches!(content, PayloadContent::Other(_)))
+            .cloned()
+            .collect();
+        fitting.sort_by_key(|content| (matches!(content, PayloadContent::Unit(_)), content.wire_id()));
+        Self {
+            base: Consume::default(),
+            fitting,
+            turret_ammo: true,
         }
     }
 }

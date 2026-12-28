@@ -304,7 +304,9 @@ var scriptName = "base.js";
     const eventTypeName = value => {
         if (value === null || value === undefined) throw new TypeError("Event type is required");
         if (typeof value === "string") return value;
-        if (value.__hostClass && value.__hostClass.name) return value.__hostClass.name.split(".").pop();
+        const descriptor = objectClasses.get(value);
+        if (descriptor) return descriptor.name.split(".").pop();
+        if (own(value, "__hostClass")) return value.__hostClass.name.split(".").pop();
         const tag = value[Symbol.toStringTag];
         if (tag) return String(tag).split(".").pop();
         return String(value);
@@ -338,7 +340,7 @@ var scriptName = "base.js";
         ["ContentType", "mindustry.ctype.ContentType"], ["Items", "mindustry.content.Items"],
         ["Blocks", "mindustry.content.Blocks"], ["Liquids", "mindustry.content.Liquids"],
         ["StatusEffects", "mindustry.content.StatusEffects"], ["Events", "arc.Events"],
-        ["EventType", "mindustry.game.EventType"], ["Trigger", "mindustry.game.EventType.Trigger"]
+        ["EventType", "mindustry.game.EventType"]
     ]) {
         const getter = () => global.__hostRoot(name);
         Object.defineProperty(global, name, {enumerable: true, configurable: true, get: getter});
@@ -352,6 +354,11 @@ var scriptName = "base.js";
             enumerable: true, configurable: true, get: getter
         });
     }
+    // EventType is a live host receiver, not a package. Resolve its nested
+    // enum only inside a runtime scope, just like the other host roots.
+    Object.defineProperty(global, "Trigger", {
+        enumerable: true, configurable: true, get: () => global.EventType.Trigger
+    });
 
     // Arc single-method interfaces carry actual JS callbacks. Rust consumers use
     // JavaAdapter::call, so callback errors propagate through the host call.

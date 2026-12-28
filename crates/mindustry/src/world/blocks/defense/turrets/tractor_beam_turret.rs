@@ -172,6 +172,7 @@ impl TractorBeamBuild {
         rules: &Rules,
         fog: &FogControl,
         campaign: bool,
+        detached_unit: Option<&crate::entities::Unit>,
     ) -> Option<UnitRef> {
         if building.team == 0 {
             return None;
@@ -187,9 +188,9 @@ impl TractorBeamBuild {
                 config.range * 2.0,
                 config.range * 2.0,
             ),
-            None,
+            detached_unit,
         ) {
-            let unit = units.resolve_ref(world, &reference, None);
+            let unit = units.resolve_ref(world, &reference, detached_unit);
             let definition = units.unit_type(unit.type_id);
             if unit.dead
                 || !unit.check_target(config.target_air, config.target_ground)
@@ -222,6 +223,7 @@ impl TractorBeamBuild {
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
         events: &mut Vec<TurretEvent>,
+        mut detached_unit: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<()> {
         if self.activation_timer > 0.0 {
             self.activation_timer -= delta;
@@ -244,6 +246,7 @@ impl TractorBeamBuild {
                 &frame.state.rules,
                 frame.fog,
                 frame.state.is_campaign(),
+                detached_unit.as_deref(),
             );
         }
         if self.target.is_some() {
@@ -273,7 +276,7 @@ impl TractorBeamBuild {
         }
         self.any = false;
         let valid = self.target.as_ref().is_some_and(|reference| {
-            let unit = units.resolve_ref(world, reference, None);
+            let unit = units.resolve_ref(world, reference, detached_unit.as_deref());
             unit.within(building.x, building.y, config.range + unit.hit_size / 2.0)
                 && unit.team != building.team
                 && unit.check_target(config.target_air, config.target_ground)
@@ -281,7 +284,7 @@ impl TractorBeamBuild {
         });
         if valid {
             let reference = self.target.as_ref().unwrap().clone();
-            let target = units.resolve_ref(world, &reference, None);
+            let target = units.resolve_ref(world, &reference, detached_unit.as_deref());
             let (x, y) = (target.x, target.y);
             let destination = Angles::angle_between(building.x, building.y, x, y);
             self.rotation =
@@ -316,7 +319,7 @@ impl TractorBeamBuild {
                         damage,
                         None,
                         with_effect,
-                        None,
+                        detached_unit.as_deref_mut(),
                     )?;
                     config = definition.borrow();
                 }
@@ -332,13 +335,13 @@ impl TractorBeamBuild {
                         status,
                         duration,
                         frame.state.rules.wave_team,
-                        None,
+                        detached_unit.as_deref_mut(),
                         frame,
                     );
                     config = definition.borrow();
                 }
                 self.any = true;
-                let target = units.resolve_ref(world, &reference, None);
+                let target = units.resolve_ref(world, &reference, detached_unit.as_deref());
                 let mut impulse = Vec2::new(building.x - target.x, building.y - target.y);
                 impulse.limit(
                     (config.force
@@ -350,14 +353,19 @@ impl TractorBeamBuild {
                 );
                 let definition = units.unit_type_ref(target.type_id);
                 drop(config);
-                units.with_unit_ref_mut(world, &reference, |target, world| {
+                let apply = |target: &mut crate::entities::Unit, world: &mut World| {
                     let remote = target.is_remote();
                     if let Some(movement) =
                         PhysicsComp::impulse_net(&mut target.vel, target.hit_size, impulse, remote)
                     {
                         target.move_by(&definition, world, movement.x, movement.y);
                     }
-                });
+                };
+                if let Some(holder) = detached_unit.filter(|unit| unit.reference == reference) {
+                    apply(holder, world);
+                } else {
+                    units.with_unit_ref_mut(world, &reference, apply);
+                }
             }
         } else {
             self.strength = Mathf::lerp_delta(self.strength, 0.0, 0.1, delta);

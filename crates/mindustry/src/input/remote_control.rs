@@ -83,13 +83,14 @@ pub fn player_controllable(world: &World, units: &UnitWorld, reference: &UnitRef
     true
 }
 
-/// BuildingComp's default selection predicate, with CoreBuild's override.
+/// BuildingComp.canControlSelect dispatches to the selected building's subtype.
 pub fn can_control_select(
     world: &World,
     units: &UnitWorld,
+    state: &crate::game::GameState,
     building: &BuildingRef,
     unit: &UnitRef,
-) -> bool {
+) -> io::Result<bool> {
     let block = &world.resolve_building_ref(units, building, None).block;
     if world
         .logistics
@@ -97,9 +98,12 @@ pub fn can_control_select(
         .get(&block.object_id())
         .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::Core(_)))
     {
-        CoreBlock::can_control_select(world, units, building, unit)
+        Ok(CoreBlock::can_control_select(world, units, building, unit))
     } else {
-        false
+        let unit = units.resolve_ref(world, unit, None);
+        world
+            .can_enter_unit_payload_ref(building, unit, units.unit_type(unit.type_id), units, state)
+            .map_err(io::Error::other)
     }
 }
 
@@ -246,7 +250,7 @@ pub fn building_control_select(
     let actor = frame.players.resolve_handle(&player);
     let unit = actor.unit.as_ref().unwrap();
     if actor.team == world.resolve_building_ref(units, building, None).team
-        && can_control_select(world, units, building, unit)
+        && can_control_select(world, units, frame.state, building, unit)?
     {
         let before = unit.clone();
         call_unit_building_control_select(
@@ -284,7 +288,8 @@ pub fn unit_building_control_select(
     }
     let building = building.unwrap();
     if body.team == world.resolve_building_ref(units, building, None).team
-        && (frame.services.net.client() || can_control_select(world, units, building, unit))
+        && (frame.services.net.client()
+            || can_control_select(world, units, frame.state, building, unit)?)
     {
         let block = &world.resolve_building_ref(units, building, None).block;
         if world
@@ -302,6 +307,8 @@ pub fn unit_building_control_select(
                 unit,
                 controlled_type,
             )?;
+        } else if world.payloads.definitions.contains_key(&block.object_id()) {
+            units.control_select_unit_payload(world, combat, frame, unit, building)?;
         }
     }
     Ok(())

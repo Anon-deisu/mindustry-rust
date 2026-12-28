@@ -9732,12 +9732,15 @@ impl Blocks {
                 Liquids::NITROGEN,
                 10.0 / 60.0,
             )));
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:2271:27"),
             );
             registry.bind_block(reference.clone());
+            logistics
+                .pending_content_initialization
+                .push(reference.clone());
             config.unit_build_time = 60.0 * 8.0;
             cargo.definitions.insert(
                 reference.object_id(),
@@ -9770,12 +9773,15 @@ impl Blocks {
                 ItemStack::new(Items::SILICON, 60),
                 ItemStack::new(Items::TUNGSTEN, 60),
             ];
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:2286:32"),
             );
             registry.bind_block(reference.clone());
+            logistics
+                .pending_content_initialization
+                .push(reference.clone());
             cargo.definitions.insert(
                 reference.object_id(),
                 Definition::new(reference, CargoDefinition::UnloadPoint(config)),
@@ -14728,12 +14734,15 @@ impl Blocks {
                 ItemStack::new(Items::COPPER, 30),
                 ItemStack::new(Items::SILICON, 20),
             ];
-            config.init(&mut b, |block| initialize(block, items, liquids));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:6420:23"),
             );
             registry.bind_block(reference.clone());
+            logistics
+                .pending_content_initialization
+                .push(reference.clone());
             defense.register(&reference, DefenseBlock::RepairTurret(config));
         }
 
@@ -14761,12 +14770,15 @@ impl Blocks {
                 ItemStack::new(Items::THORIUM, 80),
                 ItemStack::new(Items::PLASTANIUM, 60),
             ];
-            config.init(&mut b, |block| initialize(block, items, liquids));
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:6430:24"),
             );
             registry.bind_block(reference.clone());
+            logistics
+                .pending_content_initialization
+                .push(reference.clone());
             defense.register(&reference, DefenseBlock::RepairTurret(config));
         }
 
@@ -15397,12 +15409,15 @@ impl Blocks {
                 Liquids::OZONE,
                 3.0 / 60.0,
             )));
-            initialize(&mut b, items, liquids);
+            b.requirements.sort_by_key(|stack| stack.item);
             let reference = all.declare(
                 b,
                 BlockClass::Anonymous("mindustry/content/Blocks.java:6612:27"),
             );
             registry.bind_block(reference.clone());
+            logistics
+                .pending_content_initialization
+                .push(reference.clone());
             defense.register(&reference, DefenseBlock::RepairTower(config));
         }
 
@@ -17204,8 +17219,7 @@ impl Blocks {
         crate::world::blocks::units::content::install(
             &mut all,
             &mut payloads,
-            items.len(),
-            |block| initialize(block, items, liquids),
+            &mut logistics.pending_content_initialization,
         );
         crate::content::block_defenses::install(&mut all, &mut defense, |block| {
             initialize(block, items, liquids)

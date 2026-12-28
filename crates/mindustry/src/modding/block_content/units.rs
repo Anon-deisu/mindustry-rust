@@ -25,7 +25,6 @@ use crate::{
                 unit_cargo_loader::UnitCargoLoader, unit_cargo_unload_point::UnitCargoUnloadPoint,
             },
         },
-        consumers::Consumer,
     },
 };
 
@@ -96,23 +95,10 @@ pub(super) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
                 base.initialize_content(items, liquids, true);
             }
             UnitDefinition::Reconstructor(reconstructor) => {
-                // Anonymous built-ins already have an initialized snapshot.
-                // Java findConsumer reads the edited builder during init.
-                base.consumers.clear();
                 reconstructor.init_capacities(base, items.len());
                 base.initialize_content(items, liquids, false);
             }
             UnitDefinition::Assembler(assembler) => {
-                // Only the assembler creates its dynamic consumers in init,
-                // after declared consumers. Replace the earlier built-in set.
-                base.consume_builder.retain(|consumer| {
-                    !matches!(
-                        &*consumer.borrow(),
-                        Consumer::PayloadDynamic(_)
-                            | Consumer::ItemDynamic(_)
-                            | Consumer::LiquidsDynamic(_)
-                    )
-                });
                 assembler.prepare_init(base);
                 base.initialize_content(items, liquids, false);
                 assembler.init_capacities(base, items.len());
@@ -128,16 +114,6 @@ pub(super) fn initialize(world: &mut World, reference: &ContentRef) -> Result<()
         match &mut *handle.borrow_mut() {
             DefenseBlock::RepairTower(_) => base.initialize_content(items, liquids, false),
             DefenseBlock::RepairTurret(turret) => {
-                // Remove only the old implicit coolant, not an additional
-                // coolant declared by the mod on the same built-in turret.
-                if let Some(coolant) = base
-                    .consumers
-                    .iter()
-                    .find(|c| matches!(&*c.borrow(), Consumer::Coolant(_)))
-                    .cloned()
-                {
-                    base.remove_consumer_ref(&coolant);
-                }
                 turret.init(base, |base| base.initialize_content(items, liquids, false));
             }
             _ => return Err(format!("Not a unit repair block: {}", base.name)),
@@ -308,11 +284,10 @@ pub(in crate::modding) fn read_unit_requirements(
         }
         PayloadDefinition::Units(UnitDefinition::Factory(config)) => {
             config.plans.push(UnitPlan::new(id, time, requirements));
-            // Built-ins that have no override of their own do not run another
-            // init pass. A newly declared factory still computes this in init.
-            let base = world.blocks.resolve_mut(&reference);
-            if !base.consumers.is_empty() {
-                config.init_capacities(base, world.items.len());
+            // An existing factory owns capacities even when a mod removed
+            // all consumers. New factories compute them in the init pass.
+            if !config.capacities.is_empty() {
+                config.init_capacities(world.blocks.resolve_mut(&reference), world.items.len());
             }
         }
         _ => return Err(INVALID_BLOCK.into()),
@@ -327,7 +302,10 @@ fn read_sequence<T>(
     read: impl FnMut(&Jval) -> Result<T, String>,
 ) -> Result<(), String> {
     let add = match value {
-        Jval::Object(fields) => fields.iter().find(|(key, _)| key == "add").map(|(_, v)| v),
+        Jval::Object(fields) => fields
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case("add"))
+            .map(|(_, v)| v),
         _ => None,
     };
     let Jval::Array(values) = add.unwrap_or(value) else {
@@ -456,10 +434,12 @@ mod tests {
     use super::*;
     use crate::{
         arc::graphics::Color,
+        content::{Blocks, Items, Liquids, UnitTypes},
+        core::ContentLoader,
         entities::{Unit, UnitWorld},
         game::Rules,
         io::json_reader::parse_document,
-        modding::{block_content, block_content_fields},
+        modding::{Mods, block_content, block_content_fields, block_content_init::Family},
         type_::{Item, Liquid, UnitType},
         world::{
             BlockStore, Building,
@@ -467,6 +447,7 @@ mod tests {
                 payloads::{Payload, PayloadState, UnitPayload},
                 units::{CargoState, UnitState},
             },
+            consumers::Consumer,
         },
     };
 
@@ -589,36 +570,106 @@ mod tests {
     }
 
     #[test]
-    fn reconstructor_recomputes_capacity_from_the_edited_builder() {
-        let (mut world, mut registry) = fixture();
-        let reference = declare(
-            &mut world,
-            &mut registry,
-            BlockClass::Reconstructor,
-            r#"{
-            "consumes":{"items":["ore/9"]}, "upgrades":[["dagger","mace"]], "constructTime":80
-        }"#,
+    fn stock_units_initialize_once_from_the_final_plans_and_consumer_builders() {
+        let mut loader = ContentLoader::new();
+        let mut world = loader.create_base_content().unwrap().world;
+        let mut pending: Vec<_> = world
+            .logistics
+            .pending_content_initialization
+            .iter()
+            .filter(|r| Family::of(&world, r).unwrap() == Family::Units)
+            .map(|r| r.id())
+            .collect();
+        pending.sort_unstable();
+        assert_eq!(
+            pending,
+            (Blocks::UNIT_CARGO_LOADER..=Blocks::UNIT_CARGO_UNLOAD_POINT)
+                .chain(Blocks::GROUND_FACTORY..=Blocks::UNIT_REPAIR_TOWER)
+                .collect::<Vec<_>>()
         );
-        assert_eq!(world.resolve_block(&reference).item_capacity, 18);
+        for &id in &pending {
+            let block = world.block(id);
+            assert_eq!(block.build_time, -1.0, "{}", block.name);
+            assert!(block.requirements.is_sorted_by_key(|s| s.item));
+            assert!(block.consumers.is_empty());
+        }
+        assert!(
+            world
+                .block(Blocks::REPAIR_TURRET)
+                .consume_builder
+                .is_empty()
+        );
+        assert_eq!(world.block(Blocks::TANK_ASSEMBLER).consume_builder.len(), 2);
+        let reference = world.block_ref(Blocks::ADDITIVE_RECONSTRUCTOR);
         world.resolve_block_mut(&reference).subclass = Some("UnitFactory".into());
-        let update = parse_document(r#"{"remove":"all","items":["ore/15"]}"#).unwrap();
-        block_content_fields::read_fields(
-            &mut world,
-            &reference,
-            &[("consumes".into(), update)],
-            &registry,
-            None,
-        )
-        .unwrap();
-        initialize(&mut world, &reference).unwrap();
+        for (id, json) in [
+            (
+                Blocks::ADDITIVE_RECONSTRUCTOR,
+                r#"{
+                "consumes":{"remove":"all","items":["silicon/15"]},
+                "upgrades":[["dagger","mace"]],"constructTime":80
+            }"#,
+            ),
+            (
+                Blocks::GROUND_FACTORY,
+                r#"{"consumes":{"remove":"itemDynamic"}}"#,
+            ),
+            (Blocks::REPAIR_TURRET, r#"{"acceptCoolant":false}"#),
+            (
+                Blocks::TANK_ASSEMBLER,
+                r#"{
+                "plans":{"add":[{"unit":"mace","liquidReq":["water/0.2"]}]}
+            }"#,
+            ),
+        ] {
+            let target = world.block_ref(id);
+            let Jval::Object(fields) = parse_document(json).unwrap() else {
+                unreachable!()
+            };
+            let warnings = block_content_fields::read_fields(
+                &mut world,
+                &target,
+                &fields,
+                &loader.registry,
+                None,
+            )
+            .unwrap();
+            assert!(warnings.is_empty(), "{warnings:?}");
+        }
+        let mut mods = Mods::new(Default::default(), Default::default());
+        let report = mods
+            .load_content(&mut world, None, &mut loader.registry, None)
+            .unwrap();
+        assert!(report.failures.is_empty(), "{report:?}");
+        assert!(world.logistics.pending_content_initialization.is_empty());
+        for id in pending {
+            let block = world.block(id);
+            assert!(block.build_time > 0.0, "{}", block.name);
+            assert_eq!(block.consumers, block.consume_builder);
+        }
+        assert!(
+            world
+                .block(Blocks::UNIT_CARGO_UNLOAD_POINT)
+                .logic_configurable
+        );
+        assert!(!world.block(Blocks::GROUND_FACTORY).accepts_items);
+        assert!(world.block(Blocks::AIR_FACTORY).accepts_items);
+        let turret = world.block(Blocks::REPAIR_TURRET);
+        assert_eq!(turret.consumers.len(), 1);
+        assert!(!turret.has_liquids);
+        let assembler = world.block(Blocks::TANK_ASSEMBLER);
+        assert_eq!(assembler.consumers.len(), 5);
+        assert!(assembler.consumes_liquid(Liquids::WATER));
+        assert!(assembler.consumes_liquid(Liquids::CYANOGEN));
         let base = world.resolve_block(&reference);
         assert!(!base.logic_configurable);
+        assert_eq!(base.item_capacity, 30);
         let definition = world.payloads.definitions[&reference.object_id()].borrow();
         let PayloadDefinition::Units(UnitDefinition::Reconstructor(config)) = &*definition else {
             panic!()
         };
-        assert_eq!(config.capacities, [30]);
-        assert_eq!(config.upgrade(1), Some(2));
+        assert_eq!(config.capacities[Items::SILICON as usize], 30);
+        assert_eq!(config.upgrade(UnitTypes::DAGGER), Some(UnitTypes::MACE));
         assert_eq!(config.construct_time, 80.0);
     }
 
@@ -630,6 +681,7 @@ mod tests {
             .unwrap();
         let mut base = Block::new(id, "ground-factory");
         let factory = UnitFactory::new(&mut base);
+        base.remove_consumers(|_| true);
         let original = world.blocks.declare(base, BlockClass::Anonymous("factory"));
         registry.bind_block(original.clone());
         world.payloads.definitions.insert(
@@ -754,7 +806,6 @@ mod tests {
             "acceptCoolant":true,"repairRadius":64,"powerUse":3,"consumes":{"power":10}
         }"#,
         );
-        initialize(&mut world, &turret).unwrap();
         let base = world.resolve_block(&turret);
         assert_eq!(base.clip_size, 152.0);
         assert_eq!(base.optional_consumers.len(), 1);

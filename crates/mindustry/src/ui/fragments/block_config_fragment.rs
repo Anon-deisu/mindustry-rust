@@ -13,6 +13,8 @@
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/MessageBlock.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/SwitchBlock.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/distribution/Sorter.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/distribution/ItemBridge.java
+// Source: reference/Mindustry/core/src/mindustry/world/blocks/distribution/MassDriver.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/distribution/DuctRouter.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/distribution/DirectionalUnloader.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/storage/Unloader.java
@@ -41,6 +43,11 @@ use crate::{
         blocks::{
             campaign::landing_pad::LandingPadBuild,
             defense::{runtime::DefenseState, target_dummy::TargetDummy},
+            distribution::{
+                mass_driver::DriverConfigureTap,
+                runtime::{LogisticsBlock, LogisticsState},
+                state_refs,
+            },
             logic::{LogicBlock, MessageBlock, SwitchBlock},
             payloads::{PayloadDefinition, PayloadState},
             units::{CargoDefinition, CargoState, UnitDefinition, UnitState},
@@ -147,7 +154,7 @@ enum Panel {
     Dummy,
     Core,
     Campaign,
-    PowerNode,
+    Links,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
@@ -310,10 +317,56 @@ impl BlockConfigFragment {
             .definitions
             .get(&building.block.object_id())
             .map(|handle| handle.borrow());
-        if let Some(node) = logistics
-            .as_deref()
-            .and_then(crate::world::blocks::distribution::runtime::LogisticsBlock::power_node)
-        {
+        if let Some(bridge) = logistics.as_deref().and_then(LogisticsBlock::item_bridge) {
+            if world
+                .logistics
+                .states
+                .get_ref(&other.reference)
+                .and_then(LogisticsState::item_bridge)
+                .is_some_and(|state| state.link == building.pos())
+            {
+                // Reverse in the original configure call order, then select the other bridge.
+                self.configure(id, BuildingConfigValue::Integer(other.pos()));
+                self.actions.push(BuildingConfigCommand::ConfigureRef {
+                    building: other.reference.clone(),
+                    value: BuildingConfigValue::Integer(-1),
+                });
+                return true;
+            }
+            if bridge.link_valid(world, building.tile, other.tile, true) {
+                let state =
+                    state_refs::state(world, context.units, &building.reference, None, None)
+                        .unwrap()
+                        .item_bridge()
+                        .unwrap();
+                let link = if state.link == other.pos() {
+                    -1
+                } else {
+                    other.pos()
+                };
+                self.configure(id, BuildingConfigValue::Integer(link));
+                return false;
+            }
+            return true;
+        }
+        if let Some(LogisticsBlock::MassDriver(config)) = logistics.as_deref() {
+            let LogisticsState::MassDriver(state) =
+                state_refs::state(world, context.units, &building.reference, None, None).unwrap()
+            else {
+                unreachable!()
+            };
+            match state.on_configure_build_tapped(config, building, other) {
+                DriverConfigureTap::Configure { link, deselect } => {
+                    if deselect {
+                        self.hide_config();
+                    }
+                    self.configure(id, BuildingConfigValue::Integer(link));
+                    return false;
+                }
+                DriverConfigureTap::Continue => return true,
+            }
+        }
+        if let Some(node) = logistics.as_deref().and_then(LogisticsBlock::power_node) {
             if node.link_valid_buildings(world, building, other, true) {
                 self.configure(id, BuildingConfigValue::Integer(other.pos()));
                 return false;
@@ -456,13 +509,13 @@ impl BlockConfigFragment {
             return false;
         }
         let panel = match block.subclass.as_deref() {
-            _ if world
-                .logistics
-                .definitions
-                .get(&build.block.object_id())
-                .is_some_and(|handle| handle.borrow().power_node().is_some()) =>
+            _ if logistics.as_deref().is_some_and(|definition| {
+                definition.power_node().is_some()
+                    || definition.item_bridge().is_some()
+                    || matches!(definition, LogisticsBlock::MassDriver(_))
+            }) =>
             {
-                Panel::PowerNode
+                Panel::Links
             }
             _ if matches!(
                 logistics.as_deref(),
@@ -959,9 +1012,9 @@ impl BlockConfigFragment {
                 .len()
         });
         let (width, height) = match self.panel.unwrap() {
-            // PowerNode inherits Building.buildConfiguration: an empty table
+            // Link blocks inherit Building.buildConfiguration: an empty table
             // keeps world selection active without adding a screen-space widget.
-            Panel::PowerNode => (0.0, 0.0),
+            Panel::Links => (0.0, 0.0),
             Panel::Dummy => (360.0 * scale, 188.0 * scale),
             Panel::Core => (96.0 * scale, 64.0 * scale),
             Panel::Reconstructor => (commands.len().min(5) as f32 * cell * scale, command_height),
@@ -1815,5 +1868,73 @@ impl BlockConfigFragment {
             _ => {}
         }
         list.pop_transform();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{Block, BlockClass, BlockStore, Building, blocks::distribution::ItemBridge};
+
+    #[test]
+    fn bridge_world_selection_reverses_a_link_through_two_ordered_configures() {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let bridge = blocks.declare(Block::new(1, "bridge"), BlockClass::ItemBridge);
+        let mut world = World::new(blocks, 0, 0);
+        world.resize(5, 1);
+        world.register_logistics_block(
+            &bridge,
+            LogisticsBlock::ItemBridge(ItemBridge {
+                range: 4,
+                ..Default::default()
+            }),
+        );
+        for x in [1, 4] {
+            let block = world.blocks.resolve(&bridge);
+            let mut building = Building::new(block, 1, (0, 0), 0);
+            building.set_id(x);
+            let tile = world.tiles.getn_mut(x, 0);
+            tile.block = bridge.clone();
+            tile.build = Some(building.object_ref());
+            building.set_tile(tile, block, 0);
+            world.buildings.insert(x, building);
+            world.initialize_new_logistics_state_for(x);
+        }
+        let left = world.buildings[&1].pos();
+        let right = world.buildings[&4].pos();
+        world.configure_item_bridge(left, right);
+        let units = UnitWorld::new(
+            world.sync_entities.clone(),
+            world.draw_entities.clone(),
+            std::array::from_fn(|_| Default::default()),
+            0,
+        );
+        let game = GameState::default();
+        let context = BuildingConfigContext {
+            units: &units,
+            game: &game,
+            visibility: &crate::core::logic::build_visibility_for(&world, &game, false),
+            advanced_launch_pad_unlocked: false,
+            planet: 0,
+            sun: 0,
+        };
+        let unlocks = crate::ctype::RuntimeUnlockContext {
+            state: &game,
+            network_client: false,
+            settings: &mut crate::arc::settings::Settings::new(),
+            unlocked_event: |_| {},
+        };
+        let mut panel = BlockConfigFragment::default();
+        assert!(panel.show_config(&world, 4, &unlocks, &context));
+        assert!(panel.on_configure_build_tapped(&world, 1, &context));
+        let configure = |id, target| BuildingConfigCommand::ConfigureRef {
+            building: world.buildings[&id].object_ref(),
+            value: BuildingConfigValue::Integer(target),
+        };
+        assert_eq!(panel.take_actions(), [configure(4, left), configure(1, -1)]);
+        assert!(panel.show_config(&world, 1, &unlocks, &context));
+        assert!(!panel.on_configure_build_tapped(&world, 4, &context));
+        assert_eq!(panel.take_actions(), [configure(1, -1)]);
     }
 }

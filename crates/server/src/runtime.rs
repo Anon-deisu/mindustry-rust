@@ -246,6 +246,11 @@ impl ServerRuntime {
             None,
             &tree,
         )?;
+        logic.world.processors.globals.init_logic_ids(
+            &assets,
+            &loader.registry,
+            &logic.world.blocks,
+        );
         let mut maps = Maps {
             all: Vec::new(),
             shuffle: ShuffleMode::parse(settings.get_string("shufflemode").unwrap())

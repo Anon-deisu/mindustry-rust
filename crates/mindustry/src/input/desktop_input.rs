@@ -408,7 +408,8 @@ impl DesktopInput {
                 player,
                 world,
                 units,
-            );
+                frame.state,
+            )?;
             if let Some(unit) = selected {
                 super::remote_control::call_unit_control(
                     frame,

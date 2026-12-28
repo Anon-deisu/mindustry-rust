@@ -586,6 +586,15 @@ impl Application {
                     Vec::new(),
                 )));
             }
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            if let Some(actions) = self.ui.input_editor_selection(
+                &event,
+                &self.logic.world,
+                renderer.font_metrics(),
+                renderer,
+            )? {
+                return Ok(Some((actions, Vec::new())));
+            }
             let actions = self.with_editor_simulation(|editor, logic, services| {
                 let mut frame = mindustry::core::runtime_context::UnitFrameContext {
                     state: &mut logic.state,
@@ -749,7 +758,12 @@ impl Application {
             native.renderer.font_metrics(),
             &native.renderer,
         );
-        self.ui.draw_editor(&mut self.draw_list, &self.logic.world);
+        self.ui.draw_editor(
+            &mut self.draw_list,
+            &self.logic.world,
+            native.renderer.font_metrics(),
+            &native.renderer,
+        );
         if self.ui.editor.shown {
             self.ui.editor.map_load.draw(
                 &mut self.draw_list,
@@ -1081,6 +1095,34 @@ impl Application {
             native.renderer.font_metrics(),
             self.logic.state.is_menu(),
         );
+        let size = native.window.inner_size();
+        self.ui.announcements.draw_hud_toasts(
+            &mut self.draw_list,
+            &mindustry::ui::announcements::HudToastView {
+                campaign: CampaignView {
+                    logic: &self.logic,
+                    planets: &self.planets,
+                    presets: &self.sector_presets,
+                    tree: &self.tech_tree,
+                    bundle: &self.ui.bundle,
+                },
+                registry: &self.content,
+                metrics: native.renderer.font_metrics(),
+                glyph_size: &|icon| {
+                    native
+                        .renderer
+                        .glyph_min_size(icon, mindustry::graphics::draw::FontKind::Icon)
+                },
+                viewport: [size.width as f32, size.height as f32],
+                scale: native.window.scale_factor() as f32 * self.ui_scale,
+                hud_shown: self.ui.hud.shown(),
+            },
+        );
+        for _ in 0..self.ui.announcements.take_toast_sounds() {
+            if let Some(audio) = &mut self.audio {
+                audio.play_ui("uiNotify");
+            }
+        }
         self.ui.draw_overlays(
             &mut self.draw_list,
             &native.renderer,

@@ -68,3 +68,20 @@ pub fn get_facing_edge_tile<'a>(
     )
     .unwrap_or(tile)
 }
+
+/// The Building overload uses the source's own block even when it is carried.
+pub fn get_facing_edge_building<'a>(
+    world: &'a crate::core::World,
+    source: &super::Building,
+    other: &super::Building,
+) -> &'a super::Tile {
+    get_facing_edge(
+        &world.tiles,
+        world.resolve_block(&source.block).size,
+        source.tile_x(),
+        source.tile_y(),
+        other.tile_x(),
+        other.tile_y(),
+    )
+    .unwrap_or_else(|| world.resolve_tile(source.tile_ref()))
+}

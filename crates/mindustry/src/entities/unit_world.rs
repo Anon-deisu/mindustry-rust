@@ -18,7 +18,7 @@ use crate::{
             ShieldDamage,
             unit_comp::{Unit, UnitEvent},
         },
-        units::weapon_mount::WeaponEvent,
+        units::{UnitControllerKind, weapon_mount::WeaponEvent},
     },
     game::Rules,
     type_::{StatusEffect, UnitEntityKind, UnitType},
@@ -1095,7 +1095,7 @@ impl UnitWorld {
         let group = self.unit_group.clone();
         group.begin_update();
         while let Some(reference) = group.next_update() {
-            let (mut unit, occupied_lookup) = self.take_group_unit(&reference);
+            let (mut unit, mut occupied_lookup) = self.take_group_unit(&reference);
             unit.movement_delta = delta;
             if frame.state.rules.editor && !unit.is_player() && !unit.spawned_by_core {
                 self.restore_updated_unit(unit, occupied_lookup);
@@ -1103,7 +1103,7 @@ impl UnitWorld {
             }
             let def_ref = self.unit_type_ref(unit.type_id);
             let def = &*def_ref;
-            unit.local = matches!(unit.controller, crate::entities::units::unit_controller::UnitControllerKind::Player(player)
+            unit.local = matches!(unit.controller, UnitControllerKind::Player(player)
                 if frame.services.local_player_id == Some(player));
             unit.rule_health_multiplier = frame.state.rules.unit_health(unit.team);
             // SegmentComp owns child movement; a child has no independent
@@ -1525,6 +1525,24 @@ impl UnitWorld {
                         world, self, combat, frame, &reference, &building,
                     )?;
                     continue;
+                }
+            }
+            // PlayerComp is the only controller whose validity depends on group membership.
+            if let UnitControllerKind::Player(player) = unit.controller
+                && frame.players.players.get(&player).is_none_or(|player| !player.is_valid_controller())
+            {
+                self.restore_updated_unit(unit, occupied_lookup);
+                self.reset_controller_ref(world, &reference, &frame.state.rules)
+                    .map_err(io::Error::other)?;
+                (unit, occupied_lookup) = self.take_group_unit(&reference);
+                unit.local = false;
+            }
+            if unit.spawned_by_core && !unit.is_player() && !unit.dead {
+                if let Err(error) = crate::net::call::unit_despawn_parts(
+                    world, self, combat, frame, Some(&reference), Some(&mut unit),
+                ) {
+                    self.restore_updated_unit(unit, occupied_lookup);
+                    return Err(error);
                 }
             }
             if let Some(mut water) = unit.water_move.take() {

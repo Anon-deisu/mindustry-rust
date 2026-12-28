@@ -222,8 +222,15 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         _definition: &UnitType,
         target: &crate::entities::UnitRef,
     ) -> Result<(), CommandError> {
-        payload_calls::picked_unit_payload(self.world, self.units, self.frame, carrier, target)
-            .map_err(|error| CommandError::Operation(error.to_string()))
+        payload_calls::picked_unit_payload(
+            self.world,
+            self.units,
+            self.combat,
+            self.frame,
+            carrier,
+            target,
+        )
+        .map_err(|error| CommandError::Operation(error.to_string()))
     }
     fn can_pickup_build_payload(
         &self,

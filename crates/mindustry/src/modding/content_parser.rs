@@ -521,7 +521,7 @@ impl ContentParser {
                         .ok_or("Missing team entry owner")??;
                 }
                 _ => {
-                    let value = unlockable_mut_with_registry(world, units, &target, registry)?;
+                    let value = unlockable_mut(world, units, &target)?;
                     // Replacements preserve the definition's original mod ownership.
                     value.minfo.source_file = Some(file.to_owned());
                     read_metadata(value, &mut fields)?;
@@ -1771,43 +1771,10 @@ pub(crate) fn unlockable_mut<'a>(
         }
         PatchTarget::Other(key) => *key,
     };
-    Ok(match key.content_type {
-        ContentType::Item => &mut world.items[key.id as usize].unlockable,
-        ContentType::Liquid => &mut world.liquids[key.id as usize].unlockable,
-        ContentType::Status => {
-            &mut units.ok_or("Missing status owner")?.status_effects[key.id as usize].unlockable
-        }
-        _ => {
-            return Err(format!(
-                "{} content metadata owner has not been ported",
-                key.content_type
-            ));
-        }
-    })
-}
-
-pub(crate) fn unlockable_mut_with_registry<'a>(
-    world: &'a mut World,
-    units: Option<&'a mut UnitWorld>,
-    target: &PatchTarget,
-    _registry: &ContentRegistry,
-) -> Result<&'a mut UnlockableContent, String> {
-    let key = match target {
-        PatchTarget::Block(reference) => {
-            return Ok(&mut world.resolve_block_mut(reference).content);
-        }
-        PatchTarget::Other(key) => *key,
-    };
     match key.content_type {
         ContentType::Unit => {
             let units = units.ok_or("Missing unit owner")?;
-            let unit = units
-                .unit_types
-                .get_mut(&key.id)
-                .ok_or("Missing UnitType")?;
-            Ok(&mut Arc::get_mut(unit)
-                .ok_or("UnitType has retained owners")?
-                .unlockable)
+            Ok(&mut units.canonical_unit_type_mut(key.id)?.unlockable)
         }
         ContentType::Weather | ContentType::Team => Err(format!(
             "{} metadata is owned by ContentRegistry",
@@ -1906,13 +1873,17 @@ pub(crate) fn initialize_post(
         PatchTarget::Block(reference) => {
             super::block_content::post_init(world, reference, units)?;
         }
+        PatchTarget::Other(key) if key.content_type == ContentType::Unit => units
+            .ok_or("Missing unit owner")?
+            .canonical_unit_type_mut(key.id)?
+            .post_init(),
         PatchTarget::Other(key) if key.content_type == ContentType::Weather => registry
             .with_weather_mut(key.id, |weather| weather.unlockable.post_init())
             .ok_or("Missing weather owner")?,
         PatchTarget::Other(key) if key.content_type == ContentType::Team => registry
             .with_team_entry_mut(key.id, |entry| entry.unlockable.post_init())
             .ok_or("Missing team entry owner")?,
-        _ => unlockable_mut_with_registry(world, units, target, registry)?.post_init(),
+        _ => unlockable_mut(world, units, target)?.post_init(),
     }
     Ok(())
 }
@@ -1964,17 +1935,9 @@ pub(crate) fn initialize_init(
                 );
             }
         }
-        ContentType::Unit => {
-            let unit = Arc::get_mut(
-                units
-                    .ok_or("Missing unit owner")?
-                    .unit_types
-                    .get_mut(&key.id)
-                    .ok_or("Missing UnitType")?,
-            )
-            .ok_or("UnitType has retained owners")?;
-            unit.init_path_type();
-        }
+        // UnitType.init runs after bullet registration in the progression or
+        // patch pass. It determines leg/naval movement before caching path types.
+        ContentType::Unit => {}
         // Planet and SectorPreset initialization is performed by the canonical
         // campaign progression pass after all mod fields and research links
         // have been resolved. Their constructor-time sector ownership is

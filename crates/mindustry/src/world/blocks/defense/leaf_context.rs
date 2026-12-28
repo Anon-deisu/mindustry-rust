@@ -32,6 +32,7 @@ use crate::{
 /// explicitly supplied by each leaf operation, so self-healing never requires a copied body.
 pub struct LeafRuntimeContext<'a, 'b, 'frame, 'services> {
     pub core: &'a mut BlockUnitWorldContext<'b, 'frame, 'services>,
+    pub detached_unit: Option<&'a mut Unit>,
     pub delta: f32,
 }
 
@@ -268,26 +269,30 @@ impl BaseShieldContext for LeafRuntimeContext<'_, '_, '_, '_> {
         }
     }
     fn absorb_bullet(&mut self, id: EntityId) -> std::io::Result<()> {
-        self.core.combat.absorb_with_units(
-            id,
-            self.core.world,
-            &mut UnitCombatAccess::new(self.core.units),
-            self.core.frame,
-        )
+        let mut access = UnitCombatAccess::new(self.core.units);
+        if let Some(holder) = self.detached_unit.as_deref_mut() {
+            self.core.combat.absorb_with_owner(
+                id, self.core.world, &mut access, holder, self.core.frame,
+            )
+        } else {
+            self.core.combat.absorb_with_units(
+                id, self.core.world, &mut access, self.core.frame,
+            )
+        }
     }
     fn nearby_enemies(&self, team: TeamId, x: f32, y: f32, range: f32) -> Vec<UnitRef> {
         self.core.units.enemy_units_in_rect(
             self.core.world,
             team,
             Rect::new(x - range, y - range, range * 2.0, range * 2.0),
-            None,
+            self.detached_unit.as_deref(),
         )
     }
     fn unit(&self, reference: &UnitRef) -> BaseShieldUnit {
         let unit = self
             .core
             .units
-            .resolve_ref(self.core.world, reference, None);
+            .resolve_ref(self.core.world, reference, self.detached_unit.as_deref());
         BaseShieldUnit {
             x: unit.x,
             y: unit.y,
@@ -300,22 +305,25 @@ impl BaseShieldContext for LeafRuntimeContext<'_, '_, '_, '_> {
             self.core.combat,
             self.core.frame,
             reference,
-            None,
+            self.detached_unit.as_deref_mut(),
         )
     }
     fn repel_unit(&mut self, reference: &UnitRef, dx: f32, dy: f32) {
         let definition = self.core.units.unit_type_ref(
             self.core
                 .units
-                .resolve_ref(self.core.world, reference, None)
+                .resolve_ref(self.core.world, reference, self.detached_unit.as_deref())
                 .type_id,
         );
-        self.core
-            .units
-            .with_unit_ref_mut(self.core.world, reference, |unit, world| {
-                unit.vel.set_zero();
-                unit.move_by(&definition, world, dx, dy);
-            });
+        let repel = |unit: &mut Unit, world: &mut crate::core::World| {
+            unit.vel.set_zero();
+            unit.move_by(&definition, world, dx, dy);
+        };
+        if let Some(holder) = self.detached_unit.as_deref_mut().filter(|u| u.reference == *reference) {
+            repel(holder, self.core.world);
+        } else {
+            self.core.units.with_unit_ref_mut(self.core.world, reference, repel);
+        }
     }
     fn chance_delta(&mut self, chance: f64, delta: f32) -> bool {
         Mathf::chance_delta(&mut self.core.world.rng, chance, delta)
@@ -324,7 +332,7 @@ impl BaseShieldContext for LeafRuntimeContext<'_, '_, '_, '_> {
         let unit = self
             .core
             .units
-            .resolve_ref(self.core.world, reference, None);
+            .resolve_ref(self.core.world, reference, self.detached_unit.as_deref());
         let (x, y) = (unit.x, unit.y);
         self.visual_effect("circleColorSpark", x, y, 0.0, Team::get(team as i32).color);
     }
@@ -427,12 +435,18 @@ impl ShockwaveContext for LeafRuntimeContext<'_, '_, '_, '_> {
     fn set_bullet_damage(&mut self, reference: &EntityHandle, damage: f32) {
         self.core.combat.captured_bullet_mut(reference).damage = damage;
     }
-    fn remove_bullet(&mut self, reference: &EntityHandle) -> std::io::Result<()> {
-        self.core.combat.remove_captured_bullet(
+    fn remove_bullet(
+        &mut self,
+        reference: &EntityHandle,
+        source: &mut Building,
+    ) -> std::io::Result<()> {
+        self.core.combat.remove_captured_bullet_detached(
             self.core.world,
             reference,
-            &mut UnitCombatAccess::new(self.core.units),
+            UnitCombatAccess::new(self.core.units),
             self.core.frame,
+            self.detached_unit.as_deref_mut(),
+            Some(source),
         )
     }
     fn effect(&mut self, name: &str, x: f32, y: f32, rotation: f32, color: Color) {
@@ -466,7 +480,7 @@ impl ShockwaveContext for LeafRuntimeContext<'_, '_, '_, '_> {
             self.core.world,
             self.core.units,
             Trigger::ShockwaveTowerUse,
-            None,
+            self.detached_unit.as_deref_mut(),
             Some(source),
         )
     }
@@ -569,7 +583,7 @@ impl RegenContext for LeafRuntimeContext<'_, '_, '_, '_> {
             self.core.frame,
             &reference,
             amount,
-            None,
+            self.detached_unit.as_deref_mut(),
             Some(source),
         )?;
         let time = self.core.world.time;

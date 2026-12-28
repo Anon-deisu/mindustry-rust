@@ -451,6 +451,8 @@ pub struct Mods {
     requires_reload: bool,
     /// Mirrors Vars.skipModCode for script loading.
     skip_mod_code: bool,
+    headless: bool,
+    file_tree: Option<FileTree>,
 }
 
 impl Mods {
@@ -465,6 +467,8 @@ impl Mods {
             new_imports: Vec::new(),
             requires_reload: false,
             skip_mod_code: false,
+            headless: false,
+            file_tree: None,
         }
     }
     pub fn get_mod(&self, name: &str) -> Option<&LoadedMod> {
@@ -800,6 +804,8 @@ impl Mods {
         options: &ModLoadOptions<'_>,
     ) -> io::Result<ModLoadReport> {
         self.skip_mod_code = options.skip_mod_code;
+        self.headless = options.headless;
+        self.file_tree = None;
         fs::create_dir_all(&self.directory)?;
         let mut report = ModLoadReport::default();
         let mut candidates = Vec::new();
@@ -989,6 +995,7 @@ impl Mods {
             }
         }
         self.bundles = bundles;
+        self.file_tree = Some(tree.clone());
         Ok(())
     }
     pub fn content_load_runs(&self) -> io::Result<(Vec<ContentLoadRun>, Vec<String>)> {
@@ -1117,6 +1124,8 @@ impl Mods {
     ) -> io::Result<ModLoadReport> {
         use super::content_parser::{ContentParser, unlockable_mut};
         let (runs, warnings) = self.content_load_runs()?;
+        registry.mod_headless = self.headless;
+        registry.mod_sound_tree = self.file_tree.clone();
         let mut report = ModLoadReport {
             warnings,
             failures: Vec::new(),
@@ -1267,10 +1276,16 @@ impl Mods {
         // modules and the consumer filters must see the final item/liquid set.
         world.item_count = world.items.len();
         world.liquid_count = world.liquids.len();
+        let mut pending_blocks = self.pending_block_ids();
+        pending_blocks.extend(
+            world
+                .logistics
+                .pending_content_initialization
+                .iter()
+                .map(|reference| reference.object_id()),
+        );
         world.blocks.for_each_active_mut(|block| {
-            if !self.pending_initialization.iter().any(|(_, target)| matches!(target,
-                super::data_patcher::PatchTarget::Block(reference) if reference == &block.reference()
-            )) {
+            if !pending_blocks.contains(&block.object_id()) {
                 super::data_patcher::check_content_array_capacity(
                     block,
                     &world.logistics,
@@ -1283,6 +1298,16 @@ impl Mods {
         world.processors.register_blocks(&world.blocks, registry);
         Ok(report)
     }
+    fn pending_block_ids(&self) -> HashSet<u64> {
+        self.pending_initialization
+            .iter()
+            .filter_map(|(_, target)| match target {
+                super::data_patcher::PatchTarget::Block(reference) => Some(reference.object_id()),
+                super::data_patcher::PatchTarget::Other(_) => None,
+            })
+            .collect()
+    }
+
     /// The original init pass is separate from ContentLoader's global postInit pass.
     pub fn initialize_content(
         &mut self,
@@ -1291,17 +1316,16 @@ impl Mods {
         registry: &mut crate::content::ContentRegistry,
         combat: Option<&CombatWorld>,
     ) -> io::Result<ModLoadReport> {
+        let mut pending_blocks = self.pending_block_ids();
         let mut pending: Vec<_> = std::mem::take(&mut self.pending_initialization)
             .into_iter()
             .map(|(run, target)| (Some(run), target))
             .collect();
-        // These built-in transport/campaign objects have not run Block.init yet. Merge
-        // them with their possible no-type Mod overrides, keeping one init of
-        // each original object after all declarations and field assignments.
+        // A no-type override edits the same built-in object. Run Block.init once
+        // per object after all declarations and deferred field assignments.
         for reference in std::mem::take(&mut world.logistics.pending_content_initialization) {
-            let target = super::data_patcher::PatchTarget::Block(reference);
-            if !pending.iter().any(|(_, queued)| queued == &target) {
-                pending.push((None, target));
+            if pending_blocks.insert(reference.object_id()) {
+                pending.push((None, super::data_patcher::PatchTarget::Block(reference)));
             }
         }
         pending.sort_by_key(|(_, target)| {
@@ -1309,13 +1333,6 @@ impl Mods {
             (key.content_type as u8, key.id)
         });
         let mut report = ModLoadReport::default();
-        let pending_blocks: HashSet<_> = pending
-            .iter()
-            .filter_map(|(_, target)| match target {
-                super::data_patcher::PatchTarget::Block(reference) => Some(reference.clone()),
-                super::data_patcher::PatchTarget::Other(_) => None,
-            })
-            .collect();
         for (run, target) in pending {
             if let Err(message) = super::content_parser::initialize_init(
                 world,
@@ -1345,7 +1362,7 @@ impl Mods {
         // Reapply those existing consumers at the final-content init boundary:
         // merely resizing false entries misses mod flammable/coolant items.
         world.blocks.for_each_active_mut(|block| {
-            if !pending_blocks.contains(&block.reference()) {
+            if !pending_blocks.contains(&block.object_id()) {
                 block.apply_consumers(&world.items, &world.liquids);
             }
         });
@@ -1457,16 +1474,23 @@ mod tests {
     #[test]
     fn deferred_mod_init_registers_the_builder_in_the_live_content_table() {
         use crate::{
-            content::{Bullets, ContentRegistry},
+            content::{Bullets, ContentRegistry, Items},
             core::{Logic, World},
             entities::bullet::BulletDefinition,
-            world::{Block, BlockClass, BlockStore, blocks::defense::runtime::DefenseBlock},
+            world::{
+                Block, BlockClass, BlockStore,
+                blocks::{
+                    defense::runtime::DefenseBlock, payloads::PayloadDefinition,
+                    units::UnitDefinition,
+                },
+            },
         };
 
         let root = std::env::temp_dir().join(format!("mindustry-mods-{}", uuid::Uuid::new_v4()));
         let folder = root.join("mods/owner");
         let content = folder.join("content/blocks");
         fs::create_dir_all(&content).unwrap();
+        fs::create_dir_all(folder.join("content/units")).unwrap();
         fs::write(folder.join("mod.json"), r#"{"name":"owner"}"#).unwrap();
         fs::write(
             content.join("builder.json"),
@@ -1476,6 +1500,12 @@ mod tests {
         fs::write(
             content.join("driver.json"),
             r#"{"type":"MassDriver","bullet":{"speed":6,"damage":27}}"#,
+        )
+        .unwrap();
+        fs::write(content.join("factory.json"), r#"{"type":"UnitFactory"}"#).unwrap();
+        fs::write(
+            folder.join("content/units/worker.json"),
+            r#"{"name":"Worker","requirements":{"block":"factory","time":41,"requirements":["copper/8"]}}"#,
         )
         .unwrap();
         let mut mods = Mods::new(root.join("mods"), root.join("cache"));
@@ -1496,14 +1526,35 @@ mod tests {
         let mut blocks = BlockStore::new();
         let air = registry.register(ContentType::Block, "air").unwrap();
         registry.bind_block(blocks.declare(Block::new(air, "air"), BlockClass::AirBlock));
-        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 0);
+        let items = Items::load(&mut registry).unwrap().all;
+        let mut world = World::new(blocks, items.len(), 0);
+        world.items = items;
+        let id = registry
+            .register(ContentType::Block, "stock-factory")
+            .unwrap();
+        let stock = crate::modding::block_content::install(
+            &mut world,
+            BlockClass::UnitFactory,
+            id,
+            "stock-factory",
+            None,
+        )
+        .unwrap();
+        registry.bind_block(stock.clone());
+        world
+            .logistics
+            .pending_content_initialization
+            .push(stock.clone());
+        let mut logic = Logic::new(world, Vec::new(), 0);
         Bullets::load(&mut logic.combat);
+        let mut bundle = crate::ui::Bundle::default();
+        bundle.put("unit.owner-worker.name", "Localized Worker");
         let prepared = mods
             .prepare_content_with_bundle(
                 &mut logic.world,
                 Some(&mut logic.units),
                 &mut registry,
-                Some(&mut crate::ui::Bundle::default()),
+                Some(&mut bundle),
                 Some(&mut logic.combat),
             )
             .unwrap();
@@ -1515,7 +1566,13 @@ mod tests {
         let bolt = &logic.combat.bullet_types[bolt as usize];
         assert!(matches!(bolt, BulletDefinition::MassDriver(_)));
         assert_eq!((bolt.damage, bolt.speed), (27.0, 6.0));
-        assert!(logic.units.unit_types.is_empty());
+        assert!(logic.world.resolve_block(&stock).item_filter.is_empty());
+        let worker = registry.id(ContentType::Unit, "owner-worker").unwrap();
+        assert_eq!(
+            logic.units.unit_type(worker).localized_name,
+            "Localized Worker"
+        );
+        assert_eq!(logic.units.unit_types.len(), 1);
 
         let initialized = mods
             .initialize_content(
@@ -1526,6 +1583,21 @@ mod tests {
             )
             .unwrap();
         assert!(initialized.failures.is_empty(), "{initialized:?}");
+        assert_eq!(
+            logic.world.resolve_block(&stock).item_filter.len(),
+            logic.world.items.len()
+        );
+        let factory =
+            registry.block_reference(registry.id(ContentType::Block, "owner-factory").unwrap());
+        let factory = logic.world.payloads.definitions[&factory.object_id()].borrow();
+        let PayloadDefinition::Units(UnitDefinition::Factory(factory)) = &*factory else {
+            unreachable!()
+        };
+        assert_eq!(
+            (factory.plans[0].unit, factory.plans[0].time),
+            (worker, 41.0)
+        );
+        assert_eq!(factory.capacities[Items::COPPER as usize], 16);
         let builder =
             registry.block_reference(registry.id(ContentType::Block, "owner-builder").unwrap());
         let definition = logic.world.defense.blocks[&builder.object_id()].borrow();
@@ -1539,7 +1611,7 @@ mod tests {
             logic.world.processors.registry.id(ContentType::Unit, name),
             Some(id)
         );
-        assert_eq!(logic.units.content_unit_count, 1);
+        assert_eq!(logic.units.content_unit_count, 2);
         let unit = logic.units.unit_type(id);
         assert_eq!((unit.build_speed, unit.build_range), (2.5, 168.0));
         assert!(unit.internal && unit.hidden);

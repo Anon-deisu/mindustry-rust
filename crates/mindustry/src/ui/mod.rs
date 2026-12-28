@@ -659,6 +659,18 @@ impl Ui {
             None
         }
     }
+    pub fn input_editor_selection(
+        &mut self,
+        event: &UiInput,
+        world: &crate::core::World,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
+    ) -> std::io::Result<Option<Vec<UiAction>>> {
+        Ok(self
+            .editor
+            .input_selection(event, world, &self.styles, metrics, assets)?
+            .map(|commands| commands.into_iter().map(UiAction::TextFieldCommand).collect()))
+    }
     pub fn input_editor(
         &mut self,
         event: UiInput,
@@ -666,8 +678,13 @@ impl Ui {
         combat: &mut crate::entities::CombatWorld,
         access: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
     ) -> std::io::Result<Vec<UiAction>> {
         if let Some(actions) = self.input_overlay(&event) {
+            return Ok(actions);
+        }
+        if let Some(actions) = self.input_editor_selection(&event, world, metrics, assets)? {
             return Ok(actions);
         }
         Ok(self
@@ -677,10 +694,16 @@ impl Ui {
             .map(UiAction::EditorCommand)
             .collect())
     }
-    pub fn draw_editor(&self, list: &mut DrawList, world: &crate::core::World) {
+    pub fn draw_editor(
+        &mut self,
+        list: &mut DrawList,
+        world: &crate::core::World,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
+    ) {
         if self.editor.shown {
             list.z = crate::graphics::Layer::MAX + 1.0;
-            self.editor.draw(list, world, &self.bundle, &self.styles);
+            self.editor.draw(list, world, &self.bundle, &self.styles, metrics, assets);
         }
     }
     pub fn input_schematics(
@@ -975,6 +998,7 @@ impl Ui {
         self.database.resize(width, height, scale);
         self.about.resize(width, height, scale);
         self.custom.resize(width, height, scale);
+        self.editor.mobile = self.menu.platform.mobile;
         self.editor.resize(width, height, scale);
         self.editor_maps.resize(width, height, scale);
         self.wave_info.resize(width, height, scale);
@@ -1134,6 +1158,12 @@ impl Ui {
             .set_world_size(world.width(), world.height());
     }
     pub fn has_dialog(&self) -> bool {
+        self.editor.shown || self.has_other_dialog()
+    }
+    pub fn editor_selection_active(&self) -> bool {
+        self.editor.selection_active() && !self.has_other_dialog()
+    }
+    fn has_other_dialog(&self) -> bool {
         self.content_info.shown
             || self.database.shown
             || self.loading.captures_input()
@@ -1148,7 +1178,6 @@ impl Ui {
             || self.about.shown
             || self.custom.shown()
             || self.game_rules.shown
-            || self.editor.shown
             || self.editor_maps.shown()
             || self.wave_info.shown
             || self.editor.processors.shown

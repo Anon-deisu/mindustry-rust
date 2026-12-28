@@ -245,7 +245,14 @@ impl DirectionBridge {
     }
 }
 
-pub(super) fn bridge_line(draw: &mut DrawList, color: Color, x: f32, y: f32, axis: [i32; 2], length: i32) {
+pub(super) fn bridge_line(
+    draw: &mut DrawList,
+    color: Color,
+    x: f32,
+    y: f32,
+    axis: [i32; 2],
+    length: i32,
+) {
     let [dx, dy] = axis.map(|component| component as f32);
     let start = TILE_SIZE / 2.0 + 2.0;
     let end = length as f32 * TILE_SIZE;

@@ -200,7 +200,7 @@ pub fn control(
             if super::payload_control::is_payload_unit(units, id) {
                 std::mem::swap(&mut world.processors, runtime);
                 let result = if p1.bool() {
-                    super::payload_control::take_unit(world, units, frame, id)
+                    super::payload_control::take_unit(world, units, combat, frame, id)
                 } else {
                     super::payload_control::take_building(world, units, combat, frame, id)
                 };
@@ -211,13 +211,9 @@ pub fn control(
         }
         LUnitControl::PayEnter => {
             std::mem::swap(&mut world.processors, runtime);
-            let result = super::payload_control::enter(world, units, frame, id);
+            let result = super::payload_control::enter(world, units, combat, frame, reference);
             std::mem::swap(&mut world.processors, runtime);
-            if let Some(task) = result? {
-                world
-                    .app_tasks
-                    .post(crate::entities::application_tasks::ApplicationTask::PayloadUnitId(task));
-            }
+            result?;
         }
         LUnitControl::Build => {
             let plan = logic_ai(world, units, reference).plan.clone();

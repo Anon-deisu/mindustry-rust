@@ -111,6 +111,7 @@ pub fn run_turret_shot(
                     units,
                     frame,
                     cheating,
+                    None,
                 );
                 if result.is_ok() {
                     state.barrel_counter = previous;
@@ -149,6 +150,7 @@ pub fn run_payload_turret_shot(
         units,
         frame,
         cheating,
+        None,
     );
     if result.is_ok() {
         state.barrel_counter = previous;
@@ -377,100 +379,6 @@ impl TurretRuntime {
         let building = &world.buildings[&building_id];
         world.defense.turrets.states[&building_id].sync_control_unit(building, world, units)
     }
-    fn update_point(
-        world: &mut World,
-        combat: &mut CombatWorld,
-        units: &mut UnitWorld,
-        frame: &mut UnitFrameContext<'_, '_>,
-        id: EntityId,
-        delta: f32,
-    ) -> std::io::Result<()> {
-        let mut building = world.buildings.remove(&id).unwrap();
-        if building.sleeping {
-            super::super::runtime::finish_building_update(world, building);
-            return Ok(());
-        }
-        let config = world.defense.turrets.point_blocks[&building.block.object_id()].clone();
-        let mut state = world.defense.turrets.point_states.remove(&id).unwrap();
-        building.update_time_scale(delta);
-        let mut consumption = ConsumptionState::base(&building);
-        consumption.should_consume = state.should_consume(&building);
-        consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
-        building.update_consumption(
-            world.resolve_block(&building.block),
-            delta,
-            consumption,
-            ConsumerContext {
-                items: &world.items,
-                liquids: &world.liquids,
-            },
-        );
-        let mut events = Vec::new();
-        let result = if building.enabled || !world.resolve_block(&building.block).no_update_disabled
-        {
-            state.update_tile(
-                &config,
-                &mut building,
-                world,
-                combat,
-                units,
-                frame,
-                delta,
-                &mut events,
-            )
-        } else {
-            Ok(())
-        };
-        world.defense.turrets.events.append(&mut events);
-        world.defense.turrets.point_states.insert(id, state);
-        super::super::runtime::finish_building_update(world, building);
-        result
-    }
-    fn update_tractor(
-        world: &mut World,
-        combat: &mut CombatWorld,
-        units: &mut UnitWorld,
-        frame: &mut UnitFrameContext<'_, '_>,
-        id: EntityId,
-        delta: f32,
-    ) -> std::io::Result<()> {
-        let mut building = world.buildings.remove(&id).unwrap();
-        let config = world.defense.turrets.tractor_blocks[&building.block.object_id()].clone();
-        let mut state = world.defense.turrets.tractor_states.remove(&id).unwrap();
-        building.update_time_scale(delta);
-        let mut consumption = ConsumptionState::base(&building);
-        consumption.should_consume = state.should_consume(&building);
-        consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
-        building.update_consumption(
-            world.resolve_block(&building.block),
-            delta,
-            consumption,
-            ConsumerContext {
-                items: &world.items,
-                liquids: &world.liquids,
-            },
-        );
-        let mut events = Vec::new();
-        let result = if building.enabled || !world.resolve_block(&building.block).no_update_disabled
-        {
-            state.update_tile(
-                &config,
-                &mut building,
-                world,
-                combat,
-                units,
-                frame,
-                delta,
-                &mut events,
-            )
-        } else {
-            Ok(())
-        };
-        world.defense.turrets.events.append(&mut events);
-        world.defense.turrets.tractor_states.insert(id, state);
-        super::super::runtime::finish_building_update(world, building);
-        result
-    }
     pub fn control_shoot_target(
         world: &mut World,
         units: &mut UnitWorld,
@@ -560,7 +468,7 @@ impl TurretRuntime {
         if let Some((target, bullet)) = target.zip(bullet) {
             // Original control first gates player/ammo, then targetPosition
             // reads the same supplied object. No lookup occurs on gated paths.
-            let target = entity_target_snapshot(target, world, units, combat, None, Some(building));
+            let target = entity_target_snapshot(target, world, units, combat, None, Some(building), None);
             let bullet = &combat.bullet_types[bullet as usize];
             let offset = if config.accurate_delay && !config.move_while_charging {
                 Vec2::new(
@@ -1223,55 +1131,91 @@ impl TurretRuntime {
         id: EntityId,
         delta: f32,
     ) -> std::io::Result<()> {
-        if world.defense.turrets.standalone_states.contains_key(&id) {
-            let building = world.buildings.get_mut(&id).unwrap();
-            if !building.sleeping {
-                building.update_time_scale(delta);
-                let mut consumption = ConsumptionState::base(building);
-                consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
-                building.update_consumption(
-                    world.blocks.resolve(&building.block),
-                    delta,
-                    consumption,
-                    ConsumerContext {
-                        items: &world.items,
-                        liquids: &world.liquids,
-                    },
-                );
-            }
+        if world.buildings[&id].sleeping {
             return Ok(());
-        }
-        if world
-            .defense
-            .turrets
-            .tractor_blocks
-            .contains_key(&world.buildings[&id].block.object_id())
-        {
-            return Self::update_tractor(world, combat, units, frame, id, delta);
-        }
-        if world
-            .defense
-            .turrets
-            .point_blocks
-            .contains_key(&world.buildings[&id].block.object_id())
-        {
-            return Self::update_point(world, combat, units, frame, id, delta);
         }
         let mut building = world.buildings.remove(&id).unwrap();
-        if building.sleeping {
-            super::super::runtime::finish_building_update(world, building);
+        let mut state = world.defense.detach_payload_state(id);
+        let result = Self::update_detached(
+            world, combat, units, frame, &mut building, &mut state, delta, None,
+        );
+        world.defense.restore_payload_state(id, state);
+        super::super::runtime::finish_building_update(world, building);
+        result
+    }
+
+    /// The same concrete subclass fields move with a carried turret. A payload
+    /// updates in place, without entering the world's building or update groups.
+    pub(crate) fn update_detached(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut UnitWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        building: &mut Building,
+        state: &mut super::super::runtime::DefensePayloadState,
+        delta: f32,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<()> {
+        if let Some(turret) = &mut state.turret {
+            return Self::update_turret(
+                world, combat, units, frame, building, turret, delta, detached_unit,
+            );
+        }
+
+        building.update_time_scale(delta);
+        let mut consumption = ConsumptionState::base(building);
+        consumption.should_consume = state.should_consume(world, units, building);
+        consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
+        let block = world.resolve_block(&building.block);
+        building.update_consumption(
+            block,
+            delta,
+            consumption,
+            ConsumerContext {
+                items: &world.items,
+                liquids: &world.liquids,
+            },
+        );
+        if state.standalone.is_some() || (!building.enabled && block.no_update_disabled) {
             return Ok(());
         }
+
+        let mut events = Vec::new();
+        let key = building.block.object_id();
+        let result = if let Some(point) = &mut state.point {
+            let config = world.defense.turrets.point_blocks[&key].clone();
+            point.update_tile(
+                &config, building, world, combat, units, frame, delta, &mut events, detached_unit,
+            )
+        } else {
+            let config = world.defense.turrets.tractor_blocks[&key].clone();
+            state.tractor.as_mut().unwrap().update_tile(
+                &config, building, world, combat, units, frame, delta, &mut events, detached_unit,
+            )
+        };
+        world.defense.turrets.events.append(&mut events);
+        result
+    }
+
+    fn update_turret(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut UnitWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        building: &mut Building,
+        state: &mut TurretBuild,
+        delta: f32,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<()> {
         let definition = world.defense.turrets.blocks[&building.block.object_id()].clone();
         let config_guard = definition.borrow();
         let config = &*config_guard;
-        let mut state = world.defense.turrets.states.remove(&id).unwrap();
         let cheating = frame.state.rules.teams.get(building.team).cheat;
         if let TurretDefinition::Item(item) = config {
             if cheating && state.ammo.is_empty() {
                 if let Some(&(item_id, _)) = item.ammo_types.first() {
                     item.handle_item(
-                        &mut state,
+                        state,
                         item_id,
                         world.items[item_id as usize].name == "pyratite",
                     );
@@ -1279,8 +1223,8 @@ impl TurretRuntime {
             }
         }
         building.update_time_scale(delta);
-        let mut consumption = ConsumptionState::base(&building);
-        consumption.should_consume = state.should_consume(config, &building);
+        let mut consumption = ConsumptionState::base(building);
+        consumption.should_consume = state.should_consume(config, building);
         consumption.cheating = cheating;
         if config.heat_requirement > 0.0 {
             consumption.efficiency_scale = (state.heat_req / config.heat_requirement)
@@ -1291,31 +1235,11 @@ impl TurretRuntime {
             items: &world.items,
             liquids: &world.liquids,
         };
-        let inputs = match config {
-            TurretDefinition::PayloadAmmo(config) => {
-                let TurretSpecialState::PayloadAmmo(state) = &state.special else {
-                    unreachable!()
-                };
-                crate::world::consumers::ConsumptionInputs {
-                    payload_inventory: Some(state.payloads.clone()),
-                    payload_filters: if world.resolve_block(&building.block).consumers.iter().any(
-                        |consumer| {
-                            matches!(
-                                &*consumer.borrow(),
-                                crate::world::consumers::Consumer::PayloadFilter(_)
-                            )
-                        },
-                    ) {
-                        Vec::new()
-                    } else {
-                        vec![config.ammo_keys.clone()]
-                    },
-                    ..crate::world::consumers::ConsumptionInputs::default()
-                }
-            }
-            _ => crate::world::consumers::ConsumptionInputs::default(),
-        };
-        if matches!(config, TurretDefinition::Item(_)) {
+        let mut inputs = crate::world::consumers::ConsumptionInputs::default();
+        if let TurretSpecialState::PayloadAmmo(payload) = &state.special {
+            inputs.payload_inventory = Some(payload.payloads.clone());
+            consumption.turret_ammo_ready = payload.payloads.any();
+        } else if matches!(config, TurretDefinition::Item(_)) {
             consumption.turret_ammo_ready = state
                 .ammo
                 .last()
@@ -1332,6 +1256,7 @@ impl TurretRuntime {
         drop(config_guard);
         let enabled = building.enabled || !world.resolve_block(&building.block).no_update_disabled;
         let mut context = TurretContext {
+            detached_unit,
             world,
             combat,
             units,
@@ -1342,8 +1267,8 @@ impl TurretRuntime {
 
         let result = if enabled {
             state
-                .update_tile(&definition, &mut building, &mut context)
-                .map(|()| state.update_special(&definition, &mut building, &mut context))
+                .update_tile(&definition, building, &mut context)
+                .map(|()| state.update_special(&definition, building, &mut context))
         } else {
             Ok(())
         };
@@ -1353,13 +1278,12 @@ impl TurretRuntime {
             .turrets
             .events
             .append(&mut state.events);
-        context.world.defense.turrets.states.insert(id, state);
-        super::super::runtime::finish_building_update(context.world, building);
         result
     }
 }
 
 struct TurretContext<'a, 'frame, 'services> {
+    detached_unit: Option<&'a mut crate::entities::Unit>,
     world: &'a mut World,
     combat: &'a mut CombatWorld,
     units: &'a mut UnitWorld,
@@ -1412,7 +1336,17 @@ fn entity_target_snapshot(
     combat: &CombatWorld,
     viewer: Option<TeamId>,
     detached: Option<&Building>,
+    detached_unit: Option<&crate::entities::Unit>,
 ) -> TargetSnapshot {
+    let resolve_building = |reference: &crate::world::BuildingRef| {
+        world.resolve_building_ref_with_detached(
+            units,
+            reference,
+            detached.as_slice(),
+            detached_unit.as_slice(),
+            &[],
+        )
+    };
     match target {
         WeaponTargetRef::Bullet(reference) => {
             let bullet = combat.captured_bullet_ref(reference);
@@ -1425,7 +1359,7 @@ fn entity_target_snapshot(
             }
         }
         WeaponTargetRef::Unit(reference) => {
-            let unit = units.resolve_ref(world, reference, None);
+            let unit = units.resolve_ref(world, reference, detached_unit);
             let valid = if unit.entity_kind == crate::type_::UnitEntityKind::Block {
                 let proxy = units
                     .block_units
@@ -1433,7 +1367,7 @@ fn entity_target_snapshot(
                     .find(|proxy| proxy.unit.reference == *reference)
                     .unwrap();
                 proxy.tile.as_ref().is_some_and(|reference| {
-                    world.building_is_valid(world.resolve_building_ref(units, reference, detached))
+                    world.building_is_valid(resolve_building(reference))
                 })
             } else {
                 unit.is_valid()
@@ -1450,7 +1384,7 @@ fn entity_target_snapshot(
             }
         }
         WeaponTargetRef::Building(reference) => {
-            let building = world.resolve_building_ref(units, reference, detached);
+            let building = resolve_building(reference);
             TargetSnapshot {
                 position: Vec2::new(building.x, building.y),
                 delta: Vec2::ZERO,
@@ -1490,6 +1424,7 @@ impl TurretContext<'_, '_, '_> {
                 self.combat,
                 Some(viewer),
                 Some(detached),
+                self.detached_unit.as_deref(),
             )),
             TurretTargetId::Fire(id) => self.world.fires.by_id.get(id).map(|fire| TargetSnapshot {
                 position: Vec2::new(fire.x, fire.y),
@@ -1527,9 +1462,9 @@ impl TurretContext<'_, '_, '_> {
                 range * 2.0,
                 range * 2.0,
             ),
-            None,
+            self.detached_unit.as_deref(),
         ) {
-            let unit = self.units.resolve_ref(self.world, &reference, None);
+            let unit = self.units.resolve_ref(self.world, &reference, self.detached_unit.as_deref());
             let def = self.units.unit_type(unit.type_id);
             if unit.dead
                 || unit.team == building.team
@@ -1558,7 +1493,7 @@ impl TurretContext<'_, '_, '_> {
                     unit.y,
                     self.world.time,
                     |reference| {
-                        let other = self.units.resolve_ref(self.world, reference, None);
+                        let other = self.units.resolve_ref(self.world, reference, self.detached_unit.as_deref());
                         (other.x, other.y, other.is_flying())
                     },
                 ) as f32
@@ -2050,7 +1985,7 @@ impl TurretBuild {
                 &mut crate::entities::UnitCombatAccess::new(context.units),
                 building,
                 false,
-                None,
+                context.detached_unit.as_deref_mut(),
             );
             self.heat_req = heat;
             self.side_heat = side_heat;
@@ -2373,6 +2308,7 @@ impl TurretBuild {
                         context.units,
                         context.frame,
                         context.cheating,
+                        context.detached_unit.as_deref_mut(),
                     );
                     std::mem::swap(&mut context.world.rng, random);
                     result
@@ -2406,6 +2342,7 @@ impl TurretBuild {
         units: &mut UnitWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         cheating: bool,
+        detached_unit: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<()> {
         let config_guard = config_handle.borrow();
         let config = &*config_guard;
@@ -2463,11 +2400,12 @@ impl TurretBuild {
         spawn.mover = shot.mover.clone();
         spawn.aim = self.target_pos;
         drop(config_guard);
-        let created = combat.create_with_building(
+        let created = combat.create_with_detached(
             world,
             spawn,
             &mut crate::entities::UnitCombatAccess::new(units),
-            building,
+            detached_unit,
+            Some(building),
             frame,
         )?;
         let config_guard = config_handle.borrow();

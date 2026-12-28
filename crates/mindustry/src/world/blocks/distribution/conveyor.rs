@@ -192,21 +192,25 @@ impl ConveyorBuild {
         item: ContentId,
         amount: i32,
     ) {
+        self.handle_stack_building(world.building_mut(position), item, amount);
+    }
+
+    pub(super) fn handle_stack_building(
+        &mut self,
+        building: &mut crate::world::Building,
+        item: ContentId,
+        amount: i32,
+    ) {
         let amount = amount.min((CAPACITY - self.len) as i32);
         for i in (0..amount).rev() {
             self.add(0);
             self.xs[0] = 0.0;
             self.ys[0] = i as f32 * ITEM_SPACE;
             self.ids[0] = item;
-            world
-                .building_mut(position)
-                .items
-                .as_mut()
-                .unwrap()
-                .add(item, 1);
+            building.items.as_mut().unwrap().add(item, 1);
         }
         // The Java override calls noSleep() after accepting a stack.
-        world.building_mut(position).no_sleep();
+        building.no_sleep();
     }
 
     pub fn remove_stack(
@@ -249,12 +253,22 @@ impl ConveyorBuild {
         item: ContentId,
         value: f64,
     ) {
+        self.set_item_amount_building(world.building_mut(position), item, value);
+    }
+
+    /// ConveyorBuild.setProp bypasses acceptStack's spacing limit.
+    pub(crate) fn set_item_amount_building(
+        &mut self,
+        building: &mut crate::world::Building,
+        item: ContentId,
+        value: f64,
+    ) {
         let amount = (value as i32).min(CAPACITY as i32);
-        let current = world.building(position).items.as_ref().unwrap().get(item);
+        let current = building.items.as_ref().unwrap().get(item);
         if current < amount {
-            self.handle_stack(world, position, item, amount - current);
+            self.handle_stack_building(building, item, amount - current);
         } else if amount >= 0 && current != amount {
-            self.remove_stack(world, position, item, current - amount);
+            self.remove_stack_from_building(building, item, current - amount);
         }
     }
 
@@ -392,7 +406,58 @@ impl ConveyorBuild {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::{Block, Building, blocks::distribution::runtime::LogisticsBlock};
     use std::io::Cursor;
+
+    #[test]
+    fn set_prop_bypasses_spacing_without_desynchronizing_items() {
+        let mut block = Block::new(1, "belt");
+        LogisticsBlock::Conveyor(Default::default()).apply(&mut block);
+        let mut building = Building::new(&block, 1, (1, 0), 0);
+        let mut state = ConveyorBuild {
+            min_item: 0.0,
+            ..Default::default()
+        };
+        assert_eq!(state.accept_stack(3), 0);
+        state.set_item_amount_building(&mut building, 0, 20.0);
+        assert_eq!(state.len, 3);
+        assert_eq!(building.items.as_ref().unwrap().get(0), 3);
+        assert_eq!(state.ys, [0.0, 0.4, 0.8]);
+        state.set_item_amount_building(&mut building, 0, 1.0);
+        assert_eq!(state.len, 1);
+        assert_eq!(building.items.as_ref().unwrap().get(0), 1);
+        building.sleep(60.0);
+        state.set_item_amount_building(&mut building, 0, 1.0);
+        state.set_item_amount_building(&mut building, 0, -1.0);
+        assert!(building.sleeping);
+        assert_eq!(state.len, 1);
+    }
+
+    #[test]
+    fn ordinary_and_armored_belts_cannot_replace_stack_conveyors() {
+        use crate::{
+            core::World,
+            world::{BlockClass, BlockStore, build::Build},
+        };
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let belt = blocks.declare(Block::new(1, "belt"), BlockClass::Conveyor);
+        let armored = blocks.declare(Block::new(2, "armored"), BlockClass::ArmoredConveyor);
+        let stack = blocks.declare(Block::new(3, "stack"), BlockClass::StackConveyor);
+        let mut world = World::new(blocks, 1, 0);
+        world.register_logistics_block(&belt, LogisticsBlock::Conveyor(Default::default()));
+        world.register_logistics_block(
+            &armored,
+            LogisticsBlock::ArmoredConveyor(Default::default()),
+        );
+        world.register_logistics_block(&stack, LogisticsBlock::StackConveyor(Default::default()));
+        let stack = world.resolve_block(&stack);
+        for reference in [belt, armored] {
+            let block = world.resolve_block(&reference);
+            assert!(!Build::can_replace(&world, block, stack));
+            assert!(Build::can_replace(&world, stack, block));
+        }
+    }
 
     #[test]
     fn negative_saved_length_does_not_consume_item_records() {

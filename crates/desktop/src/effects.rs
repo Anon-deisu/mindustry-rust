@@ -114,6 +114,27 @@ impl VisualEffects {
             enabled,
         );
     }
+    /// Flush at the source submission boundary. EffectSystem::create appends
+    /// immediate effects to the same live Groups.draw traversal.
+    pub fn emit_parts(
+        &mut self,
+        draw: &mut DrawList,
+        logic: &mut Logic,
+        view: Viewport,
+        enabled: bool,
+    ) {
+        for event in draw.drain_part_effects() {
+            self.emit_in_world(
+                PendingEffect::plain(event.effect, event.x, event.y, event.rotation, event.color),
+                &logic.world,
+                &logic.units,
+                &logic.combat,
+                &mut logic.effects,
+                view,
+                enabled,
+            );
+        }
+    }
     fn emit_in_world(
         &mut self,
         event: PendingEffect,
@@ -124,7 +145,7 @@ impl VisualEffects {
         view: Viewport,
         enabled: bool,
     ) {
-        // Environment callbacks can carry mod-provided inline effect names.
+        // Environment callbacks and parts can carry mod-provided inline effect names.
         // Resolve them through the same lazy ContentParser path used by
         // synchronous simulation effects instead of treating them as missing
         // merely because they have not rendered once yet.
@@ -284,9 +305,11 @@ impl VisualEffects {
                     y,
                     pitch,
                     volume,
+                    check_frame,
                 } => {
                     if let Some(audio) = audio {
-                        audio.play_at(id, x, y, pitch, volume.min(2.0));
+                        let sound = audio.sound_from_registry(id);
+                        audio.play_at_checked(sound, x, y, pitch, volume, check_frame);
                     }
                 }
                 CombatEvent::SoundGlobalId {
@@ -294,15 +317,17 @@ impl VisualEffects {
                     pitch,
                     volume,
                     pan,
+                    check_frame,
                 } => {
                     if let Some(audio) = audio {
+                        let sound = audio.sound_from_registry(id);
                         audio.play_sound(
-                            id,
+                            sound,
                             (volume * audio.sfx_volume).min(2.0),
                             pitch,
                             pan,
                             false,
-                            true,
+                            check_frame,
                         );
                     }
                 }
@@ -575,5 +600,66 @@ fn add_loop_at(
     if let Some(audio) = audio {
         let id = audio.sound_id(name);
         sound.add_loop(audio, id, x, y, volume, 1.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mindustry::{
+        content::{ContentRegistry, Liquids},
+        core::World,
+        entities::{
+            draw_group::DrawEntity,
+            part::{EffectSpawnerPart, PartParams},
+        },
+        world::{Block, BlockClass, BlockStore},
+    };
+
+    #[test]
+    fn draw_part_effects_join_the_current_draw_traversal_once() {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let liquids = Liquids::load(&mut ContentRegistry::new()).unwrap().all;
+        let mut world = World::new(blocks, 0, liquids.len());
+        world.liquids = liquids;
+        let mut logic = Logic::new(world, Vec::new(), 0);
+        let mut effects = VisualEffects::new(&mut logic);
+        let view = Viewport {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 100.0,
+        };
+        let mut draw = DrawList::new();
+        let part = EffectSpawnerPart {
+            effect_interval: 1.0,
+            ..Default::default()
+        };
+        let mut params = PartParams::default();
+        draw.begin_part_effects(1.0, 1.0, false);
+        part.draw(&params, &mut draw);
+        draw.end_part_effects();
+        effects.emit_parts(&mut draw, &mut logic, view, true);
+
+        let mut positions = Vec::new();
+        let group = logic.world.draw_entities.clone();
+        draw.begin_part_effects(1.0, 1.0, false);
+        group.each(|entity| {
+            let DrawEntity::Effect(reference) = entity else {
+                unreachable!()
+            };
+            positions.push(logic.effects.resolve(&reference).position.x);
+            if positions.len() == 1 {
+                params.x = 10.0;
+                part.draw(&params, &mut draw);
+            }
+            effects.emit_parts(&mut draw, &mut logic, view, true);
+        });
+        assert_eq!(positions, [0.0, 10.0]);
+        part.draw(&params, &mut draw);
+        draw.end_part_effects();
+        effects.emit_parts(&mut draw, &mut logic, view, false);
+        assert_eq!(group.size(), 2);
     }
 }

@@ -459,7 +459,16 @@ pub fn load_map_patched(
     } else {
         None
     };
-    apply_document_patches(world, registry, &document, context)?;
+    // Both phases must use the same simulation. A caller cannot also lend
+    // these owners through MapPatchContext while install holds their borrows.
+    apply_document_patches_with_owners(
+        world,
+        registry,
+        &document,
+        context,
+        Some(&mut *access.world),
+        Some(combat),
+    )?;
     install_document_with_header(
         file,
         world,
@@ -481,7 +490,20 @@ pub fn apply_document_patches(
     world: &mut World,
     registry: &mut ContentRegistry,
     document: &save_io::SaveDocument,
+    mut context: MapPatchContext<'_>,
+) -> io::Result<()> {
+    let units = context.units.take();
+    let combat = context.combat.take();
+    apply_document_patches_with_owners(world, registry, document, context, units, combat)
+}
+
+fn apply_document_patches_with_owners(
+    world: &mut World,
+    registry: &mut ContentRegistry,
+    document: &save_io::SaveDocument,
     context: MapPatchContext<'_>,
+    units: Option<&mut crate::entities::UnitWorld>,
+    combat: Option<&mut CombatWorld>,
 ) -> io::Result<()> {
     let mut assets = read_document_patches(document, context.cache, context.random_uuid)?;
     if let Some(on_load) = context.on_load {
@@ -489,8 +511,8 @@ pub fn apply_document_patches(
     }
     let patch_context = crate::modding::data_patcher::PatchContext {
         world,
-        units: context.units,
-        combat: context.combat,
+        units,
+        combat,
         registry,
         planets: context.planets,
         sector_presets: context.sector_presets,

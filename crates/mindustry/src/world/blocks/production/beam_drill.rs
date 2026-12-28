@@ -2,6 +2,7 @@
 use super::{BuildingLease, ProductionBlock, ProductionContext, approach, lerp_delta, read_f32};
 use crate::{
     ContentId,
+    arc::math::geom::Geometry,
     core::World,
     world::{
         Block, Building, Definition, Tile, TileRef,
@@ -116,8 +117,28 @@ impl BeamDrill {
             .collect::<Vec<_>>();
         self.scan_lasers(world, &lasers, rotation)
     }
+    pub(super) fn first_solid<'a>(
+        &self,
+        world: &'a World,
+        start: (i32, i32),
+        rotation: i32,
+    ) -> Option<(i32, &'a Tile)> {
+        let direction = Geometry::d4(rotation);
+        (0..self.range).find_map(|distance| {
+            let x = start.0 + direction.x * distance;
+            let y = start.1 + direction.y * distance;
+            let tile = world.tile(x, y)?;
+            world.solid(x, y).then_some((distance, tile))
+        })
+    }
+    pub(super) fn can_mine_drop(&self, world: &World, item: ContentId) -> bool {
+        world.items[item as usize].hardness <= self.tier
+            && self
+                .blocked_items
+                .as_ref()
+                .is_none_or(|blocked| !blocked.contains(&item))
+    }
     pub fn scan_lasers(&self, world: &World, lasers: &[(i32, i32)], rotation: i32) -> BeamFacing {
-        let (dx, dy) = [(1, 0), (0, 1), (-1, 0), (0, -1)][rotation as usize];
         let mut scan = BeamFacing {
             lasers: Vec::new(),
             facing: Vec::new(),
@@ -128,29 +149,16 @@ impl BeamDrill {
         for &start in lasers {
             scan.lasers.push(start);
             let mut target = None;
-            for distance in 0..self.range {
-                if let Some(tile) = world.tile(start.0 + dx * distance, start.1 + dy * distance) {
-                    if world.solid(tile.x as i32, tile.y as i32) {
-                        if let Some(item) = wall_drop(world, tile) {
-                            if world.items[item as usize].hardness <= self.tier
-                                && self
-                                    .blocked_items
-                                    .as_ref()
-                                    .is_none_or(|blocked| !blocked.contains(&item))
-                            {
-                                scan.facing_amount += 1;
-                                if scan.last_item.is_some() && scan.last_item != Some(item) {
-                                    multiple = true;
-                                }
-                                scan.last_item = Some(item);
-                                target = Some(BeamTarget {
-                                    tile: tile.object_ref(),
-                                });
-                            }
-                        }
-                        break;
-                    }
-                }
+            if let Some((_, tile)) = self.first_solid(world, start, rotation)
+                && let Some(item) = wall_drop(world, tile)
+                && self.can_mine_drop(world, item)
+            {
+                scan.facing_amount += 1;
+                multiple |= scan.last_item.is_some_and(|last| last != item);
+                scan.last_item = Some(item);
+                target = Some(BeamTarget {
+                    tile: tile.object_ref(),
+                });
             }
             scan.facing.push(target);
         }

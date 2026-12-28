@@ -130,6 +130,7 @@ impl CaptureSaveHost<'_> {
 
 impl crate::Application {
     pub(super) fn update_simulation_with_capture_save(&mut self, delta: f32) -> io::Result<()> {
+        self.sample_logic_control();
         let size = self.native.as_ref().unwrap().window.inner_size();
         let effect_viewport = self.camera.view(size.width, size.height);
         let (regions, minimap) = self

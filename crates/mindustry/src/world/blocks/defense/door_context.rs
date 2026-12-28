@@ -300,6 +300,7 @@ impl DoorContext for DoorRuntimeContext<'_, '_, '_, '_> {
 
 pub struct AutoDoorRuntimeContext<'a, 'b, 'frame, 'services> {
     pub core: &'a mut BlockUnitWorldContext<'b, 'frame, 'services>,
+    pub detached_unit: Option<&'a mut crate::entities::Unit>,
 }
 impl AutoDoorContext for AutoDoorRuntimeContext<'_, '_, '_, '_> {
     fn client(&self) -> bool {
@@ -314,13 +315,18 @@ impl AutoDoorContext for AutoDoorRuntimeContext<'_, '_, '_, '_> {
     fn ground_units_in_rect(&self, team: TeamId, x: f32, y: f32, width: f32, height: f32) -> bool {
         self.core
             .units
-            .units_in_rect(self.core.world, Some(team), Rect::new(x, y, width, height))
+            .units_in_rect_with(
+                self.core.world,
+                Some(team),
+                Rect::new(x, y, width, height),
+                self.detached_unit.as_deref(),
+            )
             .into_iter()
             .any(|reference| {
                 let unit = self
                     .core
                     .units
-                    .resolve_ref(self.core.world, &reference, None);
+                    .resolve_ref(self.core.world, &reference, self.detached_unit.as_deref());
                 unit.is_grounded() && !self.core.units.unit_type(unit.type_id).allow_leg_step
             })
     }
@@ -332,7 +338,7 @@ impl AutoDoorContext for AutoDoorRuntimeContext<'_, '_, '_, '_> {
         open: bool,
     ) -> io::Result<()> {
         // CallGenerator evaluates the local body before serializing/sending the reliable RPC.
-        if self
+        if building.tile_ref() != &self.core.world.empty_tile_ref() && self
             .core
             .frame
             .services

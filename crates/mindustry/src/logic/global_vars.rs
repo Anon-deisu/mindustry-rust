@@ -7,14 +7,23 @@ use std::{
     rc::Rc,
 };
 
+/// Control's platform and sound state. Player fields are read directly from
+/// PlayerWorld when Logic.update or LogicFilter.apply publishes the globals.
+#[derive(Default)]
+pub struct ClientControl {
+    pub mobile: bool,
+    pub music_playing: bool,
+    pub current_music: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct GlobalVars {
     pub logic_fx: super::logic_fx::LogicFxRef,
     pub vars: HashMap<String, VarRef>,
     pub privileged_names: HashSet<String>,
     pub random: Rc<RefCell<Rand>>,
-    pub logic_id_to_content: HashMap<u8, Vec<Option<LogicObject>>>,
-    pub content_id_to_logic_id: HashMap<u8, Vec<i32>>,
+    pub logic_id_to_content: HashMap<u8, Rc<[Option<LogicObject>]>>,
+    pub content_id_to_logic_id: HashMap<u8, Rc<[i32]>>,
 }
 impl GlobalVars {
     /// Registers the loader's actual content IDs. `exposed` excludes legacy
@@ -70,6 +79,27 @@ impl GlobalVars {
             }
         }
     }
+    /// ContentLoader.init invokes this after the content postInit pass. The
+    /// generated file is internal, not a mod FileTree override.
+    pub fn init_logic_ids(
+        &mut self,
+        assets: &std::path::Path,
+        registry: &crate::content::ContentRegistry,
+        blocks: &crate::world::BlockStore,
+    ) {
+        let path = assets.join("logicids.dat");
+        if path.exists() {
+            if let Err(error) = std::fs::read(&path)
+                .and_then(|data| self.load_logic_ids(data.as_slice(), registry, blocks))
+            {
+                eprintln!(
+                    "Error reading logic ID mapping '{}': {error}",
+                    path.display()
+                );
+            }
+        }
+    }
+
     /// Loads the official generated logicids.dat ordering, which is independent
     /// of the content loader's numeric IDs.
     pub fn load_logic_ids(
@@ -105,8 +135,11 @@ impl GlobalVars {
                     by_content[id as usize] = index as i32;
                 }
             }
-            self.logic_id_to_content.insert(kind as u8, by_logic);
-            self.content_id_to_logic_id.insert(kind as u8, by_content);
+            // Processors clone the global facade while running. The immutable
+            // ID tables, like the VarRef handles, belong to the application.
+            self.logic_id_to_content.insert(kind as u8, by_logic.into());
+            self.content_id_to_logic_id
+                .insert(kind as u8, by_content.into());
         }
         Ok(())
     }
@@ -229,6 +262,31 @@ impl GlobalVars {
             self.vars.get(name).cloned()
         }
     }
+    pub fn update(
+        &mut self,
+        state: &crate::game::GameState,
+        width: i32,
+        height: i32,
+        client: bool,
+        player: Option<&crate::entities::comp::player_comp::Player>,
+        control: &ClientControl,
+    ) {
+        self.update_time(state.tick, state.wave, state.wavetime, width, height);
+        self.update_network(client);
+        if let Some(player) = player {
+            self.vars["@clientLocale"].borrow_mut().objval =
+                Some(LogicObject::string(&player.locale));
+            self.vars["@clientUnit"].borrow_mut().objval =
+                player.unit.clone().map(LogicObject::Unit);
+            self.vars["@clientName"].borrow_mut().objval =
+                player.name.as_deref().map(LogicObject::string);
+            self.vars["@clientTeam"].borrow_mut().numval = f64::from(player.team);
+            self.vars["@clientMobile"].borrow_mut().numval = f64::from(control.mobile);
+            self.vars["@clientMusicPlaying"].borrow_mut().numval = f64::from(control.music_playing);
+            self.vars["@clientCurrentMusic"].borrow_mut().objval =
+                control.current_music.as_deref().map(LogicObject::string);
+        }
+    }
     pub fn update_time(&mut self, tick: f64, wave: i32, wave_time: f32, width: i32, height: i32) {
         for (name, value) in [
             ("@time", tick / 60.0 * 1000.0),
@@ -280,5 +338,229 @@ impl GlobalVars {
             Some(id) => *id,
             None => -1,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        arc::settings::Settings,
+        content::{Blocks, Items, Liquids, UnitTypes},
+        core::{
+            ContentLoader, Logic,
+            net_server::NetServer,
+            runtime_context::{RuntimePlayerUnitResolver, RuntimeServices, UnitFrameContext},
+        },
+        ctype::ContentType,
+        entities::{Unit, comp::Player},
+        game::{GameState, Universe},
+        io::data::Writes,
+        logic::LAssembler,
+        maps::filters::LogicFilter,
+        net::{Net, administration::Administration},
+        service::AchievementContext,
+        type_::UnitType,
+        world::blocks::logic::runtime::LogicRuntime,
+    };
+
+    #[test]
+    fn lookup_and_sensor_use_generated_ids_in_map_logic() -> std::io::Result<()> {
+        let mut loader = ContentLoader::new();
+        let base = loader.create_base_content().unwrap();
+        let mut logic = Logic::new(
+            base.world,
+            base.statuses,
+            loader.registry.count(ContentType::Unit),
+        );
+        logic.world.resize(8, 6);
+        // Prefixes of the four generated logicids.dat sections. Multi-press
+        // and cyanogen have different loader and logic ordinals.
+        let mut data = Writes::new(Vec::new());
+        for names in [
+            &["graphite-press", "multi-press"][..],
+            &["dagger", "mace"],
+            &["copper", "lead", "metaglass", "graphite"],
+            &[
+                "water",
+                "slag",
+                "oil",
+                "cryofluid",
+                "neoplasm",
+                "hydrogen",
+                "ozone",
+                "cyanogen",
+            ],
+        ] {
+            data.write_i16(names.len() as i16)?;
+            for name in names {
+                data.write_utf(name)?;
+            }
+        }
+        let globals = &mut logic.world.processors.globals;
+        let block = globals.get("@multi-press", false).unwrap();
+        globals.load_logic_ids(
+            data.get_ref().as_slice(),
+            &loader.registry,
+            &logic.world.blocks,
+        )?;
+        assert!(Rc::ptr_eq(&block, &globals.vars["@multi-press"]));
+        for (name, count) in [
+            ("@blockCount", 2),
+            ("@unitCount", 2),
+            ("@itemCount", 4),
+            ("@liquidCount", 8),
+        ] {
+            assert_eq!(globals.get(name, false).unwrap().borrow().numi(), count);
+        }
+        assert_eq!(globals.lookup_content(ContentType::Block as u8, 2), None);
+        assert_eq!(globals.lookup_logic_id(ContentType::Item as u8, -1), -1);
+
+        let mut settings = Settings::new();
+        let mut services = RuntimeServices {
+            announcements: None,
+            announcement_text: None,
+            events: Default::default(),
+            script_runtime: None,
+            script_bundle: None,
+            net: &mut Net::default(),
+            net_server: &mut NetServer::new(Administration::load(&settings)?, true),
+            net_client: None,
+            planets: &mut [],
+            presets: &[],
+            universe: &mut Universe::new(&settings, logic.world.items.len()),
+            registry: &loader.registry,
+            settings: &mut settings,
+            service: None,
+            achievement: AchievementContext {
+                console_shown: false,
+                username: "",
+            },
+            regions: None,
+            blocks: None,
+            fog_renderer: None,
+            minimap: None,
+            player_units: &mut RuntimePlayerUnitResolver::new(),
+            local_player_id: None,
+            command_selection: None,
+            headless: true,
+            effect_viewport: None,
+        };
+        let mut frame = UnitFrameContext {
+            state: &mut logic.state,
+            paths: &mut logic.pathfinder,
+            fog: &mut logic.fog,
+            players: &mut logic.players,
+            effects: &mut logic.effects,
+            spawner: &mut logic.spawner,
+            unit_physics: &mut logic.physics,
+            services: &mut services,
+        };
+        let filter = LogicFilter {
+            code: Some(
+                "lookup block b 1\nsensor bid b @id\nlookup liquid l 7\nsensor lid l @id\n\
+                 lookup unit u 1\nlookup item i 3\nset w @mapw\nset server @server"
+                    .into(),
+            ),
+            looping: false,
+        };
+        let executor = LogicRuntime::run_map_filter(
+            &filter,
+            &mut logic.world,
+            &mut logic.units,
+            &mut logic.combat,
+            &mut frame,
+            1.0,
+        )
+        .unwrap()
+        .unwrap();
+        let var = |name| executor.optional_var_named(name).unwrap();
+        assert_eq!(
+            var("b").borrow().objval,
+            Some(LogicObject::Block(
+                logic.world.block_ref(Blocks::MULTI_PRESS)
+            ))
+        );
+        for (name, kind, id) in [
+            ("l", ContentType::Liquid, Liquids::CYANOGEN),
+            ("u", ContentType::Unit, UnitTypes::MACE),
+            ("i", ContentType::Item, Items::GRAPHITE),
+        ] {
+            assert_eq!(
+                var(name).borrow().objval,
+                Some(LogicObject::Content {
+                    kind: kind as u8,
+                    id
+                })
+            );
+        }
+        assert_eq!(var("bid").borrow().numi(), 1);
+        assert_eq!(var("lid").borrow().numi(), 7);
+        assert_eq!(var("w").borrow().numi(), 8);
+        assert_eq!(var("server").borrow().numi(), 1);
+        assert!(
+            logic.world.processors.globals.vars["@clientName"]
+                .borrow()
+                .obj()
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn existing_privileged_operands_follow_the_local_player_and_control() {
+        let mut globals = GlobalVars::new(1);
+        let mut privileged = LAssembler::new(true, &globals);
+        let mut normal = LAssembler::new(false, &globals);
+        let mut player = Player::new(1);
+        let mut unit = Unit::new(2, &UnitType::new(0, "dagger"), 3);
+        player.locale = "zh_CN".into();
+        player.name = Some("[red]玩家".into());
+        player.team = 3;
+        player.unit = Some(unit.unit_ref());
+        let control = ClientControl {
+            mobile: true,
+            music_playing: true,
+            current_music: Some("dp-track_1".into()),
+        };
+        let state = GameState::default();
+        globals.update(&state, 5, 3, true, Some(&player), &control);
+        unit.set_id(22);
+        for (name, value) in [
+            ("@clientLocale", LogicObject::string("zh_CN")),
+            ("@clientUnit", LogicObject::Unit(unit.unit_ref())),
+            ("@clientName", LogicObject::string("[red]玩家")),
+            ("@clientCurrentMusic", LogicObject::string("dp-track_1")),
+        ] {
+            assert_eq!(privileged.var(name).borrow().obj(), Some(&value));
+            assert!(Rc::ptr_eq(&normal.var(name), &globals.vars["null"]));
+        }
+        for (name, value) in [
+            ("@client", 1),
+            ("@server", 0),
+            ("@clientTeam", 3),
+            ("@clientMobile", 1),
+            ("@clientMusicPlaying", 1),
+        ] {
+            assert_eq!(privileged.var(name).borrow().numi(), value);
+            assert!(Rc::ptr_eq(&normal.var(name), &globals.vars["null"]));
+        }
+        player.name = None;
+        player.unit = None;
+        player.team = 1;
+        globals.update(
+            &state,
+            5,
+            3,
+            false,
+            Some(&player),
+            &ClientControl::default(),
+        );
+        for name in ["@clientUnit", "@clientName", "@clientCurrentMusic"] {
+            assert!(privileged.var(name).borrow().obj().is_none());
+        }
+        assert_eq!(privileged.var("@clientTeam").borrow().numi(), 1);
+        assert!(!privileged.var("@clientMusicPlaying").borrow().bool());
+        assert!(privileged.var("@server").borrow().bool());
     }
 }

@@ -27,6 +27,7 @@ pub(super) fn drop(
 pub(super) fn take_unit(
     world: &mut World,
     units: &mut UnitWorld,
+    combat: &mut crate::entities::CombatWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     id: EntityId,
 ) -> Result<(), LogicExecutionError> {
@@ -66,7 +67,8 @@ pub(super) fn take_unit(
     }
     if let Some(target) = closest {
         let mut carrier = units.units.remove(&id).unwrap();
-        let result = payload_calls::picked_unit_payload(world, units, frame, &mut carrier, &target);
+        let result =
+            payload_calls::picked_unit_payload(world, units, combat, frame, &mut carrier, &target);
         units.restore_updated_unit(carrier, true);
         result?;
     }
@@ -119,34 +121,29 @@ pub(super) fn take_building(
 pub(super) fn enter(
     world: &mut World,
     units: &mut UnitWorld,
+    combat: &mut crate::entities::CombatWorld,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    id: EntityId,
-) -> Result<Option<crate::entities::comp::payload_comp::PayloadUnitIdTask>, LogicExecutionError> {
-    let unit = &units.units[&id];
+    reference: &crate::entities::UnitRef,
+) -> Result<(), LogicExecutionError> {
+    use crate::input::remote_control::{call_unit_building_control_select, can_control_select};
+    let unit = units.resolve_ref(world, reference, None);
     let Some(building) = world
         .build_world(unit.x, unit.y)
         .filter(|building| building.team == unit.team)
+        .map(|building| building.object_ref())
     else {
-        return Ok(None);
+        return Ok(());
     };
-    if !world.can_enter_unit_payload(
-        building.id,
-        unit,
-        units.unit_type(unit.type_id),
-        units,
-        frame.state,
-    )? {
-        return Ok(None);
+    if can_control_select(world, units, frame.state, &building, reference)? {
+        call_unit_building_control_select(
+            frame,
+            world,
+            units,
+            combat,
+            Some(reference),
+            Some(&building),
+            None,
+        )?;
     }
-    let building = building.id;
-    let unit = units.units.remove(&id).unwrap();
-    let controller = Box::new(units.ai.controllers.remove(&id).unwrap());
-    match units.control_select_unit_payload(world, unit, building, controller, frame) {
-        Ok(task) => Ok(task),
-        Err((error, unit, controller)) => {
-            units.units.insert(id, unit);
-            units.ai.controllers.insert(id, *controller);
-            Err(error.into())
-        }
-    }
+    Ok(())
 }

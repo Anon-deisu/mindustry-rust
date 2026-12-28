@@ -23,6 +23,7 @@ use mindustry::{
 /// the body stores are only used to resolve each selected original object.
 pub fn draw_entities(
     logic: &mut Logic,
+    visual_effects: &mut crate::effects::VisualEffects,
     renderer: &mut Renderer,
     lod: &Lod,
     draw: &mut DrawList,
@@ -50,9 +51,11 @@ pub fn draw_entities(
     let paused = logic.state.is_paused();
     let time = logic.world.time;
     let delta = logic.time.delta;
+    let effects_enabled = settings.get_bool("effects");
     let admin_icon = renderer.icon_region("adminSmall");
     let mut render_result = Ok(());
 
+    draw.begin_part_effects(time, delta, paused);
     group.each(|entity| {
         let (x, y, clip) = entity_clip(logic, &entity, editor);
         if !viewport.overlaps_xy(x - clip / 2.0, y - clip / 2.0, clip, clip) {
@@ -218,7 +221,11 @@ pub fn draw_entities(
                 );
             }
         }
+        // EntityGroup.draw reads the live size, so an effect added by this
+        // member participates in this same traversal, not the next frame.
+        visual_effects.emit_parts(draw, logic, view, effects_enabled);
     });
+    draw.end_part_effects();
     render_result
 }
 

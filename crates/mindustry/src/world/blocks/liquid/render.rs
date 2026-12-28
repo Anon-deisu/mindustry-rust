@@ -219,22 +219,11 @@ impl crate::world::blocks::sandbox::LiquidSourceBuild {
     /// BuildingComp.drawItemSelection; the common selected-building overlay
     /// dispatch is responsible for invoking the inherited drawSelect first.
     pub fn draw_item_selection(&self, world: &World, building: &Building, draw: &mut DrawList) {
-        if let Some(source) = self.source {
-            let icon = world.liquids[source as usize]
-                .unlockable
-                .full_icon
-                .as_ref()
-                .unwrap();
-            let half = world.resolve_block(&building.block).size as f32 * TILE_SIZE / 2.0;
-            let x = building.x - half;
-            let y = building.y + half;
-            let height = 24.0 / 4.0;
-            let width = height * icon.width / icon.height;
-            draw.mix = Color::DARK_GRAY;
-            draw.sprite(&icon.name, x, y - 1.0, width, height, 0.0);
-            draw.reset();
-            draw.sprite(&icon.name, x, y, width, height, 0.0);
-        }
+        building.draw_item_selection(
+            world.resolve_block(&building.block),
+            self.source.map(|id| &world.liquids[id as usize].unlockable),
+            draw,
+        );
     }
 }
 

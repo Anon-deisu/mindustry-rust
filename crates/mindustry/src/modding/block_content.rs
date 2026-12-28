@@ -59,7 +59,9 @@ pub(super) fn resolve_nested(
         return simple;
     }
     if !default.is_empty() {
-        warnings.push(format!("No type '{name}' found, defaulting to type '{default}'"));
+        warnings.push(format!(
+            "No type '{name}' found, defaulting to type '{default}'"
+        ));
     }
     default
 }
@@ -79,7 +81,9 @@ pub(crate) fn resolve_class(
             Some(class) => class,
             None => {
                 if !name.is_empty() {
-                    warnings.push(format!("No type '{name}' found, defaulting to type 'Block'"));
+                    warnings.push(format!(
+                        "No type '{name}' found, defaulting to type 'Block'"
+                    ));
                 }
                 BlockClass::Block
             }
@@ -96,7 +100,15 @@ pub(crate) fn resolve_class(
 
 fn base(class: BlockClass, id: ContentId, name: &str) -> Block {
     let mut block = Block::new(id, name);
-    block.subclass = Some(class.java_name().unwrap().rsplit('.').next().unwrap().into());
+    block.subclass = Some(
+        class
+            .java_name()
+            .unwrap()
+            .rsplit('.')
+            .next()
+            .unwrap()
+            .into(),
+    );
     block
 }
 
@@ -151,7 +163,9 @@ pub(crate) fn install(
                 BlockClass::Block => {}
                 BlockClass::LegacyBlock => LegacyDefinition::Block.apply(&mut block),
                 BlockClass::LegacyMechPad => LegacyDefinition::MechPad.apply(&mut block),
-                BlockClass::LegacyCommandCenter => LegacyDefinition::CommandCenter.apply(&mut block),
+                BlockClass::LegacyCommandCenter => {
+                    LegacyDefinition::CommandCenter.apply(&mut block)
+                }
                 BlockClass::LegacyUnitFactory => LegacyDefinition::UnitFactory {
                     replacement: Some(world.block_ref(crate::content::Blocks::AIR)),
                 }
@@ -187,9 +201,12 @@ impl Family {
             Self::Payloads => payloads::read_field,
             Self::Units => units::read_field,
             Self::Logistics => {
-                return logistics::read_field(world, reference, name, value, registry, warnings, combat);
+                return logistics::read_field(
+                    world, reference, name, value, registry, warnings, combat,
+                );
             }
-            Self::Base | Self::Campaign => return Ok(false),
+            Self::Campaign => super::block_content_fields::read_campaign_field,
+            Self::Base => return Ok(false),
         };
         reader(world, reference, name, value, registry, warnings)
     }

@@ -10,6 +10,9 @@ use crate::{
 };
 use std::{cell::RefCell, rc::Rc};
 
+mod hud_toasts;
+pub use hud_toasts::HudToastView;
+
 #[derive(Clone)]
 pub struct Announcements(Rc<RefCell<AnnouncementState>>);
 struct AnnouncementState {
@@ -17,6 +20,7 @@ struct AnnouncementState {
     entries: Vec<Announcement>,
     next_id: u64,
     last_announcement: Option<u64>,
+    hud_toasts: hud_toasts::HudToasts,
 }
 struct Announcement {
     id: u64,
@@ -30,7 +34,6 @@ enum AnnouncementKind {
     Sector,
     Announce,
     Toast,
-    Notify,
 }
 /// The application's live text resources, borrowed when the callback runs.
 #[derive(Clone, Copy)]
@@ -45,6 +48,7 @@ impl Default for Announcements {
             entries: Vec::new(),
             next_id: 0,
             last_announcement: None,
+            hud_toasts: hud_toasts::HudToasts::default(),
         })))
     }
 }
@@ -90,13 +94,6 @@ impl Announcements {
             .last_announcement
             .is_some_and(|last| state.entries.iter().any(|entry| entry.id == last))
     }
-    pub fn has_toast(&self) -> bool {
-        self.0
-            .borrow()
-            .entries
-            .iter()
-            .any(|entry| entry.kind == AnnouncementKind::Notify)
-    }
     pub fn announce(&self, text: String, duration: f32) {
         self.push(Announcement {
             id: 0,
@@ -115,30 +112,17 @@ impl Announcements {
             kind: AnnouncementKind::Toast,
         });
     }
-    pub fn notify(&self, text: String) {
-        self.push(Announcement {
-            id: 0,
-            text,
-            elapsed: 0.0,
-            duration: 3.5,
-            kind: AnnouncementKind::Notify,
-        });
-    }
     fn push(&self, mut entry: Announcement) {
         let mut state = self.0.borrow_mut();
         let id = state.next_id;
         state.next_id += 1;
         entry.id = id;
-        if matches!(
-            entry.kind,
-            AnnouncementKind::Sector | AnnouncementKind::Announce | AnnouncementKind::Toast
-        ) {
-            state.last_announcement = Some(id);
-        }
+        state.last_announcement = Some(id);
         state.entries.push(entry);
     }
     pub fn update(&self, delta_seconds: f32, visible: bool) {
         let mut state = self.0.borrow_mut();
+        state.hud_toasts.update(delta_seconds);
         if !visible {
             state.entries.clear();
             return;
@@ -167,22 +151,14 @@ impl Announcements {
             let height =
                 metrics.line_height(FontKind::Outline, scale) * text.split('\n').count() as f32;
             let alpha = 1.0 - (entry.elapsed / entry.duration).clamp(0.0, 1.0).powi(4);
-            let (x, y, font) = match entry.kind {
+            let (x, y) = match entry.kind {
                 AnnouncementKind::Sector | AnnouncementKind::Announce => (
                     (viewport[0] - width) / 2.0 - 8.0 * scale,
                     (viewport[1] - height) / 2.0 - 8.0 * scale,
-                    FontKind::Outline,
                 ),
-                AnnouncementKind::Toast => (
-                    (viewport[0] - width) / 2.0 - 8.0 * scale,
-                    10.0 * scale,
-                    FontKind::Outline,
-                ),
-                AnnouncementKind::Notify => (
-                    viewport[0] - width - 28.0 * scale,
-                    12.0 * scale,
-                    FontKind::Default,
-                ),
+                AnnouncementKind::Toast => {
+                    ((viewport[0] - width) / 2.0 - 8.0 * scale, 10.0 * scale)
+                }
             };
             overlay.color = Color::new(0.0, 0.0, 0.0, 0.3 * alpha);
             overlay.rect(x, y, width + 16.0 * scale, height + 16.0 * scale);
@@ -193,7 +169,7 @@ impl Announcements {
                 scale,
                 0.0,
                 align::CENTER | align::TOP,
-                font,
+                FontKind::Outline,
             );
         }
         list.commands.append(&mut overlay.commands);

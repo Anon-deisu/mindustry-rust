@@ -111,8 +111,10 @@ impl Drill {
         (self.drill_time + self.hardness_drill_multiplier * hardness as f32) / multiplier
     }
     pub fn can_mine(&self, ore: OreSample) -> bool {
-        !ore.static_block
-            && ore.hardness <= self.tier
+        !ore.static_block && self.can_mine_drop(ore)
+    }
+    pub(super) fn can_mine_drop(&self, ore: OreSample) -> bool {
+        ore.hardness <= self.tier
             && self
                 .blocked_items
                 .as_ref()

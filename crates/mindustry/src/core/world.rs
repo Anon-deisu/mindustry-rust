@@ -184,53 +184,28 @@ impl World {
                     && x <= rules.limit_x + rules.limit_width
                     && y <= rules.limit_y + rules.limit_height))
     }
-    /// World.checkMapArea: restores auto-reset blocks that left the previous
-    /// area, then applies the current rules to every live building.
-    ///
-    /// The caller supplies the previous area rectangle, matching Java's
-    /// `checkMapArea(x, y, w, h)` call made after changing map-area rules.
+    /// World.checkMapArea restores auto-reset blocks outside the previous
+    /// rectangle, then runs each present building's normal allowUpdate check.
     pub fn check_map_area(
         &mut self,
-        x: i32,
-        y: i32,
-        width: i32,
-        height: i32,
-        rules: &crate::game::Rules,
+        previous: crate::arc::math::Rect,
+        units: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) {
-        let contains_previous_area = |tile_x: i32, tile_y: i32| {
-            tile_x >= x && tile_y >= y && tile_x <= x + width && tile_y <= y + height
-        };
-        let mut enabled = Vec::new();
-        for (id, building) in &self.buildings {
-            let block = self.resolve_block(&building.block);
-            let should_reset = !building.enabled
-                && block.auto_reset_enabled
-                && !contains_previous_area(building.tile_x(), building.tile_y());
-
-            let editor_tile = self.resolve_tile(building.tile_ref()).is_editor_tile();
-            let allowed = building.team != 0
-                && block.supports_env(rules.env)
-                && (editor_tile
-                    || block.privileged
-                    || !rules.limit_map_area
-                    || !rules.disable_outside_area
-                    || (building.tile_x() >= rules.limit_x
-                        && building.tile_y() >= rules.limit_y
-                        && building.tile_x() <= rules.limit_x + rules.limit_width
-                        && building.tile_y() <= rules.limit_y + rules.limit_height));
-
-            let next = if allowed {
-                should_reset || building.enabled
-            } else {
-                false
-            };
-            if next != building.enabled {
-                enabled.push((*id, next));
-            }
-        }
-        for (id, value) in enabled {
-            if let Some(building) = self.buildings.get_mut(&id) {
-                building.enabled = value;
+        for &team in &frame.state.teams.present {
+            let buildings = frame.state.teams.get(team).unwrap().buildings();
+            for id in buildings.iter() {
+                let building = self.buildings.get_mut(id).unwrap();
+                if !building.enabled
+                    && self.blocks.resolve(&building.block).auto_reset_enabled
+                    && !previous.contains(building.tile_x() as f32, building.tile_y() as f32)
+                {
+                    building.enabled = true;
+                }
+                let reference = building.object_ref();
+                crate::world::blocks::defense::block_unit_world::check_allow_update(
+                    self, units, frame, &reference, None, None,
+                );
             }
         }
     }

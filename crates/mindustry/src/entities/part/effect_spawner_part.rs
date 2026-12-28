@@ -7,7 +7,7 @@ use crate::{
     },
     graphics::{draw::DrawList, layer::Layer},
 };
-use std::cell::Cell;
+use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Debug)]
 pub struct PartEffect {
@@ -42,7 +42,8 @@ pub struct EffectSpawnerPart {
     pub use_progress: bool,
     pub progress: PartProgress,
     pub debug_draw: bool,
-    pub effect_interval_state: Cell<f32>,
+    // Weapon.copy() shallow-copies the parts: both mounts advance one timer.
+    pub effect_interval_state: Rc<Cell<f32>>,
 }
 impl Default for EffectSpawnerPart {
     fn default() -> Self {
@@ -63,7 +64,7 @@ impl Default for EffectSpawnerPart {
             use_progress: true,
             progress: PartProgress::Warmup,
             debug_draw: false,
-            effect_interval_state: Cell::new(0.0),
+            effect_interval_state: Rc::new(Cell::new(0.0)),
         }
     }
 }
@@ -87,26 +88,45 @@ impl EffectSpawnerPart {
                 d.z = z;
             }
         }
+        if let Some((time, delta, events)) = d.part_effects() {
+            self.emit(p, time, delta, events, Mathf::random_range);
+        }
     }
     pub fn spawn_effects(&self, p: &PartParams, c: &mut PartEffectContext<'_>) {
-        if c.paused {
-            return;
+        if !c.paused {
+            self.emit(p, c.time, c.delta, c.events, |min, max| {
+                c.random.random(min, max)
+            });
         }
-        let progress = self.progress.get_clamp(p, c.time, true);
+    }
+    fn emit(
+        &self,
+        p: &PartParams,
+        time: f32,
+        delta: f32,
+        events: &mut Vec<PartEffect>,
+        mut random: impl FnMut(f32, f32) -> f32,
+    ) {
         let interval = if self.effect_interval_from > 0.0 {
             self.effect_interval_from
-                + (self.effect_interval - self.effect_interval_from) * progress
+                + (self.effect_interval - self.effect_interval_from)
+                    * self.progress.get_clamp(p, time, true)
         } else {
             self.effect_interval
         };
         for i in 0..if self.mirror { 2 } else { 1 } {
             let emit = if interval > 0.0 {
                 self.effect_interval_state
-                    .set(self.effect_interval_state.get() + c.delta);
+                    .set(self.effect_interval_state.get() + delta);
                 self.effect_interval_state.get() >= interval
             } else {
-                let chance = self.effect_chance * if self.use_progress { progress } else { 1.0 };
-                (c.random.next_float() as f64) < chance as f64 * c.delta as f64
+                let chance = self.effect_chance
+                    * if self.use_progress {
+                        self.progress.get_clamp(p, time, true)
+                    } else {
+                        1.0
+                    };
+                (random(0.0, 1.0) as f64) < chance as f64 * delta as f64
             };
             if emit {
                 let sign = if i == 0 { 1.0 } else { -1.0 };
@@ -117,14 +137,14 @@ impl EffectSpawnerPart {
                     p.x + self.x * sign * cos - self.y * sin,
                     p.y + self.x * sign * sin + self.y * cos,
                 );
-                let rx = c.random.random(-self.height * 0.5, self.height * 0.5);
-                let ry = c.random.random(-self.width * 0.5, self.width * 0.5);
+                let rx = random(-self.height * 0.5, self.height * 0.5);
+                let ry = random(-self.width * 0.5, self.width * 0.5);
                 let cos = Mathf::cos_deg(rotation);
                 let sin = Mathf::sin_deg(rotation);
                 x += rx * cos - ry * sin;
                 y += rx * sin + ry * cos;
-                let random_rotation = c.random.random(-self.effect_rand_rot, self.effect_rand_rot);
-                c.events.push(PartEffect {
+                let random_rotation = random(-self.effect_rand_rot, self.effect_rand_rot);
+                events.push(PartEffect {
                     effect: self.effect.clone(),
                     x,
                     y,
@@ -137,5 +157,48 @@ impl EffectSpawnerPart {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graphics::draw::PayloadDrawState;
+
+    #[test]
+    fn world_and_carried_parts_share_the_clock_but_command_copies_do_not_emit() {
+        let part = EffectSpawnerPart {
+            effect_interval_from: 3.0,
+            effect_interval: 1.0,
+            progress: PartProgress::Time,
+            debug_draw: true,
+            ..Default::default()
+        };
+        let mut draw = DrawList::new();
+        let mut params = PartParams::default();
+        draw.begin_part_effects(0.75, 0.75, true);
+        part.draw(&params, &mut draw);
+        assert_eq!(draw.commands.len(), 1); // Debug drawing still runs while paused.
+        assert_eq!(part.effect_interval_state.get(), 0.0);
+
+        // Time = .75 gives a 1.5-tick interval. The original and its shallow
+        // weapon copy advance the same Part by one .75-tick draw each.
+        draw.begin_part_effects(0.75, 0.75, false);
+        part.draw(&params, &mut draw);
+        assert_eq!(part.effect_interval_state.get(), 0.75);
+        let mut payload = draw.payload_submission(&PayloadDrawState::capture(&draw));
+        params.x = 12.0;
+        part.clone().draw(&params, &mut payload);
+        draw.insert_submission(draw.commands.len(), payload);
+        let mut replay = draw.clone();
+        part.draw(&params, &mut replay);
+        assert_eq!(replay.drain_part_effects().count(), 0);
+        assert_eq!(
+            draw.drain_part_effects().map(|e| e.x).collect::<Vec<_>>(),
+            [12.0]
+        );
+        draw.end_part_effects();
+        part.draw(&params, &mut draw);
+        assert_eq!(part.effect_interval_state.get(), 0.0);
     }
 }

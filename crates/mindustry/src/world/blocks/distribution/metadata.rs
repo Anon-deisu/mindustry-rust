@@ -185,20 +185,23 @@ impl LogisticsRuntime {
         )
     }
     pub fn can_replace(&self, block: &Block, other: &Block) -> Option<bool> {
-        if matches!(
-            self.definition(&block.reference()).as_deref(),
-            Some(LogisticsBlock::Core(_))
-        ) {
-            Some(
+        match self.definition(&block.reference()).as_deref() {
+            Some(LogisticsBlock::Conveyor(_) | LogisticsBlock::ArmoredConveyor(_)) => Some(
+                block.can_replace(other)
+                    && !matches!(
+                        self.definition(&other.reference()).as_deref(),
+                        Some(LogisticsBlock::StackConveyor(_))
+                    ),
+            ),
+            Some(LogisticsBlock::Core(_)) => Some(
                 block.can_replace(other)
                     || (matches!(
                         self.definition(&other.reference()).as_deref(),
                         Some(LogisticsBlock::Core(_))
                     ) && block.size >= other.size
                         && block.reference() != other.reference()),
-            )
-        } else {
-            None
+            ),
+            _ => None,
         }
     }
     pub fn stats_time_period(&self, reference: &ContentRef) -> Option<f32> {
@@ -610,8 +613,11 @@ impl LogisticsRuntime {
 }
 
 impl LogisticsState {
-    pub fn reactor_sense(&self, sensor: LAccess) -> Option<f64> {
+    pub fn sense(&self, sensor: LAccess) -> Option<f64> {
         match self {
+            Self::Conveyor(state) if sensor == LAccess::Progress => Some(state.progress()),
+            Self::Duct(state) if sensor == LAccess::Progress => Some(state.progress as f64),
+            Self::MassDriver(state) if sensor == LAccess::Progress => Some(state.progress() as f64),
             Self::NuclearReactor(state) => state.sense(sensor),
             Self::ImpactReactor(state) => state.sense(sensor),
             Self::VariableReactor(state) => (sensor == LAccess::Heat).then_some(state.heat as f64),

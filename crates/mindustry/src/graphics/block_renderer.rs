@@ -515,7 +515,13 @@ impl BlockRenderer {
                         .unwrap_or(block.draw_cracks)
                     && !world.production.draws_own_cracks(&building.block)
                 {
-                    draw.z = Layer::BLOCK_CRACKS;
+                    use crate::world::blocks::distribution::runtime::LogisticsState;
+                    draw.z = match world.logistics.states.get_ref(&building.reference) {
+                        Some(LogisticsState::Conveyor(_) | LogisticsState::StackConveyor(_)) => {
+                            Layer::BLOCK - 0.15
+                        }
+                        _ => Layer::BLOCK_CRACKS,
+                    };
                     Self::draw_cracks(building, block, regions, draw);
                 }
                 if building.team != player_team

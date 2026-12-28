@@ -6,7 +6,11 @@ use crate::{
     type_::{TeamEntry, Weather},
     world::meta::AttributeRegistry,
 };
-use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DuplicateContentName(pub String);
@@ -26,7 +30,10 @@ impl std::error::Error for DuplicateContentName {}
 #[derive(Clone, Debug)]
 enum ContentNamespace {
     Mod(String),
-    DataPatch { headless: bool, sounds: Rc<HashSet<String>> },
+    DataPatch {
+        headless: bool,
+        sounds: Rc<HashSet<String>>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -35,6 +42,10 @@ pub struct ContentRegistry {
     ids: [HashMap<String, ContentId>; 18],
     all_names: HashMap<String, ContentValue>,
     namespace: Option<ContentNamespace>,
+    /// Mod field reads can request assets. A data patch may only see requests
+    /// that are already loaded, even when it uses a clone of this registry.
+    pub(crate) mod_sound_tree: Option<crate::core::FileTree>,
+    pub(crate) mod_headless: bool,
     last_added: Option<ContentKey>,
     block_membership: Vec<ContentRef>,
     /// Mod declared weather and team entries have no owner in `World` or
@@ -60,6 +71,8 @@ impl ContentRegistry {
             ids: std::array::from_fn(|_| HashMap::new()),
             all_names: HashMap::new(),
             namespace: None,
+            mod_sound_tree: None,
+            mod_headless: false,
             last_added: None,
             block_membership: Vec::new(),
             weather_definitions: RefCell::new(HashMap::new()),

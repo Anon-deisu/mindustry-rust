@@ -7,7 +7,7 @@ use crate::{
     ctype::ContentRef,
     type_::{ItemStack, PayloadStack, UnitProductionRecipe},
     world::{
-        Block, BlockStore, Definition,
+        BlockStore, Definition,
         blocks::payloads::{PayloadContent, PayloadDefinition, PayloadRuntime},
         consumers::Consumer,
     },
@@ -18,8 +18,7 @@ use std::collections::BTreeMap;
 pub fn install(
     blocks: &mut BlockStore,
     runtime: &mut PayloadRuntime,
-    item_count: usize,
-    mut initialize: impl FnMut(&mut Block),
+    pending: &mut Vec<ContentRef>,
 ) {
     let beryllium_wall = blocks.current_ref(Blocks::BERYLLIUM_WALL_LARGE);
     let tungsten_wall = blocks.current_ref(Blocks::TUNGSTEN_WALL_LARGE);
@@ -65,8 +64,6 @@ pub fn install(
                         ],
                     ),
                 ];
-                block.accepts_items = true;
-                config.init_capacities(block, item_count);
             }
             "air-factory" => {
                 let UnitDefinition::Factory(config) = &mut *definition else {
@@ -87,8 +84,6 @@ pub fn install(
                         ],
                     ),
                 ];
-                block.accepts_items = true;
-                config.init_capacities(block, item_count);
             }
             "naval-factory" => {
                 let UnitDefinition::Factory(config) = &mut *definition else {
@@ -112,8 +107,6 @@ pub fn install(
                         ],
                     ),
                 ];
-                block.accepts_items = true;
-                config.init_capacities(block, item_count);
             }
             "additive-reconstructor" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -129,7 +122,6 @@ pub fn install(
                     [UnitTypes::RISSO, UnitTypes::MINKE],
                     [UnitTypes::RETUSA, UnitTypes::OXYNOE],
                 ];
-                config.init_capacities(block, item_count);
             }
             "multiplicative-reconstructor" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -145,7 +137,6 @@ pub fn install(
                     [UnitTypes::ATRAX, UnitTypes::SPIROCT],
                     [UnitTypes::OXYNOE, UnitTypes::CYERCE],
                 ];
-                config.init_capacities(block, item_count);
             }
             "exponential-reconstructor" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -162,7 +153,6 @@ pub fn install(
                     [UnitTypes::QUASAR, UnitTypes::VELA],
                     [UnitTypes::CYERCE, UnitTypes::AEGIRES],
                 ];
-                config.init_capacities(block, item_count);
             }
             "tetrative-reconstructor" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -179,7 +169,6 @@ pub fn install(
                     [UnitTypes::VELA, UnitTypes::CORVUS],
                     [UnitTypes::AEGIRES, UnitTypes::NAVANAX],
                 ];
-                config.init_capacities(block, item_count);
             }
             "tank-fabricator" => {
                 let UnitDefinition::Factory(config) = &mut *definition else {
@@ -194,8 +183,6 @@ pub fn install(
                         ItemStack::new(Items::SILICON, 50),
                     ],
                 )];
-                block.accepts_items = true;
-                config.init_capacities(block, item_count);
             }
             "ship-fabricator" => {
                 let UnitDefinition::Factory(config) = &mut *definition else {
@@ -210,8 +197,6 @@ pub fn install(
                         ItemStack::new(Items::SILICON, 70),
                     ],
                 )];
-                block.accepts_items = true;
-                config.init_capacities(block, item_count);
             }
             "mech-fabricator" => {
                 let UnitDefinition::Factory(config) = &mut *definition else {
@@ -226,8 +211,6 @@ pub fn install(
                         ItemStack::new(Items::SILICON, 70),
                     ],
                 )];
-                block.accepts_items = true;
-                config.init_capacities(block, item_count);
             }
             "tank-refabricator" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -237,7 +220,6 @@ pub fn install(
                 config.construct_time = 1800.0;
                 config.show_all_commands = false;
                 config.upgrades = vec![[UnitTypes::STELL, UnitTypes::LOCUS]];
-                config.init_capacities(block, item_count);
             }
             "ship-refabricator" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -247,7 +229,6 @@ pub fn install(
                 config.construct_time = 3000.0;
                 config.show_all_commands = false;
                 config.upgrades = vec![[UnitTypes::ELUDE, UnitTypes::AVERT]];
-                config.init_capacities(block, item_count);
             }
             "mech-refabricator" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -257,7 +238,6 @@ pub fn install(
                 config.construct_time = 2700.0;
                 config.show_all_commands = false;
                 config.upgrades = vec![[UnitTypes::MERUI, UnitTypes::CLEROI]];
-                config.init_capacities(block, item_count);
             }
             "prime-refabricator" => {
                 let UnitDefinition::Reconstructor(config) = &mut *definition else {
@@ -271,7 +251,6 @@ pub fn install(
                     [UnitTypes::CLEROI, UnitTypes::ANTHICUS],
                     [UnitTypes::AVERT, UnitTypes::OBVIATE],
                 ];
-                config.init_capacities(block, item_count);
             }
             "tank-assembler" => {
                 let UnitDefinition::Assembler(config) = &mut *definition else {
@@ -297,8 +276,6 @@ pub fn install(
                     ),
                 ];
                 config.area_size = 13;
-                block.accepts_items = true;
-                config.prepare_init(block);
             }
             "ship-assembler" => {
                 let UnitDefinition::Assembler(config) = &mut *definition else {
@@ -324,8 +301,6 @@ pub fn install(
                     ),
                 ];
                 config.area_size = 13;
-                block.accepts_items = true;
-                config.prepare_init(block);
             }
             "mech-assembler" => {
                 let UnitDefinition::Assembler(config) = &mut *definition else {
@@ -351,8 +326,6 @@ pub fn install(
                     ),
                 ];
                 config.area_size = 13;
-                block.accepts_items = true;
-                config.prepare_init(block);
             }
             "basic-assembler-module" => {
                 let UnitDefinition::AssemblerModule(config) = &mut *definition else {
@@ -362,15 +335,8 @@ pub fn install(
             }
             _ => continue,
         };
-        initialize(block);
-        match definition {
-            UnitDefinition::Assembler(config) => {
-                config.init_capacities(block, item_count);
-                block.has_consumers = true;
-            }
-            UnitDefinition::Factory(_) => block.has_consumers = true,
-            _ => {}
-        }
+        block.requirements.sort_by_key(|stack| stack.item);
+        pending.push(reference);
     }
 }
 

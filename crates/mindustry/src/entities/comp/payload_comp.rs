@@ -435,83 +435,54 @@ impl UnitWorld {
             self.put_controller_ref(world, &task.unit, controller);
         }
     }
-    /// The AI control-select branch of BuildingComp.handleUnitPayload. Player
-    /// callers clear their canonical Player controller before entering here.
-    /// The returned server task must be posted to the application queue.
-    pub fn control_select_unit_payload(
+    fn remove_as_payload(
         &mut self,
         world: &mut World,
-        mut unit: Unit,
-        building: EntityId,
-        mut controller: Box<ControllerState>,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> Result<Option<PayloadUnitIdTask>, (PayloadRuntimeError, Unit, Box<ControllerState>)> {
-        let block = world.buildings[&building].block.clone();
-        if unit.dead || unit.team != world.buildings[&building].team {
-            return Err((
-                PayloadRuntimeError::InvalidPayloadKind(block.id()),
-                unit,
-                controller,
-            ));
-        }
-        if !self.network_client {
-            match world.can_enter_unit_payload(
-                building,
-                &unit,
-                self.unit_type(unit.type_id),
-                self,
-                frame.state,
-            ) {
-                Ok(true) => {}
-                Ok(false) => {
-                    return Err((
-                        PayloadRuntimeError::InvalidPayloadKind(block.id()),
-                        unit,
-                        controller,
-                    ));
-                }
-                Err(error) => return Err((error, unit, controller)),
-            }
-        } else if !world.payloads.definitions.contains_key(&block.object_id()) {
-            return Err((
-                PayloadRuntimeError::RuntimeUnavailable(block.id()),
-                unit,
-                controller,
-            ));
-        }
-        let source_position = (unit.x, unit.y);
-        frame.emit_plain_effect(&world.timers, "spawn", unit.x, unit.y, 0.0, Color::WHITE);
-        if unit.added {
-            self.unit_group.remove(&unit.unit_ref());
-            self.sync_entities
-                .remove(&crate::entities::sync_group::SyncEntity::Unit(
-                    unit.unit_ref(),
-                ));
-            self.draw_entities
-                .remove(&crate::entities::draw_group::DrawEntity::Unit(
-                    unit.unit_ref(),
-                ));
-            self.update_count(unit.team, unit.type_id, -1);
-            unit.added = false;
-            self.events.push(UnitEvent::Removed(unit.id));
-            self.remove_carried_payloads(world, &mut unit);
-            controller.removed();
-        }
-        let posted = if self.network_client {
-            unit.set_id(entity_group::next_id());
-            controller.set_unit(unit.id);
-            None
-        } else {
-            Some(PayloadUnitIdTask {
-                unit: unit.unit_ref(),
-            })
-        };
+        combat: &mut crate::entities::CombatWorld,
+        reference: &crate::entities::UnitRef,
+    ) -> UnitPayload {
+        self.remove_ref(world, combat, reference, None);
+        let controller = self.take_controller_ref(world, reference);
+        let (unit, _) = self.take_group_unit(reference);
         let mut payload = UnitPayload::new(unit);
-        payload.controller_state = Some(controller);
-        world
-            .handle_unit_payload(building, Payload::Unit(payload), source_position, frame)
-            .unwrap();
-        Ok(posted)
+        payload.controller_state = controller;
+        payload
+    }
+    /// BuildingComp.handleUnitPayload. Unlike CommandAI.unitEnteredPayload, this
+    /// releases the player and assigns a new ID rather than resetting commands.
+    pub(crate) fn control_select_unit_payload(
+        &mut self,
+        world: &mut World,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: &crate::entities::UnitRef,
+        building: &BuildingRef,
+    ) -> std::io::Result<()> {
+        let unit = self.resolve_ref(world, reference, None);
+        let source_position = (unit.x, unit.y);
+        frame.emit_position_effect(world, "spawn", unit.x, unit.y, 0.0, Color::WHITE);
+        if let crate::entities::units::UnitControllerKind::Player(player) = unit.controller {
+            let player = frame.players.player(player).reference.clone();
+            frame.set_player_unit(world, self, &player, None)?;
+        }
+        let mut payload = self.remove_as_payload(world, combat, reference);
+        if frame.services.net.client() {
+            payload.unit.set_id(entity_group::next_id());
+            if let Some(controller) = &mut payload.controller_state {
+                controller.set_unit(payload.unit.id);
+            }
+        } else {
+            // The generated Call must still write the old ID after the local body.
+            world.app_tasks.post(
+                crate::entities::application_tasks::ApplicationTask::PayloadUnitId(
+                    PayloadUnitIdTask {
+                        unit: reference.clone(),
+                    },
+                ),
+            );
+        }
+        world.handle_unit_payload_ref(building, payload, source_position, self, frame);
+        Ok(())
     }
     pub fn pickup_build_payload(
         &mut self,
@@ -772,10 +743,8 @@ impl UnitWorld {
         {
             return Ok(());
         }
-        self.remove_ref(world, combat, reference, None);
-        let mut controller = self.take_controller_ref(world, reference);
-        let (unit, _) = self.take_group_unit(reference);
-        if let Some(ControllerState::Command(command)) = controller.as_deref_mut() {
+        let mut payload = self.remove_as_payload(world, combat, reference);
+        if let Some(ControllerState::Command(command)) = payload.controller_state.as_deref_mut() {
             if command.command == Some(crate::ai::unit_command::UnitCommand::ENTER_PAYLOAD) {
                 command.clear_commands();
                 command.command = Some(crate::ai::unit_command::UnitCommand::MOVE);
@@ -787,10 +756,8 @@ impl UnitWorld {
                 .net_client
                 .as_deref_mut()
                 .unwrap()
-                .clear_removed_entity(unit.id);
+                .clear_removed_entity(payload.unit.id);
         }
-        let mut payload = UnitPayload::new(unit);
-        payload.controller_state = controller;
         let mut payload = Payload::Unit(payload);
         match world.accept_payload_ref(building, building, &mut payload, self, frame) {
             Ok(true) => {}
@@ -831,27 +798,17 @@ impl UnitWorld {
     pub fn pickup_unit_payload_ref(
         &mut self,
         world: &mut World,
+        combat: &mut crate::entities::CombatWorld,
         carrier: &mut Unit,
         target: &crate::entities::UnitRef,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         let target_unit = self.resolve_ref(world, target, Some(carrier));
-        let added = target_unit.added;
-        if added {
+        if target_unit.added {
             self.update_count(target_unit.team, target_unit.type_id, 1);
         }
-        let mut controller = self.take_controller_ref(world, target);
-        let mut unit = self.remove_group_unit(target);
-        if added {
-            // The generated remove guard covers component removal hooks only.
-            self.remove_carried_payloads(world, &mut unit);
-            if let Some(controller) = &mut controller {
-                controller.removed();
-            }
-        }
-        let id = unit.id;
-        let mut payload = UnitPayload::new(unit);
-        payload.controller_state = controller;
+        let payload = self.remove_as_payload(world, combat, target);
+        let id = payload.unit.id;
         carrier.payloads.push(Payload::Unit(payload));
         let unit = self.resolve_ref(world, target, Some(carrier));
         frame.emit_plain_effect(

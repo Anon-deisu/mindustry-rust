@@ -782,6 +782,15 @@ impl Logic {
                 .set_environment_state(&self.state, delta, self.network_client);
             self.units.rules = self.state.rules.clone();
             self.run_time_tasks(delta, services)?;
+            // Logic.java samples once after Time.update. Objectives and
+            // processors must see the same wave time, before the countdown.
+            self.world.processors.update_globals(
+                self.world.width(),
+                self.world.height(),
+                &self.state,
+                &self.players,
+                services,
+            );
             self.dispatch_unit_statistics();
             self.sync_runtime_rules();
             if !self.network_client && !self.state.is_editor() {
@@ -1507,7 +1516,6 @@ impl Logic {
         );
         ProductionRuntime::begin_update(&mut self.world);
         let mut processors = std::mem::take(&mut self.world.processors);
-        processors.net_client = self.network_client;
         processors.begin_update(&self.world, &self.units, &self.state);
         self.world.processors = processors;
         let liquid_context =

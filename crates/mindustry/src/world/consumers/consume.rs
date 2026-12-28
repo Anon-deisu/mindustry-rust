@@ -66,7 +66,7 @@ pub struct ConsumptionState {
     pub trigger_valid: bool,
     pub efficiency_scale: f32,
     pub cheating: bool,
-    /// ItemTurret's ammo stack is not the ordinary Building.items inventory.
+    /// Anonymous item/payload filters read the concrete turret's own magazine.
     pub turret_ammo_ready: bool,
 }
 #[derive(Clone, Copy)]
@@ -461,6 +461,9 @@ impl Consumer {
             Self::LandingPadLiquid(c) => c.efficiency(build),
             Self::Power(c) => c.efficiency(build),
             Self::PowerDynamic(c) => c.power.efficiency(build),
+            Self::TurretItemAmmo(_) | Self::PayloadFilter(ConsumePayloadFilter { turret_ammo: true, .. }) => {
+                if state.turret_ammo_ready { 1.0 } else { 0.0 }
+            }
             // These consumers' concrete owner data is evaluated once in the
             // shared ConsumptionInputs pass below the canonical consumer list.
             Self::ItemDynamic(_)
@@ -473,9 +476,6 @@ impl Consumer {
             Self::Liquid(c) => c.efficiency(build, delta, state.efficiency_scale),
             Self::Liquids(c) => c.efficiency(build, delta, state.efficiency_scale),
             Self::ItemFilter(c) => c.efficiency(build, content.items, state.trigger_valid),
-            Self::TurretItemAmmo(_) => {
-                if state.turret_ammo_ready { 1.0 } else { 0.0 }
-            }
             Self::TurretLiquidAmmo(c) => c.efficiency(build, delta, content.liquids),
             Self::ItemEfficiency(c) => {
                 c.filter

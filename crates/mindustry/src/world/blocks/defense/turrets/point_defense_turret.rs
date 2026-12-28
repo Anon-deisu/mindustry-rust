@@ -123,6 +123,7 @@ impl PointDefenseBuild {
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
         events: &mut Vec<TurretEvent>,
+        detached_unit: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<()> {
         let mut config = definition.borrow();
         if building.timer(
@@ -200,11 +201,13 @@ impl PointDefenseBuild {
                         combat.captured_bullet_mut(&handle).damage -= damage;
                     } else {
                         drop(config);
-                        combat.remove_captured_bullet(
+                        combat.remove_captured_bullet_detached(
                             world,
                             &handle,
-                            &mut UnitCombatAccess::new(units),
+                            UnitCombatAccess::new(units),
                             frame,
+                            detached_unit,
+                            Some(building),
                         )?;
                         config = definition.borrow();
                     }

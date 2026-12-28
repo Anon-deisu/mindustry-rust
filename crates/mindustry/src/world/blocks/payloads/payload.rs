@@ -101,51 +101,19 @@ impl Payload {
                             Self::Build(payload),
                         )),
                     }
-                } else if world
-                    .defense
-                    .blocks
-                    .get(&payload.build.block.object_id())
-                    .is_some_and(|definition| {
-                        matches!(
-                            &*definition.borrow(),
-                            crate::world::blocks::defense::runtime::DefenseBlock::Wall(_)
-                        )
-                    })
-                {
-                    // WallBuild inherits Building.updatePayload and the empty updateTile.
-                    use crate::world::consumers::{ConsumerContext, ConsumptionState};
-                    payload.build.update_time_scale(delta);
-                    let mut consumption = ConsumptionState::base(&payload.build);
-                    consumption.cheating = rules.teams.get(payload.build.team).cheat;
-                    payload.build.update_consumption(
-                        world.resolve_block(&payload.build.block),
-                        delta,
-                        consumption,
-                        ConsumerContext {
-                            items: &world.items,
-                            liquids: &world.liquids,
-                        },
-                    );
-                    Ok(Self::Build(payload))
-                } else if world
-                    .defense
-                    .blocks
-                    .get(&payload.build.block.object_id())
-                    .is_some_and(|definition| {
-                        matches!(
-                            &*definition.borrow(),
-                            crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(_)
-                        )
-                    })
-                {
-                    let crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state) =
-                        payload.defense.as_mut().unwrap().defense.as_mut().unwrap()
-                    else {
-                        unreachable!()
-                    };
-                    let result = crate::world::blocks::defense::runtime::DefenseRuntime::update_build_turret_payload(
-                        world, combat, units, frame, &mut payload.build, state, delta, detached_unit,
-                    );
+                } else if payload.is_defense(world) {
+                    let (building, result) =
+                        crate::world::blocks::defense::runtime::DefenseRuntime::update_payload(
+                            world,
+                            combat,
+                            units,
+                            frame,
+                            payload.build,
+                            payload.defense.as_deref_mut().unwrap(),
+                            delta,
+                            detached_unit,
+                        );
+                    payload.build = building;
                     match result {
                         Ok(()) => Ok(Self::Build(payload)),
                         Err(error) => Err((
@@ -156,91 +124,6 @@ impl Payload {
                             Self::Build(payload),
                         )),
                     }
-                } else if world
-                    .defense
-                    .blocks
-                    .get(&payload.build.block.object_id())
-                    .is_some_and(|definition| {
-                        matches!(
-                            &*definition.borrow(),
-                            crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(_)
-                        )
-                    })
-                {
-                    use crate::world::consumers::{ConsumerContext, ConsumptionState};
-                    let crate::world::blocks::defense::runtime::DefenseState::RepairTurret(state) =
-                        payload.defense.as_mut().unwrap().defense.as_mut().unwrap()
-                    else {
-                        unreachable!()
-                    };
-                    payload.build.update_time_scale(delta);
-                    let mut consumption = ConsumptionState::base(&payload.build);
-                    consumption.cheating = rules.teams.get(payload.build.team).cheat;
-                    consumption.should_consume = state.should_consume(&payload.build);
-                    payload.build.update_consumption(
-                        world.resolve_block(&payload.build.block),
-                        delta,
-                        consumption,
-                        ConsumerContext {
-                            items: &world.items,
-                            liquids: &world.liquids,
-                        },
-                    );
-                    if payload.build.enabled
-                        || !world.resolve_block(&payload.build.block).no_update_disabled
-                    {
-                        state.update_tile(
-                            &mut payload.build,
-                            world,
-                            &mut crate::entities::UnitCombatAccess::new(units),
-                            delta,
-                            detached_unit,
-                        );
-                    }
-                    Ok(Self::Build(payload))
-                } else if world
-                    .defense
-                    .blocks
-                    .get(&payload.build.block.object_id())
-                    .is_some_and(|definition| {
-                        matches!(
-                            &*definition.borrow(),
-                            crate::world::blocks::defense::runtime::DefenseBlock::RepairTower(_)
-                        )
-                    })
-                {
-                    use crate::world::consumers::{ConsumerContext, ConsumptionState};
-                    let crate::world::blocks::defense::runtime::DefenseState::RepairTower(state) =
-                        payload.defense.as_mut().unwrap().defense.as_mut().unwrap()
-                    else {
-                        unreachable!()
-                    };
-                    payload.build.update_time_scale(delta);
-                    let mut consumption = ConsumptionState::base(&payload.build);
-                    consumption.cheating = rules.teams.get(payload.build.team).cheat;
-                    consumption.should_consume = state.should_consume();
-                    payload.build.update_consumption(
-                        world.resolve_block(&payload.build.block),
-                        delta,
-                        consumption,
-                        ConsumerContext {
-                            items: &world.items,
-                            liquids: &world.liquids,
-                        },
-                    );
-                    if payload.build.enabled
-                        || !world.resolve_block(&payload.build.block).no_update_disabled
-                    {
-                        state.update_tile(
-                            &payload.build,
-                            world,
-                            &mut crate::entities::UnitCombatAccess::new(units),
-                            frame,
-                            delta,
-                            detached_unit,
-                        );
-                    }
-                    Ok(Self::Build(payload))
                 } else if world
                     .cargo
                     .definitions

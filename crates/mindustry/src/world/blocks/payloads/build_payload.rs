@@ -282,7 +282,7 @@ impl BuildPayload {
                 });
         }
     }
-    fn is_defense(&self, world: &World) -> bool {
+    pub(super) fn is_defense(&self, world: &World) -> bool {
         world
             .defense
             .blocks

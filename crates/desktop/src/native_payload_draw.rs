@@ -110,7 +110,7 @@ pub fn draw_holders(
 ) -> Result<(), String> {
     let mut inserted = 0;
     for request in std::mem::take(&mut draw.payload_holders) {
-        let mut submission = request.state.draw_list();
+        let mut submission = draw.payload_submission(&request.state);
         let context = frame_settings(game, time, delta, lod, settings, ui_scale);
         let mut backend = NativePayloadGraphics {
             renderer: &mut *renderer,
@@ -153,7 +153,7 @@ pub fn draw_effect_transfers(
 ) -> Result<(), String> {
     let mut inserted = 0;
     for request in std::mem::take(&mut draw.payload_transfers) {
-        let mut submission = request.state.draw_list();
+        let mut submission = draw.payload_submission(&request.state);
         let context = frame_settings(
             &logic.state,
             logic.world.time,

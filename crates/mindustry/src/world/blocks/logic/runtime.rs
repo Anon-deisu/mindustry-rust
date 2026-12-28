@@ -58,6 +58,7 @@ pub struct LogicRuntime {
     pub definitions: BTreeMap<u64, Definition<LogicDefinition>>,
     pub states: BTreeMap<EntityId, LogicState>,
     pub globals: GlobalVars,
+    pub client_control: crate::logic::global_vars::ClientControl,
     pub registry: ContentRegistry,
     pub rendering: LogicRendering,
     pub net_client: bool,
@@ -136,6 +137,7 @@ impl Default for LogicRuntime {
                     .unwrap()
                     .as_nanos() as i64,
             ),
+            client_control: Default::default(),
             registry: ContentRegistry::new(),
             rendering: LogicRendering::Headless,
             net_client: false,
@@ -152,6 +154,24 @@ impl Default for LogicRuntime {
     }
 }
 impl LogicRuntime {
+    pub(crate) fn update_globals(
+        &mut self,
+        width: i32,
+        height: i32,
+        state: &GameState,
+        players: &crate::entities::PlayerWorld,
+        services: &crate::core::runtime_context::RuntimeServices<'_>,
+    ) {
+        self.net_client = services.net.client();
+        self.globals.update(
+            state,
+            width,
+            height,
+            self.net_client,
+            services.local_player_id.map(|id| players.player(id)),
+            &self.client_control,
+        );
+    }
     /// LogicFilter's source-phase execution, borrowing the same application
     /// services as the enclosing save/map load. Restore the runtime on errors.
     pub fn run_map_filter(
@@ -163,14 +183,13 @@ impl LogicRuntime {
         delta: f32,
     ) -> Result<Option<crate::logic::LExecutor>, crate::logic::LogicError> {
         let mut runtime = std::mem::take(&mut world.processors);
-        runtime.globals.update_time(
-            frame.state.tick,
-            frame.state.wave,
-            frame.state.wavetime,
+        runtime.update_globals(
             world.width(),
             world.height(),
+            frame.state,
+            frame.players,
+            frame.services,
         );
-        runtime.globals.update_network(frame.services.net.client());
         // This facade keeps the original VarRef and Rand handles; it does not
         // snapshot their values while a world instruction changes state.
         let globals = runtime.globals.clone();
@@ -541,14 +560,6 @@ impl LogicRuntime {
                 }
             }
         }
-        self.globals.update_time(
-            state.tick,
-            state.wave,
-            state.wavetime,
-            world.width(),
-            world.height(),
-        );
-        self.globals.update_network(self.net_client);
         for base in world.buildings.values() {
             if self.definitions.contains_key(&base.block.object_id())
                 && !self.states.contains_key(&base.id)
@@ -579,6 +590,13 @@ impl LogicRuntime {
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
     ) -> Result<(), LogicExecutionError> {
+        self.update_globals(
+            world.width(),
+            world.height(),
+            frame.state,
+            frame.players,
+            frame.services,
+        );
         self.begin_update(world, units, frame.state);
         let ids: Vec<_> = self.states.keys().copied().collect();
         for id in ids {
@@ -1354,7 +1372,13 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 if announcements.has_toast() {
                     return Ok(true);
                 }
-                announcements.notify(text);
+                if !self.frame.state.is_menu() {
+                    announcements.show_toast(
+                        &self.world.app_tasks,
+                        crate::ui::fonts::icon_code("info").unwrap(),
+                        text,
+                    );
+                }
             }
             crate::logic::MessageType::Announce => {
                 let announcements = self.frame.services.announcements.as_ref().unwrap();
@@ -1664,12 +1688,35 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     let liquid_capacity = block.liquid_capacity;
                     match *kind {
                         value if value == crate::ctype::ContentType::Item as u8 => {
-                            let current = self
+                            use crate::world::blocks::distribution::state_refs;
+                            let Some(items) = self
                                 .world
                                 .resolve_building_ref(self.units, reference, None)
                                 .items
                                 .as_ref()
-                                .map_or(0, |items| items.get(*id));
+                            else {
+                                return Ok(());
+                            };
+                            let current = items.get(*id);
+                            if matches!(
+                                state_refs::state(self.world, self.units, reference, None, None),
+                                Some(LogisticsState::Conveyor(_))
+                            ) {
+                                state_refs::with_build_state(
+                                    self.world,
+                                    &mut crate::entities::UnitCombatAccess::new(self.units),
+                                    reference,
+                                    None,
+                                    None,
+                                    |building, state| {
+                                        let Some(LogisticsState::Conveyor(state)) = state else {
+                                            unreachable!()
+                                        };
+                                        state.set_item_amount_building(building, *id, number);
+                                    },
+                                );
+                                return Ok(());
+                            }
                             let desired = number as i32;
                             if current < desired {
                                 let requested = desired - current;
@@ -1691,12 +1738,12 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                                     self.frame,
                                     reference,
                                     *id,
-                                    accepted.max(0),
+                                    accepted,
                                     None,
                                     None,
                                     None,
                                 )?;
-                            } else if desired >= 0 {
+                            } else if current != desired && desired >= 0 {
                                 crate::world::blocks::distribution::stack_refs::remove_stack_ref(
                                     self.world,
                                     &mut crate::entities::UnitCombatAccess::new(self.units),
@@ -1775,12 +1822,18 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             let y = p2.borrow().numi();
             let width = p3.borrow().numi();
             let height = p4.borrow().numi();
-            if self.frame.services.net.client() || self.map_area_matches(x, y, width, height) {
+            if self.frame.services.net.client() {
                 return Ok(());
             }
-            self.apply_map_area(x, y, width, height);
+            // The minimap reads logic light colors from the live processor arena.
+            std::mem::swap(&mut self.world.processors, self.runtime);
+            let changed = apply_map_area(self.world, self.units, self.frame, [x, y, width, height]);
+            std::mem::swap(&mut self.world.processors, self.runtime);
+            if !changed {
+                return Ok(());
+            }
             return crate::net::call::set_map_area(
-                &mut self.frame.services.net,
+                self.frame.services.net,
                 x,
                 y,
                 width,
@@ -1900,77 +1953,40 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
     }
     fn play_sound(
         &mut self,
-        positional: &VarRef,
+        positional: bool,
         id: &VarRef,
         volume: &VarRef,
         pitch: &VarRef,
         pan: &VarRef,
         x: &VarRef,
         y: &VarRef,
-        _limit: &VarRef,
+        limit: &VarRef,
     ) {
         if self.frame.services.headless {
             return;
         }
-        let id = id.borrow();
-        let numeric_id = (!id.isobj).then(|| id.numi());
-        let name = id
-            .obj()
-            .and_then(|object| match object {
-                LogicObject::String(value) => Some(String::from_utf16_lossy(value)),
-                _ => None,
-            })
-            .map(|name| name.strip_prefix("@sfx-").unwrap_or(&name).to_owned());
-        let Some(name) = name.or_else(|| numeric_id.map(|id| id.to_string())) else {
-            return;
-        };
-        let numeric_id = numeric_id.filter(|_| {
-            name.bytes()
-                .all(|byte| byte.is_ascii_digit() || byte == b'-')
-        });
-        if positional.borrow().bool() {
-            if let Some(id) = numeric_id {
-                self.combat
-                    .events
-                    .push(crate::entities::CombatEvent::SoundId {
-                        id,
-                        x: x.borrow().numf_world(),
-                        y: y.borrow().numf_world(),
-                        pitch: pitch.borrow().numf(),
-                        volume: volume.borrow().numf().min(2.0),
-                    });
-            } else {
-                self.combat
-                    .events
-                    .push(crate::entities::CombatEvent::Sound {
-                        name,
-                        x: x.borrow().numf_world(),
-                        y: y.borrow().numf_world(),
-                        pitch: pitch.borrow().numf(),
-                        volume: volume.borrow().numf().min(2.0),
-                    });
+        let id = id.borrow().numi();
+        let pitch = pitch.borrow().numf();
+        let volume = volume.borrow().numf();
+        let check_frame = limit.borrow().bool();
+        self.combat.events.push(if positional {
+            crate::entities::CombatEvent::SoundId {
+                id,
+                x: x.borrow().numf_world(),
+                y: y.borrow().numf_world(),
+                pitch,
+                volume: volume.min(2.0),
+                check_frame,
             }
         } else {
-            if let Some(id) = numeric_id {
-                self.combat
-                    .events
-                    .push(crate::entities::CombatEvent::SoundGlobalId {
-                        id,
-                        pitch: pitch.borrow().numf(),
-                        volume: volume.borrow().numf(),
-                        pan: pan.borrow().numf(),
-                    });
-            } else {
-                self.combat
-                    .events
-                    .push(crate::entities::CombatEvent::SoundGlobal {
-                        name,
-                        pitch: pitch.borrow().numf(),
-                        volume: volume.borrow().numf(),
-                        pan: pan.borrow().numf(),
-                    });
+            crate::entities::CombatEvent::SoundGlobalId {
+                id,
+                pitch,
+                volume,
+                pan: pan.borrow().numf(),
+                check_frame,
             }
-        }
+        });
     }
     fn set_marker(
         &mut self,
@@ -2394,6 +2410,9 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         )?;
         Ok(())
     }
+    fn allow_logic_data(&self) -> bool {
+        self.frame.state.rules.allow_logic_data
+    }
     fn client_data(
         &mut self,
         channel: &VarRef,
@@ -2404,9 +2423,6 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         else {
             return Ok(());
         };
-        if !self.frame.state.rules.allow_logic_data {
-            return Ok(());
-        }
         let value = {
             let value = value.borrow();
             crate::logic::value_io::capture_value(&value)
@@ -3070,86 +3086,96 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         }
     }
 }
+
+// LExecutor.checkMapArea normalizes only the origin's lower bound and the
+// dimension's upper bound. An unchanged rectangle suppresses the RPC entirely.
+fn resize_map_area(
+    rules: &mut Rules,
+    map_width: i32,
+    map_height: i32,
+    [x, y, width, height]: [i32; 4],
+) -> Option<crate::arc::math::Rect> {
+    use crate::arc::math::Rect;
+    let (x, y) = (x.max(0), y.max(0));
+    let (width, height) = (width.min(map_width), height.min(map_height));
+    let full = (x, y, width, height) == (0, 0, map_width, map_height);
+    let previous = if rules.limit_map_area {
+        if (rules.limit_x, rules.limit_y, rules.limit_width, rules.limit_height)
+            == (x, y, width, height)
+        {
+            return None;
+        }
+        Rect::new(
+            rules.limit_x as f32,
+            rules.limit_y as f32,
+            rules.limit_width as f32,
+            rules.limit_height as f32,
+        )
+    } else if full {
+        return None;
+    } else {
+        Rect::new(-1.0, -1.0, 0.0, 0.0)
+    };
+    rules.limit_map_area = !full;
+    if !full {
+        rules.limit_x = x;
+        rules.limit_y = y;
+        rules.limit_width = width;
+        rules.limit_height = height;
+    }
+    Some(previous)
+}
+
+/// Shared local body and packet receiver for Call.setMapArea.
+pub(crate) fn apply_map_area(
+    world: &mut World,
+    units: &mut UnitWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+    area: [i32; 4],
+) -> bool {
+    let Some(previous) = resize_map_area(
+        &mut frame.state.rules,
+        world.width(),
+        world.height(),
+        area,
+    ) else {
+        return false;
+    };
+    if !frame.state.rules.limit_map_area {
+        update_map_darkness(world, frame);
+    }
+    world.check_map_area(previous, &mut crate::entities::UnitCombatAccess::new(units), frame);
+    if frame.state.rules.limit_map_area {
+        update_map_darkness(world, frame);
+    }
+    true
+}
+
+fn update_map_darkness(world: &World, frame: &mut UnitFrameContext<'_, '_>) {
+    // Logic filters run before the new world's minimap is allocated. Its
+    // WorldLoadEvent performs the full draw using the resulting map rules.
+    if world.is_generating() {
+        return;
+    }
+    let Some(minimap) = frame.services.minimap.as_deref_mut() else {
+        return;
+    };
+    let rules = &frame.state.rules;
+    let darkness = |x, y| match rules.sector {
+        Some(key) => {
+            let planet = &frame.services.planets[key.planet as usize];
+            world.get_darkness_sector(x, y, rules, &planet.sectors[key.id as usize], planet)
+        }
+        None => world.get_darkness(x, y, rules),
+    };
+    minimap.update_all(&crate::graphics::minimap_renderer::MinimapWorld {
+        world,
+        rules,
+        darkness: &darkness,
+    });
+}
+
 impl WorldLogicHost<'_, '_, '_> {
-    /// Java LExecutor.checkMapArea(..., false), with the same normalization
-    /// against the live world dimensions.
-    fn map_area_matches(&self, x: i32, y: i32, width: i32, height: i32) -> bool {
-        let x = x.max(0);
-        let y = y.max(0);
-        let width = self.world.width().min(width);
-        let height = self.world.height().min(height);
-        let full = x == 0 && y == 0 && width == self.world.width() && height == self.world.height();
-        if self.frame.state.rules.limit_map_area {
-            self.frame.state.rules.limit_x == x
-                && self.frame.state.rules.limit_y == y
-                && self.frame.state.rules.limit_width == width
-                && self.frame.state.rules.limit_height == height
-        } else {
-            full
-        }
-    }
-
-    /// Java LExecutor.checkMapArea(..., true). Bounds are normalized before
-    /// mutating Rules and the previous area is handed to World.checkMapArea so
-    /// auto-reset blocks retain the original transition behavior.
-    fn apply_map_area(&mut self, x: i32, y: i32, width: i32, height: i32) {
-        let x = x.max(0);
-        let y = y.max(0);
-        let width = self.world.width().min(width);
-        let height = self.world.height().min(height);
-        let full = x == 0 && y == 0 && width == self.world.width() && height == self.world.height();
-        if self.frame.state.rules.limit_map_area {
-            if self.frame.state.rules.limit_x == x
-                && self.frame.state.rules.limit_y == y
-                && self.frame.state.rules.limit_width == width
-                && self.frame.state.rules.limit_height == height
-            {
-                return;
-            }
-            if full {
-                let previous = (
-                    self.frame.state.rules.limit_x,
-                    self.frame.state.rules.limit_y,
-                    self.frame.state.rules.limit_width,
-                    self.frame.state.rules.limit_height,
-                );
-                self.frame.state.rules.limit_map_area = false;
-                self.world.check_map_area(
-                    previous.0,
-                    previous.1,
-                    previous.2,
-                    previous.3,
-                    &self.frame.state.rules,
-                );
-                return;
-            }
-        } else if full {
-            return;
-        }
-        let previous = if self.frame.state.rules.limit_map_area {
-            (
-                self.frame.state.rules.limit_x,
-                self.frame.state.rules.limit_y,
-                self.frame.state.rules.limit_width,
-                self.frame.state.rules.limit_height,
-            )
-        } else {
-            (-1, -1, 0, 0)
-        };
-        self.frame.state.rules.limit_map_area = true;
-        self.frame.state.rules.limit_x = x;
-        self.frame.state.rules.limit_y = y;
-        self.frame.state.rules.limit_width = width;
-        self.frame.state.rules.limit_height = height;
-        self.world.check_map_area(
-            previous.0,
-            previous.1,
-            previous.2,
-            previous.3,
-            &self.frame.state.rules,
-        );
-    }
-
     fn sense_building(
         &self,
         reference: &BuildingRef,
@@ -3409,7 +3435,7 @@ impl WorldLogicHost<'_, '_, '_> {
                 return;
             }
         }
-        if let Some(value) = logistics_state.and_then(|state| state.reactor_sense(*access)) {
+        if let Some(value) = logistics_state.and_then(|state| state.sense(*access)) {
             output.setnum(value);
             return;
         }
@@ -3454,7 +3480,7 @@ impl WorldLogicHost<'_, '_, '_> {
                 return;
             }
             LAccess::FirstItem => {
-                let item = first_item(production_state, base.items.as_ref());
+                let item = first_item(logistics_state, production_state, base.items.as_ref());
                 output.setobj(item.map(|id| LogicObject::Content {
                     kind: ContentType::Item as u8,
                     id,
@@ -3681,10 +3707,16 @@ fn sense_storage(
 }
 
 fn first_item(
+    logistics: Option<&LogisticsState>,
     production: Option<&crate::world::blocks::production::runtime::ProductionState>,
     items: Option<&crate::world::modules::ItemModule>,
 ) -> Option<ContentId> {
     use crate::world::blocks::production::runtime::ProductionState;
+    if let Some(LogisticsState::Conveyor(state)) = logistics
+        && state.len > 0
+    {
+        return state.first_item();
+    }
     match production {
         // DrillBuild.senseObject returns the selected ore even if the inventory is empty.
         Some(ProductionState::Drill { dominant_item, .. })
@@ -3715,6 +3747,20 @@ fn sense_content(
 mod tests {
     use super::*;
     use crate::logic::{LAssembler, LExecutor, LInstruction};
+
+    #[test]
+    fn map_area_normalizes_before_comparing_and_retains_the_last_limits() {
+        let mut rules = Rules::default();
+        assert!(resize_map_area(&mut rules, 20, 12, [-1, -2, 25, 13]).is_none());
+        let before = resize_map_area(&mut rules, 20, 12, [5, -1, 25, 10]).unwrap();
+        assert_eq!((before.x, before.y, before.width, before.height), (-1., -1., 0., 0.));
+        assert!(rules.limit_map_area);
+        assert!(resize_map_area(&mut rules, 20, 12, [5, 0, 20, 10]).is_none());
+        let before = resize_map_area(&mut rules, 20, 12, [0, 0, 20, 12]).unwrap();
+        assert_eq!((before.x, before.y, before.width, before.height), (5., 0., 20., 10.));
+        assert!(!rules.limit_map_area);
+        assert_eq!((rules.limit_x, rules.limit_y, rules.limit_width, rules.limit_height), (5, 0, 20, 10));
+    }
 
     #[test]
     fn cutscene_pan_accepts_equal_operands_in_tile_coordinates() {
@@ -3882,9 +3928,35 @@ mod tests {
             smooth_progress: 0.0,
             invert_time: 0.0,
         };
-        assert_eq!(first_item(Some(&drill), Some(&items)), Some(2));
-        assert_eq!(first_item(Some(&carried), Some(&items)), None);
-        assert_eq!(first_item(None, Some(&items)), Some(0));
+        assert_eq!(first_item(None, Some(&drill), Some(&items)), Some(2));
+        assert_eq!(first_item(None, Some(&carried), Some(&items)), None);
+        assert_eq!(first_item(None, None, Some(&items)), Some(0));
+    }
+
+    #[test]
+    fn transport_sensors_use_front_item_and_live_progress() {
+        use crate::world::blocks::distribution::{ConveyorBuild, DuctBuild, MassDriverBuild};
+        let mut items = crate::world::modules::ItemModule::new(3);
+        items.add(0, 1);
+        items.add(2, 1);
+        let belt = LogisticsState::Conveyor(ConveyorBuild {
+            len: 2,
+            ids: [0, 2, 0],
+            ys: [0.25, 0.75, 0.0],
+            ..Default::default()
+        });
+        let duct = LogisticsState::Duct(DuctBuild {
+            progress: 1.25,
+            ..Default::default()
+        });
+        let driver = LogisticsState::MassDriver(MassDriverBuild {
+            reload_counter: 0.75,
+            ..Default::default()
+        });
+        assert_eq!(first_item(Some(&belt), None, Some(&items)), Some(2));
+        assert_eq!(belt.sense(LAccess::Progress), Some(0.75));
+        assert_eq!(duct.sense(LAccess::Progress), Some(1.25));
+        assert_eq!(driver.sense(LAccess::Progress), Some(0.25));
     }
 
     #[test]

@@ -976,15 +976,14 @@ pub fn dump_accumulate_ref(
 }
 
 impl BridgeWorldView<RefKey> for TransferView<'_, '_> {
-    fn bridge_definition(&self, key: RefKey) -> Option<std::cell::Ref<'_, super::ItemBridge>> {
-        let definition = self.world.logistics.definition(&self.building(key).block)?;
-        std::cell::Ref::filter_map(definition, LogisticsBlock::item_bridge).ok()
+    fn bridge_world(&self) -> &World {
+        self.world
+    }
+    fn bridge_key(&self, reference: &BuildingRef) -> RefKey {
+        self.capture(reference)
     }
     fn bridge_state(&self, key: RefKey) -> Option<&super::ItemBridgeBuild> {
         self.state(key)?.item_bridge()
-    }
-    fn bridge_at(&self, tile: TilePosition) -> Option<RefKey> {
-        self.tile_key(tile)
     }
 }
 

@@ -124,7 +124,7 @@ impl TextureStreamer {
 }
 
 impl NativeAssetState {
-    fn owner_key(owner: &DataManagerHandle) -> usize {
+    pub(crate) fn owner_key(owner: &DataManagerHandle) -> usize {
         Rc::as_ptr(owner) as usize
     }
 

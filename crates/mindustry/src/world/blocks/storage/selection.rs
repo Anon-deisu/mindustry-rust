@@ -3,7 +3,7 @@
 // Source: core/src/mindustry/world/blocks/storage/Unloader.java (UnloaderBuild.drawSelect)
 // Source: core/src/mindustry/entities/comp/BuildingComp.java (drawItemSelection)
 use crate::{
-    arc::{graphics::Color, math::geom::Geometry},
+    arc::math::geom::Geometry,
     core::World,
     entities::UnitWorld,
     game::Teams,
@@ -28,21 +28,13 @@ pub fn draw_select(
             world.resolve_building_ref(units, core, None)
         }
         Some(LogisticsState::Unloader(state)) => {
-            if let Some(item) = state.sort_item {
-                let icon = world.items[item as usize]
-                    .unlockable
-                    .full_icon
-                    .as_ref()
-                    .unwrap();
-                let half_size = world.resolve_block(&building.block).size as f32 * TILE_SIZE / 2.0;
-                let (x, y) = (building.x - half_size, building.y + half_size);
-                let height = 24.0 / 4.0;
-                let width = height * icon.width / icon.height;
-                draw.mix = Color::DARK_GRAY;
-                draw.sprite(&icon.name, x, y - 1.0, width, height, 0.0);
-                draw.reset();
-                draw.sprite(&icon.name, x, y, width, height, 0.0);
-            }
+            building.draw_item_selection(
+                world.resolve_block(&building.block),
+                state
+                    .sort_item
+                    .map(|id| &world.items[id as usize].unlockable),
+                draw,
+            );
             return true;
         }
         _ => return false,
@@ -91,6 +83,7 @@ pub fn draw_select(
 mod tests {
     use super::*;
     use crate::{
+        arc::graphics::Color,
         content::{Blocks, Items},
         core::ContentLoader,
         game::Rules,

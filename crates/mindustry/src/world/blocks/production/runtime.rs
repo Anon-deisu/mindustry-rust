@@ -726,9 +726,7 @@ impl ProductionRuntime {
                 building.liquids.as_ref().unwrap().get(fracker.pump.result)
                     < base.liquid_capacity - 0.01
             }
-            (ProductionBlock::Separator(separator), _) => {
-                separator.should_consume(building, base)
-            }
+            (ProductionBlock::Separator(separator), _) => separator.should_consume(building, base),
             (ProductionBlock::WallCrafter(crafter), _) => {
                 building.items.as_ref().unwrap().get(crafter.output) < base.item_capacity
             }
@@ -1126,9 +1124,7 @@ impl ProductionRuntime {
                 building.liquids.as_ref().unwrap().get(fracker.pump.result)
                     < canonical.liquid_capacity - 0.01
             }
-            ProductionBlock::Separator(separator) => {
-                separator.should_consume(building, canonical)
-            }
+            ProductionBlock::Separator(separator) => separator.should_consume(building, canonical),
             ProductionBlock::Incinerator(_) => {
                 let ProductionState::Incinerator { heat } = world.production.states[&building.id]
                 else {
@@ -1322,7 +1318,8 @@ impl ProductionRuntime {
         let update = match &*definition {
             ProductionBlock::AttributeCrafter(crafter) => Update::Attribute(attribute_sum(
                 world,
-                building,
+                building.tile_x(),
+                building.tile_y(),
                 world.resolve_block(&building.block),
                 Some(crafter.attribute),
             )),
@@ -1346,8 +1343,13 @@ impl ProductionRuntime {
                 Update::Pump(drop, amount)
             }
             ProductionBlock::SolidPump(pump) | ProductionBlock::Fracker(Fracker { pump, .. }) => {
-                let boost = attribute_sum(world, building, base, pump.attribute)
-                    / base.size as f32
+                let boost = attribute_sum(
+                    world,
+                    building.tile_x(),
+                    building.tile_y(),
+                    base,
+                    pump.attribute,
+                ) / base.size as f32
                     / base.size as f32;
                 let mut valid_tiles = 0.0;
                 let center = world.resolve_tile(building.tile_ref());
@@ -2342,9 +2344,10 @@ pub(super) fn linked_tiles_as<'a>(
     }
     result
 }
-fn attribute_sum(
+pub(super) fn attribute_sum(
     world: &World,
-    building: &Building,
+    x: i32,
+    y: i32,
     block: &crate::world::Block,
     attribute: Option<usize>,
 ) -> f32 {
@@ -2353,7 +2356,7 @@ fn attribute_sum(
     };
     // Block.sumAttribute first resolves the central world tile. A carried
     // building's empty tile must not sample an overlapping edge footprint.
-    let Some(center) = world.tile(building.tile_x(), building.tile_y()) else {
+    let Some(center) = world.tile(x, y) else {
         return 0.0;
     };
     let value = |tile: &crate::world::Tile| {

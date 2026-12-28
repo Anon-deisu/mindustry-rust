@@ -125,8 +125,13 @@ pub(super) fn overrides(world: &World, building: &Building) -> Vec<(String, Opti
 
 fn state<'a>(world: &'a World, units: &'a UnitWorld, building: &Building) -> &'a LogisticsState {
     crate::world::blocks::distribution::state_refs::state(
-        world, units, &building.reference, None, None,
-    ).unwrap()
+        world,
+        units,
+        &building.reference,
+        None,
+        None,
+    )
+    .unwrap()
 }
 
 /// Creates only a value sample. The caller retains its Bar control, including

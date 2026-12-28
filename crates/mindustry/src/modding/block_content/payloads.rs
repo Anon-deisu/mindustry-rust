@@ -273,7 +273,7 @@ mod tests {
         content::Blocks,
         core::ContentLoader,
         io::json_reader::parse_document,
-        modding::{Mods, block_content_fields::read_fields},
+        modding::{Mods, block_content_fields::read_fields, block_content_init::Family},
         world::{BlockStore, TILE_SIZE, consumers::Consumer},
     };
 
@@ -445,7 +445,7 @@ mod tests {
             .logistics
             .pending_content_initialization
             .iter()
-            .filter(|r| world.payloads.definitions.contains_key(&r.object_id()))
+            .filter(|r| Family::of(&world, r).unwrap() == Family::Payloads)
             .map(|r| r.id())
             .collect();
         assert_eq!(

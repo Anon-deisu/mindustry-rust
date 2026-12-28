@@ -8,19 +8,22 @@
 // Source: core/src/mindustry/world/blocks/distribution/MassDriver.java
 // Source: core/src/mindustry/world/blocks/distribution/DirectionBridge.java
 use crate::{
+    TeamId,
     arc::math::{Mathf, Vec2},
     core::World,
     entities::UnitWorld,
-    game::{team::DERELICT, Rules, Team, Teams},
+    game::{Rules, Team, Teams, team::DERELICT},
     graphics::{DrawList, draw::RegionSource},
     world::{
         Block, Building, BuildingRef, TILE_SIZE,
         blocks::{
-            distribution::{runtime::{LogisticsBlock, LogisticsState}, state_refs},
+            distribution::{
+                runtime::{LogisticsBlock, LogisticsState},
+                state_refs,
+            },
             units::cargo_runtime::{CargoDefinition, CargoState},
         },
     },
-    TeamId,
 };
 
 /// OverlayRenderer's polygonCoreProtection boundary preview. Core ordering is
@@ -133,6 +136,9 @@ pub fn draw_item_select(
     let building = world.resolve_building_ref(units, reference, None);
     let block = world.resolve_block(&building.block);
     let object_id = building.block.object_id();
+    if world.production.draw_select(world, units, building, draw) {
+        return true;
+    }
     if let Some(config) = world.defense.base_turret_config(&building.block) {
         let color = crate::game::Team::get(building.team as i32).color;
         if let Some(definition) = world.defense.turrets.blocks.get(&object_id) {
@@ -196,8 +202,7 @@ pub fn draw_item_select(
                 | LogisticsBlock::StackRouter(_)
                 | LogisticsBlock::DirectionalUnloader(_)
         ) {
-            let state = state_refs::state(world, units, reference, None, None)
-                .unwrap();
+            let state = state_refs::state(world, units, reference, None, None).unwrap();
             let draw_item = |item: Option<crate::ContentId>, draw: &mut DrawList| {
                 building.draw_item_selection(
                     block,
@@ -258,7 +263,9 @@ pub fn draw_power_configure(
             return true;
         }
         if let LogisticsBlock::MassDriver(config) = &*config {
-            let LogisticsState::MassDriver(state) = state_refs::state(world, units, reference, None, None).unwrap() else {
+            let LogisticsState::MassDriver(state) =
+                state_refs::state(world, units, reference, None, None).unwrap()
+            else {
                 unreachable!()
             };
             state.draw_configure(config, world, units, building, world.time, draw);

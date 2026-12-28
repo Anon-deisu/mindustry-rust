@@ -262,8 +262,12 @@ impl LogicBuild {
         previous: &LExecutor,
         links: &mut [LogicLink],
     ) -> Result<PreparedLogicCode, AssembleError> {
-        let mut assembler =
-            LAssembler::assemble(code, world.resolve_block(&base.block).privileged, globals)?;
+        let mut assembler = LAssembler::assemble_with_logic_data(
+            code,
+            world.resolve_block(&base.block).privileged,
+            globals,
+            rules.allow_logic_data,
+        )?;
         let mut connections = Vec::new();
         for link in links {
             let target = world.build(link.x, link.y);

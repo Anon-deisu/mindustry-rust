@@ -255,20 +255,24 @@ impl InputHandler {
         player: &Player,
         world: &World,
         units: &UnitWorld,
-    ) -> Option<crate::world::BuildingRef> {
-        let building = world.build_world(x, y)?;
+        state: &crate::game::GameState,
+    ) -> std::io::Result<Option<crate::world::BuildingRef>> {
+        let Some(building) = world.build_world(x, y) else {
+            return Ok(None);
+        };
         if !player.dead(world, units)
             && super::remote_control::can_control_select(
                 world,
                 units,
+                state,
                 &building.reference,
                 player.unit.as_ref().unwrap(),
-            )
+            )?
             && building.team == player.team
         {
-            Some(building.reference.clone())
+            Ok(Some(building.reference.clone()))
         } else {
-            None
+            Ok(None)
         }
     }
 
@@ -769,9 +773,11 @@ impl InputHandler {
                     if plan.breaking {
                         continue;
                     }
-                    let replace = block
-                        .can_replace(context.world.resolve_block(plan.block.as_ref().unwrap()))
-                        && plan.x == x
+                    let replace = Build::can_replace(
+                        context.world,
+                        block,
+                        context.world.resolve_block(plan.block.as_ref().unwrap()),
+                    ) && plan.x == x
                         && plan.y == y;
                     if !replace && plan.bounds(context.world).overlaps(bounds) {
                         return false;
@@ -1029,12 +1035,16 @@ impl InputHandler {
         let mut points = if diagonal && block.allow_diagonal {
             if start.is_some_and(|reference| placement_chain::is_chained(world, units, reference))
                 && end.is_some_and(|reference| placement_chain::is_chained(world, units, reference))
-                && block.can_replace(
+                && Build::can_replace(
+                    world,
+                    block,
                     world.resolve_block(
                         &world.resolve_building_ref(units, end.unwrap(), None).block,
                     ),
                 )
-                && block.can_replace(
+                && Build::can_replace(
+                    world,
+                    block,
                     world.resolve_block(
                         &world
                             .resolve_building_ref(units, start.unwrap(), None)

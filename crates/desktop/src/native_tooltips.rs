@@ -28,22 +28,27 @@ impl Application {
             self.ui.tooltips.set_touched(touched);
         }
         let in_game = self.logic.state.is_game() && !self.ui.planet_dialog.shown;
+        let editor = self.ui.editor_selection_active() && !self.ui.menu.platform.mobile;
         let hover_enabled = in_game
             && !self.ui.has_dialog()
             && !self.ui.config.has_config_mouse(self.input.pointer)
             && !self.ui.inventory.has_mouse(self.input.pointer);
         // StatValues.withTooltip registers consumption listeners only on desktop.
-        let targets = if in_game && !self.ui.menu.platform.mobile {
+        let targets = if editor {
+            self.ui.editor.block_tooltip_targets()
+        } else if in_game && !self.ui.menu.platform.mobile {
             self.ui.placement.consumption_tooltip_targets()
         } else {
             Vec::new()
         };
         self.ui.tooltips.sync_targets(
             targets,
-            hover_enabled,
+            editor || hover_enabled,
             self.native.as_ref().unwrap().renderer.font_metrics(),
         );
-        let clickable = if hover_enabled
+        let clickable = if editor {
+            self.ui.tooltips.mouse_over_scene() && self.ui.editor.selection_button_at(self.input.pointer)
+        } else if hover_enabled
             && self.ui.tooltips.mouse_over_scene()
             && !self.ui.menu.platform.mobile
         {

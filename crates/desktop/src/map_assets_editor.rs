@@ -152,7 +152,7 @@ impl super::Application {
             MapAssetsCommand::Closed => {
                 self.stop_editor_audio();
                 self.finish_editor_asset_dialog()?;
-                // The editor palette reads canonical World.blocks each layout.
+                self.ui.editor.rebuild_block_selection();
                 self.map_render_dirty = true;
             }
             MapAssetsCommand::Rebuild => self.refresh_editor_assets()?,

@@ -977,6 +977,21 @@ impl NativeAudio {
             .map(String::as_str)
     }
 
+    /// GlobalVars.update resolves patch files against this map's DataManager,
+    /// otherwise it uses the actual Music.file without its extension.
+    pub(crate) fn logic_music_name(
+        &self,
+        owner: &mindustry::modding::data_manager::DataManagerHandle,
+        music: MusicId,
+    ) -> Option<String> {
+        let file = self.music[&music].file.as_deref()?;
+        let owner = crate::asset_runtime::NativeAssetState::owner_key(owner);
+        Some(match self.patch_audio_name(owner, file) {
+            Some(name) => name.to_owned(),
+            None => file.file_stem().unwrap().to_string_lossy().into_owned(),
+        })
+    }
+
     pub fn new(assets: &Path) -> AudioResult<Self> {
         Self::new_with_tree(
             assets,
@@ -1141,6 +1156,15 @@ impl NativeAudio {
     }
     pub fn sound_id(&self, name: &str) -> SoundId {
         self.sound_names[name]
+    }
+    /// GlobalVars.init exposes the registered file stems, not the full asset
+    /// paths or the unloaded Sounds.none and Sounds.unset objects.
+    pub(crate) fn register_logic_sounds(&self, globals: &mut mindustry::logic::GlobalVars) {
+        for (name, &id) in &self.sound_names {
+            if id >= 0 && !name.contains('/') {
+                globals.put_number(&format!("@sfx-{name}"), f64::from(id), false);
+            }
+        }
     }
     /// ContentParser.Sound resolves unknown names to Sounds.none; preserve that
     /// behavior for inline effects whose asset-manager lookup happens here.
@@ -1362,6 +1386,18 @@ impl NativeAudio {
     }
 
     pub fn play_at(&mut self, sound: SoundId, x: f32, y: f32, pitch: f32, volume: f32) -> i32 {
+        self.play_at_checked(sound, x, y, pitch, volume, true)
+    }
+
+    pub fn play_at_checked(
+        &mut self,
+        sound: SoundId,
+        x: f32,
+        y: f32,
+        pitch: f32,
+        volume: f32,
+        check_frame: bool,
+    ) -> i32 {
         let volume = self.calc_volume(sound, x, y) * volume;
         if volume < 0.005 {
             return -1;
@@ -1372,7 +1408,7 @@ impl NativeAudio {
             pitch,
             self.calc_pan(sound, x, y),
             false,
-            true,
+            check_frame,
         )
     }
 

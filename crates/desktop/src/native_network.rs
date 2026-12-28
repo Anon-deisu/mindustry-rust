@@ -2566,7 +2566,11 @@ fn receive_client_rpc(
             client.client_plan_snapshot_received(logic, &packet, context.registry)?
         }
         RpcId::SetRules => client.apply_rules(logic, &packet, context.registry)?,
-        RpcId::SetMapArea => client.set_map_area(logic, &packet)?,
+        RpcId::SetMapArea => {
+            context.with_frame(client, logic, net, |world, units, _, frame| {
+                NetClient::set_map_area(world, units, frame, &packet)
+            })?;
+        }
         RpcId::SetPlayerTeamEditor => {
             let (player, team) = packet.read(|input| Ok((input.read_i32()?, input.read_u8()?)))?;
             if logic.state.is_editor() {
@@ -2891,6 +2895,26 @@ fn receive_client_rpc(
         RpcId::InfoMessage => {
             if let Some(message) = packet.read(|input| type_io::read_string(input))? {
                 context.ui.show_info(message);
+            }
+        }
+        RpcId::WarningToast => {
+            use mindustry::graphics::draw::FontKind;
+            let (code, text) = packet
+                .read(|input| Ok((input.read_i32()? as u16, type_io::read_string(input)?)))?;
+            if !logic.state.is_menu()
+                && let (Some(icon), Some(text)) = (char::from_u32(u32::from(code)), text)
+                && context
+                    .native
+                    .as_ref()
+                    .unwrap()
+                    .renderer
+                    .font_metrics()
+                    .has_glyph(FontKind::Icon, icon)
+            {
+                context
+                    .ui
+                    .announcements
+                    .show_toast(&logic.world.app_tasks, icon, text);
             }
         }
         RpcId::Label

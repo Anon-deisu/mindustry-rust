@@ -238,16 +238,12 @@ impl Placement {
                     continue;
                 };
                 let current = world.resolve_block(&child.block);
-                if !(block.is_some_and(|b| b.can_replace(current)) || current.always_replace)
-                    || !closed.insert(child.pos())
-                {
+                let replace = block.is_some_and(|b| Build::can_replace(world, b, current));
+                if !(replace || current.always_replace) || !closed.insert(child.pos()) {
                     continue;
                 }
                 parents.insert(child.pos(), next.pos());
-                let cost = if (!current.always_replace
-                    && !block.is_some_and(|b| b.can_replace(current)))
-                    || world.floor(&child.floor).unwrap().is_deep()
-                {
+                let cost = if world.floor(&child.floor).unwrap().is_deep() {
                     20.0
                 } else if parents.get(&next.pos()).is_some_and(|previous| {
                     let previous = world.tile_at(*previous).unwrap();

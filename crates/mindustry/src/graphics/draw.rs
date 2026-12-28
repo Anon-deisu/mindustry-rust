@@ -1,6 +1,7 @@
 //! Rendering submission shared by the source-level graphics and scene ports.
 //! Positions use Arc's bottom-left coordinate system; angles are degrees.
 use crate::arc::{graphics::Color, math::Mat};
+use crate::entities::part::PartEffect;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BlendMode {
@@ -376,6 +377,19 @@ impl BuilderPlanDraw {
     }
 }
 
+/// EffectSpawnerPart runs while submitting the visible world, not when a
+/// command buffer is copied, sorted or replayed.
+#[derive(Debug, Default)]
+struct PartEffectPass {
+    clock: Option<(f32, f32)>,
+    events: Vec<PartEffect>,
+}
+impl Clone for PartEffectPass {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct DrawList {
     pub commands: Vec<DrawCommand>,
@@ -399,6 +413,7 @@ pub struct DrawList {
     /// UnitType.applyColor's drowning tint, resolved from the live floor once
     /// per unit and consumed by every body/weapon/part pass.
     pub drown_mix: Option<Color>,
+    part_effects: PartEffectPass,
     transform_stack: Vec<Mat>,
     z_transform: Option<ZTransform>,
 }
@@ -429,6 +444,7 @@ impl Default for DrawList {
             text_integer_positions: true,
             text_markup: true,
             drown_mix: None,
+            part_effects: PartEffectPass::default(),
             transform_stack: Vec::new(),
             z_transform: None,
         }
@@ -438,6 +454,27 @@ impl Default for DrawList {
 impl DrawList {
     pub fn new() -> Self {
         Self::default()
+    }
+    pub fn begin_part_effects(&mut self, time: f32, delta: f32, paused: bool) {
+        self.part_effects.clock = (!paused).then_some((time, delta));
+        self.part_effects.events.clear();
+    }
+    pub fn end_part_effects(&mut self) {
+        self.part_effects.clock = None;
+    }
+    pub(crate) fn part_effects(&mut self) -> Option<(f32, f32, &mut Vec<PartEffect>)> {
+        let (time, delta) = self.part_effects.clock?;
+        Some((time, delta, &mut self.part_effects.events))
+    }
+    pub fn drain_part_effects(&mut self) -> impl Iterator<Item = PartEffect> {
+        self.part_effects.events.drain(..)
+    }
+    /// A carried block/unit draws into a temporary submission at this point in
+    /// the same world pass. It inherits the clock, not already emitted effects.
+    pub fn payload_submission(&self, state: &PayloadDrawState) -> Self {
+        let mut submission = state.draw_list();
+        submission.part_effects.clock = self.part_effects.clock;
+        submission
     }
     pub fn push(&mut self, primitive: Primitive) {
         self.commands.push(DrawCommand {
@@ -529,6 +566,9 @@ impl DrawList {
         self.world_requests.append(&mut submission.world_requests);
         self.world_requests.sort_by_key(|request| request.command_index);
         self.lights.append(&mut submission.lights);
+        self.part_effects
+            .events
+            .append(&mut submission.part_effects.events);
         self.commands.splice(index..index, submission.commands);
         count
     }

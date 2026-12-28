@@ -37,17 +37,72 @@ impl Family {
         use BlockClass::*;
         match class {
             Accelerator | LandingPad | LaunchPad => Self::Campaign,
-            AirBlock | CharacterOverlay | Cliff | ColoredFloor | ColoredWall | EmptyFloor | Floor | OreBlock | OverlayFloor | Prop | RemoveOre | RemoveWall | RuneOverlay | SeaBush | Seaweed | ShallowLiquid | SpawnBlock | StaticProp | StaticTree | StaticWall | SteamVent | TallBlock | TiledFloor | TiledWall | TreeBlock | WobbleProp => Self::Environment,
-            ArmoredConduit | ArmoredConveyor | BufferedItemBridge | Conduit | Conveyor | DirectionalUnloader | DirectionBridge | DirectionLiquidBridge | Duct | DuctBridge | DuctJunction | DuctRouter | ItemBridge | ItemSource | ItemVoid | Junction | LiquidBlock | LiquidBridge | LiquidJunction | LiquidRouter | LiquidSource | LiquidVoid | MassDriver | OverflowDuct | OverflowGate | Router | Sorter | StackConveyor | StackRouter => Self::Logistics,
-            AttributeCrafter | BeamDrill | BurstDrill | Drill | Fracker | GenericCrafter | HeatConductor | HeatCrafter | HeatProducer | Incinerator | ItemIncinerator | Pump | Separator | SingleBlockProducer | SolidPump | WallCrafter => Self::Production,
-            AutoDoor | BaseShield | BuildTurret | Door | ForceProjector | MendProjector | OverdriveProjector | Radar | RegenProjector | ShieldWall | ShockMine | ShockwaveTower | TargetDummy | Thruster | Wall => Self::Defense,
-            BaseTurret | ContinuousLiquidTurret | ContinuousTurret | ItemTurret | LaserTurret | LiquidTurret | PayloadAmmoTurret | PointDefenseTurret | PowerTurret | ReloadTurret | TractorBeamTurret | Turret => Self::Turrets,
-            Battery | BeamNode | ConsumeGenerator | HeaterGenerator | ImpactReactor | LightBlock | LongPowerNode | NuclearReactor | PowerBlock | PowerDiode | PowerDistributor | PowerGenerator | PowerNode | PowerSource | PowerVoid | SolarGenerator | ThermalGenerator | VariableReactor => Self::Power,
-            Block | ConstructBlock | LegacyBlock | LegacyCommandCenter | LegacyMechPad | LegacyUnitFactory => Self::Base,
-            BlockProducer | Constructor | PayloadBlock | PayloadConveyor | PayloadDeconstructor | PayloadLoader | PayloadMassDriver | PayloadRouter | PayloadSource | PayloadUnloader | PayloadVoid => Self::Payloads,
-            CanvasBlock | LogicBlock | LogicDisplay | MemoryBlock | MessageBlock | SwitchBlock | TileableLogicDisplay => Self::Logic,
+            AirBlock | CharacterOverlay | Cliff | ColoredFloor | ColoredWall | EmptyFloor
+            | Floor | OreBlock | OverlayFloor | Prop | RemoveOre | RemoveWall | RuneOverlay
+            | SeaBush | Seaweed | ShallowLiquid | SpawnBlock | StaticProp | StaticTree
+            | StaticWall | SteamVent | TallBlock | TiledFloor | TiledWall | TreeBlock
+            | WobbleProp => Self::Environment,
+            ArmoredConduit
+            | ArmoredConveyor
+            | BufferedItemBridge
+            | Conduit
+            | Conveyor
+            | DirectionalUnloader
+            | DirectionBridge
+            | DirectionLiquidBridge
+            | Duct
+            | DuctBridge
+            | DuctJunction
+            | DuctRouter
+            | ItemBridge
+            | ItemSource
+            | ItemVoid
+            | Junction
+            | LiquidBlock
+            | LiquidBridge
+            | LiquidJunction
+            | LiquidRouter
+            | LiquidSource
+            | LiquidVoid
+            | MassDriver
+            | OverflowDuct
+            | OverflowGate
+            | Router
+            | Sorter
+            | StackConveyor
+            | StackRouter => Self::Logistics,
+            AttributeCrafter | BeamDrill | BurstDrill | Drill | Fracker | GenericCrafter
+            | HeatConductor | HeatCrafter | HeatProducer | Incinerator | ItemIncinerator | Pump
+            | Separator | SingleBlockProducer | SolidPump | WallCrafter => Self::Production,
+            AutoDoor | BaseShield | BuildTurret | Door | ForceProjector | MendProjector
+            | OverdriveProjector | Radar | RegenProjector | ShieldWall | ShockMine
+            | ShockwaveTower | TargetDummy | Thruster | Wall => Self::Defense,
+            BaseTurret
+            | ContinuousLiquidTurret
+            | ContinuousTurret
+            | ItemTurret
+            | LaserTurret
+            | LiquidTurret
+            | PayloadAmmoTurret
+            | PointDefenseTurret
+            | PowerTurret
+            | ReloadTurret
+            | TractorBeamTurret
+            | Turret => Self::Turrets,
+            Battery | BeamNode | ConsumeGenerator | HeaterGenerator | ImpactReactor
+            | LightBlock | LongPowerNode | NuclearReactor | PowerBlock | PowerDiode
+            | PowerDistributor | PowerGenerator | PowerNode | PowerSource | PowerVoid
+            | SolarGenerator | ThermalGenerator | VariableReactor => Self::Power,
+            Block | ConstructBlock | LegacyBlock | LegacyCommandCenter | LegacyMechPad
+            | LegacyUnitFactory => Self::Base,
+            BlockProducer | Constructor | PayloadBlock | PayloadConveyor | PayloadDeconstructor
+            | PayloadLoader | PayloadMassDriver | PayloadRouter | PayloadSource
+            | PayloadUnloader | PayloadVoid => Self::Payloads,
+            CanvasBlock | LogicBlock | LogicDisplay | MemoryBlock | MessageBlock | SwitchBlock
+            | TileableLogicDisplay => Self::Logic,
             CoreBlock | StorageBlock | Unloader => Self::Storage,
-            Reconstructor | RepairTower | RepairTurret | UnitAssembler | UnitAssemblerModule | UnitBlock | UnitCargoLoader | UnitCargoUnloadPoint | UnitFactory => Self::Units,
+            Reconstructor | RepairTower | RepairTurret | UnitAssembler | UnitAssemblerModule
+            | UnitBlock | UnitCargoLoader | UnitCargoUnloadPoint | UnitFactory => Self::Units,
             Anonymous(_) => unreachable!("anonymous classes have no name"),
         }
     }
@@ -112,7 +167,10 @@ impl Family {
         if block.switch.is_some() {
             return Ok(Self::Logic);
         }
-        Err(format!("Missing definition for anonymous block '{}'", block.name))
+        Err(format!(
+            "Missing definition for anonymous block '{}'",
+            block.name
+        ))
     }
 }
 
@@ -145,7 +203,9 @@ pub(super) fn init_build_turret(
         config.unit_type = Some(id);
         config.after_patch(unit);
     } else {
-        let id = registry.register(ContentType::Unit, &name).map_err(|e| e.to_string())?;
+        let id = registry
+            .register(ContentType::Unit, &name)
+            .map_err(|e| e.to_string())?;
         let unit = config.init_after_block(block, id);
         units.unit_types.insert(id, std::sync::Arc::new(unit));
     }

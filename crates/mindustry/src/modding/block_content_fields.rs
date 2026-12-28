@@ -11,7 +11,10 @@ use crate::{
     entities::CombatWorld,
     io::json_reader::Jval,
     type_::Category,
-    world::meta::{BlockFlag, BlockGroup, BuildVisibility},
+    world::{
+        blocks::distribution::runtime::LogisticsBlock,
+        meta::{BlockFlag, BlockGroup, BuildVisibility},
+    },
 };
 
 pub(crate) fn read_fields(
@@ -80,6 +83,22 @@ pub(crate) fn read_fields(
             }
             "itemFilter" => Field::BoolVec(&mut block.item_filter).assign(value, registry)?,
             "liquidFilter" => Field::BoolVec(&mut block.liquid_filter).assign(value, registry)?,
+            "destroySound" => {
+                // Block.init supplies a RandomSound for small vanilla blocks.
+                // Replacing it with a scalar must replace that choice set too.
+                if let Jval::Array(values) = value {
+                    block.destroy_sound_choices = sound_choices(values, registry, &mut warnings)?;
+                    block.destroy_sound = "none".into();
+                } else {
+                    assign_declared(
+                        Field::SoundName(&mut block.destroy_sound),
+                        value,
+                        registry,
+                        &mut warnings,
+                    )?;
+                    block.destroy_sound_choices.clear();
+                }
+            }
             "category" => {
                 let text = string(value)?;
                 block.category = Category::ALL
@@ -183,6 +202,48 @@ pub(crate) fn read_fields(
     Ok(warnings)
 }
 
+pub(super) fn read_campaign_field(
+    world: &mut World,
+    reference: &ContentRef,
+    name: &str,
+    value: &Jval,
+    registry: &ContentRegistry,
+    warnings: &mut Vec<String>,
+) -> Result<bool, String> {
+    let mut definition = world.logistics.definitions[&reference.object_id()].borrow_mut();
+    match (&mut *definition, name) {
+        (LogisticsBlock::Accelerator(accelerator), "lightningSound") => {
+            let choices = match value {
+                Jval::Array(values) => values.as_slice(),
+                value => std::slice::from_ref(value),
+            };
+            accelerator.lightning_sounds = sound_choices(choices, registry, warnings)?;
+            Ok(true)
+        }
+        (LogisticsBlock::LaunchPad(_), "lightRegion" | "podRegion" | "previewRegion")
+        | (LogisticsBlock::LandingPad(_), "podRegion")
+        | (LogisticsBlock::Accelerator(_), "arrowRegion" | "selectArrowRegion") => Err(format!(
+            "Campaign texture region '{name}' is assigned by Block.load"
+        )),
+        _ => Ok(false),
+    }
+}
+
+fn sound_choices(
+    values: &[Jval],
+    registry: &ContentRegistry,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<String>, String> {
+    values
+        .iter()
+        .map(|value| {
+            let mut name = String::new();
+            assign_declared(Field::SoundName(&mut name), value, registry, warnings)?;
+            Ok(name)
+        })
+        .collect()
+}
+
 pub(crate) fn assign_declared(
     field: Field<'_>,
     value: &Jval,
@@ -203,7 +264,10 @@ pub(crate) fn assign_declared(
             let Jval::Array(values) = value else {
                 return Err("Expected integer array".into());
             };
-            *target = values.iter().map(|v| declared_int(v, registry)).collect::<Result<_, _>>()?;
+            *target = values
+                .iter()
+                .map(|v| declared_int(v, registry))
+                .collect::<Result<_, _>>()?;
             Ok(())
         }
         Field::F32(target) => {
@@ -218,12 +282,16 @@ pub(crate) fn assign_declared(
             let Jval::Array(values) = value else {
                 return Err("Expected float array".into());
             };
-            *target = values.iter().map(declared_float).collect::<Result<_, _>>()?;
+            *target = values
+                .iter()
+                .map(declared_float)
+                .collect::<Result<_, _>>()?;
             Ok(())
         }
         Field::F64(target) => {
             if let Jval::String(text) = value {
-                *target = java_float_literal(text).parse()
+                *target = java_float_literal(text)
+                    .parse()
                     .map_err(|_| format!("Invalid double '{text}'"))?;
                 return Ok(());
             }
@@ -231,12 +299,14 @@ pub(crate) fn assign_declared(
         }
         Field::SoundName(target) => {
             if let Some((headless, sounds)) = registry.patch_audio() {
-                warnings.extend(Field::SoundName(target).assign_with_assets(
-                    value, registry, None, sounds, headless,
-                )?);
+                warnings.extend(
+                    Field::SoundName(target)
+                        .assign_with_assets(value, registry, None, sounds, headless)?,
+                );
                 return Ok(());
             }
-            Field::SoundName(target).assign(value, registry)
+            warnings.extend(super::patch_fields::assign_sound(target, value, registry, None)?);
+            Ok(())
         }
         // internalRead does a content-name lookup before Arc Json can assign
         // null. Omitting a nullable field preserves its constructor value.
@@ -245,6 +315,20 @@ pub(crate) fn assign_declared(
         }
         Field::OptionalContent(_, kind) if matches!(value, Jval::Null) => {
             Err(format!("No {kind} found with name 'null'."))
+        }
+        Field::OptionalContentVec(target, kind) => {
+            if let Jval::Object(fields) = value
+                && let Some((_, add)) = fields.iter().find(|(key, _)| key == "add")
+            {
+                let sequence = target
+                    .as_mut()
+                    .ok_or("Cannot add to a null content sequence")?;
+                let mut entries = Vec::new();
+                Field::ContentVec(&mut entries, kind).assign(add, registry)?;
+                sequence.extend(entries);
+                return Ok(());
+            }
+            Field::OptionalContentVec(target, kind).assign(value, registry)
         }
         Field::ContentSet(target, kind) => {
             let add = if let Jval::Object(children) = value {
@@ -323,13 +407,19 @@ pub(super) fn declared_int(value: &Jval, registry: &ContentRegistry) -> Result<i
 // strips a trailing "f," on a float read from an unquoted HJSON string.
 fn java_float_literal(text: &str) -> &str {
     let literal = text.trim();
-    literal.strip_suffix(['f', 'F', 'd', 'D']).unwrap_or(literal)
+    literal
+        .strip_suffix(['f', 'F', 'd', 'D'])
+        .unwrap_or(literal)
 }
 
 pub(super) fn declared_float(value: &Jval) -> Result<f32, String> {
     if let Jval::String(text) = value {
-        let literal = text.strip_suffix("f,").unwrap_or_else(|| java_float_literal(text));
-        return literal.parse().map_err(|_| format!("Invalid float '{text}'"));
+        let literal = text
+            .strip_suffix("f,")
+            .unwrap_or_else(|| java_float_literal(text));
+        return literal
+            .parse()
+            .map_err(|_| format!("Invalid float '{text}'"));
     }
     super::patch_fields::number(value).map(|v| v as f32)
 }

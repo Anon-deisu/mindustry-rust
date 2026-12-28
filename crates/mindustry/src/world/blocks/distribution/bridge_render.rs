@@ -8,7 +8,10 @@ use super::{
 };
 use crate::{
     TilePosition,
-    arc::{graphics::Color, math::{Angles, Mathf, Vec2}},
+    arc::{
+        graphics::Color,
+        math::{Angles, Mathf, Vec2},
+    },
     core::World,
     entities::UnitCombatAccess,
     graphics::{DrawList, Drawf, Layer, Lod, Pal, draw::RegionSource, drawf::line_poly},
@@ -28,7 +31,14 @@ impl ItemBridge {
     ) {
         let link = self.find_link(world, access, &block.reference(), x, y, None);
         for dir in 0..4 {
-            bridge_line(draw, Pal::PLACING, x as f32 * TILE_SIZE, y as f32 * TILE_SIZE, direction(dir), self.range);
+            bridge_line(
+                draw,
+                Pal::PLACING,
+                x as f32 * TILE_SIZE,
+                y as f32 * TILE_SIZE,
+                direction(dir),
+                self.range,
+            );
         }
         draw.reset();
         draw.color = Pal::PLACING;
@@ -37,9 +47,18 @@ impl ItemBridge {
             let tile = world.resolve_tile(&link);
             let (lx, ly) = (tile.x as i32, tile.y as i32);
             if (lx - x).abs() + (ly - y).abs() > 1 {
-                let rotation = tile.absolute_relative_to(x, y, world.resolve_block(&tile.block).size) as i32;
-                let width = if lx == x { TILE_SIZE } else { (lx - x).abs() as f32 * TILE_SIZE - TILE_SIZE };
-                let height = if ly == y { TILE_SIZE } else { (ly - y).abs() as f32 * TILE_SIZE - TILE_SIZE };
+                let rotation =
+                    tile.absolute_relative_to(x, y, world.resolve_block(&tile.block).size) as i32;
+                let width = if lx == x {
+                    TILE_SIZE
+                } else {
+                    (lx - x).abs() as f32 * TILE_SIZE - TILE_SIZE
+                };
+                let height = if ly == y {
+                    TILE_SIZE
+                } else {
+                    (ly - y).abs() as f32 * TILE_SIZE - TILE_SIZE
+                };
                 let left = (x + lx) as f32 / 2.0 * TILE_SIZE - width / 2.0;
                 let bottom = (y + ly) as f32 / 2.0 * TILE_SIZE - height / 2.0;
                 draw.rect(left, bottom, width, draw.stroke);
@@ -48,7 +67,9 @@ impl ItemBridge {
                 draw.rect(left, bottom, draw.stroke, height);
                 let [dx, dy] = direction(rotation);
                 sprite(
-                    regions, draw, "bridge-arrow",
+                    regions,
+                    draw,
+                    "bridge-arrow",
                     tile.worldx() + dx as f32 * TILE_SIZE,
                     tile.worldy() + dy as f32 * TILE_SIZE,
                     rotation as f32 * 90.0,
@@ -120,29 +141,58 @@ impl ItemBridgeBuild {
         draw.mix = color;
         draw.color = Color::WHITE;
         sprite(
-            regions, draw, &format!("{}-arrow", block.name),
-            Mathf::lerp(ox, tx, alpha), Mathf::lerp(oy, ty, alpha), rotation as f32 * 90.0,
+            regions,
+            draw,
+            &format!("{}-arrow", block.name),
+            Mathf::lerp(ox, tx, alpha),
+            Mathf::lerp(oy, ty, alpha),
+            rotation as f32 * 90.0,
         );
         draw.mix = Color::CLEAR;
     }
 
-    pub fn draw_configure(&self, config: &ItemBridge, world: &World, building: &Building, draw: &mut DrawList) {
+    pub fn draw_configure(
+        &self,
+        config: &ItemBridge,
+        world: &World,
+        building: &Building,
+        draw: &mut DrawList,
+    ) {
         let size = world.resolve_block(&building.block).size;
-        Drawf::select(draw, building.x, building.y, size as f32 * TILE_SIZE / 2.0 + 2.0, Pal::ACCENT);
+        Drawf::select(
+            draw,
+            building.x,
+            building.y,
+            size as f32 * TILE_SIZE / 2.0 + 2.0,
+            Pal::ACCENT,
+        );
         for distance in 1..=config.range {
             for dir in 0..4 {
                 let [dx, dy] = direction(dir);
-                let Some(other) = world.tile(building.tile_x() + dx * distance, building.tile_y() + dy * distance) else {
+                let Some(other) = world.tile(
+                    building.tile_x() + dx * distance,
+                    building.tile_y() + dy * distance,
+                ) else {
                     continue;
                 };
                 if config.link_valid(world, building.tile, other.pos(), true) {
                     let block = world.resolve_block(&other.block);
                     let linked = other.pos() == self.link;
-                    let pulse = if linked { 0.0 } else { Mathf::absin(world.time, 4.0, 1.0) };
+                    let pulse = if linked {
+                        0.0
+                    } else {
+                        Mathf::absin(world.time, 4.0, 1.0)
+                    };
                     Drawf::select(
-                        draw, other.drawx(block), other.drawy(block),
+                        draw,
+                        other.drawx(block),
+                        other.drawy(block),
                         block.size as f32 * TILE_SIZE / 2.0 + 2.0 + pulse,
-                        if linked { Pal::PLACE } else { Pal::BREAK_INVALID },
+                        if linked {
+                            Pal::PLACE
+                        } else {
+                            Pal::BREAK_INVALID
+                        },
                     );
                 }
             }

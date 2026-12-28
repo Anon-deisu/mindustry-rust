@@ -95,7 +95,7 @@ pub enum LInstruction {
         p4: VarRef,
     },
     PlaySound {
-        positional: VarRef,
+        positional: bool,
         id: VarRef,
         volume: VarRef,
         pitch: VarRef,
@@ -368,7 +368,7 @@ pub trait LogicHost {
     ) -> Result<(), LogicExecutionError>;
     fn play_sound(
         &mut self,
-        positional: &VarRef,
+        positional: bool,
         id: &VarRef,
         volume: &VarRef,
         pitch: &VarRef,
@@ -432,6 +432,7 @@ pub trait LogicHost {
         processor: &BuildingRef,
         variable: &VarRef,
     ) -> Result<(), LogicExecutionError>;
+    fn allow_logic_data(&self) -> bool;
     fn client_data(
         &mut self,
         channel: &VarRef,
@@ -526,7 +527,8 @@ impl LExecutor {
         host: &mut dyn LogicHost,
         delta: f32,
     ) -> Result<Self, super::LogicError> {
-        let assembler = LAssembler::assemble(code, true, globals)?;
+        let assembler =
+            LAssembler::assemble_with_logic_data(code, true, globals, host.allow_logic_data())?;
         let mut executor = Self::load(assembler, 0);
         for _ in 1..max_instructions {
             let counter = executor.counter.borrow().numval;
@@ -793,7 +795,7 @@ impl LExecutor {
                 x,
                 y,
                 limit,
-            } => host.play_sound(&positional, &id, &volume, &pitch, &pan, &x, &y, &limit),
+            } => host.play_sound(positional, &id, &volume, &pitch, &pan, &x, &y, &limit),
             LInstruction::SetMarker {
                 control,
                 id,

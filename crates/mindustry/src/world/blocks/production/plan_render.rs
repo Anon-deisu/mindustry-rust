@@ -43,12 +43,7 @@ impl ProductionRuntime {
             let alpha = draw.color.a;
             draw.color = world.items[ore.item as usize].color;
             draw.color.a *= alpha;
-            let item = format!("{}-item", block.name);
-            let region = if regions.has_region(&item) {
-                regions.region(&item)
-            } else {
-                regions.region(&format!("drill-item-{}", block.size))
-            };
+            let region = super::render::drill_item_region(block, regions);
             sprite(draw, &region, plan.draw_x(world), plan.draw_y(world), 0.0);
             draw.color = crate::arc::graphics::Color::WHITE;
         }

@@ -21,10 +21,7 @@ use crate::{
         blocks::{Attributes, payloads::PayloadContent},
         blocks::defense::turrets::TurretCoolant,
         meta::BlockFlag,
-        consumers::{
-            Consumer, ConsumerRef, ConsumeCoolant, ConsumeLiquid, ConsumeLiquidFilter,
-            ConsumeLiquidFlammable, RequirementArray, RequirementRef,
-        },
+        consumers::{RequirementArray, RequirementRef},
     },
 };
 use std::{
@@ -34,6 +31,43 @@ use std::{
 
 pub(crate) trait PatchObject {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String>;
+}
+
+/// ContentParser.Sound: generated fields precede AssetManager keys. Ordinary
+/// mods may then request a new file, whereas DataPatcher disables asset loads.
+pub(super) fn assign_sound(
+    target: &mut String,
+    value: &Jval,
+    registry: &ContentRegistry,
+    patch: Option<(bool, &HashSet<String>)>,
+) -> Result<Option<String>, String> {
+    if patch.map_or(registry.mod_headless, |(headless, _)| headless) {
+        *target = "none".into();
+        return Ok(None);
+    }
+    let name = string(value)?;
+    if super::patch_assets::VANILLA_SOUNDS.contains(&name.as_str())
+        || patch.is_some_and(|(_, sounds)| sounds.contains(&name))
+    {
+        *target = name;
+        return Ok(None);
+    }
+    if let Some(tree) = &registry.mod_sound_tree {
+        if let Some(path) = tree.loaded_sound_path(&name) {
+            *target = path;
+            return Ok(None);
+        }
+        if patch.is_none() && tree.load_sound(&name).is_some() {
+            *target = name;
+            return Ok(None);
+        }
+    }
+    *target = "none".into();
+    Ok(Some(if patch.is_some() {
+        format!("Sound not found: {name}")
+    } else {
+        format!("Audio file not found: sounds/{name} (.mp3 or .ogg)")
+    }))
 }
 
 pub(crate) enum Field<'a> {
@@ -303,20 +337,7 @@ impl<'a> Field<'a> {
         };
         match self {
             Self::SoundName(target) => {
-                if headless {
-                    *target = "none".into();
-                } else {
-                    let name = string(value)?;
-                    if !super::patch_assets::VANILLA_SOUNDS.contains(&name.as_str())
-                        && !sound_assets.contains(&name)
-                    {
-                        // DataPatcher disables asset loading. ContentParser then
-                        // warns and writes Sounds.none for an unregistered name.
-                        *target = "none".into();
-                        return Ok(Some(format!("Sound not found: {name}")));
-                    }
-                    *target = name;
-                }
+                return assign_sound(target, value, registry, Some((headless, sound_assets)));
             }
             Self::Content(target, ContentType::Bullet) => {
                 *target = projectile(value)?;
@@ -629,6 +650,7 @@ impl<'a> Field<'a> {
                 | Self::Colors(_)
                 | Self::OptionalColor(Some(_))
                 | Self::OptionalPattern(Some(_))
+                | Self::TurretCoolant(Some(_))
                 | Self::Weapons(_)
                 | Self::Patterns(_)
                 | Self::Pattern(_)
@@ -933,13 +955,9 @@ impl<'a> Field<'a> {
                 };
             }
             Self::SoundName(v) => {
-                let name = string(value)?;
-                if !super::patch_assets::VANILLA_SOUNDS.contains(&name.as_str()) {
-                    return Err(format!(
-                        "Sound asset '{name}' requires the unimplemented asset-manager patch hook"
-                    ));
+                if let Some(warning) = assign_sound(v, value, registry, registry.patch_audio())? {
+                    eprintln!("{warning}");
                 }
-                *v = name;
             }
             Self::OptionalText(v) => {
                 *v = if matches!(value, Jval::Null) {
@@ -1202,52 +1220,10 @@ impl<'a> Field<'a> {
             }
             Self::Consumers(world,reference) => super::patch_consumers::apply(world,&reference,value,registry)?,
             Self::TurretCoolant(target) => {
-                if matches!(value, Jval::Null) {
-                    *target = None;
-                } else {
-                    let Jval::Object(fields) = value else {
-                        return Err("Turret coolant requires an object or null".into());
-                    };
-                    if target.is_none() {
-                        let class = fields
-                            .iter()
-                            .find(|(name, _)| name == "type")
-                            .map(|(_, value)| string(value))
-                            .transpose()?
-                            .unwrap_or_else(|| "ConsumeCoolant".into());
-                        let consumer = match class.as_str() {
-                            "ConsumeCoolant" | "coolant" => {
-                                Consumer::Coolant(ConsumeCoolant::default())
-                            }
-                            "ConsumeLiquid" | "liquid" => {
-                                Consumer::Liquid(ConsumeLiquid::new(-1, 0.0))
-                            }
-                            "ConsumeLiquidFilter" | "liquidFilter" => {
-                                Consumer::LiquidFilter(ConsumeLiquidFilter::new(|_| false, 0.0))
-                            }
-                            "ConsumeLiquidFlammable" | "liquidFlammable" => {
-                                Consumer::LiquidFlammable(ConsumeLiquidFlammable::default())
-                            }
-                            _ => return Err(format!("Unknown turret coolant type '{class}'")),
-                        };
-                        *target = Some(TurretCoolant::from_consumer(ConsumerRef::new(
-                            consumer,
-                        )));
-                    }
-                    let coolant = target.as_mut().unwrap();
-                    let consumer = coolant.consumer().clone();
-                    let mut consumer = consumer.borrow_mut();
-                    for (name, value) in fields {
-                        if name == "type" {
-                            continue;
-                        }
-                        let mut field = Field::Object(&mut *consumer);
-                        for part in name.split('.') {
-                            field = field.child(part, registry)?;
-                        }
-                        field.assign(value, registry)?;
-                    }
-                }
+                *target = match value {
+                    Jval::Null => None,
+                    _ => Some(super::block_content::consumers::read_coolant(value, registry)?),
+                };
             }
         }
         Ok(())

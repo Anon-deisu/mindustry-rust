@@ -645,6 +645,18 @@ impl ProductionRuntime {
     }
 }
 
+pub(super) fn drill_item_region(
+    block: &crate::world::Block,
+    regions: &impl RegionSource,
+) -> crate::graphics::draw::TextureRegion {
+    let name = format!("{}-item", block.name);
+    if regions.has_region(&name) {
+        regions.region(&name)
+    } else {
+        regions.region(&format!("drill-item-{}", block.size))
+    }
+}
+
 fn draw_drill_item(
     world: &World,
     building: &Building,
@@ -655,13 +667,13 @@ fn draw_drill_item(
     if let Some(item) = dominant_item {
         let block = world.resolve_block(&building.block);
         draw.color = world.items[item as usize].color;
-        let name = format!("{}-item", block.name);
-        let name = if regions.has_region(&name) {
-            name
-        } else {
-            format!("drill-item-{}", block.size)
-        };
-        sprite(draw, &regions.region(&name), building.x, building.y, 0.0);
+        sprite(
+            draw,
+            &drill_item_region(block, regions),
+            building.x,
+            building.y,
+            0.0,
+        );
         draw.color = Color::WHITE;
     }
 }

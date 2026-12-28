@@ -386,7 +386,10 @@ impl DefenseRuntime {
             &building,
             &config,
             open,
-            &mut super::door_context::AutoDoorRuntimeContext { core: &mut core },
+            &mut super::door_context::AutoDoorRuntimeContext {
+                core: &mut core,
+                detached_unit: None,
+            },
         );
         world.defense.states.insert(id, state);
         finish_building_update(world, building);
@@ -409,64 +412,63 @@ impl DefenseRuntime {
         ) {
             return Self::update_build_turret(world, combat, units, frame, id, delta);
         }
-        if world
-            .defense
-            .blocks
-            .get(&world.buildings[&id].block.object_id())
-            .is_some_and(|definition| matches!(&*definition.borrow(), DefenseBlock::RepairTower(_)))
-        {
-            let mut building = world.buildings.remove(&id).unwrap();
-            let mut state = world.defense.states.remove(&id).unwrap();
-            let DefenseState::RepairTower(tower) = &mut state else {
-                unreachable!()
-            };
-            building.update_time_scale(delta);
-            let mut consumption = ConsumptionState::base(&building);
-            consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
-            consumption.should_consume = tower.should_consume();
-            building.update_consumption(
-                world.resolve_block(&building.block),
-                delta,
-                consumption,
-                ConsumerContext {
-                    items: &world.items,
-                    liquids: &world.liquids,
-                },
-            );
-            if building.enabled || !world.resolve_block(&building.block).no_update_disabled {
-                tower.update_tile(
-                    &building,
-                    world,
-                    &mut crate::entities::UnitCombatAccess::new(units),
-                    frame,
-                    delta,
-                    None,
-                );
-            }
-            world.defense.states.insert(id, state);
-            finish_building_update(world, building);
-            Ok(())
-        } else if world.defense.turrets.handles(&world.buildings[&id].block) {
-            TurretRuntime::update_one_world(world, combat, units, frame, id, delta)
-        } else {
-            Self::update_defense_one(world, combat, units, frame, id, delta)
+        if world.defense.turrets.handles(&world.buildings[&id].block) {
+            return TurretRuntime::update_one_world(world, combat, units, frame, id, delta);
         }
+        let building = world.buildings.remove(&id).unwrap();
+        let mut state = world.defense.states.remove(&id).unwrap();
+        let (building, result) = Self::update_defense_fields(
+            world, combat, units, frame, building, &mut state, delta, None,
+        );
+        world.defense.states.insert(id, state);
+        finish_building_update(world, building);
+        result
     }
-    fn update_defense_one(
+
+    /// BuildPayload.update sets the empty tile first. Building.updatePayload then
+    /// runs the usual consumption and updateTile on the original subclass state.
+    pub(crate) fn update_payload(
         world: &mut World,
         combat: &mut CombatWorld,
         units: &mut UnitWorld,
         frame: &mut UnitFrameContext<'_, '_>,
-        id: EntityId,
+        mut building: Building,
+        state: &mut super::runtime::DefensePayloadState,
         delta: f32,
-    ) -> std::io::Result<()> {
-        let mut building = world.buildings.remove(&id).unwrap();
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) -> (Building, std::io::Result<()>) {
+        let result = match &mut state.defense {
+            Some(DefenseState::BuildTurret(turret)) => Self::update_build_turret_payload(
+                world, combat, units, frame, &mut building, turret, delta, detached_unit,
+            ),
+            Some(defense) => {
+                return Self::update_defense_fields(
+                    world, combat, units, frame, building, defense, delta, detached_unit,
+                );
+            }
+            None => TurretRuntime::update_detached(
+                world, combat, units, frame, &mut building, state, delta, detached_unit,
+            ),
+        };
+        (building, result)
+    }
+
+    fn update_defense_fields(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut UnitWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        mut building: Building,
+        state: &mut DefenseState,
+        delta: f32,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) -> (Building, std::io::Result<()>) {
         let config = world.defense.blocks[&building.block.object_id()].clone();
         let block = world.resolve_block(&building.block);
         building.update_time_scale(delta);
         let mut consumption = ConsumptionState::base(&building);
         consumption.cheating = frame.state.rules.teams.get(building.team).cheat;
-        match (&*config.borrow(), &world.defense.states[&id]) {
+        match (&*config.borrow(), &*state) {
             (DefenseBlock::RepairTurret(_), DefenseState::RepairTurret(state)) => {
                 consumption.should_consume = state.should_consume(&building)
             }
@@ -491,10 +493,8 @@ impl DefenseRuntime {
             },
         );
         if !building.enabled && block.no_update_disabled {
-            world.buildings.insert(id, building);
-            return Ok(());
+            return (building, Ok(()));
         }
-        let mut state = world.defense.states.remove(&id).unwrap();
         let mut events = Vec::new();
         let mut context = RuntimeContext {
             world,
@@ -504,7 +504,7 @@ impl DefenseRuntime {
         };
         let mut result = Ok(());
         let kind = config_kind(&config);
-        let building = match (kind, &mut state) {
+        let building = match (kind, state) {
             (ExecutionKind::RepairTurret, DefenseState::RepairTurret(state)) => {
                 let mut building = building;
                 state.update_tile(
@@ -512,7 +512,7 @@ impl DefenseRuntime {
                     context.world,
                     &mut crate::entities::UnitCombatAccess::new(units),
                     delta,
-                    None,
+                    detached_unit,
                 );
                 building
             }
@@ -523,7 +523,7 @@ impl DefenseRuntime {
                     &mut crate::entities::UnitCombatAccess::new(units),
                     context.frame,
                     delta,
-                    None,
+                    detached_unit,
                 );
                 building
             }
@@ -536,7 +536,10 @@ impl DefenseRuntime {
                     units,
                     frame: context.frame,
                 };
-                let mut leaf = super::door_context::AutoDoorRuntimeContext { core: &mut core };
+                let mut leaf = super::door_context::AutoDoorRuntimeContext {
+                    core: &mut core,
+                    detached_unit,
+                };
                 result = state.update_tile(&mut building, &config, &mut leaf);
                 building
             }
@@ -563,6 +566,7 @@ impl DefenseRuntime {
                 };
                 let mut leaf = super::leaf_context::LeafRuntimeContext {
                     core: &mut core,
+                    detached_unit,
                     delta,
                 };
                 state.update_tile(&building, &config, delta, &mut leaf);
@@ -577,6 +581,7 @@ impl DefenseRuntime {
                 };
                 let mut leaf = super::leaf_context::LeafRuntimeContext {
                     core: &mut core,
+                    detached_unit,
                     delta,
                 };
                 result = state.update_tile(&building, &config, delta, &mut leaf);
@@ -592,6 +597,7 @@ impl DefenseRuntime {
                 };
                 let mut leaf = super::leaf_context::LeafRuntimeContext {
                     core: &mut core,
+                    detached_unit,
                     delta,
                 };
                 result = state.update_tile(&mut building, &config, delta, &mut leaf);
@@ -608,6 +614,7 @@ impl DefenseRuntime {
                 };
                 let mut leaf = super::leaf_context::LeafRuntimeContext {
                     core: &mut core,
+                    detached_unit,
                     delta,
                 };
                 result = state.update_tile(
@@ -629,6 +636,7 @@ impl DefenseRuntime {
                 };
                 let mut leaf = super::leaf_context::LeafRuntimeContext {
                     core: &mut core,
+                    detached_unit,
                     delta,
                 };
                 result = state.update_tile(&mut building, &config, delta, &mut leaf);
@@ -767,6 +775,7 @@ impl DefenseRuntime {
                     combat,
                     units,
                     config: &config,
+                    detached_unit,
                 };
                 result = build.update_tile(&config, delta, &mut force_context);
                 *broken = build.broken;
@@ -779,10 +788,8 @@ impl DefenseRuntime {
             }
             _ => unreachable!("defense configuration changed without replacing its building"),
         };
-        context.world.defense.states.insert(id, state);
-        finish_building_update(context.world, building);
         context.world.defense.events.append(context.events);
-        result
+        (building, result)
     }
 }
 
@@ -889,4 +896,159 @@ pub(super) fn neighbor_bits(world: &World, building: &Building, size: i32) -> [b
             .build(building.tile_x() + dx * size, building.tile_y() + dy * size)
             .is_some_and(|other| other.block == building.block && other.team == building.team)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        arc::settings::Settings,
+        content::UnitTypes,
+        core::{
+            Logic,
+            net_server::NetServer,
+            runtime_context::{RuntimePlayerUnitResolver, RuntimeServices},
+        },
+        entities::bullet::BasicBulletType,
+        game::{Universe, team::SHARDED},
+        net::{Net, administration::Administration},
+        service::AchievementContext,
+        type_::UnitType,
+        world::{
+            BlockClass, BlockStore,
+            blocks::{
+                defense::{
+                    ShieldWall,
+                    turrets::{PayloadAmmoTurret, TurretDefinition, TurretSpecialState},
+                },
+                payloads::{BuildPayload, Payload, PayloadContent},
+            },
+        },
+    };
+
+    #[test]
+    fn carried_defense_updates_shield_and_loaded_turret_without_placing_them() -> std::io::Result<()> {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut block = Block::new(1, "shield");
+        let mut wall = ShieldWall::new(&mut block);
+        wall.init(&mut block);
+        let shield = blocks.declare(block, BlockClass::ShieldWall);
+        let mut block = Block::new(2, "turret");
+        let mut turret = PayloadAmmoTurret::new(&mut block);
+        let ammunition = PayloadContent::Unit(0);
+        turret.ammo([(ammunition.clone(), 0)]);
+        let bullet = BasicBulletType::new(2.0, 3.0).into();
+        turret.init(&mut block, std::slice::from_ref(&bullet));
+        block.init_consumers(&[], &[]);
+        let gun = blocks.declare(block, BlockClass::PayloadAmmoTurret);
+        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 65);
+        let world = &mut logic.world;
+        world.resize(1, 1);
+        world
+            .defense
+            .register(&shield, DefenseBlock::ShieldWall(wall));
+        world
+            .defense
+            .turrets
+            .register(&gun, TurretDefinition::PayloadAmmo(turret));
+        let units = &mut logic.units;
+        units.unit_types.insert(
+            UnitTypes::BLOCK,
+            UnitType::new(UnitTypes::BLOCK, "block").into(),
+        );
+        logic.combat.allocate_definition(bullet);
+        let mut settings = Settings::new();
+        let mut services = RuntimeServices {
+            announcements: None,
+            announcement_text: None,
+            events: Default::default(),
+            script_runtime: None,
+            script_bundle: None,
+            net: &mut Net::default(),
+            net_server: &mut NetServer::new(Administration::load(&settings)?, false),
+            net_client: None,
+            planets: &mut [],
+            presets: &[],
+            universe: &mut Universe::new(&settings, 0),
+            registry: &Default::default(),
+            settings: &mut settings,
+            service: None,
+            achievement: AchievementContext {
+                console_shown: false,
+                username: "",
+            },
+            regions: None,
+            blocks: None,
+            fog_renderer: None,
+            minimap: None,
+            player_units: &mut RuntimePlayerUnitResolver::new(),
+            local_player_id: None,
+            command_selection: None,
+            headless: true,
+            effect_viewport: None,
+        };
+        let mut frame = UnitFrameContext {
+            state: &mut logic.state,
+            paths: &mut logic.pathfinder,
+            fog: &mut logic.fog,
+            players: &mut logic.players,
+            effects: &mut logic.effects,
+            spawner: &mut logic.spawner,
+            unit_physics: &mut logic.physics,
+            services: &mut services,
+        };
+        for block in [&shield, &gun] {
+            let mut carried = BuildPayload::new(
+                world.resolve_block(block),
+                SHARDED,
+                (0, 0),
+                0,
+                world.empty_tile_ref(),
+            );
+            carried.initialize_state(world, units);
+            let reference = carried.build.object_ref();
+            let fields = carried.defense.as_mut().unwrap();
+            if let Some(turret) = &mut fields.turret {
+                let TurretSpecialState::PayloadAmmo(ammo) = &mut turret.special else {
+                    unreachable!()
+                };
+                ammo.handle_payload(ammunition.clone());
+            }
+            let updated = Payload::Build(carried)
+                .update(
+                    world,
+                    units,
+                    &mut logic.combat,
+                    &mut frame,
+                    None,
+                    None,
+                    Some(5),
+                    1.0,
+                )
+                .map_err(|(error, _)| std::io::Error::other(error))?;
+            let Payload::Build(payload) = updated else {
+                unreachable!()
+            };
+            assert_eq!(payload.build.object_ref(), reference);
+            assert_eq!(payload.build.tile_ref(), &world.empty_tile_ref());
+            assert_eq!(payload.build.efficiency, 1.0);
+            let fields = payload.defense.unwrap();
+            if block == &shield {
+                let Some(DefenseState::ShieldWall { radius, .. }) = fields.defense else {
+                    unreachable!()
+                };
+                assert_eq!(radius, 0.12);
+            } else {
+                let turret = fields.turret.unwrap();
+                assert_eq!(turret.total_ammo, 1);
+                assert_eq!(turret.reload_counter, 1.0);
+                assert!(!units.block_units[&turret.control_unit_id].unit.added);
+            }
+        }
+        assert!(world.buildings.is_empty());
+        assert!(world.defense.states.is_empty());
+        assert!(world.defense.turrets.states.is_empty());
+        Ok(())
+    }
 }

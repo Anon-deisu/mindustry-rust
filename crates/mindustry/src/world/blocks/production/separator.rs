@@ -32,7 +32,8 @@ impl Separator {
         }
     }
     pub fn init(&mut self, block: &Block) {
-        self.consumed_items = block.find_consumer(|consumer| matches!(consumer, Consumer::Items(_)));
+        self.consumed_items =
+            block.find_consumer(|consumer| matches!(consumer, Consumer::Items(_)));
     }
     pub fn should_consume(&self, building: &Building, block: &Block) -> bool {
         let items = building.items.as_ref().unwrap();

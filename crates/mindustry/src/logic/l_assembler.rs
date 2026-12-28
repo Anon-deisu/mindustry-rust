@@ -64,6 +64,14 @@ impl LAssembler {
         privileged: bool,
         globals: &GlobalVars,
     ) -> Result<Self, AssembleError> {
+        Self::assemble_with_logic_data(text, privileged, globals, false)
+    }
+    pub fn assemble_with_logic_data(
+        text: &str,
+        privileged: bool,
+        globals: &GlobalVars,
+        allow_logic_data: bool,
+    ) -> Result<Self, AssembleError> {
         let mut parser = LParser::new(text, privileged);
         parser.status_names = globals
             .vars
@@ -73,6 +81,11 @@ impl LAssembler {
         let statements = parser.parse()?;
         let mut assembler = Self::new(privileged, globals);
         for statement in statements {
+            // ClientDataStatement.build returns null before resolving any
+            // operands. Jump addresses were already resolved by LParser.
+            if statement.opcode == "clientdata" && !allow_logic_data {
+                continue;
+            }
             let instruction = assembler.build(&statement)?;
             assembler.instructions.push(instruction);
         }
@@ -265,7 +278,7 @@ impl LAssembler {
                 p4: self.var(&f[5]),
             },
             "playsound" => LInstruction::PlaySound {
-                positional: self.var(&f[0]),
+                positional: f[0] == "true",
                 id: self.var(&f[1]),
                 volume: self.var(&f[2]),
                 pitch: self.var(&f[3]),
@@ -714,4 +727,35 @@ fn parse_long(chars: &[u16]) -> Option<i64> {
         result -= digit;
     }
     Some(if negative { result } else { -result })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::logic::LExecutor;
+
+    #[test]
+    fn disabled_clientdata_leaves_no_instruction_or_variable_slots() {
+        let globals = GlobalVars::new(1);
+        let code = "jump after always 0 0\nclientdata channel data reliable\nafter:\nset target 1";
+        let build = |allow| {
+            LExecutor::load(
+                LAssembler::assemble_with_logic_data(code, true, &globals, allow).unwrap(),
+                0,
+            )
+        };
+        let disabled = build(false);
+        assert_eq!(disabled.instructions.len(), 2);
+        assert!(matches!(
+            disabled.instructions[0],
+            LInstruction::Jump { address: 2, .. }
+        ));
+        assert_eq!(disabled.optional_var(1).unwrap().borrow().name, "target");
+        let enabled = build(true);
+        assert!(matches!(
+            enabled.instructions[1],
+            LInstruction::ClientData { .. }
+        ));
+        assert_eq!(enabled.optional_var(4).unwrap().borrow().name, "target");
+    }
 }

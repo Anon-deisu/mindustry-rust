@@ -99,6 +99,8 @@ impl super::Application {
         &mut self,
         action: impl FnOnce(&mut DesktopSaveRuntime<'_, '_>) -> io::Result<R>,
     ) -> io::Result<R> {
+        // LogicFilter.apply also updates the client globals outside game ticks.
+        self.sample_logic_control();
         let mods = self.mods.mod_strings();
         let directory = self.ui.settings.settings.get_data_directory().join("maps");
         let sector_preset_name = self

@@ -66,6 +66,7 @@ impl super::Application {
                 self.ui.editor.resize_dialog.cancel_native_repeat(old);
                 self.ui.editor.processors.cancel_native_repeat(old);
                 self.ui.editor.info.cancel_native_repeat(old);
+                self.ui.editor.cancel_native_repeat(old);
             }
             self.native
                 .as_ref()
@@ -154,7 +155,7 @@ impl super::Application {
         if ui.editor.shown && ui.editor.locales.active() {
             return ui.editor.locales.focused_text_field_id();
         }
-        None
+        ui.editor.focused_text_field_id()
     }
 
     pub(super) fn text_modifiers(&self) -> TextModifiers {

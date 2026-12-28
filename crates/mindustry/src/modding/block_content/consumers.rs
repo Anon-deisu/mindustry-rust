@@ -490,4 +490,56 @@ mod tests {
         assert!(active());
         assert!(world.resolve_block(&reference).has_consumer(&original));
     }
+
+    #[test]
+    fn coolant_member_edits_retain_the_receiver_and_constructors_replace_it() {
+        use crate::{
+            content::{Planets, SectorPresets},
+            core::Logic,
+            modding::{
+                data::PatchAsset,
+                data_patcher::{DataPatcher, PatchContext},
+            },
+        };
+        let (world, mut registry, reference) = declare(
+            BlockClass::BaseTurret,
+            r#"{"coolant":{"type":"consumeLiquid","liquid":"water","amount":0.25}}"#,
+        );
+        let turret = world.defense.turrets.base_blocks[&reference.object_id()].clone();
+        let coolant = || turret.borrow().coolant.clone().unwrap();
+        let original = coolant();
+        assert!(
+            world
+                .resolve_block(&reference)
+                .has_consumer(original.consumer())
+        );
+        let mut logic = Logic::new(world, Vec::new(), 0);
+        let mut planets = Planets { all: Vec::new() };
+        let mut presets = SectorPresets {
+            all: Vec::new(),
+            submissions: Default::default(),
+        };
+        let mut context = PatchContext::from_logic(
+            &mut logic,
+            &mut registry,
+            (&mut planets, &mut presets),
+            true,
+        );
+        let mut patches = vec![PatchAsset::new(
+            r#"{
+                "block.test-machine.coolant.amount":0.5,
+                "block.test-machine.coolant":{"type":"ConsumeCoolant","amount":0.75}
+            }"#
+            .into(),
+            || "coolant".into(),
+        )];
+        let mut patcher = DataPatcher::default();
+        let report = patcher.apply(&mut patches, &mut [], &mut context).unwrap();
+        assert_eq!(report.assignments, 2, "{report:?}");
+        assert_eq!(original.amount(), 0.5);
+        assert_eq!(coolant().amount(), 0.75);
+        patcher.unapply(&mut context).unwrap();
+        assert!(coolant().consumer().ptr_eq(original.consumer()));
+        assert_eq!(original.amount(), 0.25);
+    }
 }

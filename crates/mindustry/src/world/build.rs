@@ -41,6 +41,15 @@ impl<'a> BuildEnvironment<'a> {
     }
 }
 impl Build {
+    /// Block.canReplace dispatch shared by placement validation and queued input plans.
+    pub fn can_replace(world: &World, block: &Block, other: &Block) -> bool {
+        world
+            .logistics
+            .can_replace(block, other)
+            .or_else(|| world.environment.can_replace(world, block, other))
+            .unwrap_or_else(|| block.can_replace(other))
+    }
+
     pub fn bounds(block: &Block, x: i32, y: i32) -> Rect {
         let size = block.size as f32 * TILE_SIZE;
         Rect::new(
@@ -344,11 +353,7 @@ impl Build {
                 }
                 let (cx, cy) = building.map_or((wx, wy), |b| (b.tile_x(), b.tile_y()));
                 let replacing =
-                    world
-                        .logistics
-                        .can_replace(block, old)
-                        .or_else(|| world.environment.can_replace(world, block, old))
-                        .unwrap_or_else(|| block.can_replace(old))
+                    Self::can_replace(world, block, old)
                         || (reference == &check.block && team != DERELICT && old_team == DERELICT)
                         || building.is_some_and(|building| {
                             world.construction.states.get(&building.id).is_some_and(

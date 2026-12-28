@@ -104,18 +104,11 @@ impl ItemSourceBuild {
         items: &[Item],
         draw: &mut DrawList,
     ) {
-        if let Some(item) = self.output_item {
-            let icon = items[item as usize].unlockable.full_icon.as_ref().unwrap();
-            let half_size = block.size as f32 * TILE_SIZE / 2.0;
-            let x = building.x - half_size;
-            let y = building.y + half_size;
-            let height = 24.0 / 4.0;
-            let width = height * icon.width / icon.height;
-            draw.mix = Color::DARK_GRAY;
-            draw.sprite(&icon.name, x, y - 1.0, width, height, 0.0);
-            draw.reset();
-            draw.sprite(&icon.name, x, y, width, height, 0.0);
-        }
+        building.draw_item_selection(
+            block,
+            self.output_item.map(|id| &items[id as usize].unlockable),
+            draw,
+        );
     }
 
     pub fn write(&self, output: &mut impl Write) -> io::Result<()> {

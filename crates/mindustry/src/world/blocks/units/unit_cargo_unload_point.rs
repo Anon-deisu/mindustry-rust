@@ -2,7 +2,6 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java (drawItemSelection)
 use crate::{
     ContentId,
-    arc::graphics::Color,
     graphics::draw::{DrawList, RegionSource},
     type_::Item,
     world::{Block, Building, meta::BlockFlag},
@@ -91,24 +90,17 @@ impl UnitCargoUnloadPointBuild {
     }
     pub fn draw_item_selection(
         &self,
-        config: &UnitCargoUnloadPoint,
+        _config: &UnitCargoUnloadPoint,
         base: &Block,
         building: &Building,
         items: &[Item],
         draw: &mut DrawList,
     ) {
-        if let Some(item) = self.item {
-            let icon = items[item as usize].unlockable.full_icon.as_ref().unwrap();
-            let half_size = base.size as f32 * crate::world::TILE_SIZE / 2.0;
-            let x = building.x - half_size;
-            let y = building.y + half_size;
-            let height = 24.0 / 4.0;
-            let width = height * icon.width / icon.height;
-            draw.mix = Color::DARK_GRAY;
-            draw.sprite(&icon.name, x, y - 1.0, width, height, 0.0);
-            draw.reset();
-            draw.sprite(&icon.name, x, y, width, height, 0.0);
-        }
+        building.draw_item_selection(
+            base,
+            self.item.map(|id| &items[id as usize].unlockable),
+            draw,
+        );
     }
     pub fn write(&self, output: &mut dyn Write) -> io::Result<()> {
         output.write_all(&self.item.map_or(-1, |item| item as i16).to_be_bytes())?;

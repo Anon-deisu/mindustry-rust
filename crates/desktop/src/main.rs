@@ -148,6 +148,7 @@ struct Application {
     script_event_cursor: usize,
     mod_messages: Vec<String>,
     launch_id_file: PathBuf,
+    failed_to_launch: bool,
     schematics: mindustry::game::SchematicsLibrary,
     schematic_tags: Vec<String>,
     player_units: mindustry::core::runtime_context::RuntimePlayerUnitResolver,
@@ -557,6 +558,7 @@ impl Application {
         };
         let mut sound = SoundControl::default();
         if let Some(audio) = &audio {
+            audio.register_logic_sounds(&mut logic.world.processors.globals);
             sound.reload(|name| audio.music_id(name));
         }
         loading
@@ -608,6 +610,7 @@ impl Application {
         mindustry::core::simulation_events::register_logic_unit_created(&simulation_events);
         mindustry::core::simulation_events::register_logic_campaign_stats(&simulation_events);
         mindustry::core::simulation_events::register_native_control(&simulation_events);
+        simulation_events.on(&ui.announcements.unlock_listener());
         native_minimap::register_control_indicators(&simulation_events, &native_minimap);
         simulation_events.on(&ui.menus.texture_listener());
         simulation_events.on(&ui.research_dialog.unlock_listener());
@@ -658,6 +661,7 @@ impl Application {
             script_event_cursor,
             mod_messages,
             launch_id_file,
+            failed_to_launch,
             schematics: mindustry::game::SchematicsLibrary::new(data_directory.join("schematics")),
             schematic_tags,
             player_units: mindustry::core::runtime_context::RuntimePlayerUnitResolver::new(),
@@ -774,6 +778,11 @@ impl Application {
             Some(&self.ui.bundle),
             &self.tech_tree,
         )?;
+        self.logic.world.processors.globals.init_logic_ids(
+            &self.config.assets,
+            &self.content,
+            &self.logic.world.blocks,
+        );
         loading
             .stage_settings("saves", &mut self.ui.settings.settings)
             .await?;
@@ -951,6 +960,20 @@ impl Application {
         if self.mods.has_content_errors() {
             self.ui.show_error_message(self.mod_messages.join("\n"));
         }
+        // Control's ClientLoadEvent reports the previous launch after the UI is ready.
+        if self.failed_to_launch
+            && self
+                .ui
+                .settings
+                .settings
+                .get_bool_or("modcrashdisable", true)
+            && !self.mods.mods.is_empty()
+        {
+            self.run_native_after(4.0, |app| {
+                app.ui.show_info("@mods.initfailed");
+                Ok(())
+            });
+        }
         self.show_startup_mod_dependencies();
         self.logic.world.app_tasks.post(
             mindustry::entities::application_tasks::ApplicationTask::FinishLaunch {
@@ -1118,6 +1141,12 @@ impl Application {
         }
         let field_focus = self.native_text_focus();
         let modifiers = self.text_modifiers();
+        if self.ui.editor.shown && !repeat && matches!(code, KeyCode::ShiftLeft | KeyCode::AltLeft) {
+            let held = self.input.pressed(Key::ShiftLeft) || self.input.pressed(Key::AltLeft);
+            if !held || (!field_focus && self.ui.editor_selection_active()) {
+                self.ui.editor.set_pick_shortcut(held);
+            }
+        }
         if !field_focus
             && self.ui.editor.objectives.accepts_shortcuts()
             && !self.ui.logic_dialog.shown
@@ -2425,6 +2454,14 @@ impl Application {
         self.dispatch_ui_actions(config_actions, event_loop);
         Ok(())
     }
+    fn sample_logic_control(&mut self) {
+        let control = &mut self.logic.world.processors.client_control;
+        control.mobile = self.ui.menu.platform.mobile;
+        control.music_playing = self.audio.as_ref().is_some_and(|audio| self.sound.is_playing(audio));
+        control.current_music = self.audio.as_ref().and_then(|audio| {
+            audio.logic_music_name(&self.logic.state.data, self.sound.current()?)
+        });
+    }
     fn update_audio(&mut self, delta: f32) {
         self.keep_editor_audio_silent();
         let Some(audio) = &mut self.audio else {
@@ -2869,7 +2906,12 @@ impl Application {
                 .begin_logic_payload_frame(&self.logic.world, &self.logic.units);
             let payload_lod = self.blocks.lod;
             let payload_ui_scale = native_pre.window.scale_factor() as f32 * self.ui_scale;
-            self.blocks.draw_world_fog(
+            self.draw_list.begin_part_effects(
+                self.logic.world.time,
+                self.logic.time.delta,
+                self.logic.state.is_paused(),
+            );
+            let block_draw = self.blocks.draw_world_fog(
                 &mut self.logic.world,
                 &mut self.logic.units,
                 &mut native_pre.renderer,
@@ -2912,7 +2954,15 @@ impl Application {
                         draw,
                     )
                 },
-            )?;
+            );
+            self.draw_list.end_part_effects();
+            block_draw?;
+            self.visual_effects.emit_parts(
+                &mut self.draw_list,
+                &mut self.logic,
+                view,
+                effects_enabled,
+            );
             let mut defense = std::mem::take(&mut self.logic.world.defense);
             defense.draw(
                 &mut self.logic.world,
@@ -2969,6 +3019,7 @@ impl Application {
             let draw_ui_scale = native_pre.window.scale_factor() as f32 * self.ui_scale;
             native_draw_group::draw_entities(
                 &mut self.logic,
+                &mut self.visual_effects,
                 &mut native_pre.renderer,
                 &self.blocks.lod,
                 &mut self.draw_list,
@@ -3032,6 +3083,31 @@ impl Application {
                     let block = world.resolve_block(reference);
                     let team = self.logic.players.player(self.local_player_id).team;
                     let (x, y) = (self.desktop_input.cursor_x, self.desktop_input.cursor_y);
+                    let production = world.production.blocks.get(&reference.object_id()).map(|config| {
+                        let rotation = if !block.rotate && block.lock_rotation {
+                            0
+                        } else {
+                            self.desktop_input.handler.rotation
+                        };
+                        let visibility = self.logic.build_visibility();
+                        let environment = mindustry::world::build::BuildEnvironment {
+                            state: &self.logic.state,
+                            fog: &self.logic.fog,
+                            visibility: &visibility,
+                            advanced_launch_pad_unlocked: self.logic.advanced_launch_pad_unlocked(),
+                            sun_id: mindustry::content::Planets::SUN,
+                        };
+                        let valid = self.desktop_input.handler.valid_place(
+                            &environment.context(world, &self.logic.units),
+                            self.logic.players.player(self.local_player_id),
+                            x,
+                            y,
+                            reference,
+                            rotation,
+                            false,
+                        );
+                        (config, rotation, valid)
+                    });
                     let access = mindustry::entities::UnitCombatAccess::new(&mut self.logic.units);
                     self.draw_list.z = mindustry::graphics::Layer::PLANS;
                     let logistics = world
@@ -3042,12 +3118,59 @@ impl Application {
                     let direction_bridge = logistics
                         .as_deref()
                         .and_then(|definition| definition.direction_bridge());
+                    let item_bridge = logistics
+                        .as_deref()
+                        .and_then(|definition| definition.item_bridge());
+                    let mass_driver = match logistics.as_deref() {
+                        Some(
+                            mindustry::world::blocks::distribution::runtime::LogisticsBlock::MassDriver(
+                                config,
+                            ),
+                        ) => Some(config),
+                        _ => None,
+                    };
                     let defense = world
                         .defense
                         .blocks
                         .get(&reference.object_id())
                         .map(|definition| definition.borrow());
-                    if let Some(
+                    if let Some((config, rotation, valid)) = production {
+                        let fonts = native_pre.renderer.font_metrics();
+                        mindustry::world::blocks::production::ProductionPlacement {
+                            world,
+                            block,
+                            x,
+                            y,
+                            rotation,
+                            valid,
+                            bundle: &self.ui.bundle,
+                            pixelate: pixelator.is_some(),
+                            measure: &|text| fonts.glyph_layout_metrics(
+                                mindustry::graphics::draw::FontKind::Outline,
+                                text,
+                                0.25 / draw_ui_scale,
+                            ),
+                        }
+                        .draw_place(
+                            &config.borrow(),
+                            &native_pre.renderer,
+                            &mut self.draw_list,
+                            |draw| {
+                                mindustry::world::blocks::power::beam_placement::draw_potential_links(
+                                    world,
+                                    &access,
+                                    block,
+                                    team,
+                                    x,
+                                    y,
+                                    self.blocks.laser_opacity,
+                                    &native_pre.renderer,
+                                    &self.blocks.lod,
+                                    draw,
+                                );
+                            },
+                        );
+                    } else if let Some(
                         mindustry::world::blocks::distribution::runtime::LogisticsBlock::BeamNode(
                             config,
                         ),
@@ -3115,6 +3238,8 @@ impl Application {
                         config.draw_place(block, x, y, &mut self.draw_list);
                     } else if block.subclass.is_none()
                         || direction_bridge.is_some()
+                        || item_bridge.is_some()
+                        || mass_driver.is_some()
                         || logistics
                             .as_deref()
                             .is_some_and(|definition| definition.power_generator().is_some())
@@ -3145,6 +3270,29 @@ impl Application {
                                 y,
                                 rotation,
                                 true,
+                                &mut self.draw_list,
+                            );
+                        } else if let Some(bridge) = item_bridge {
+                            bridge.draw_place(
+                                world,
+                                &access,
+                                block,
+                                x,
+                                y,
+                                &native_pre.renderer,
+                                &mut self.draw_list,
+                            );
+                        } else if let Some(config) = mass_driver {
+                            let selected = self.ui.config.is_shown().then(|| {
+                                let reference = self.ui.config.selected_reference().unwrap();
+                                world.resolve_building_ref(&access, reference, None)
+                            });
+                            config.draw_place(
+                                block,
+                                x,
+                                y,
+                                selected,
+                                world.time,
                                 &mut self.draw_list,
                             );
                         }
@@ -3651,6 +3799,7 @@ impl ApplicationHandler for Application {
             }
             WindowEvent::Focused(false) => {
                 self.leave_native_tooltips();
+                self.ui.editor.set_pick_shortcut(false);
                 self.touch_pointer = None;
                 if self.native_text_focus() {
                     use mindustry::arc::scene::ui::text_field::TextFieldInput;
