@@ -9,6 +9,9 @@
 //! Main-thread binding of the application's one Net, Logic, and player store.
 //! Socket framing, admission, RPC schemas and world serialization live in core.
 
+mod effect_calls;
+mod sound_calls;
+
 use crate::{
     NativeWindow,
     asset_runtime::{NativeAssetRuntime, NativeAssetState},
@@ -2412,6 +2415,23 @@ fn receive_client_rpc(
                     &packet,
                 )
             })?;
+        }
+        RpcId::Effect | RpcId::Effect2 | RpcId::EffectReliable => {
+            effect_calls::read(&packet, context, logic, client, net)?;
+        }
+        RpcId::Sound | RpcId::SoundAt => sound_calls::read(&packet, context)?,
+        RpcId::PlayMusic => {
+            let (name, interrupt) =
+                packet.read(|input| Ok((type_io::read_string(input)?, input.read_bool()?)))?;
+            // A null wire name is ignored. Unresolved names still reach SoundControl
+            // so an interrupt can stop the current track without starting another.
+            if let (Some(name), Some(_)) = (name, &context.audio) {
+                logic
+                    .world
+                    .processors
+                    .music_requests
+                    .push((name, interrupt));
+            }
         }
         RpcId::SpawnEffect => {
             let (x, y, rotation, unit_type) = packet.read(|input| {
