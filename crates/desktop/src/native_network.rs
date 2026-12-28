@@ -2932,6 +2932,29 @@ fn receive_client_rpc(
                 )
             })?;
         }
+        // Source: core/src/mindustry/world/Tile.java:919 (buildDestroyed)
+        // Source: core/src/mindustry/game/Teams.java:506 (destroyPayload)
+        RpcId::BuildDestroyed | RpcId::DestroyPayload => {
+            let position = packet.read(|input| input.read_i32())?;
+            if let Some(build) = logic.world.current_build_ref(position) {
+                context.with_frame(client, logic, net, |world, units, combat, frame| {
+                    if packet.id == RpcId::BuildDestroyed {
+                        let mut access = mindustry::entities::UnitCombatAccess::new(units);
+                        mindustry::world::blocks::defense::block_unit_world::killed(
+                            world,
+                            combat,
+                            &mut access,
+                            frame,
+                            &build,
+                            None,
+                            None,
+                        )
+                    } else {
+                        units.destroy_building_unit_payload(world, frame, &build)
+                    }
+                })?;
+            }
+        }
         RpcId::BuildHealthUpdate => client
             .build_health_update(logic, &packet.read(|input| type_io::read_int_seq(input))?)?,
         RpcId::SetPosition => {

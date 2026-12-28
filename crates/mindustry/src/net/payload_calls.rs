@@ -4,10 +4,14 @@
 // pickedUnitPayload, pickedBuildPayload, payloadDropped and unitEnteredPayload calls.
 use crate::{
     EntityId,
-    arc::{graphics::Color, math::Vec2},
+    arc::{
+        graphics::Color,
+        math::{Mathf, Vec2},
+    },
     core::{World, runtime_context::UnitFrameContext},
     entities::{
-        CombatWorld, Unit, UnitCombatAccess, UnitRef, UnitWorld, units::weapon_mount::WeaponEvent,
+        CombatWorld, Unit, UnitCombatAccess, UnitRef, UnitWorld, sync_group::SyncEntity,
+        units::weapon_mount::WeaponEvent,
     },
     game::Teams,
     input::InputHandler,
@@ -126,43 +130,37 @@ fn building(
         .map(|build| build.object_ref()))
 }
 
+// InputHandler.requestItem/transferInventory are packet bodies. Local input
+// sends the request separately; only the nested server Calls change inventory.
 fn request_item(
     frame: &mut UnitFrameContext<'_, '_>,
-    world: &mut crate::core::World,
+    world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
     player: EntityId,
-    build: Option<BuildingRef>,
+    build: Option<&BuildingRef>,
     item: Option<crate::ContentId>,
     amount: i32,
 ) -> io::Result<()> {
     let (Some(build), Some(item)) = (build, item) else {
         return Ok(());
     };
-    if frame.services.net.client() {
-        frame
-            .services
-            .net
-            .send_rpc(&RpcPacket::new(RpcId::RequestItem, |out| {
-                out.write_i32(world.resolve_building_ref(units, &build, None).tile)?;
-                out.write_i16(item)?;
-                out.write_i32(amount)
-            })?)?;
-        return Ok(());
-    }
-    let (pteam, px, py, pdead) = {
-        let p = frame.players.player(player);
-        (p.team, p.x, p.y, p.dead(world, units))
-    };
-    let b = world.resolve_building_ref(units, &build, None);
-    let bid = b.id;
-    if !Teams::can_interact(pteam, b.team)
-        || pdead
+    let actor = frame.players.player(player);
+    let b = world.resolve_building_ref(units, build, None);
+    if !Teams::can_interact(actor.team, b.team)
+        || !Mathf::within(
+            actor.x,
+            actor.y,
+            b.x,
+            b.y,
+            InputHandler::ITEM_TRANSFER_RANGE,
+        )
+        || actor.dead(world, units)
         || amount <= 0
-        || (px - b.x).powi(2) + (py - b.y).powi(2) > InputHandler::ITEM_TRANSFER_RANGE.powi(2)
     {
         return Ok(());
     }
+    let bid = b.id;
     if frame.services.net.server() {
         let mut a = action(player, ActionType::WithdrawItem);
         a.tile = Some(b.tile);
@@ -175,23 +173,18 @@ fn request_item(
             ));
         }
     }
-    let pref = frame.players.player(player).unit.clone().unwrap();
-    let accepted = {
-        let unit = units.resolve_ref(world, &pref, None);
-        let definition = units.unit_type_ref(unit.type_id);
-        unit.max_accepted(item, &definition).min(amount)
-    };
-    if accepted <= 0 {
-        return Ok(());
+    if frame.services.net.invokes_locally(RpcId::TakeItems) {
+        let reference = frame.players.player(player).unit.as_ref().unwrap();
+        let (mut unit, occupied) = units.take_group_unit(reference);
+        let accepted = unit
+            .max_accepted(item, units.unit_type(unit.type_id))
+            .min(amount);
+        let result = crate::net::item_transfer_calls::take_items(
+            world, units, combat, frame, build, item, accepted, &mut unit,
+        );
+        units.restore_updated_unit(unit, occupied);
+        result?;
     }
-    let mut unit = units
-        .units
-        .remove(&pref.id())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "player unit missing"))?;
-    crate::net::item_transfer_calls::take_items(
-        world, units, combat, frame, &build, item, accepted, &mut unit,
-    )?;
-    units.units.insert(unit.id, unit);
     frame.fire_event(
         world,
         units,
@@ -203,86 +196,80 @@ fn request_item(
         },
         None,
         None,
-    )?;
-    Ok(())
+    )
 }
 
 fn transfer_inventory(
     frame: &mut UnitFrameContext<'_, '_>,
-    world: &mut crate::core::World,
+    world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
     player: EntityId,
-    build: Option<BuildingRef>,
+    build: Option<&BuildingRef>,
 ) -> io::Result<()> {
     let Some(build) = build else {
         return Ok(());
     };
-    if frame.services.net.client() {
-        frame
-            .services
-            .net
-            .send_rpc(&RpcPacket::new(RpcId::TransferInventory, |out| {
-                out.write_i32(world.resolve_building_ref(units, &build, None).tile)
-            })?)?;
-        return Ok(());
-    }
-    let (pteam, px, py, pdead) = {
-        let p = frame.players.player(player);
-        (p.team, p.x, p.y, p.dead(world, units))
-    };
-    let b = world.resolve_building_ref(units, &build, None);
-    let bid = b.id;
-    if !Teams::can_interact(pteam, b.team)
-        || pdead
-        || b.items.is_none()
-        || (px - b.x).powi(2) + (py - b.y).powi(2) > InputHandler::ITEM_TRANSFER_RANGE.powi(2)
+    let actor = frame.players.player(player);
+    let b = world.resolve_building_ref(units, build, None);
+    if !Mathf::within(
+        actor.x,
+        actor.y,
+        b.x,
+        b.y,
+        InputHandler::ITEM_TRANSFER_RANGE,
+    ) || b.items.is_none()
+        || actor.dead(world, units)
         || !world.allow_deposit(b, &frame.state.rules)
     {
         return Ok(());
     }
-    let pref = frame.players.player(player).unit.clone().unwrap();
-    let (item, amount) = {
-        let u = units.resolve_ref(world, &pref, None);
-        (u.stack.item, u.stack.amount)
-    };
-    if amount <= 0 {
-        return Ok(());
-    }
+    let bid = b.id;
+    let unit = actor.unit(world, units).unwrap();
+    let (item, amount, team, x, y) = (
+        unit.stack.item,
+        unit.stack.amount,
+        unit.team,
+        unit.x,
+        unit.y,
+    );
     if frame.services.net.server() {
         let mut a = action(player, ActionType::DepositItem);
         a.tile = Some(b.tile);
         a.item = Some(item);
         a.item_amount = amount;
-        if !allow_action(frame, &a)? {
+        if amount <= 0
+            || !(Teams::can_interact(actor.team, b.team) || frame.state.rules.editor)
+            || !allow_action(frame, &a)?
+        {
             return Err(ValidateException::io(
                 player,
                 "Player cannot transfer an item.",
             ));
         }
     }
+    // The unreliable transfer may already have arrived. Java evaluates
+    // acceptStack against the state at delivery and fires even for zero.
     let accepted = crate::world::blocks::distribution::stack_refs::accept_stack_ref(
         world,
         &UnitCombatAccess::new(units),
         frame,
-        &build,
+        build,
         item,
         amount,
-        Some(pteam),
+        Some(team),
         None,
         None,
     );
-    if accepted <= 0 {
-        return Ok(());
+    if frame.services.net.invokes_locally(RpcId::TransferItemTo) {
+        let reference = frame.players.player(player).unit.as_ref().unwrap();
+        let (mut unit, occupied) = units.take_group_unit(reference);
+        let result = crate::net::item_transfer_calls::transfer_item_to(
+            world, units, combat, frame, &mut unit, item, accepted, x, y, build,
+        );
+        units.restore_updated_unit(unit, occupied);
+        result?;
     }
-    let mut unit = units
-        .units
-        .remove(&pref.id())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "player unit missing"))?;
-    crate::net::item_transfer_calls::transfer_item_to(
-        world, units, combat, frame, &mut unit, item, accepted, px, py, &build,
-    )?;
-    units.units.insert(unit.id, unit);
     frame.fire_event(
         world,
         units,
@@ -294,7 +281,81 @@ fn transfer_inventory(
         },
         None,
         None,
-    )?;
+    )
+}
+
+fn read_item_request(
+    frame: &mut UnitFrameContext<'_, '_>,
+    world: &mut World,
+    units: &mut UnitWorld,
+    combat: &mut CombatWorld,
+    connection: Option<ConnectionId>,
+    packet: &RpcPacket,
+) -> io::Result<()> {
+    let (player, build, withdrawal) = packet.read(|input| {
+        let player = match connection {
+            Some(id) => {
+                let session = frame.services.net.connections.get(&id).unwrap();
+                session.player.filter(|_| !session.kicked)
+            }
+            None => match world.sync_entities.get_by_id(input.read_i32()?) {
+                Some(SyncEntity::Player(handle)) => Some(handle.id()),
+                None => None,
+                Some(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Groups.sync entity is not a Player",
+                    ));
+                }
+            },
+        };
+        let build = building(world, input)?;
+        let withdrawal = if packet.id == RpcId::RequestItem {
+            let item = world
+                .items
+                .get(input.read_i16()? as usize)
+                .map(|item| item.id);
+            Some((item, input.read_i32()?))
+        } else {
+            None
+        };
+        Ok((player, build, withdrawal))
+    })?;
+    let Some(player) = player else {
+        return Ok(());
+    };
+    if let Some((item, amount)) = withdrawal {
+        request_item(
+            frame,
+            world,
+            units,
+            combat,
+            player,
+            build.as_ref(),
+            item,
+            amount,
+        )?;
+    } else {
+        transfer_inventory(frame, world, units, combat, player, build.as_ref())?;
+    }
+    // CallGenerator forwards after normal returns (including null targets),
+    // but never after a validation exception or a client packet replay.
+    if let Some(sender) = connection {
+        let forwarded = RpcPacket::new(packet.id, |out| {
+            out.write_i32(player)?;
+            out.write_i32(
+                build
+                    .as_ref()
+                    .map_or(-1, |b| world.resolve_building_ref(units, b, None).pos()),
+            )?;
+            if let Some((item, amount)) = withdrawal {
+                out.write_i16(item.unwrap_or(-1))?;
+                out.write_i32(amount)?;
+            }
+            Ok(())
+        })?;
+        frame.services.net.forward_rpc(sender, &forwarded)?;
+    }
     Ok(())
 }
 
@@ -678,15 +739,12 @@ pub fn read_call(
     connection: Option<ConnectionId>,
     packet: &RpcPacket,
 ) -> io::Result<()> {
-    // Client-originated Both RPCs omit Player; server forwarding writes the
-    // authoritative caller as the first field, matching CallGenerator.
+    if matches!(packet.id, RpcId::RequestItem | RpcId::TransferInventory) {
+        return read_item_request(frame, world, units, combat, connection, packet);
+    }
     let request = matches!(
         packet.id,
-        RpcId::RequestBuildPayload
-            | RpcId::RequestDropPayload
-            | RpcId::RequestItem
-            | RpcId::RequestUnitPayload
-            | RpcId::TransferInventory
+        RpcId::RequestBuildPayload | RpcId::RequestDropPayload | RpcId::RequestUnitPayload
     );
     let player = if request {
         match connection {
@@ -697,77 +755,10 @@ pub fn read_call(
         0
     };
     let input_offset = request && connection.is_none();
-    // A forwardable request is delivered to peer clients for the generated
-    // body, but its `called = server` nested Call is intentionally not run on
-    // an active client.  The authoritative server has already emitted the
-    // state update through TakeItems/TransferItemTo.
     if request && connection.is_none() && frame.services.net.client() {
         return Ok(());
     }
     match packet.id {
-        RpcId::RequestItem => {
-            let (build, item, amount) = packet.read(|i| {
-                if input_offset {
-                    i.read_i32()?;
-                }
-                Ok((
-                    building(world, i)?,
-                    world.items.get(i.read_i16()? as usize).map(|x| x.id),
-                    i.read_i32()?,
-                ))
-            })?;
-            let result = request_item(
-                frame,
-                world,
-                units,
-                combat,
-                player,
-                build.clone(),
-                item,
-                amount,
-            );
-            if result.is_ok() && connection.is_some() {
-                let forwarded = RpcPacket::new(RpcId::RequestItem, |out| {
-                    out.write_i32(player)?;
-                    out.write_i32(
-                        build
-                            .as_ref()
-                            .map_or(-1, |b| world.resolve_building_ref(units, b, None).tile),
-                    )?;
-                    out.write_i16(item.unwrap_or(-1))?;
-                    out.write_i32(amount)
-                })?;
-                frame
-                    .services
-                    .net
-                    .forward_rpc(connection.unwrap(), &forwarded)?;
-            }
-            result
-        }
-        RpcId::TransferInventory => {
-            let build = packet.read(|i| {
-                if input_offset {
-                    i.read_i32()?;
-                }
-                building(world, i)
-            })?;
-            let result = transfer_inventory(frame, world, units, combat, player, build.clone());
-            if result.is_ok() && connection.is_some() {
-                let forwarded = RpcPacket::new(RpcId::TransferInventory, |out| {
-                    out.write_i32(player)?;
-                    out.write_i32(
-                        build
-                            .as_ref()
-                            .map_or(-1, |b| world.resolve_building_ref(units, b, None).tile),
-                    )
-                })?;
-                frame
-                    .services
-                    .net
-                    .forward_rpc(connection.unwrap(), &forwarded)?;
-            }
-            result
-        }
         RpcId::RequestUnitPayload => {
             let target = packet.read(|i| {
                 if input_offset {
@@ -933,35 +924,15 @@ mod tests {
         },
     };
 
-    #[test]
-    fn unit_block_spawn_rpc_dispatches_its_single_tile_i32() -> io::Result<()> {
-        let mut blocks = BlockStore::new();
-        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
-        let mut unit_block = Block::new(1, "unit-block");
-        let definition = UnitDefinition::Block(UnitBlock::new(&mut unit_block));
-        let block = blocks.declare(unit_block, BlockClass::UnitBlock);
-        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 1);
-        let world = &mut logic.world;
-        world.resize(1, 2);
-        world.payloads.definitions.insert(
-            block.object_id(),
-            Definition::new(block.clone(), PayloadDefinition::Units(definition)),
-        );
-        let mut building = Building::new(world.resolve_block(&block), SHARDED, (0, 1), 0);
-        let tile = world.tiles.getn_mut(0, 1);
-        tile.block = block.clone();
-        tile.build = Some(building.object_ref());
-        building.bind_tile_ref(tile.object_ref());
-        let building_id = building.id;
-        world.buildings.insert(building_id, building);
-        world.payloads.install_new_state(building_id, &block, 0);
-        let Some(PayloadState::Units(UnitState::Block(state))) =
-            world.payloads.states.get_mut(&building_id)
-        else {
-            panic!("unit block must own UnitBuild state")
-        };
-        state.progress = 12.0;
-
+    fn with_client_frame(
+        logic: &mut Logic,
+        run: impl FnOnce(
+            &mut UnitFrameContext<'_, '_>,
+            &mut World,
+            &mut UnitWorld,
+            &mut CombatWorld,
+        ) -> io::Result<()>,
+    ) -> io::Result<()> {
         let mut settings = Settings::new();
         let mut net = Net::default();
         net.set_client_connected();
@@ -1005,6 +976,187 @@ mod tests {
             unit_physics: &mut logic.physics,
             services: &mut services,
         };
+        run(
+            &mut frame,
+            &mut logic.world,
+            &mut logic.units,
+            &mut logic.combat,
+        )
+    }
+
+    #[test]
+    fn forwarded_item_requests_fire_once_without_reapplying_transfers() -> io::Result<()> {
+        use crate::{
+            arc::events::EventListener,
+            core::simulation_events::SimulationEvents,
+            game::event_type::{DepositEvent, WithdrawEvent},
+            net::item_transfer_calls,
+            type_::Item,
+        };
+        use std::{cell::RefCell, rc::Rc};
+
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut receiver = Block::new(1, "receiver");
+        receiver.has_items = true;
+        receiver.item_capacity = 6;
+        receiver.item_filter = vec![true];
+        let block = blocks.declare(receiver, BlockClass::Block);
+        let mut logic = Logic::new(World::new(blocks, 1, 0), vec![], 1);
+        with_client_frame(&mut logic, |frame, world, units, combat| {
+            world.resize(1, 2);
+            world.items.push(Item::new(0, "copper", Color::WHITE));
+            let mut build = Building::new(world.resolve_block(&block), SHARDED, (1, 0), 0);
+            build.set_id(42);
+            build.items.as_mut().unwrap().set(0, 5);
+            let tile = world.tiles.getn_mut(0, 1);
+            tile.block = block;
+            tile.build = Some(build.object_ref());
+            build.bind_tile_ref(tile.object_ref());
+            let pos = tile.pos();
+            world.buildings.insert(build.id, build);
+
+            let mut definition = UnitType::new(0, "unit");
+            definition.item_capacity = 5;
+            units.unit_types.insert(0, definition.into());
+            let unit_id = crate::entities::entity_group::next_id();
+            let mut unit = Unit::new(unit_id, units.unit_type(0), SHARDED);
+            unit.added = true;
+            unit.add_item(0, 2, units.unit_type(0));
+            let reference = unit.unit_ref();
+            units.unit_group.add(reference.clone());
+            units.units.insert(unit.id, unit);
+            let player = frame.players.create();
+            frame.players.add(player);
+            let handle = frame.players.player(player).reference.clone();
+            frame.set_player_unit(world, units, &handle, Some(reference))?;
+
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let log = events.clone();
+            frame
+                .services
+                .events
+                .on(&EventListener::<SimulationEvents, WithdrawEvent>::new(
+                    move |_, _, event| {
+                        assert_eq!((event.tile, event.player, event.item), (42, player, 0));
+                        log.borrow_mut().push(("withdraw", event.amount));
+                        Ok(())
+                    },
+                ));
+            let log = events.clone();
+            frame
+                .services
+                .events
+                .on(&EventListener::<SimulationEvents, DepositEvent>::new(
+                    move |_, _, event| {
+                        assert_eq!((event.tile, event.player, event.item), (42, player, 0));
+                        log.borrow_mut().push(("deposit", event.amount));
+                        Ok(())
+                    },
+                ));
+
+            let request = |caller, target, amount| {
+                RpcPacket::new(RpcId::RequestItem, |out| {
+                    out.write_i32(caller)?;
+                    out.write_i32(target)?;
+                    out.write_i16(0)?;
+                    out.write_i32(amount)
+                })
+            };
+            let deposit = RpcPacket::new(RpcId::TransferInventory, |out| {
+                out.write_i32(player)?;
+                out.write_i32(pos)
+            })?;
+            for packet in [
+                request(-1, pos, 9)?,
+                request(player, -1, 9)?,
+                request(player, pos, 0)?,
+            ] {
+                read_call(frame, world, units, combat, None, &packet)?;
+            }
+            frame.players.player_mut(player).x = InputHandler::ITEM_TRANSFER_RANGE;
+            read_call(frame, world, units, combat, None, &deposit)?;
+            frame.players.player_mut(player).x = 0.0;
+            frame.state.rules.only_deposit_core = true;
+            read_call(frame, world, units, combat, None, &deposit)?;
+            frame.state.rules.only_deposit_core = false;
+            assert!(events.borrow().is_empty());
+
+            read_call(frame, world, units, combat, None, &request(player, pos, 2)?)?;
+            assert_eq!(units.units[&unit_id].stack.amount, 2);
+            assert_eq!(world.buildings[&42].items.as_ref().unwrap().get(0), 5);
+
+            // TakeItems arrives first; the unit is already full at replay.
+            let take = RpcPacket::new(RpcId::TakeItems, |out| {
+                out.write_i32(pos)?;
+                out.write_i16(0)?;
+                out.write_i32(3)?;
+                out.write_u8(2)?;
+                out.write_i32(unit_id)
+            })?;
+            item_transfer_calls::read_call(world, units, combat, frame, &take)?;
+            read_call(frame, world, units, combat, None, &request(player, pos, 9)?)?;
+            // TransferInventory arrives before its unreliable TransferItemTo.
+            read_call(frame, world, units, combat, None, &deposit)?;
+            assert_eq!(units.units[&unit_id].stack.amount, 5);
+            assert_eq!(world.buildings[&42].items.as_ref().unwrap().get(0), 2);
+            let transfer = RpcPacket::new(RpcId::TransferItemTo, |out| {
+                out.write_u8(2)?;
+                out.write_i32(unit_id)?;
+                out.write_i16(0)?;
+                out.write_i32(4)?;
+                out.write_f32(0.0)?;
+                out.write_f32(0.0)?;
+                out.write_i32(pos)
+            })?;
+            item_transfer_calls::read_call(world, units, combat, frame, &transfer)?;
+            read_call(frame, world, units, combat, None, &deposit)?;
+            assert_eq!(units.units[&unit_id].stack.amount, 1);
+            assert_eq!(world.buildings[&42].items.as_ref().unwrap().get(0), 6);
+            units.units.get_mut(&unit_id).unwrap().clear_item();
+            read_call(frame, world, units, combat, None, &deposit)?;
+            assert_eq!(
+                &*events.borrow(),
+                &[
+                    ("withdraw", 2),
+                    ("withdraw", 9),
+                    ("deposit", 4),
+                    ("deposit", 0),
+                    ("deposit", 0)
+                ]
+            );
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn unit_block_spawn_rpc_dispatches_its_single_tile_i32() -> io::Result<()> {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut unit_block = Block::new(1, "unit-block");
+        let definition = UnitDefinition::Block(UnitBlock::new(&mut unit_block));
+        let block = blocks.declare(unit_block, BlockClass::UnitBlock);
+        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 1);
+        let world = &mut logic.world;
+        world.resize(1, 2);
+        world.payloads.definitions.insert(
+            block.object_id(),
+            Definition::new(block.clone(), PayloadDefinition::Units(definition)),
+        );
+        let mut building = Building::new(world.resolve_block(&block), SHARDED, (0, 1), 0);
+        let tile = world.tiles.getn_mut(0, 1);
+        tile.block = block.clone();
+        tile.build = Some(building.object_ref());
+        building.bind_tile_ref(tile.object_ref());
+        let building_id = building.id;
+        world.buildings.insert(building_id, building);
+        world.payloads.install_new_state(building_id, &block, 0);
+        let Some(PayloadState::Units(UnitState::Block(state))) =
+            world.payloads.states.get_mut(&building_id)
+        else {
+            panic!("unit block must own UnitBuild state")
+        };
+        state.progress = 12.0;
 
         let tile_position = tile.pos();
         let packet = RpcPacket::new(RpcId::UnitBlockSpawn, |output| {
@@ -1012,17 +1164,12 @@ mod tests {
         })?;
         assert_eq!(packet.data, tile_position.to_be_bytes());
         assert!(handles(packet.id));
-        read_call(
-            &mut frame,
-            world,
-            &mut logic.units,
-            &mut logic.combat,
-            None,
-            &packet,
-        )?;
+        with_client_frame(&mut logic, |frame, world, units, combat| {
+            read_call(frame, world, units, combat, None, &packet)
+        })?;
 
         let Some(PayloadState::Units(UnitState::Block(state))) =
-            world.payloads.states.get(&building_id)
+            logic.world.payloads.states.get(&building_id)
         else {
             panic!("unit block must keep UnitBuild state")
         };
