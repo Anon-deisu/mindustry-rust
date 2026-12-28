@@ -43,7 +43,7 @@ lines+=[' ];', '''impl RpcId {
 }
 impl RpcSchema {
     pub fn allow(&self, receiving_server: bool) -> bool {
-        matches!(self.targets, RpcLocation::Both) || if receiving_server { self.targets == RpcLocation::Server } else { self.targets == RpcLocation::Client }
+        matches!(self.targets, RpcLocation::Both) || if receiving_server { self.targets == RpcLocation::Client } else { self.targets == RpcLocation::Server }
     }
     /// CallGenerator omits the first Player on client-originated invocations.
     pub fn wire_fields(&self, sending_server: bool) -> &'static [RpcField] {

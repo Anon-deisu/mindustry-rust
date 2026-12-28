@@ -10,6 +10,7 @@ use crate::{
         entity_pool::EntityHandle,
         units::{BuildPlan, BuildPlanRef},
     },
+    net::{rpc::RpcPacket, rpc_schema::RpcId},
     world::{
         TILE_SIZE,
         build::{Build, BuildContext, BuildEnvironment},
@@ -425,9 +426,9 @@ impl InputHandler {
         item: ContentId,
         amount: i32,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) -> i32 {
+    ) -> std::io::Result<i32> {
         let Some(build) = world.buildings.get(&building) else {
-            return 0;
+            return Ok(0);
         };
         let reference = build.object_ref();
         self.request_item_ref(world, units, player_handle, &reference, item, amount, frame)
@@ -442,16 +443,26 @@ impl InputHandler {
         item: ContentId,
         amount: i32,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) -> i32 {
-        let player = frame.players.resolve_handle(player_handle);
+    ) -> std::io::Result<i32> {
         let build = world.resolve_building_ref(units, building, None);
+        if amount <= 0 {
+            return Ok(0);
+        }
+        if frame.services.net.client() {
+            frame.services.net.send_rpc(&RpcPacket::new(RpcId::RequestItem, |out| {
+                out.write_i32(build.tile)?;
+                out.write_i16(item)?;
+                out.write_i32(amount)
+            })?)?;
+            return Ok(0);
+        }
+        let player = frame.players.resolve_handle(player_handle);
         if !crate::game::Teams::can_interact(player.team, build.team)
             || (player.x - build.x).powi(2) + (player.y - build.y).powi(2)
                 > Self::ITEM_TRANSFER_RANGE.powi(2)
             || player.dead(world, units)
-            || amount <= 0
         {
-            return 0;
+            return Ok(0);
         }
         let reference = building.clone();
         let target_unit = player.unit(world, units).unwrap().unit_ref();
@@ -495,7 +506,7 @@ impl InputHandler {
             item,
             requested: amount,
         });
-        removed
+        Ok(removed)
     }
 
     /// transferInventory/transferItemTo share the canonical building subclass
@@ -520,6 +531,12 @@ impl InputHandler {
             || !(world.resolve_block(&build.block).always_allow_deposit
                 || !frame.state.rules.only_deposit_core)
         {
+            return Ok(0);
+        }
+        if frame.services.net.client() {
+            frame.services.net.send_rpc(&RpcPacket::new(RpcId::TransferInventory, |out| {
+                out.write_i32(build.tile)
+            })?)?;
             return Ok(0);
         }
         let reference = build.object_ref();

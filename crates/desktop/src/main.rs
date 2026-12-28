@@ -1262,7 +1262,7 @@ impl Application {
                         unit_physics: &mut logic.physics,
                         services,
                     };
-                    Ok(inventory.input(
+                    inventory.input(
                         event.clone(),
                         &mut frame,
                         &player,
@@ -1270,7 +1270,7 @@ impl Application {
                         &mut logic.world,
                         &mut logic.units,
                         can_withdraw,
-                    ))
+                    )
                 });
             match inventory_consumed {
                 Ok(true) => return,
@@ -1928,7 +1928,7 @@ impl Application {
                         (y - camera_y) * camera_scale + size.height as f32 * 0.5,
                     ]
                 },
-            );
+            )?;
             Ok(())
         })?;
         if self.net.client() {

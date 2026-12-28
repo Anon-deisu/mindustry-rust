@@ -192,9 +192,9 @@ impl BlockInventoryFragment {
         units: &mut UnitWorld,
         player_handle: &EntityHandle,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) {
+    ) -> std::io::Result<()> {
         if !can_withdraw {
-            return;
+            return Ok(());
         }
         let item = self.last_item.unwrap();
         let player = frame.players.resolve_handle(player_handle);
@@ -209,11 +209,12 @@ impl BlockInventoryFragment {
                 item,
                 amount,
                 frame,
-            );
+            )?;
             self.holding = false;
             self.hold_time = 0.0;
             self.held = true;
         }
+        Ok(())
     }
     fn update_position(
         &mut self,
@@ -264,9 +265,9 @@ impl BlockInventoryFragment {
         scale: f32,
         margins: [f32; 2],
         world_to_screen: impl Fn(f32, f32) -> [f32; 2],
-    ) {
+    ) -> std::io::Result<()> {
         if !self.visible {
-            return;
+            return Ok(());
         }
         self.elapsed += delta_ticks / 60.0;
         let duration = if self.hiding { 0.06 } else { 0.07 };
@@ -280,7 +281,7 @@ impl BlockInventoryFragment {
                 self.items.clear();
                 self.container.clear();
             }
-            return;
+            return Ok(());
         }
         let invalid = self
             .target_ref
@@ -289,7 +290,7 @@ impl BlockInventoryFragment {
             .is_none_or(|build| !world.building_is_valid(build));
         if frame.state.is_menu() || invalid || !accessible || self.empty_time >= Self::HOLD_SHRINK {
             self.hide();
-            return;
+            return Ok(());
         }
         if world
             .resolve_building_ref(units, self.target_ref.as_ref().unwrap(), None)
@@ -307,7 +308,7 @@ impl BlockInventoryFragment {
             self.hold_time += delta_ticks;
             if self.hold_time >= Self::HOLD_WITHDRAW {
                 self.hold_time = 0.0;
-                self.take_item(1, can_withdraw, handler, world, units, player_handle, frame);
+                self.take_item(1, can_withdraw, handler, world, units, player_handle, frame)?;
             }
         }
         self.update_position(world, units, scale, margins, &world_to_screen);
@@ -338,6 +339,7 @@ impl BlockInventoryFragment {
         if self.items.is_empty() {
             self.hide();
         }
+        Ok(())
     }
     fn cell(&self, index: usize) -> Bounds {
         Bounds::new(
@@ -386,9 +388,9 @@ impl BlockInventoryFragment {
         world: &mut World,
         units: &mut UnitWorld,
         can_withdraw: bool,
-    ) -> bool {
+    ) -> std::io::Result<bool> {
         if !self.visible || !self.touchable {
-            return false;
+            return Ok(false);
         }
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
@@ -439,7 +441,7 @@ impl BlockInventoryFragment {
                                 units,
                                 player_handle,
                                 frame,
-                            );
+                            )?;
                         }
                     }
                 }
@@ -452,9 +454,9 @@ impl BlockInventoryFragment {
             | UiInput::PointerRightUp
             | UiInput::PointerMiddleDown
             | UiInput::Scroll { .. } => {}
-            _ => return false,
+            _ => return Ok(false),
         }
-        self.has_mouse(self.pointer)
+        Ok(self.has_mouse(self.pointer))
     }
     pub fn draw(&self, list: &mut DrawList, world: &World, units: &UnitWorld, bundle: &Bundle) {
         if !self.visible {
