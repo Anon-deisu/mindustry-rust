@@ -12,6 +12,7 @@ use crate::{
     },
     game::{GameState, Rules, Team, team::SHARDED},
     graphics::draw::TextureRegion,
+    net::administration::Ratekeeper,
     world::Building,
 };
 
@@ -46,6 +47,7 @@ pub struct Player {
     pub death_timer: f32,
     pub last_text: String,
     pub text_fade_time: f32,
+    pub item_deposit_rate: Ratekeeper,
     pub ping_x: f32,
     pub ping_y: f32,
     pub ping_time: f32,
@@ -97,6 +99,7 @@ impl Player {
             death_timer: 0.0,
             last_text: String::new(),
             text_fade_time: 0.0,
+            item_deposit_rate: Ratekeeper::default(),
             ping_x: 0.0,
             ping_y: 0.0,
             ping_time: 0.0,

@@ -7,17 +7,18 @@ use crate::{
     arc::{
         graphics::Color,
         math::{Mathf, Vec2},
+        util::Time,
     },
     core::{World, runtime_context::UnitFrameContext},
     entities::{
-        CombatWorld, Unit, UnitCombatAccess, UnitRef, UnitWorld, sync_group::SyncEntity,
-        units::weapon_mount::WeaponEvent,
+        CombatWorld, Unit, UnitCombatAccess, UnitRef, UnitWorld, comp::player_comp::Player,
+        sync_group::SyncEntity, units::weapon_mount::WeaponEvent,
     },
-    game::Teams,
+    game::{Rules, Teams},
     input::InputHandler,
-    io::player_serialization,
+    io::{player_serialization, type_io},
     net::{
-        administration::{ActionType, PlayerAction},
+        administration::{ActionDecision, ActionType, PlayerAction},
         arc_net_provider::ConnectionId,
         rpc::RpcPacket,
         rpc_schema::RpcId,
@@ -65,60 +66,67 @@ fn action<'a>(player: EntityId, action_type: ActionType) -> PlayerAction<'a> {
 }
 
 fn allow_action(
+    world: &World,
     frame: &mut UnitFrameContext<'_, '_>,
     action: &PlayerAction<'_>,
 ) -> io::Result<bool> {
-    let connection = action.player.and_then(|player| {
-        frame
-            .services
-            .net
-            .connections
-            .values()
-            .find(|session| session.player == Some(player))
-            .map(|session| session.id)
-    });
-    let local = action
-        .player
-        .is_none_or(|player| frame.players.player(player).local);
-    let uuid = connection
-        .map(|id| {
-            frame
-                .services
-                .net
-                .connections
-                .reference(id)
-                .borrow()
-                .uuid
-                .clone()
-        })
-        .unwrap_or_default();
-    match frame.services.net_server.admins.allow_action(
+    let net = &mut *frame.services.net;
+    let admins = &mut frame.services.net_server.admins;
+    let local = frame.players.player(action.player.unwrap()).local;
+    let connection = net
+        .connections
+        .values()
+        .find(|session| session.player == action.player)
+        .map(|session| session.id);
+    let uuid = connection.map_or_else(
+        || "[LOCAL]".to_owned(),
+        |id| net.connections.get(&id).unwrap().uuid.clone(),
+    );
+    let now = Time::millis();
+    match admins.allow_action(
         &uuid,
         local,
         action,
-        crate::arc::util::Time::millis(),
-        frame.state.tick as f32,
+        now,
+        world.time,
         frame.services.settings,
     ) {
-        crate::net::administration::ActionDecision::Allowed => Ok(true),
-        crate::net::administration::ActionDecision::Denied { .. } => Ok(false),
+        ActionDecision::Allowed => Ok(true),
+        ActionDecision::Denied { message, kick } => {
+            // Administration's interaction filter sends its warning or kick
+            // before InputHandler rejects the request with ValidateException.
+            if let Some(message) = message {
+                net.send_rpc_to(
+                    connection.unwrap(),
+                    &RpcPacket::new(RpcId::SendMessage2, |out| {
+                        type_io::write_string(out, Some(&message))?;
+                        type_io::write_string(out, None)?;
+                        out.write_i32(-1)
+                    })?,
+                )?;
+            }
+            if let Some((reason, duration)) = kick {
+                let id = connection.unwrap();
+                let session = net.connections.reference(id);
+                if !session.borrow().kicked {
+                    if duration > 0 {
+                        admins.handle_kicked(&uuid, &session.borrow().address, duration, now);
+                    }
+                    net.kick_message(id, &reason)?;
+                    admins.save();
+                }
+            }
+            Ok(false)
+        }
     }
 }
 
 fn player_from_connection(
     frame: &UnitFrameContext<'_, '_>,
-    connection: Option<ConnectionId>,
-) -> io::Result<EntityId> {
-    connection
-        .and_then(|id| {
-            frame
-                .services
-                .net
-                .connections
-                .get(&id)
-                .and_then(|c| c.player)
-        })
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "RPC has no player"))
+    connection: ConnectionId,
+) -> Option<EntityId> {
+    let session = frame.services.net.connections.get(&connection).unwrap();
+    session.player.filter(|_| !session.kicked)
 }
 
 fn building(
@@ -166,7 +174,7 @@ fn request_item(
         a.tile = Some(b.tile);
         a.item = Some(item);
         a.item_amount = amount;
-        if !allow_action(frame, &a)? {
+        if !allow_action(world, frame, &a)? {
             return Err(ValidateException::io(
                 player,
                 "Player cannot request items.",
@@ -199,6 +207,17 @@ fn request_item(
     )
 }
 
+// InputHandler.transferInventory allows two overlapping packets over twice
+// the rule cooldown, independently of the destination block's input cooldown.
+fn allow_deposit_rate(player: &mut Player, rules: &Rules, now_ms: i64) -> bool {
+    player.local
+        || player.item_deposit_rate.allow(
+            now_ms,
+            (rules.item_deposit_cooldown * 1000.0 * 2.0) as i64,
+            2,
+        )
+}
+
 fn transfer_inventory(
     frame: &mut UnitFrameContext<'_, '_>,
     world: &mut World,
@@ -210,7 +229,7 @@ fn transfer_inventory(
     let Some(build) = build else {
         return Ok(());
     };
-    let actor = frame.players.player(player);
+    let actor = frame.players.player_mut(player);
     let b = world.resolve_building_ref(units, build, None);
     if !Mathf::within(
         actor.x,
@@ -240,7 +259,8 @@ fn transfer_inventory(
         a.item_amount = amount;
         if amount <= 0
             || !(Teams::can_interact(actor.team, b.team) || frame.state.rules.editor)
-            || !allow_action(frame, &a)?
+            || !allow_deposit_rate(actor, &frame.state.rules, Time::millis())
+            || !allow_action(world, frame, &a)?
         {
             return Err(ValidateException::io(
                 player,
@@ -294,10 +314,7 @@ fn read_item_request(
 ) -> io::Result<()> {
     let (player, build, withdrawal) = packet.read(|input| {
         let player = match connection {
-            Some(id) => {
-                let session = frame.services.net.connections.get(&id).unwrap();
-                session.player.filter(|_| !session.kicked)
-            }
+            Some(id) => player_from_connection(frame, id),
             None => match world.sync_entities.get_by_id(input.read_i32()?) {
                 Some(SyncEntity::Player(handle)) => Some(handle.id()),
                 None => None,
@@ -472,7 +489,7 @@ pub(crate) fn request_build_payload(
             let mut a = action(player, ActionType::PickupBlock);
             a.tile = Some(building.tile);
             a.unit = Some(carrier.id);
-            if !allow_action(frame, &a)? {
+            if !allow_action(world, frame, &a)? {
                 return Err(ValidateException::io(
                     player,
                     "Player cannot pick up a block.",
@@ -635,7 +652,7 @@ pub(crate) fn request_drop_payload(
         if frame.services.net.server() {
             let mut a = action(player, ActionType::DropPayload);
             a.tile = world.tile_world(carrier.x, carrier.y).map(|t| t.pos());
-            if !allow_action(frame, &a)? {
+            if !allow_action(world, frame, &a)? {
                 return Err(ValidateException::io(
                     player,
                     "Player cannot drop a payload.",
@@ -748,7 +765,12 @@ pub fn read_call(
     );
     let player = if request {
         match connection {
-            Some(connection) => player_from_connection(frame, Some(connection))?,
+            Some(id) => {
+                let Some(player) = player_from_connection(frame, id) else {
+                    return Ok(());
+                };
+                player
+            }
             None => packet.read(|input| input.read_i32())?,
         }
     } else {
@@ -985,6 +1007,27 @@ mod tests {
     }
 
     #[test]
+    fn remote_deposit_rate_is_per_player_and_uses_twice_the_rule_cooldown() {
+        let rules = Rules {
+            item_deposit_cooldown: 0.7509,
+            ..Rules::default()
+        };
+        let mut first = Player::new(1);
+        first.admin = true;
+        let mut second = Player::new(2);
+        assert!(allow_deposit_rate(&mut first, &rules, 10_000));
+        assert!(allow_deposit_rate(&mut first, &rules, 10_001));
+        assert!(!allow_deposit_rate(&mut first, &rules, 11_501));
+        assert!(allow_deposit_rate(&mut second, &rules, 11_501));
+        first.local = true;
+        assert!(allow_deposit_rate(&mut first, &rules, 11_501));
+        assert_eq!(first.item_deposit_rate.occurrences, 3);
+        first.local = false;
+        assert!(allow_deposit_rate(&mut first, &rules, 11_502));
+        assert_eq!(first.item_deposit_rate.occurrences, 1);
+    }
+
+    #[test]
     fn forwarded_item_requests_fire_once_without_reapplying_transfers() -> io::Result<()> {
         use crate::{
             arc::events::EventListener,
@@ -1115,6 +1158,10 @@ mod tests {
             assert_eq!(world.buildings[&42].items.as_ref().unwrap().get(0), 6);
             units.units.get_mut(&unit_id).unwrap().clear_item();
             read_call(frame, world, units, combat, None, &deposit)?;
+            assert_eq!(
+                frame.players.player(player).item_deposit_rate.occurrences,
+                0
+            );
             assert_eq!(
                 &*events.borrow(),
                 &[
