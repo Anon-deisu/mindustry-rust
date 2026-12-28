@@ -2,6 +2,7 @@
 /target/
 /dist/
 /Mindustry.exe
+/Mindustry-Rust.exe
 __pycache__/
 *.py[cod]
 

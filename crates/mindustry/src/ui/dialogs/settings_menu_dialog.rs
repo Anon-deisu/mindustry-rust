@@ -153,9 +153,9 @@ impl Setting {
     pub fn description<'a>(&self, bundle: &'a Bundle) -> Option<&'a str> {
         if self.name == "process-performance-stats" {
             return Some(if bundle.locale().starts_with("zh") {
-                "每秒独立采样当前游戏进程的 CPU、内存、线程数和进程 I/O；不依赖游戏帧率，暂停时仍可统计。关闭后停止采样。"
+                "每秒独立采样进程，暂停时仍统计渲染 FPS。最近 10 秒内满 100 帧后，按最慢 1% 帧的平均耗时计算 1% Low。拖动标题移动，滚轮或 − / + 缩放。关闭后停止采样。"
             } else {
-                "Independently samples this game process once per second: CPU, memory, threads and process I/O. Sampling continues while paused, without relying on game FPS. Disabling stops sampling."
+                "Samples the process at 1 Hz and tracks render FPS even while paused. After 100 frames, 1% Low uses the mean time of the slowest 1% in the last 10 s. Drag the title to move; scroll or use − / + to resize. Disabling stops sampling."
             });
         }
         bundle.get(&format!("setting.{}.description", self.name))

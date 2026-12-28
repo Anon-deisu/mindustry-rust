@@ -10,7 +10,8 @@ impl Application {
     /// Mouse ownership of the actual native scene actors. This is shared with
     /// the building hover display; a configuration panel is not a world target.
     pub(super) fn native_world_mouse_captured(&mut self) -> bool {
-        if self.ui.has_dialog()
+        if self.performance_overlay.captures_pointer(self.input.pointer)
+            || self.ui.has_dialog()
             || (self.ui.menu.platform.mobile && self.mobile_hit(self.input.pointer).is_some())
             || self.ui.config.has_config_mouse(self.input.pointer)
             || self.ui.inventory.has_mouse(self.input.pointer)

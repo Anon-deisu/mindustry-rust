@@ -1183,7 +1183,7 @@ impl Application {
                 performance_size.width as f32,
                 performance_size.height as f32,
             ],
-            self.ui_scale,
+            native.window.scale_factor() as f32 * self.ui_scale,
             self.ui.bundle.locale(),
         );
         if let Some(scene) = scene {

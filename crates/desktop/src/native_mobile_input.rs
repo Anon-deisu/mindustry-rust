@@ -239,6 +239,14 @@ impl Application {
     }
 
     pub(super) fn touch_input(&mut self, touch: &Touch, event_loop: &ActiveEventLoop) {
+        let height = self.native.as_ref().unwrap().window.inner_size().height as f32;
+        let point = [touch.location.x as f32, height - touch.location.y as f32];
+        if self.performance_overlay.touch(
+            touch.id, touch.phase, point, &mut self.ui.settings.settings,
+        ) {
+            self.leave_native_tooltips();
+            return;
+        }
         self.sync_mobile_touch_focus();
         let primary = self.input.pointer;
         self.touch_native_tooltips(touch);

@@ -14,6 +14,7 @@ mod editor_maps;
 mod effects;
 mod fog_gpu;
 mod font;
+mod frame_rate;
 mod inspection;
 mod intel_gpu_check;
 mod launch_render;
@@ -1016,6 +1017,14 @@ impl Application {
     ) {
         let height = self.native.as_ref().unwrap().window.inner_size().height;
         let point = [position.x as f32, height as f32 - position.y as f32];
+        if !self.input.pressed(Key::MouseLeft)
+            && !self.input.pressed(Key::MouseRight)
+            && self.performance_overlay.motion(point)
+        {
+            self.input.pointer = point;
+            self.leave_native_tooltips();
+            return;
+        }
         if self.mobile_input.is_some() {
             self.mobile_mouse_event(mindustry::input::TouchPhase::Drag, point, event_loop);
             return;
@@ -1036,6 +1045,12 @@ impl Application {
         button: MouseButton,
         event_loop: &ActiveEventLoop,
     ) {
+        if self.performance_overlay.button(
+            self.input.pointer, button, state, &mut self.ui.settings.settings,
+        ) {
+            self.leave_native_tooltips();
+            return;
+        }
         if self.mobile_input.is_some() && button == MouseButton::Left {
             let phase = match state {
                 ElementState::Pressed => mindustry::input::TouchPhase::Down,
@@ -1154,6 +1169,11 @@ impl Application {
             MouseScrollDelta::LineDelta(x, y) => (x, y),
             MouseScrollDelta::PixelDelta(p) => (p.x as f32 / 40.0, p.y as f32 / 40.0),
         };
+        if self.performance_overlay.scroll(
+            self.input.pointer, amount, &mut self.ui.settings.settings,
+        ) {
+            return;
+        }
         self.input.scroll_event_x = horizontal;
         self.input.scroll += amount;
         self.ui_input(UiInput::Scroll { amount }, event_loop);
@@ -2213,6 +2233,7 @@ impl Application {
             };
             (
                 keyboard_captured
+                    || self.performance_overlay.captures_pointer(self.input.pointer)
                     || minimap_mouse
                     || mobile_button
                     || self.ui.placement.has_mouse(
@@ -2733,12 +2754,7 @@ impl Application {
         }
         self.native_launch
             .act_overlay(delta, self.logic.state.is_menu());
-        self.performance_overlay.sync_enabled(
-            self.ui
-                .settings
-                .settings
-                .get_bool_or(performance_overlay::SETTING, false),
-        );
+        self.performance_overlay.sync_settings(&self.ui.settings.settings);
         self.sync_native_ui_state();
         self.logic.players.player_mut(self.local_player_id).typing = self.ui.chat.shown;
         if self.ui_actions.exit_requested {
@@ -3306,11 +3322,13 @@ impl Application {
         self.run_native_app_tasks()?;
         let native = self.native.as_ref().unwrap();
         native.surface.swap_buffers(&native.context)?;
+        self.performance_overlay.presented();
         self.input.end_frame();
         self.ui.settings.settings.autosave()?;
         Ok(())
     }
     fn trace_input(&self, label: &str) {
+        self.performance_overlay.trace(label);
         if self.ui.menu.platform.mobile {
             self.trace_mobile_input(label);
         }
@@ -3550,6 +3568,8 @@ impl ApplicationHandler for Application {
     // this completed application to the ordinary event handler.
     fn resumed(&mut self, _event_loop: &ActiveEventLoop) {}
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.performance_overlay.cancel_pointer(&mut self.ui.settings.settings);
+        self.performance_overlay.reset_frames();
         self.native.take();
     }
     fn window_event(
@@ -3625,7 +3645,9 @@ impl ApplicationHandler for Application {
                     );
                 }
             }
+            WindowEvent::Occluded(_) => self.performance_overlay.reset_frames(),
             WindowEvent::Focused(false) => {
+                self.performance_overlay.cancel_pointer(&mut self.ui.settings.settings);
                 self.leave_native_tooltips();
                 self.ui.editor.set_pick_shortcut(false);
                 self.touch_pointer = None;
