@@ -1,4 +1,5 @@
 // Source: Arc/arc-core/src/arc/math/geom/
+pub mod circle;
 pub mod geometry;
 pub mod intersector;
 pub mod plane;
@@ -7,6 +8,7 @@ pub mod quad_tree;
 pub mod rect;
 pub mod vec2;
 pub mod vec3;
+pub use circle::Circle;
 pub use geometry::Geometry;
 pub use intersector::Intersector;
 pub use plane::{Plane, PlaneSide};

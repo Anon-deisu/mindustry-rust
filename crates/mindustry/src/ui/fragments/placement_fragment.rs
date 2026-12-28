@@ -3,8 +3,9 @@
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
     bar::Bar,
+    dialogs::research_dialog::CampaignView,
     element::{Bounds, TextMetrics, WHITE, rgba},
-    fonts::icon_code,
+    fonts::{ContentIcons, icon_code},
     format::format_amount,
 };
 use crate::{
@@ -802,15 +803,13 @@ impl PlacementFragment {
         &mut self,
         list: &mut DrawList,
         selected: Option<&ContentRef>,
-        logic: &Logic,
+        view: &CampaignView<'_>,
         player_team: crate::TeamId,
         network_active: bool,
-        bundle: &Bundle,
         styles: &Styles,
         metrics: &dyn TextMetrics,
         bar_top_width: f32,
-        planets: &crate::content::Planets,
-        presets: &crate::content::SectorPresets,
+        icons: &ContentIcons,
     ) {
         if self.menu_hover_block.as_ref().or(selected).is_some() {
             self.hovered_bounds = None;
@@ -818,6 +817,8 @@ impl PlacementFragment {
             self.building_consumption.clear();
             return;
         }
+        let logic = view.logic;
+        let bundle = view.bundle;
         let reference = match self.hover.as_ref() {
             Some(Hover::Building(reference)) => reference,
             Some(Hover::Tile(reference)) => {
@@ -861,13 +862,22 @@ impl PlacementFragment {
         };
         self.building_bars
             .prepare(logic, reference, player_team, bundle);
-        self.building_consumption
-            .prepare(logic, reference, player_team, planets, presets);
+        self.building_consumption.prepare(
+            logic,
+            reference,
+            player_team,
+            view.planets,
+            view.presets,
+        );
+        let building = logic
+            .world
+            .resolve_building_ref(&logic.units, reference, None);
+        let pad_label = super::building_flow_view::pad_label(building, view, icons);
         let height = super::building_flow_view::height(
             &logic.world,
             &logic.units,
-            reference,
-            player_team,
+            building,
+            pad_label.as_deref(),
             network_active,
             &self.building_bars,
             &self.building_consumption,
@@ -886,8 +896,8 @@ impl PlacementFragment {
             list,
             &logic.world,
             &logic.units,
-            reference,
-            player_team,
+            building,
+            pad_label,
             network_active,
             &mut self.building_bars,
             &mut self.building_consumption,

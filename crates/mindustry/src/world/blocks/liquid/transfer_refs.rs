@@ -18,7 +18,7 @@ use crate::{
             distribution::{
                 ItemWorldView,
                 item_bridge::BridgeWorldView,
-                runtime::{LogisticsBlock, LogisticsState},
+                runtime::{LogisticsBlock, LogisticsRuntime, LogisticsState},
                 transfer_refs::{RefKey, TransferView, increment_dump},
             },
             payloads::runtime::PayloadDefinition,
@@ -31,8 +31,8 @@ impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
     fn building(&self, key: RefKey) -> &Building {
         ItemWorldView::building(self, key)
     }
-    fn block(&self, reference: &crate::ctype::ContentRef) -> &crate::world::Block {
-        self.world.resolve_block(reference)
+    fn logistics(&self) -> &LogisticsRuntime {
+        &self.world.logistics
     }
     fn nearby(&self, key: RefKey, direction: i32) -> Option<RefKey> {
         self.nearby_key(key, direction)

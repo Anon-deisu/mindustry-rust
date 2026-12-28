@@ -28,14 +28,6 @@ impl Separator {
             craft_time: 0.0,
         }
     }
-    pub fn consumes_item(&self, item: ContentId) -> bool {
-        self.consumed_items.as_ref().is_some_and(|items| {
-            items
-                .borrow()
-                .iter()
-                .any(|stack| stack.borrow().item == item)
-        })
-    }
     pub fn output_percentages(&self) -> Vec<(ContentId, i32)> {
         let sum: i32 = self.results.iter().map(|stack| stack.amount).sum();
         self.results
@@ -77,7 +69,7 @@ impl SeparatorBuild {
         }
         total < definition.item_capacity && self.base.enabled
     }
-    pub fn can_dump(&self, block: &Separator, item: ContentId) -> bool {
+    pub fn can_dump(block: &Block, item: ContentId) -> bool {
         !block.consumes_item(item)
     }
     pub fn should_ambient_sound(&self) -> bool {

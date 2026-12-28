@@ -20,7 +20,7 @@ use crate::{
     ContentId, EntityId, TilePosition,
     core::World,
     world::{
-        Block, BlockStore, Building, Definition, ItemContext,
+        Block, Building, Definition, ItemContext, Tile,
         blocks::distribution::ItemWorldView,
         consumers::{ConsumerContext, ConsumptionState},
     },
@@ -329,6 +329,7 @@ pub enum ProductionState {
         warmup: f32,
         total_progress: f32,
         cons_timer: f32,
+        amount: f32,
         liquid_drop: Option<ContentId>,
     },
     Separator {
@@ -437,7 +438,10 @@ impl ProductionRuntime {
                 | ProductionBlock::HeatConductor(_),
                 _,
                 LAccess::Heat,
-            ) => self.heat_states.get(&building.id).map(|state| state.heat as f64),
+            ) => self
+                .heat_states
+                .get(&building.id)
+                .map(|state| state.heat as f64),
             // Drill.sense returns the raw timer only while an ore is selected.
             (
                 _,
@@ -695,21 +699,25 @@ impl ProductionRuntime {
             return GenericCrafterBuild::should_consume_base(building, crafter, base, modifiers);
         }
         match (&*definition, &state.state) {
-            (ProductionBlock::Drill(_), ProductionState::Drill { .. }) => false,
+            (ProductionBlock::Drill(_), ProductionState::Drill { dominant_item, .. }) => {
+                building.enabled
+                    && dominant_item.is_some()
+                    && building.items.as_ref().unwrap().total() < base.item_capacity
+            }
             (
-                ProductionBlock::BurstDrill(drill),
+                ProductionBlock::BurstDrill(_),
                 ProductionState::BurstDrill { dominant_items, .. },
             ) => {
                 building.enabled
                     && building.items.as_ref().unwrap().total()
                         <= base.item_capacity - *dominant_items
             }
-            (ProductionBlock::BeamDrill(drill), ProductionState::BeamDrill(state)) => {
+            (ProductionBlock::BeamDrill(_), ProductionState::BeamDrill(state)) => {
                 building.enabled
                     && state.facing.facing_amount > 0
                     && building.items.as_ref().unwrap().total() < base.item_capacity
             }
-            (ProductionBlock::Pump(pump), ProductionState::Pump { liquid_drop, .. }) => liquid_drop
+            (ProductionBlock::Pump(_), ProductionState::Pump { liquid_drop, .. }) => liquid_drop
                 .is_some_and(|liquid| {
                     building.enabled
                         && building.liquids.as_ref().unwrap().get(liquid)
@@ -907,6 +915,7 @@ impl ProductionRuntime {
         match &mut payload.state {
             ProductionState::Drill { dominant_item, .. }
             | ProductionState::BurstDrill { dominant_item, .. } => *dominant_item = None,
+            ProductionState::Pump { amount, .. } => *amount = 0.0,
             ProductionState::SolidPump {
                 boost, valid_tiles, ..
             }
@@ -979,7 +988,6 @@ impl ProductionRuntime {
             building,
             state,
             delta,
-            false,
             detached_unit,
         );
         let heat = world.production.heat_states.remove(&id);
@@ -1007,29 +1015,12 @@ impl ProductionRuntime {
     ) -> Option<bool> {
         let definition = self.blocks.get(&block.object_id())?.borrow();
         let base = world.resolve_block(block);
-        let offset = -(base.size - 1) / 2;
-        let tiles: Vec<_> = (0..base.size)
-            .flat_map(|dx| {
-                (0..base.size).filter_map(move |dy| world.tile(x + offset + dx, y + offset + dy))
-            })
-            .collect();
+        let tiles = linked_tiles_as(world, world.tile(x, y)?, base);
         let can_drill = |drill: &Drill| {
-            tiles.iter().any(|tile| {
-                let Some(item) = world
-                    .resolve_block(&tile.overlay)
-                    .item_drop
-                    .or(world.resolve_block(&tile.floor).item_drop)
-                else {
-                    return false;
-                };
-                let item_definition = &world.items[item as usize];
-                drill.can_mine(OreSample {
-                    item,
-                    hardness: item_definition.hardness,
-                    low_priority: item_definition.low_priority,
-                    static_block: world.resolve_block(&tile.block).is_static(),
-                })
-            })
+            tiles
+                .iter()
+                .filter_map(|tile| OreSample::from_tile(world, tile))
+                .any(|ore| drill.can_mine(ore))
         };
         Some(match &*definition {
             ProductionBlock::Drill(drill) => can_drill(drill),
@@ -1129,21 +1120,23 @@ impl ProductionRuntime {
                     modifiers,
                 )
             }
-            ProductionBlock::Drill(drill) => {
+            ProductionBlock::Drill(_) => {
+                let ProductionState::Drill { dominant_item, .. } =
+                    &world.production.states[&building.id]
+                else {
+                    unreachable!()
+                };
                 building.items.as_ref().unwrap().total() < canonical.item_capacity
                     && building.enabled
-                    && drill
-                        .count_ore(drill_samples(world, building, drill))
-                        .is_some()
+                    && dominant_item.is_some()
             }
-            ProductionBlock::Pump(pump) => {
-                let mut liquid = None;
-                for tile in linked_tiles(world, building, canonical) {
-                    if let Some(drop) = world.floor(&tile.floor).unwrap().liquid_drop {
-                        liquid = Some(drop);
-                    }
-                }
-                liquid.is_some_and(|id| {
+            ProductionBlock::Pump(_) => {
+                let ProductionState::Pump { liquid_drop, .. } =
+                    &world.production.states[&building.id]
+                else {
+                    unreachable!()
+                };
+                liquid_drop.is_some_and(|id| {
                     building.liquids.as_ref().unwrap().get(id) < canonical.liquid_capacity - 0.01
                         && building.enabled
                 })
@@ -1195,33 +1188,22 @@ impl ProductionRuntime {
                 });
             }
             ProductionBlock::HeatConductor(_) => building.enabled,
-            ProductionBlock::BeamDrill(drill) => {
-                let facing = match &world.production.states[&building.id] {
-                    ProductionState::BeamDrill(state) if !state.facing.lasers.is_empty() => {
-                        state.facing.facing_amount
-                    }
-                    _ => {
-                        drill
-                            .scan(
-                                canonical,
-                                world,
-                                building.tile_x(),
-                                building.tile_y(),
-                                building.rotation,
-                            )
-                            .facing_amount
-                    }
+            ProductionBlock::BeamDrill(_) => {
+                let ProductionState::BeamDrill(state) = &world.production.states[&building.id]
+                else {
+                    unreachable!()
                 };
                 building.items.as_ref().unwrap().total() < canonical.item_capacity
-                    && facing > 0
+                    && state.facing.facing_amount > 0
                     && building.enabled
             }
-            ProductionBlock::BurstDrill(drill) => {
-                let amount = drill
-                    .drill
-                    .count_ore(drill_samples(world, building, &drill.drill))
-                    .map_or(0, |(_, amount)| amount);
-                building.items.as_ref().unwrap().total() <= canonical.item_capacity - amount
+            ProductionBlock::BurstDrill(_) => {
+                let ProductionState::BurstDrill { dominant_items, .. } =
+                    &world.production.states[&building.id]
+                else {
+                    unreachable!()
+                };
+                building.items.as_ref().unwrap().total() <= canonical.item_capacity - dominant_items
                     && building.enabled
             }
             ProductionBlock::WallCrafter(block) => {
@@ -1344,16 +1326,15 @@ impl ProductionRuntime {
         world: &mut World,
         receiver: &BuildingRef,
         access: &mut UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
+        _frame: &mut UnitFrameContext<'_, '_>,
     ) {
-        Self::proximity_updated_ref_detached(world, receiver, access, frame, None);
+        Self::proximity_updated_ref_detached(world, receiver, access, None);
     }
 
     pub fn proximity_updated_ref_detached(
         world: &mut World,
         receiver: &BuildingRef,
         access: &mut UnitCombatAccess<'_>,
-        _frame: &mut UnitFrameContext<'_, '_>,
         mut detached_unit: Option<&mut Unit>,
     ) {
         use crate::world::blocks::defense::block_unit_world::{
@@ -1362,7 +1343,7 @@ impl ProductionRuntime {
         enum Update {
             Attribute(f32),
             Drill(Option<(OreSample, i32)>),
-            Pump(Option<ContentId>),
+            Pump(Option<ContentId>, f32),
             SolidPump { boost: f32, valid_tiles: f32 },
             Beam(super::beam_drill::BeamFacing),
         }
@@ -1383,20 +1364,30 @@ impl ProductionRuntime {
             )),
             ProductionBlock::Drill(drill)
             | ProductionBlock::BurstDrill(BurstDrill { drill, .. }) => {
-                Update::Drill(drill.count_ore(drill_samples(world, building, drill)))
-            }
-            ProductionBlock::Pump(pump) => Update::Pump(
-                linked_tiles(world, building, base)
+                let center = world.resolve_tile(building.tile_ref());
+                let samples = linked_tiles_as(world, center, base)
                     .into_iter()
-                    .filter_map(|tile| world.floor(&tile.floor).unwrap().liquid_drop)
-                    .last(),
-            ),
+                    .filter_map(|tile| OreSample::from_tile(world, tile));
+                Update::Drill(drill.count_ore(samples))
+            }
+            ProductionBlock::Pump(_) => {
+                let center = world.resolve_tile(building.tile_ref());
+                let floors = linked_tiles_as(world, center, world.resolve_block(&center.block))
+                    .into_iter()
+                    .map(|tile| {
+                        let floor = world.floor(&tile.floor).unwrap();
+                        (floor.liquid_drop, floor.liquid_multiplier)
+                    });
+                let (drop, amount) = PumpBuild::scan_floors(floors);
+                Update::Pump(drop, amount)
+            }
             ProductionBlock::SolidPump(pump) | ProductionBlock::Fracker(Fracker { pump, .. }) => {
                 let boost = attribute_sum(world, building, base, pump.attribute)
                     / base.size as f32
                     / base.size as f32;
                 let mut valid_tiles = 0.0;
-                for tile in linked_tiles(world, building, base) {
+                let center = world.resolve_tile(building.tile_ref());
+                for tile in linked_tiles_as(world, center, world.resolve_block(&center.block)) {
                     if !world.floor(&tile.floor).unwrap().is_liquid {
                         valid_tiles += pump.base_efficiency / (base.size * base.size) as f32;
                     }
@@ -1448,7 +1439,17 @@ impl ProductionRuntime {
                 *dominant_item = ore.map(|(sample, _)| sample.item);
                 *dominant_items = ore.map_or(0, |(_, count)| count);
             }
-            (Update::Pump(drop), ProductionState::Pump { liquid_drop, .. }) => *liquid_drop = drop,
+            (
+                Update::Pump(drop, sum),
+                ProductionState::Pump {
+                    liquid_drop,
+                    amount,
+                    ..
+                },
+            ) => {
+                *liquid_drop = drop;
+                *amount = sum;
+            }
             (
                 Update::SolidPump {
                     boost: value,
@@ -1697,14 +1698,10 @@ impl ProductionRuntime {
         if world.buildings[&id].sleeping {
             return Ok(());
         }
-        let placed = world
-            .tile_at(world.buildings[&id].tile)
-            .is_some_and(|tile| tile.build.as_ref() == Some(&world.buildings[&id].reference));
         let base = world.buildings.remove(&id).unwrap();
         let previous = world.production.states.remove(&id).unwrap();
-        let (base, state, result) = Self::update_owned(
-            world, combat, access, frame, base, previous, delta, placed, None,
-        );
+        let (base, state, result) =
+            Self::update_owned(world, combat, access, frame, base, previous, delta, None);
         world.buildings.insert(id, base);
         world.production.states.insert(id, state);
         result
@@ -1717,7 +1714,6 @@ impl ProductionRuntime {
         mut base: Building,
         previous: ProductionState,
         delta: f32,
-        placed: bool,
         mut detached_unit: Option<&mut Unit>,
     ) -> (Building, ProductionState, io::Result<()>) {
         if base.sleeping {
@@ -1874,10 +1870,6 @@ impl ProductionRuntime {
                 )
             }
             ProductionKind::Drill => {
-                let config = definition.borrow();
-                let ProductionBlock::Drill(block) = &*config else {
-                    unreachable!()
-                };
                 let canonical = world.resolve_block(&content);
                 let mut build = DrillBuild::new(base);
                 if let Some(ProductionState::Drill {
@@ -1896,9 +1888,10 @@ impl ProductionRuntime {
                     build.dominant_item = dominant_item;
                     build.dominant_items = dominant_items;
                 }
-                if placed {
-                    let samples = drill_samples(world, &build.base, block);
-                    build.on_proximity_update(block, samples);
+                // The selected Item is cached by onProximityUpdate, but its
+                // hardness is a live content field read by getDrillTime.
+                if let Some(item) = build.dominant_item {
+                    build.dominant_hardness = world.items[item as usize].hardness;
                 }
                 let mut consumption = ConsumptionState::base(&build.base);
                 consumption.cheating = frame.state.rules.teams.get(build.base.team).cheat;
@@ -1913,7 +1906,6 @@ impl ProductionRuntime {
                     },
                 );
                 let optional_efficiency = build.base.optional_efficiency;
-                drop(config);
                 let mut context = WorldProductionContext::new(
                     world,
                     combat,
@@ -1945,38 +1937,21 @@ impl ProductionRuntime {
                 )
             }
             ProductionKind::Pump => {
-                let config = definition.borrow();
-                let ProductionBlock::Pump(block) = &*config else {
-                    unreachable!()
-                };
                 let canonical = world.resolve_block(&content);
-                let mut floors = Vec::new();
-                let offset = -(canonical.size - 1) / 2;
-                for dx in 0..canonical.size {
-                    for dy in 0..canonical.size {
-                        if let Some(tile) =
-                            world.tile(base.tile_x() + offset + dx, base.tile_y() + offset + dy)
-                        {
-                            let floor = &world.floor(&tile.floor).unwrap();
-                            floors.push((floor.liquid_drop, floor.liquid_multiplier));
-                        }
-                    }
-                }
                 let mut build = PumpBuild::new(base);
                 if let Some(ProductionState::Pump {
                     warmup,
                     total_progress,
                     cons_timer,
+                    amount,
                     liquid_drop,
                 }) = previous
                 {
                     build.warmup = warmup;
                     build.total_progress = total_progress;
                     build.cons_timer = cons_timer;
+                    build.amount = amount;
                     build.liquid_drop = liquid_drop;
-                }
-                if placed {
-                    build.on_proximity_update(floors);
                 }
                 let mut consumption = ConsumptionState::base(&build.base);
                 consumption.cheating = frame.state.rules.teams.get(build.base.team).cheat;
@@ -1990,7 +1965,6 @@ impl ProductionRuntime {
                         liquids: &world.liquids,
                     },
                 );
-                drop(config);
                 let mut context = WorldProductionContext::new(
                     world,
                     combat,
@@ -2004,8 +1978,8 @@ impl ProductionRuntime {
                     warmup,
                     total_progress,
                     cons_timer,
+                    amount,
                     liquid_drop,
-                    ..
                 } = build;
                 (
                     base.into_building(),
@@ -2013,6 +1987,7 @@ impl ProductionRuntime {
                         warmup,
                         total_progress,
                         cons_timer,
+                        amount,
                         liquid_drop,
                     },
                 )
@@ -2248,20 +2223,6 @@ impl ProductionRuntime {
                 if let Some(ProductionState::BeamDrill(state)) = previous {
                     build.state = state;
                 }
-                let facing = if placed || build.state.facing.lasers.is_empty() {
-                    block.scan(
-                        canonical,
-                        world,
-                        build.base.tile_x(),
-                        build.base.tile_y(),
-                        build.base.rotation,
-                    )
-                } else {
-                    block.scan_lasers(world, &build.state.facing.lasers, build.base.rotation)
-                };
-                if build.state.facing.lasers.is_empty() {
-                    build.state.facing = facing.clone();
-                }
                 let mut consumption = ConsumptionState::base(&build.base);
                 consumption.cheating = frame.state.rules.teams.get(build.base.team).cheat;
                 consumption.should_consume = build.should_consume(canonical);
@@ -2274,6 +2235,20 @@ impl ProductionRuntime {
                         liquids: &world.liquids,
                     },
                 );
+                // BeamDrill.updateFacing runs in updateTile, after consumption
+                // has used the previous facingAmount. Only proximity changes
+                // or uninitialized lasers move the individual beam origins.
+                let facing = if build.state.facing.lasers.is_empty() {
+                    block.scan(
+                        canonical,
+                        world,
+                        build.base.tile_x(),
+                        build.base.tile_y(),
+                        build.base.rotation,
+                    )
+                } else {
+                    block.scan_lasers(world, &build.state.facing.lasers, build.base.rotation)
+                };
                 drop(config);
                 let mut context = WorldProductionContext::new(
                     world,
@@ -2289,12 +2264,7 @@ impl ProductionRuntime {
                 )
             }
             ProductionKind::BurstDrill => {
-                let config = definition.borrow();
-                let ProductionBlock::BurstDrill(block) = &*config else {
-                    unreachable!()
-                };
                 let canonical = world.resolve_block(&content);
-                let samples = drill_samples(world, &base, &block.drill);
                 let mut build = BurstDrillBuild::new(DrillBuild::new(base));
                 if let Some(ProductionState::BurstDrill {
                     progress,
@@ -2316,9 +2286,6 @@ impl ProductionRuntime {
                     build.smooth_progress = smooth_progress;
                     build.invert_time = invert_time;
                 }
-                if placed {
-                    build.drill.on_proximity_update(&block.drill, samples);
-                }
                 let mut consumption = ConsumptionState::base(&build.drill.base);
                 consumption.cheating = frame.state.rules.teams.get(build.drill.base.team).cheat;
                 consumption.should_consume = build.should_consume(canonical);
@@ -2331,7 +2298,6 @@ impl ProductionRuntime {
                         liquids: &world.liquids,
                     },
                 );
-                drop(config);
                 let mut context = WorldProductionContext::new(
                     world,
                     combat,
@@ -2411,18 +2377,20 @@ impl ProductionRuntime {
     }
 }
 
-pub(super) fn linked_tiles<'a>(
+pub(super) fn linked_tiles_as<'a>(
     world: &'a World,
-    building: &Building,
-    block: &crate::world::Block,
-) -> Vec<&'a crate::world::Tile> {
+    center: &'a Tile,
+    block: &Block,
+) -> Vec<&'a Tile> {
+    if !block.is_multiblock() {
+        return vec![center];
+    }
     let mut result = Vec::new();
-    let offset = -(block.size - 1) / 2;
     for dx in 0..block.size {
         for dy in 0..block.size {
             if let Some(tile) = world.tile(
-                building.tile_x() + offset + dx,
-                building.tile_y() + offset + dy,
+                center.x as i32 + block.size_offset + dx,
+                center.y as i32 + block.size_offset + dy,
             ) {
                 result.push(tile);
             }
@@ -2467,24 +2435,6 @@ fn attribute_sum(
         }
     }
     sum
-}
-pub(super) fn drill_samples(world: &World, building: &Building, _block: &Drill) -> Vec<OreSample> {
-    linked_tiles(world, building, world.resolve_block(&building.block))
-        .into_iter()
-        .filter_map(|tile| {
-            let item = world
-                .resolve_block(&tile.overlay)
-                .item_drop
-                .or(world.resolve_block(&tile.floor).item_drop)?;
-            let content = &world.items[item as usize];
-            Some(OreSample {
-                item,
-                hardness: content.hardness,
-                low_priority: content.low_priority,
-                static_block: world.resolve_block(&tile.block).is_static(),
-            })
-        })
-        .collect()
 }
 
 struct WorldProductionContext<'a, 'units, 'frame, 'services> {
@@ -2712,6 +2662,7 @@ fn initial_state(definition: &ProductionBlock) -> ProductionState {
             warmup: 0.0,
             total_progress: 0.0,
             cons_timer: 0.0,
+            amount: 0.0,
             liquid_drop: None,
         },
         ProductionBlock::Separator(_) => ProductionState::Separator {
@@ -2754,5 +2705,136 @@ fn initial_state(definition: &ProductionBlock) -> ProductionState {
         ProductionBlock::WallCrafter(_) => {
             ProductionState::WallCrafter(WallCrafterState::default())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        arc::graphics::Color,
+        entities::UnitWorld,
+        type_::Item,
+        world::{
+            BlockClass, BlockStore,
+            blocks::environment::{EnvironmentBlock, Floor},
+            meta::BlockStatus,
+        },
+    };
+
+    fn refresh(world: &mut World) {
+        let mut units = UnitWorld::new(
+            world.sync_entities.clone(),
+            world.draw_entities.clone(),
+            std::array::from_fn(|_| Default::default()),
+            0,
+        );
+        let reference = world.buildings[&1].object_ref();
+        ProductionRuntime::proximity_updated_ref_detached(
+            world,
+            &reference,
+            &mut UnitCombatAccess::new(&mut units),
+            None,
+        );
+    }
+
+    fn install(world: &mut World, block: &ContentRef, config: ProductionBlock) {
+        world
+            .production
+            .blocks
+            .insert(block.object_id(), Definition::new(block.clone(), config));
+        let base = world.resolve_block(block);
+        let mut build = Building::new(base, 1, (world.item_count, world.liquid_count), 1);
+        build.set_id(1);
+        build.set_tile(world.raw_tile(0, 0), base, 0);
+        build.efficiency = 1.0;
+        let tile = world.tiles.getn_mut(0, 0);
+        tile.block = block.clone();
+        tile.build = Some(build.object_ref());
+        world.buildings.insert(1, build);
+        world.production.install_new_state(1, block);
+        refresh(world);
+    }
+
+    #[test]
+    fn drill_keeps_floor_ore_until_proximity_refresh() {
+        let mut blocks = BlockStore::new();
+        let mut air = Block::new(0, "air");
+        air.item_drop = Some(1);
+        blocks.declare(air, BlockClass::AirBlock);
+        let mut floor = Block::new(1, "floor");
+        floor.item_drop = Some(0);
+        let floor = blocks.declare(floor, BlockClass::Floor);
+        let mut base = Block::new(2, "drill");
+        let drill = Drill::new(&mut base);
+        let block = blocks.declare(base, BlockClass::Drill);
+        let mut world = World::new(blocks, 2, 0);
+        world.items = vec![
+            Item::new(0, "sand", Color::WHITE),
+            Item::new(1, "copper", Color::WHITE),
+        ];
+        world.resize(1, 1).getn_mut(0, 0).floor = floor.clone();
+        install(&mut world, &block, ProductionBlock::Drill(drill));
+        assert!(matches!(
+            world.production.states[&1],
+            ProductionState::Drill {
+                dominant_item: Some(0),
+                dominant_items: 1,
+                ..
+            }
+        ));
+        world.blocks.resolve_mut(&floor).item_drop = None;
+        let status = |world: &World| {
+            ProductionRuntime::building_status(
+                world,
+                &world.buildings[&1],
+                0.0,
+                &Attributes::default(),
+            )
+        };
+        assert_eq!(status(&world), Some(BlockStatus::Active));
+        refresh(&mut world);
+        assert_eq!(status(&world), Some(BlockStatus::NoOutput));
+    }
+
+    #[test]
+    fn pump_caches_linked_floor_multipliers_and_pickup_only_clears_amount() {
+        let mut blocks = BlockStore::new();
+        let air = blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut floor = Block::new(1, "water");
+        let mut water = Floor::new(&mut floor, &air);
+        water.liquid_drop = Some(0);
+        water.liquid_multiplier = 0.75;
+        let floor = blocks.declare(floor, BlockClass::Floor);
+        let mut base = Block::new(2, "pump");
+        base.size = 2;
+        let pump = Pump::new(&mut base);
+        let block = blocks.declare(base, BlockClass::Pump);
+        let mut world = World::new(blocks, 0, 1);
+        world.environment.definitions.insert(
+            floor.object_id(),
+            Definition::new(floor.clone(), EnvironmentBlock::Floor(water)),
+        );
+        for tile in &mut world.resize(2, 2).array {
+            tile.floor = floor.clone();
+        }
+        install(&mut world, &block, ProductionBlock::Pump(pump));
+        assert!(matches!(
+            world.production.states[&1],
+            ProductionState::Pump {
+                liquid_drop: Some(0),
+                amount: 3.0,
+                ..
+            }
+        ));
+        let payload = world.production.take_payload_state(1, &block).unwrap();
+        assert!(matches!(
+            payload.state,
+            ProductionState::Pump {
+                liquid_drop: Some(0),
+                amount: 0.0,
+                ..
+            }
+        ));
     }
 }

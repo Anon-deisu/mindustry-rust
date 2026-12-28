@@ -112,7 +112,7 @@ pub enum LInstruction {
         p3: VarRef,
     },
     MakeMarker {
-        kind: VarRef,
+        kind: Rc<str>,
         id: VarRef,
         x: VarRef,
         y: VarRef,
@@ -386,7 +386,7 @@ pub trait LogicHost {
         p3: &VarRef,
         text_buffer: &mut Vec<u16>,
     );
-    fn make_marker(&mut self, kind: &VarRef, id: &VarRef, x: &VarRef, y: &VarRef, replace: &VarRef);
+    fn make_marker(&mut self, kind: &str, id: &VarRef, x: &VarRef, y: &VarRef, replace: &VarRef);
     fn locale_print(&self, value: &VarRef) -> Vec<u16>;
     fn spawn_wave(
         &mut self,

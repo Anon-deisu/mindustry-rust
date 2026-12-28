@@ -7,7 +7,7 @@ use crate::{
     content::{ContentRegistry, TechNodeId, TechTree, TechTreeContext},
     ctype::{ContentKey, ContentType, ContentValue},
     game::Objective,
-    io::json_reader::Jval,
+    io::{json_reader::Jval, save_file_reader::MOD_CONTENT_NAME_MAP},
 };
 
 pub(crate) struct PendingResearch {
@@ -32,18 +32,15 @@ impl PendingResearch {
     ) -> Result<ResearchNode, String> {
         let parent = match &self.value {
             Jval::String(name) => Some(name.clone()),
-            Jval::Object(_) => property(&self.value, "parent")
-                .filter(|value| !matches!(value, Jval::Null))
-                .map(string)
-                .transpose()?,
-            _ => return Err("Research must be a parent name or an object".into()),
+            _ => scalar(&self.value, "parent").map(string).transpose()?,
         };
-        let mut requirements = Vec::new();
-        let custom_requirements = property(&self.value, "requirements").is_some();
+        // A null ItemStack[] defers to researchRequirements() in postreads;
+        // an explicit [] keeps the node free.
+        let mut requirements = None;
         if let Some(value) = property(&self.value, "requirements") {
             let mut lookup = registry.clone();
             lookup.set_current_mod(Some(self.run.mod_name.clone()));
-            Field::ItemStacks(&mut requirements).assign(value, &lookup)?;
+            Field::OptionalItemStacks(&mut requirements).assign(value, &lookup)?;
         }
         if let Some(previous) = tree
             .all
@@ -53,7 +50,13 @@ impl PendingResearch {
         {
             tree.remove(previous);
         }
-        let node = tree.add_node(None, self.content.clone(), requirements, context);
+        let custom_requirements = requirements.is_some();
+        let node = tree.add_node(
+            None,
+            self.content.clone(),
+            requirements.unwrap_or_default(),
+            context,
+        );
         Ok(ResearchNode {
             pending: self,
             node,
@@ -100,28 +103,19 @@ impl ResearchNode {
                 .setup_requirements(requirements, context);
         }
         if let Some(planet) = property(value, "planet") {
-            tree.get_mut(self.node).planet = Some(find(
-                ContentType::Planet,
-                &string(planet)?,
-                prefix,
-                registry,
-            )?);
+            let name = string(planet)?;
+            tree.get_mut(self.node).planet = Some(
+                locate(ContentType::Planet, &name, prefix, registry)
+                    .ok_or_else(|| format!("Unknown planet content '{name}'"))?,
+            );
         }
-        let mut root = false;
-        if let Some(value) = property(value, "root") {
-            Field::Bool(&mut root).assign(value, registry)?;
-        }
-        if root {
-            let name = match property(value, "name") {
+        if flag(value, "root") {
+            let name = match scalar(value, "name") {
                 Some(value) => string(value)?,
                 None => context.content(&self.pending.content).name.clone(),
             };
-            let mut requires_unlock = false;
-            if let Some(value) = property(value, "requiresUnlock") {
-                Field::Bool(&mut requires_unlock).assign(value, registry)?;
-            }
             tree.get_mut(self.node).name = Some(name);
-            tree.get_mut(self.node).requires_unlock = requires_unlock;
+            tree.get_mut(self.node).requires_unlock = flag(value, "requiresUnlock");
             tree.roots.push(self.node);
         } else if let Some(parent_name) = &self.parent {
             let mod_name = format!("{prefix}-{parent_name}");
@@ -157,21 +151,45 @@ fn property<'a>(value: &'a Jval, name: &str) -> Option<&'a Jval> {
     match value {
         Jval::Object(fields) => fields
             .iter()
-            .find(|(key, _)| key == name)
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value),
         _ => None,
     }
 }
-fn find(
+
+// Arc JsonValue.getString/getBoolean with a default ignore null and containers.
+fn scalar<'a>(value: &'a Jval, name: &str) -> Option<&'a Jval> {
+    property(value, name).filter(|v| matches!(v, Jval::String(_) | Jval::Number(_) | Jval::Bool(_)))
+}
+
+fn flag(value: &Jval, name: &str) -> bool {
+    match property(value, name) {
+        Some(Jval::Bool(value)) => *value,
+        Some(Jval::String(value)) => value.eq_ignore_ascii_case("true"),
+        Some(Jval::Number(value)) => value.as_f64() != Some(0.0),
+        _ => false,
+    }
+}
+
+// ContentParser.locate checks the global name before the mod namespace.
+fn locate(
     kind: ContentType,
     name: &str,
     prefix: &str,
     registry: &ContentRegistry,
-) -> Result<crate::ContentId, String> {
-    registry
-        .id(kind, name)
-        .or_else(|| registry.id(kind, &format!("{prefix}-{name}")))
-        .ok_or_else(|| format!("Unknown {kind} content '{name}'"))
+) -> Option<crate::ContentId> {
+    let get_by_name = |name: &str| {
+        let name = if kind == ContentType::Block {
+            MOD_CONTENT_NAME_MAP
+                .iter()
+                .find(|(old, _)| *old == name)
+                .map_or(name, |(_, new)| *new)
+        } else {
+            name
+        };
+        registry.id(kind, name)
+    };
+    get_by_name(name).or_else(|| get_by_name(&format!("{prefix}-{name}")))
 }
 fn find_unlockable(
     name: &str,
@@ -193,12 +211,7 @@ fn find_unlockable(
         ) {
             continue;
         }
-        // JsonIO's UnlockableContent field parser resolves the current mod's
-        // namespace first, then falls back to the global name.
-        if let Some(id) = registry
-            .id(kind, &format!("{prefix}-{name}"))
-            .or_else(|| registry.id(kind, name))
-        {
+        if let Some(id) = locate(kind, name, prefix, registry) {
             return Ok(if kind == ContentType::Block {
                 ContentValue::Block(registry.block_reference(id))
             } else {
@@ -217,29 +230,26 @@ fn parse_objective(
     registry: &ContentRegistry,
 ) -> Result<Objective, String> {
     if let Jval::String(name) = value {
-        // ContentParser's UnlockableContent parser searches only these five
-        // types (block, item, unit, liquid, planet).  Sector/status/weather
-        // names are not valid shorthand Research objectives.
-        let types = [
-            ContentType::Block,
-            ContentType::Item,
-            ContentType::Unit,
-            ContentType::Liquid,
-            ContentType::Planet,
-        ];
+        // String objectives use locateAny, not the five-type search for
+        // an explicit Research.content or Produce.content field.
         return Ok(Objective::Research {
-            content: find_unlockable(name, prefix, registry, &types)?,
+            content: find_unlockable(name, prefix, registry, &ContentType::ALL)?,
         });
     }
-    let Jval::Object(_) = value else {
+    let Jval::Object(fields) = value else {
         return Err("Objective must be a content name or an object".into());
     };
-    let class = property(value, "type")
+    let class = scalar(value, "type")
         .map(string)
         .transpose()?
         .unwrap_or_else(|| "SectorComplete".into());
-    let field = |name| {
-        property(value, name)
+    // readFields assigns exact field names in input order, unlike JsonValue.get.
+    let field = |name: &str| {
+        fields
+            .iter()
+            .rev()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value)
             .ok_or_else(|| format!("{class}.{name} cannot be null"))
             .and_then(string)
     };
@@ -252,8 +262,7 @@ fn parse_objective(
     ];
     let typed_reference = |kind, name: &str| {
         registry
-            // Objective fields are parsed by JsonIO's Content parser, which
-            // resolves the current mod namespace before the global name.
+            // Concrete Content fields, unlike UnlockableContent, prefer the mod.
             .id(kind, &format!("{prefix}-{name}"))
             .or_else(|| registry.id(kind, name))
             .ok_or_else(|| format!("Unknown {kind} content '{name}'"))
@@ -265,7 +274,7 @@ fn parse_objective(
         "Produce" | "produce" => Objective::Produce {
             content: find_unlockable(&field("content")?, prefix, registry, &unlockable_types)?,
         },
-        "SectorComplete" | "sectorComplete" => Objective::SectorComplete {
+        "" | "SectorComplete" | "sectorComplete" => Objective::SectorComplete {
             preset: typed_reference(ContentType::Sector, &field("preset")?)?,
         },
         "OnSector" | "onSector" => Objective::OnSector {
@@ -280,4 +289,117 @@ fn parse_objective(
             ));
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        arc::{graphics::Color, settings::Settings},
+        content::{Planets, SectorPresets, runtime_context::RuntimeTechContext},
+        core::World,
+        entities::UnitWorld,
+        io::json_reader::parse_document,
+        type_::{Item, ItemStack},
+        world::{Block, BlockClass, BlockStore},
+    };
+
+    #[test]
+    fn objective_shorthand_and_typed_fields_follow_their_own_lookup_order() {
+        let mut registry = ContentRegistry::new();
+        let sector = registry.register(ContentType::Sector, "onset").unwrap();
+        let local = registry
+            .register(ContentType::Sector, "test-onset")
+            .unwrap();
+        let item = registry.register(ContentType::Item, "water").unwrap();
+        registry.register(ContentType::Item, "test-water").unwrap();
+        let id = registry
+            .register(ContentType::Block, "shallow-water")
+            .unwrap();
+        let block = Block::new(id, "shallow-water").reference();
+        registry.bind_block(block.clone());
+        let parse = |text| parse_objective(&parse_document(text).unwrap(), "test", &registry);
+        let content = |content_type, id| ContentValue::Other(ContentKey { content_type, id });
+        assert_eq!(
+            parse(r#""onset""#).unwrap(),
+            Objective::Research {
+                content: content(ContentType::Sector, sector)
+            }
+        );
+        assert_eq!(
+            parse(r#"{"type":"","preset":"onset"}"#).unwrap(),
+            Objective::SectorComplete { preset: local }
+        );
+        assert!(parse(r#"{"type":"research","content":"onset"}"#).is_err());
+        assert_eq!(
+            parse(r#""water""#).unwrap(),
+            Objective::Research {
+                content: content(ContentType::Item, item)
+            }
+        );
+        assert_eq!(
+            parse(r#"{"type":"produce","content":"water"}"#).unwrap(),
+            Objective::Produce {
+                content: ContentValue::Block(block)
+            }
+        );
+    }
+
+    #[test]
+    fn postread_restores_default_cost_and_progress_for_null_but_not_empty_requirements() {
+        let mut registry = ContentRegistry::new();
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut block = Block::new(1, "test-beacon");
+        let copper = registry.register(ContentType::Item, "copper").unwrap();
+        block.research_cost = Some(vec![ItemStack::new(copper, 90)]);
+        let reference = blocks.declare(block, BlockClass::Block);
+        let mut world = World::new(blocks, 1, 0);
+        world.items.push(Item::new(copper, "copper", Color::WHITE));
+        let mut units = UnitWorld::new(
+            world.sync_entities.clone(),
+            world.draw_entities.clone(),
+            std::array::from_fn(|_| Default::default()),
+            0,
+        );
+        let mut context = RuntimeTechContext {
+            world: &mut world,
+            units: &mut units,
+            weathers: &mut [],
+            planets: &mut Planets { all: vec![] },
+            presets: &mut SectorPresets {
+                all: vec![],
+                submissions: Default::default(),
+            },
+            settings: &mut Settings::new(),
+            bundle: None,
+        };
+        context.set_setting_int("req-test-beacon-copper", 12);
+        for (text, cost, finished) in [
+            (
+                r#"{"Root":1,"name":null,"requiresUnlock":null,"requirements":null}"#,
+                vec![ItemStack::new(copper, 90)],
+                vec![ItemStack::new(copper, 12)],
+            ),
+            (r#"{"root":true,"requirements":[]}"#, vec![], vec![]),
+        ] {
+            let mut tree = TechTree::new();
+            let pending = PendingResearch {
+                run: ContentLoadRun {
+                    mod_name: "test".into(),
+                    content_type: ContentType::Block,
+                    file: "beacon.json".into(),
+                },
+                content: ContentValue::Block(reference.clone()),
+                value: parse_document(text).unwrap(),
+            };
+            let node = pending.declare(&mut tree, &mut context, &registry).unwrap();
+            node.finish(&mut tree, &mut context, &registry).unwrap();
+            assert_eq!(tree.roots, [node.node]);
+            assert_eq!(tree.get(node.node).name.as_deref(), Some("test-beacon"));
+            assert!(!tree.get(node.node).requires_unlock);
+            assert_eq!(tree.get(node.node).requirements, cost);
+            assert_eq!(tree.get(node.node).finished_requirements, finished);
+        }
+    }
 }

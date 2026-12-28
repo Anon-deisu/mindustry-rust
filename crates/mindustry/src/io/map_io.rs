@@ -776,6 +776,21 @@ pub fn install_stored_map(
                     version <= 3,
                     Some(&mut entity_context),
                 )?;
+                // ConveyorBuild.read performs one updateTile before the map
+                // loader rebuilds proximity. Only the owning tile reads data.
+                let building = &world.buildings[&id];
+                if matches!(
+                    world.logistics.states.get_ref(&building.reference),
+                    Some(crate::world::blocks::distribution::runtime::LogisticsState::Conveyor(_))
+                ) {
+                    world.update_logistics_building(
+                        building.tile,
+                        access.world.last_delta,
+                        combat,
+                        access,
+                        frame,
+                    )?;
+                }
                 if input.position() as usize != saved.data.len() {
                     return Err(io::Error::new(
                         io::ErrorKind::Unsupported,

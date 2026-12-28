@@ -1,6 +1,7 @@
 // Source: Arc/arc-core/src/arc/math/geom/Rect.java
 // Original author: badlogicgames@gmail.com.
 use super::Vec2;
+use crate::arc::math::Mathf;
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Rect {
     pub x: f32,
@@ -116,17 +117,17 @@ impl Rect {
         self
     }
     pub fn merge(&mut self, rect: Self) -> &mut Self {
-        let min_x = self.x.min(rect.x);
-        let max_x = (self.x + self.width).max(rect.x + rect.width);
-        let min_y = self.y.min(rect.y);
-        let max_y = (self.y + self.height).max(rect.y + rect.height);
+        let min_x = Mathf::min(self.x, rect.x);
+        let max_x = Mathf::max(self.x + self.width, rect.x + rect.width);
+        let min_y = Mathf::min(self.y, rect.y);
+        let max_y = Mathf::max(self.y + self.height, rect.y + rect.height);
         self.set(min_x, min_y, max_x - min_x, max_y - min_y)
     }
     pub fn merge_point(&mut self, point: Vec2) -> &mut Self {
-        let min_x = self.x.min(point.x);
-        let max_x = (self.x + self.width).max(point.x);
-        let min_y = self.y.min(point.y);
-        let max_y = (self.y + self.height).max(point.y);
+        let min_x = Mathf::min(self.x, point.x);
+        let max_x = Mathf::max(self.x + self.width, point.x);
+        let min_y = Mathf::min(self.y, point.y);
+        let max_y = Mathf::max(self.y + self.height, point.y);
         self.set(min_x, min_y, max_x - min_x, max_y - min_y)
     }
     pub fn merge_points(&mut self, points: &[Vec2]) -> &mut Self {
@@ -135,10 +136,10 @@ impl Rect {
         let mut min_y = self.y;
         let mut max_y = self.y + self.height;
         for point in points {
-            min_x = min_x.min(point.x);
-            max_x = max_x.max(point.x);
-            min_y = min_y.min(point.y);
-            max_y = max_y.max(point.y);
+            min_x = Mathf::min(min_x, point.x);
+            max_x = Mathf::max(max_x, point.x);
+            min_y = Mathf::min(min_y, point.y);
+            max_y = Mathf::max(max_y, point.y);
         }
         self.set(min_x, min_y, max_x - min_x, max_y - min_y)
     }
@@ -251,5 +252,20 @@ impl std::str::FromStr for Rect {
             .parse()
             .map_err(|_| malformed())?;
         Ok(Self::new(x, y, width, height))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swept_hitbox_merge_keeps_java_float_bounds() {
+        let mut bounds = Rect::new(0.0, 2.0, 4.0, 3.0);
+        bounds.merge(Rect::new(-0.0, 1.0, 3.0, 2.0));
+        assert_eq!(bounds, Rect::new(-0.0, 1.0, 4.0, 4.0));
+        bounds.merge(Rect::new(f32::NAN, 4.0, 4.0, 2.0));
+        assert!(bounds.x.is_nan() && bounds.width.is_nan());
+        assert_eq!((bounds.y, bounds.height), (1.0, 5.0));
     }
 }

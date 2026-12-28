@@ -1,6 +1,7 @@
 // Source: Arc/arc-core/src/arc/util/Time.java
 //! Tick-relative delayed tasks. Handles share one insertion-ordered source queue.
-use std::{cell::RefCell, rc::Rc};
+use super::{TaskQueue, TimerTask};
+use std::{cell::RefCell, rc::Rc, sync::OnceLock, time::Instant};
 
 pub const TO_SECONDS: f32 = 60.0;
 pub const TO_MINUTES: f32 = 60.0 * 60.0;
@@ -163,6 +164,20 @@ impl Default for Time {
     }
 }
 impl Time {
+    /// Unlike Time.run, runTask uses the application timer and survives Time.clear.
+    pub fn run_task<T>(app: &TaskQueue<T>, delay: f32, task: T) -> TimerTask {
+        app.timer().schedule(task, delay / TO_SECONDS)
+    }
+    pub fn nanos() -> i64 {
+        static ORIGIN: OnceLock<Instant> = OnceLock::new();
+        ORIGIN.get_or_init(Instant::now).elapsed().as_nanos() as i64
+    }
+    pub fn time_since_nanos(previous: i64) -> i64 {
+        Self::nanos().wrapping_sub(previous)
+    }
+    pub fn time_since_millis(previous: i64) -> i64 {
+        Self::millis().wrapping_sub(previous)
+    }
     pub fn millis() -> i64 {
         use std::time::{SystemTime, UNIX_EPOCH};
         match SystemTime::now().duration_since(UNIX_EPOCH) {

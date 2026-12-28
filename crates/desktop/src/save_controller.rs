@@ -605,15 +605,11 @@ impl super::Application {
         {
             let result = self
                 .with_save_runtime(|runtime| runtime.save(&request.file, &SaveOptions::default()));
-            let completed_at = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_millis() as i64;
             if let Some(error) = self.saves.finish_autosave(
                 request,
                 result,
                 self.logic.state.is_game(),
-                completed_at,
+                &self.logic.world.app_tasks,
             ) {
                 eprintln!("{error}");
             }

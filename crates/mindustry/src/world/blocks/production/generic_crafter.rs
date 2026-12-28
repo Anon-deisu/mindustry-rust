@@ -3,6 +3,7 @@ use super::{
     BuildingLease, ProductionBlock, ProductionContext, ProductionEffect, approach, read_f32,
 };
 use crate::{
+    arc::math::Mathf,
     type_::{ItemStack, LiquidStack},
     world::{Block, Building, Definition},
 };
@@ -10,6 +11,7 @@ use std::io::{Read, Write};
 
 pub struct GenericCrafter {
     pub drawer: crate::world::draw::Drawer,
+    pub output_item: Option<ItemStack>,
     pub output_items: Option<Vec<ItemStack>>,
     pub output_liquid: Option<LiquidStack>,
     pub output_liquids: Option<Vec<LiquidStack>>,
@@ -37,6 +39,7 @@ impl GenericCrafter {
         block.draw_arrow = false;
         Self {
             drawer: crate::world::draw::Drawer::default(),
+            output_item: None,
             output_items: None,
             output_liquid: None,
             output_liquids: None,
@@ -59,15 +62,18 @@ impl GenericCrafter {
         output_item: Option<ItemStack>,
         output_liquid: Option<LiquidStack>,
     ) {
+        self.output_item = output_item.or(self.output_item);
+        self.output_liquid = output_liquid.or(self.output_liquid);
         if self.output_items.is_none() {
-            self.output_items = output_item.map(|s| vec![s]);
+            self.output_items = self.output_item.map(|s| vec![s]);
         }
         if self.output_liquids.is_none() {
-            self.output_liquids = output_liquid.map(|s| vec![s]);
+            self.output_liquids = self.output_liquid.map(|s| vec![s]);
         }
         // GenericCrafter.init retains the primary output for @totalLiquids.
-        self.output_liquid = output_liquid
-            .or_else(|| self.output_liquids.as_ref()?.first().copied());
+        if self.output_liquid.is_none() {
+            self.output_liquid = self.output_liquids.as_ref().and_then(|s| s.first().copied());
+        }
         if self.output_items.is_some() {
             definition.has_items = true;
         }
@@ -192,13 +198,13 @@ impl GenericCrafterBuild {
             for output in outputs {
                 let value = (definition.liquid_capacity - liquids.get(output.liquid))
                     / (output.amount * modifiers.output_multiplier * self.base.edelta(delta));
-                scaling = scaling.min(value);
-                max = max.max(value);
+                scaling = Mathf::min(scaling, value);
+                max = Mathf::max(max, value);
             }
         }
         increase
             * if block.dump_extra_liquid {
-                max.min(1.0)
+                Mathf::min(max, 1.0)
             } else {
                 scaling
             }
@@ -228,8 +234,10 @@ impl GenericCrafterBuild {
                     let inc = self.progress_increase(block, base, 1.0, delta, modifiers);
                     let liquids = self.base.liquids.as_mut().unwrap();
                     for output in outputs {
-                        let amount = (output.amount * inc)
-                            .min(base.liquid_capacity - liquids.get(output.liquid));
+                        let amount = Mathf::min(
+                            output.amount * inc,
+                            base.liquid_capacity - liquids.get(output.liquid),
+                        );
                         liquids.add(output.liquid, amount);
                     }
                 }
@@ -288,7 +296,7 @@ impl GenericCrafterBuild {
                 };
                 self.output_accumulator[index] +=
                     output.amount as f32 * modifiers.output_multiplier;
-                let floored = self.output_accumulator[index].floor() as i32;
+                let floored = Mathf::floor(self.output_accumulator[index]);
                 self.output_accumulator[index] -= floored as f32;
                 for _ in 0..floored {
                     context.offload(&mut self.base, output.item)?;
@@ -330,9 +338,8 @@ impl GenericCrafterBuild {
                     .unwrap()
                     .clone();
                 for output in outputs {
-                    let amount =
-                        ((output.amount as f32 * modifiers.output_multiplier + 0.5).floor() as i32)
-                            .max(1);
+                    let amount = Mathf::round(output.amount as f32 * modifiers.output_multiplier)
+                        .max(1);
                     for _ in 0..amount {
                         if !context.dump(&mut self.base, Some(output.item))? {
                             break;

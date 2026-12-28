@@ -13,12 +13,12 @@ pub use liquid_block::{LiquidTileDraw, tiled_frames};
 pub use liquid_junction::LiquidJunctionBuild;
 pub use liquid_router::{LiquidRouter, LiquidRouterBuild};
 
-use crate::world::{Block, Building};
+use crate::world::{Building, blocks::distribution::runtime::LogisticsRuntime};
 use crate::{ContentId, TilePosition};
 
 pub trait LiquidWorldView<K: Copy + Eq = TilePosition> {
     fn building(&self, position: K) -> &Building;
-    fn block(&self, reference: &crate::ctype::ContentRef) -> &Block;
+    fn logistics(&self) -> &LogisticsRuntime;
     fn nearby(&self, position: K, direction: i32) -> Option<K>;
     fn relative_direction(&self, source: K, destination: K) -> i32;
     fn proximity_contains(&self, source: K, destination: K) -> bool {
@@ -26,14 +26,7 @@ pub trait LiquidWorldView<K: Copy + Eq = TilePosition> {
             .proximity
             .contains(&self.building(destination).object_ref())
     }
-    fn is_conduit(&self, position: K) -> bool {
-        matches!(
-            self.block(&self.building(position).block)
-                .subclass
-                .as_deref(),
-            Some("Conduit" | "ArmoredConduit")
-        )
-    }
+    fn is_conduit(&self, position: K) -> bool;
     fn is_liquid_junction(&self, position: K) -> bool;
     fn accept_liquid(&self, destination: K, source: K, liquid: ContentId) -> bool;
     fn liquid_destination(&self, destination: K, source: K, liquid: ContentId) -> K;

@@ -1,12 +1,15 @@
 // Source: core/src/mindustry/world/blocks/power/PowerNode.java
-use crate::world::blocks::distribution::runtime::LogisticsBlock;
+use crate::world::blocks::distribution::runtime::{LogisticsBlock, world_power_building};
 use crate::{
     TilePosition,
-    arc::graphics::Color,
+    arc::{
+        graphics::Color,
+        math::geom::{Circle, Intersector, Rect},
+    },
     core::World,
     world::{Block, Building, TILE_SIZE},
 };
-use std::{cell::Ref, collections::BTreeSet};
+use std::cell::Ref;
 
 #[derive(Clone, Debug)]
 pub struct PowerNode {
@@ -67,13 +70,20 @@ impl PowerNode {
         let definition = world.logistics.definitions.get(&block.object_id())?;
         Ref::filter_map(definition.borrow(), LogisticsBlock::power_node).ok()
     }
+    pub(super) fn overlaps_at(
+        x: f32,
+        y: f32,
+        other_x: f32,
+        other_y: f32,
+        other_block: &Block,
+        range: f32,
+    ) -> bool {
+        let mut hitbox = Rect::default();
+        hitbox.set_centered_square(other_x, other_y, other_block.size as f32 * TILE_SIZE);
+        Intersector::overlaps_circle_rect(Circle::new(x, y, range), hitbox)
+    }
     pub fn overlaps(source: &Building, other: &Building, other_block: &Block, range: f32) -> bool {
-        let half = other_block.size as f32 * TILE_SIZE / 2.0;
-        let nearest_x = source.x.clamp(other.x - half, other.x + half);
-        let nearest_y = source.y.clamp(other.y - half, other.y + half);
-        let dx = source.x - nearest_x;
-        let dy = source.y - nearest_y;
-        dx * dx + dy * dy < range * range
+        Self::overlaps_at(source.x, source.y, other.x, other.y, other_block, range)
     }
     pub fn link_valid(
         &self,
@@ -112,16 +122,14 @@ impl PowerNode {
         let overlaps = |source: &Building, other: &Building, range: f32| {
             let tile = world.tiles.resolve(other.tile_ref());
             let block = world.resolve_block(&tile.block);
-            let half = block.size as f32 * TILE_SIZE / 2.0;
-            let nearest_x = source
-                .x
-                .clamp(tile.drawx(block) - half, tile.drawx(block) + half);
-            let nearest_y = source
-                .y
-                .clamp(tile.drawy(block) - half, tile.drawy(block) + half);
-            let dx = source.x - nearest_x;
-            let dy = source.y - nearest_y;
-            dx * dx + dy * dy < range * range
+            Self::overlaps_at(
+                source.x,
+                source.y,
+                tile.drawx(block),
+                tile.drawy(block),
+                block,
+                range,
+            )
         };
         if overlaps(source, other, self.laser_range * TILE_SIZE)
             || other_node
@@ -153,63 +161,15 @@ impl PowerNode {
             return Vec::new();
         }
         let source = world.build_at(position).unwrap();
-        let mut graphs = BTreeSet::new();
-        graphs.insert(source.power.as_ref().unwrap().graph);
-        for neighbor in &source.proximity {
-            if let Some(power) =
-                &crate::world::blocks::distribution::runtime::world_power_building(world, neighbor)
-                    .power
-            {
-                graphs.insert(power.graph);
-            }
-        }
-        let mut candidates: Vec<_> = world
-            .buildings
-            .values()
-            .filter(|other| {
-                let block = world.resolve_block(&other.block);
-                other.tile != position
-                    && other.power.is_some()
-                    && block.connected_power
-                    && other.team == source.team
-                    && (block.outputs_power
-                        || block.consumes_power
-                        || Self::definition(world, other.tile).is_some())
-                    && Self::overlaps(source, other, block, self.laser_range * TILE_SIZE)
-                    && !source.proximity.contains(&other.object_ref())
-                    && !Self::insulated(world, position, other.tile)
-                    && Self::definition(world, other.tile).is_none_or(|node| {
-                        other.power.as_ref().unwrap().links.len() < node.max_nodes as usize
-                    })
-            })
-            .map(|other| other.tile)
-            .collect();
-        candidates.sort_by(|a, b| {
-            let an = Self::definition(world, *a).is_some();
-            let bn = Self::definition(world, *b).is_some();
-            bn.cmp(&an).then_with(|| {
-                let a = world.build_at(*a).unwrap();
-                let b = world.build_at(*b).unwrap();
-                let ax = a.x - source.tile_x() as f32 * TILE_SIZE;
-                let ay = a.y - source.tile_y() as f32 * TILE_SIZE;
-                let bx = b.x - source.tile_x() as f32 * TILE_SIZE;
-                let by = b.y - source.tile_y() as f32 * TILE_SIZE;
-                (ax * ax + ay * ay).total_cmp(&(bx * bx + by * by))
-            })
-        });
         let mut result = Vec::new();
-        for candidate in candidates {
-            let graph = world
-                .build_at(candidate)
-                .unwrap()
-                .power
-                .as_ref()
-                .unwrap()
-                .graph;
-            if graphs.insert(graph) && result.len() < self.max_nodes as usize {
-                result.push(candidate);
-            }
-        }
+        super::placement_callbacks::each_potential_link(
+            world,
+            |reference| world_power_building(world, reference),
+            source.tile_ref(),
+            &source.block,
+            source.team,
+            |reference| result.push(world_power_building(world, reference).pos()),
+        );
         result
     }
     pub fn change_placement_path(
@@ -226,15 +186,14 @@ impl PowerNode {
                 // PowerNode.overlaps(nullable Tile, nullable Tile) accepts an absent tile.
                 return true;
             };
-            let x = source.worldx() + block.offset;
-            let y = source.worldy() + block.offset;
-            let center_x = target.worldx() + block.offset;
-            let center_y = target.worldy() + block.offset;
-            let half = block.size as f32 * TILE_SIZE / 2.0;
-            let dx = x - x.clamp(center_x - half, center_x + half);
-            let dy = y - y.clamp(center_y - half, center_y + half);
-            let range = self.laser_range * TILE_SIZE;
-            dx * dx + dy * dy < range * range
+            Self::overlaps_at(
+                source.drawx(block),
+                source.drawy(block),
+                target.drawx(block),
+                target.drawy(block),
+                block,
+                self.laser_range * TILE_SIZE,
+            )
         });
     }
     pub fn laser_endpoints(a: &Building, b: &Building, size_a: i32, size_b: i32) -> [[f32; 2]; 2] {
@@ -257,5 +216,65 @@ impl PowerNode {
             [x1 + cos * length_a, y1 + sin * length_a],
             [x2 - cos * length_b, y2 - sin * length_b],
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{
+        BlockClass, BlockStore, Definition,
+        blocks::environment::{AirBlock, EnvironmentBlock},
+    };
+
+    #[test]
+    fn reconnect_preserves_tree_ties_and_skips_graphs_on_the_tile_edges() {
+        let mut blocks = BlockStore::new();
+        let mut air = Block::new(0, "air");
+        let floor = AirBlock::new(&mut air);
+        let air = blocks.declare(air, BlockClass::AirBlock);
+        let node = blocks.declare(Block::new(1, "power-node"), BlockClass::PowerNode);
+        let mut world = World::new(blocks, 0, 0);
+        world.environment.definitions.insert(
+            air.object_id(),
+            Definition::new(air, EnvironmentBlock::Air(floor)),
+        );
+        world.register_logistics_block(
+            &node,
+            LogisticsBlock::PowerNode(PowerNode {
+                max_nodes: 1,
+                ..PowerNode::default()
+            }),
+        );
+        world.resize(13, 13);
+
+        // The left and right nodes are equidistant, but the right node has
+        // the smaller entity ID. Map loading indexes the left tile first.
+        for (id, x) in [(1, 9), (2, 7), (3, 3), (4, 6)] {
+            let block = world.resolve_block(&node);
+            let mut building = Building::new(block, 1, (0, 0), id);
+            building.set_id(id);
+            building.set_tile(world.raw_tile(x, 6), block, 0);
+            let tile = world.tiles.getn_mut(x, 6);
+            tile.block = node.clone();
+            tile.build = Some(building.object_ref());
+            world.buildings.insert(id, building);
+        }
+        let mut index = crate::ai::BlockIndexer::default();
+        index.bind_team_indices(std::array::from_fn(|_| Default::default()));
+        index.world_loaded(&world);
+        world.block_indexer = index;
+        let reconnect = |world: &World| {
+            let pos = world.raw_tile(6, 6).pos();
+            PowerNode::definition(world, pos)
+                .unwrap()
+                .potential_links(world, pos)
+        };
+        assert_eq!(reconnect(&world), [world.raw_tile(3, 6).pos()]);
+
+        // The adjacent node now conducts to the left graph. No proximity
+        // refresh is needed: getPotentialLinks reads the actual edge tiles.
+        world.build_mut(7, 6).unwrap().power.as_mut().unwrap().graph = 3;
+        assert_eq!(reconnect(&world), [world.raw_tile(9, 6).pos()]);
     }
 }

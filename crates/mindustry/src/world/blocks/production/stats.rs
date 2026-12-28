@@ -115,7 +115,7 @@ impl ProductionRuntime {
                     world,
                     &block,
                     drill.drill_time,
-                    0.0,
+                    drill.hardness_drill_multiplier,
                     (block.size * block.size) as f32,
                     drill.tier,
                     &drill.blocked_items,
@@ -308,18 +308,14 @@ fn append_drillables(
             if world
                 .floor(&block.reference())
                 .is_some_and(|floor| floor.wall_ore)
-                || block.is_static()
+                || world.static_wall(&block.reference()).is_some()
             {
                 blocks.push(block.reference());
             }
         } else if world
             .floor(&block.reference())
             .is_some_and(|floor| !floor.wall_ore)
-            && (is_menu
-                || world.tiles.iter().any(|tile| {
-                    let reference = block.reference();
-                    tile.floor == reference || tile.overlay == reference || tile.block == reference
-                }))
+            && (is_menu || world.block_indexer.is_block_present(block.id))
         {
             blocks.push(block.reference());
         }

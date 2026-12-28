@@ -8,7 +8,7 @@ use crate::{
     entities::{CombatWorld, Unit, UnitCombatAccess},
     io::type_io::Object,
     world::{
-        BuildingRef, TILE_SIZE, TileRef,
+        Building, BuildingRef, TILE_SIZE, TileRef,
         blocks::{
             defense::block_unit_world::resolve_building, distribution::runtime::LogisticsBlock,
         },
@@ -65,27 +65,7 @@ fn is_node(world: &World, block: &ContentRef) -> bool {
 fn overlaps(world: &World, x: f32, y: f32, tile: &TileRef, block: &ContentRef, range: f32) -> bool {
     let tile = world.resolve_tile(tile);
     let block = world.resolve_block(block);
-    let cx = tile.worldx() + block.offset;
-    let cy = tile.worldy() + block.offset;
-    let width = block.size as f32 * TILE_SIZE;
-    let half = width / 2.0;
-    let left = cx - half;
-    let bottom = cy - half;
-    let mut nearest_x = x;
-    let mut nearest_y = y;
-    if x < left {
-        nearest_x = left;
-    } else if x > left + width {
-        nearest_x = left + width;
-    }
-    if y < bottom {
-        nearest_y = bottom;
-    } else if y > bottom + width {
-        nearest_y = bottom + width;
-    }
-    let dx = nearest_x - x;
-    let dy = nearest_y - y;
-    dx * dx + dy * dy < range * range
+    super::PowerNode::overlaps_at(x, y, tile.drawx(block), tile.drawy(block), block, range)
 }
 fn insulated(world: &World, a: &TileRef, b: &TileRef) -> bool {
     let a = world.resolve_tile(a);
@@ -106,17 +86,16 @@ fn adjacent(world: &World, tile: &TileRef, block: &ContentRef, other: &BuildingR
                 .is_some_and(|tile| tile.build.as_ref() == Some(other))
         })
 }
-fn valid(
+fn valid<'a>(
     world: &World,
-    access: &UnitCombatAccess<'_>,
+    resolve: &impl Fn(&BuildingRef) -> &'a Building,
     tile: &TileRef,
     block: &ContentRef,
     team: TeamId,
     reference: &BuildingRef,
     potential: bool,
-    detached: Option<&Unit>,
 ) -> bool {
-    let other = resolve_building(world, access, reference, detached, None);
+    let other = resolve(reference);
     if other.tile_ref() == tile {
         return false;
     }
@@ -178,14 +157,13 @@ fn valid(
     !adjacent(world, tile, block, reference)
 }
 
-fn prepare_links(
+fn prepare_links<'a>(
     world: &World,
-    access: &UnitCombatAccess<'_>,
+    resolve: &impl Fn(&BuildingRef) -> &'a Building,
     tile: &TileRef,
     block: &ContentRef,
     team: TeamId,
     potential: bool,
-    detached: Option<&Unit>,
 ) -> bool {
     if potential {
         let node = node_definition(world, block).unwrap();
@@ -206,7 +184,7 @@ fn prepare_links(
             .tile(x + edge.x, y + edge.y)
             .and_then(|t| t.build.as_ref())
         {
-            let other = resolve_building(world, access, other, detached.as_deref(), None);
+            let other = resolve(other);
             if other.team == team {
                 if let Some(power) = &other.power {
                     let other_block = world.resolve_block(&other.block);
@@ -225,9 +203,7 @@ fn prepare_links(
         }
     }
     if let Some(other) = world.tile_build_ref(tile) {
-        if let Some(power) =
-            &resolve_building(world, access, &other, detached.as_deref(), None).power
-        {
+        if let Some(power) = &resolve(&other).power {
             SCRATCH.with(|s| {
                 s.borrow_mut().graphs.insert(power.graph);
             });
@@ -250,16 +226,7 @@ fn prepare_links(
         ),
     );
     for other in candidates {
-        if valid(
-            world,
-            access,
-            tile,
-            block,
-            team,
-            &other,
-            potential,
-            detached.as_deref(),
-        ) {
+        if valid(world, resolve, tile, block, team, &other, potential) {
             SCRATCH.with(|s| {
                 let mut s = s.borrow_mut();
                 if !s.builds.contains(&other) {
@@ -270,8 +237,8 @@ fn prepare_links(
     }
     SCRATCH.with(|s| {
         s.borrow_mut().builds.sort_by(|a, b| {
-            let a = resolve_building(world, access, a, detached.as_deref(), None);
-            let b = resolve_building(world, access, b, detached.as_deref(), None);
+            let a = resolve(a);
+            let b = resolve(b);
             is_node(world, &b.block)
                 .cmp(&is_node(world, &a.block))
                 .then_with(|| {
@@ -293,29 +260,19 @@ fn prepare_links(
 
 /// Validity is evaluated again between each source callback; placed callbacks
 /// can synchronously merge graphs or replace the original scratch candidates.
-fn next_link(
+fn next_link<'a>(
     world: &World,
-    access: &UnitCombatAccess<'_>,
+    resolve: &impl Fn(&BuildingRef) -> &'a Building,
     tile: &TileRef,
     block: &ContentRef,
     team: TeamId,
     potential: bool,
-    detached: Option<&Unit>,
     index: &mut usize,
 ) -> Option<BuildingRef> {
     loop {
         let other = SCRATCH.with(|s| s.borrow().builds.get(*index).cloned())?;
         *index += 1;
-        if !valid(
-            world,
-            access,
-            tile,
-            block,
-            team,
-            &other,
-            potential,
-            detached.as_deref(),
-        ) {
+        if !valid(world, resolve, tile, block, team, &other, potential) {
             continue;
         }
         if potential {
@@ -330,7 +287,7 @@ fn next_link(
                 continue;
             }
         }
-        let other_build = resolve_building(world, access, &other, detached.as_deref(), None);
+        let other_build = resolve(&other);
         let graph = other_build.power.as_ref().unwrap().graph;
         SCRATCH.with(|s| {
             s.borrow_mut().graphs.insert(graph);
@@ -339,23 +296,41 @@ fn next_link(
     }
 }
 
-/// PowerNode.drawPlace uses the same getPotentialLinks traversal as placed.
-/// Each callback receives the original candidate reference in source order.
+/// Drawing and double-tap configuration both visit getPotentialLinks in the
+/// team's quadtree order, including ties in the stable distance sort.
+pub(super) fn each_potential_link<'a>(
+    world: &World,
+    resolve: impl Fn(&BuildingRef) -> &'a Building,
+    tile: &TileRef,
+    block: &ContentRef,
+    team: TeamId,
+    mut each: impl FnMut(&BuildingRef),
+) {
+    if !prepare_links(world, &resolve, tile, block, team, true) {
+        return;
+    }
+    let mut index = 0;
+    while let Some(other) = next_link(world, &resolve, tile, block, team, true, &mut index) {
+        each(&other);
+    }
+}
+
 pub fn preview_links(
     world: &World,
     access: &UnitCombatAccess<'_>,
     tile: &TileRef,
     block: &ContentRef,
     team: TeamId,
-    mut each: impl FnMut(&BuildingRef),
+    each: impl FnMut(&BuildingRef),
 ) {
-    if !prepare_links(world, access, tile, block, team, true, None) {
-        return;
-    }
-    let mut index = 0;
-    while let Some(other) = next_link(world, access, tile, block, team, true, None, &mut index) {
-        each(&other);
-    }
+    each_potential_link(
+        world,
+        |reference| resolve_building(world, access, reference, None, None),
+        tile,
+        block,
+        team,
+        each,
+    );
 }
 
 fn links(
@@ -372,24 +347,22 @@ fn links(
 ) -> io::Result<()> {
     if !prepare_links(
         world,
-        access,
+        &|reference| resolve_building(world, access, reference, detached.as_deref(), None),
         tile,
         block,
         team,
         potential,
-        detached.as_deref(),
     ) {
         return Ok(());
     }
     let mut index = 0;
     while let Some(other) = next_link(
         world,
-        access,
+        &|reference| resolve_building(world, access, reference, detached.as_deref(), None),
         tile,
         block,
         team,
         potential,
-        detached.as_deref(),
         &mut index,
     ) {
         let other_pos = resolve_building(world, access, &other, detached.as_deref(), None).tile;

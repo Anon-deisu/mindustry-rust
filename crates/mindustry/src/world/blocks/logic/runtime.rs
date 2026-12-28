@@ -804,6 +804,57 @@ pub fn logic_explosion_body(
     Ok(())
 }
 
+// LExecutor.SetRuleI writes the underlying sets directly, even in whitelist mode.
+// PlacementFragment.rebuild reads these live sets each desktop input update.
+fn set_content_ban(rules: &mut Rules, content: Option<&LogicObject>, ban: bool) {
+    match content {
+        Some(LogicObject::Block(block)) => {
+            if ban {
+                rules.banned_blocks.insert(block.clone());
+            } else {
+                rules.banned_blocks.remove(block);
+            }
+        }
+        Some(LogicObject::Content { kind, id }) if *kind == ContentType::Unit as u8 => {
+            if ban {
+                rules.banned_units.insert(*id);
+            } else {
+                rules.banned_units.remove(id);
+            }
+        }
+        _ => {}
+    }
+}
+
+// LExecutor.MakeMarkerI and MapObjectives.registerMarker/registerLegacyMarker.
+fn make_marker(
+    markers: &mut crate::game::MapMarkers,
+    kind: &str,
+    id: i32,
+    x: f64,
+    y: f64,
+    replace: bool,
+) {
+    use crate::game::{MarkerKind, ObjectiveMarker};
+    if markers.size() >= 20_000 || (!replace && markers.has(id)) {
+        return;
+    }
+    let kind = match kind {
+        "shapeText" | "ShapeText" => MarkerKind::ShapeText(Default::default()),
+        "point" | "Point" | "minimap" | "Minimap" => MarkerKind::Point(Default::default()),
+        "shape" | "Shape" => MarkerKind::Shape(Default::default()),
+        "text" | "Text" => MarkerKind::Text(Default::default()),
+        "line" | "Line" => MarkerKind::Line(Default::default()),
+        "texture" | "Texture" => MarkerKind::Texture(Default::default()),
+        "quad" | "Quad" => MarkerKind::Quad(Default::default()),
+        "light" | "Light" => MarkerKind::Light(Default::default()),
+        _ => return,
+    };
+    let mut marker = ObjectiveMarker::new(kind);
+    marker.control(crate::logic::LMarkerControl::Pos, x, y, 0.0);
+    markers.add(id, marker);
+}
+
 impl LogicHost for WorldLogicHost<'_, '_, '_> {
     fn query(
         &mut self,
@@ -1679,21 +1730,13 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         p3: &VarRef,
         p4: &VarRef,
     ) -> Result<(), LogicExecutionError> {
-        if self.frame.services.net.client() {
-            return Ok(());
-        }
-        let value = value.borrow().num();
-        let p1_team = p1.borrow().team();
-        let p1 = p1.borrow().num();
-        let p2 = p2.borrow().num();
-        let p3 = p3.borrow().num();
-        let p4 = p4.borrow().num();
+        // Only setMapArea is a remote call; the other rules run on each peer.
         if rule == crate::logic::LogicRule::MapArea {
-            let x = p1 as i32;
-            let y = p2 as i32;
-            let width = p3 as i32;
-            let height = p4 as i32;
-            if self.map_area_matches(x, y, width, height) {
+            let x = p1.borrow().numi();
+            let y = p2.borrow().numi();
+            let width = p3.borrow().numi();
+            let height = p4.borrow().numi();
+            if self.frame.services.net.client() || self.map_area_matches(x, y, width, height) {
                 return Ok(());
             }
             self.apply_map_area(x, y, width, height);
@@ -1707,21 +1750,25 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             )
             .map_err(Into::into);
         }
+        let operand = value.borrow();
+        let value = operand.num();
         match rule {
             crate::logic::LogicRule::CurrentWaveTime => {
                 self.frame.state.wavetime = (value as f32 * 60.0).max(0.0)
             }
-            crate::logic::LogicRule::WaveTimer => self.frame.state.rules.wave_timer = value != 0.0,
-            crate::logic::LogicRule::Waves => self.frame.state.rules.waves = value != 0.0,
+            crate::logic::LogicRule::WaveTimer => {
+                self.frame.state.rules.wave_timer = operand.bool()
+            }
+            crate::logic::LogicRule::Waves => self.frame.state.rules.waves = operand.bool(),
             crate::logic::LogicRule::Wave => self.frame.state.wave = (value as i32).max(1),
             crate::logic::LogicRule::WaveSpacing => {
                 self.frame.state.rules.wave_spacing = value as f32 * 60.0
             }
             crate::logic::LogicRule::WaveSending => {
-                self.frame.state.rules.wave_sending = value != 0.0
+                self.frame.state.rules.wave_sending = operand.bool()
             }
             crate::logic::LogicRule::AttackMode => {
-                self.frame.state.rules.attack_mode = value != 0.0
+                self.frame.state.rules.attack_mode = operand.bool()
             }
             crate::logic::LogicRule::EnemyCoreBuildRadius => {
                 self.frame.state.rules.enemy_core_build_radius = value as f32 * 8.0
@@ -1732,15 +1779,17 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             crate::logic::LogicRule::UnitCap => {
                 self.frame.state.rules.unit_cap = (value as i32).max(0)
             }
-            crate::logic::LogicRule::Lighting => self.frame.state.rules.lighting = value != 0.0,
+            crate::logic::LogicRule::Lighting => self.frame.state.rules.lighting = operand.bool(),
             crate::logic::LogicRule::CanGameOver => {
-                self.frame.state.rules.can_game_over = value != 0.0
+                self.frame.state.rules.can_game_over = operand.bool()
             }
             crate::logic::LogicRule::AmbientLight => {
                 self.frame.state.rules.ambient_light =
                     crate::arc::graphics::Color::from_double(value)
             }
-            crate::logic::LogicRule::UnitLight => self.frame.state.rules.unit_light = value != 0.0,
+            crate::logic::LogicRule::UnitLight => {
+                self.frame.state.rules.unit_light = operand.bool()
+            }
             crate::logic::LogicRule::SolarMultiplier => {
                 self.frame.state.rules.solar_multiplier = (value as f32).max(0.0)
             }
@@ -1748,7 +1797,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 self.frame.state.rules.drag_multiplier = (value as f32).max(0.0)
             }
             crate::logic::LogicRule::PauseDisabled => {
-                self.frame.state.rules.pause_disabled = value != 0.0
+                self.frame.state.rules.pause_disabled = operand.bool()
             }
             crate::logic::LogicRule::MusicVolume => {
                 self.frame.state.rules.music_volume = (value as f32).clamp(0.0, 1.0)
@@ -1763,7 +1812,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             | crate::logic::LogicRule::BlockDamage
             | crate::logic::LogicRule::RtsMinWeight
             | crate::logic::LogicRule::RtsMinSquad => {
-                let Some(team) = p1_team else {
+                let Some(team) = p1.borrow().team() else {
                     return Ok(());
                 };
                 let team_rule = self.frame.state.rules.teams.get_mut(team);
@@ -1795,19 +1844,19 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     crate::logic::LogicRule::RtsMinWeight => {
                         team_rule.rts_min_weight = value as f32
                     }
-                    crate::logic::LogicRule::RtsMinSquad => team_rule.rts_min_squad = value as i32,
+                    crate::logic::LogicRule::RtsMinSquad => {
+                        team_rule.rts_min_squad = operand.numf() as i32
+                    }
                     _ => unreachable!(),
                 }
             }
             crate::logic::LogicRule::MapArea => unreachable!(),
-            crate::logic::LogicRule::Ban | crate::logic::LogicRule::Unban => {}
+            crate::logic::LogicRule::Ban | crate::logic::LogicRule::Unban => set_content_ban(
+                &mut self.frame.state.rules,
+                operand.obj(),
+                rule == crate::logic::LogicRule::Ban,
+            ),
         }
-        crate::net::call::set_rules(
-            self.frame.services.net,
-            &self.frame.state.rules,
-            self.frame.services.registry,
-            &self.world.blocks,
-        )?;
         Ok(())
     }
     fn play_sound(
@@ -1954,6 +2003,14 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                             crate::ctype::ContentValue::Block(reference),
                         ))
                     }
+                    Some(LogicObject::Building(reference)) => {
+                        let building = self
+                            .world
+                            .resolve_building_ref(self.units, &reference, None);
+                        Some(crate::game::objective_markers::TextureReference::Building(
+                            building.pos(),
+                        ))
+                    }
                     Some(LogicObject::Content { kind, id }) => {
                         Some(crate::game::objective_markers::TextureReference::Content(
                             crate::ctype::ContentValue::Other(crate::ctype::ContentKey {
@@ -1983,41 +2040,15 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             p3.borrow().num_or_nan(),
         );
     }
-    fn make_marker(
-        &mut self,
-        kind: &VarRef,
-        id: &VarRef,
-        x: &VarRef,
-        y: &VarRef,
-        replace: &VarRef,
-    ) {
-        let id = id.borrow().numi();
-        if self.frame.state.markers.has(id) && !replace.borrow().bool() {
-            return;
-        }
-        let Some(LogicObject::String(kind)) = kind.borrow().obj().cloned() else {
-            return;
-        };
-        let kind = String::from_utf16_lossy(&kind);
-        let marker = match kind.as_str() {
-            "shapeText" => crate::game::MarkerKind::ShapeText(Default::default()),
-            "point" => crate::game::MarkerKind::Point(Default::default()),
-            "shape" => crate::game::MarkerKind::Shape(Default::default()),
-            "text" => crate::game::MarkerKind::Text(Default::default()),
-            "line" => crate::game::MarkerKind::Line(Default::default()),
-            "texture" => crate::game::MarkerKind::Texture(Default::default()),
-            "quad" => crate::game::MarkerKind::Quad(Default::default()),
-            "light" => crate::game::MarkerKind::Light(Default::default()),
-            _ => return,
-        };
-        let mut marker = crate::game::ObjectiveMarker::new(marker);
-        marker.control(
-            crate::logic::LMarkerControl::Pos,
+    fn make_marker(&mut self, kind: &str, id: &VarRef, x: &VarRef, y: &VarRef, replace: &VarRef) {
+        make_marker(
+            &mut self.frame.state.markers,
+            kind,
+            id.borrow().numi(),
             x.borrow().num(),
             y.borrow().num(),
-            f64::NAN,
+            replace.borrow().bool(),
         );
-        self.frame.state.markers.add(id, marker);
     }
     fn locale_print(&self, value: &VarRef) -> Vec<u16> {
         let value = value.borrow();
@@ -3126,8 +3157,9 @@ impl WorldLogicHost<'_, '_, '_> {
             Some(payload) => payload.logistics.as_deref(),
             None => self.world.logistics.states.get(&base.tile),
         };
+        let carried_production = payload.and_then(|payload| payload.production.as_deref());
         let production_state = match payload {
-            Some(payload) => payload.production.as_deref().map(|payload| &payload.state),
+            Some(_) => carried_production.map(|production| &production.state),
             None => self.world.production.states.get(&base.id),
         };
         let defense_state = match payload {
@@ -3211,6 +3243,12 @@ impl WorldLogicHost<'_, '_, '_> {
             output.setobj(None);
             return;
         };
+        if *access == LAccess::Heat
+            && let Some(heat) = carried_production.and_then(|production| production.heat.as_ref())
+        {
+            output.setnum(heat.heat as f64);
+            return;
+        }
         if let Some(value) =
             self.world
                 .production
@@ -3378,12 +3416,11 @@ impl WorldLogicHost<'_, '_, '_> {
                 return;
             }
             LAccess::FirstItem => {
-                output.setobj(
-                    base.items
-                        .as_ref()
-                        .and_then(|items| items.first())
-                        .map(|id| LogicObject::Content { kind: 0, id }),
-                );
+                let item = first_item(production_state, base.items.as_ref());
+                output.setobj(item.map(|id| LogicObject::Content {
+                    kind: ContentType::Item as u8,
+                    id,
+                }));
                 return;
             }
             LAccess::Config => {
@@ -3573,6 +3610,19 @@ impl WorldLogicHost<'_, '_, '_> {
         output.setnum(numeric);
     }
 }
+fn first_item(
+    production: Option<&crate::world::blocks::production::runtime::ProductionState>,
+    items: Option<&crate::world::modules::ItemModule>,
+) -> Option<ContentId> {
+    use crate::world::blocks::production::runtime::ProductionState;
+    match production {
+        // DrillBuild.senseObject returns the selected ore even if the inventory is empty.
+        Some(ProductionState::Drill { dominant_item, .. })
+        | Some(ProductionState::BurstDrill { dominant_item, .. }) => *dominant_item,
+        _ => items.and_then(|items| items.first()),
+    }
+}
+
 fn sense_content(
     content: &impl Senseable,
     property: &LogicObject,
@@ -3588,5 +3638,92 @@ fn sense_content(
             output.setnum(content.sense(*access, globals))
         }
         crate::logic::senseable::SensedObject::Object(value) => output.setobj(value),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::logic::{LAssembler, LExecutor, LInstruction};
+
+    #[test]
+    fn setrule_ban_and_unban_use_block_identity_and_unit_type() {
+        let block = Block::new(1, "wall").reference();
+        let mut globals = GlobalVars::new(1);
+        globals.put_object("@wall", Some(LogicObject::Block(block.clone())), false);
+        globals.put_object(
+            "@dagger",
+            Some(LogicObject::Content {
+                kind: ContentType::Unit as u8,
+                id: 2,
+            }),
+            false,
+        );
+        let code =
+            "setrule ban @wall\nsetrule ban @dagger\nsetrule unban @wall\nsetrule unban @dagger";
+        let asm = LAssembler::assemble(code, true, &globals).unwrap();
+        let mut rules = Rules::default();
+        for (index, instruction) in asm.instructions.iter().enumerate() {
+            let LInstruction::SetRule { rule, value, .. } = instruction else {
+                unreachable!()
+            };
+            set_content_ban(
+                &mut rules,
+                value.borrow().obj(),
+                *rule == crate::logic::LogicRule::Ban,
+            );
+            assert_eq!(rules.is_block_banned(&block), index < 2);
+            assert_eq!(rules.is_unit_banned(2), matches!(index, 1 | 2));
+        }
+    }
+
+    #[test]
+    fn drill_first_item_uses_ore_selection_not_inventory_order() {
+        use crate::world::blocks::production::runtime::ProductionState;
+        let mut items = crate::world::modules::ItemModule::new(3);
+        items.add(0, 1);
+        let drill = ProductionState::Drill {
+            progress: 0.0,
+            warmup: 0.0,
+            time_drilled: 0.0,
+            last_drill_speed: 0.0,
+            dominant_item: Some(2),
+            dominant_items: 1,
+        };
+        let carried = ProductionState::BurstDrill {
+            progress: 0.0,
+            warmup: 0.0,
+            time_drilled: 0.0,
+            last_drill_speed: 0.0,
+            dominant_item: None,
+            dominant_items: 0,
+            smooth_progress: 0.0,
+            invert_time: 0.0,
+        };
+        assert_eq!(first_item(Some(&drill), Some(&items)), Some(2));
+        assert_eq!(first_item(Some(&carried), Some(&items)), None);
+        assert_eq!(first_item(None, Some(&items)), Some(0));
+    }
+
+    #[test]
+    fn marker_literal_and_weather_operands_keep_java_variable_ids() {
+        let code = "makemarker shape mid mx my true\nweathersense active weather";
+        let asm = LAssembler::assemble(code, true, &GlobalVars::new(1)).unwrap();
+        let exec = LExecutor::load(asm, 0);
+        let names: Vec<_> = exec.vars.iter().map(|v| v.borrow().name.clone()).collect();
+        assert_eq!(names, ["@counter", "mid", "mx", "my", "weather", "active"]);
+
+        let LInstruction::MakeMarker { kind, .. } = &exec.instructions[0] else {
+            unreachable!()
+        };
+        let mut markers = crate::game::MapMarkers::default();
+        make_marker(&mut markers, kind, 7, 3.0, 4.0, true);
+        make_marker(&mut markers, "Line", 7, 0.0, 0.0, false);
+        let marker = markers.get_mut(7).unwrap();
+        assert_eq!(marker.type_name(), "Shape");
+        let pos = marker.position_mut().unwrap();
+        assert_eq!((pos.x, pos.y), (24.0, 32.0));
+        make_marker(&mut markers, "Minimap", 7, 0.0, 0.0, true);
+        assert_eq!(markers.get(7).unwrap().type_name(), "Point");
     }
 }

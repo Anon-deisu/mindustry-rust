@@ -30,29 +30,15 @@ impl ProductionRuntime {
             _ => return false,
         };
         let block = world.resolve_block(reference);
-        if !plan.world_context || world.tile(plan.x, plan.y).is_none() {
+        if !plan.world_context {
             return true;
         }
-        let size = block.size;
-        let offset = -(size - 1) / 2;
-        let samples = (0..size)
-            .flat_map(|dx| {
-                (0..size)
-                    .filter_map(move |dy| world.tile(plan.x + offset + dx, plan.y + offset + dy))
-            })
-            .filter_map(|tile| {
-                let item = world
-                    .resolve_block(&tile.overlay)
-                    .item_drop
-                    .or(world.resolve_block(&tile.floor).item_drop)?;
-                let content = &world.items[item as usize];
-                Some(super::OreSample {
-                    item,
-                    hardness: content.hardness,
-                    low_priority: content.low_priority,
-                    static_block: world.resolve_block(&tile.block).is_static(),
-                })
-            });
+        let Some(center) = world.tile(plan.x, plan.y) else {
+            return true;
+        };
+        let samples = super::runtime::linked_tiles_as(world, center, block)
+            .into_iter()
+            .filter_map(|tile| super::OreSample::from_tile(world, tile));
         if let Some((ore, _)) = drill.count_ore(samples).filter(|_| drill.draw_mine_item) {
             let alpha = draw.color.a;
             draw.color = world.items[ore.item as usize].color;

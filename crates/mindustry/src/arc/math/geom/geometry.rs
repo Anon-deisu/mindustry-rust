@@ -306,8 +306,8 @@ impl Geometry {
         if near_x > far_y || near_y > far_x {
             return None;
         }
-        let near = java_max(near_x, near_y);
-        let far = java_min(far_x, far_y);
+        let near = Mathf::max(near_x, near_y);
+        let far = Mathf::min(far_x, far_y);
         if near >= 1.0 || far <= 0.0 {
             return None;
         }
@@ -332,7 +332,7 @@ impl Geometry {
                 }
             }
         }
-        let m = java_max(penetration, 0.0);
+        let m = Mathf::max(penetration, 0.0);
         Vec2::new(-(m * normal.x), -(m * normal.y))
     }
     pub fn to_barycoord(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> Vec2 {
@@ -447,7 +447,7 @@ impl Geometry {
         Mathf::sqrt(dx * dx + dy * dy)
     }
     pub fn triangle_quality(a: Vec2, b: Vec2, c: Vec2) -> f32 {
-        java_min(a.len(), java_min(b.len(), c.len())) / Self::triangle_circumradius(a, b, c)
+        Mathf::min(a.len(), Mathf::min(b.len(), c.len())) / Self::triangle_circumradius(a, b, c)
     }
     pub fn triangle_area(a: Vec2, b: Vec2, c: Vec2) -> f32 {
         ((a.x - c.x) * (b.y - a.y) - (a.x - b.x) * (c.y - a.y)).abs() * 0.5
@@ -536,19 +536,5 @@ impl Geometry {
         let p2x = polygon[offset];
         let p2y = polygon[offset + 1];
         area + p1x * p2y - p2x * p1y < 0.0
-    }
-}
-fn java_max(a: f32, b: f32) -> f32 {
-    if a.is_nan() || b.is_nan() {
-        f32::NAN
-    } else {
-        a.max(b)
-    }
-}
-fn java_min(a: f32, b: f32) -> f32 {
-    if a.is_nan() || b.is_nan() {
-        f32::NAN
-    } else {
-        a.min(b)
     }
 }

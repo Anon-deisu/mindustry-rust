@@ -800,3 +800,52 @@ fn draw_sprite(
         rotation,
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{BlockClass, BlockStore};
+
+    #[test]
+    fn world_read_restores_in_transit_stack_before_cooldown_expires() {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let block = blocks.declare(Block::new(1, "stack-conveyor"), BlockClass::StackConveyor);
+        let mut world = World::new(blocks, 2, 0);
+        world.register_logistics_block(&block, LogisticsBlock::StackConveyor(Default::default()));
+        let mut building = Building::new(world.resolve_block(&block), 1, (2, 0), 0);
+        building.items.as_mut().unwrap().add(1, 4);
+        let reference = building.object_ref();
+        world.buildings.insert(building.id, building);
+        world.initialize_new_logistics_state_for(reference.id());
+
+        let mut data = Vec::new();
+        StackConveyorBuild {
+            link: 12,
+            cooldown: 0.75,
+            ..Default::default()
+        }
+        .write(&mut data)
+        .unwrap();
+        world
+            .logistics
+            .read_state_for(&reference, &block, &mut data.as_slice(), 0)
+            .unwrap();
+        world.finish_logistics_read_for(&reference);
+        let stack = StackConveyor::state(&world, 0).unwrap();
+        assert_eq!(stack.last_item, Some(1));
+        assert_eq!(stack.cooldown, 0.75);
+        assert_eq!(stack.link, 12);
+
+        world
+            .buildings
+            .get_mut(&reference.id())
+            .unwrap()
+            .items
+            .as_mut()
+            .unwrap()
+            .clear();
+        world.finish_logistics_read_for(&reference);
+        assert_eq!(StackConveyor::state(&world, 0).unwrap().last_item, None);
+    }
+}

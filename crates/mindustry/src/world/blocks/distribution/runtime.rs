@@ -692,18 +692,18 @@ impl World {
     pub fn finish_logistics_read_for(&mut self, reference: &crate::world::BuildingRef) {
         if matches!(
             self.logistics.states.get_ref(reference),
-            Some(LogisticsState::Duct(_))
+            Some(LogisticsState::Duct(_) | LogisticsState::StackConveyor(_))
         ) {
             let current = world_power_building(self, reference)
                 .items
                 .as_ref()
                 .unwrap()
                 .first();
-            let Some(LogisticsState::Duct(state)) = self.logistics.states.get_ref_mut(reference)
-            else {
-                unreachable!()
-            };
-            state.current = current;
+            match self.logistics.states.get_ref_mut(reference).unwrap() {
+                LogisticsState::Duct(state) => state.current = current,
+                LogisticsState::StackConveyor(state) => state.last_item = current,
+                _ => unreachable!(),
+            }
         }
         if self
             .logistics
@@ -1466,8 +1466,8 @@ impl LiquidWorldView for World {
     fn building(&self, position: TilePosition) -> &Building {
         self.build_at(position).unwrap()
     }
-    fn block(&self, reference: &crate::ctype::ContentRef) -> &Block {
-        self.resolve_block(reference)
+    fn logistics(&self) -> &LogisticsRuntime {
+        &self.logistics
     }
     fn nearby(&self, position: TilePosition, direction: i32) -> Option<TilePosition> {
         World::nearby(self, position, direction).map(|b| b.tile)

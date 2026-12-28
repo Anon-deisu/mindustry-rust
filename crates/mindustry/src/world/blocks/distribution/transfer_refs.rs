@@ -786,8 +786,11 @@ pub(crate) fn can_dump(
         .blocks
         .get(&building.block.object_id())
     {
-        if let ProductionBlock::Separator(config) = &*definition.borrow() {
-            return !config.consumes_item(item);
+        if let ProductionBlock::Separator(_) = &*definition.borrow() {
+            return crate::world::blocks::production::SeparatorBuild::can_dump(
+                view.block(&building.block),
+                item,
+            );
         }
     }
     match view.state(source) {
@@ -1039,5 +1042,46 @@ fn turret_state_mut<'a>(
         )
         .id;
         world.defense.turrets.states.get_mut(&id).unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        entities::UnitWorld,
+        world::{BlockClass, BlockStore, Definition, blocks::production::Separator},
+    };
+
+    #[test]
+    fn separator_dump_obeys_the_live_block_filter_without_fixed_item_stacks() {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut block = Block::new(1, "separator");
+        let separator = Separator::new(&mut block);
+        block.item_filter = vec![true, false];
+        let block = blocks.declare(block, BlockClass::Separator);
+        let mut world = World::new(blocks, 2, 0);
+        world.production.blocks.insert(
+            block.object_id(),
+            Definition::new(block.clone(), ProductionBlock::Separator(separator)),
+        );
+        let source = Building::new(world.resolve_block(&block), 1, (2, 0), 0);
+        let mut units = UnitWorld::new(
+            world.sync_entities.clone(),
+            world.draw_entities.clone(),
+            std::array::from_fn(|_| Default::default()),
+            0,
+        );
+        let access = UnitCombatAccess::new(&mut units);
+        let may_dump = |world: &World, item| {
+            let view = TransferView::new(world, &access, None, Some(&source));
+            let from = view.capture(&source.object_ref());
+            can_dump(&view, from, from, item)
+        };
+        assert!(!may_dump(&world, 0));
+        assert!(may_dump(&world, 1));
+        world.blocks.resolve_mut(&block).item_filter[1] = true;
+        assert!(!may_dump(&world, 1));
     }
 }

@@ -302,14 +302,13 @@ impl ConveyorBuild {
         Ok(())
     }
 
-    /// Reads both saved conveyor layouts. The world calls update afterwards,
-    /// after neighboring buildings have been restored.
+    /// Decode both conveyor layouts, including excess records beyond capacity.
     pub fn read(&mut self, input: &mut impl Read, revision: u8) -> io::Result<()> {
         let mut bytes = [0; 4];
         input.read_exact(&mut bytes)?;
         let amount = i32::from_be_bytes(bytes);
-        self.len = (amount as usize).min(CAPACITY);
-        for i in 0..amount as usize {
+        self.len = 0;
+        for i in 0..amount {
             input.read_exact(&mut bytes)?;
             let (id, x, y) = if revision == 0 {
                 (
@@ -324,10 +323,22 @@ impl ConveyorBuild {
                     (bytes[3] as i8 as f32 + 128.0) / 255.0,
                 )
             };
+            let i = i as usize;
             if i < CAPACITY {
                 self.ids[i] = id;
                 self.xs[i] = x;
                 self.ys[i] = y;
+                self.len += 1;
+            }
+        }
+        // ConveyorBuild.read calls updateTile. Restore the insertion state even
+        // when decoding a carried conveyor, before its first world update.
+        self.min_item = 1.0;
+        self.mid = 0;
+        for i in (0..self.len).rev() {
+            self.min_item = self.min_item.min(self.ys[i]);
+            if self.ys[i] > 0.5 && i > 0 {
+                self.mid = i - 1;
             }
         }
         Ok(())
@@ -374,6 +385,47 @@ impl ConveyorBuild {
         } else {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn negative_saved_length_does_not_consume_item_records() {
+        let mut bytes = Vec::from((-1_i32).to_be_bytes());
+        bytes.extend_from_slice(&[1, 2, 3, 4]);
+        let mut input = Cursor::new(bytes);
+        let mut conveyor = ConveyorBuild::default();
+
+        conveyor.read(&mut input, 1).unwrap();
+
+        assert_eq!(conveyor.len, 0);
+        assert_eq!(input.position(), 4);
+    }
+
+    #[test]
+    fn read_restores_back_spacing_and_side_insertion_before_first_tick() {
+        let saved = ConveyorBuild {
+            len: 3,
+            ids: [2, 0, 1],
+            ys: [0.0, 0.4, 0.8],
+            ..Default::default()
+        };
+        let mut bytes = Vec::new();
+        saved.write(&mut bytes).unwrap();
+        let mut loaded = ConveyorBuild::default();
+        loaded
+            .read(&mut bytes.as_slice(), ConveyorBuild::VERSION)
+            .unwrap();
+        assert_eq!(loaded.accept_stack(3), 0);
+        assert_eq!(loaded.mid, 1);
+
+        loaded.read(&mut 0_i32.to_be_bytes().as_slice(), 0).unwrap();
+        assert_eq!(loaded.accept_stack(3), 2);
+        assert_eq!(loaded.mid, 0);
     }
 }
 

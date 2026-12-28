@@ -2,6 +2,8 @@
 // Source: core/src/mindustry/world/blocks/environment/RuneOverlay.java
 // Source: core/src/mindustry/world/blocks/environment/ColoredFloor.java
 // Source: core/src/mindustry/world/blocks/environment/ColoredWall.java
+// Source: core/src/mindustry/world/blocks/environment/RemoveOre.java
+// Source: core/src/mindustry/world/blocks/environment/RemoveWall.java
 use super::{EnvironmentBlock, EnvironmentRuntime};
 use crate::{
     TeamId,
@@ -11,7 +13,32 @@ use crate::{
     graphics::draw::{DrawList, RegionSource},
     io::type_io::Object,
 };
+
+/// Draw.tint changes RGB without replacing the plan's placement opacity.
+pub(super) fn tint(draw: &mut DrawList, color: Color) {
+    draw.color = Color {
+        a: draw.color.a,
+        ..color
+    };
+}
+
 impl EnvironmentRuntime {
+    /// Removal tools replace the pulsing placement mix with opacity alone.
+    pub(crate) fn removal_plan_alpha(
+        &self,
+        plan: &BuildPlan,
+        valid: bool,
+        alpha: f32,
+    ) -> Option<f32> {
+        let definition = self.definitions.get(&plan.block.as_ref()?.object_id())?;
+        match &*definition.borrow() {
+            EnvironmentBlock::RemoveOre(_) | EnvironmentBlock::RemoveWall(_) => {
+                Some(if valid { alpha } else { alpha * 0.2 })
+            }
+            _ => None,
+        }
+    }
+
     pub fn draw_plan_region(
         &self,
         world: &World,
@@ -53,9 +80,7 @@ impl EnvironmentRuntime {
             ),
             EnvironmentBlock::ColoredFloor(_) | EnvironmentBlock::ColoredWall(_) => {
                 if let Some(color) = config {
-                    let alpha = draw.color.a;
-                    draw.color = Color::rgba8888((color | 0xff) as u32);
-                    draw.color.a = alpha;
+                    tint(draw, Color::rgba8888((color | 0xff) as u32));
                 }
                 default(draw);
             }

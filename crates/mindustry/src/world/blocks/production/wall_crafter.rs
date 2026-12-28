@@ -146,7 +146,7 @@ impl WallCrafterBuild {
         self.state.warmup = approach(
             self.state.warmup,
             if self.base.efficiency > 0.0 { 1.0 } else { 0.0 },
-            delta / 40.0,
+            (1.0 / 40.0) * delta,
         );
         let (dx, dy) =
             [(0.5, 0.0), (0.0, 0.5), (-0.5, 0.0), (0.0, -0.5)][self.base.rotation as usize];

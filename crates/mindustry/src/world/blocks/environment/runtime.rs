@@ -419,6 +419,22 @@ impl EnvironmentRuntime {
         };
         let block = world.resolve_block(reference);
         match &*definition.borrow() {
+            // Cached boulders use Block.drawBaseCached, not Prop.drawBase.
+            EnvironmentBlock::Prop(prop) | EnvironmentBlock::StaticProp(StaticProp { prop })
+                if block.draw_dynamic =>
+            {
+                prop.draw_base(block, tile, regions, draw)
+            }
+            EnvironmentBlock::OverlayFloor(overlay)
+            | EnvironmentBlock::OreBlock(OreBlock { overlay, .. })
+            | EnvironmentBlock::RemoveOre(RemoveOre { overlay }) => {
+                overlay.draw_base(block, tile, regions, draw)
+            }
+            EnvironmentBlock::SpawnBlock(spawn) => {
+                if spawn.draw_in_context(tile.is_editor_tile()) {
+                    spawn.overlay.draw_base(block, tile, regions, draw);
+                }
+            }
             EnvironmentBlock::CharacterOverlay(value) => value.draw_base(tile, regions, draw),
             EnvironmentBlock::RuneOverlay(value) => value.draw_base(block, tile, regions, draw),
             EnvironmentBlock::Cliff(value) => value.draw_base(
@@ -560,14 +576,13 @@ impl EnvironmentRuntime {
     pub fn can_place_on(&self, world: &World, tile: &Tile, block: &ContentRef) -> Option<bool> {
         let definition = self.definitions.get(&block.object_id())?;
         match &*definition.borrow() {
-            EnvironmentBlock::CharacterOverlay(v) => Some(
-                v.overlay
-                    .can_place_on(world.resolve_block(&tile.block).solid),
-            ),
-            EnvironmentBlock::RuneOverlay(v) => Some(
-                v.overlay
-                    .can_place_on(world.resolve_block(&tile.block).solid),
-            ),
+            EnvironmentBlock::OverlayFloor(overlay)
+            | EnvironmentBlock::OreBlock(OreBlock { overlay, .. })
+            | EnvironmentBlock::SpawnBlock(SpawnBlock { overlay })
+            | EnvironmentBlock::CharacterOverlay(CharacterOverlay { overlay, .. })
+            | EnvironmentBlock::RuneOverlay(RuneOverlay { overlay, .. }) => {
+                Some(overlay.can_place_on(world.resolve_block(&tile.block).solid))
+            }
             EnvironmentBlock::RemoveOre(v) => {
                 Some(v.can_place_on(tile, &world.block_ref(crate::content::Blocks::AIR)))
             }
@@ -592,6 +607,194 @@ impl EnvironmentRuntime {
                 Some(config.can_replace(other, &world.block_ref(crate::content::Blocks::AIR)))
             }
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        graphics::{
+            BlockRenderer, Layer,
+            draw::{Primitive, TextureRegion},
+            floor_renderer::FloorRenderer,
+        },
+        world::{BlockClass, BlockStore},
+    };
+
+    struct Regions;
+    impl RegionSource for Regions {
+        fn region(&self, name: &str) -> TextureRegion {
+            TextureRegion::new(name, 32.0, 40.0)
+        }
+        fn has_region(&self, name: &str) -> bool {
+            matches!(name, "cluster1" | "boulder" | "stone-edge" | "rune0")
+        }
+        fn is_found(&self, region: &TextureRegion) -> bool {
+            self.has_region(&region.name)
+        }
+    }
+
+    fn test_world() -> (World, ContentRef) {
+        let mut blocks = BlockStore::new();
+        let air = blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        (World::new(blocks, 0, 0), air)
+    }
+
+    fn install(
+        world: &mut World,
+        block: Block,
+        class: BlockClass,
+        definition: EnvironmentBlock,
+    ) -> ContentRef {
+        let reference = world.blocks.declare(block, class);
+        world.environment.definitions.insert(
+            reference.object_id(),
+            Definition::new(reference.clone(), definition),
+        );
+        reference
+    }
+
+    #[test]
+    fn dynamic_props_use_their_layer_but_cached_boulders_use_block_layer() {
+        let (mut world, air) = test_world();
+        let mut block = Block::new(1, "cluster");
+        let mut prop = Prop::new(&mut block);
+        prop.layer = Layer::BLOCK_PROP + 0.5;
+        block.variants = 1;
+        block.offset = 4.0;
+        let cluster = install(
+            &mut world,
+            block,
+            BlockClass::Prop,
+            EnvironmentBlock::Prop(prop),
+        );
+        let mut block = Block::new(2, "boulder");
+        let cached = StaticProp::new(&mut block);
+        let boulder = install(
+            &mut world,
+            block,
+            BlockClass::StaticProp,
+            EnvironmentBlock::StaticProp(cached),
+        );
+        let mut tile = Tile::with_blocks(2, 3, air.clone(), air, cluster);
+        let mut draw = DrawList::new();
+        draw.z = Layer::BLOCK;
+        BlockRenderer::draw_default_tile(&world, &tile, &Regions, &mut draw);
+        assert_eq!(draw.commands[0].z, Layer::BLOCK_PROP + 0.5);
+        assert!(matches!(
+            &draw.commands[0].primitive,
+            Primitive::Sprite { region, center: [16.0, 24.0], .. } if region == "cluster1"
+        ));
+        tile.update_block_reference(boulder);
+        draw.z = Layer::BLOCK;
+        BlockRenderer::draw_default_tile(&world, &tile, &Regions, &mut draw);
+        assert_eq!(draw.commands[1].z, Layer::BLOCK);
+    }
+
+    #[test]
+    fn wall_ore_requires_solid_and_draws_no_neighboring_floor_edges() {
+        let (mut world, air) = test_world();
+        let mut block = Block::new(1, "stone");
+        let floor = Floor::new(&mut block, &air);
+        let stone = install(
+            &mut world,
+            block,
+            BlockClass::Floor,
+            EnvironmentBlock::Floor(floor),
+        );
+        let mut block = Block::new(2, "ore-wall");
+        let mut ore = OreBlock::new(&mut block, &air, 0, "ore", Color::WHITE);
+        ore.overlay.floor.wall_ore = true;
+        let ore = install(
+            &mut world,
+            block,
+            BlockClass::OreBlock,
+            EnvironmentBlock::OreBlock(ore),
+        );
+        let mut block = Block::new(3, "wall");
+        block.solid = true;
+        let wall = world.blocks.declare(block, BlockClass::Block);
+        let mut tile = Tile::with_blocks(0, 0, stone.clone(), ore.clone(), air.clone());
+        assert_eq!(
+            world.environment.can_place_on(&world, &tile, &ore),
+            Some(false)
+        );
+        tile.update_block_reference(wall);
+        assert_eq!(
+            world.environment.can_place_on(&world, &tile, &ore),
+            Some(true)
+        );
+        world
+            .resize(2, 1)
+            .set(1, 0, Tile::with_blocks(1, 0, stone, air.clone(), air));
+        let mut draw = DrawList::new();
+        FloorRenderer::draw_base(
+            &world,
+            world.resolve_block(&ore),
+            &world.floor(&ore).unwrap(),
+            &tile,
+            &Regions,
+            &mut draw,
+        );
+        assert_eq!(draw.commands.len(), 1);
+        assert!(
+            matches!(&draw.commands[0].primitive, Primitive::Sprite { region, .. } if region.starts_with("ore-wall"))
+        );
+    }
+
+    #[test]
+    fn glyph_preview_tint_preserves_placement_opacity() {
+        let air = Block::new(0, "air").reference();
+        let mut block = Block::new(1, "letter");
+        let mut letter = CharacterOverlay::new(&mut block, &air);
+        let mut block = Block::new(2, "rune");
+        let mut rune = RuneOverlay::new(&mut block, &air);
+        letter.color = Color::new(0.2, 0.4, 0.6, 0.8);
+        rune.color = letter.color;
+        let mut draw = DrawList::new();
+        draw.color.a = 0.35;
+        letter.draw_plan(0.0, 0.0, 0, None, &Regions, &mut draw);
+        rune.draw_plan(&block, 0.0, 0.0, None, &Regions, &mut draw);
+        assert_eq!(draw.commands.len(), 2);
+        for command in &draw.commands {
+            assert_eq!(command.color, Color::new(0.2, 0.4, 0.6, 0.35));
+        }
+        assert_eq!(draw.color, Color::new(1.0, 1.0, 1.0, 0.35));
+    }
+
+    #[test]
+    fn removal_preview_dims_invalid_plans_without_a_pulsing_mix() {
+        use crate::{entities::units::BuildPlan, graphics::schematic_renderer::PlanRenderer};
+        let (mut world, air) = test_world();
+        let mut block = Block::new(1, "remove-ore");
+        let remove = RemoveOre::new(&mut block, &air);
+        block.full_icon = Some(Regions.region("remove-ore"));
+        let mut plan = BuildPlan::new(0, 0, 0, &block);
+        plan.anim_scale = 0.5;
+        install(
+            &mut world,
+            block,
+            BlockClass::RemoveOre,
+            EnvironmentBlock::RemoveOre(remove),
+        );
+        let mut renderer = PlanRenderer::new(&world, &Regions, Default::default(), "removal");
+        let mut draw = DrawList::new();
+        for valid in [true, false] {
+            renderer.draw_plan(&plan, &[&plan], valid, 0.5, 12.0, &mut draw);
+        }
+        assert_eq!(draw.commands[0].color.a, 0.5);
+        assert_eq!(draw.commands[1].color.a, 0.1);
+        for command in &draw.commands {
+            assert_eq!(command.mix, Color::CLEAR);
+            assert!(matches!(
+                &command.primitive,
+                Primitive::Sprite {
+                    size: [4.0, 5.0],
+                    ..
+                }
+            ));
         }
     }
 }

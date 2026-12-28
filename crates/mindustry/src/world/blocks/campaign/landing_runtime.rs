@@ -67,13 +67,9 @@ pub fn landed(
     else {
         unreachable!()
     };
-    let Some(item) = pad.config else {
+    let Some(item) = pad.begin_arrival() else {
         return Ok(());
     };
-    pad.cooldown = 1.0;
-    pad.arriving = Some(item);
-    pad.arriving_timer = 0.0;
-    pad.liquid_removed = 0.0;
     combat.events.push(CombatEvent::Sound {
         name: land_sound,
         x,
@@ -330,7 +326,7 @@ pub fn update(
                 building.items.as_mut().unwrap().set(item, capacity);
                 item
             });
-            if !fake {
+            let import = if !fake {
                 let sector = frame.state.rules.sector.unwrap();
                 frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
                     .info
@@ -338,19 +334,18 @@ pub fn update(
                 if !frame.services.net.client() {
                     unlock_item(world, combat, access, frame, arriving)?;
                 }
-                // Java keeps the item captured before produced()/unlock() in a
-                // local variable.  Synchronous listeners may replace the pad
-                // state, but they cannot change which item this arrival imports.
                 let building = world.resolve_building_ref(access.world, &source, None);
                 let capacity = world.resolve_block(&building.block).item_capacity;
                 let sector = frame.state.rules.sector.unwrap();
-                frame.services.planets[sector.planet as usize].sectors[sector.id as usize]
-                    .info
-                    .handle_item_import(arriving, capacity);
-            }
+                let info = &mut frame.services.planets[sector.planet as usize].sectors
+                    [sector.id as usize]
+                    .info;
+                Some((info, capacity))
+            } else {
+                None
+            };
             with_pad_state(world, access.world, &source, |pad| {
-                pad.arriving = None;
-                pad.arriving_timer = 0.0;
+                pad.finish_arrival(import);
             });
         }
     }

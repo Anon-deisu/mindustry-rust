@@ -271,13 +271,13 @@ fn scan_instruction(graph: &mut Graph, owner: Node, instruction: &LInstruction) 
             }
         }
         LInstruction::MakeMarker {
-            kind,
+            kind: _,
             id,
             x,
             y,
             replace,
         } => {
-            for variable in [kind, id, x, y, replace] {
+            for variable in [id, x, y, replace] {
                 scan_variable(graph, owner, variable);
             }
         }

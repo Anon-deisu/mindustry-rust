@@ -111,6 +111,7 @@ enum Hit {
 pub struct BannedContentDialog {
     pub shown: bool,
     pub content_search: String,
+    search_text: String,
     pub selected_category: Option<Category>,
     width: f32,
     height: f32,
@@ -125,6 +126,7 @@ impl Default for BannedContentDialog {
         Self {
             shown: false,
             content_search: String::new(),
+            search_text: String::new(),
             selected_category: None,
             width: 0.0,
             height: 0.0,
@@ -137,14 +139,36 @@ impl Default for BannedContentDialog {
     }
 }
 impl BannedContentDialog {
+    const HEADING_HEIGHT: f32 = 40.0;
+    const BULK_ROW_HEIGHT: f32 = 40.0 + 10.0;
+
     pub fn show(&mut self) {
         self.shown = true;
-        self.scroll = [0.0; 2];
+        self.rebuild();
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
         self.height = height;
         self.scale = scale;
+        self.rebuild();
+    }
+    fn rebuild(&mut self) {
+        self.search_text.clone_from(&self.content_search);
+        self.searching = false;
+        self.pressed = None;
+        self.scroll = [0.0; 2];
+    }
+    fn update_search(&mut self) {
+        // The TextField keeps the typed spaces; only its change listener trims the filter.
+        self.content_search = self
+            .search_text
+            .trim_matches(|c| c <= ' ')
+            .split(' ')
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        self.scroll = [0.0; 2];
     }
     fn portrait(&self) -> bool {
         self.height > self.width
@@ -158,18 +182,27 @@ impl BannedContentDialog {
     }
     fn pane(&self, selected: bool, blocks: bool) -> Bounds {
         let width = self.columns() as f32 * 50.0 * self.scale;
-        let top = self.height - if blocks { 185.0 } else { 128.0 } * self.scale;
+        let controls = if blocks {
+            self.category(Category::Turret)
+        } else {
+            self.search()
+        };
+        let top = controls.y - Self::HEADING_HEIGHT * self.scale;
+        let back = self.back();
+        let bottom = back.y + back.height + (8.0 + Self::BULK_ROW_HEIGHT) * self.scale;
         if self.portrait() {
-            let height = (top - 170.0 * self.scale) / 2.0;
+            // Two uniform tables separated by cell2.padTop(10), both above the dialog footer.
+            let gap = (Self::BULK_ROW_HEIGHT + 10.0 + Self::HEADING_HEIGHT) * self.scale;
+            let height = (top - bottom - gap) / 2.0;
             Bounds::new(
                 (self.width - width) / 2.0,
                 if selected {
-                    135.0 * self.scale + height
+                    bottom + height + gap
                 } else {
-                    80.0 * self.scale
+                    bottom
                 },
                 width,
-                height - 55.0 * self.scale,
+                height,
             )
         } else {
             Bounds::new(
@@ -179,9 +212,9 @@ impl BannedContentDialog {
                     } else {
                         5.0 * self.scale
                     },
-                124.0 * self.scale,
+                bottom,
                 width,
-                top - 124.0 * self.scale,
+                top - bottom,
             )
         }
     }
@@ -220,7 +253,12 @@ impl BannedContentDialog {
     }
     fn all(&self, selected: bool, blocks: bool) -> Bounds {
         let p = self.pane(selected, blocks);
-        Bounds::new(p.x, p.y - 44.0 * self.scale, p.width, 40.0 * self.scale)
+        Bounds::new(
+            p.x,
+            p.y - Self::BULK_ROW_HEIGHT * self.scale,
+            p.width,
+            40.0 * self.scale,
+        )
     }
     fn cell(&self, index: usize, selected: bool, blocks: bool) -> Bounds {
         let p = self.pane(selected, blocks);
@@ -305,8 +343,8 @@ impl BannedContentDialog {
                     match pressed {
                         Some(Hit::Back) => self.shown = false,
                         Some(Hit::Clear) => {
-                            self.content_search.clear();
-                            self.scroll = [0.0; 2];
+                            self.search_text.clear();
+                            self.update_search();
                         }
                         Some(Hit::Category(category)) => {
                             self.selected_category = if self.selected_category == Some(category) {
@@ -336,20 +374,13 @@ impl BannedContentDialog {
                 }
             }
             UiInput::Text(text) if self.searching => {
-                self.content_search.push_str(&text);
-                self.content_search = self
-                    .content_search
-                    .trim()
-                    .split(' ')
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .to_lowercase();
-                self.scroll = [0.0; 2];
+                self.search_text
+                    .extend(text.chars().filter(|c| !c.is_control()));
+                self.update_search();
             }
             UiInput::KeyBackspace if self.searching => {
-                self.content_search.pop();
-                self.scroll = [0.0; 2];
+                self.search_text.pop();
+                self.update_search();
             }
             UiInput::Scroll { amount } => {
                 let view = catalog.view();
@@ -424,7 +455,7 @@ impl BannedContentDialog {
             FontKind::Default,
         );
         list.text(
-            &self.content_search,
+            &self.search_text,
             [search.x + 4.0 * self.scale, search.y + 20.0 * self.scale],
             self.scale,
             0.0,
@@ -590,5 +621,67 @@ impl BannedContentDialog {
             );
         }
         list.reset();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{collections::BTreeMap, sync::Arc};
+
+    #[test]
+    fn multiword_search_limits_bulk_bans_to_the_visible_units() {
+        let units = BTreeMap::from([
+            (0, Arc::new(UnitType::new(0, "Heavy Tank"))),
+            (1, Arc::new(UnitType::new(1, "HeavyTank"))),
+            (2, Arc::new(UnitType::new(2, "Light Tank"))),
+        ]);
+        let mut banned = HashSet::new();
+        let mut dialog = BannedContentDialog::default();
+        dialog.resize(1280.0, 800.0, 1.0);
+        dialog.show();
+        let click = |b: Bounds| {
+            [
+                UiInput::PointerMoved {
+                    x: b.x + b.width / 2.0,
+                    y: b.y + b.height / 2.0,
+                },
+                UiInput::PointerDown,
+                UiInput::PointerUp,
+            ]
+        };
+        for event in click(dialog.search()) {
+            dialog.input(event, BannedCatalogMut::Units(&units, &mut banned));
+        }
+        for c in " Heavy  Tank ".chars() {
+            dialog.input(
+                UiInput::Text(c.to_string()),
+                BannedCatalogMut::Units(&units, &mut banned),
+            );
+        }
+        assert_eq!(dialog.search_text, " Heavy  Tank ");
+        assert_eq!(dialog.content_search, "heavy tank");
+        dialog.input(
+            UiInput::KeyBackspace,
+            BannedCatalogMut::Units(&units, &mut banned),
+        );
+        assert_eq!(dialog.content_search, "heavy tank");
+        for event in click(dialog.all(true, false)) {
+            dialog.input(event, BannedCatalogMut::Units(&units, &mut banned));
+        }
+        assert_eq!(banned, HashSet::from([0]));
+        banned.insert(2);
+        dialog.resize(720.0, 1280.0, 1.0);
+        assert_eq!(dialog.search_text, "heavy tank");
+        for event in click(dialog.all(false, false)) {
+            dialog.input(event, BannedCatalogMut::Units(&units, &mut banned));
+        }
+        assert!(dialog.shown);
+        assert_eq!(banned, HashSet::from([2]));
+        for event in click(dialog.clear()) {
+            dialog.input(event, BannedCatalogMut::Units(&units, &mut banned));
+        }
+        assert!(dialog.search_text.is_empty());
+        assert!(dialog.content_search.is_empty());
     }
 }

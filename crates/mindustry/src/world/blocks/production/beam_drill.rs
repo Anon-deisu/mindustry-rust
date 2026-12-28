@@ -20,6 +20,8 @@ pub struct BeamDrill {
     pub laser_width: f32,
     pub optional_boost_intensity: f32,
     pub drill_multipliers: BTreeMap<ContentId, f32>,
+    pub blocked_item: Option<ContentId>,
+    pub blocked_items_declared: bool,
     pub blocked_items: Vec<ContentId>,
     pub glow_intensity: f32,
     pub pulse_intensity: f32,
@@ -57,6 +59,8 @@ impl BeamDrill {
             laser_width: 0.65,
             optional_boost_intensity: 2.5,
             drill_multipliers: BTreeMap::new(),
+            blocked_item: None,
+            blocked_items_declared: false,
             blocked_items: Vec::new(),
             glow_intensity: 0.2,
             pulse_intensity: 0.07,
@@ -79,6 +83,13 @@ impl BeamDrill {
             ),
             heat_color: crate::arc::graphics::Color::new(1.0, 0.35, 0.35, 0.9),
         }
+    }
+    pub fn init_blocked_items(&mut self) {
+        super::drill::init_blocked_items(
+            self.blocked_item,
+            self.blocked_items_declared,
+            &mut self.blocked_items,
+        );
     }
     pub fn get_drill_time(&self, item: Option<ContentId>) -> f32 {
         let multiplier = match item.and_then(|item| self.drill_multipliers.get(&item)) {
@@ -211,7 +222,7 @@ impl BeamDrillBuild {
         self.state.warmup = approach(
             self.state.warmup,
             if self.base.efficiency > 0.0 { 1.0 } else { 0.0 },
-            delta / 60.0,
+            (1.0 / 60.0) * delta,
         );
         self.state.facing = facing;
         let (multiplier, drill_time) = {

@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/world/blocks/environment/CharacterOverlay.java
-use super::OverlayFloor;
+use super::{OverlayFloor, plan_render::tint};
 use crate::{
     arc::graphics::Color,
     graphics::draw::{DrawList, RegionSource},
@@ -88,7 +88,7 @@ impl CharacterOverlay {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        draw.color = self.color;
+        tint(draw, self.color);
         sprite(
             draw,
             &regions.region(&format!(
@@ -99,6 +99,6 @@ impl CharacterOverlay {
             y,
             rotation as f32 * 90.0,
         );
-        draw.color = Color::WHITE;
+        tint(draw, Color::WHITE);
     }
 }

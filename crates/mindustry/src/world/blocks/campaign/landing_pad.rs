@@ -333,13 +333,9 @@ impl LandingPadBuild {
         planets: &mut [Planet],
         context: &mut impl LandingPadContext,
     ) {
-        let Some(item) = self.config else {
+        let Some(item) = self.begin_arrival() else {
             return;
         };
-        self.cooldown = 1.0;
-        self.arriving = Some(item);
-        self.arriving_timer = 0.0;
-        self.liquid_removed = 0.0;
         context.sound(land_sound, building.x, building.y, 1.0, land_sound_volume);
         if state.is_campaign() && !Self::is_fake(building, state) {
             let sector = state.rules.sector.unwrap();
@@ -348,6 +344,23 @@ impl LandingPadBuild {
                 .import_cooldown_timers
                 .insert(item, 0.0);
         }
+    }
+    pub(super) fn begin_arrival(&mut self) -> Option<ContentId> {
+        let item = self.config?;
+        self.cooldown = 1.0;
+        self.arriving = Some(item);
+        self.arriving_timer = 0.0;
+        self.liquid_removed = 0.0;
+        Some(item)
+    }
+    pub(super) fn finish_arrival(&mut self, import: Option<(&mut SectorInfo, i32)>) {
+        if let Some((info, capacity)) = import {
+            // produced() fires UnlockEvent synchronously. Java reads the pad's
+            // arriving field again after that callback, not the produced item.
+            info.handle_item_import(self.arriving.unwrap(), capacity);
+        }
+        self.arriving = None;
+        self.arriving_timer = 0.0;
     }
     pub fn write(&self, output: &mut impl Write) -> io::Result<()> {
         output.write_all(&self.config.unwrap_or(-1).to_be_bytes())?;
@@ -544,4 +557,30 @@ pub(super) fn with_pad_state(
         };
         action(state);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn landing_import_uses_arrival_after_unlock_listener() {
+        let mut info = SectorInfo::new(2, Block::new(0, "core").reference());
+        let mut pad = LandingPadBuild::new(&mut Rand::new(1));
+        pad.config = Some(0);
+        let produced = pad.begin_arrival().unwrap();
+        info.handle_production(produced, 100, 2);
+
+        // A synchronous UnlockEvent listener reconfigures the same pad and
+        // invokes landingPadLanded before produced() returns.
+        pad.config = Some(1);
+        pad.begin_arrival();
+        pad.finish_arrival(Some((&mut info, 100)));
+
+        assert!(!info.imports.contains_key(&produced));
+        assert_eq!(info.imports[&1].counter, 100.0);
+        assert_eq!(pad.arriving, None);
+        assert_eq!(pad.arriving_timer, 0.0);
+        assert_eq!(pad.config, Some(1));
+    }
 }

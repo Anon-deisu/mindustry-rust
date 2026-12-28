@@ -4,7 +4,8 @@ use super::{
 };
 use crate::{
     ContentId,
-    world::{Block, Building, Definition},
+    core::World,
+    world::{Block, Building, Definition, Tile},
 };
 use std::{
     collections::BTreeMap,
@@ -20,12 +21,36 @@ pub struct OreSample {
     pub static_block: bool,
 }
 
+impl OreSample {
+    pub(super) fn from_tile(world: &World, tile: &Tile) -> Option<Self> {
+        // Tile.drop() ignores the air overlay even when a patch assigns it a drop.
+        let item = if tile.overlay == world.block_ref(crate::content::Blocks::AIR) {
+            world.resolve_block(&tile.floor).item_drop
+        } else {
+            world
+                .resolve_block(&tile.overlay)
+                .item_drop
+                .or_else(|| world.resolve_block(&tile.floor).item_drop)
+        }?;
+        let content = &world.items[item as usize];
+        Some(Self {
+            item,
+            hardness: content.hardness,
+            low_priority: content.low_priority,
+            static_block: world.resolve_block(&tile.block).is_static(),
+        })
+    }
+}
+
 pub struct Drill {
     pub hardness_drill_multiplier: f32,
     pub tier: i32,
     pub drill_time: f32,
     pub liquid_boost_intensity: f32,
     pub warmup_speed: f32,
+    pub blocked_item: Option<ContentId>,
+    /// An explicitly empty blockedItems list suppresses the singular blockedItem.
+    pub blocked_items_declared: bool,
     pub blocked_items: Vec<ContentId>,
     pub drill_multipliers: BTreeMap<ContentId, f32>,
     pub drill_effect_rnd: f32,
@@ -57,6 +82,8 @@ impl Drill {
             drill_time: 300.0,
             liquid_boost_intensity: 1.6,
             warmup_speed: 0.015,
+            blocked_item: None,
+            blocked_items_declared: false,
             blocked_items: Vec::new(),
             drill_multipliers: BTreeMap::new(),
             drill_effect_rnd: -1.0,
@@ -72,6 +99,7 @@ impl Drill {
         }
     }
     pub fn init(&mut self, block: &Block) {
+        init_blocked_items(self.blocked_item, self.blocked_items_declared, &mut self.blocked_items);
         if self.drill_effect_rnd < 0.0 {
             self.drill_effect_rnd = block.size as f32;
         }
@@ -99,6 +127,16 @@ impl Drill {
         counts
             .into_values()
             .max_by_key(|(ore, count)| (!ore.low_priority, *count, ore.item))
+    }
+}
+
+pub(super) fn init_blocked_items(
+    item: Option<ContentId>,
+    declared: bool,
+    items: &mut Vec<ContentId>,
+) {
+    if !declared && items.is_empty() && let Some(item) = item {
+        items.push(item);
     }
 }
 

@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/world/blocks/environment/RuneOverlay.java
-use super::{OverlayFloor, character_overlay::CharacterOverlay};
+use super::{OverlayFloor, character_overlay::CharacterOverlay, plan_render::tint};
 use crate::{
     arc::graphics::Color,
     graphics::draw::{DrawList, RegionSource},
@@ -66,14 +66,12 @@ impl RuneOverlay {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        self.draw_character(
-            block,
-            tile.overlay_data as u8 as u32,
-            tile.worldx(),
-            tile.worldy(),
-            regions,
-            draw,
-        );
+        draw.color = self.color;
+        let index = tile.overlay_data as u8 as u32;
+        if index < Self::CHARACTERS {
+            self.draw_character(block, index, tile.worldx(), tile.worldy(), regions, draw);
+        }
+        draw.color = Color::WHITE;
     }
     pub fn draw_plan(
         &self,
@@ -85,7 +83,11 @@ impl RuneOverlay {
         draw: &mut DrawList,
     ) {
         let index = config.unwrap_or(0) as i8 as u8 as u32;
-        self.draw_character(block, index, x, y, regions, draw);
+        if index < Self::CHARACTERS {
+            tint(draw, self.color);
+            self.draw_character(block, index, x, y, regions, draw);
+            tint(draw, Color::WHITE);
+        }
     }
     fn draw_character(
         &self,
@@ -96,16 +98,12 @@ impl RuneOverlay {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        draw.color = self.color;
-        if index < Self::CHARACTERS {
-            let name = format!("{}{}", block.name, index);
-            let name = if regions.has_region(&name) {
-                name
-            } else {
-                format!("rune-overlay{index}")
-            };
-            sprite(draw, &regions.region(&name), x, y, 0.0);
-        }
-        draw.color = Color::WHITE;
+        let name = format!("{}{}", block.name, index);
+        let name = if regions.has_region(&name) {
+            name
+        } else {
+            format!("rune-overlay{index}")
+        };
+        sprite(draw, &regions.region(&name), x, y, 0.0);
     }
 }

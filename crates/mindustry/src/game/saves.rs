@@ -1,17 +1,23 @@
 // Source: core/src/mindustry/game/Saves.java
 use super::{GameState, Gamemode, State};
 use crate::{
-    arc::settings::{SettingValue, Settings},
+    arc::{
+        settings::{SettingValue, Settings},
+        util::{TaskQueue, Time},
+    },
     content::{ContentRegistry, Planets},
     ctype::ContentType,
+    entities::application_tasks::ApplicationTask,
     io::{SaveMeta, SaveOptions, save_io},
     maps::Map,
     type_::{Planet, Sector, SectorId, SectorPreset},
 };
 use std::{
+    cell::Cell,
     collections::{BTreeMap, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 /// The implementation must serialize and restore the canonical runtime, including entities/assets.
@@ -193,12 +199,11 @@ pub struct Saves {
     detached_slots: HashMap<i32, SaveSlot>,
     current: Option<i32>,
     last_sector_save: Option<i32>,
-    saving: bool,
+    saving: Rc<Cell<bool>>,
     time: f32,
     total_playtime: i64,
     last_timestamp: i64,
     next_id: i32,
-    saving_deadlines: Vec<i64>,
     preview_queue: Vec<i32>,
     pub directory: PathBuf,
     pub preview_directory: PathBuf,
@@ -210,12 +215,11 @@ impl Saves {
             detached_slots: HashMap::new(),
             current: None,
             last_sector_save: None,
-            saving: false,
+            saving: Rc::new(Cell::new(false)),
             time: 0.0,
             total_playtime: 0,
             last_timestamp: 0,
             next_id: 0,
-            saving_deadlines: Vec::new(),
             preview_queue: Vec::new(),
             directory,
             preview_directory,
@@ -244,7 +248,7 @@ impl Saves {
         self.current = None;
     }
     pub fn is_saving(&self) -> bool {
-        self.saving
+        self.saving.get()
     }
     pub fn slot(&self, id: i32) -> &SaveSlot {
         self.saves
@@ -724,12 +728,6 @@ impl Saves {
         state: SaveFrame,
         scene_has_dialog: bool,
     ) -> i64 {
-        for &deadline in &self.saving_deadlines {
-            if now_ms >= deadline {
-                self.saving = false;
-            }
-        }
-        self.saving_deadlines.retain(|&deadline| now_ms < deadline);
         let mut change = 0;
         if self.current.is_some() && state.is_game && !(state.is_paused && scene_has_dialog) {
             if self.last_timestamp != 0 {
@@ -745,7 +743,7 @@ impl Saves {
     pub fn update_autosave(
         &mut self,
         delta: f32,
-        now_ms: i64,
+        app: &TaskQueue<ApplicationTask>,
         state: SaveFrame,
         settings: &Settings,
         disable_save: bool,
@@ -756,7 +754,7 @@ impl Saves {
             .is_some_and(|id| self.slot(id).is_autosave(settings));
         self.update_autosave_values(
             delta,
-            now_ms,
+            app,
             state,
             autosave,
             settings.get_int("saveinterval"),
@@ -768,7 +766,7 @@ impl Saves {
     pub fn update_autosave_values(
         &mut self,
         delta: f32,
-        now_ms: i64,
+        app: &TaskQueue<ApplicationTask>,
         state: SaveFrame,
         autosave: bool,
         save_interval: i32,
@@ -777,7 +775,7 @@ impl Saves {
     ) -> Option<io::Error> {
         let request = self.begin_autosave(delta, state, autosave, save_interval, disable_save)?;
         let result = backend.save(&request.file, &SaveOptions::default());
-        self.finish_autosave(request, result, state.is_game, now_ms)
+        self.finish_autosave(request, result, state.is_game, app)
     }
     /// Releases Saves before the actual backend can synchronously dispatch Reset/StateChange.
     pub fn begin_autosave(
@@ -792,7 +790,7 @@ impl Saves {
         if eligible {
             self.time += delta;
             if self.time > save_interval.wrapping_mul(60) as f32 && !disable_save {
-                self.saving = true;
+                self.saving.set(true);
                 return Some(self.prepare_slot_save(self.current.unwrap()));
             }
         } else {
@@ -800,13 +798,13 @@ impl Saves {
         }
         None
     }
-    /// `now_ms` is the post-save timestamp: the source schedules Time.runTask after IO.
+    /// Saves.update schedules the indicator reset after IO, even on failure.
     pub fn finish_autosave(
         &mut self,
         request: SaveWriteRequest,
         result: io::Result<SaveMeta>,
         is_game: bool,
-        now_ms: i64,
+        app: &TaskQueue<ApplicationTask>,
     ) -> Option<io::Error> {
         let error = match result {
             Ok(meta) => {
@@ -815,7 +813,12 @@ impl Saves {
             }
             Err(error) => Some(error),
         };
-        self.saving_deadlines.push(now_ms.wrapping_add(50));
+        let saving = self.saving.clone();
+        Time::run_task(
+            app,
+            3.0,
+            ApplicationTask::Runnable(Rc::new(move || saving.set(false))),
+        );
         self.time = 0.0;
         error
     }
@@ -872,4 +875,42 @@ fn read_meta(
     maps: Option<&[Map]>,
 ) -> io::Result<SaveMeta> {
     save_io::get_meta_file(path, registry, maps)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn timer_clears_failed_autosave_only_when_app_runs_the_callback() {
+        let app = TaskQueue::new();
+        let mut saves = Saves::new(PathBuf::new(), PathBuf::new());
+        saves.current = Some(saves.allocate("slot.msav".into()));
+        let frame = SaveFrame {
+            is_game: true,
+            game_over: false,
+            is_paused: false,
+            is_campaign: false,
+        };
+        let request = saves.begin_autosave(61.0, frame, true, 1, false).unwrap();
+        let failed = Err(io::Error::other("save failed"));
+        assert!(saves.finish_autosave(request, failed, true, &app).is_some());
+        saves.state_changed(State::Menu);
+        saves.update_playtime(i64::MAX, frame, false);
+        let limit = Instant::now() + Duration::from_secs(2);
+        while app.size() == 0 {
+            assert!(
+                Instant::now() < limit,
+                "Timer did not post the save callback"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(saves.is_saving());
+        app.run(|task| match task {
+            ApplicationTask::Runnable(run) => run(),
+            _ => unreachable!(),
+        });
+        assert!(!saves.is_saving());
+    }
 }

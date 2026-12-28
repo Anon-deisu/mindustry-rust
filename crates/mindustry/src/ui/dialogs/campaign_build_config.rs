@@ -1,4 +1,4 @@
-// Source: core/src/mindustry/world/blocks/campaign/LaunchPad.java (buildConfiguration)
+// Source: core/src/mindustry/world/blocks/campaign/LaunchPad.java (buildConfiguration, display)
 // Source: core/src/mindustry/world/blocks/campaign/LandingPad.java (buildConfiguration, display)
 // Source: core/src/mindustry/world/blocks/campaign/Accelerator.java (buildConfiguration)
 use super::research_dialog::CampaignView;
@@ -196,6 +196,33 @@ pub fn redirect_exports(
     Ok(())
 }
 
+fn display_sector(building_team: crate::TeamId, view: &CampaignView<'_>) -> Option<SectorId> {
+    if view.logic.network_client || building_team != view.logic.player_team {
+        return None;
+    }
+    view.logic.state.rules.sector
+}
+
+pub fn launch_pad_display(building_team: crate::TeamId, view: &CampaignView<'_>) -> Option<String> {
+    let current = display_sector(building_team, view)?;
+    let destination = view
+        .sector(current)
+        .info
+        .destination
+        .map(|key| view.sector(key))
+        .filter(|sector| sector.has_base(&view.logic.state));
+    let label = if let Some(sector) = destination {
+        let name = sector.name(
+            &view.planets.all[sector.planet as usize],
+            sector.preset.map(|id| &view.presets.all[id as usize]),
+        );
+        format!("[accent]{name}")
+    } else {
+        view.bundle.resolve("@sectors.nonelaunch").to_owned()
+    };
+    Some(view.bundle.format("launch.destination", &[&label]))
+}
+
 pub fn landing_pad_display(
     item: Option<ContentId>,
     fake: bool,
@@ -203,14 +230,10 @@ pub fn landing_pad_display(
     view: &CampaignView<'_>,
     icons: &crate::ui::fonts::ContentIcons,
 ) -> Option<String> {
-    if !view.logic.state.is_campaign()
-        || view.logic.network_client
-        || building_team != view.logic.player_team
-        || fake
-    {
+    let current = display_sector(building_team, view)?;
+    if fake {
         return None;
     }
-    let current = view.logic.state.rules.sector.unwrap();
     let planet = &view.planets.all[current.planet as usize];
     if planet.campaign_rules.legacy_launch_pads {
         return Some(view.bundle.resolve("@landingpad.legacy.disabled").into());

@@ -1,9 +1,10 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java (display/flowItems)
 // Source: core/src/mindustry/world/blocks/sandbox/ItemVoid.java (flowItems)
+// Source: core/src/mindustry/world/blocks/campaign/LaunchPad.java (display)
+// Source: core/src/mindustry/world/blocks/campaign/LandingPad.java (display)
 //! Borrowed header, persistent bars and flow rows for the placement hover panel.
-//! Sampling belongs to PlacementFragment's update listener, never to drawing.
+//! Flow sampling belongs to PlacementFragment's update listener, never to drawing.
 use crate::{
-    TeamId,
     arc::util::strings,
     core::World,
     entities::UnitWorld,
@@ -11,19 +12,30 @@ use crate::{
     type_::Category,
     ui::{
         Bundle, Styles,
+        dialogs::{campaign_build_config, research_dialog::CampaignView},
         element::{Bounds, TextMetrics, WHITE, rgba},
+        fonts::ContentIcons,
     },
-    world::{BuildingRef, blocks::distribution::runtime::LogisticsState, modules::ItemModule},
+    world::{
+        Building, BuildingRef,
+        blocks::{
+            campaign::landing_pad,
+            distribution::runtime::{LogisticsBlock, LogisticsState},
+        },
+        modules::ItemModule,
+    },
 };
 use std::borrow::Cow;
+
+const PAD_LABEL_WIDTH: f32 = 200.0;
+const PAD_LABEL_PADDING: f32 = 4.0;
 
 fn display_header<'a>(
     world: &'a World,
     units: &'a UnitWorld,
-    reference: &BuildingRef,
+    building: &Building,
     bundle: &Bundle,
 ) -> (Cow<'a, str>, &'a TextureRegion) {
-    let building = world.resolve_building_ref(units, reference, None);
     let own_tile = world.resolve_tile(building.tile_ref());
     let displayed = own_tile
         .build
@@ -88,11 +100,37 @@ fn header_height(name: &str, scale: f32, metrics: &dyn TextMetrics) -> f32 {
     (32.0 * scale).max(metrics.wrapped_height(name, FontKind::Default, scale, 190.0 * scale))
 }
 
+/// Sample the live label once per frame for both table measurement and drawing.
+pub(super) fn pad_label(
+    building: &Building,
+    view: &CampaignView<'_>,
+    icons: &ContentIcons,
+) -> Option<String> {
+    let logic = view.logic;
+    let world = &logic.world;
+    match world.logistics.definition(&building.block).as_deref()? {
+        LogisticsBlock::LaunchPad(_) => {
+            campaign_build_config::launch_pad_display(building.team, view)
+        }
+        LogisticsBlock::LandingPad(_) => {
+            let pad = landing_pad::state_for_ref(world, &logic.units, &building.reference);
+            campaign_build_config::landing_pad_display(
+                pad.config,
+                landing_pad::LandingPadBuild::is_fake(building, &logic.state),
+                building.team,
+                view,
+                icons,
+            )
+        }
+        _ => None,
+    }
+}
+
 pub fn height(
     world: &World,
     units: &UnitWorld,
-    reference: &BuildingRef,
-    player_team: TeamId,
+    building: &Building,
+    pad_label: Option<&str>,
     network_active: bool,
     bars: &super::building_bars::BuildingBars,
     consumption: &super::building_consumption::BuildingConsumption,
@@ -100,8 +138,7 @@ pub fn height(
     bundle: &Bundle,
     metrics: &dyn TextMetrics,
 ) -> f32 {
-    let building = world.resolve_building_ref(units, reference, None);
-    let (name, _) = display_header(world, units, reference, bundle);
+    let (name, _) = display_header(world, units, building, bundle);
     let mut height = 10.0 * scale + header_height(&name, scale, metrics);
     if !consumption.displayed_for_team() {
         return height;
@@ -109,7 +146,7 @@ pub fn height(
     height += bars.height(scale);
     height += consumption.height(scale, bundle, metrics);
     if displays_flow(world, &building.block) {
-        if let Some(items) = flow_items(world, units, reference) {
+        if let Some(items) = flow_items(world, units, &building.reference) {
             height += world
                 .items
                 .iter()
@@ -139,6 +176,10 @@ pub fn height(
             );
         }
     }
+    if let Some(label) = pad_label {
+        height += 2.0 * PAD_LABEL_PADDING * scale
+            + metrics.wrapped_height(label, FontKind::Default, scale, PAD_LABEL_WIDTH * scale);
+    }
     height
 }
 
@@ -167,8 +208,8 @@ pub fn draw(
     list: &mut DrawList,
     world: &World,
     units: &UnitWorld,
-    reference: &BuildingRef,
-    player_team: TeamId,
+    building: &Building,
+    pad_label: Option<String>,
     network_active: bool,
     bars: &mut super::building_bars::BuildingBars,
     consumption: &mut super::building_consumption::BuildingConsumption,
@@ -181,8 +222,7 @@ pub fn draw(
     bar_top_width: f32,
     environment_attributes: &crate::world::blocks::Attributes,
 ) {
-    let building = world.resolve_building_ref(units, reference, None);
-    let (name, header_icon) = display_header(world, units, reference, bundle);
+    let (name, header_icon) = display_header(world, units, building, bundle);
     let x = bounds.x + 5.0 * scale;
     let mut y = bounds.y + bounds.height - 5.0 * scale;
     list.color = WHITE;
@@ -206,7 +246,7 @@ pub fn draw(
         list,
         world,
         units,
-        reference,
+        &building.reference,
         Bounds::new(x, y - bar_height, bounds.width - 10.0 * scale, bar_height),
         scale,
         bundle,
@@ -232,7 +272,7 @@ pub fn draw(
     if displays_flow(world, &building.block) {
         let suffix = bundle.get("unit.persecond").unwrap();
         let row_height = (32.0 * scale).max(metrics.line_height(FontKind::Default, scale));
-        if let Some(items) = flow_items(world, units, reference) {
+        if let Some(items) = flow_items(world, units, &building.reference) {
             for item in &world.items {
                 if items.has_flow_item(item.id) {
                     let region = item.ui_icon.as_ref().unwrap();
@@ -281,15 +321,29 @@ pub fn draw(
     if network_active {
         if let Some(last) = &building.last_accessed {
             list.color = WHITE;
+            let text = bundle.format("lastaccessed", &[last]);
+            let height = metrics.wrapped_height(&text, FontKind::Default, scale, 260.0 * scale);
             list.text_wrapped(
-                bundle.format("lastaccessed", &[last]),
+                text,
                 [x, y],
                 260.0 * scale,
                 scale,
                 align::LEFT | align::TOP,
                 FontKind::Default,
             );
+            y -= height;
         }
     }
     list.color = WHITE;
+    if let Some(label) = pad_label {
+        let padding = PAD_LABEL_PADDING * scale;
+        list.text_wrapped(
+            label,
+            [x + padding, y - padding],
+            PAD_LABEL_WIDTH * scale,
+            scale,
+            align::LEFT | align::TOP,
+            FontKind::Default,
+        );
+    }
 }

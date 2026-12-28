@@ -1379,10 +1379,15 @@ impl Application {
         self.ui.placement.draw_building_hover(
             &mut self.draw_list,
             self.desktop_input.handler.block.as_ref(),
-            &self.logic,
+            &CampaignView {
+                logic: &self.logic,
+                planets: &self.planets,
+                presets: &self.sector_presets,
+                tree: &self.tech_tree,
+                bundle: &self.ui.bundle,
+            },
             self.logic.players.player(self.local_player_id).team,
             self.net.active(),
-            &self.ui.bundle,
             &self.ui.styles,
             self.native.as_ref().unwrap().renderer.font_metrics(),
             mindustry::graphics::draw::RegionSource::region(
@@ -1390,8 +1395,7 @@ impl Application {
                 "bar-top",
             )
             .width,
-            &self.planets,
-            &self.sector_presets,
+            self.native.as_ref().unwrap().renderer.content_icons(),
         );
         self.ui
             .config

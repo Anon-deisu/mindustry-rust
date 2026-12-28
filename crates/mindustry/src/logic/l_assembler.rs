@@ -238,8 +238,8 @@ impl LAssembler {
                 interrupt: self.var(&f[1]),
             },
             "weathersense" => LInstruction::WeatherSense {
-                result: self.var(&f[0]),
                 weather: self.var(&f[1]),
+                result: self.var(&f[0]),
             },
             "weatherset" => LInstruction::WeatherSet {
                 weather: self.var(&f[0]),
@@ -256,23 +256,14 @@ impl LAssembler {
                 pierce: self.var(&f[7]),
                 effect: self.var(&f[8]),
             },
-            "setrule" => {
-                let rule = super::LogicRule::from_name(&f[0]).unwrap();
-                if matches!(rule, super::LogicRule::Ban | super::LogicRule::Unban) {
-                    return Err(AssembleError::UnimplementedInstruction(format!(
-                        "setrule {}",
-                        f[0]
-                    )));
-                }
-                LInstruction::SetRule {
-                    rule,
-                    value: self.var(&f[1]),
-                    p1: self.var(&f[2]),
-                    p2: self.var(&f[3]),
-                    p3: self.var(&f[4]),
-                    p4: self.var(&f[5]),
-                }
-            }
+            "setrule" => LInstruction::SetRule {
+                rule: super::LogicRule::from_name(&f[0]).unwrap(),
+                value: self.var(&f[1]),
+                p1: self.var(&f[2]),
+                p2: self.var(&f[3]),
+                p3: self.var(&f[4]),
+                p4: self.var(&f[5]),
+            },
             "playsound" => LInstruction::PlaySound {
                 positional: self.var(&f[0]),
                 id: self.var(&f[1]),
@@ -291,7 +282,7 @@ impl LAssembler {
                 p3: self.var(&f[4]),
             },
             "makemarker" => LInstruction::MakeMarker {
-                kind: self.var(&f[0]),
+                kind: Rc::from(f[0].as_str()),
                 id: self.var(&f[1]),
                 x: self.var(&f[2]),
                 y: self.var(&f[3]),

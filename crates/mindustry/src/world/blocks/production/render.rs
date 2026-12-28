@@ -166,6 +166,7 @@ impl ProductionRuntime {
                     total_progress,
                     cons_timer,
                     liquid_drop,
+                    ..
                 } = state
                 else {
                     unreachable!()

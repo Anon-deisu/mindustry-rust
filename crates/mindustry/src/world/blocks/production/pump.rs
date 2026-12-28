@@ -74,14 +74,20 @@ impl PumpBuild {
         &mut self,
         floors: impl IntoIterator<Item = (Option<ContentId>, f32)>,
     ) {
-        self.amount = 0.0;
-        self.liquid_drop = None;
+        (self.liquid_drop, self.amount) = Self::scan_floors(floors);
+    }
+    pub(super) fn scan_floors(
+        floors: impl IntoIterator<Item = (Option<ContentId>, f32)>,
+    ) -> (Option<ContentId>, f32) {
+        let mut amount = 0.0;
+        let mut drop = None;
         for (liquid, multiplier) in floors {
             if let Some(liquid) = liquid {
-                self.liquid_drop = Some(liquid);
-                self.amount += multiplier;
+                drop = Some(liquid);
+                amount += multiplier;
             }
         }
+        (drop, amount)
     }
     pub fn should_consume(&self, definition: &Block) -> bool {
         self.liquid_drop.is_some_and(|liquid| {

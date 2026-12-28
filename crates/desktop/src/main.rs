@@ -870,7 +870,7 @@ impl Application {
             .stage_settings("uiicons", &mut self.ui.settings.settings)
             .await?;
         renderer.load_content_icons(&self.config.assets)?;
-        renderer.prepare_icons(&["warning", "cancel", "adminSmall", "download", "upload"])?;
+        renderer.prepare_icons(&["warning", "cancel", "adminSmall", "download", "upload", "units"])?;
         renderer.prepare_effect_regions()?;
         renderer.prepare_large_icons(
             mindustry::ui::dialogs::planet_dialog::PlanetDialog::projection_icon_names(),
