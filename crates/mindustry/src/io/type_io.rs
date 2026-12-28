@@ -290,7 +290,8 @@ pub fn read_object_net<R: Read>(
     registry: &crate::content::ContentRegistry,
     tech_node_exists: &impl Fn(crate::ctype::ContentKey) -> io::Result<bool>,
 ) -> io::Result<Object> {
-    let object = read_object(input)?;
+    // Generated CallPacket.handled() uses TypeIO.readObjectSafe for Object fields.
+    let object = read_object_safe(input)?;
     object.validate_block_tech_nodes(&world.blocks)?;
     let mut object = object.resolve_blocks(&world.blocks, Some);
     resolve_object_content(&mut object, registry, &world.blocks, tech_node_exists)?;

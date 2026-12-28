@@ -168,6 +168,7 @@ impl Unit {
     ) -> std::io::Result<()> {
         use crate::{
             arc::math::Mathf,
+            net::construction_calls,
             world::{
                 blocks::{
                     construct_block::{ConstructActor, ConstructRuntime},
@@ -402,18 +403,18 @@ impl Unit {
                             },
                         );
                         drop(current);
-                        Build::begin_place(
+                        construction_calls::begin_place(
                             world,
                             &mut crate::entities::UnitCombatAccess::new(units),
-                            Some(actor.clone()),
+                            combat,
+                            frame,
+                            Some(&actor.unit),
                             result,
                             self.team,
                             x,
                             y,
                             rotation,
                             config,
-                            combat,
-                            frame,
                             Some(self),
                         )?;
                         current = current_handle.borrow_mut();
@@ -451,15 +452,15 @@ impl Unit {
             {
                 let (x, y) = (current.x, current.y);
                 drop(current);
-                Build::begin_break(
+                construction_calls::begin_break(
                     world,
                     &mut crate::entities::UnitCombatAccess::new(units),
-                    Some(actor.clone()),
+                    combat,
+                    frame,
+                    Some(&actor.unit),
                     self.team,
                     x,
                     y,
-                    combat,
-                    frame,
                     Some(self),
                 )?;
                 current = current_handle.borrow_mut();

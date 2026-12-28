@@ -5,7 +5,7 @@ use crate::{
     core::World,
     core::runtime_context::UnitFrameContext,
     ctype::ContentRef,
-    entities::{CombatWorld, UnitCombatAccess, UnitWorld},
+    entities::{CombatWorld, UnitCombatAccess, UnitRef, UnitWorld},
     game::{GameState, Teams, fog_control::FogControl, team::DERELICT},
     world::{Block, TILE_SIZE, edges, meta::VisibilityContext},
 };
@@ -457,7 +457,7 @@ impl Build {
     pub fn begin_break(
         world: &mut World,
         access: &mut UnitCombatAccess<'_>,
-        actor: Option<super::blocks::construct_block::ConstructActor>,
+        unit: Option<&UnitRef>,
         team: TeamId,
         x: i32,
         y: i32,
@@ -465,7 +465,7 @@ impl Build {
         frame: &mut UnitFrameContext<'_, '_>,
         mut detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<Option<EntityId>> {
-        use super::blocks::construct_block::{ConstructEvent, ConstructRuntime};
+        use super::blocks::construct_block::ConstructRuntime;
         let valid = {
             let visibility = crate::core::logic::frame_build_visibility(world, frame);
             let environment =
@@ -485,14 +485,13 @@ impl Build {
         let health_fraction = tile
             .build_id()
             .map_or(1.0, |id| world.buildings[&id].healthf());
-        let builder = actor.as_ref().map(|a| a.id);
         if world.resolve_block(&previous).instant_deconstruct {
             let tile = world.tile_ref_at(position).unwrap();
             ConstructRuntime::deconstruct_finish_ref(
                 world,
                 &tile,
                 previous,
-                actor.as_ref().map(|actor| actor.unit.clone()),
+                unit.cloned(),
                 combat,
                 access,
                 frame,
@@ -523,7 +522,7 @@ impl Build {
             &mut crate::game::event_type::BlockBuildBeginEvent {
                 tile: event_tile,
                 team,
-                unit: actor.as_ref().map(|actor| actor.unit.clone()),
+                unit: unit.cloned(),
                 breaking: true,
             },
             detached.as_deref_mut(),
@@ -536,7 +535,7 @@ impl Build {
     pub fn begin_place(
         world: &mut World,
         access: &mut UnitCombatAccess<'_>,
-        actor: Option<super::blocks::construct_block::ConstructActor>,
+        unit: Option<&UnitRef>,
         result: ContentRef,
         team: TeamId,
         x: i32,
@@ -569,7 +568,7 @@ impl Build {
         }
         let original_tile = world.raw_tile(x, y).object_ref();
         let position = original_tile.pos();
-        let builder = actor.as_ref().map(|a| a.id);
+        let builder = unit.map(UnitRef::id);
         if let Some(existing) = world.build(x, y) {
             let id = existing.id;
             if existing.team == team
@@ -622,7 +621,7 @@ impl Build {
                     &mut crate::game::event_type::BlockBuildEndEvent {
                         tile: original_tile.clone(),
                         team,
-                        unit: actor.as_ref().map(|actor| actor.unit.clone()),
+                        unit: unit.cloned(),
                         breaking: false,
                         config: repaired_config,
                     },
@@ -669,7 +668,7 @@ impl Build {
                 &mut crate::game::event_type::BlockBuildBeginEvent {
                     tile: event_tile.clone(),
                     team,
-                    unit: actor.as_ref().map(|actor| actor.unit.clone()),
+                    unit: unit.cloned(),
                     breaking: false,
                 },
                 detached.as_deref_mut(),
@@ -680,8 +679,8 @@ impl Build {
                 world,
                 &event_tile,
                 result,
-                actor.map(|actor| actor.unit),
-                rotation,
+                unit.cloned(),
+                rotation as i8 as i32,
                 team,
                 config,
                 combat,
@@ -724,7 +723,7 @@ impl Build {
             &mut crate::game::event_type::BlockBuildBeginEvent {
                 tile: event_tile.clone(),
                 team,
-                unit: actor.as_ref().map(|actor| actor.unit.clone()),
+                unit: unit.cloned(),
                 breaking: false,
             },
             detached.as_deref_mut(),
