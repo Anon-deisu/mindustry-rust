@@ -20,6 +20,7 @@ pub mod status_comp;
 pub mod tank_comp;
 pub mod target_dummy_comp;
 pub mod timed_comp;
+pub mod timer_comp;
 pub mod unit_comp;
 pub mod underwater_move_comp;
 pub mod vel_comp;

@@ -208,6 +208,10 @@ impl Bullet {
             trail: None,
         }
     }
+    /// TimerComp.timer over this bullet's six retained interval slots.
+    pub fn timer(&mut self, index: usize, interval: f32, time: f32) -> bool {
+        super::timer_comp::timer(&mut self.timers, index, interval, time)
+    }
     pub fn add(
         &mut self,
         definition: &BulletType,

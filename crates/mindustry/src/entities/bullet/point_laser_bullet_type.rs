@@ -260,11 +260,7 @@ fn fslope(bullet: &Bullet) -> f32 {
 }
 
 fn timer(bullet: &mut Bullet, index: usize, interval: f32, time: f32) -> bool {
-    let due = time - bullet.timers[index] >= interval || time < bullet.timers[index];
-    if due {
-        bullet.timers[index] = time;
-    }
-    due
+    bullet.timer(index, interval, time)
 }
 
 impl std::ops::Deref for PointLaserBulletType {

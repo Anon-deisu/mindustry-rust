@@ -238,11 +238,7 @@ impl Building {
         }
     }
     pub fn timer(&mut self, index: usize, interval: f32, time: f32) -> bool {
-        let triggered = time - self.timers[index] >= interval || time < self.timers[index];
-        if triggered {
-            self.timers[index] = time;
-        }
-        triggered
+        crate::entities::comp::timer_comp::timer(&mut self.timers, index, interval, time)
     }
     pub fn handle_item(&mut self, item: ContentId) {
         self.items.as_mut().unwrap().add(item, 1);

@@ -359,10 +359,8 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
     ) -> std::io::Result<()> {
         if let Some(id) = definition.interval_bullet {
             if bullet.time >= definition.interval_delay
-                && (self.world.time - bullet.timers[2] >= definition.bullet_interval
-                    || self.world.time < bullet.timers[2])
+                && bullet.timer(2, definition.bullet_interval, self.world.time)
             {
-                bullet.timers[2] = self.world.time;
                 let rotation = bullet.rotation();
                 for i in 0..definition.interval_bullets {
                     let angle = rotation
@@ -1267,10 +1265,8 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         }
         if definition.trail_interval > 0.0
             && can_spawn
-            && (self.world.time - bullet.timers[0] >= definition.trail_interval
-                || self.world.time < bullet.timers[0])
+            && bullet.timer(0, definition.trail_interval, self.world.time)
         {
-            bullet.timers[0] = self.world.time;
             self.trail_effect(bullet, definition);
         }
         self.update_bullet_interval(bullet, definition)?;
@@ -1288,10 +1284,8 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         if let BulletDefinition::Flak(flak) = &subtype {
             if bullet.time >= flak.flak_delay
                 && bullet.fdata >= 0.0
-                && (self.world.time - bullet.timers[2] >= flak.flak_interval
-                    || self.world.time < bullet.timers[2])
+                && bullet.timer(2, flak.flak_interval, self.world.time)
             {
-                bullet.timers[2] = self.world.time;
                 let units = &self.units;
                 let rect = crate::arc::math::geom::Rect::new(
                     bullet.x - flak.explode_range,

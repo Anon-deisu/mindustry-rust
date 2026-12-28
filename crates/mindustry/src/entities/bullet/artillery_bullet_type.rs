@@ -44,8 +44,7 @@ impl ArtilleryBulletType {
     ) {
         let slope = Mathf::slope(bullet.fin());
         let interval = (3.0 + slope * 2.0) * self.trail_mult;
-        if time - bullet.timers[0] >= interval || time < bullet.timers[0] {
-            bullet.timers[0] = time;
+        if bullet.timer(0, interval, time) {
             effect(
                 &self.trail_effect,
                 bullet.x,

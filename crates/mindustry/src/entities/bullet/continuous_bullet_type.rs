@@ -81,11 +81,7 @@ impl ContinuousBulletType {
         if !self.continuous {
             return false;
         }
-        let due = time - bullet.timers[1] >= self.damage_interval || time < bullet.timers[1];
-        if due {
-            bullet.timers[1] = time;
-        }
-        due
+        bullet.timer(1, self.damage_interval, time)
     }
 
     /// Reads the original owner only when timescaleDamage is enabled, then
