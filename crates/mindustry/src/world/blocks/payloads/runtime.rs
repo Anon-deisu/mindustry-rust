@@ -679,8 +679,12 @@ impl PayloadRuntime {
             _ => return None,
         };
         if !loader.dynamic_power_active {
-            let power = blocks.resolve(&building.block).cons_power.as_ref()?;
-            return Some(power.power().requested_power(building, state.should_consume()));
+            let power = blocks.resolve(&building.block).cons_power.as_ref();
+            return Some(
+                power.map_or(0.0, |power| {
+                    power.power().requested_power(building, state.should_consume())
+                }),
+            );
         }
         Some(loader.power_usage(state, blocks))
     }

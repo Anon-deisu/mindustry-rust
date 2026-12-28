@@ -186,7 +186,7 @@ fn read_declared_with_dynamic_power(
                     Some(first) => first.to_lowercase().collect::<String>() + chars.as_str(),
                     None => String::new(),
                 };
-                if normalized == "powerDynamic" {
+                if matches!(normalized.as_str(), "powerDynamic" | "consumePowerDynamic") {
                     if dynamic_power.is_some_and(|consumer| block.has_consumer(consumer)) {
                         block.remove_consumer_ref(dynamic_power.unwrap());
                     }
