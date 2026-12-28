@@ -296,6 +296,8 @@ pub struct Ui {
     pub system_locale: String,
     pub error_message: notifications::ErrorMessage,
     pub info_fades: Vec<notifications::InfoFade>,
+    /// Graphics.getSafeInsets: left, right, top, bottom in physical pixels, before UI padding.
+    pub safe_insets: [i32; 4],
     viewport: [f32; 2],
     scale: f32,
 }
@@ -616,29 +618,29 @@ impl Ui {
         &mut self,
         event: UiInput,
         bindings: &crate::input::binding::KeyBindings,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
     ) -> Vec<UiAction> {
         if let Some(actions) = self.input_overlay(&event) {
             return actions;
         }
-        let commands = if let UiInput::KeyBindingEvent(key) = event {
-            self.controls.capture_key(key)
-        } else {
-            self.controls.input(event, bindings, &self.bundle)
-        };
-        commands
-            .into_iter()
-            .map(UiAction::ControlsCommand)
-            .collect()
+        self.controls
+            .prepare_search(&self.styles, assets, self.menu.platform.mobile, metrics);
+        self.controls.input(event, bindings, &self.bundle, metrics)
     }
     pub fn draw_controls(
-        &self,
+        &mut self,
         list: &mut DrawList,
         bindings: &crate::input::binding::KeyBindings,
+        metrics: &impl element::TextMetrics,
+        assets: &impl menu_builder::MenuAssetSource,
     ) {
         if self.controls.shown {
             list.z = crate::graphics::Layer::MAX + 1.0;
             self.controls
-                .draw(list, &self.bundle, &self.styles, bindings);
+                .prepare_search(&self.styles, assets, self.menu.platform.mobile, metrics);
+            self.controls
+                .draw(list, &self.bundle, &self.styles, bindings, metrics);
         }
     }
     fn input_overlay(&mut self, event: &UiInput) -> Option<Vec<UiAction>> {
@@ -854,6 +856,11 @@ impl Ui {
                     return Vec::new();
                 }
             };
+            if actions.iter().any(|action| {
+                matches!(action, UiAction::SettingsChanged(change) if change.name == "uiEdgePadding")
+            }) {
+                self.update_margins();
+            }
             if actions.contains(&UiAction::SettingsCommand(
                 dialogs::settings_menu_dialog::SettingsCommand::Language,
             )) {
@@ -980,11 +987,33 @@ impl Ui {
             system_locale: "en".into(),
             error_message: notifications::ErrorMessage::default(),
             info_fades: Vec::new(),
+            safe_insets: [0; 4],
             viewport: [0.0, 0.0],
             scale: 1.0,
         }
     }
+    /// UI.updateMargins. The settings slider updates the scene without firing ResizeEvent.
+    pub fn update_margins(&mut self) {
+        let [width, height] = self.viewport;
+        let [left, right, top, bottom] = self.safe_insets;
+        let padding = (self.settings.settings.get_int("uiEdgePadding") as f32 * self.scale) as i32;
+        let (horizontal, vertical) = if height > width {
+            (0, padding)
+        } else {
+            (padding, 0)
+        };
+        let platform = &mut self.menu.platform;
+        platform.margin_left = (left + horizontal) as f32;
+        platform.margin_right = (right + horizontal) as f32;
+        platform.margin_top = (top + vertical) as f32;
+        platform.margin_bottom = (bottom + vertical) as f32;
+        self.hud.set_mobile_platform(*platform);
+        self.placement.set_margins(*platform);
+    }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        self.viewport = [width, height];
+        self.scale = scale;
+        self.update_margins();
         self.tooltips.resize([width, height], scale);
         self.tooltips.offset_y = 19.0
             + if self.menu.platform.mobile {
@@ -1040,8 +1069,6 @@ impl Ui {
         self.load_dialog.resize(width, height, scale);
         self.save_dialog.resize(width, height, scale);
         self.loading.resize(width, height, scale);
-        self.viewport = [width, height];
-        self.scale = scale;
     }
     pub fn set_contributors(&mut self, text: &str) {
         self.about.set_contributors(text);

@@ -133,6 +133,7 @@ pub struct HudFragment {
     margin_left: f32,
     margin_top: f32,
     margin_right: f32,
+    margin_bottom: f32,
     pub network_active: bool,
     pub network_server: bool,
     pub player_admin: bool,
@@ -162,6 +163,7 @@ impl Default for HudFragment {
             margin_left: 0.0,
             margin_top: 0.0,
             margin_right: 0.0,
+            margin_bottom: 0.0,
             network_active: false,
             network_server: false,
             player_admin: false,
@@ -213,6 +215,13 @@ impl HudFragment {
         self.margin_left = platform.margin_left;
         self.margin_top = platform.margin_top;
         self.margin_right = platform.margin_right;
+        self.margin_bottom = platform.margin_bottom;
+    }
+    fn center(&self) -> [f32; 2] {
+        [
+            (self.width + self.margin_left - self.margin_right) / 2.0,
+            (self.height + self.margin_bottom - self.margin_top) / 2.0,
+        ]
     }
     pub fn mobile_bar(&self) -> Bounds {
         Bounds::new(
@@ -341,7 +350,7 @@ impl HudFragment {
         let top = if self.mobile {
             self.mobile_bar().y - 4.0 * self.scale
         } else {
-            self.height
+            self.height - self.margin_top
         };
         let height = 84.0 * self.scale;
         Bounds::new(
@@ -614,11 +623,19 @@ impl HudFragment {
                 FontKind::Outline,
             );
         }
+        super::menu_fragment::draw_side_gutters(
+            list,
+            self.width,
+            self.height,
+            self.scale,
+            self.margin_left,
+            self.margin_right,
+        );
         if self.shown() && logic.state.is_paused() && self.waiting_for_players {
             list.color = WHITE;
             list.text(
                 bundle.resolve("@waiting.players"),
-                [self.width / 2.0, self.height / 2.0],
+                self.center(),
                 self.scale,
                 0.0,
                 align::CENTER,
@@ -629,7 +646,10 @@ impl HudFragment {
             list.color = alpha(WHITE, self.hud_alpha);
             list.text(
                 label_text(bundle, &self.hud_text),
-                [self.width / 2.0, self.height - 70.0 * self.scale],
+                [
+                    self.center()[0],
+                    self.height - self.margin_top - 70.0 * self.scale,
+                ],
                 self.scale,
                 0.0,
                 align::CENTER,
@@ -662,7 +682,7 @@ impl HudFragment {
             list.color = alpha(color, self.near_alpha);
             list.text(
                 bundle.resolve("@nearpoint"),
-                [self.width / 2.0, self.height / 2.0],
+                self.center(),
                 self.scale,
                 0.0,
                 align::CENTER,
@@ -678,7 +698,7 @@ impl HudFragment {
             list.color = WHITE;
             list.text(
                 bundle.resolve("@saving"),
-                [self.width / 2.0, 0.0],
+                [self.center()[0], self.margin_bottom],
                 self.scale,
                 0.0,
                 align::BOTTOM,
@@ -726,5 +746,53 @@ mod hud_text_tests {
             assert_eq!(hud.hud_alpha, 0.0);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod margin_tests {
+    use crate::{
+        arc::settings::SettingValue,
+        content::Blocks,
+        ctype::{Content, ContentType},
+        ui::{Bundle, Ui, UiAction, UiInput, dialogs::settings_menu_dialog::SettingsMenuDialog},
+    };
+
+    #[test]
+    fn ui_edge_padding_tracks_loaded_settings_slider_and_resize() {
+        let bundle = Bundle::default();
+        let mut settings = SettingsMenuDialog::new(&bundle);
+        settings.settings.put("uiEdgePadding", SettingValue::Int(7));
+        settings.loaded();
+        let stone = Content::new(Blocks::STONE, ContentType::Block).reference();
+        let mut ui = Ui::new(bundle, String::new(), stone, settings);
+        ui.resize(1200.0, 800.0, 1.5);
+        assert_eq!(ui.hud.skip_bounds().x, 10.0 + 289.0 * 1.5);
+        assert_eq!(ui.hud.skip_bounds().y, 800.0 - 84.0 * 1.5);
+        let frame = ui.placement.frame();
+        assert_eq!((frame.x + frame.width, frame.y), (1190.0, 0.0));
+
+        ui.settings.change("uiEdgePadding", SettingValue::Int(15));
+        ui.update_margins();
+        ui.update_margins();
+        let frame = ui.placement.frame();
+        assert_eq!(frame.x + frame.width, 1178.0);
+        assert_eq!(ui.hud.skip_bounds().x, 22.0 + 289.0 * 1.5);
+        ui.menu.input(UiInput::PointerMoved { x: 1180.0, y: 5.0 });
+        ui.menu.input(UiInput::PointerDown);
+        assert!(ui.menu.input(UiInput::PointerUp).is_empty());
+
+        ui.resize(800.0, 1200.0, 1.25);
+        let frame = ui.placement.frame();
+        assert_eq!((frame.x + frame.width, frame.y), (800.0, 18.0));
+        assert_eq!(ui.hud.skip_bounds().x, 289.0 * 1.25);
+        assert_eq!(ui.hud.skip_bounds().y, 1200.0 - 18.0 - 84.0 * 1.25);
+        ui.menu.input(UiInput::PointerMoved { x: 795.0, y: 19.0 });
+        ui.menu.input(UiInput::PointerDown);
+        assert_eq!(ui.menu.input(UiInput::PointerUp), [UiAction::Discord]);
+
+        ui.resize(800.0, 800.0, 1.0);
+        assert_eq!(ui.hud.skip_bounds().x, 15.0 + 289.0);
+        assert_eq!(ui.placement.frame().y, 0.0);
     }
 }

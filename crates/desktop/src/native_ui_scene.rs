@@ -118,8 +118,10 @@ impl Application {
             return Ok(Some((self.ui.input(event), Vec::new())));
         }
         if self.ui.controls.shown {
+            let renderer = &self.native.as_ref().unwrap().renderer;
             return Ok(Some((
-                self.ui.input_controls(event, &self.bindings),
+                self.ui
+                    .input_controls(event, &self.bindings, renderer.font_metrics(), renderer),
                 Vec::new(),
             )));
         }
@@ -1011,7 +1013,12 @@ impl Application {
                 self.logic.time.global_time,
             );
         }
-        self.ui.draw_controls(&mut self.draw_list, &self.bindings);
+        self.ui.draw_controls(
+            &mut self.draw_list,
+            &self.bindings,
+            native.renderer.font_metrics(),
+            &native.renderer,
+        );
         self.ui.draw_rules_content(&mut self.draw_list, &self.logic);
         if self.ui.database.shown {
             let visibility = super::visibility(&self.logic);

@@ -76,6 +76,23 @@ impl Default for MenuPlatform {
     }
 }
 
+/// MenuFragment and HudFragment paint the side insets in full screen coordinates.
+pub(super) fn draw_side_gutters(
+    list: &mut DrawList,
+    width: f32,
+    height: f32,
+    scale: f32,
+    left: f32,
+    right: f32,
+) {
+    if left > 0.0 {
+        list.nine_patch("pane-right", [0.0, 0.0, left, height], scale);
+    }
+    if right > 0.0 {
+        list.nine_patch("pane-left", [width - right, 0.0, right, height], scale);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MenuTarget {
     Button(u64),
@@ -577,25 +594,14 @@ impl MenuFragment {
         if self.platform.mobile {
             list.color = WHITE;
             let p = self.platform;
-            if p.margin_left > 0.0 {
-                list.nine_patch(
-                    "pane-right",
-                    [0.0, 0.0, p.margin_left, self.height],
-                    self.scale,
-                );
-            }
-            if p.margin_right > 0.0 {
-                list.nine_patch(
-                    "pane-left",
-                    [
-                        self.width - p.margin_right,
-                        0.0,
-                        p.margin_right,
-                        self.height,
-                    ],
-                    self.scale,
-                );
-            }
+            draw_side_gutters(
+                list,
+                self.width,
+                self.height,
+                self.scale,
+                p.margin_left,
+                p.margin_right,
+            );
             if p.margin_bottom > 0.0 {
                 list.nine_patch(
                     "pane-top",

@@ -414,6 +414,10 @@ impl Default for PlacementFragment {
     }
 }
 impl PlacementFragment {
+    pub(crate) fn set_margins(&mut self, platform: super::menu_fragment::MenuPlatform) {
+        self.margin_right = platform.margin_right;
+        self.margin_bottom = platform.margin_bottom;
+    }
     pub fn set_mobile_input(
         &mut self,
         mobile_input: bool,
@@ -425,8 +429,7 @@ impl PlacementFragment {
     ) {
         self.mobile_input = mobile_input;
         self.shown = shown;
-        self.margin_right = platform.margin_right;
-        self.margin_bottom = platform.margin_bottom;
+        self.set_margins(platform);
         if shown && platform.mobile && handler.command_mode {
             let panel = self.command_panel.get_or_insert_with(CommandPanel::default);
             panel.pressed = pressed;

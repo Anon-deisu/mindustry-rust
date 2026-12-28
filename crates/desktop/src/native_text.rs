@@ -58,6 +58,7 @@ impl super::Application {
                 self.ui.logic_dialog.cancel_native_repeat(old);
                 self.ui.message_config.cancel_native_repeat(old);
                 self.ui.settings.cancel_native_repeat(old);
+                self.ui.controls.cancel_native_repeat(old);
                 self.ui.editor.locales.cancel_native_repeat(old);
                 self.ui.editor.sector_generate.cancel_native_repeat(old);
                 self.ui.editor_maps.cancel_native_repeat(old);
@@ -84,16 +85,16 @@ impl super::Application {
 
     fn native_text_field_id(&self) -> Option<u64> {
         let ui = &self.ui;
-        if ui.loading.captures_input()
-            || ui.error_message.text.is_some()
-            || ui.menus.shown()
-            || ui.controls.shown
-            || ui.difficulty_guide.shown
-            || ui.effects.shown
-        {
+        if ui.loading.captures_input() || ui.error_message.text.is_some() || ui.menus.shown() {
             return None;
         }
-        if self.ui_actions.map_processors.icon_select.shown {
+        if ui.controls.shown {
+            return ui.controls.focused_text_field_id();
+        }
+        if ui.difficulty_guide.shown
+            || ui.effects.shown
+            || self.ui_actions.map_processors.icon_select.shown
+        {
             return None;
         }
         if ui.logic_dialog.shown {

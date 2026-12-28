@@ -15,7 +15,6 @@ use mindustry::{
             palette_dialog::PLAYER_COLORS,
             settings_menu_dialog::{SettingsMenuDialog, SettingsPlatform},
         },
-        fragments::menu_fragment::MenuPlatform,
     },
 };
 use std::{fs, io, path::PathBuf};
@@ -221,33 +220,11 @@ impl Launch {
 }
 
 impl Drawable {
-    fn menu_platform(self, edge_padding: f32) -> MenuPlatform {
-        let [mut left, mut right, mut top, mut bottom] = self.safe_insets;
-        let padding = edge_padding as i32;
-        if self.height > self.width {
-            top += padding;
-            bottom += padding;
-        } else {
-            left += padding;
-            right += padding;
-        }
-        MenuPlatform {
-            mobile: true,
-            ios: true,
-            margin_left: left as f32,
-            margin_right: right as f32,
-            margin_top: top as f32,
-            margin_bottom: bottom as f32,
-            ..MenuPlatform::default()
-        }
-    }
-
     pub(crate) fn resize_ui(self, ui: &mut Ui, base_scale: f32) {
-        let settings = &ui.settings.settings;
-        let scale = base_scale * settings.get_int("uiscale").max(25) as f32 / 100.0;
-        let platform = self.menu_platform(settings.get_int("uiEdgePadding") as f32 * scale);
-        ui.menu.platform = platform;
-        ui.hud.set_mobile_platform(platform);
+        let scale = base_scale * ui.settings.settings.get_int("uiscale").max(25) as f32 / 100.0;
+        ui.menu.platform.mobile = true;
+        ui.menu.platform.ios = true;
+        ui.safe_insets = self.safe_insets;
         ui.resize(self.width as f32, self.height as f32, scale);
     }
 }
@@ -267,8 +244,19 @@ mod tests {
             safe_insets: [0, 0, 141, 102],
             gl30: true,
         };
-        let menu = portrait.menu_platform(10.5);
+        let bundle = Bundle::default();
+        let mut settings = SettingsMenuDialog::new(&bundle);
+        settings.settings.put("uiEdgePadding", SettingValue::Int(7));
+        let stone = mindustry::ctype::Content::new(
+            mindustry::content::Blocks::STONE,
+            mindustry::ctype::ContentType::Block,
+        );
+        let mut ui = Ui::new(bundle, String::new(), stone.reference(), settings);
+        portrait.resize_ui(&mut ui, 1.5);
+        let menu = ui.menu.platform;
         assert!(menu.mobile && menu.ios);
+        assert_eq!(ui.placement.frame().y, 112.0);
+        assert_eq!(ui.hud.mobile_bar().y, 2532.0 - 151.0 - 65.0 * 1.5);
         assert_eq!(
             (menu.margin_top, menu.margin_bottom, menu.margin_left),
             (151.0, 112.0, 0.0)
@@ -279,10 +267,17 @@ mod tests {
             safe_insets: [141, 141, 0, 63],
             ..portrait
         };
-        let menu = landscape.menu_platform(10.5);
+        landscape.resize_ui(&mut ui, 1.5);
+        let menu = ui.menu.platform;
+        assert_eq!(ui.hud.mobile_bar().x, 151.0);
+        assert_eq!(ui.placement.frame().y, 63.0);
         assert_eq!(
             (menu.margin_left, menu.margin_right, menu.margin_bottom),
             (151.0, 151.0, 63.0)
         );
+        ui.settings.change("uiEdgePadding", SettingValue::Int(0));
+        ui.update_margins();
+        assert_eq!(ui.hud.mobile_bar().x, 141.0);
+        assert_eq!(ui.placement.frame().y, 63.0);
     }
 }

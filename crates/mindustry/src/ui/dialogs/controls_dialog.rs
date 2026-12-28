@@ -3,14 +3,18 @@
 //! Commands mutate the canonical KeyBindings owner, which persists Arc keybind settings and then
 //! acknowledges the operation. Keyboard, mouse, and wheel capture use the backend's actual Key.
 
+use std::time::{Duration, Instant};
+
 use super::{network_widgets::DialogFrame, settings_menu_dialog::SettingsScroll};
 use crate::{
+    arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldStyle},
     graphics::draw::{DrawList, FontKind, align},
     input::binding::{Binding, BindingValue, Key, KeyBindings},
     ui::{
-        Bundle, Styles, UiInput,
-        element::{Bounds, WHITE, rgba},
+        Bundle, Styles, UiAction, UiInput,
+        element::{Bounds, TextMetrics, WHITE, rgba},
         fonts::icon_code,
+        menu_builder::MenuAssetSource,
     },
 };
 
@@ -59,8 +63,8 @@ pub struct ControlsDialog {
     pub error: Option<String>,
     frame: DialogFrame,
     scroll: SettingsScroll,
-    search_focused: bool,
-    search_selected: bool,
+    search_field: TextField,
+    last_search_click: Option<(Instant, u32)>,
     capture: Option<Capture>,
 }
 
@@ -74,8 +78,8 @@ impl Default for ControlsDialog {
             error: None,
             frame: DialogFrame::default(),
             scroll: SettingsScroll::default(),
-            search_focused: true,
-            search_selected: false,
+            search_field: TextField::default(),
+            last_search_click: None,
             capture: None,
         }
     }
@@ -89,8 +93,9 @@ impl ControlsDialog {
     pub fn show(&mut self) {
         self.shown = true;
         self.search.clear();
-        self.search_focused = true;
-        self.search_selected = false;
+        self.search_field = TextField::default();
+        self.search_field.set_focused(true);
+        self.last_search_click = None;
         self.scroll = SettingsScroll::default();
         self.capture = None;
         self.error = None;
@@ -100,6 +105,35 @@ impl ControlsDialog {
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
         self.scroll.release();
+    }
+
+    fn search_active(&self) -> bool {
+        self.shown && self.capture.is_none() && self.pending.is_none() && self.error.is_none()
+    }
+
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        (self.search_active() && self.search_field.focused())
+            .then(|| self.search_field.instance_id())
+    }
+
+    pub fn cancel_native_repeat(&mut self, field_id: u64) {
+        self.search_field.cancel_native_repeat(field_id);
+    }
+
+    pub(crate) fn prepare_search(
+        &mut self,
+        styles: &Styles,
+        assets: &impl MenuAssetSource,
+        mobile: bool,
+        metrics: &impl TextMetrics,
+    ) {
+        let bounds = self.search_bounds();
+        let field = &mut self.search_field;
+        field.style =
+            TextFieldStyle::from_style(styles.get("defaultField"), assets, self.frame.scale);
+        field.scale = self.frame.scale;
+        field.mobile = mobile;
+        field.set_bounds(bounds, metrics);
     }
 
     /// While true, native input forwards actual key codes rather than text/navigation shortcuts.
@@ -327,10 +361,25 @@ impl ControlsDialog {
         })
     }
 
-    fn activate(&mut self, id: usize, rows: &[Row]) -> Vec<ControlsCommand> {
+    fn activate(
+        &mut self,
+        id: usize,
+        rows: &[Row],
+        metrics: &impl TextMetrics,
+    ) -> Vec<ControlsCommand> {
         match id {
             0 => self.shown = false,
-            1 => self.search_focused = true,
+            1 => {
+                // Arc ClickListener counts taps on the same field within 0.4 seconds.
+                let now = Instant::now();
+                let count = match self.last_search_click {
+                    Some((last, count)) if now - last <= Duration::from_millis(400) => count + 1,
+                    _ => 1,
+                };
+                self.last_search_click = Some((now, count));
+                self.search_field
+                    .text_input(&TextFieldInput::PointerClick { count }, metrics);
+            }
             3 => return self.dispatch(ControlsCommand::ResetBindings),
             MODAL_CANCEL => self.capture = None,
             MODAL_ACCEPT if self.error.is_some() => self.error = None,
@@ -344,7 +393,6 @@ impl ControlsDialog {
                 let Row::Binding(binding) = rows[(id - 10) / 2] else {
                     unreachable!()
                 };
-                self.search_focused = false;
                 if (id - 10) % 2 == 1 {
                     return self.dispatch(ControlsCommand::ResetBinding(binding));
                 }
@@ -363,11 +411,56 @@ impl ControlsDialog {
         input: UiInput,
         bindings: &KeyBindings,
         bundle: &Bundle,
+        metrics: &impl TextMetrics,
+    ) -> Vec<UiAction> {
+        let mut actions = Vec::new();
+        if self.search_active() {
+            if matches!(input, UiInput::PointerDown) {
+                let [x, y] = self.frame.pointer;
+                self.search_field
+                    .input(&UiInput::PointerMoved { x, y }, metrics);
+                if !self.search_field.bounds.contains(x, y) {
+                    self.search_field
+                        .text_input(&TextFieldInput::ImeCancel, metrics);
+                    self.search_field.set_focused(false);
+                }
+            }
+            let response = self.search_field.input(&input, metrics);
+            if response.changed {
+                // KeybindDialog filters committed changes, not the IME candidate.
+                self.search = String::from_utf16_lossy(self.search_field.text_utf16());
+                let content = self.content_height(&self.rows(bundle));
+                self.scroll.resize(self.pane(), content);
+            }
+            for command in response.commands {
+                match command {
+                    TextFieldCommand::Typed(_) => {}
+                    TextFieldCommand::TraverseFocus { .. } => actions.push(
+                        UiAction::TextFieldCommand(TextFieldCommand::OnscreenKeyboard(false)),
+                    ),
+                    command => actions.push(UiAction::TextFieldCommand(command)),
+                }
+            }
+        }
+        actions.extend(
+            self.input_bindings(input, bindings, bundle, metrics)
+                .into_iter()
+                .map(UiAction::ControlsCommand),
+        );
+        actions
+    }
+
+    fn input_bindings(
+        &mut self,
+        input: UiInput,
+        bindings: &KeyBindings,
+        bundle: &Bundle,
+        metrics: &impl TextMetrics,
     ) -> Vec<ControlsCommand> {
         let rows = self.rows(bundle);
         let pane = self.pane();
         let content = self.content_height(&rows);
-        let active = self.capture.is_none() && self.pending.is_none() && self.error.is_none();
+        let active = self.search_active();
         match input {
             UiInput::PointerMoved { x, y } => {
                 if active && self.scroll.drag(self.frame.pointer, [x, y], pane, content, self.frame.scale) {
@@ -381,25 +474,23 @@ impl ControlsDialog {
                     if self.capture.is_some() {
                         return self.capture_key(Key::Escape);
                     }
+                    self.search_field.set_focused(false);
                     self.shown = false;
                 }
             }
             UiInput::PointerDown => {
                 self.frame.pressed = self.hit(&rows, bindings);
-                self.search_selected = false;
                 if active && self.scroll.press(self.frame.pointer, pane, content, self.frame.scale) {
                     self.frame.pressed = None;
                 } else if self.capture.is_some() && self.frame.pressed.is_none() {
                     return self.capture_key(Key::MouseLeft);
-                } else if self.frame.pressed != Some(1) {
-                    self.search_focused = false;
                 }
             }
             UiInput::PointerUp => {
                 self.scroll.release();
                 let pressed = self.frame.pressed.take();
                 if let Some(id) = self.hit(&rows, bindings).filter(|id| Some(*id) == pressed) {
-                    return self.activate(id, &rows);
+                    return self.activate(id, &rows, metrics);
                 }
             }
             UiInput::PointerRightDown if self.capture.is_some() => {
@@ -413,29 +504,6 @@ impl ControlsDialog {
                     return self.capture_key(Key::Scroll);
                 }
                 self.scroll.wheel(amount, pane, content);
-            }
-            UiInput::SelectAll if self.search_focused && active => {
-                self.search_selected = !self.search.is_empty();
-            }
-            UiInput::Text(text) if self.search_focused && active => {
-                if self.search_selected {
-                    self.search.clear();
-                    self.search_selected = false;
-                }
-                self.search
-                    .extend(text.chars().filter(|ch| !ch.is_control()));
-                self.scroll = SettingsScroll::default();
-            }
-            UiInput::KeyBackspace | UiInput::KeyDelete
-                if self.search_focused && active && self.search_selected =>
-            {
-                self.search.clear();
-                self.search_selected = false;
-                self.scroll = SettingsScroll::default();
-            }
-            UiInput::KeyBackspace if self.search_focused && active => {
-                self.search.pop();
-                self.scroll = SettingsScroll::default();
             }
             UiInput::KeyEnter if self.error.is_some() => self.error = None,
             _ => {}
@@ -496,11 +564,12 @@ impl ControlsDialog {
     }
 
     pub fn draw(
-        &self,
+        &mut self,
         list: &mut DrawList,
         bundle: &Bundle,
         styles: &Styles,
         bindings: &KeyBindings,
+        metrics: &impl TextMetrics,
     ) {
         let f = &self.frame;
         f.background(list, bundle, styles, "@keybind.title");
@@ -511,11 +580,7 @@ impl ControlsDialog {
             icon_code("zoom").unwrap(),
             [search.x - 20.0 * f.scale, search.y + search.height / 2.0],
         );
-        f.field(list, search, &self.search, self.search_focused, true);
-        if self.search_selected {
-            list.color = rgba(0xffd37f40);
-            list.rect(search.x, search.y, search.width, search.height);
-        }
+        self.search_field.draw(list, metrics, 1.0);
         let rows = self.rows(bundle);
         list.push_clip(self.pane().rect());
         for (index, row) in rows.iter().enumerate() {

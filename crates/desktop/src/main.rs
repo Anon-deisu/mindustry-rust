@@ -970,7 +970,6 @@ impl Application {
         );
         self.apply_setting("fullscreen")?;
         self.apply_setting("linear")?;
-        self.apply_setting("uiEdgePadding")?;
         if let Some(path) = self.config.map.take() {
             self.play_map(&path, Gamemode::Survival)?;
         }
@@ -1441,11 +1440,6 @@ impl Application {
             return;
         }
         let mut actions = Vec::new();
-        if self.ui.controls.shown {
-            let actions = self.ui.input_controls(event, &self.bindings);
-            self.dispatch_ui_actions(actions, event_loop);
-            return;
-        }
         if self.logic.state.is_game() && !self.ui.has_dialog() {
             let (_, can_withdraw) = self.inventory_access();
             let player = self
@@ -1953,13 +1947,6 @@ impl Application {
         let settings = &self.ui.settings.settings;
         match name {
             "fpscap" => self.fps_cap = settings.get_int("fpscap"),
-            "uiEdgePadding" => {
-                let padding = settings.get_int("uiEdgePadding") as f32;
-                self.ui.menu.platform.margin_top = padding;
-                self.ui.menu.platform.margin_bottom = padding;
-                self.ui.menu.platform.margin_left = padding;
-                self.ui.menu.platform.margin_right = padding;
-            }
             "vsync" => {
                 if let Some(native) = &self.native {
                     native.surface.set_swap_interval(
