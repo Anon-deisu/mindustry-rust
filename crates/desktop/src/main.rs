@@ -75,7 +75,7 @@ use mindustry::{
         BlockRenderer, MenuRenderer, UnitRenderer,
         draw::{DrawList, RegionSource},
     },
-    input::{InputState, Key},
+    input::{Binding, BindingValue, InputState, Key},
     ui::{Bundle, Ui, UiAction, UiInput},
 };
 use renderer::Renderer;
@@ -1045,6 +1045,13 @@ impl Application {
         button: MouseButton,
         event_loop: &ActiveEventLoop,
     ) {
+        let key = mouse_key(button);
+        let capturing = self.ui.wants_key_capture();
+        if state == ElementState::Pressed && !capturing {
+            if let Some(key) = key {
+                self.fullscreen_key_pressed(key, event_loop);
+            }
+        }
         if self.performance_overlay.button(
             self.input.pointer, button, state, &mut self.ui.settings.settings,
         ) {
@@ -1062,11 +1069,11 @@ impl Application {
         let desktop = self.mobile_input.is_none();
         let scene_handled = desktop
             && state == ElementState::Pressed
-            && mouse_key(button).is_some_and(|key| {
+            && key.is_some_and(|key| {
                 self.native_minimap_pointer_down_handled(key)
                     || self.command_scene_pointer_down_handled(key)
             });
-        if let Some(key) = mouse_key(button) {
+        if let Some(key) = key {
             if state == ElementState::Pressed {
                 self.input.key_down(key);
             } else {
@@ -1089,9 +1096,13 @@ impl Application {
             self.ui_input(UiInput::PointerRightUp, event_loop);
         } else if button == MouseButton::Middle && state == ElementState::Pressed {
             self.ui_input(UiInput::PointerMiddleDown, event_loop);
+        } else if desktop && capturing && state == ElementState::Pressed {
+            if let Some(key @ (Key::MouseBack | Key::MouseForward)) = key {
+                self.ui_input(UiInput::KeyBindingEvent(key), event_loop);
+            }
         }
         if desktop {
-            if let Some(key) = mouse_key(button) {
+            if let Some(key) = key {
                 if let Err(error) = self.native_command_pointer_button(state, key, scene_handled) {
                     self.fail(event_loop, error);
                 }
@@ -1178,6 +1189,14 @@ impl Application {
         self.input.scroll += amount;
         self.ui_input(UiInput::Scroll { amount }, event_loop);
     }
+    fn fullscreen_key_pressed(&mut self, key: Key, event_loop: &ActiveEventLoop) {
+        if self.bindings.get(Binding::Fullscreen) == BindingValue::Key(key) {
+            self.ui.settings.settings.toggle("fullscreen");
+            if let Err(error) = self.apply_setting("fullscreen") {
+                self.fail(event_loop, error);
+            }
+        }
+    }
     fn physical_key(
         &mut self,
         code: KeyCode,
@@ -1186,17 +1205,23 @@ impl Application {
         text: Option<&str>,
         event_loop: &ActiveEventLoop,
     ) {
+        let key = key_code(code);
         if state == ElementState::Pressed && self.ui.wants_key_capture() {
-            if let Some(key) = key_code(code) {
-                self.ui_input(UiInput::KeyBindingEvent(key), event_loop);
+            if !repeat {
+                if let Some(key) = key {
+                    self.ui_input(UiInput::KeyBindingEvent(key), event_loop);
+                }
             }
             return;
         }
-        if let Some(key) = key_code(code) {
-            if state == ElementState::Pressed {
-                self.input.key_down(key);
-            } else {
-                self.input.key_up(key);
+        if let Some(key) = key {
+            match state {
+                ElementState::Pressed if !repeat => {
+                    self.input.key_down(key);
+                    self.fullscreen_key_pressed(key, event_loop);
+                }
+                ElementState::Released => self.input.key_up(key),
+                ElementState::Pressed => {}
             }
         }
         let field_focus = self.native_text_focus();
@@ -1330,7 +1355,7 @@ impl Application {
                         | KeyCode::Digit9
                 )
             {
-                if let Some(key) = key_code(code) {
+                if let Some(key) = key {
                     self.ui_input(
                         UiInput::EditorKey {
                             key,
@@ -1366,14 +1391,6 @@ impl Application {
                 KeyCode::ArrowDown => self.ui_input(UiInput::KeyDown, event_loop),
                 KeyCode::Tab => self.ui_input(UiInput::KeyTab, event_loop),
                 KeyCode::F5 => self.ui_input(UiInput::KeyF5, event_loop),
-                KeyCode::F11 => {
-                    let window = &self.native.as_ref().unwrap().window;
-                    window.set_fullscreen(if window.fullscreen().is_some() {
-                        None
-                    } else {
-                        Some(Fullscreen::Borderless(None))
-                    });
-                }
                 _ => {}
             }
         }
@@ -3774,28 +3791,45 @@ fn key_code(code: KeyCode) -> Option<Key> {
         KeyCode::KeyZ => Key::Z,
         KeyCode::KeyU => Key::U,
         KeyCode::KeyY => Key::Y,
-        KeyCode::Digit0 => Key::Num0,
-        KeyCode::Digit1 => Key::Num1,
-        KeyCode::Digit2 => Key::Num2,
-        KeyCode::Digit3 => Key::Num3,
-        KeyCode::Digit4 => Key::Num4,
-        KeyCode::Digit5 => Key::Num5,
-        KeyCode::Digit6 => Key::Num6,
-        KeyCode::Digit7 => Key::Num7,
-        KeyCode::Digit8 => Key::Num8,
-        KeyCode::Digit9 => Key::Num9,
+        // Arc's SDL scancode table aliases numpad digits to the main row.
+        KeyCode::Digit0 | KeyCode::Numpad0 => Key::Num0,
+        KeyCode::Digit1 | KeyCode::Numpad1 => Key::Num1,
+        KeyCode::Digit2 | KeyCode::Numpad2 => Key::Num2,
+        KeyCode::Digit3 | KeyCode::Numpad3 => Key::Num3,
+        KeyCode::Digit4 | KeyCode::Numpad4 => Key::Num4,
+        KeyCode::Digit5 | KeyCode::Numpad5 => Key::Num5,
+        KeyCode::Digit6 | KeyCode::Numpad6 => Key::Num6,
+        KeyCode::Digit7 | KeyCode::Numpad7 => Key::Num7,
+        KeyCode::Digit8 | KeyCode::Numpad8 => Key::Num8,
+        KeyCode::Digit9 | KeyCode::Numpad9 => Key::Num9,
         KeyCode::ArrowLeft => Key::Left,
         KeyCode::ArrowRight => Key::Right,
         KeyCode::ArrowUp => Key::Up,
         KeyCode::ArrowDown => Key::Down,
         KeyCode::BracketLeft => Key::LeftBracket,
         KeyCode::BracketRight => Key::RightBracket,
-        KeyCode::Comma => Key::Comma,
-        KeyCode::Period => Key::Period,
+        KeyCode::Comma | KeyCode::NumpadComma => Key::Comma,
+        KeyCode::Period | KeyCode::NumpadDecimal => Key::Period,
+        KeyCode::Minus | KeyCode::NumpadSubtract => Key::Minus,
+        KeyCode::Slash | KeyCode::NumpadDivide => Key::Slash,
+        KeyCode::NumpadAdd => Key::Plus,
+        KeyCode::NumpadMultiply => Key::Asterisk,
+        KeyCode::NumpadClear => Key::Clear,
+        KeyCode::Backquote => Key::Backtick,
+        KeyCode::Backslash | KeyCode::IntlBackslash => Key::Backslash,
+        KeyCode::Equal => Key::Equals,
+        KeyCode::Quote => Key::Apostrophe,
+        KeyCode::Semicolon => Key::Semicolon,
         KeyCode::F1 => Key::F1,
+        KeyCode::F2 => Key::F2,
+        KeyCode::F3 => Key::F3,
+        KeyCode::F4 => Key::F4,
         KeyCode::F5 => Key::F5,
         KeyCode::F6 => Key::F6,
+        KeyCode::F7 => Key::F7,
         KeyCode::F8 => Key::F8,
+        KeyCode::F9 => Key::F9,
+        KeyCode::F10 => Key::F10,
         KeyCode::F11 => Key::F11,
         KeyCode::F12 => Key::F12,
         KeyCode::ShiftLeft => Key::ShiftLeft,
@@ -3804,13 +3838,43 @@ fn key_code(code: KeyCode) -> Option<Key> {
         KeyCode::ControlRight => Key::ControlRight,
         KeyCode::AltLeft => Key::AltLeft,
         KeyCode::AltRight => Key::AltRight,
+        KeyCode::SuperLeft | KeyCode::SuperRight => Key::Sym,
+        KeyCode::CapsLock => Key::CapsLock,
         KeyCode::Escape => Key::Escape,
         KeyCode::Space => Key::Space,
         KeyCode::Tab => Key::Tab,
-        KeyCode::Enter => Key::Enter,
+        KeyCode::Enter | KeyCode::NumpadEnter => Key::Enter,
+        KeyCode::Backspace => Key::Backspace,
+        KeyCode::Delete => Key::Del,
+        KeyCode::Insert => Key::Insert,
+        KeyCode::Home => Key::Home,
+        KeyCode::End => Key::End,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::PageDown => Key::PageDown,
+        KeyCode::PrintScreen => Key::PrintScreen,
+        KeyCode::ScrollLock => Key::ScrollLock,
+        KeyCode::Pause => Key::Pause,
+        KeyCode::ContextMenu => Key::Application,
+        KeyCode::Power => Key::Power,
+        KeyCode::AudioVolumeMute => Key::Mute,
         _ => return None,
     })
 }
+
+#[cfg(test)]
+#[test]
+fn desktop_binding_keys_match_sdl_scancodes() {
+    assert_eq!(key_code(KeyCode::F2), Some(Key::F2));
+    assert_eq!(key_code(KeyCode::F10), Some(Key::F10));
+    assert_eq!(key_code(KeyCode::Backquote), Some(Key::Backtick));
+    assert_eq!(key_code(KeyCode::Delete), Some(Key::Del));
+    assert_eq!(key_code(KeyCode::Numpad7), key_code(KeyCode::Digit7));
+    assert_eq!(key_code(KeyCode::NumpadEnter), key_code(KeyCode::Enter));
+    assert_eq!(key_code(KeyCode::NumpadAdd), Some(Key::Plus));
+    assert_eq!(mouse_key(MouseButton::Back), Some(Key::MouseBack));
+    assert_eq!(mouse_key(MouseButton::Forward), Some(Key::MouseForward));
+}
+
 fn open_url(uri: &str) -> Result<(), Box<dyn Error>> {
     #[cfg(target_os = "windows")]
     {

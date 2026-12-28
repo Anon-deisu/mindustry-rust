@@ -4,7 +4,7 @@ use super::{MobileContext, MobileInput};
 use crate::{
     arc::math::Vec2,
     graphics::Viewport,
-    input::{Binding, BindingValue, Key},
+    input::{Binding, BindingValue},
     type_::unit_type::UnitEntityKind,
     world::TILE_SIZE,
 };
@@ -135,13 +135,7 @@ impl MobileInput {
         let player = ctx.frame.players.resolve_handle_mut(ctx.player);
         let input = ctx.input;
         let keys = ctx.bindings;
-        let zoom = match keys.get(Binding::Zoom) {
-            BindingValue::Key(Key::Scroll) => input.scroll,
-            BindingValue::Key(_) => 0.0,
-            BindingValue::Axis(a, b) => {
-                input.tapped(b) as i32 as f32 - input.tapped(a) as i32 as f32
-            }
-        };
+        let zoom = input.axis_tap(keys, Binding::Zoom);
         if !locked
             && !ctx.scene.has_keyboard
             && !ctx.scene.has_scroll

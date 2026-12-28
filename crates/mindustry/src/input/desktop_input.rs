@@ -312,17 +312,6 @@ impl DesktopInput {
             BindingValue::Axis(a, b) => input.released(a) || input.released(b),
         }
     }
-    fn axis_tap(input: &InputState, bindings: &KeyBindings, binding: Binding) -> f32 {
-        match bindings.get(binding) {
-            BindingValue::Key(super::Key::Scroll) => input.scroll,
-            // KeyboardDevice only publishes an analog value for scroll. A
-            // single keyboard key rebound onto an Axis remains non-analog.
-            BindingValue::Key(_) => 0.0,
-            BindingValue::Axis(a, b) => {
-                input.tapped(b) as i32 as f32 - input.tapped(a) as i32 as f32
-            }
-        }
-    }
     /// DesktopInput.update camera branch, after its menu/dialog early return.
     /// Scroll ownership is distinct from mouse ownership: category buttons and
     /// configuration controls without a ScrollPane do not capture wheel zoom.
@@ -340,7 +329,7 @@ impl DesktopInput {
             return 0.0;
         }
         let diagonal = input.down(bindings, Binding::DiagonalPlacement);
-        let zoom = Self::axis_tap(input, bindings, Binding::Zoom);
+        let zoom = input.axis_tap(bindings, Binding::Zoom);
         if (!scene_has_scroll || diagonal)
             && !chat_shown
             && zoom.abs() > 0.0
@@ -797,7 +786,7 @@ impl DesktopInput {
                     if !self.handler.override_line_rotation
                         && !input.down(bindings, Binding::DiagonalPlacement)
                         && (self.select_x != self.cursor_x || self.select_y != self.cursor_y)
-                        && Self::axis_tap(input, bindings, Binding::Rotate) as i32 != 0
+                        && input.axis_tap(bindings, Binding::Rotate) as i32 != 0
                     {
                         self.handler.rotation = ((Angles::angle(
                             (self.cursor_x - self.select_x) as f32,
@@ -973,7 +962,7 @@ impl DesktopInput {
                 .resolve_handle(player_handle)
                 .dead(world, units)
         {
-            let rotation = Self::axis_tap(input, bindings, Binding::Rotate) as i32;
+            let rotation = input.axis_tap(bindings, Binding::Rotate) as i32;
             if rotation != 0 && !input.down(bindings, Binding::DiagonalPlacement) {
                 self.handler.rotation = (self.handler.rotation + rotation).rem_euclid(4);
                 if let Some(plan) = &self.selected_plan {

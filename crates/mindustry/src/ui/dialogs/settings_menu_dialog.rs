@@ -653,7 +653,7 @@ impl SettingsMenuDialog {
                     panic!("SliderSetting requires an integer")
                 };
                 let value = slider_value(value as f32, min, max, step);
-                changes.extend(self.change(&item.name, SettingValue::Int(value)));
+                changes.extend(self.apply_change(&item.name, SettingValue::Int(value), false));
             } else {
                 changes.push(SettingsChange {
                     name: item.name,
@@ -881,6 +881,14 @@ impl SettingsMenuDialog {
         }
     }
     pub fn change(&mut self, name: &str, value: SettingValue) -> Vec<SettingsChange> {
+        self.apply_change(name, value, true)
+    }
+    fn apply_change(
+        &mut self,
+        name: &str,
+        value: SettingValue,
+        ui_ready: bool,
+    ) -> Vec<SettingsChange> {
         let changed_value = value.clone();
         let mut changes = vec![self.put(name, value.clone())];
         if let SettingValue::Int(value) = value {
@@ -889,12 +897,16 @@ impl SettingsMenuDialog {
                     "uiscalechanged",
                     SettingValue::Bool(value != self.last_ui_scale),
                 )),
-                "lasersopacity" => Some(("preferredlaseropacity", SettingValue::Int(value))),
-                "maxmagnificationmultiplierpercent" => Some((
+                // Java guards these three slider callbacks with ui.settings != null.
+                // In particular, loading hidden power lines must not erase the F5 restore value.
+                "lasersopacity" if ui_ready => {
+                    Some(("preferredlaseropacity", SettingValue::Int(value)))
+                }
+                "maxmagnificationmultiplierpercent" if ui_ready => Some((
                     "maxzoomingamemultiplier",
                     SettingValue::Float(value as f32 / 100.0),
                 )),
-                "minmagnificationmultiplierpercent" => Some((
+                "minmagnificationmultiplierpercent" if ui_ready => Some((
                     "minzoomingamemultiplier",
                     SettingValue::Float(value as f32 / 100.0),
                 )),
@@ -1634,5 +1646,32 @@ impl SettingsMenuDialog {
             fs::remove_dir_all(path)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loading_graphics_sliders_preserves_hidden_power_lines_and_saved_zoom() {
+        let mut dialog = SettingsMenuDialog::new(&Bundle::default());
+        dialog.settings.put("lasersopacity", SettingValue::Int(0));
+        dialog.settings.put("preferredlaseropacity", SettingValue::Int(65));
+        dialog.settings.put("maxzoomingamemultiplier", SettingValue::Float(1.5));
+        dialog.settings.put("minzoomingamemultiplier", SettingValue::Float(2.0));
+
+        dialog.loaded();
+        assert_eq!(dialog.settings.get_int("lasersopacity"), 0);
+        assert_eq!(dialog.settings.get_int("preferredlaseropacity"), 65);
+        assert_eq!(dialog.settings.get_float("maxzoomingamemultiplier"), 1.5);
+        assert_eq!(dialog.settings.get_float("minzoomingamemultiplier"), 2.0);
+
+        dialog.change("lasersopacity", SettingValue::Int(100));
+        dialog.change("maxmagnificationmultiplierpercent", SettingValue::Int(100));
+        dialog.change("minmagnificationmultiplierpercent", SettingValue::Int(100));
+        assert_eq!(dialog.settings.get_int("preferredlaseropacity"), 100);
+        assert_eq!(dialog.settings.get_float("maxzoomingamemultiplier"), 1.0);
+        assert_eq!(dialog.settings.get_float("minzoomingamemultiplier"), 1.0);
     }
 }

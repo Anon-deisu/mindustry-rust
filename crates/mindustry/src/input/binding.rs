@@ -1327,15 +1327,27 @@ impl InputState {
     pub fn released(&self, key: Key) -> bool {
         key != Key::Unset && self.released.contains(&key)
     }
+    fn key_axis(&self, key: Key) -> f32 {
+        // Arc's KeyboardDevice only publishes an axis value for scroll.
+        match key {
+            Key::Scroll => self.scroll,
+            _ => 0.0,
+        }
+    }
     pub fn axis(&self, bindings: &KeyBindings, binding: Binding) -> f32 {
         match bindings.get(binding) {
-            BindingValue::Key(Key::Scroll) => self.scroll,
-            // Arc's KeyboardDevice exposes a value only for scroll. A
-            // single keyboard key is a button binding, not an analog axis.
-            BindingValue::Key(_) => 0.0,
+            BindingValue::Key(key) => self.key_axis(key),
             BindingValue::Axis(min, max) => {
                 self.pressed(max) as i32 as f32 - self.pressed(min) as i32 as f32
             }
+        }
+    }
+    pub fn axis_tap(&self, bindings: &KeyBindings, binding: Binding) -> f32 {
+        match bindings.get(binding) {
+            BindingValue::Key(key) => self.key_axis(key),
+            BindingValue::Axis(min, _) if self.tapped(min) => -1.0,
+            BindingValue::Axis(_, max) if self.tapped(max) => 1.0,
+            BindingValue::Axis(_, _) => 0.0,
         }
     }
     pub fn down(&self, bindings: &KeyBindings, binding: Binding) -> bool {
@@ -1361,5 +1373,29 @@ impl InputState {
     }
     pub fn release_all(&mut self) {
         self.released.extend(self.held.drain());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn axis_tap_prefers_min_while_held_axis_cancels() {
+        let mut bindings = KeyBindings::default();
+        let mut input = InputState::default();
+        input.scroll = 0.5;
+        assert_eq!(input.axis_tap(&bindings, Binding::Zoom), 0.5);
+
+        bindings.set(Binding::Zoom, BindingValue::Axis(Key::A, Key::D));
+        input.key_down(Key::D);
+        input.key_down(Key::A);
+        assert_eq!(input.axis_tap(&bindings, Binding::Zoom), -1.0);
+        assert_eq!(input.axis(&bindings, Binding::Zoom), 0.0);
+
+        input.end_frame();
+        assert_eq!(input.axis_tap(&bindings, Binding::Zoom), 0.0);
+        input.key_down(Key::D);
+        assert_eq!(input.axis_tap(&bindings, Binding::Zoom), 1.0);
     }
 }
