@@ -91,9 +91,14 @@ impl SuicideAI {
                     &[],
                 );
                 let block = context.world.resolve_block(&building.block);
-                // The source checks `instanceof CoreBlock`, which is the
-                // runtime subclass marker rather than the generic core flag.
-                block.subclass.as_deref() != Some("CoreBlock")
+                !context
+                    .world
+                    .logistics
+                    .definitions
+                    .get(&building.block.object_id())
+                    .is_some_and(|definition| {
+                        matches!(&*definition.borrow(), LogisticsBlock::Core(_))
+                    })
                     && matches!(
                         block.group,
                         BlockGroup::Walls | BlockGroup::Liquids | BlockGroup::Transportation
@@ -103,45 +108,38 @@ impl SuicideAI {
             };
             if !obstacle {
                 let mut blocked_by_block = false;
-                let blocked = World::raycast(
-                    unit.tile_x(),
-                    unit.tile_y(),
-                    World::to_tile(target.position.x),
-                    World::to_tile(target.position.y),
-                    |x, y| {
-                        // Every source loop branch returns on its first d4c point (east).
-                        let tile = context.world.tile(x + 1, y);
-                        if tile.is_some_and(|tile| {
-                            matches!(&target.reference, WeaponTargetRef::Building(reference)
+                let (tx, ty) = context.target_tile(&target, unit);
+                let blocked = World::raycast(unit.tile_x(), unit.tile_y(), tx, ty, |x, y| {
+                    // Every source loop branch returns on its first d4c point (east).
+                    let tile = context.world.tile(x + 1, y);
+                    if tile.is_some_and(|tile| {
+                        matches!(&target.reference, WeaponTargetRef::Building(reference)
                                 if tile.build.as_ref() == Some(reference))
-                        }) {
-                            return false;
-                        }
-                        if tile
-                            .and_then(|tile| tile.build.as_ref())
-                            .is_some_and(|reference| {
-                                context
-                                    .world
-                                    .resolve_building_ref_with_detached(
-                                        context.units,
-                                        reference,
-                                        &[],
-                                        &[unit],
-                                        &[],
-                                    )
-                                    .team
-                                    != unit.team
-                            })
-                        {
-                            blocked_by_block = true;
-                            true
-                        } else {
-                            tile.is_none_or(|tile| {
-                                context.world.solid(tile.x as i32, tile.y as i32)
-                            })
-                        }
-                    },
-                );
+                    }) {
+                        return false;
+                    }
+                    if tile
+                        .and_then(|tile| tile.build.as_ref())
+                        .is_some_and(|reference| {
+                            context
+                                .world
+                                .resolve_building_ref_with_detached(
+                                    context.units,
+                                    reference,
+                                    &[],
+                                    &[unit],
+                                    &[],
+                                )
+                                .team
+                                != unit.team
+                        })
+                    {
+                        blocked_by_block = true;
+                        true
+                    } else {
+                        tile.is_none_or(|tile| context.world.solid(tile.x as i32, tile.y as i32))
+                    }
+                });
                 if blocked_by_block {
                     shoot = true;
                 }

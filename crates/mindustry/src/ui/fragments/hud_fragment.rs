@@ -592,6 +592,22 @@ impl HudFragment {
         }
         list.reset();
     }
+
+    /// The bottom saving label, like the spawn warning, is outside the wave pane.
+    pub fn draw_saving(&self, list: &mut DrawList, bundle: &Bundle, saves: &crate::game::Saves) {
+        if saves.is_saving() {
+            list.color = WHITE;
+            list.text(
+                bundle.resolve("@saving"),
+                [self.width / 2.0, 0.0],
+                self.scale,
+                0.0,
+                align::BOTTOM,
+                FontKind::Outline,
+            );
+            list.reset();
+        }
+    }
 }
 
 // Arc Label.setText resolves both prefixes and keeps unknown in-map labels literal.

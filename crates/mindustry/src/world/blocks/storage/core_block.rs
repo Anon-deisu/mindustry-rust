@@ -4,7 +4,7 @@ use super::StorageBlock;
 use crate::{
     ContentId, TeamId,
     arc::math::{Interp, Mathf, Vec2},
-    entities::target_priority,
+    entities::{UnitWorld, target_priority},
     graphics::{DrawList, Drawf, Pal},
     world::{Block, Building, command_building::CommandPositionRef, meta::BlockFlag},
 };
@@ -14,6 +14,7 @@ use std::io::{self, Read, Write};
 /// Core-specific simulation configuration.
 #[derive(Debug, Clone)]
 pub struct CoreBlock {
+    pub storage: StorageBlock,
     pub is_first_tier: bool,
     pub allow_spawn: bool,
     pub unit_type: ContentId,
@@ -37,6 +38,7 @@ pub struct CoreBlock {
 impl Default for CoreBlock {
     fn default() -> Self {
         Self {
+            storage: StorageBlock::default(),
             is_first_tier: false,
             allow_spawn: true,
             unit_type: crate::content::UnitTypes::ALPHA,
@@ -258,7 +260,7 @@ impl CoreBlock {
         Ok(())
     }
     pub fn apply(&self, block: &mut Block) {
-        StorageBlock::default().apply(block);
+        self.storage.apply(block);
         block.solid = true;
         block.update = true;
         block.has_items = true;
@@ -286,6 +288,11 @@ impl CoreBlock {
             .fog_radius
             .max((block.light_radius / 8.0 * 3.0) as i32 + 13);
         block.emit_light = true;
+    }
+
+    pub fn post_init(&self, block: &Block, units: &mut UnitWorld) {
+        let spawn = units.canonical_unit_type_mut(self.unit_type).unwrap();
+        spawn.shown_planets.extend(&block.shown_planets);
     }
 }
 
@@ -386,9 +393,34 @@ impl CoreBuild {
 mod tests {
     use super::*;
     use crate::{
-        content::Blocks, core::ContentLoader, graphics::light_renderer::LightRequest,
+        content::{Blocks, Planets},
+        core::ContentLoader,
+        entities::{draw_group::DrawGroup, sync_group::SyncGroup},
+        graphics::light_renderer::LightRequest,
+        type_::UnitType,
         world::blocks::distribution::runtime::LogisticsRuntime,
     };
+
+    #[test]
+    fn post_init_adds_core_planets_to_the_spawn_unit_without_replacing_its_own() {
+        let config = CoreBlock::default();
+        let mut core = Block::new(0, "test-core");
+        core.shown_planets.insert(Planets::SERPULO);
+        let mut spawn = UnitType::new(config.unit_type, "test-spawn");
+        spawn.shown_planets.insert(Planets::EREKIR);
+        let mut units = UnitWorld::new(
+            SyncGroup::new(),
+            DrawGroup::new(),
+            std::array::from_fn(|_| Default::default()),
+            1,
+        );
+        units.unit_types.insert(config.unit_type, spawn.into());
+        config.post_init(&core, &mut units);
+        assert_eq!(
+            units.unit_type(config.unit_type).shown_planets,
+            [Planets::SERPULO, Planets::EREKIR].into()
+        );
+    }
 
     #[test]
     fn built_in_cores_reveal_fog_and_pulse_at_their_own_light_radius() {

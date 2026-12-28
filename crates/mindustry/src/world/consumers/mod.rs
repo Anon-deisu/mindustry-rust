@@ -22,6 +22,7 @@ pub mod consume_liquid_filter;
 pub mod consume_liquid_flammable;
 pub mod consume_liquids;
 pub mod consume_power;
+pub mod consume_turret_ammo;
 pub mod landing_pad_liquid;
 pub use consume::{Consume, ConsumeMultiplier, Consumer, ConsumerContext, ConsumptionState};
 pub use consume_coolant::ConsumeCoolant;
@@ -42,6 +43,7 @@ pub use consume_liquid_flammable::ConsumeLiquidFlammable;
 pub use consume_liquids::ConsumeLiquids;
 pub use consume_power::ConsumePower;
 pub use consume_power::ConsumePowerDynamic;
+pub use consume_turret_ammo::{TurretItemAmmo, TurretLiquidAmmo};
 pub use landing_pad_liquid::LandingPadLiquid;
 
 pub mod consume_item_charged;

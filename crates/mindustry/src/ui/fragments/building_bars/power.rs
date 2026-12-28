@@ -18,7 +18,7 @@ use crate::{
         Block, Building,
         blocks::{
             distribution::runtime::{LogisticsBlock, LogisticsRuntime, LogisticsState},
-            power::power_generator::GeneratorBuild,
+            power::runtime::generator_state,
         },
     },
 };
@@ -85,18 +85,8 @@ pub(super) fn overrides(world: &World, building: &Building) -> Vec<(String, Opti
         return result;
     }
 
-    let generator = matches!(
-        &*definition,
-        LogisticsBlock::SolarGenerator(_)
-            | LogisticsBlock::ThermalGenerator(_)
-            | LogisticsBlock::ConsumeGenerator(_)
-            | LogisticsBlock::HeaterGenerator(_)
-            | LogisticsBlock::NuclearReactor(_)
-            | LogisticsBlock::ImpactReactor(_)
-            | LogisticsBlock::VariableReactor(_)
-    );
     let block = world.resolve_block(&building.block);
-    if generator && block.has_power && block.outputs_power {
+    if definition.power_generator().is_some() && block.has_power && block.outputs_power {
         result.push(("power".into(), Some(PowerBarKind::Generation)));
     }
 
@@ -134,30 +124,9 @@ pub(super) fn overrides(world: &World, building: &Building) -> Vec<(String, Opti
 }
 
 fn state<'a>(world: &'a World, units: &'a UnitWorld, building: &Building) -> &'a LogisticsState {
-    if let Some(state) = world.logistics.states.get_ref(&building.reference) {
-        state
-    } else {
-        world
-            .building_ref_parts(units)
-            .find_payload(&building.reference)
-            .unwrap()
-            .logistics
-            .as_deref()
-            .unwrap()
-    }
-}
-
-fn generator(state: &LogisticsState) -> &GeneratorBuild {
-    match state {
-        LogisticsState::SolarGenerator(state) => state,
-        LogisticsState::ThermalGenerator(state) => &state.generator,
-        LogisticsState::ConsumeGenerator(state) => &state.generator,
-        LogisticsState::HeaterGenerator(state) => &state.consumer.generator,
-        LogisticsState::NuclearReactor(state) => &state.generator,
-        LogisticsState::ImpactReactor(state) => &state.generator,
-        LogisticsState::VariableReactor(state) => &state.base,
-        _ => unreachable!("Generator bar belongs to a generator building"),
-    }
+    crate::world::blocks::distribution::state_refs::state(
+        world, units, &building.reference, None, None,
+    ).unwrap()
 }
 
 /// Creates only a value sample. The caller retains its Bar control, including
@@ -220,7 +189,7 @@ pub(super) fn sample(
                     &[&strings::fixed(production * 60.0 * building.time_scale, 1)],
                 ),
                 Pal::POWER_BAR,
-                generator(state).production_efficiency,
+                generator_state(state).unwrap().production_efficiency,
             )
         }
         PowerBarKind::ImpactGeneration => {

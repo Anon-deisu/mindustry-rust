@@ -4,6 +4,7 @@ use super::{
 };
 use crate::{
     ContentId,
+    arc::math::Mathf,
     core::World,
     world::{Block, Building, Definition, Tile},
 };
@@ -50,8 +51,7 @@ pub struct Drill {
     pub warmup_speed: f32,
     pub blocked_item: Option<ContentId>,
     /// An explicitly empty blockedItems list suppresses the singular blockedItem.
-    pub blocked_items_declared: bool,
-    pub blocked_items: Vec<ContentId>,
+    pub blocked_items: Option<Vec<ContentId>>,
     pub drill_multipliers: BTreeMap<ContentId, f32>,
     pub drill_effect_rnd: f32,
     pub drill_effect: String,
@@ -83,8 +83,7 @@ impl Drill {
             liquid_boost_intensity: 1.6,
             warmup_speed: 0.015,
             blocked_item: None,
-            blocked_items_declared: false,
-            blocked_items: Vec::new(),
+            blocked_items: None,
             drill_multipliers: BTreeMap::new(),
             drill_effect_rnd: -1.0,
             drill_effect: "mine".into(),
@@ -99,7 +98,7 @@ impl Drill {
         }
     }
     pub fn init(&mut self, block: &Block) {
-        init_blocked_items(self.blocked_item, self.blocked_items_declared, &mut self.blocked_items);
+        init_blocked_items(self.blocked_item, &mut self.blocked_items);
         if self.drill_effect_rnd < 0.0 {
             self.drill_effect_rnd = block.size as f32;
         }
@@ -112,7 +111,12 @@ impl Drill {
         (self.drill_time + self.hardness_drill_multiplier * hardness as f32) / multiplier
     }
     pub fn can_mine(&self, ore: OreSample) -> bool {
-        !ore.static_block && ore.hardness <= self.tier && !self.blocked_items.contains(&ore.item)
+        !ore.static_block
+            && ore.hardness <= self.tier
+            && self
+                .blocked_items
+                .as_ref()
+                .is_none_or(|blocked| !blocked.contains(&ore.item))
     }
     pub fn count_ore(
         &self,
@@ -130,13 +134,9 @@ impl Drill {
     }
 }
 
-pub(super) fn init_blocked_items(
-    item: Option<ContentId>,
-    declared: bool,
-    items: &mut Vec<ContentId>,
-) {
-    if !declared && items.is_empty() && let Some(item) = item {
-        items.push(item);
+pub(super) fn init_blocked_items(item: Option<ContentId>, items: &mut Option<Vec<ContentId>>) {
+    if items.is_none() {
+        *items = item.map(|item| vec![item]);
     }
 }
 
@@ -276,7 +276,7 @@ impl DrillBuild {
     pub fn progress(&self, block: &Drill) -> f32 {
         match self.dominant_item {
             Some(item) => {
-                (self.progress / block.get_drill_time(item, self.dominant_hardness)).clamp(0.0, 1.0)
+                Mathf::clamp(self.progress / block.get_drill_time(item, self.dominant_hardness))
             }
             None => 0.0,
         }

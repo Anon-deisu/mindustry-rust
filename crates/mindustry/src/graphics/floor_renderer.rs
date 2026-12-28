@@ -446,21 +446,21 @@ impl FloorRenderer {
         let y = tile.y as i32;
         let name = &block.name;
         if floor.tiling_variants > 0 {
-            let base = regions.region(&format!("{name}-tile1"));
-            let tile_size = (base.width / 32.0) as i32;
+            let tile_size = floor.tiling_size;
+            let cell = floor.tile_size_pixels as f32;
             let packed =
                 (((x / tile_size) as i16 as i32) << 16) | ((y / tile_size) as i16 as u16 as i32);
             let index = Mathf::random_seed_int(packed as i64, 0, floor.tiling_variants - 1);
             draw.sprite_slice(
                 format!("{name}-tile{}", index + 1),
                 [
-                    (x % tile_size * 32) as f32,
-                    ((tile_size - 1 - y % tile_size) * 32) as f32,
-                    32.0,
-                    32.0,
+                    (x % tile_size) as f32 * cell,
+                    (tile_size - 1 - y % tile_size) as f32 * cell,
+                    cell,
+                    cell,
                 ],
                 [tile.worldx(), tile.worldy()],
-                [8.0, 8.0],
+                [TILE_SIZE; 2],
                 0.0,
             );
         } else {
@@ -638,18 +638,25 @@ impl FloorRenderer {
                 {
                     let name = Self::edge_name(world, &ob);
                     let region = regions.region(&name);
-                    let cell_w = region.width / 3.0;
-                    let cell_h = region.height / 3.0;
+                    // Floor.load splits fixed-size tiles, not equal thirds.
+                    // Malformed edge grids use the atlas error sprite in all cells.
+                    let cell = ob.tile_size_pixels;
+                    if region.width as i32 / cell != 3 || region.height as i32 / cell != 3 {
+                        crate::world::draw::sprite(
+                            draw,
+                            &regions.region("error"),
+                            tile.worldx(),
+                            tile.worldy(),
+                            0.0,
+                        );
+                        continue;
+                    }
+                    let cell = cell as f32;
                     draw.sprite_slice(
                         name,
-                        [
-                            (1 - dx) as f32 * cell_w,
-                            (1 + dy) as f32 * cell_h,
-                            cell_w,
-                            cell_h,
-                        ],
+                        [(1 - dx) as f32 * cell, (1 + dy) as f32 * cell, cell, cell],
                         [tile.worldx(), tile.worldy()],
-                        [cell_w * region.scale, cell_h * region.scale],
+                        [TILE_SIZE; 2],
                         0.0,
                     );
                 }

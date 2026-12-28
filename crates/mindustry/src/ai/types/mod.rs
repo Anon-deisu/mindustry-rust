@@ -1,5 +1,6 @@
 pub mod assembler_ai;
 pub mod boost_ai;
+pub mod builder_ai;
 pub mod cargo_ai;
 pub mod command_ai;
 pub mod command_runtime;
@@ -17,8 +18,11 @@ pub mod prebuild_ai;
 pub mod repair_ai;
 mod runtime;
 pub mod suicide_ai;
+#[cfg(test)]
+mod tests;
 pub use assembler_ai::AssemblerAI;
 pub use boost_ai::BoostAI;
+pub use builder_ai::BuilderAI;
 pub use cargo_ai::CargoAI;
 pub use defender_ai::DefenderAI;
 pub use flying_ai::FlyingAI;
@@ -76,6 +80,7 @@ pub enum ControllerState {
     Ground(GroundAI),
     Flying(FlyingAI),
     Boost(BoostAI),
+    Builder(BuilderAI),
     Missile(MissileAI),
     Hug(HugAI),
     Suicide(SuicideAI),
@@ -104,6 +109,7 @@ impl ControllerState {
             Self::Ground(ai) => ai.base.bound_object,
             Self::Flying(ai) => ai.base.bound_object,
             Self::Boost(ai) => ai.base.bound_object,
+            Self::Builder(ai) => ai.base.bound_object,
             Self::Missile(ai) => ai.base.bound_object,
             Self::Hug(ai) => ai.base.bound_object,
             Self::Suicide(ai) => ai.base.bound_object,
@@ -130,6 +136,10 @@ impl ControllerState {
                 | (
                     Self::Boost(_),
                     UnitControllerKind::Factory(ControllerFactory::Boost)
+                )
+                | (
+                    Self::Builder(_),
+                    UnitControllerKind::Factory(ControllerFactory::Builder { .. })
                 )
                 | (Self::Missile(_), UnitControllerKind::Missile { .. })
                 | (
@@ -181,11 +191,8 @@ impl ControllerState {
         &mut self,
         unit: &Unit,
         definition: &UnitType,
-        _rules: &crate::game::Rules,
+        rules: &crate::game::Rules,
     ) {
-        self.bind_unit_object(unit, definition);
-    }
-    pub fn bind_unit_object(&mut self, unit: &Unit, definition: &UnitType) {
         let base = match self {
             Self::Base(ai) => ai,
             Self::Ground(ai) => &mut ai.base,
@@ -201,6 +208,12 @@ impl ControllerState {
             Self::Miner(ai) => &mut ai.base,
             Self::Assembler(ai) => &mut ai.base,
             Self::Cargo(ai) => &mut ai.base,
+            Self::Builder(ai) => {
+                if ai.base.bind_unit_object(unit) {
+                    ai.init(unit, rules);
+                }
+                return;
+            }
             Self::NoAI(ai) => {
                 ai.unit_id = Some(unit.id);
                 ai.bound_object = Some(unit.object_id);
@@ -221,6 +234,7 @@ impl ControllerState {
             Self::Ground(c) => c.base.unit_id = Some(id),
             Self::Flying(c) => c.base.unit_id = Some(id),
             Self::Boost(c) => c.base.unit_id = Some(id),
+            Self::Builder(c) => c.set_unit(id),
             Self::Missile(c) => c.base.unit_id = Some(id),
             Self::Hug(c) => c.base.unit_id = Some(id),
             Self::Suicide(c) => c.base.unit_id = Some(id),
@@ -437,6 +451,25 @@ impl AiContext<'_> {
         detached: Option<&Unit>,
     ) -> WeaponTarget {
         reference.view(self.world, self.units, self.combat, detached)
+    }
+    /// BuildingComp.tileX/Y use the anchor tile even when an even-sized block's
+    /// world-space center rounds into the next tile.
+    fn target_tile(&self, target: &WeaponTarget, unit: &Unit) -> (i32, i32) {
+        if let WeaponTargetRef::Building(reference) = &target.reference {
+            let building = self.world.resolve_building_ref_with_detached(
+                self.units,
+                reference,
+                &[],
+                &[unit],
+                &[],
+            );
+            (building.tile_x(), building.tile_y())
+        } else {
+            (
+                World::to_tile(target.position.x),
+                World::to_tile(target.position.y),
+            )
+        }
     }
     pub fn target_is_added(&self, reference: &WeaponTargetRef, detached: Option<&Unit>) -> bool {
         reference.is_added(self.world, self.units, self.combat, detached)
@@ -720,6 +753,19 @@ pub(crate) fn building_status(
     building: &Building,
     state: &GameState,
 ) -> BlockStatus {
+    if world
+        .logistics
+        .definitions
+        .get(&building.block.object_id())
+        .is_some_and(|block| {
+            matches!(
+                &*block.borrow(),
+                crate::world::blocks::distribution::runtime::LogisticsBlock::Battery(_)
+            )
+        })
+    {
+        return crate::world::blocks::power::Battery::status(building);
+    }
     if let Some(status) =
         crate::world::blocks::defense::runtime::DefenseRuntime::build_turret_status(
             world, units, building, state.tick,

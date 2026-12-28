@@ -29,6 +29,7 @@ mod map_preview_gpu;
 mod map_processors_editor;
 mod map_resize_editor;
 mod mod_catalog;
+mod native_app_tasks;
 mod native_builder_plan;
 mod native_building_config;
 mod native_building_selection;
@@ -133,7 +134,7 @@ struct Application {
     campaign_events: campaign_context::CampaignEvents,
     landing_buildings: campaign_context::LandingBuildings,
     native_files: save_controller::NativeFileQueue,
-    save_tasks: Vec<(Instant, save_controller::SaveControlTask)>,
+    native_app_tasks: native_app_tasks::NativeAppTasks,
     ui_actions: ui_actions::NativeUiState,
     mod_catalog: mod_catalog::NativeModCatalog,
     network_state: native_network::NativeNetworkState,
@@ -469,6 +470,7 @@ impl Application {
                         build: Version::custom().build,
                     },
                 ),
+                Some(&mut logic.combat),
             )?,
         ));
         let base_weather_count = logic.weather.definitions.len();
@@ -642,7 +644,7 @@ impl Application {
             campaign_events,
             landing_buildings: campaign_context::LandingBuildings::default(),
             native_files: save_controller::NativeFileQueue::default(),
-            save_tasks: Vec::new(),
+            native_app_tasks: native_app_tasks::NativeAppTasks::default(),
             ui_actions: ui_actions::NativeUiState::default(),
             mod_catalog: mod_catalog::NativeModCatalog::default(),
             network_state,
@@ -756,8 +758,12 @@ impl Application {
             .stage_settings("contentinit", &mut self.ui.settings.settings)
             .await?;
         self.mod_messages.extend(mod_load_messages(
-            self.mods
-                .initialize_content(&mut self.logic.world, Some(&mut self.logic.units))?,
+            self.mods.initialize_content(
+                &mut self.logic.world,
+                Some(&mut self.logic.units),
+                &mut self.content,
+                Some(&self.logic.combat),
+            )?,
         ));
         mindustry::content::runtime_context::initialize_progression(
             &mut self.logic,
@@ -808,6 +814,7 @@ impl Application {
             block.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
             block.load_icon(&renderer);
         });
+        self.logic.world.refresh_ore_names(Some(&self.ui.bundle));
         for weather in &mut self.logic.weather.definitions {
             weather.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
             weather.load_icon(&renderer);
@@ -898,7 +905,6 @@ impl Application {
         loading
             .stage_settings("world", &mut self.ui.settings.settings)
             .await?;
-        renderer.prepare_world(&self.logic.world)?;
         renderer.register_rgba(
             MenuRenderer::SHADOW_REGION,
             self.menu_renderer.width as u32,
@@ -1618,7 +1624,6 @@ impl Application {
                 }
                 action => {
                     eprintln!("UI action pending core integration: {action:?}");
-                    self.pending_actions.push(action);
                 }
             }
         }
@@ -2254,7 +2259,9 @@ impl Application {
                 .tap(&self.bindings, mindustry::input::Binding::Chat)
             && (!default_enter || !self.ui.chat.shown)
         {
-            self.ui.chat.input(UiInput::KeyEnter, &self.ui.bundle);
+            if let Some(command) = self.ui.chat.toggle() {
+                self.dispatch_ui_actions(vec![UiAction::ChatCommand(command)], event_loop);
+            }
         }
         self.camera.x = position.x;
         self.camera.y = position.y;
@@ -2617,7 +2624,7 @@ impl Application {
         self.update_input(delta, event_loop)?;
         self.sync_native_player_list();
         self.sync_native_modal_pause()?;
-        self.update_native_campaign(delta)?;
+        self.update_campaign_building_actions();
         self.update_simulation_with_capture_save(delta)?;
         self.pump_script_events()?;
         self.refresh_fog_discovered_buildings();
@@ -2821,7 +2828,6 @@ impl Application {
                 );
             }
             if self.map_render_dirty {
-                native_pre.renderer.prepare_world(&self.logic.world)?;
                 self.blocks.reload(&self.logic.world, &native_pre.renderer);
                 self.map_render_dirty = false;
             }
@@ -3033,6 +3039,9 @@ impl Application {
                         .definitions
                         .get(&reference.object_id())
                         .map(|definition| definition.borrow());
+                    let direction_bridge = logistics
+                        .as_deref()
+                        .and_then(|definition| definition.direction_bridge());
                     let defense = world
                         .defense
                         .blocks
@@ -3069,12 +3078,7 @@ impl Application {
                             &self.blocks.lod,
                             &mut self.draw_list,
                         );
-                    } else if let Some(
-                        mindustry::world::blocks::defense::runtime::DefenseBlock::BuildTurret(
-                            config,
-                        ),
-                    ) = defense.as_deref()
-                    {
+                    } else if let Some(config) = world.defense.base_turret_config(reference) {
                         mindustry::world::blocks::power::beam_placement::draw_potential_links(
                             world,
                             &access,
@@ -3087,8 +3091,8 @@ impl Application {
                             &self.blocks.lod,
                             &mut self.draw_list,
                         );
-                        mindustry::world::blocks::defense::runtime::DefenseRuntime::draw_build_turret_place(
-                            config, block, x, y, self.logic.state.rules.fog, &mut self.draw_list,
+                        world.defense.draw_base_turret_place(
+                            &config, block, x, y, self.logic.state.rules.fog, &mut self.draw_list,
                         );
                     } else if let Some(
                         mindustry::world::blocks::defense::runtime::DefenseBlock::RepairTurret(
@@ -3109,7 +3113,12 @@ impl Application {
                             &mut self.draw_list,
                         );
                         config.draw_place(block, x, y, &mut self.draw_list);
-                    } else if block.subclass.is_none() {
+                    } else if block.subclass.is_none()
+                        || direction_bridge.is_some()
+                        || logistics
+                            .as_deref()
+                            .is_some_and(|definition| definition.power_generator().is_some())
+                    {
                         mindustry::world::blocks::power::beam_placement::draw_potential_links(
                             world,
                             &access,
@@ -3122,6 +3131,23 @@ impl Application {
                             &self.blocks.lod,
                             &mut self.draw_list,
                         );
+                        if let Some(bridge) = direction_bridge {
+                            let rotation = if !block.rotate && block.lock_rotation {
+                                0
+                            } else {
+                                self.desktop_input.handler.rotation
+                            };
+                            bridge.draw_place(
+                                world,
+                                block,
+                                team,
+                                x,
+                                y,
+                                rotation,
+                                true,
+                                &mut self.draw_list,
+                            );
+                        }
                     }
                 }
             }

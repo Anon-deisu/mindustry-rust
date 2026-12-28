@@ -1,5 +1,8 @@
 // Source: core/src/mindustry/type/CellLiquid.java
-use crate::{ContentId, TilePosition, arc::graphics::Color};
+use crate::{
+    ContentId, TilePosition,
+    arc::{graphics::Color, math::geom::Geometry},
+};
 use std::io;
 
 /// CellLiquid's extension fields. Stored alongside Liquid in the content object.
@@ -75,9 +78,8 @@ impl CellLiquid {
         };
         let scaling = (amount / max_liquid).clamp(0.0, 1.0).powf(2.0);
         let mut reacted = false;
-        const D4: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
-        for (dx, dy) in D4 {
-            if let Some(other) = world.nearby(tile, dx, dy) {
+        for point in Geometry::D4C {
+            if let Some(other) = world.nearby(tile, point.x, point.y) {
                 if let Some(stored) = world.building_liquid(other, target).filter(|&v| v > 0.0001) {
                     let converted = stored.min(self.max_spread * delta * scaling);
                     world.remove_building_liquid(other, target, converted * self.remove_scaling);
@@ -90,16 +92,16 @@ impl CellLiquid {
             if let Some(stored) = world.building_liquid(tile, target).filter(|&v| v > 0.0001) {
                 reacted = true;
                 let spread = (stored * self.spread_conversion).min(self.max_spread * delta) / 2.0;
-                for (dx, dy) in D4 {
-                    if let Some(other) = world.nearby(tile, dx, dy) {
+                for point in Geometry::D4 {
+                    if let Some(other) = world.nearby(tile, point.x, point.y) {
                         world.deposit(other, tile, liquid, spread)?;
                     }
                 }
                 world.damage_building(tile, self.spread_damage * delta * scaling)?;
             }
         }
-        for (dx, dy) in D4 {
-            if let Some(other) = world.nearby(tile, dx, dy) {
+        for point in Geometry::D4 {
+            if let Some(other) = world.nearby(tile, point.x, point.y) {
                 if let Some((other_liquid, other_amount)) = world.puddle(other) {
                     if other_liquid == target {
                         let converted = other_amount.min(
@@ -170,20 +172,21 @@ mod tests {
     }
 
     #[test]
-    fn building_spread_checks_only_adjacent_tiles() {
+    fn building_spread_converts_the_center_after_adjacent_tiles() {
         let liquid = CellLiquid {
             spread_target: Some(1),
             spread_damage: 0.0,
             ..CellLiquid::default()
         };
         let mut world = World::default();
+        world.building_liquids.insert((1, 1), 0.5);
         world.building_liquids.insert((0, 1), 10.0);
 
         liquid
             .update(&mut world, 0, 2, 70.0, 70.0, 1.0, true, 99)
             .unwrap();
 
-        assert!(world.removed.is_empty());
-        assert!(world.deposits.is_empty());
+        assert_eq!(world.removed, [(1, 1, 0.125), (0, 1, 0.1875)]);
+        assert_eq!(world.deposits, [(1, 1, 2, 0.6), (0, 0, 2, 0.75 * 1.2)]);
     }
 }

@@ -183,6 +183,7 @@ impl BlockPatch for MendProjector {
             "phaseBoost" => Field::F32(&mut self.phase_boost),
             "phaseRangeBoost" => Field::F32(&mut self.phase_range_boost),
             "useTime" => Field::F32(&mut self.use_time),
+            "mendSound" => Field::SoundName(&mut self.mend_sound),
             "mendSoundVolume" => Field::F32(&mut self.mend_sound_volume),
             _ => return base.field(name),
         })
@@ -220,6 +221,8 @@ impl BlockPatch for ForceProjector {
             "coolantConsumption" => Field::F32(&mut self.coolant_consumption),
             "consumeCoolant" => Field::Bool(&mut self.consume_coolant),
             "crashDamageMultiplier" => Field::F32(&mut self.crash_damage_multiplier),
+            "breakSound" => Field::SoundName(&mut self.break_sound),
+            "hitSound" => Field::SoundName(&mut self.hit_sound),
             "hitSoundVolume" => Field::F32(&mut self.hit_sound_volume),
             "absorbEffect" => Field::EffectName(&mut self.absorb_effect),
             "shieldBreakEffect" => Field::EffectName(&mut self.shield_break_effect),

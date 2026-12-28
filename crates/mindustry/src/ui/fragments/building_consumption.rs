@@ -270,6 +270,7 @@ enum Predicate {
     Liquid,
     LandingPad,
     ItemFilter(Vec<ContentId>),
+    TurretItemAmmo(Vec<ContentId>),
     LiquidFilter(Vec<ContentId>),
 }
 
@@ -401,6 +402,15 @@ impl BuildingConsumption {
                         requirement.image.valid = building.items.as_ref().unwrap().has(item);
                     }
                 }
+                Predicate::TurretItemAmmo(items) => {
+                    let current = dynamic::turret_state(logic, building)
+                        .ammo
+                        .last()
+                        .map(|entry| entry.item);
+                    for (requirement, &item) in requirements.iter_mut().zip(items) {
+                        requirement.image.valid = current == Some(item);
+                    }
+                }
                 Predicate::LiquidFilter(liquids) => {
                     let consumed = entry.consumer.consumed_liquid(building, &world.liquids);
                     for (requirement, &liquid) in requirements.iter_mut().zip(liquids) {
@@ -506,6 +516,7 @@ fn make_static(logic: &Logic, building: &Building, reference: &ConsumerRef) -> O
     }
     let world = &logic.world;
     let (predicate, group) = if reference.is_item_filter() {
+        let turret_ammo = matches!(&*reference.borrow(), Consumer::TurretItemAmmo(_));
         let ids: Vec<_> = world
             .items
             .iter()
@@ -516,7 +527,7 @@ fn make_static(logic: &Logic, building: &Building, reference: &ConsumerRef) -> O
                         logic.network_client,
                         &logic.state.rules.researched,
                     )
-                    && !item.hidden
+                    && (turret_ammo || !item.hidden)
             })
             .map(|item| item.id)
             .collect();
@@ -524,14 +535,22 @@ fn make_static(logic: &Logic, building: &Building, reference: &ConsumerRef) -> O
             .iter()
             .map(|&id| {
                 let item = &world.items[id as usize];
-                Requirement::new(item.ui_icon.as_ref().unwrap(), Some(1), false)
-                    .with_content(ContentValue::Other(item.key()), &item.localized_name)
+                if turret_ammo {
+                    let mut requirement = Requirement::new(item.ui_icon.as_ref().unwrap(), None, false);
+                    requirement.stretch = true;
+                    requirement
+                } else {
+                    Requirement::new(item.ui_icon.as_ref().unwrap(), Some(1), false)
+                        .with_content(ContentValue::Other(item.key()), &item.localized_name)
+                }
             })
             .collect();
-        (
-            Predicate::ItemFilter(ids),
-            ConsumptionGroup::cycle(requirements),
-        )
+        let predicate = if turret_ammo {
+            Predicate::TurretItemAmmo(ids)
+        } else {
+            Predicate::ItemFilter(ids)
+        };
+        (predicate, ConsumptionGroup::cycle(requirements))
     } else if reference.is_liquid_filter() {
         let ids: Vec<_> = world
             .liquids

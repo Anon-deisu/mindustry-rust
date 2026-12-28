@@ -1945,14 +1945,7 @@ impl World {
         let payload = crate::world::blocks::payloads::BuildPayload {
             build: building,
             production: self.production.detach_payload_state(id).map(Box::new),
-            defense: Some(Box::new(
-                crate::world::blocks::defense::runtime::DefensePayloadState {
-                    defense: self.defense.states.remove(&id),
-                    turret: self.defense.turrets.states.remove(&id),
-                    point: self.defense.turrets.point_states.remove(&id),
-                    tractor: self.defense.turrets.tractor_states.remove(&id),
-                },
-            )),
+            defense: Some(Box::new(self.defense.detach_payload_state(id))),
             logistics: self.logistics.states.remove_ref(&reference).map(Box::new),
             logic: self.processors.states.remove(&id).map(Box::new),
             payloads: self.payloads.states.remove(&id).map(Box::new),

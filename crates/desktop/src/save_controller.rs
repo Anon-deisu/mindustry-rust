@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/game/Saves.java
 // Source: core/src/mindustry/ui/dialogs/LoadDialog.java
 // Source: core/src/mindustry/ui/dialogs/SaveDialog.java
+// Source: core/src/mindustry/ui/dialogs/PausedDialog.java (runExitSave)
 // Source: core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
 // Source: core/src/mindustry/core/UI.java (loadAnd)
 // Source: core/src/mindustry/core/World.java (loadMap)
@@ -38,12 +39,8 @@ use std::{
     collections::{HashMap, VecDeque},
     fs, io,
     path::{Path, PathBuf},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
-
-pub(super) enum SaveControlTask {
-    SaveAndReset,
-}
 
 enum NativeFilePurpose {
     Save {
@@ -198,6 +195,18 @@ impl super::Application {
         kind: SaveDialogKind,
         command: SaveDialogCommand,
     ) -> io::Result<()> {
+        if let Some(ticks) = command.delay_ticks() {
+            self.run_native_after(ticks, move |app| app.process_save_command(kind, command));
+            return Ok(());
+        }
+        self.process_save_command(kind, command)
+    }
+
+    fn process_save_command(
+        &mut self,
+        kind: SaveDialogKind,
+        command: SaveDialogCommand,
+    ) -> io::Result<()> {
         // Both source dialogs hide before entering the save/load try block.
         self.ui.save_command_started(kind, &command);
         if matches!(command, SaveDialogCommand::Load(_)) {
@@ -247,6 +256,14 @@ impl super::Application {
             SaveDialogCommand::Save(id) => self.save_game_slot(*id)?,
             SaveDialogCommand::Add(name) => {
                 self.add_game_save(name.clone())?;
+                // SaveDialog.addSetup defers the list rebuild for two app drains.
+                self.post_native(|app| {
+                    app.post_native(|app| {
+                        app.ui.save_dialog.setup();
+                        Ok(())
+                    });
+                    Ok(())
+                });
             }
             SaveDialogCommand::Delete(id) => self.delete_game_save(*id)?,
             SaveDialogCommand::PersistSettings => self.ui.settings.settings.force_save()?,
@@ -399,43 +416,22 @@ impl super::Application {
             return self.reset_saved_game();
         }
         if save {
-            self.ui.loading.show("@saving");
-            // Time.runTask(7f) -> Timer.schedule(7f/60f); Timer truncates to milliseconds.
-            let delay = Duration::from_millis((7.0_f32 / 60.0 * 1000.0) as u64);
-            self.save_tasks
-                .push((Instant::now() + delay, SaveControlTask::SaveAndReset));
-        }
-        Ok(())
-    }
-
-    fn update_save_tasks(&mut self) -> io::Result<()> {
-        let now = Instant::now();
-        let mut index = 0;
-        while index < self.save_tasks.len() {
-            if self.save_tasks[index].0 > now {
-                index += 1;
-                continue;
-            }
-            let (_, task) = self.save_tasks.remove(index);
-            match task {
-                SaveControlTask::SaveAndReset => {
-                    let result = self
-                        .saves
-                        .get_current()
-                        .map(|slot| slot.id)
-                        .ok_or_else(|| io::Error::other("Current save is null in runExitSave task"))
-                        .and_then(|id| self.save_game_slot(id));
-                    if let Err(error) = result {
-                        eprintln!("{error}");
-                        self.ui.show_error_message(format!(
-                            "{}\n{error}",
-                            self.ui.bundle.resolve("@savefail")
-                        ));
-                    }
-                    self.reset_saved_game()?;
-                    self.ui.loading.hide();
+            self.load_and("@saving", |app| {
+                let result = app
+                    .saves
+                    .get_current()
+                    .map(|slot| slot.id)
+                    .ok_or_else(|| io::Error::other("Current save is null in runExitSave task"))
+                    .and_then(|id| app.save_game_slot(id));
+                if let Err(error) = result {
+                    eprintln!("{error}");
+                    app.ui.show_error_message(format!(
+                        "{}\n{error}",
+                        app.ui.bundle.resolve("@savefail")
+                    ));
                 }
-            }
+                app.reset_saved_game()
+            });
         }
         Ok(())
     }
@@ -570,15 +566,11 @@ impl super::Application {
     /// Saves.update: playtime first, then autosave using scalar settings snapshots.
     /// No Settings/World/Logic owner is copied to get around the backend borrow.
     pub(super) fn update_save_controller(&mut self, delta_ticks: f32) -> io::Result<()> {
-        self.update_save_tasks()?;
         self.poll_native_files()?;
         let mods = self.mods.mod_strings();
         self.ui.load_dialog.installed_mods.clone_from(&mods);
         self.ui.save_dialog.installed_mods = mods;
-        let commands = self.ui.update_saves(self.logic.state.is_menu());
-        for (kind, command) in commands {
-            self.handle_save_command(kind, command)?;
-        }
+        self.ui.update_saves(self.logic.state.is_menu());
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()

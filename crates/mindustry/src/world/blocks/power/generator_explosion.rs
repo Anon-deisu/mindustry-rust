@@ -113,16 +113,7 @@ pub fn dispatch_on_explosion(
         return Ok(());
     };
     let definition_body = definition.borrow();
-    if !matches!(
-        &*definition_body,
-        LogisticsBlock::SolarGenerator(_)
-            | LogisticsBlock::ThermalGenerator(_)
-            | LogisticsBlock::ConsumeGenerator(_)
-            | LogisticsBlock::HeaterGenerator(_)
-            | LogisticsBlock::NuclearReactor(_)
-            | LogisticsBlock::ImpactReactor(_)
-            | LogisticsBlock::VariableReactor(_)
-    ) {
+    if definition_body.power_generator().is_none() {
         return Ok(());
     }
     let state = source_state(
@@ -132,33 +123,31 @@ pub fn dispatch_on_explosion(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let (_, should_explode) = match (&*definition_body, state) {
-        (LogisticsBlock::SolarGenerator(config), LogisticsState::SolarGenerator(state)) => (
-            &config.generator,
-            state.should_explode(&config.generator, build.enabled),
-        ),
-        (LogisticsBlock::ThermalGenerator(config), LogisticsState::ThermalGenerator(state)) => (
-            &config.generator,
+    let should_explode = match (&*definition_body, state) {
+        (LogisticsBlock::PowerGenerator(config), LogisticsState::PowerGenerator(state))
+        | (
+            LogisticsBlock::SolarGenerator(super::SolarGenerator { generator: config }),
+            LogisticsState::SolarGenerator(state),
+        ) => state.should_explode(config, build.enabled),
+        (LogisticsBlock::ThermalGenerator(config), LogisticsState::ThermalGenerator(state)) => {
             state
                 .generator
-                .should_explode(&config.generator, build.enabled),
-        ),
-        (LogisticsBlock::ConsumeGenerator(config), LogisticsState::ConsumeGenerator(state)) => (
-            &config.generator,
-            state.warmup >= config.generator.explosion_min_warmup,
-        ),
-        (LogisticsBlock::HeaterGenerator(config), LogisticsState::HeaterGenerator(state)) => (
-            &config.consumer.generator,
-            state.consumer.warmup >= config.consumer.generator.explosion_min_warmup,
-        ),
-        (LogisticsBlock::NuclearReactor(config), LogisticsState::NuclearReactor(state)) => {
-            (&config.generator, state.should_explode(config, build))
+                .should_explode(&config.generator, build.enabled)
         }
-        (LogisticsBlock::VariableReactor(config), LogisticsState::VariableReactor(state)) => {
-            (&config.generator, state.should_explode())
+        (LogisticsBlock::ConsumeGenerator(config), LogisticsState::ConsumeGenerator(state)) => {
+            state.warmup >= config.generator.explosion_min_warmup
+        }
+        (LogisticsBlock::HeaterGenerator(config), LogisticsState::HeaterGenerator(state)) => {
+            state.consumer.warmup >= config.consumer.generator.explosion_min_warmup
+        }
+        (LogisticsBlock::NuclearReactor(config), LogisticsState::NuclearReactor(state)) => {
+            state.should_explode(config, build)
+        }
+        (LogisticsBlock::VariableReactor(_), LogisticsState::VariableReactor(state)) => {
+            state.should_explode()
         }
         (LogisticsBlock::ImpactReactor(config), LogisticsState::ImpactReactor(state)) => {
-            (&config.generator, state.should_explode(config, build))
+            state.should_explode(config, build)
         }
         _ => unreachable!(),
     };
@@ -199,17 +188,7 @@ fn read_generator<R>(
     read: impl FnOnce(&PowerGenerator) -> R,
 ) -> R {
     let body = definition.borrow();
-    let config = match &*body {
-        LogisticsBlock::SolarGenerator(config) => &config.generator,
-        LogisticsBlock::ThermalGenerator(config) => &config.generator,
-        LogisticsBlock::ConsumeGenerator(config) => &config.generator,
-        LogisticsBlock::HeaterGenerator(config) => &config.consumer.generator,
-        LogisticsBlock::NuclearReactor(config) => &config.generator,
-        LogisticsBlock::ImpactReactor(config) => &config.generator,
-        LogisticsBlock::VariableReactor(config) => &config.generator,
-        _ => unreachable!(),
-    };
-    read(config)
+    read(body.power_generator().unwrap())
 }
 
 /// Every source field read resolves the same definition allocation. No guard

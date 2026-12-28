@@ -12,13 +12,6 @@ use crate::{
     game::{Gamemode, SaveSlot, Saves},
     graphics::draw::{DrawList, FontKind, TextureRegion, align},
 };
-use std::time::{Duration, Instant};
-
-/// Time.runTask -> Timer.schedule: float seconds become truncated milliseconds.
-/// Application tasks continue while gameplay is paused and survive a world reset.
-fn timer_deadline(delay_ticks: f32) -> Instant {
-    Instant::now() + Duration::from_millis((delay_ticks / 60.0 * 1000.0) as u64)
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveDialogCommand {
@@ -29,6 +22,16 @@ pub enum SaveDialogCommand {
     Import,
     Export(i32),
     PersistSettings,
+}
+impl SaveDialogCommand {
+    /// SaveDialog.save uses its own five-tick delay; loadAnd uses seven.
+    pub fn delay_ticks(&self) -> Option<f32> {
+        match self {
+            Self::Save(_) => Some(5.0),
+            Self::Load(_) | Self::Add(_) => Some(7.0),
+            _ => None,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveDialogKind {
@@ -78,7 +81,6 @@ pub struct LoadDialog {
     pressed: Option<Hit>,
     focused: bool,
     popup: Option<Popup>,
-    delayed: Option<(Instant, SaveDialogCommand)>,
     busy: Option<SaveDialogCommand>,
 }
 impl Default for LoadDialog {
@@ -102,7 +104,6 @@ impl LoadDialog {
             pressed: None,
             focused: true,
             popup: None,
-            delayed: None,
             busy: None,
         }
     }
@@ -111,7 +112,7 @@ impl LoadDialog {
         self.search_string.clear();
         self.setup();
     }
-    fn setup(&mut self) {
+    pub fn setup(&mut self) {
         self.hidden.clear();
         self.scroll = 0.0;
         self.focused = true;
@@ -130,7 +131,7 @@ impl LoadDialog {
         }
     }
     pub fn is_busy(&self) -> bool {
-        self.busy.is_some() || self.delayed.is_some()
+        self.busy.is_some()
     }
     pub fn visible_slots(&self, saves: &Saves, settings: &Settings) -> Vec<i32> {
         let mut slots: Vec<_> = saves
@@ -321,33 +322,22 @@ impl LoadDialog {
         None
     }
     fn begin(&mut self, command: SaveDialogCommand) -> Vec<SaveDialogCommand> {
-        if matches!(command, SaveDialogCommand::Save(_)) {
-            self.delayed = Some((timer_deadline(5.0), command));
-            Vec::new()
-        } else if matches!(
-            command,
-            SaveDialogCommand::Load(_) | SaveDialogCommand::Add(_)
-        ) {
-            self.delayed = Some((timer_deadline(7.0), command));
-            Vec::new()
-        } else {
-            vec![command]
+        if command.delay_ticks().is_some() {
+            self.busy = Some(command.clone());
         }
+        vec![command]
     }
     pub fn loading_label(&self) -> Option<&'static str> {
-        self.busy
-            .as_ref()
-            .or_else(|| self.delayed.as_ref().map(|(_, command)| command))
-            .map(|command| {
-                if matches!(
-                    command,
-                    SaveDialogCommand::Save(_) | SaveDialogCommand::Add(_)
-                ) {
-                    "@saving"
-                } else {
-                    "@loading"
-                }
-            })
+        self.busy.as_ref().map(|command| {
+            if matches!(
+                command,
+                SaveDialogCommand::Save(_) | SaveDialogCommand::Add(_)
+            ) {
+                "@saving"
+            } else {
+                "@loading"
+            }
+        })
     }
     fn confirm(&mut self, saves: &Saves, settings: &mut Settings) -> Vec<SaveDialogCommand> {
         let Some(popup) = self.popup.take() else {
@@ -515,18 +505,10 @@ impl LoadDialog {
         }
         Vec::new()
     }
-    pub fn update(&mut self, is_menu: bool) -> Vec<SaveDialogCommand> {
+    pub fn update(&mut self, is_menu: bool) {
         if self.kind == SaveDialogKind::Save && is_menu {
             self.shown = false;
         }
-        if let Some((deadline, _)) = &self.delayed {
-            if Instant::now() >= *deadline {
-                let (_, command) = self.delayed.take().unwrap();
-                self.busy = Some(command.clone());
-                return vec![command];
-            }
-        }
-        Vec::new()
     }
     /// Original loadAnd/Time task hides the dialog before invoking the backend, even on failure.
     pub fn started(&mut self, command: &SaveDialogCommand) {
@@ -538,16 +520,12 @@ impl LoadDialog {
         }
     }
     /// The application calls this only after its real backend returned success.
-    pub fn completed(&mut self, command: &SaveDialogCommand) {
+    pub fn completed(&mut self) {
         self.busy = None;
-        if matches!(command, SaveDialogCommand::Add(_)) {
-            self.setup();
-        }
     }
     /// No failure is consumed here; the caller displays the original exception/error dialog.
     pub fn failed(&mut self) {
         self.busy = None;
-        self.delayed = None;
     }
     fn draw_button(
         &self,

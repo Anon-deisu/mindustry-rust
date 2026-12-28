@@ -10,7 +10,10 @@ use crate::{
     ctype::{ContentKey, ContentRef, ContentType},
     entities::{CombatWorld, UnitWorld},
     io::json_reader::{Jval, parse_hjson_document},
-    world::blocks::distribution::runtime::LogisticsBlock,
+    world::blocks::{
+        distribution::runtime::{LogisticsBlock, LogisticsRuntime},
+        payloads::{PayloadDefinition, PayloadRuntime},
+    },
 };
 use std::{cell::Cell, collections::HashSet, rc::Rc};
 
@@ -134,16 +137,15 @@ impl<'a> PatchContext<'a> {
         &mut self,
         target: &PatchTarget,
         path: &[String],
+        registry: &ContentRegistry,
         operation: impl FnOnce(Field<'_>) -> Result<R, String>,
     ) -> Result<R, String> {
-        let mut registry = self.registry.clone();
-        registry.set_current_mod(Some("dp".into()));
         match target {
             PatchTarget::Block(reference) => {
                 if let Some((first, rest)) = path.split_first() {
                     super::patch_blocks::with_field(self.world, reference, first, |mut field| {
                         for part in rest {
-                            field = field.child(part, &registry)?;
+                            field = field.child(part, registry)?;
                         }
                         operation(field)
                     })
@@ -154,22 +156,59 @@ impl<'a> PatchContext<'a> {
             PatchTarget::Other(key) => {
                 let mut field = self.root_other(*key)?;
                 for part in path {
-                    field = field.child(part, &registry)?;
+                    field = field.child(part, registry)?;
                 }
                 operation(field)
             }
         }
     }
+    fn with_assignment_field<R>(
+        &mut self,
+        target: &PatchTarget,
+        path: &[String],
+        registry: &ContentRegistry,
+        operation: impl FnOnce(Field<'_>, Option<&mut CombatWorld>) -> Result<R, String>,
+    ) -> Result<R, String> {
+        if target.key().content_type != ContentType::Bullet {
+            let mut combat = self.combat.take();
+            let result = self.with_field(target, path, registry, |field| {
+                operation(field, combat.as_deref_mut())
+            });
+            self.combat = combat;
+            return result;
+        }
+        // A child constructor can grow the very bullet_types Vec that owns
+        // its parent. Stage only the ID slot, then resolve the parent again.
+        let slot = self.with_field(target, path, registry, |field| match field {
+            Field::Content(_, ContentType::Bullet)
+            | Field::OptionalContent(_, ContentType::Bullet)
+            | Field::ContentVec(_, ContentType::Bullet) => field.snapshot().map(Some),
+            _ => Ok(None),
+        })?;
+        let Some(mut slot) = slot else {
+            return self.with_field(target, path, registry, |field| operation(field, None));
+        };
+        let field = match &mut slot {
+            Stored::Content(id) => Field::Content(id, ContentType::Bullet),
+            Stored::OptionalContent(id) => Field::OptionalContent(id, ContentType::Bullet),
+            Stored::ContentVec(ids) => Field::ContentVec(ids, ContentType::Bullet),
+            _ => unreachable!(),
+        };
+        let result = operation(field, self.combat.as_deref_mut())?;
+        self.with_field(target, path, registry, |field| field.restore(slot, registry))?;
+        Ok(result)
+    }
     fn canonical_path(
         &mut self,
         mut target: PatchTarget,
         path: &[String],
+        registry: &ContentRegistry,
         mut resolved_requirement: impl FnMut(PatchTarget, Vec<String>, Stored),
     ) -> Result<(PatchTarget, Vec<String>, Vec<PatchTarget>), String> {
         let mut local = Vec::new();
         let mut visited = Vec::new();
         for part in path {
-            let (next, reset) = self.with_field(&target, &local, |field| {
+            let (next, reset) = self.with_field(&target, &local, registry, |field| {
                 let reset = if field.requirement_entry() {
                     Some(field.snapshot()?)
                 } else {
@@ -223,6 +262,11 @@ impl<'a> PatchContext<'a> {
                 }
             }
             self.world.production.after_patch(reference, block);
+            if let Some(definition) = self.world.payloads.definitions.get(&reference.object_id()) {
+                if let PayloadDefinition::Units(config) = &mut *definition.borrow_mut() {
+                    config.after_patch(block, item_count);
+                }
+            }
             if let Some(definition) = self.world.defense.blocks.get(&reference.object_id()) {
                 if let crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(config) =
                     &*definition.borrow()
@@ -297,7 +341,7 @@ impl<'a> PatchContext<'a> {
             self.world
                 .defense
                 .turrets
-                .refresh_ammo_multipliers(&combat.bullet_types);
+                .refresh_ammo_multipliers(&combat.bullet_types, &self.world.blocks);
         }
     }
 }
@@ -348,6 +392,7 @@ pub struct DataPatcher {
     original_liquid_count: usize,
     original_blocks: Vec<ContentRef>,
     original_status_count: Option<usize>,
+    original_bullet_count: Option<usize>,
     added_content: Vec<PatchTarget>,
     added_vars: Vec<String>,
 }
@@ -361,6 +406,46 @@ impl DataPatcher {
     }
     pub fn added_content(&self) -> &[PatchTarget] {
         &self.added_content
+    }
+
+    fn initialize_new_bullets(
+        &mut self,
+        context: &mut PatchContext<'_>,
+        start: Option<usize>,
+    ) -> Option<usize> {
+        let start = start?;
+        let combat = context.combat.as_deref_mut()?;
+        // BulletType.init also clears velocity flags on its fragment. A new
+        // bullet can refer to a pre-existing Bullets.* object by name.
+        for frag in combat.bullet_types[start..]
+            .iter()
+            .filter_map(|bullet| bullet.frag_bullet)
+            .filter(|&id| (id as usize) < start)
+        {
+            let target = PatchTarget::Other(ContentKey {
+                content_type: ContentType::Bullet,
+                id: frag,
+            });
+            let original = &combat.bullet_types[frag as usize];
+            for (field, value) in [
+                ("keepVelocity", original.keep_velocity),
+                ("scaleKeepVelocity", original.scale_keep_velocity),
+            ] {
+                let path = vec![field.to_owned()];
+                if value && self.recorded.insert((target.clone(), path.clone())) {
+                    self.records.push(PatchRecord {
+                        content: target.clone(),
+                        path,
+                        previous: Stored::Bool(value),
+                    });
+                }
+            }
+        }
+        combat.initialize_definitions_from(start, |id| {
+            let unit = context.units.as_deref()?.unit_type(id);
+            Some(unit.lifetime * unit.speed)
+        });
+        Some(combat.bullet_types.len())
     }
 
     /// New patch sets replace the old set; original values survive repeated edits
@@ -397,6 +482,10 @@ impl DataPatcher {
             .units
             .as_deref()
             .map(|units| units.status_effects.len());
+        self.original_bullet_count = context
+            .combat
+            .as_deref()
+            .map(|combat| combat.bullet_types.len());
         content.sort_by(|left, right| left.compare_to(right));
         let mut pending = Vec::new();
         for (index, asset) in content.iter_mut().enumerate() {
@@ -415,6 +504,7 @@ impl DataPatcher {
                 context.world,
                 context.units.as_deref_mut(),
                 context.registry,
+                context.combat.as_deref_mut(),
             ) {
                 Ok(value) => {
                     self.added_content.push(value.target.clone());
@@ -427,16 +517,19 @@ impl DataPatcher {
                 }
             }
         }
-        let mut registry = context.registry.clone();
-        registry.set_current_mod(Some("dp".into()));
+        context.registry.set_data_patch_namespace(
+            context.headless,
+            context.world.processors.globals.vars.keys(),
+        );
         for value in &pending {
             match super::content_parser::ContentParser::read_definition_fields(
                 context.world,
                 context.units.as_deref_mut(),
                 &value.target,
                 &value.fields,
-                &registry,
+                context.registry,
                 None,
+                context.combat.as_deref_mut(),
             ) {
                 Ok(warnings) => {
                     content[value.asset_index]
@@ -451,17 +544,56 @@ impl DataPatcher {
                 }
             }
         }
+        context.registry.set_current_mod(None);
+        pending.retain(|value| !content[value.asset_index].errored);
+        let declared_units = context.registry.count(ContentType::Unit);
         for value in &pending {
-            if content[value.asset_index].errored {
-                continue;
+            super::content_parser::initialize_init(
+                context.world,
+                context.units.as_deref_mut(),
+                &value.target,
+                context.registry,
+                context.combat.as_deref(),
+            )?;
+        }
+        let initialized_bullets = self.initialize_new_bullets(context, self.original_bullet_count);
+        if let Some(units) = context.units.as_deref_mut() {
+            units.content_unit_count = context.registry.count(ContentType::Unit);
+            // BuildTurret.init creates its hidden unit after the asset pass.
+            for index in declared_units..units.content_unit_count {
+                let unit = units.canonical_unit_type_mut(index as ContentId)?;
+                if let Some(combat) = context.combat.as_deref_mut() {
+                    unit.init_gameplay(combat);
+                } else {
+                    unit.init_path_type();
+                }
             }
-            super::content_parser::initialize(
+        }
+        for value in &pending {
+            if let PatchTarget::Block(reference) = &value.target {
+                crate::content::runtime_context::assign_block_planets(
+                    context.world.blocks.resolve_mut(reference),
+                    &context.world.items,
+                    context.planets,
+                );
+            }
+            super::content_parser::initialize_post(
                 context.world,
                 context.units.as_deref_mut(),
                 &value.target,
                 context.registry,
             )?;
-            let name = registry.name(value.key.content_type, value.key.id).unwrap();
+        }
+        if let Some(units) = context.units.as_deref_mut() {
+            for index in declared_units..units.content_unit_count {
+                units.canonical_unit_type_mut(index as ContentId)?.post_init();
+            }
+        }
+        for value in &pending {
+            let name = context
+                .registry
+                .name(value.key.content_type, value.key.id)
+                .unwrap();
             let variable = if value.key.content_type == ContentType::Status {
                 format!("@status-{name}")
             } else {
@@ -495,6 +627,11 @@ impl DataPatcher {
         if reload_content_world && !content.is_empty() {
             fix_content_arrays(context)?;
         }
+        let mut registry = context.registry.clone();
+        registry.set_data_patch_namespace(
+            context.headless,
+            context.world.processors.globals.vars.keys(),
+        );
         let mut index = 0;
         while index < patches.len() {
             let asset = &mut patches[index];
@@ -563,10 +700,11 @@ impl DataPatcher {
             report.applied_assets += 1;
             index += 1;
         }
+        self.initialize_new_bullets(context, initialized_bullets);
+        context.refresh_ammo_views();
         for content in &self.after_callbacks {
             context.after_patch(content)?;
         }
-        context.refresh_ammo_views();
         Ok(report)
     }
 
@@ -648,7 +786,7 @@ impl DataPatcher {
             path.pop();
         }
         let (target, path, visited) = context
-            .canonical_path(target, &path, |content, path, previous| {
+            .canonical_path(target, &path, registry, |content, path, previous| {
                 self.records.push(PatchRecord {
                     content,
                     path,
@@ -667,7 +805,7 @@ impl DataPatcher {
         }
         let key = target.key();
         let (content_target, nested, attributes, requirement_entry) = context
-            .with_field(&target, &path, |field| {
+            .with_field(&target, &path, registry, |field| {
                 Ok((
                     field.content_target(),
                     field.nested(),
@@ -687,8 +825,11 @@ impl DataPatcher {
             })?;
         let has_constructor =
             matches!(value, Jval::Object(values) if values.iter().any(|(name, _)| name == "type"));
-        let allows_bullet_constructor = key.content_type == ContentType::Bullet;
-        if has_constructor && content_target.is_some() && !allows_bullet_constructor {
+        if has_constructor
+            && content_target
+                .as_ref()
+                .is_some_and(|target| target.key().content_type != ContentType::Bullet)
+        {
             let error = "Constructing replacement content references requires a concrete ContentParser constructor".to_owned();
             report.unimplemented.push(error.clone());
             return Err(error);
@@ -703,7 +844,7 @@ impl DataPatcher {
                 .recorded
                 .contains(&(target.clone(), parent_path.clone()))
             {
-                let previous = context.with_field(&target, &parent_path, |field| {
+                let previous = context.with_field(&target, &parent_path, registry, |field| {
                     Ok(field.requirement_parent_snapshot().unwrap())
                 })?;
                 self.recorded.insert((target.clone(), parent_path.clone()));
@@ -752,20 +893,8 @@ impl DataPatcher {
             .combat
             .as_deref()
             .and_then(|combat| combat.special_bullets);
-        let headless = context.headless;
-        let sound_assets: HashSet<_> = context
-            .world
-            .processors
-            .globals
-            .vars
-            .keys()
-            .filter_map(|name| name.strip_prefix("@sfx-").map(str::to_owned))
-            .collect();
-        // Move the optional combat owner out while resolving the field so the
-        // bullet constructor can mutate the canonical bullet table without
-        // aliasing PatchContext's world/unit borrows.
-        let mut combat = context.combat.take();
-        let result = context.with_field(&target, &path, |field| {
+        let (headless, sound_assets) = registry.patch_audio().unwrap();
+        let result = context.with_assignment_field(&target, &path, registry, |field, combat| {
             let requirement_field = field.requirement_field_identity();
             let record = if let Some(identity) = requirement_field {
                 !self.recorded_requirement_fields.contains(&identity)
@@ -806,25 +935,19 @@ impl DataPatcher {
             }
             if append {
                 field
-                    .append_with_bullets_and_combat(
-                        value,
-                        registry,
-                        bullets,
-                        combat.as_deref_mut(),
-                    )
+                    .append_with_bullets_and_combat(value, registry, bullets, combat)
                     .map(|()| None)
             } else {
                 field.assign_with_assets_and_combat(
                     value,
                     registry,
                     bullets,
-                    &sound_assets,
+                    sound_assets,
                     headless,
-                    combat.as_deref_mut(),
+                    combat,
                 )
             }
         });
-        context.combat = combat;
         match result {
             Ok(warning) => {
                 if let Some(warning) = warning {
@@ -889,27 +1012,38 @@ impl DataPatcher {
             }
         }
         // Restoring loader membership never destroys original Block bodies/configurations.
-        *context.registry = self.original_registry.take().unwrap();
+        // Keep patch names available to resetters resolving keys such as ammoTypes.<item>.
+        let mut reset_registry = std::mem::replace(
+            context.registry,
+            self.original_registry.take().unwrap(),
+        );
+        reset_registry.set_data_patch_namespace(
+            context.headless,
+            context.world.processors.globals.vars.keys(),
+        );
         context
             .world
             .blocks
             .restore_membership(std::mem::take(&mut self.original_blocks));
         context.world.processors.registry = context.registry.clone();
         self.applied = false;
-        let reset_registry = context.registry.clone();
         for record in self.records.drain(..).rev() {
             if record.previous.restore_requirement_receiver() {
                 continue;
             }
-            if let Err(error) = context.with_field(&record.content, &record.path, |field| {
-                field.restore(record.previous, &reset_registry)
-            }) {
+            if let Err(error) = context.with_field(
+                &record.content,
+                &record.path,
+                &reset_registry,
+                |field| field.restore(record.previous, &reset_registry),
+            ) {
                 eprintln!("Failed to un-apply patch: {error}");
             }
         }
         for variable in self.added_vars.drain(..) {
             context.world.processors.globals.vars.remove(&variable);
         }
+        context.refresh_ammo_views();
         for target in &self.after_callbacks {
             context.after_patch(target)?;
         }
@@ -917,13 +1051,34 @@ impl DataPatcher {
         self.used_patches.clear();
         self.recorded.clear();
         self.recorded_requirement_fields.clear();
-        self.added_content.clear();
         if reload_content_world {
             fix_content_arrays(context)?;
+        }
+        for target in self.added_content.drain(..) {
+            if let PatchTarget::Block(reference) = target {
+                context
+                    .world
+                    .logistics
+                    .mass_driver_bullets
+                    .remove(&reference.object_id());
+            }
         }
         // Non-Block content retains its pre-existing representation in this migration.
         context.world.items.truncate(self.original_item_count);
         context.world.liquids.truncate(self.original_liquid_count);
+        if let Some(units) = context.units.as_deref_mut() {
+            units.content_unit_count = context.registry.count(ContentType::Unit);
+            // Includes the implicit unit declarations made by BuildTurret.init.
+            for index in units.content_unit_count..reset_registry.count(ContentType::Unit) {
+                units.unit_types.remove(&(index as ContentId));
+            }
+        }
+        if let (Some(combat), Some(count)) = (
+            context.combat.as_deref_mut(),
+            self.original_bullet_count.take(),
+        ) {
+            combat.bullet_types.truncate(count);
+        }
         if let (Some(units), Some(original_status_count)) =
             (context.units.as_deref_mut(), self.original_status_count)
         {
@@ -940,7 +1095,6 @@ impl DataPatcher {
                     .retain(|id, _| (*id as usize) < original_status_count);
             }
         }
-        context.refresh_ammo_views();
         Ok(())
     }
 }
@@ -955,6 +1109,22 @@ fn replacement_block(context: &PatchContext<'_>, original: &ContentRef) -> Conte
         replacement
     } else {
         context.world.block_ref(crate::content::Blocks::AIR)
+    }
+}
+
+pub(super) fn check_content_array_capacity(
+    block: &mut crate::world::Block,
+    logistics: &LogisticsRuntime,
+    payloads: &PayloadRuntime,
+    item_count: usize,
+    liquid_count: usize,
+) {
+    block.check_content_array_capacity(item_count, liquid_count);
+    logistics.check_content_array_capacity(&block.reference(), item_count, liquid_count);
+    if let Some(definition) = payloads.definitions.get(&block.object_id()) {
+        if let PayloadDefinition::Units(config) = &mut *definition.borrow_mut() {
+            config.check_content_array_capacity(item_count);
+        }
     }
 }
 
@@ -983,6 +1153,7 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
                     match kind {
                         ContentType::Item => context.world.items[index].removed,
                         ContentType::Liquid => context.world.liquids[index].removed,
+                        ContentType::Unit => index >= context.registry.count(ContentType::Unit),
                         ContentType::Status => {
                             context.units.as_deref().unwrap().status_effects[index].removed
                         }
@@ -991,15 +1162,17 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
                 }
                 _ => false,
             });
-        let block = context.world.resolve_block_mut(&reference);
+        let block = context.world.blocks.resolve_mut(&reference);
         if clear_config {
             block.last_config = None;
         }
-        block.check_content_array_capacity(item_count, liquid_count);
-        context
-            .world
-            .logistics
-            .check_content_array_capacity(&reference, item_count, liquid_count);
+        check_content_array_capacity(
+            block,
+            &context.world.logistics,
+            &context.world.payloads,
+            item_count,
+            liquid_count,
+        );
     }
     if context.editor && !context.headless {
         let size = context.world.width() * context.world.height();
@@ -1071,6 +1244,120 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
     }
     context.content_array_fix.set(false);
     Ok(())
+}
+
+#[cfg(test)]
+mod block_tests {
+    use super::*;
+
+    #[test]
+    fn patch_turret_units_and_projectiles_share_runtime_owners_and_unload() {
+        use crate::{
+            content::{Bullets, Items},
+            entities::bullet::BulletDefinition,
+            world::{Block, BlockClass, BlockStore, blocks::defense::turrets::TurretDefinition},
+        };
+
+        let mut registry = ContentRegistry::new();
+        let mut blocks = BlockStore::new();
+        let air = registry.register(ContentType::Block, "air").unwrap();
+        registry.bind_block(blocks.declare(Block::new(air, "air"), BlockClass::AirBlock));
+        let items = Items::load(&mut registry).unwrap().all;
+        let mut world = World::new(blocks, items.len(), 0);
+        world.items = items;
+        let mut logic = Logic::new(world, Vec::new(), 0);
+        let symbols = Bullets::load(&mut logic.combat);
+        let original_bullets = logic.combat.bullet_types.len();
+        let mut planets = Planets { all: Vec::new() };
+        let mut presets = SectorPresets {
+            all: Vec::new(),
+            submissions: Default::default(),
+        };
+        let mut context = PatchContext::from_logic(
+            &mut logic,
+            &mut registry,
+            (&mut planets, &mut presets),
+            true,
+        );
+        let mut assets = [
+            ("builder.json", r#"{"type":"BuildTurret","range":160}"#),
+            ("driver.json", r#"{"type":"MassDriver"}"#),
+            (
+                "gun.json",
+                r#"{"type":"ItemTurret","ammoTypes":{"copper":{
+                "speed":4,"lifetime":18,"fragBullet":"placeholder"
+            }}}"#,
+            ),
+        ]
+        .map(|(path, json)| ContentAsset::new(path, ContentType::Block, json.into()));
+        let mut patches = vec![PatchAsset::new(
+            r#"{
+                "block.dp-builder.buildSpeed": 4.5,
+                "block.dp-driver.bullet": {"type":"MassDriverBolt","speed":5,"lifetime":9},
+                "block.dp-driver.bullet.damage": 41,
+                "block.dp-gun.ammoTypes.copper.ammoMultiplier": 5,
+                "block.dp-gun.ammoTypes.copper.fragBullet": {"type":"basic","speed":3,"lifetime":2}
+            }"#
+            .into(),
+            || "projectile-owners".into(),
+        )];
+        let mut patcher = DataPatcher::default();
+        // The next application reuses ordinals but not the retired Block identities.
+        for _ in 0..2 {
+            let report = patcher
+                .apply(&mut patches, &mut assets, &mut context)
+                .unwrap();
+            assert!(report.unimplemented.is_empty(), "{report:?}");
+            assert_eq!(report.assignments, 5, "{report:?}");
+            let unit_id = context
+                .registry
+                .id(ContentType::Unit, "turret-unit-dp-builder")
+                .unwrap();
+            let units = context.units.as_deref().unwrap();
+            assert_eq!(units.content_unit_count, 1);
+            let unit = units.unit_type(unit_id);
+            assert!(unit.hidden && unit.internal);
+            assert_eq!((unit.build_speed, unit.build_range), (4.5, 160.0));
+            let block = |name| {
+                context
+                    .registry
+                    .block_reference(context.registry.id(ContentType::Block, name).unwrap())
+            };
+            let driver = block("dp-driver");
+            let gun = block("dp-gun");
+            let bullets = &context.combat.as_deref().unwrap().bullet_types;
+            let bolt = context.world.logistics.mass_driver_bullets[&driver.object_id()];
+            let bolt = &bullets[bolt as usize];
+            assert!(matches!(bolt, BulletDefinition::MassDriver(_)));
+            assert_eq!((bolt.damage, bolt.range), (41.0, 45.0));
+            {
+                let turret = context.world.defense.turrets.blocks[&gun.object_id()].borrow();
+                let TurretDefinition::Item(turret) = &*turret else {
+                    unreachable!()
+                };
+                assert_eq!(turret.ammo_multipliers[&Items::COPPER], 5.0);
+                let shot = &bullets[turret.bullet(Items::COPPER).unwrap() as usize];
+                assert_eq!(shot.range, 72.0);
+                assert_eq!(bullets[shot.frag_bullet.unwrap() as usize].range, 6.0);
+            }
+            assert!(!bullets[symbols.placeholder as usize].keep_velocity);
+            patcher.unapply(&mut context).unwrap();
+            assert_eq!(context.registry.count(ContentType::Unit), 0);
+            let units = context.units.as_deref().unwrap();
+            assert_eq!(units.content_unit_count, 0);
+            assert!(!units.unit_types.contains_key(&unit_id));
+            assert!(
+                !context
+                    .world
+                    .logistics
+                    .mass_driver_bullets
+                    .contains_key(&driver.object_id())
+            );
+            let bullets = &context.combat.as_deref().unwrap().bullet_types;
+            assert_eq!(bullets.len(), original_bullets);
+            assert!(bullets[symbols.placeholder as usize].keep_velocity);
+        }
+    }
 }
 
 #[cfg(test)]

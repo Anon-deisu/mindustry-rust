@@ -6,8 +6,31 @@ use crate::{
     world::{Block, TILE_SIZE, meta::BlockGroup},
 };
 use std::io::{self, Read, Write};
+
+impl LogisticsBlock {
+    pub fn item_bridge(&self) -> Option<&ItemBridge> {
+        match self {
+            Self::ItemBridge(config) => Some(config),
+            Self::BufferedItemBridge(config) => Some(&config.bridge),
+            Self::LiquidBridge(config) => Some(&config.bridge),
+            _ => None,
+        }
+    }
+}
+
+impl LogisticsState {
+    pub(crate) fn item_bridge(&self) -> Option<&ItemBridgeBuild> {
+        match self {
+            Self::ItemBridge(state) | Self::LiquidBridge(state) => Some(state),
+            Self::BufferedItemBridge(state) => Some(&state.bridge),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ItemBridge {
+    pub timer_check_moved: i32,
     /// Original block-definition field shared by all instances of this bridge.
     pub last_build: Option<crate::world::BuildingRef>,
     pub range: i32,
@@ -26,6 +49,8 @@ pub struct ItemBridge {
 impl Default for ItemBridge {
     fn default() -> Self {
         Self {
+            // Block.timerDump owns slot 0 before ItemBridge's timers++.
+            timer_check_moved: 1,
             last_build: None,
             range: 0,
             transport_time: 0.0,
@@ -43,7 +68,6 @@ impl Default for ItemBridge {
     }
 }
 impl ItemBridge {
-    pub const TIMER_CHECK_MOVED: usize = 1;
     pub fn apply(&self, block: &mut Block) {
         block.timers += 1;
         block.update = true;
@@ -80,20 +104,10 @@ impl ItemBridge {
     pub fn definition(world: &World, position: TilePosition) -> Option<std::cell::Ref<'_, Self>> {
         let building = world.build_at(position)?;
         let definition = world.logistics.definition(&building.block)?;
-        std::cell::Ref::filter_map(definition, |definition| match definition {
-            LogisticsBlock::ItemBridge(config) => Some(config),
-            LogisticsBlock::BufferedItemBridge(config) => Some(&config.bridge),
-            LogisticsBlock::LiquidBridge(config) => Some(&config.bridge),
-            _ => None,
-        })
-        .ok()
+        std::cell::Ref::filter_map(definition, LogisticsBlock::item_bridge).ok()
     }
     pub fn state(world: &World, position: TilePosition) -> Option<&ItemBridgeBuild> {
-        match world.logistics.states.get(&position)? {
-            LogisticsState::ItemBridge(state) | LogisticsState::LiquidBridge(state) => Some(state),
-            LogisticsState::BufferedItemBridge(state) => Some(&state.bridge),
-            _ => None,
-        }
+        world.logistics.states.get(&position)?.item_bridge()
     }
     pub fn state_mut(world: &mut World, position: TilePosition) -> Option<&mut ItemBridgeBuild> {
         match world.logistics.states.get_mut(&position)? {
@@ -268,7 +282,7 @@ impl ItemBridgeBuild {
         if world
             .build_at_mut(position)
             .unwrap()
-            .timer(ItemBridge::TIMER_CHECK_MOVED, 30.0, time)
+            .timer(config.timer_check_moved as usize, 30.0, time)
         {
             self.was_moved = self.moved;
             self.moved = false;

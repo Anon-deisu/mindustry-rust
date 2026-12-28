@@ -13,6 +13,7 @@ fn implemented(kind: &UnitControllerKind) -> bool {
             | UnitControllerKind::Factory(
                 ControllerFactory::Flying
                     | ControllerFactory::Boost
+                    | ControllerFactory::Builder { .. }
                     | ControllerFactory::Hug
                     | ControllerFactory::Suicide
                     | ControllerFactory::None
@@ -110,19 +111,61 @@ impl AiRuntime {
             })
             .collect();
         let required: BTreeSet<_> = references
-        .iter()
-        .filter_map(|reference| {
-            let unit = units.group_unit(reference);
-            let controller = units.retired_controllers.get(&unit.object_id).map(Box::as_ref)
-                .or_else(|| self.controllers.get(&unit.id)
-                    .filter(|controller| controller.bound_unit_object() == Some(unit.object_id)));
-            (matches!(unit.controller, UnitControllerKind::Ground|UnitControllerKind::Factory(ControllerFactory::Hug|ControllerFactory::Suicide)) ||
-                matches!(controller,Some(ControllerState::Logic(logic)) if logic.control==crate::logic::LUnitControl::AutoPathfind&&!unit.is_flying())).then_some((
-                unit.team,
-                path_cost(units.unit_type(unit.type_id).flowfield_path_type),
-            ))
-        })
-        .collect();
+            .iter()
+            .filter_map(|reference| {
+                let unit = units.group_unit(reference);
+                let definition = units.unit_type(unit.type_id);
+                let controller = units
+                    .retired_controllers
+                    .get(&unit.object_id)
+                    .map(Box::as_ref)
+                    .or_else(|| {
+                        self.controllers.get(&unit.id).filter(|controller| {
+                            controller.bound_unit_object() == Some(unit.object_id)
+                        })
+                    });
+                let needs_field = match &unit.controller {
+                    UnitControllerKind::Ground
+                    | UnitControllerKind::Factory(
+                        ControllerFactory::Hug | ControllerFactory::Suicide,
+                    ) => true,
+                    UnitControllerKind::Logic(_) => {
+                        matches!(controller, Some(ControllerState::Logic(logic))
+                            if logic.control == crate::logic::LUnitControl::AutoPathfind && !unit.is_flying())
+                    }
+                    UnitControllerKind::Factory(ControllerFactory::Builder { .. }) => {
+                        let builder = match controller {
+                            Some(ControllerState::Builder(ai)) => Some(ai),
+                            _ => None,
+                        };
+                        BuilderAI::needs_ground_field(builder, unit, definition, state)
+                    }
+                    UnitControllerKind::Command => {
+                        let command = match controller {
+                            Some(ControllerState::Command(ai)) => Some(ai),
+                            _ => None,
+                        };
+                        let id = command
+                            .and_then(|ai| ai.command)
+                            .or(definition.default_command)
+                            .or_else(|| definition.commands.first().copied());
+                        let factory = id.and_then(|id| world.unit_commands[id as usize].controller);
+                        match factory {
+                            Some(ControllerFactory::Builder { .. }) => {
+                                let builder = command
+                                    .filter(|ai| ai.last_command == id)
+                                    .and_then(|ai| ai.command_controller.as_ref()?.builder());
+                                BuilderAI::needs_ground_field(builder, unit, definition, state)
+                            }
+                            Some(ControllerFactory::Ground | ControllerFactory::Hug | ControllerFactory::Suicide) => true,
+                            _ => false,
+                        }
+                    }
+                    _ => false,
+                };
+                needs_field.then(|| (unit.team, path_cost(definition.flowfield_path_type)))
+            })
+            .collect();
         {
             let status_damage = |id: ContentId| units.status_effects[id as usize].damage;
             let building_solid = |building: &Building| world.resolve_block(&building.block).solid;
@@ -170,6 +213,7 @@ impl AiRuntime {
     fn create_state(
         unit: &Unit,
         definition: &UnitType,
+        rules: &crate::game::Rules,
         time: f32,
         random: &mut crate::arc::math::Rand,
     ) -> ControllerState {
@@ -189,6 +233,16 @@ impl AiRuntime {
             UnitControllerKind::Factory(ControllerFactory::Boost) => {
                 ControllerState::Boost(BoostAI::new(AIController::new(id, time, random)))
             }
+            UnitControllerKind::Factory(ControllerFactory::Builder {
+                always_flee,
+                flee_range,
+                only_assist,
+            }) => ControllerState::Builder(BuilderAI::new(
+                AIController::new(id, time, random),
+                *always_flee,
+                *flee_range,
+                *only_assist,
+            )),
             UnitControllerKind::Missile { .. } => {
                 ControllerState::Missile(MissileAI::new(id, time))
             }
@@ -229,7 +283,7 @@ impl AiRuntime {
             UnitControllerKind::Ai => ControllerState::Base(AIController::new(id, time, random)),
             _ => unreachable!("controller list contains only implemented kinds"),
         };
-        controller.bind_unit_object(unit, definition);
+        controller.bind_sync_unit(unit, definition, rules);
         controller
     }
     pub fn loaded_controller(
@@ -247,13 +301,14 @@ impl AiRuntime {
             };
             return Err(command_ai::CommandError::ControllerUnavailable(*factory));
         }
-        Ok(Self::create_state(unit, definition, time, random))
+        Ok(Self::create_state(unit, definition, rules, time, random))
     }
     fn take_update_controller(
         unit: &Unit,
         units: &mut UnitWorld,
         definition: &UnitType,
         world: &mut World,
+        rules: &crate::game::Rules,
     ) -> (ControllerState, bool) {
         let (previous, retired) =
             if let Some(controller) = units.retired_controllers.remove(&unit.object_id) {
@@ -272,7 +327,7 @@ impl AiRuntime {
             };
         let controller = match previous {
             Some(controller) if controller.matches_kind(&unit.controller) => controller,
-            _ => Self::create_state(unit, definition, world.time, &mut world.rng),
+            _ => Self::create_state(unit, definition, rules, world.time, &mut world.rng),
         };
         (controller, retired)
     }
@@ -329,8 +384,12 @@ impl AiRuntime {
         let definition_ref = units.unit_type_ref(unit.type_id);
         let definition = &*definition_ref;
         let (mut owned_controller, retired_controller) =
-            Self::take_update_controller(unit, units, definition, world);
-        if let ControllerState::Command(command) = &mut owned_controller {
+            Self::take_update_controller(unit, units, definition, world, &frame.state.rules);
+        if matches!(
+            owned_controller,
+            ControllerState::Command(_) | ControllerState::Builder(_) | ControllerState::Miner(_)
+        ) {
+            use command_ai::{CommandContext, CommandUpdate};
             let time = world.time;
             let mut host = command_runtime::CommandWorld {
                 world,
@@ -340,14 +399,29 @@ impl AiRuntime {
                 time,
                 delta,
             };
-            match command.update(unit, definition, &mut host) {
-                Ok(command_ai::CommandUpdate::EnteredPayload(building)) => {
+            let result = match &mut owned_controller {
+                ControllerState::Command(command) => command.update(unit, definition, &mut host),
+                ControllerState::Builder(builder) => host
+                    .update_builder(builder, unit, definition, None)
+                    .map(|()| CommandUpdate::Active),
+                ControllerState::Miner(miner) => {
+                    let view = host.ai();
+                    miner.base.update_visuals(unit, definition, &view);
+                    miner.base.update_targeting(unit, definition, &view);
+                    miner
+                        .update_movement(unit, definition, &mut host, None)
+                        .map(|()| CommandUpdate::Active)
+                }
+                _ => unreachable!(),
+            };
+            match result {
+                Ok(CommandUpdate::EnteredPayload(building)) => {
                     return Ok(AiUpdate::EnterPayload {
                         building,
                         controller: Box::new(owned_controller),
                     });
                 }
-                Ok(command_ai::CommandUpdate::Active) => {}
+                Ok(CommandUpdate::Active) => {}
                 Err(error) => {
                     Self::restore_update_controller(
                         unit,
@@ -490,42 +564,15 @@ impl AiRuntime {
                 controller.update_unit();
                 None
             }
-            ControllerState::Command(_) => {
-                unreachable!("Command controllers are dispatched through CommandWorld")
+            ControllerState::Command(_)
+            | ControllerState::Builder(_)
+            | ControllerState::Miner(_) => {
+                unreachable!("These controllers are dispatched through CommandWorld")
             }
             ControllerState::Repair(repair) => {
                 repair.base.update_visuals(unit, definition, &view!());
                 repair.update_targeting(unit, definition, &view!());
                 repair.update_movement(unit, definition, &view!(), false);
-                None
-            }
-            ControllerState::Miner(miner) => {
-                miner.base.update_visuals(unit, definition, &view!());
-                miner.base.update_targeting(unit, definition, &view!());
-                if let Some(transfer) = miner.update_movement(unit, definition, &view!(), None) {
-                    if let Err(error) =
-                        crate::entities::comp::miner_comp::MiningRuntime::transfer_to_building(
-                            unit,
-                            world,
-                            transfer.item,
-                            transfer.amount,
-                            transfer.x,
-                            transfer.y,
-                            &transfer.building,
-                            combat,
-                            &mut crate::entities::UnitCombatAccess::new(units),
-                            frame,
-                        )
-                    {
-                        Self::restore_update_controller(
-                            unit,
-                            units,
-                            owned_controller,
-                            retired_controller,
-                        );
-                        return Err(error);
-                    }
-                }
                 None
             }
             ControllerState::Cargo(cargo) => {

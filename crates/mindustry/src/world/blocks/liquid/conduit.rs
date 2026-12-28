@@ -4,14 +4,12 @@ use super::LiquidWorldView;
 use crate::{ContentId, ctype::ContentRef};
 
 pub const ROTATE_PAD: f32 = 6.0;
-// Block.timerDump is allocated first; Conduit.timerFlow is final and does not
-// move when a mod subsequently changes the public timers capacity.
-pub const TIMER_FLOW: usize = 1;
 pub const ROTATE_OFFSETS: [[f32; 2]; 4] =
     [[0.75, 0.75], [-0.75, 0.75], [-0.75, -0.75], [0.75, -0.75]];
 
 #[derive(Debug, Clone)]
 pub struct Conduit {
+    pub timer_flow: i32,
     pub pad_corners: bool,
     pub leaks: bool,
     pub bottom_color: crate::arc::graphics::Color,
@@ -22,6 +20,9 @@ pub struct Conduit {
 impl Default for Conduit {
     fn default() -> Self {
         Self {
+            // Block.timerDump is allocated first. Changing the timers capacity
+            // later does not move the slot assigned here or by timerFlow.
+            timer_flow: 1,
             pad_corners: true,
             leaks: true,
             bottom_color: crate::arc::graphics::Color::rgba8888(0x565656ff),

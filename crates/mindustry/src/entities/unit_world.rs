@@ -178,7 +178,7 @@ impl UnitWorld {
         }
         self.units.insert(unit.id, unit);
     }
-    fn take_group_unit(&mut self, reference: &super::unit_ref::UnitRef) -> (Unit, bool) {
+    pub(crate) fn take_group_unit(&mut self, reference: &super::unit_ref::UnitRef) -> (Unit, bool) {
         if self
             .units
             .get(&reference.id())
@@ -1518,25 +1518,13 @@ impl UnitWorld {
                 } = outcome
                 {
                     self.events.append(&mut unit.events);
-                    match self.enter_unit_payload(world, combat, unit, building, controller, frame)
-                    {
-                        Ok(()) => {
-                            continue;
-                        }
-                        Err(super::comp::payload_comp::UnitPayloadEnterError::BeforeRemoval {
-                            error,
-                            unit: returned,
-                            controller,
-                        }) => {
-                            let reference = returned.unit_ref();
-                            self.restore_updated_unit(returned, occupied_lookup);
-                            self.put_controller_ref(world, &reference, controller);
-                            return Err(io::Error::other(error));
-                        }
-                        Err(super::comp::payload_comp::UnitPayloadEnterError::AfterRemoval(
-                            error,
-                        )) => return Err(io::Error::other(error)),
-                    }
+                    let reference = unit.unit_ref();
+                    self.restore_updated_unit(unit, occupied_lookup);
+                    self.put_controller_ref(world, &reference, controller);
+                    crate::net::payload_calls::unit_entered_payload(
+                        world, self, combat, frame, &reference, &building,
+                    )?;
+                    continue;
                 }
             }
             if let Some(mut water) = unit.water_move.take() {

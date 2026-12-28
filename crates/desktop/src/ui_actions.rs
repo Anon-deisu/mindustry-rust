@@ -44,7 +44,7 @@ use std::{
     rc::Rc,
     sync::mpsc::{self, Receiver},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 pub enum NativeUiFileRequest {
@@ -108,8 +108,6 @@ pub struct NativeUiState {
     discovery: Option<(u64, Receiver<DiscoveryEvent>)>,
     pings: Vec<ServerPing>,
     community: Option<CommunityFetch>,
-    difficulty_guides: Vec<(Instant, mindustry::ContentId)>,
-    editor_loads: Vec<(Instant, EditorLoadTask)>,
     pub editor_playtest: Option<PathBuf>,
     pub exit_requested: bool,
 }
@@ -669,12 +667,10 @@ impl super::Application {
     }
 
     pub(super) fn schedule_editor_load(&mut self, task: EditorLoadTask) {
-        self.ui.loading.show("@loading");
-        // UI.loadAnd -> Time.runTask(7f), using the existing native Timer wall clock.
-        self.ui_actions.editor_loads.push((
-            Instant::now() + Duration::from_millis((7.0_f32 / 60.0 * 1000.0) as u64),
-            task,
-        ));
+        self.load_and("@loading", move |app| {
+            app.execute_editor_load(task);
+            Ok(())
+        });
     }
 
     fn load_editor_catalog_map(&mut self, index: usize) -> io::Result<()> {
@@ -1184,13 +1180,6 @@ impl super::Application {
                     return Err(error.into());
                 }
             }
-            JoinCommand::PingReconnect {
-                generation,
-                ip,
-                port,
-            } => {
-                self.start_server_ping(generation, PingTarget::Reconnect, ip, port)?;
-            }
             JoinCommand::RefreshCommunity { generation } => {
                 self.refresh_community_servers(generation)?
             }
@@ -1203,13 +1192,11 @@ impl super::Application {
                 let player = self.logic.players.player_mut(self.local_player_id);
                 player.name = Some(self.ui.join.name.clone());
                 player.color = self.ui.join.color;
-                let result = u16::try_from(port)
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
-                    .and_then(|port| self.begin_native_connect(ip, port));
-                if let Err(error) = result {
+                let port = u16::try_from(port).map_err(|error| {
                     self.ui.join.connection_failed(error.to_string());
-                    return Err(error.into());
-                }
+                    io::Error::new(io::ErrorKind::InvalidInput, error)
+                })?;
+                self.begin_native_connect(ip, port);
             }
             JoinCommand::CancelConnect => {
                 self.cancel_native_connect()?;
@@ -1239,11 +1226,16 @@ impl super::Application {
                 let player = self.logic.players.player_mut(self.local_player_id);
                 player.name = Some(self.ui.host.name.clone());
                 player.color = self.ui.host.color;
-                self.begin_native_host(port)?;
+                self.begin_native_host(port);
             }
         }
         self.ui.settings.settings.autosave()?;
         Ok(())
+    }
+
+    pub(super) fn start_reconnect_ping(&mut self, generation: u64, ip: String, port: i32) {
+        // JoinDialog's exception callback leaves the repeating timer in place.
+        let _ = self.start_server_ping(generation, PingTarget::Reconnect, ip, port);
     }
 
     fn start_server_ping(
@@ -1689,6 +1681,17 @@ impl super::Application {
 
     fn chat_command(&mut self, command: ChatCommand) -> Result<(), Box<dyn Error>> {
         let result = match command {
+            ChatCommand::ScheduleSend => {
+                self.run_native_after(2.0, |app| {
+                    for command in app.ui.chat.finish_send() {
+                        if let Err(error) = app.chat_command(command) {
+                            app.ui.show_error_message(error.to_string());
+                        }
+                    }
+                    Ok(())
+                });
+                Ok(())
+            }
             ChatCommand::SendMessage(message) => self.submit_chat_message(&message),
             ChatCommand::PingLocation { x, y, text } => self.submit_location_ping(x, y, &text),
         };
@@ -1740,10 +1743,10 @@ impl super::Application {
                     && planet.campaign_rules.difficulty == mindustry::game::Difficulty::Normal
                     && self.ui.settings.settings.get_bool_once("difficultyguide")
                 {
-                    let delay = Duration::from_millis((10.0_f32 / 60.0 * 1000.0) as u64);
-                    self.ui_actions
-                        .difficulty_guides
-                        .push((Instant::now() + delay, previous.planet));
+                    self.run_native_after(10.0, move |app| {
+                        app.ui.difficulty_guide.show(previous.planet);
+                        Ok(())
+                    });
                 }
             }
             RestartCommand::Disconnect => {
@@ -1792,62 +1795,42 @@ impl super::Application {
         })
     }
 
-    pub(super) fn update_native_ui(&mut self) {
-        self.poll_native_ui();
-        let now = Instant::now();
-        let mut index = 0;
-        while index < self.ui_actions.editor_loads.len() {
-            if self.ui_actions.editor_loads[index].0 > now {
-                index += 1;
-                continue;
+    fn execute_editor_load(&mut self, task: EditorLoadTask) {
+        let result: Result<(), Box<dyn Error>> = match task {
+            EditorLoadTask::EditInGame => self.edit_in_game().map_err(Into::into),
+            EditorLoadTask::SectorGenerateStart { sector, seed } => {
+                // Original button loadAnd calls apply(), which schedules a
+                // second loadAnd, then hides the options dialog.
+                self.schedule_editor_load(EditorLoadTask::GenerateSector { sector, seed });
+                self.ui.editor.sector_generate.hide();
+                Ok(())
             }
-            let (_, task) = self.ui_actions.editor_loads.remove(index);
-            let result: Result<(), Box<dyn Error>> = match task {
-                EditorLoadTask::EditInGame => self.edit_in_game().map_err(Into::into),
-                EditorLoadTask::SectorGenerateStart { sector, seed } => {
-                    // Original button loadAnd calls apply(), which schedules a
-                    // second loadAnd, then hides the options dialog.
-                    self.schedule_editor_load(EditorLoadTask::GenerateSector { sector, seed });
-                    self.ui.editor.sector_generate.hide();
-                    Ok(())
-                }
-                EditorLoadTask::GenerateSector { sector, seed } => {
-                    self.apply_editor_sector(sector, seed)
-                }
-                EditorLoadTask::NewMap(name) => self.make_editor_map(name),
-                EditorLoadTask::Resize(size) => self.resize_editor_map(size).map_err(Into::into),
-                EditorLoadTask::OpenMap(path) => self.open_editor_map_file(&path),
-                EditorLoadTask::ImportMaps(files) => {
-                    for path in files {
-                        if let Err(error) = self.try_import_editor_catalog_map(&path) {
-                            self.show_editor_map_error(error.as_ref());
-                        }
+            EditorLoadTask::GenerateSector { sector, seed } => {
+                self.apply_editor_sector(sector, seed)
+            }
+            EditorLoadTask::NewMap(name) => self.make_editor_map(name),
+            EditorLoadTask::Resize(size) => self.resize_editor_map(size).map_err(Into::into),
+            EditorLoadTask::OpenMap(path) => self.open_editor_map_file(&path),
+            EditorLoadTask::ImportMaps(files) => {
+                for path in files {
+                    if let Err(error) = self.try_import_editor_catalog_map(&path) {
+                        self.show_editor_map_error(error.as_ref());
                     }
-                    Ok(())
                 }
-                EditorLoadTask::Catalog(index) => {
-                    self.load_editor_catalog_map(index).map_err(Into::into)
-                }
-                EditorLoadTask::File(path) => self.import_editor_file_source(&path),
-                EditorLoadTask::Image(path) => self.import_editor_image(&path),
-            };
-            if let Err(error) = result {
-                eprintln!("[Editor] {error}");
-                self.ui.show_error_message(format!(
-                    "{}\n{error}",
-                    self.ui.bundle.resolve("@editor.errorload")
-                ));
+                Ok(())
             }
-            self.ui.loading.hide();
-        }
-        let mut index = 0;
-        while index < self.ui_actions.difficulty_guides.len() {
-            if self.ui_actions.difficulty_guides[index].0 > now {
-                index += 1;
-                continue;
+            EditorLoadTask::Catalog(index) => {
+                self.load_editor_catalog_map(index).map_err(Into::into)
             }
-            let (_, planet) = self.ui_actions.difficulty_guides.remove(index);
-            self.ui.difficulty_guide.show(planet);
+            EditorLoadTask::File(path) => self.import_editor_file_source(&path),
+            EditorLoadTask::Image(path) => self.import_editor_image(&path),
+        };
+        if let Err(error) = result {
+            eprintln!("[Editor] {error}");
+            self.ui.show_error_message(format!(
+                "{}\n{error}",
+                self.ui.bundle.resolve("@editor.errorload")
+            ));
         }
     }
 
@@ -1863,7 +1846,7 @@ impl super::Application {
         }
     }
 
-    pub(super) fn poll_native_ui(&mut self) {
+    pub(super) fn update_native_ui(&mut self) {
         self.poll_mod_catalog();
         let community =
             self.ui_actions

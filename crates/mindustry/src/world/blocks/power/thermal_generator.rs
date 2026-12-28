@@ -35,11 +35,14 @@ impl ThermalGenerator {
         block.no_update_disabled = true;
     }
     pub fn init(&self, block: &mut Block) {
-        if self.output_liquid.is_some() {
-            block.outputs_liquid = true;
-            block.has_liquids = true;
-        }
+        self.init_before_block(block);
+        self.init_after_block(block);
+    }
+    pub(crate) fn init_before_block(&self, block: &mut Block) {
+        self.init_output(block);
         block.emit_light = true;
+    }
+    pub(crate) fn init_after_block(&self, block: &mut Block) {
         block.light_clip_size = block.light_clip_size.max(45.0 * block.size as f32 * 4.0);
     }
     /// Reapply the liquid output flags after a content patch.
@@ -47,6 +50,9 @@ impl ThermalGenerator {
     /// ThermalGenerator.java overrides `afterPatch()` for this exact case:
     /// patches may set `outputLiquid` after `init()` has already run.
     pub fn after_patch(&self, block: &mut Block) {
+        self.init_output(block);
+    }
+    fn init_output(&self, block: &mut Block) {
         if self.output_liquid.is_some() {
             block.outputs_liquid = true;
             block.has_liquids = true;

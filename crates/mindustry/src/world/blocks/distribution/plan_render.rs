@@ -147,7 +147,9 @@ impl LogisticsRuntime {
                 );
                 Self::draw_plan_config(world, plan, regions, draw);
             }
-            LogisticsBlock::DuctBridge(_) | LogisticsBlock::DirectionLiquidBridge(_) => {
+            LogisticsBlock::DirectionBridge(_)
+            | LogisticsBlock::DuctBridge(_)
+            | LogisticsBlock::DirectionLiquidBridge(_) => {
                 sprite(regions, draw, &block.name, x, y, 0.0);
                 sprite(
                     regions,
@@ -186,15 +188,6 @@ impl LogisticsRuntime {
                 draw,
                 player_team,
             ),
-            LogisticsBlock::SolarGenerator(config) => draw_plan_drawer(
-                world,
-                plan,
-                &config.generator.drawer,
-                &[],
-                regions,
-                draw,
-                player_team,
-            ),
             LogisticsBlock::ThermalGenerator(config) => draw_plan_drawer(
                 world,
                 plan,
@@ -222,30 +215,15 @@ impl LogisticsRuntime {
                 draw,
                 player_team,
             ),
-            // Both reactors inherit PowerGenerator.drawPlanRegion. Their
-            // runtime draw overrides do not replace the generator plan drawer.
-            LogisticsBlock::NuclearReactor(config) => draw_plan_drawer(
+            // Reactor runtime draw overrides do not replace the generator plan drawer.
+            LogisticsBlock::PowerGenerator(_)
+            | LogisticsBlock::SolarGenerator(_)
+            | LogisticsBlock::NuclearReactor(_)
+            | LogisticsBlock::ImpactReactor(_)
+            | LogisticsBlock::VariableReactor(_) => draw_plan_drawer(
                 world,
                 plan,
-                &config.generator.drawer,
-                &[],
-                regions,
-                draw,
-                player_team,
-            ),
-            LogisticsBlock::ImpactReactor(config) => draw_plan_drawer(
-                world,
-                plan,
-                &config.generator.drawer,
-                &[],
-                regions,
-                draw,
-                player_team,
-            ),
-            LogisticsBlock::VariableReactor(config) => draw_plan_drawer(
-                world,
-                plan,
-                &config.generator.drawer,
+                &definition.power_generator().unwrap().drawer,
                 &[],
                 regions,
                 draw,
@@ -313,6 +291,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::NuclearReactor(_)
                 | LogisticsBlock::ImpactReactor(_)
                 | LogisticsBlock::VariableReactor(_)
+                | LogisticsBlock::DirectionBridge(_)
                 | LogisticsBlock::DuctBridge(_)
                 | LogisticsBlock::DirectionLiquidBridge(_)
                 | LogisticsBlock::ItemBridge(_)
@@ -339,6 +318,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::BeamNode(_)
                 | LogisticsBlock::PowerDiode(_)
                 | LogisticsBlock::Battery(_)
+                | LogisticsBlock::PowerGenerator(_)
                 | LogisticsBlock::SolarGenerator(_)
                 | LogisticsBlock::ThermalGenerator(_)
                 | LogisticsBlock::ConsumeGenerator(_)
@@ -403,24 +383,15 @@ impl LogisticsRuntime {
                     bridge_opacity,
                 );
             }
-            Some(LogisticsBlock::DuctBridge(config)) => {
+            Some(
+                definition @ (LogisticsBlock::DirectionBridge(_)
+                | LogisticsBlock::DuctBridge(_)
+                | LogisticsBlock::DirectionLiquidBridge(_)),
+            ) => {
                 direction_bridge_top(
                     world,
                     block,
-                    &config.bridge,
-                    plan,
-                    plans,
-                    regions,
-                    draw,
-                    lod,
-                    bridge_opacity,
-                );
-            }
-            Some(LogisticsBlock::DirectionLiquidBridge(config)) => {
-                direction_bridge_top(
-                    world,
-                    block,
-                    &config.bridge,
+                    definition.direction_bridge().unwrap(),
                     plan,
                     plans,
                     regions,
@@ -476,6 +447,7 @@ impl LogisticsRuntime {
                 | LogisticsBlock::BeamNode(_)
                 | LogisticsBlock::PowerDiode(_)
                 | LogisticsBlock::Battery(_)
+                | LogisticsBlock::PowerGenerator(_)
                 | LogisticsBlock::SolarGenerator(_)
                 | LogisticsBlock::ThermalGenerator(_)
                 | LogisticsBlock::ConsumeGenerator(_)

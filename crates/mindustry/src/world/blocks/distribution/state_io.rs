@@ -68,6 +68,7 @@ impl LogisticsState {
             | Self::BufferedItemBridge(_)
             | Self::LiquidBridge(_)
             | Self::Core(_)
+            | Self::PowerGenerator(_)
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
@@ -101,7 +102,7 @@ impl LogisticsState {
             Self::ItemBridge(s) | Self::LiquidBridge(s) => s.write(output)?,
             Self::BufferedItemBridge(s) => s.write(output)?,
             Self::Core(s) => s.write(output)?,
-            Self::SolarGenerator(s) => s.write(output)?,
+            Self::PowerGenerator(s) | Self::SolarGenerator(s) => s.write(output)?,
             Self::ThermalGenerator(s) => s.generator.write(output)?,
             Self::ConsumeGenerator(s) => s.generator.write(output)?,
             Self::HeaterGenerator(s) => s.write(output)?,
@@ -127,6 +128,7 @@ impl LogisticsState {
             | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
+            | Self::DirectionBridge(_)
             | Self::DuctBridge(_)
             | Self::DirectionLiquidBridge(_) => {}
         }
@@ -167,7 +169,7 @@ impl LogisticsState {
             Self::ItemBridge(s) | Self::LiquidBridge(s) => s.read(input, revision)?,
             Self::BufferedItemBridge(s) => s.read(input, revision)?,
             Self::Core(s) => s.read(input, revision)?,
-            Self::SolarGenerator(s) => s.read(input, revision)?,
+            Self::PowerGenerator(s) | Self::SolarGenerator(s) => s.read(input, revision)?,
             Self::ThermalGenerator(s) => s.generator.read(input, revision)?,
             Self::ConsumeGenerator(s) => s.generator.read(input, revision)?,
             Self::HeaterGenerator(s) => s.read(input, revision)?,
@@ -190,6 +192,7 @@ impl LogisticsState {
             | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
+            | Self::DirectionBridge(_)
             | Self::DuctBridge(_)
             | Self::DirectionLiquidBridge(_) => {}
         }

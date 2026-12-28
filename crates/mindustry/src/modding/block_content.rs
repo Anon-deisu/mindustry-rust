@@ -1,6 +1,68 @@
 // Source: core/src/mindustry/mod/ContentParser.java (Block parser / resolve)
-pub(crate) use crate::world::BlockClass;
-use crate::{ContentId, core::World, ctype::ContentRef};
+pub(super) mod consumers;
+mod defense;
+pub(crate) mod draw_part;
+pub(super) mod environment;
+mod logic;
+mod logistics;
+mod payloads;
+mod power;
+mod production;
+mod storage;
+#[cfg(test)]
+mod tests;
+mod turrets;
+pub(super) mod units;
+
+use super::block_content_init::{self, Family};
+use crate::{
+    ContentId,
+    content::ContentRegistry,
+    core::World,
+    ctype::ContentRef,
+    entities::{CombatWorld, UnitWorld},
+    io::json_reader::Jval,
+    world::{
+        Block, BlockClass, Definition,
+        blocks::{campaign, distribution::runtime::LogisticsBlock, legacy::LegacyDefinition},
+    },
+};
+
+fn mapped_type(name: &str, allow_qualified: bool) -> Option<(&'static str, &'static str)> {
+    let mut chars = name.chars();
+    let capitalized;
+    let simple = match chars.next() {
+        Some(first) if first.is_lowercase() => {
+            capitalized = first.to_uppercase().collect::<String>() + chars.as_str();
+            &capitalized
+        }
+        _ => name,
+    };
+    super::block_class_map::CLASSES
+        .iter()
+        .copied()
+        .find(|&(short, qualified)| short == simple || (allow_qualified && qualified == name))
+}
+
+// An empty default is resolve(name) without a default; callers report the
+// missing type rather than creating an unrelated object.
+pub(super) fn resolve_nested(
+    name: &str,
+    default: &'static str,
+    warnings: &mut Vec<String>,
+    registry: &ContentRegistry,
+) -> &'static str {
+    if name.is_empty() {
+        return default;
+    }
+    if let Some((simple, _)) = mapped_type(name, !registry.is_data_patch()) {
+        return simple;
+    }
+    if !default.is_empty() {
+        warnings.push(format!("No type '{name}' found, defaulting to type '{default}'"));
+    }
+    default
+}
 
 pub(crate) fn resolve_class(
     type_name: Option<&str>,
@@ -8,85 +70,196 @@ pub(crate) fn resolve_class(
     warnings: &mut Vec<String>,
 ) -> Result<BlockClass, String> {
     let name = type_name.unwrap_or("Block");
-    if name.is_empty() && allow_patching {
-        return Ok(BlockClass::Block);
-    }
-    // These classes are absent from the pinned ClassMap. ContentParser can
-    // resolve their raw Java names only when class resolution is permitted.
-    if allow_patching {
-        let legacy = match name {
-            "mindustry.world.blocks.legacy.LegacyBlock" => Some(BlockClass::LegacyBlock),
-            "mindustry.world.blocks.legacy.LegacyMechPad" => Some(BlockClass::LegacyMechPad),
-            "mindustry.world.blocks.legacy.LegacyUnitFactory" => {
-                Some(BlockClass::LegacyUnitFactory)
+    let class = match mapped_type(name, allow_patching) {
+        Some((simple, qualified)) => BlockClass::from_java_name(qualified)
+            .ok_or_else(|| format!("Class '{simple}' is not a Block"))?,
+        // Legacy classes have no ClassMap entry but can be resolved by their
+        // fully qualified name from a mod, never from a data patch.
+        None if allow_patching => match BlockClass::from_java_name(name) {
+            Some(class) => class,
+            None => {
+                if !name.is_empty() {
+                    warnings.push(format!("No type '{name}' found, defaulting to type 'Block'"));
+                }
+                BlockClass::Block
             }
-            "mindustry.world.blocks.legacy.LegacyCommandCenter" => {
-                Some(BlockClass::LegacyCommandCenter)
-            }
-            _ => None,
-        };
-        if let Some(class) = legacy {
-            return Ok(class);
-        }
-    }
-    let mut chars = name.chars();
-    let mapped = match chars.next() {
-        Some(first) if first.is_lowercase() => {
-            first.to_uppercase().collect::<String>() + chars.as_str()
-        }
-        _ => name.to_owned(),
-    };
-    let class = super::block_class_map::CLASSES
-        .iter()
-        .find(|(simple, qualified)| *simple == mapped || (allow_patching && *qualified == name));
-    let simple = match class {
-        Some((simple, _)) => *simple,
-        None if allow_patching => {
-            warnings.push(format!(
-                "No type '{name}' found, defaulting to type 'Block'"
-            ));
-            return Ok(BlockClass::Block);
-        }
+        },
         None => return Err(format!("Type not found: {name}")),
     };
-    match simple {
-        "Block" => Ok(BlockClass::Block),
-        "Router" => Ok(BlockClass::Router),
-        "Junction" => Ok(BlockClass::Junction),
-        "Sorter" => Ok(BlockClass::Sorter),
-        "OverflowGate" => Ok(BlockClass::OverflowGate),
-        "Conveyor" => Ok(BlockClass::Conveyor),
-        "ArmoredConveyor" => Ok(BlockClass::ArmoredConveyor),
-        "LiquidBlock" => Ok(BlockClass::LiquidBlock),
-        "Conduit" => Ok(BlockClass::Conduit),
-        "ArmoredConduit" => Ok(BlockClass::ArmoredConduit),
-        "LiquidRouter" => Ok(BlockClass::LiquidRouter),
-        "LiquidJunction" => Ok(BlockClass::LiquidJunction),
-        "LongPowerNode" => Ok(BlockClass::LongPowerNode),
-        "HeaterGenerator" => Ok(BlockClass::HeaterGenerator),
-        "LaunchPad" => Ok(BlockClass::LaunchPad),
-        "LandingPad" => Ok(BlockClass::LandingPad),
-        "Accelerator" => Ok(BlockClass::Accelerator),
-        _ => Err(format!(
-            "Concrete class '{simple}' has no native Block content constructor"
-        )),
+    // ContentParser.make requires a non-abstract type with a String constructor.
+    match class {
+        BlockClass::ConstructBlock => Err("ConstructBlock has no String constructor".into()),
+        BlockClass::BlockProducer => Err("BlockProducer is abstract".into()),
+        _ => Ok(class),
     }
 }
 
-/// Move constructor output into the one canonical base/subclass owner pair.
+fn base(class: BlockClass, id: ContentId, name: &str) -> Block {
+    let mut block = Block::new(id, name);
+    block.subclass = Some(class.java_name().unwrap().rsplit('.').next().unwrap().into());
+    block
+}
+
+fn install_logistics(
+    world: &mut World,
+    class: BlockClass,
+    base: Block,
+    definition: LogisticsBlock,
+) -> ContentRef {
+    let reference = world.blocks.declare(base, class);
+    world.logistics.definitions.insert(
+        reference.object_id(),
+        Definition::new(reference.clone(), definition),
+    );
+    reference
+}
+
 pub(crate) fn install(
     world: &mut World,
     class: BlockClass,
     id: ContentId,
     name: &str,
-) -> ContentRef {
-    let (base, logistics) = super::block_content_init::construct(class, id, name, world);
-    let reference = world.blocks.declare(base, class);
-    if let Some(definition) = logistics {
-        world.logistics.definitions.insert(
-            reference.object_id(),
-            crate::world::Definition::new(reference.clone(), definition),
-        );
+    combat: Option<&mut CombatWorld>,
+) -> Result<ContentRef, String> {
+    match Family::named(class) {
+        Family::Environment => environment::install(world, class, id, name),
+        Family::Logistics => logistics::install(world, class, id, name, combat),
+        Family::Production => production::install(world, class, id, name),
+        Family::Power => power::install(world, class, id, name),
+        Family::Storage => storage::install(world, class, id, name),
+        Family::Defense => defense::install(world, class, id, name),
+        Family::Turrets => turrets::install(world, class, id, name, combat.as_deref()),
+        Family::Logic => logic::install(world, class, id, name),
+        Family::Payloads => payloads::install(world, class, id, name),
+        Family::Units => units::install(world, class, id, name),
+        Family::Campaign => {
+            let mut block = base(class, id, name);
+            let definition = match class {
+                BlockClass::LaunchPad => LogisticsBlock::LaunchPad(Default::default()),
+                BlockClass::LandingPad => LogisticsBlock::LandingPad(Default::default()),
+                BlockClass::Accelerator => LogisticsBlock::Accelerator(campaign::Accelerator::new(
+                    world.block_ref(crate::content::Blocks::CORE_NUCLEUS),
+                )),
+                _ => unreachable!(),
+            };
+            definition.apply(&mut block);
+            Ok(install_logistics(world, class, block, definition))
+        }
+        Family::Base => {
+            let mut block = base(class, id, name);
+            match class {
+                BlockClass::Block => {}
+                BlockClass::LegacyBlock => LegacyDefinition::Block.apply(&mut block),
+                BlockClass::LegacyMechPad => LegacyDefinition::MechPad.apply(&mut block),
+                BlockClass::LegacyCommandCenter => LegacyDefinition::CommandCenter.apply(&mut block),
+                BlockClass::LegacyUnitFactory => LegacyDefinition::UnitFactory {
+                    replacement: Some(world.block_ref(crate::content::Blocks::AIR)),
+                }
+                .apply(&mut block),
+                _ => return Err(format!("Cannot declare '{class:?}' by name")),
+            }
+            Ok(world.blocks.declare(block, class))
+        }
     }
-    reference
+}
+
+impl Family {
+    /// A subclass may shadow a field on Block. Run its declared reader first,
+    /// then let the inherited typed field path handle every unclaimed name.
+    pub(super) fn read_field(
+        self,
+        world: &mut World,
+        reference: &ContentRef,
+        name: &str,
+        value: &Jval,
+        registry: &ContentRegistry,
+        warnings: &mut Vec<String>,
+        combat: Option<&mut CombatWorld>,
+    ) -> Result<bool, String> {
+        let reader = match self {
+            Self::Environment => environment::read_field,
+            Self::Production => production::read_field,
+            Self::Power => power::read_field,
+            Self::Storage => storage::read_field,
+            Self::Defense => defense::read_field,
+            Self::Turrets => turrets::read_field,
+            Self::Logic => logic::read_field,
+            Self::Payloads => payloads::read_field,
+            Self::Units => units::read_field,
+            Self::Logistics => {
+                return logistics::read_field(world, reference, name, value, registry, warnings, combat);
+            }
+            Self::Base | Self::Campaign => return Ok(false),
+        };
+        reader(world, reference, name, value, registry, warnings)
+    }
+
+    pub(super) fn check_null_fields(
+        self,
+        world: &World,
+        reference: &ContentRef,
+    ) -> Result<(), String> {
+        match self {
+            Self::Environment => environment::check_null_fields(world, reference),
+            Self::Production => production::check_null_fields(world, reference),
+            Self::Turrets => turrets::check_null_fields(world, reference),
+            _ => Ok(()),
+        }
+    }
+}
+
+pub(super) fn initialize(
+    world: &mut World,
+    reference: &ContentRef,
+    units: Option<&mut UnitWorld>,
+    registry: &mut ContentRegistry,
+    combat: Option<&CombatWorld>,
+) -> Result<(), String> {
+    match Family::of(world, reference)? {
+        Family::Environment => environment::initialize(world, reference),
+        Family::Logistics => logistics::initialize(world, reference),
+        Family::Production => production::initialize(world, reference),
+        Family::Power => power::initialize(world, reference),
+        Family::Storage => storage::initialize(world, reference),
+        Family::Turrets => turrets::initialize(world, reference, combat),
+        Family::Logic => logic::initialize(world, reference),
+        Family::Payloads => payloads::initialize(world, reference),
+        Family::Units => units::initialize(world, reference),
+        Family::Defense => {
+            if block_content_init::init_build_turret(world, reference, units, registry)? {
+                return Ok(());
+            }
+            defense::initialize(world, reference)
+        }
+        Family::Campaign => {
+            campaign::content_init::initialize(world, reference);
+            Ok(())
+        }
+        Family::Base => {
+            world.blocks.resolve_mut(reference).initialize_content(
+                &world.items,
+                &world.liquids,
+                false,
+            );
+            Ok(())
+        }
+    }
+}
+
+// DataPatcher runs postInit on newly declared objects. Normal mods use the
+// global ContentLoader postInit pass in content/runtime_context.rs instead.
+pub(super) fn post_init(
+    world: &mut World,
+    reference: &ContentRef,
+    units: Option<&mut UnitWorld>,
+) -> Result<(), String> {
+    let block = world.blocks.resolve_mut(reference);
+    if block.database_tag.as_deref().is_none_or(str::is_empty) {
+        block.database_tag = Some(block.category.name().to_owned());
+    }
+    block.content.post_init();
+    if Family::of(world, reference)? == Family::Storage {
+        storage::post_init(world, reference, units)?;
+    }
+    Ok(())
 }

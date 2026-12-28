@@ -53,11 +53,11 @@ impl RuneOverlay {
         self.last_config = Some(tile.overlay_data as i32);
     }
     pub fn valid_editor_input(value: &str) -> bool {
-        !value.is_empty()
-            && value.bytes().all(|b| b.is_ascii_digit())
-            && value
-                .parse::<u32>()
-                .is_ok_and(|value| value < Self::CHARACTERS)
+        (0..Self::CHARACTERS as i32)
+            .contains(&crate::arc::util::strings::parse_int(value, i32::MIN))
+    }
+    pub fn editor_input(&mut self, value: &str) {
+        self.last_config = Some(crate::arc::util::strings::parse_int(value, i32::MIN));
     }
     pub fn draw_base(
         &self,

@@ -13,6 +13,7 @@ use crate::{
 pub const MESSAGES_SHOWN: usize = 10;
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChatCommand {
+    ScheduleSend,
     SendMessage(String),
     PingLocation { x: f32, y: f32, text: String },
 }
@@ -55,7 +56,6 @@ pub struct ChatFragment {
     history_pos: usize,
     scroll_pos: usize,
     fade_time: f32,
-    send_delay: Option<f32>,
     viewport: [f32; 2],
     world_size: [i32; 2],
     scale: f32,
@@ -78,7 +78,6 @@ impl Default for ChatFragment {
             history_pos: 0,
             scroll_pos: 0,
             fade_time: 0.0,
-            send_delay: None,
             viewport: [0.0; 2],
             world_size: [0; 2],
             scale: 1.0,
@@ -132,16 +131,21 @@ impl ChatFragment {
         self.shown = true;
         self.error = None;
     }
-    pub fn toggle(&mut self) {
-        if !self.shown {
+    pub fn toggle(&mut self) -> Option<ChatCommand> {
+        if self.shown {
+            Some(ChatCommand::ScheduleSend)
+        } else {
             self.show();
-        } else if self.send_delay.is_none() {
-            self.send_delay = Some(2.0);
+            None
         }
+    }
+    pub fn finish_send(&mut self) -> Vec<ChatCommand> {
+        self.shown = false;
+        self.scroll_pos = 0;
+        self.send_message()
     }
     pub fn hide(&mut self) {
         self.shown = false;
-        self.send_delay = None;
         self.clear_input();
     }
     pub fn clear_input(&mut self) {
@@ -234,27 +238,17 @@ impl ChatFragment {
     pub fn send_failed(&mut self, error: String) {
         self.error = Some(error);
     }
-    pub fn update(&mut self, delta_ticks: f32) -> Vec<ChatCommand> {
+    pub fn update(&mut self, delta_ticks: f32) {
         if self.fade_time > 0.0 && !self.shown {
             self.fade_time -= delta_ticks / 180.0;
         }
-        if let Some(delay) = &mut self.send_delay {
-            *delay -= delta_ticks;
-            if *delay <= 0.0 {
-                self.send_delay = None;
-                self.shown = false;
-                self.scroll_pos = 0;
-                return self.send_message();
-            }
-        }
-        Vec::new()
     }
     pub fn input(&mut self, event: UiInput, _bundle: &Bundle) -> Vec<ChatCommand> {
         match event {
-            UiInput::KeyEnter => self.toggle(),
+            UiInput::KeyEnter => return self.toggle().into_iter().collect(),
             UiInput::KeyEscape if self.shown => self.hide(),
-            UiInput::Text(text) if self.shown && self.send_delay.is_none() => self.type_text(&text),
-            UiInput::KeyBackspace if self.shown && self.send_delay.is_none() => {
+            UiInput::Text(text) if self.shown => self.type_text(&text),
+            UiInput::KeyBackspace if self.shown => {
                 self.input_text.pop();
             }
             UiInput::KeyUp if self.shown => self.history_previous(),

@@ -18,12 +18,10 @@ impl RepairTurret {
             block.add_consumer(Consumer::Coolant(coolant));
         }
 
-        // RepairPointBuild's target predicate is evaluated by the real power
-        // request dispatch; the consumer stores the original configured usage.
-        block.add_consumer(Consumer::Power(ConsumePower::new(
+        // Unlike RepairPointBuild.shouldConsume(), the condition ignores enabled.
+        block.add_consumer(Consumer::Power(ConsumePower::conditional(
             self.power_use,
-            0.0,
-            false,
+            |state| state.target.is_some(),
         )));
         block.clip_size = block
             .clip_size

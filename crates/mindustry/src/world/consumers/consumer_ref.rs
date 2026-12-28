@@ -99,12 +99,18 @@ impl ConsumerRef {
             Consumer::LandingPadLiquid(_)
                 | Consumer::Liquid(_)
                 | Consumer::LiquidFilter(_)
+                | Consumer::TurretLiquidAmmo(_)
                 | Consumer::LiquidFlammable(_)
                 | Consumer::Coolant(_)
         )
     }
     pub fn apply(&self, block: &mut Block, content: ConsumerContext<'_>) {
         let consumer = self.borrow();
+        // ConsumePower.apply installs this exact object, including a power
+        // consumer supplied by direct assignment to the reflected builder.
+        if consumer.is_power() {
+            block.cons_power = Some(self.clone());
+        }
         match &*consumer {
             Consumer::ItemFilter(c) => {
                 let filter = c.filter;
@@ -141,6 +147,7 @@ impl ConsumerRef {
             let consumer = self.borrow();
             match &*consumer {
                 Consumer::LiquidFilter(c) => c.filter,
+                Consumer::TurretLiquidAmmo(c) => return c.consumes(liquid),
                 Consumer::LiquidFlammable(c) => return c.consumes(liquid),
                 Consumer::Coolant(c) => return c.consumes(liquid),
                 Consumer::Liquid(c) => return c.liquid == liquid.id,
@@ -226,6 +233,12 @@ impl ConsumerRef {
     ) -> f32 {
         if self.is_item_explode() {
             return 1.0;
+        }
+        if matches!(
+            &*self.borrow(),
+            Consumer::TurretItemAmmo(_) | Consumer::TurretLiquidAmmo(_)
+        ) {
+            return self.borrow().efficiency(build, delta, state, content);
         }
         if self.is_item_filter() {
             return if state.trigger_valid || self.consumed_item(build, content.items).is_some() {
@@ -321,6 +334,10 @@ impl ConsumerRef {
         content: ConsumerContext<'_>,
         multiplier: Option<f32>,
     ) {
+        if let Consumer::TurretLiquidAmmo(filter) = &*self.borrow() {
+            filter.update(build, delta, content.liquids);
+            return;
+        }
         if self.is_liquid_filter() {
             let Some(liquid) = self.consumed_liquid(build, content.liquids) else {
                 return;

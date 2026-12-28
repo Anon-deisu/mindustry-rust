@@ -6,7 +6,7 @@ use crate::{
     type_::{TeamEntry, Weather},
     world::meta::AttributeRegistry,
 };
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DuplicateContentName(pub String);
@@ -21,12 +21,20 @@ impl std::fmt::Display for DuplicateContentName {
 }
 impl std::error::Error for DuplicateContentName {}
 
+/// Both a mod named "dp" and a DataPatcher declaration prefix their names
+/// with "dp-", but only the former allows qualified classes and new assets.
+#[derive(Clone, Debug)]
+enum ContentNamespace {
+    Mod(String),
+    DataPatch { headless: bool, sounds: Rc<HashSet<String>> },
+}
+
 #[derive(Clone, Debug)]
 pub struct ContentRegistry {
     names: [Vec<String>; 18],
     ids: [HashMap<String, ContentId>; 18],
     all_names: HashMap<String, ContentValue>,
-    current_mod: Option<String>,
+    namespace: Option<ContentNamespace>,
     last_added: Option<ContentKey>,
     block_membership: Vec<ContentRef>,
     /// Mod declared weather and team entries have no owner in `World` or
@@ -51,7 +59,7 @@ impl ContentRegistry {
             names: std::array::from_fn(|_| Vec::new()),
             ids: std::array::from_fn(|_| HashMap::new()),
             all_names: HashMap::new(),
-            current_mod: None,
+            namespace: None,
             last_added: None,
             block_membership: Vec::new(),
             weather_definitions: RefCell::new(HashMap::new()),
@@ -60,11 +68,34 @@ impl ContentRegistry {
         }
     }
     pub fn set_current_mod(&mut self, name: Option<String>) {
-        self.current_mod = name;
+        self.namespace = name.map(ContentNamespace::Mod);
+    }
+    pub(crate) fn set_data_patch_namespace<'a>(
+        &mut self,
+        headless: bool,
+        globals: impl Iterator<Item = &'a String>,
+    ) {
+        let sounds = globals
+            .filter_map(|name| name.strip_prefix("@sfx-").map(str::to_owned))
+            .collect();
+        self.namespace = Some(ContentNamespace::DataPatch {
+            headless,
+            sounds: Rc::new(sounds),
+        });
+    }
+    pub(crate) fn is_data_patch(&self) -> bool {
+        matches!(self.namespace, Some(ContentNamespace::DataPatch { .. }))
+    }
+    pub(crate) fn patch_audio(&self) -> Option<(bool, &HashSet<String>)> {
+        match &self.namespace {
+            Some(ContentNamespace::DataPatch { headless, sounds }) => Some((*headless, sounds)),
+            _ => None,
+        }
     }
     pub fn transform_name(&self, name: &str) -> String {
-        match &self.current_mod {
-            Some(prefix) => format!("{prefix}-{name}"),
+        match &self.namespace {
+            Some(ContentNamespace::Mod(prefix)) => format!("{prefix}-{name}"),
+            Some(ContentNamespace::DataPatch { .. }) => format!("dp-{name}"),
             None => name.to_owned(),
         }
     }

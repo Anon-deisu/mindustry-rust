@@ -3,6 +3,7 @@ use crate::{
     arc::settings::{SettingValue, Settings},
     core::{FileTree, Version},
     ctype::{ContentKey, ContentType},
+    entities::{CombatWorld, UnitWorld},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -1054,37 +1055,41 @@ impl Mods {
     pub fn load_content(
         &mut self,
         world: &mut crate::core::World,
-        units: Option<&mut crate::entities::UnitWorld>,
+        units: Option<&mut UnitWorld>,
         registry: &mut crate::content::ContentRegistry,
+        combat: Option<&mut CombatWorld>,
     ) -> io::Result<ModLoadReport> {
-        self.load_content_with_bundle(world, units, registry, None)
+        self.load_content_with_bundle(world, units, registry, None, combat)
     }
     pub fn load_content_with_bundle(
         &mut self,
         world: &mut crate::core::World,
-        units: Option<&mut crate::entities::UnitWorld>,
+        units: Option<&mut UnitWorld>,
         registry: &mut crate::content::ContentRegistry,
         bundle: Option<&mut crate::ui::Bundle>,
+        combat: Option<&mut CombatWorld>,
     ) -> io::Result<ModLoadReport> {
-        self.load_content_with_bundle_and_campaign(world, units, registry, bundle, None)
+        self.load_content_with_bundle_and_campaign(world, units, registry, bundle, None, combat)
     }
 
     pub fn load_content_with_bundle_and_campaign(
         &mut self,
         world: &mut crate::core::World,
-        mut units: Option<&mut crate::entities::UnitWorld>,
+        mut units: Option<&mut UnitWorld>,
         registry: &mut crate::content::ContentRegistry,
         bundle: Option<&mut crate::ui::Bundle>,
-        mut campaign: Option<&mut super::content_parser::CampaignContentOwners<'_>>,
+        campaign: Option<&mut super::content_parser::CampaignContentOwners<'_>>,
+        mut combat: Option<&mut CombatWorld>,
     ) -> io::Result<ModLoadReport> {
         let mut report = self.prepare_content_with_bundle_and_campaign(
             world,
             units.as_deref_mut(),
             registry,
             bundle,
-            campaign.as_deref_mut(),
+            campaign,
+            combat.as_deref_mut(),
         )?;
-        let initialized = self.initialize_content(world, units)?;
+        let initialized = self.initialize_content(world, units, registry, combat.as_deref())?;
         report.failures.extend(initialized.failures);
         report.warnings.extend(initialized.warnings);
         Ok(report)
@@ -1093,20 +1098,22 @@ impl Mods {
     pub fn prepare_content_with_bundle(
         &mut self,
         world: &mut crate::core::World,
-        mut units: Option<&mut crate::entities::UnitWorld>,
+        units: Option<&mut UnitWorld>,
         registry: &mut crate::content::ContentRegistry,
-        mut bundle: Option<&mut crate::ui::Bundle>,
+        bundle: Option<&mut crate::ui::Bundle>,
+        combat: Option<&mut CombatWorld>,
     ) -> io::Result<ModLoadReport> {
-        self.prepare_content_with_bundle_and_campaign(world, units, registry, bundle, None)
+        self.prepare_content_with_bundle_and_campaign(world, units, registry, bundle, None, combat)
     }
 
     pub fn prepare_content_with_bundle_and_campaign(
         &mut self,
         world: &mut crate::core::World,
-        mut units: Option<&mut crate::entities::UnitWorld>,
+        mut units: Option<&mut UnitWorld>,
         registry: &mut crate::content::ContentRegistry,
         mut bundle: Option<&mut crate::ui::Bundle>,
         mut campaign: Option<&mut super::content_parser::CampaignContentOwners<'_>>,
+        mut combat: Option<&mut CombatWorld>,
     ) -> io::Result<ModLoadReport> {
         use super::content_parser::{ContentParser, unlockable_mut};
         let (runs, warnings) = self.content_load_runs()?;
@@ -1130,6 +1137,7 @@ impl Mods {
                         registry,
                         bundle.as_deref_mut(),
                         campaign.as_deref_mut(),
+                        combat.as_deref_mut(),
                     );
                     registry.set_current_mod(None);
                     declared
@@ -1167,6 +1175,7 @@ impl Mods {
                 units.as_deref_mut(),
                 registry,
                 campaign.as_deref_mut(),
+                combat.as_deref_mut(),
             ) {
                 Ok(warnings) => {
                     report.warnings.extend(
@@ -1262,9 +1271,12 @@ impl Mods {
             if !self.pending_initialization.iter().any(|(_, target)| matches!(target,
                 super::data_patcher::PatchTarget::Block(reference) if reference == &block.reference()
             )) {
-                block.check_content_array_capacity(world.item_count, world.liquid_count);
-                world.logistics.check_content_array_capacity(
-                    &block.reference(), world.item_count, world.liquid_count,
+                super::data_patcher::check_content_array_capacity(
+                    block,
+                    &world.logistics,
+                    &world.payloads,
+                    world.item_count,
+                    world.liquid_count,
                 );
             }
         });
@@ -1275,7 +1287,9 @@ impl Mods {
     pub fn initialize_content(
         &mut self,
         world: &mut crate::core::World,
-        mut units: Option<&mut crate::entities::UnitWorld>,
+        mut units: Option<&mut UnitWorld>,
+        registry: &mut crate::content::ContentRegistry,
+        combat: Option<&CombatWorld>,
     ) -> io::Result<ModLoadReport> {
         let mut pending: Vec<_> = std::mem::take(&mut self.pending_initialization)
             .into_iter()
@@ -1303,9 +1317,13 @@ impl Mods {
             })
             .collect();
         for (run, target) in pending {
-            if let Err(message) =
-                super::content_parser::initialize_init(world, units.as_deref_mut(), &target)
-            {
+            if let Err(message) = super::content_parser::initialize_init(
+                world,
+                units.as_deref_mut(),
+                &target,
+                registry,
+                combat,
+            ) {
                 if let Some(run) = run {
                     self.content_error(&run, Some(target.key()), message.clone());
                     report.failures.push(ModLoadFailure {
@@ -1317,6 +1335,12 @@ impl Mods {
                 }
             }
         }
+        // BuildTurret.init registers its internal UnitType after declaration.
+        // It participates in the unit table, not the public logic globals.
+        if let Some(units) = units {
+            units.content_unit_count = registry.count(ContentType::Unit);
+        }
+        world.processors.registry = registry.clone();
         // Built-in content currently constructs its consumer views earlier.
         // Reapply those existing consumers at the final-content init boundary:
         // merely resizing false entries misses mod flammable/coolant items.
@@ -1429,6 +1453,97 @@ fn extension(path: &Path, expected: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deferred_mod_init_registers_the_builder_in_the_live_content_table() {
+        use crate::{
+            content::{Bullets, ContentRegistry},
+            core::{Logic, World},
+            entities::bullet::BulletDefinition,
+            world::{Block, BlockClass, BlockStore, blocks::defense::runtime::DefenseBlock},
+        };
+
+        let root = std::env::temp_dir().join(format!("mindustry-mods-{}", uuid::Uuid::new_v4()));
+        let folder = root.join("mods/owner");
+        let content = folder.join("content/blocks");
+        fs::create_dir_all(&content).unwrap();
+        fs::write(folder.join("mod.json"), r#"{"name":"owner"}"#).unwrap();
+        fs::write(
+            content.join("builder.json"),
+            r#"{"type":"BuildTurret","buildSpeed":2.5,"range":168}"#,
+        )
+        .unwrap();
+        fs::write(
+            content.join("driver.json"),
+            r#"{"type":"MassDriver","bullet":{"speed":6,"damage":27}}"#,
+        )
+        .unwrap();
+        let mut mods = Mods::new(root.join("mods"), root.join("cache"));
+        let loaded = mods
+            .load(
+                &mut Settings::new(),
+                &ModLoadOptions {
+                    version: &Version::custom(),
+                    headless: true,
+                    failed_to_launch: false,
+                    skip_mod_code: false,
+                    workshop_files: &[],
+                },
+            )
+            .unwrap();
+        assert!(loaded.failures.is_empty(), "{loaded:?}");
+        let mut registry = ContentRegistry::new();
+        let mut blocks = BlockStore::new();
+        let air = registry.register(ContentType::Block, "air").unwrap();
+        registry.bind_block(blocks.declare(Block::new(air, "air"), BlockClass::AirBlock));
+        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 0);
+        Bullets::load(&mut logic.combat);
+        let prepared = mods
+            .prepare_content_with_bundle(
+                &mut logic.world,
+                Some(&mut logic.units),
+                &mut registry,
+                Some(&mut crate::ui::Bundle::default()),
+                Some(&mut logic.combat),
+            )
+            .unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert!(prepared.failures.is_empty(), "{prepared:?}");
+        let driver =
+            registry.block_reference(registry.id(ContentType::Block, "owner-driver").unwrap());
+        let bolt = logic.world.logistics.mass_driver_bullets[&driver.object_id()];
+        let bolt = &logic.combat.bullet_types[bolt as usize];
+        assert!(matches!(bolt, BulletDefinition::MassDriver(_)));
+        assert_eq!((bolt.damage, bolt.speed), (27.0, 6.0));
+        assert!(logic.units.unit_types.is_empty());
+
+        let initialized = mods
+            .initialize_content(
+                &mut logic.world,
+                Some(&mut logic.units),
+                &mut registry,
+                Some(&logic.combat),
+            )
+            .unwrap();
+        assert!(initialized.failures.is_empty(), "{initialized:?}");
+        let builder =
+            registry.block_reference(registry.id(ContentType::Block, "owner-builder").unwrap());
+        let definition = logic.world.defense.blocks[&builder.object_id()].borrow();
+        let DefenseBlock::BuildTurret(config) = &*definition else {
+            unreachable!()
+        };
+        let name = "turret-unit-owner-builder";
+        let id = registry.id(ContentType::Unit, name).unwrap();
+        assert_eq!(config.unit_type, Some(id));
+        assert_eq!(
+            logic.world.processors.registry.id(ContentType::Unit, name),
+            Some(id)
+        );
+        assert_eq!(logic.units.content_unit_count, 1);
+        let unit = logic.units.unit_type(id);
+        assert_eq!((unit.build_speed, unit.build_range), (2.5, 168.0));
+        assert!(unit.internal && unit.hidden);
+    }
 
     #[test]
     fn last_workshop_candidate_supplies_both_source_and_dependencies() {

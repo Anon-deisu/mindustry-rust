@@ -265,8 +265,8 @@ impl NetClient {
         };
         net.send_connect(&packet, version.build)
     }
-    /// Only a successful canonical NetworkIO load enables normal packets and sends
-    /// connectConfirm. Queued RPC bodies run before the confirmation, as in Net.java.
+    /// The application posts the returned connectConfirm after setClientLoaded
+    /// has synchronously delivered every queued RPC.
     pub fn receive_world<C>(
         &mut self,
         net: &mut Net,
@@ -288,7 +288,7 @@ impl NetClient {
             RpcPacket,
             &mut C,
         ) -> io::Result<()>,
-    ) -> io::Result<()> {
+    ) -> io::Result<RpcPacket> {
         let mut input = ZlibDecoder::new(stream.stream);
         load_world(self, logic, net, &mut input, context)?;
         for entity in logic.world.all_entities.copy() {
@@ -305,11 +305,8 @@ impl NetClient {
                 _ => unreachable!("Client loading queue only holds generated RPCs"),
             }
         }
-        if net.transmits(RpcId::ConnectConfirm) {
-            net.send_rpc(&RpcPacket::new(RpcId::ConnectConfirm, |_| Ok(()))?)?;
-        }
         self.last_snapshot_timestamp = now_millis();
-        Ok(())
+        RpcPacket::new(RpcId::ConnectConfirm, |_| Ok(()))
     }
     pub fn receive_asset_requirements(
         &mut self,
@@ -330,7 +327,7 @@ impl NetClient {
         })?)
     }
     /// The worker only decodes the blocking stream. Main-thread poll_assets writes
-    /// into the one canonical asset cache, then sends requestWorld after the EOF.
+    /// into the one canonical asset cache, then returns requestWorld for Core.app.post.
     pub fn begin_asset_stream(&mut self, stream: IncrementalStream) -> io::Result<()> {
         let (sender, receiver) = mpsc::channel();
         thread::Builder::new()
@@ -350,9 +347,9 @@ impl NetClient {
         self.asset_results = Some(receiver);
         Ok(())
     }
-    pub fn poll_assets(&mut self, net: &mut Net, cache: &mut DataAssetCache) -> io::Result<()> {
+    pub fn poll_assets(&mut self, cache: &mut DataAssetCache) -> io::Result<Option<RpcPacket>> {
         let Some(receiver) = &self.asset_results else {
-            return Ok(());
+            return Ok(None);
         };
         loop {
             match receiver.try_recv() {
@@ -361,16 +358,13 @@ impl NetClient {
                 }
                 Ok(Ok(None)) => {
                     self.asset_results = None;
-                    if net.transmits(RpcId::RequestWorld) {
-                        net.send_rpc(&RpcPacket::new(RpcId::RequestWorld, |_| Ok(()))?)?;
-                    }
-                    return Ok(());
+                    return RpcPacket::new(RpcId::RequestWorld, |_| Ok(())).map(Some);
                 }
                 Ok(Err(error)) => {
                     self.asset_results = None;
                     return Err(error);
                 }
-                Err(TryRecvError::Empty) => return Ok(()),
+                Err(TryRecvError::Empty) => return Ok(None),
                 Err(TryRecvError::Disconnected) => {
                     return Err(io::Error::new(
                         io::ErrorKind::UnexpectedEof,

@@ -11,12 +11,15 @@ use crate::{ctype::ContentRef, world::Block};
 pub struct TiledFloor {
     pub floor: Floor,
     pub max_size: i32,
+    /// ContentParser checks this four-dimensional array before load replaces it.
+    pub sized_regions_declared: bool,
 }
 impl TiledFloor {
     pub fn new(block: &mut Block, air: &ContentRef) -> Self {
         Self {
             floor: Floor::new(block, air),
             max_size: 3,
+            sized_regions_declared: false,
         }
     }
     pub fn with_variants(

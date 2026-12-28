@@ -44,8 +44,26 @@ impl BlockPatch for ProductionBlock {
 impl BlockPatch for GenericCrafter {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
-            "outputItems" => Field::OptionalItemStacks(&mut self.output_items),
-            "outputLiquids" => Field::OptionalLiquidStacks(&mut self.output_liquids),
+            "outputItem" | "outputItems" => {
+                let single = Field::OptionalItemStack(&mut self.output_item);
+                let array = Field::OptionalItemStacks(&mut self.output_items);
+                let slots = if name == "outputItem" {
+                    (single, array)
+                } else {
+                    (array, single)
+                };
+                Field::OutputSlot(&mut self.item_output_linked, Box::new(slots))
+            }
+            "outputLiquid" | "outputLiquids" => {
+                let single = Field::OptionalLiquidStack(&mut self.output_liquid);
+                let array = Field::OptionalLiquidStacks(&mut self.output_liquids);
+                let slots = if name == "outputLiquid" {
+                    (single, array)
+                } else {
+                    (array, single)
+                };
+                Field::OutputSlot(&mut self.liquid_output_linked, Box::new(slots))
+            }
             "liquidOutputDirections" => Field::I32Vec(&mut self.liquid_output_directions),
             "dumpExtraLiquid" => Field::Bool(&mut self.dump_extra_liquid),
             "ignoreLiquidFullness" => Field::Bool(&mut self.ignore_liquid_fullness),
@@ -119,7 +137,8 @@ impl BlockPatch for Drill {
             "drillTime" => Field::F32(&mut self.drill_time),
             "liquidBoostIntensity" => Field::F32(&mut self.liquid_boost_intensity),
             "warmupSpeed" => Field::F32(&mut self.warmup_speed),
-            "blockedItems" => Field::ContentVec(&mut self.blocked_items, ContentType::Item),
+            "blockedItem" => Field::OptionalContent(&mut self.blocked_item, ContentType::Item),
+            "blockedItems" => Field::OptionalContentVec(&mut self.blocked_items, ContentType::Item),
             "drillMultipliers" => {
                 Field::ContentFloatMap(&mut self.drill_multipliers, ContentType::Item)
             }
@@ -169,7 +188,8 @@ impl BlockPatch for BeamDrill {
             "drillMultipliers" => {
                 Field::ContentFloatMap(&mut self.drill_multipliers, ContentType::Item)
             }
-            "blockedItems" => Field::ContentVec(&mut self.blocked_items, ContentType::Item),
+            "blockedItem" => Field::OptionalContent(&mut self.blocked_item, ContentType::Item),
+            "blockedItems" => Field::OptionalContentVec(&mut self.blocked_items, ContentType::Item),
             "glowIntensity" => Field::F32(&mut self.glow_intensity),
             "pulseIntensity" => Field::F32(&mut self.pulse_intensity),
             "glowScl" => Field::F32(&mut self.glow_scl),
@@ -245,7 +265,7 @@ impl BlockPatch for Fracker {
 impl BlockPatch for Separator {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
-            "results" => Field::ItemStacks(&mut self.results),
+            "results" => Field::OptionalItemStacks(&mut self.results),
             "craftTime" => Field::F32(&mut self.craft_time),
             _ => return base.field(name),
         })
@@ -269,5 +289,122 @@ impl BlockPatch for ItemIncinerator {
             "effectChance" => Field::F32(&mut self.effect_chance),
             _ => return base.field(name),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        content::{Items, Liquids, SectorPresets},
+        core::ContentLoader,
+        modding::{
+            data::PatchAsset,
+            data_patcher::{DataPatcher, PatchContext},
+        },
+        type_::{ItemStack, LiquidStack},
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    #[test]
+    fn production_patch_restores_shared_outputs_and_nullable_blocked_items() {
+        let mut loader = ContentLoader::new();
+        let mut base = loader.create_base_content().unwrap();
+        let definition = |name| {
+            let id = loader.registry.id(ContentType::Block, name).unwrap();
+            base.world.production.blocks[&base.world.block_ref(id).object_id()].clone()
+        };
+        let press = definition("graphite-press");
+        let mixer = definition("cryofluid-mixer");
+        let impact = definition("impact-drill");
+        let blocked = || {
+            let config = impact.borrow();
+            let ProductionBlock::BurstDrill(impact) = &*config else {
+                unreachable!()
+            };
+            (
+                impact.drill.blocked_item,
+                impact.drill.blocked_items.clone(),
+            )
+        };
+        let items = || {
+            let config = press.borrow();
+            let crafter = config.crafter().unwrap();
+            (
+                crafter.output_item.unwrap(),
+                crafter.output_items.as_ref().unwrap()[0],
+            )
+        };
+        let liquids = || {
+            let config = mixer.borrow();
+            let crafter = config.crafter().unwrap();
+            (
+                crafter.output_liquid.unwrap(),
+                crafter.output_liquids.as_ref().unwrap()[0],
+            )
+        };
+        let mut presets = SectorPresets {
+            all: vec![],
+            submissions: Default::default(),
+        };
+        let mut context = PatchContext {
+            world: &mut base.world,
+            units: None,
+            combat: None,
+            registry: &mut loader.registry,
+            planets: &mut base.planets,
+            sector_presets: &mut presets,
+            headless: true,
+            editor: false,
+            planet: None,
+            world_lifecycle: None,
+            content_array_fix: Rc::new(Cell::new(false)),
+        };
+        let mut patcher = DataPatcher::default();
+        let graphite = ItemStack::new(Items::GRAPHITE, 1);
+        let cryofluid = LiquidStack::new(Liquids::CRYOFLUID, 12.0 / 60.0);
+        let mut replacement = vec![PatchAsset::new(
+            "block.graphite-press.outputItems.0: copper/3\n\
+             block.graphite-press.outputItem.amount: 9\n\
+             block.impact-drill.blockedItems: null"
+                .into(),
+            || "replace-output".into(),
+        )];
+        let report = patcher
+            .apply(&mut replacement, &mut [], &mut context)
+            .unwrap();
+        assert!(report.warnings.is_empty(), "{report:?}");
+        assert_eq!(report.assignments, 3);
+        assert_eq!(blocked(), (Some(Items::THORIUM), None));
+        assert_eq!(
+            items(),
+            (
+                ItemStack::new(Items::GRAPHITE, 9),
+                ItemStack::new(Items::COPPER, 3)
+            )
+        );
+        patcher.unapply(&mut context).unwrap();
+        assert_eq!(items(), (graphite, graphite));
+        assert_eq!(
+            blocked(),
+            (Some(Items::THORIUM), Some(vec![Items::THORIUM]))
+        );
+
+        let mut edits = vec![PatchAsset::new(
+            "block.graphite-press.outputItem.amount: 7\n\
+             block.cryofluid-mixer.outputLiquids.0.amount: 0.5"
+                .into(),
+            || "edit-output".into(),
+        )];
+        let report = patcher.apply(&mut edits, &mut [], &mut context).unwrap();
+        assert!(report.warnings.is_empty(), "{report:?}");
+        assert_eq!(report.assignments, 2);
+        let changed_item = ItemStack::new(Items::GRAPHITE, 7);
+        let changed_liquid = LiquidStack::new(Liquids::CRYOFLUID, 0.5);
+        assert_eq!(items(), (changed_item, changed_item));
+        assert_eq!(liquids(), (changed_liquid, changed_liquid));
+        patcher.unapply(&mut context).unwrap();
+        assert_eq!(items(), (graphite, graphite));
+        assert_eq!(liquids(), (cryofluid, cryofluid));
     }
 }

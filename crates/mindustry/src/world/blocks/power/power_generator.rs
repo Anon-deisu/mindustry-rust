@@ -112,3 +112,40 @@ impl GeneratorBuild {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        arc::math::Rand,
+        world::{Building, blocks::distribution::runtime::LogisticsBlock},
+    };
+
+    #[test]
+    fn base_generator_restores_efficiency_and_time_without_a_solar_update() {
+        let definition = LogisticsBlock::PowerGenerator(PowerGenerator {
+            power_production: 4.0,
+            ..Default::default()
+        });
+        let mut block = Block::new(1, "generator");
+        definition.apply(&mut block);
+        let mut building = Building::new(&block, 1, (0, 0), 0);
+        let mut state = definition.state(0, &mut Rand::new(0));
+        assert_eq!(state.generated_power(&definition, &building), Some(0.0));
+        state
+            .read_saved(&mut 0.25_f32.to_be_bytes().as_slice(), 0)
+            .unwrap();
+        assert_eq!(state.generated_power(&definition, &building), Some(1.0));
+        let bytes = [0.75_f32.to_be_bytes(), 12.5_f32.to_be_bytes()].concat();
+        state.read_saved(&mut bytes.as_slice(), 1).unwrap();
+        assert_eq!(state.generated_power(&definition, &building), Some(3.0));
+        building.enabled = false;
+        assert_eq!(state.generated_power(&definition, &building), Some(0.0));
+        let mut saved = Vec::new();
+        assert_eq!(
+            state.write_saved(&mut saved).unwrap(),
+            GeneratorBuild::VERSION
+        );
+        assert_eq!(saved, bytes);
+    }
+}

@@ -5,6 +5,7 @@ use std::io::{self, Read, Write};
 #[derive(Clone, Debug)]
 pub struct BufferedItemBridge {
     pub bridge: ItemBridge,
+    pub timer_accept: i32,
     pub speed: f32,
     pub buffer_capacity: usize,
     pub displayed_speed: f32,
@@ -13,6 +14,7 @@ impl Default for BufferedItemBridge {
     fn default() -> Self {
         Self {
             bridge: ItemBridge::default(),
+            timer_accept: 2,
             speed: 40.0,
             buffer_capacity: 50,
             displayed_speed: 11.0,
@@ -34,7 +36,6 @@ pub struct BufferedItemBridgeBuild {
     pub buffer: ItemBuffer,
 }
 impl BufferedItemBridgeBuild {
-    pub const TIMER_ACCEPT: usize = 2;
     pub fn new(config: &BufferedItemBridge) -> Self {
         Self {
             bridge: ItemBridgeBuild::default(),

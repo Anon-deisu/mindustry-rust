@@ -50,3 +50,21 @@ pub fn get_facing_edge(
         tile_y + (other_y - tile_y).clamp(-(size - 1) / 2, size / 2),
     )
 }
+
+/// Edges.getFacingEdge(Tile, Tile) keeps the supplied tile when the world
+/// lookup misses (notably for payloads referring to the empty tile).
+pub fn get_facing_edge_tile<'a>(
+    world: &'a crate::core::World,
+    tile: &'a super::Tile,
+    other: &super::Tile,
+) -> &'a super::Tile {
+    get_facing_edge(
+        &world.tiles,
+        world.resolve_block(&tile.block).size,
+        tile.x as i32,
+        tile.y as i32,
+        other.x as i32,
+        other.y as i32,
+    )
+    .unwrap_or(tile)
+}

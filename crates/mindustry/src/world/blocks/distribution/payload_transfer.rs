@@ -5,10 +5,7 @@ use crate::world::ItemContext;
 // Source: core/src/mindustry/world/blocks/distribution/Duct.java
 // Source: core/src/mindustry/world/blocks/liquid/Conduit.java
 // Source: core/src/mindustry/world/blocks/liquid/LiquidRouter.java
-use super::{
-    conveyor::{CAPACITY, ITEM_SPACE},
-    runtime::{LogisticsBlock, LogisticsState},
-};
+use super::runtime::{LogisticsBlock, LogisticsState};
 use crate::{ContentId, core::World, world::Building};
 use std::borrow::{Borrow, BorrowMut};
 
@@ -72,10 +69,8 @@ impl LogisticsState {
             Self::Conveyor(state) => {
                 // Edges.getFacingEdge(source.tile, tile) returns the same
                 // emptyTile for source == this; relativeTo is therefore -1.
-                let direction = (-1 - build.rotation).abs();
-                state.len < CAPACITY
-                    && ((direction == 0 && state.min_item >= ITEM_SPACE)
-                        || (direction % 2 == 1 && state.min_item > 0.7))
+                state.accept_direction(-1, build.rotation)
+                    && !(block.rotate && state.next.as_ref() == Some(&build.reference))
             }
             Self::Router(state) => {
                 state.last_item.is_none() && build.items.as_ref().unwrap().total() == 0
@@ -89,6 +84,7 @@ impl LogisticsState {
                 state.current.is_none()
                     && build.items.as_ref().unwrap().total() == 0
                     && !config.armored
+                    && !(block.rotate && state.next.as_ref() == Some(&build.reference))
                     && (-1 - build.rotation).abs() != 2
             }
             // Every one of these overrides rejects source.relativeTo(tile) == -1
@@ -109,7 +105,8 @@ impl LogisticsState {
             | Self::BufferedItemBridge(_)
             | Self::LiquidBridge(_) => false,
             // These classes do not override Building.acceptItem.
-            Self::DirectionLiquidBridge(_)
+            Self::DirectionBridge(_)
+            | Self::DirectionLiquidBridge(_)
             | Self::Conduit(_)
             | Self::LiquidSource(_)
             | Self::LiquidVoid
@@ -122,6 +119,7 @@ impl LogisticsState {
             | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
+            | Self::PowerGenerator(_)
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
@@ -149,39 +147,14 @@ impl LogisticsState {
                     super::state_refs::stack_effect(&world.timers, frame, &definition, build, true);
                 });
             }
-            Self::Conveyor(state) => {
-                if state.len >= CAPACITY {
-                    return Ok(());
-                }
-                let angle = -1 - build.rotation;
-                let x = if angle == -1 || angle == 3 {
-                    1.0
-                } else if angle == 1 || angle == -3 {
-                    -1.0
-                } else {
-                    0.0
-                };
-                build.no_sleep();
-                build.handle_item(item);
-                let index = if angle.abs() == 0 { 0 } else { state.mid };
-                state.add(index);
-                state.xs[index] = x;
-                state.ys[index] = if angle.abs() == 0 { 0.0 } else { 0.5 };
-                state.ids[index] = item;
-            }
+            Self::Conveyor(state) => state.handle_item_building(build, -1, item),
             Self::Router(state) => {
                 build.handle_item(item);
                 state.last_item = Some(item);
                 state.time = 0.0;
                 state.last_input = Some(build.tile);
             }
-            Self::Duct(state) => {
-                state.current = Some(item);
-                state.progress = -1.0;
-                state.received_direction = -1;
-                build.handle_item(item);
-                build.no_sleep();
-            }
+            Self::Duct(state) => state.handle_item_building(build, -1, item),
             Self::DuctRouter(state) => {
                 state.current = Some(item);
                 state.progress = -1.0;
@@ -219,6 +192,7 @@ impl LogisticsState {
             | Self::LandingPad(_)
             | Self::Accelerator(_)
             | Self::MassDriver(_)
+            | Self::DirectionBridge(_)
             | Self::DuctBridge(_)
             | Self::DirectionLiquidBridge(_)
             | Self::ItemBridge(_)
@@ -236,6 +210,7 @@ impl LogisticsState {
             | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
+            | Self::PowerGenerator(_)
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
@@ -276,6 +251,7 @@ impl LogisticsState {
             Self::ItemSource(_)
             | Self::ItemVoid(_)
             | Self::LiquidSource(_)
+            | Self::DirectionBridge(_)
             | Self::DuctBridge(_)
             | Self::StackConveyor(_)
             | Self::LaunchPad(_)
@@ -302,6 +278,7 @@ impl LogisticsState {
             | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
+            | Self::PowerGenerator(_)
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)
@@ -373,6 +350,7 @@ impl LogisticsState {
             | Self::LandingPad(_)
             | Self::Accelerator(_)
             | Self::MassDriver(_)
+            | Self::DirectionBridge(_)
             | Self::DuctBridge(_)
             | Self::DirectionLiquidBridge(_)
             | Self::ItemBridge(_)
@@ -393,6 +371,7 @@ impl LogisticsState {
             | Self::BeamNode(_)
             | Self::PowerDiode
             | Self::Battery
+            | Self::PowerGenerator(_)
             | Self::SolarGenerator(_)
             | Self::ThermalGenerator(_)
             | Self::ConsumeGenerator(_)

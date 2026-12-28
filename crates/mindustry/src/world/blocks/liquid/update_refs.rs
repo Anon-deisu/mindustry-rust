@@ -8,9 +8,7 @@ use crate::{
         BuildingRef,
         blocks::{
             defense::block_unit_world::{resolve_building, resolve_building_mut},
-            distribution::{
-                DirectionBridgeBuild, DirectionLiquidBridge, runtime::LogisticsState, state_refs,
-            },
+            distribution::{DirectionBridgeBuild, runtime::LogisticsState, state_refs},
         },
     },
 };
@@ -23,7 +21,9 @@ fn bridge_state<'a>(
 ) -> &'a DirectionBridgeBuild {
     match state_refs::state(world, access, receiver, None, None).unwrap() {
         LogisticsState::DuctBridge(state) => &state.bridge,
-        LogisticsState::DirectionLiquidBridge(state) => state,
+        LogisticsState::DirectionBridge(state) | LogisticsState::DirectionLiquidBridge(state) => {
+            state
+        }
         _ => unreachable!(),
     }
 }
@@ -34,7 +34,9 @@ fn bridge_state_mut<'a>(
 ) -> &'a mut DirectionBridgeBuild {
     match state_refs::state_mut(world, access, receiver, None, None).unwrap() {
         LogisticsState::DuctBridge(state) => &mut state.bridge,
-        LogisticsState::DirectionLiquidBridge(state) => state,
+        LogisticsState::DirectionBridge(state) | LogisticsState::DirectionLiquidBridge(state) => {
+            state
+        }
         _ => unreachable!(),
     }
 }
@@ -66,6 +68,7 @@ pub fn direction_bridge(
     frame: &mut UnitFrameContext<'_, '_>,
     receiver: &BuildingRef,
     range: i32,
+    timer_flow: usize,
     delta: f32,
 ) -> io::Result<()> {
     let link = crate::world::blocks::distribution::direction_bridge::DirectionBridge::find_link_ref(
@@ -95,9 +98,7 @@ pub fn direction_bridge(
             > 0.0001
     {
         let time = world.time;
-        if resolve_building_mut(world, access, receiver, None, None)
-            .timer(DirectionLiquidBridge::TIMER_FLOW, 1.0, time)
-        {
+        if resolve_building_mut(world, access, receiver, None, None).timer(timer_flow, 1.0, time) {
             let current = resolve_building(world, access, receiver, None, None)
                 .liquids
                 .as_ref()
@@ -119,6 +120,7 @@ pub fn conduit(
     frame: &mut UnitFrameContext<'_, '_>,
     receiver: &BuildingRef,
     leaks: bool,
+    timer_flow: usize,
     delta: f32,
 ) -> io::Result<()> {
     let building = resolve_building(world, access, receiver, None, None);
@@ -130,7 +132,6 @@ pub fn conduit(
         unreachable!()
     };
     state.smooth_liquid = Mathf::lerp_delta(state.smooth_liquid, fraction, 0.05, delta);
-    let timer_flow = super::conduit::TIMER_FLOW;
     let time = world.time;
     if resolve_building(world, access, receiver, None, None)
         .liquids

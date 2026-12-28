@@ -444,13 +444,13 @@ impl BlockConfigFragment {
             });
             return false;
         }
-        if block.subclass.as_deref() == Some("SwitchBlock") {
+        if let Some(switch) = &block.switch {
             if SwitchBlock::accessible(block, &context.game.rules) {
                 self.actions
                     .push(BuildingConfigCommand::ConfigureWithSound {
                         building: build.reference.clone(),
                         value: BuildingConfigValue::Boolean(!build.enabled),
-                        sound: "click".into(),
+                        sound: switch.click_sound.clone(),
                     });
             }
             return false;

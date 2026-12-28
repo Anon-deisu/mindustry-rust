@@ -216,14 +216,9 @@ pub fn outputs_items(world: &World, block: &Block) -> bool {
         .get(&block.object_id())
         .map(|handle| handle.borrow());
     match logistics.as_deref() {
+        Some(definition) if definition.power_generator().is_some() => false,
         Some(
-            LogisticsBlock::Storage(_)
-            | LogisticsBlock::LaunchPad(_)
-            | LogisticsBlock::Core(_)
-            | LogisticsBlock::SolarGenerator(_)
-            | LogisticsBlock::ThermalGenerator(_)
-            | LogisticsBlock::ConsumeGenerator(_)
-            | LogisticsBlock::HeaterGenerator(_),
+            LogisticsBlock::Storage(_) | LogisticsBlock::LaunchPad(_) | LogisticsBlock::Core(_),
         ) => false,
         Some(
             LogisticsBlock::Sorter(_)

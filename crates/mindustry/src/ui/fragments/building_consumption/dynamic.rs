@@ -1,9 +1,8 @@
 // Sources: ConsumeItemDynamic.java, ConsumeLiquidsDynamic.java,
 // ConsumePayloadDynamic.java; UnitFactory/UnitAssembler/BlockProducer and
-// ItemTurret/PayloadAmmoTurret's anonymous Consume.build overrides.
+// PayloadAmmoTurret's anonymous Consume.build override.
 use super::{ConsumptionGroup, Requirement};
 use crate::{
-    ContentId,
     content::{Planets, SectorPresets},
     core::Logic,
     ctype::{ContentValue, UnlockableContent},
@@ -35,7 +34,6 @@ pub(super) struct DynamicConsumption {
     liquids: Option<CapturedArray<LiquidStack>>,
     payloads: Option<CapturedArray<PayloadStack>>,
     payload_inventory: Option<crate::type_::PayloadSeq>,
-    item_ammo: Vec<ContentId>,
     payload_ammo: Vec<PayloadContent>,
 }
 
@@ -166,28 +164,6 @@ impl DynamicConsumption {
         {
             let config = definition.borrow();
             match &*config {
-                TurretDefinition::Item(config) => {
-                    let state = turret_state(logic, building);
-                    if rebuild {
-                        let mut requirements = Vec::new();
-                        for item in &world.items {
-                            if config.bullet(item.id).is_some() && unlocked(logic, item) {
-                                self.item_ammo.push(item.id);
-                                let mut requirement =
-                                    Requirement::new(item.ui_icon.as_ref().unwrap(), None, false);
-                                requirement.stretch = true;
-                                requirements.push(requirement);
-                            }
-                        }
-                        self.after.push(ConsumptionGroup::cycle(requirements));
-                    }
-                    let current = state.ammo.last().map(|entry| entry.item);
-                    for (&item, requirement) in
-                        self.item_ammo.iter().zip(self.after[0].requirements_mut())
-                    {
-                        requirement.image.valid = current == Some(item);
-                    }
-                }
                 TurretDefinition::PayloadAmmo(config) => {
                     let state = turret_state(logic, building);
                     let TurretSpecialState::PayloadAmmo(state) = &state.special else {
@@ -280,7 +256,7 @@ fn payload_state<'a>(logic: &'a Logic, building: &Building) -> &'a PayloadState 
     }
 }
 
-fn turret_state<'a>(logic: &'a Logic, building: &Building) -> &'a TurretBuild {
+pub(super) fn turret_state<'a>(logic: &'a Logic, building: &Building) -> &'a TurretBuild {
     if let Some(payload) = logic
         .world
         .building_ref_parts(&logic.units)

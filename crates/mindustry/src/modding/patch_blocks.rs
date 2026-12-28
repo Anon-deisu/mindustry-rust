@@ -63,6 +63,12 @@ pub(crate) fn with_field<R>(
     if let Some(definition) = world.defense.turrets.blocks.get(&object_id).cloned() {
         return operation(definition.borrow_mut().block_field(canonical, name)?);
     }
+    if let Some(definition) = world.defense.turrets.base_blocks.get(&object_id).cloned() {
+        return operation(definition.borrow_mut().block_field(canonical, name)?);
+    }
+    if let Some(definition) = world.defense.turrets.reload_blocks.get(&object_id).cloned() {
+        return operation(definition.borrow_mut().block_field(canonical, name)?);
+    }
     if let Some(definition) = world.defense.turrets.point_blocks.get(&object_id).cloned() {
         return operation(definition.borrow_mut().block_field(canonical, name)?);
     }

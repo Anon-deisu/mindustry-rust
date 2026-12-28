@@ -9,7 +9,7 @@ use crate::{
         Definition,
         blocks::{
             autotiler::direction,
-            distribution::{DirectionBridge, ItemBridge, runtime::LogisticsBlock},
+            distribution::{ItemBridge, runtime::LogisticsBlock},
         },
         build::BuildContext,
     },
@@ -60,10 +60,11 @@ impl BridgeSpec {
         let definition = self.definition.borrow();
         match self.kind {
             BridgeKind::Item => {
-                let bridge = item_bridge_config(&definition).unwrap();
+                let bridge = definition.item_bridge().unwrap();
                 ItemBridge::positions_valid(x, y, other_x, other_y, bridge.range)
             }
-            BridgeKind::Direction => direction_bridge_config(&definition)
+            BridgeKind::Direction => definition
+                .direction_bridge()
                 .unwrap()
                 .positions_valid(x, y, other_x, other_y),
         }
@@ -101,32 +102,15 @@ fn is_conduit(definition: Option<&LogisticsBlock>) -> bool {
     )
 }
 
-fn item_bridge_config(definition: &LogisticsBlock) -> Option<&ItemBridge> {
-    match definition {
-        LogisticsBlock::ItemBridge(bridge) => Some(bridge),
-        LogisticsBlock::BufferedItemBridge(bridge) => Some(&bridge.bridge),
-        LogisticsBlock::LiquidBridge(bridge) => Some(&bridge.bridge),
-        _ => None,
-    }
-}
-
-fn direction_bridge_config(definition: &LogisticsBlock) -> Option<&DirectionBridge> {
-    match definition {
-        LogisticsBlock::DuctBridge(bridge) => Some(&bridge.bridge),
-        LogisticsBlock::DirectionLiquidBridge(bridge) => Some(&bridge.bridge),
-        _ => None,
-    }
-}
-
 fn item_bridge(world: &World, block: &ContentRef) -> Option<Definition<LogisticsBlock>> {
     let definition = world.logistics.definition_handle(block)?;
-    let is_item = item_bridge_config(&definition.borrow()).is_some();
+    let is_item = definition.borrow().item_bridge().is_some();
     is_item.then_some(definition)
 }
 
 fn direction_bridge(world: &World, block: &ContentRef) -> Option<Definition<LogisticsBlock>> {
     let definition = world.logistics.definition_handle(block)?;
-    let is_direction = direction_bridge_config(&definition.borrow()).is_some();
+    let is_direction = definition.borrow().direction_bridge().is_some();
     is_direction.then_some(definition)
 }
 
@@ -285,7 +269,7 @@ pub fn handle_direct_placement_line(world: &World, block: &ContentRef, plans: &[
         let next = pair[1].borrow();
         let valid = {
             let definition = definition.borrow();
-            let bridge = item_bridge_config(&definition).unwrap();
+            let bridge = definition.item_bridge().unwrap();
             ItemBridge::positions_valid(cur.x, cur.y, next.x, next.y, bridge.range)
         };
         if valid {

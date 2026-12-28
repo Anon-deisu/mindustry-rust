@@ -1,15 +1,16 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/ItemTurret.java
 use super::{Turret, TurretBuild, turret::TurretEvent};
 use crate::{ContentId, entities::bullet::BulletDefinition};
-use std::{
-    collections::BTreeMap,
-    io::{Read, Write},
+use crate::world::consumers::{
+    TurretItemAmmo,
+    consume_turret_ammo::{AmmoMultipliers, ammo_multipliers},
 };
+use std::io::{Read, Write};
 #[derive(Debug)]
 pub struct ItemTurret {
     pub turret: Turret,
     pub ammo_types: Vec<(ContentId, ContentId)>,
-    pub ammo_multipliers: BTreeMap<ContentId, f32>,
+    pub ammo_multipliers: AmmoMultipliers,
 }
 impl std::ops::Deref for ItemTurret {
     type Target = Turret;
@@ -29,7 +30,7 @@ impl ItemTurret {
         Self {
             turret,
             ammo_types: Vec::new(),
-            ammo_multipliers: BTreeMap::new(),
+            ammo_multipliers: AmmoMultipliers::default(),
         }
     }
     pub fn bullet(&self, item: ContentId) -> Option<ContentId> {
@@ -39,9 +40,9 @@ impl ItemTurret {
             .map(|entry| entry.1)
     }
     pub fn init(&mut self, block: &mut crate::world::Block, bullets: &[BulletDefinition]) {
-        for &(item, bullet) in &self.ammo_types {
-            self.ammo_multipliers
-                .insert(item, bullets[bullet as usize].ammo_multiplier);
+        self.ammo_multipliers = ammo_multipliers(&self.ammo_types, bullets);
+        TurretItemAmmo::install(block, &self.ammo_multipliers);
+        for &(_, bullet) in &self.ammo_types {
             if self.turret.target_ground {
                 block.place_overlap_range = block.place_overlap_range.max(
                     self.turret.range

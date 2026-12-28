@@ -1165,6 +1165,7 @@ impl Application {
         let queue = self.logic.world.app_tasks.clone();
         queue.try_run(|task| {
             self.with_simulation(|logic, services| logic.run_app_task(task, services))?;
+            self.dispatch_native_task()?;
             self.ui.research_dialog.apply_pending_unlock(&CampaignView {
                 logic: &self.logic,
                 planets: &self.planets,
@@ -1342,6 +1343,9 @@ impl Application {
         let player = hud_player_display(&self.logic, self.local_player_id);
         self.ui
             .draw_hud(&mut self.draw_list, &self.logic, &objectives, Some(&player));
+        self.ui
+            .hud
+            .draw_saving(&mut self.draw_list, &self.ui.bundle, &self.saves);
         let visibility = super::visibility(&self.logic);
         let advanced = super::advanced_launch_unlocked(&self.logic);
         let unlock = mindustry::ctype::RuntimeUnlockContext {
@@ -1432,14 +1436,10 @@ fn displayed_power_production(logic: &Logic, reference: &mindustry::ctype::Conte
         .get(&reference.object_id())
         .map(|definition| definition.borrow());
     match definition.as_deref() {
-        Some(LogisticsBlock::SolarGenerator(block)) => block.generator.power_production,
         Some(LogisticsBlock::ThermalGenerator(block)) => block.displayed_power_production(),
-        Some(LogisticsBlock::ConsumeGenerator(block)) => block.generator.power_production,
-        Some(LogisticsBlock::HeaterGenerator(block)) => block.consumer.generator.power_production,
-        Some(LogisticsBlock::NuclearReactor(block)) => block.generator.power_production,
-        Some(LogisticsBlock::ImpactReactor(block)) => block.generator.power_production,
-        Some(LogisticsBlock::VariableReactor(block)) => block.generator.power_production,
-        _ => 0.0,
+        other => other
+            .and_then(LogisticsBlock::power_generator)
+            .map_or(0.0, |generator| generator.displayed_power_production()),
     }
 }
 

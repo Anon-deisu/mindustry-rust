@@ -2,7 +2,7 @@
 use super::Application;
 use mindustry::{
     ctype::RuntimeUnlockContext,
-    graphics::{Layer, building_selection},
+    graphics::{Layer, building_selection, draw::RegionSource},
     ui::fragments::placement_fragment::PlacementContext,
 };
 
@@ -93,7 +93,8 @@ impl Application {
         if player.dead(&self.logic.world, &self.logic.units) {
             return;
         }
-        let size = self.native.as_ref().unwrap().window.inner_size();
+        let native = self.native.as_ref().unwrap();
+        let size = native.window.inner_size();
         let point = self
             .camera
             .world_point(self.input.pointer, size.width, size.height);
@@ -115,9 +116,21 @@ impl Application {
         }
         self.draw_list.reset();
         self.draw_list.z = Layer::OVERLAY_UI;
+        if mindustry::world::blocks::storage::draw_select(
+            &self.logic.world,
+            &self.logic.units,
+            &self.logic.state.teams,
+            building,
+            || native.renderer.region("block-select"),
+            &mut self.draw_list,
+        ) {
+            return;
+        }
         building_selection::draw_item_select(
             &self.logic.world,
             &self.logic.units,
+            &self.logic.combat.bullet_types,
+            &native.renderer,
             &reference,
             &mut self.draw_list,
         );

@@ -534,8 +534,7 @@ impl InputHandler {
             > Self::ITEM_TRANSFER_RANGE.powi(2)
             || build.items.is_none()
             || player.dead(world, units)
-            || !(world.resolve_block(&build.block).always_allow_deposit
-                || !frame.state.rules.only_deposit_core)
+            || !world.allow_deposit(build, &frame.state.rules)
         {
             return Ok(0);
         }
@@ -711,8 +710,7 @@ impl InputHandler {
         if valid {
             let id = building.unwrap();
             let build = &world.buildings[&id];
-            if (world.resolve_block(&build.block).always_allow_deposit
-                || !frame.state.rules.only_deposit_core)
+            if world.allow_deposit(build, &frame.state.rules)
                 && self.can_deposit_item(build, world, &frame.state.rules)
             {
                 self.transfer_inventory(world, units, player_handle, id, combat, frame)?;
@@ -1129,9 +1127,7 @@ impl InputHandler {
                         LogisticsBlock::ItemBridge(config) => Some(config.range),
                         LogisticsBlock::BufferedItemBridge(config) => Some(config.bridge.range),
                         LogisticsBlock::LiquidBridge(config) => Some(config.bridge.range),
-                        LogisticsBlock::DuctBridge(config) => Some(config.bridge.range),
-                        LogisticsBlock::DirectionLiquidBridge(config) => Some(config.bridge.range),
-                        _ => None,
+                        definition => definition.direction_bridge().map(|bridge| bridge.range),
                     }
                 });
         if let Some(range) = bridge_range {

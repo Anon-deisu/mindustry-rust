@@ -332,28 +332,22 @@ impl BuildPayload {
                 game,
             ));
         }
-        if world
-            .defense
-            .blocks
-            .contains_key(&self.build.block.object_id())
-            || world
-                .defense
-                .turrets
-                .blocks
-                .contains_key(&self.build.block.object_id())
-            || world
-                .defense
-                .turrets
-                .point_blocks
-                .contains_key(&self.build.block.object_id())
-        {
-            return self
-                .defense
-                .as_ref()
-                .map(|state| state.should_consume(world, units, &self.build))
-                .ok_or(super::runtime::PayloadRuntimeError::RuntimeUnavailable(
-                    self.build.block.id(),
-                ));
+        if self.is_defense(world) {
+            let defense = self.defense.as_ref().ok_or(
+                super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block.id()),
+            )?;
+            if let Some(crate::world::blocks::defense::runtime::DefenseState::RepairTurret(state)) =
+                &defense.defense
+            {
+                let power = world
+                    .resolve_block(&self.build.block)
+                    .cons_power
+                    .as_ref()
+                    .unwrap()
+                    .power();
+                return Ok(power.repair_demand(&self.build, state));
+            }
+            return Ok(defense.should_consume(world, units, &self.build));
         }
         // No logic building in this revision overrides Building.shouldConsume.
         if world

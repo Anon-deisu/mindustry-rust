@@ -10,12 +10,9 @@ use crate::{
     graphics::{DrawList, Lod, unit_renderer::UnitDrawContext},
     world::{
         BuildingRef,
-        blocks::{
-            defense::runtime::DefensePayloadState,
-            payloads::{
-                BuildPayload,
-                payload_mass_driver::{PayloadDriverReference, PayloadMassDriverData},
-            },
+        blocks::payloads::{
+            BuildPayload,
+            payload_mass_driver::{PayloadDriverReference, PayloadMassDriverData},
         },
     },
 };
@@ -153,14 +150,10 @@ fn with_build_draw<R>(
     {
         let build = world.buildings.remove(&id).unwrap();
         let tile = build.tile;
-        let defense = world.defense.handles(&build.block).then(|| {
-            Box::new(DefensePayloadState {
-                defense: world.defense.states.remove(&id),
-                turret: world.defense.turrets.states.remove(&id),
-                point: world.defense.turrets.point_states.remove(&id),
-                tractor: world.defense.turrets.tractor_states.remove(&id),
-            })
-        });
+        let defense = world
+            .defense
+            .handles(&build.block)
+            .then(|| Box::new(world.defense.detach_payload_state(id)));
         let mut payload = BuildPayload {
             build,
             production: world.production.detach_payload_state(id).map(Box::new),

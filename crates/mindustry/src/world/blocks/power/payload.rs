@@ -27,7 +27,8 @@ impl LogisticsRuntime {
         let definition = world.logistics.definitions[&build.block.object_id()].clone();
         if !matches!(
             &*definition.borrow(),
-            LogisticsBlock::SolarGenerator(_)
+            LogisticsBlock::PowerGenerator(_)
+                | LogisticsBlock::SolarGenerator(_)
                 | LogisticsBlock::ConsumeGenerator(_)
                 | LogisticsBlock::PowerNode(_)
                 | LogisticsBlock::LongPowerNode(_)
@@ -171,7 +172,10 @@ impl LogisticsRuntime {
             LogisticsState::LongPowerNode(state) => {
                 state.update(build, delta);
             }
-            LogisticsState::PowerNode | LogisticsState::PowerVoid | LogisticsState::Battery => {}
+            LogisticsState::PowerNode
+            | LogisticsState::PowerVoid
+            | LogisticsState::Battery
+            | LogisticsState::PowerGenerator(_) => {}
             _ => unreachable!("carried power block configuration matches its typed state"),
         }
         true

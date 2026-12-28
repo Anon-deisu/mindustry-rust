@@ -91,12 +91,7 @@ impl CommandTarget {
 
     pub fn is_valid(&self, context: &AiContext<'_>, detached: Option<&Unit>) -> bool {
         match self {
-            Self::Unit(reference) => {
-                let unit = context
-                    .units
-                    .resolve_ref(context.world, reference, detached);
-                self.view(context, detached).valid
-            }
+            Self::Unit(_) => self.view(context, detached).valid,
             Self::Building(reference) => {
                 let building = context.world.resolve_building_ref_with_detached(
                     context.units,

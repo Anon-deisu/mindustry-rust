@@ -93,6 +93,8 @@ impl ProductionRuntime {
                 ProductionBlock::HeatCrafter(block) => Some(&mut block.crafter.drawer),
                 ProductionBlock::HeatProducer(block) => Some(&mut block.crafter.drawer),
                 ProductionBlock::Pump(block) => Some(&mut block.drawer),
+                ProductionBlock::SolidPump(block) => Some(&mut block.pump.drawer),
+                ProductionBlock::Fracker(block) => Some(&mut block.pump.pump.drawer),
                 ProductionBlock::Separator(block) => Some(&mut block.drawer),
                 ProductionBlock::HeatConductor(block) => Some(&mut block.drawer),
                 _ => None,
@@ -138,7 +140,7 @@ impl ProductionRuntime {
             else {
                 unreachable!()
             };
-            context.progress = progress.clamp(0.0, 1.0);
+            context.progress = Mathf::clamp(*progress);
             context.total_progress = *total_progress;
             context.warmup = *warmup;
             context.output_liquids = crafter.output_liquids.as_deref().unwrap_or(&[]);
@@ -173,9 +175,23 @@ impl ProductionRuntime {
                 };
                 context.warmup = *warmup;
                 context.total_progress = *total_progress;
-                context.progress = (*cons_timer / pump.consume_time).clamp(0.0, 1.0);
+                context.progress = Mathf::clamp(*cons_timer / pump.consume_time);
                 context.liquid_drop = *liquid_drop;
                 &pump.drawer
+            }
+            // SolidPump overrides draw(), not PumpBuild.drawLight(). The
+            // inherited warmup()/totalProgress() read PumpBuild's fields, not
+            // the shadowed SolidPumpBuild.warmup used to spin its rotor.
+            ProductionBlock::SolidPump(pump)
+            | ProductionBlock::Fracker(super::Fracker { pump, .. }) => {
+                let (ProductionState::SolidPump { liquid_drop, .. }
+                | ProductionState::Fracker { liquid_drop, .. }) = state
+                else {
+                    unreachable!()
+                };
+                context.liquid_drop = *liquid_drop;
+                context.progress = Mathf::clamp(0.0 / pump.pump.consume_time);
+                &pump.pump.drawer
             }
             ProductionBlock::Separator(separator) => {
                 let ProductionState::Separator {
@@ -282,7 +298,10 @@ impl ProductionRuntime {
             return false;
         };
         let definition = handle.borrow();
-        if let Some((drawer, context)) =
+        if !matches!(
+            &*definition,
+            ProductionBlock::SolidPump(_) | ProductionBlock::Fracker(_)
+        ) && let Some((drawer, context)) =
             Self::drawer_context(&definition, world, building, state, heat_state, lod)
         {
             drawer.draw(&context, regions, draw, random);
@@ -369,9 +388,9 @@ impl ProductionRuntime {
                 }
                 for i in 0..4 {
                     for j in 0..burst.arrows {
-                        let alpha = (smooth_progress * burst.arrows as f32
-                            - (burst.arrows - 1 - j) as f32)
-                            .clamp(0.0, 1.0);
+                        let alpha = Mathf::clamp(
+                            smooth_progress * burst.arrows as f32 - (burst.arrows - 1 - j) as f32,
+                        );
                         let angle = (i * 90 + 45) as f32;
                         let distance = j as f32 * burst.arrow_spacing + burst.arrow_offset;
                         let (ax, ay) = (

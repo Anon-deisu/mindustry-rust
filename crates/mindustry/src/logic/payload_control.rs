@@ -2,15 +2,12 @@
 // Source: core/src/mindustry/entities/Units.java, closest / nearby
 use super::LogicExecutionError;
 use crate::{
-    EntityId, arc::math::Rect, core::World, entities::UnitWorld, type_::UnitEntityKind,
+    EntityId, arc::math::Rect, core::World, entities::UnitWorld, net::payload_calls,
     world::meta::BuildVisibility,
 };
 
 pub(super) fn is_payload_unit(units: &UnitWorld, id: EntityId) -> bool {
-    matches!(
-        units.units[&id].entity_kind,
-        UnitEntityKind::Payload | UnitEntityKind::BuildingTetherPayload
-    )
+    units.units[&id].is_payload_carrier()
 }
 
 pub(super) fn drop(
@@ -21,10 +18,10 @@ pub(super) fn drop(
     id: EntityId,
 ) -> Result<(), LogicExecutionError> {
     let mut unit = units.units.remove(&id).unwrap();
-    let definition = units.unit_type_ref(unit.type_id);
-    let result = units.drop_last_carried_payload(world, combat, &mut unit, &definition, frame);
-    units.units.insert(id, unit);
-    result.map(|_| ()).map_err(Into::into)
+    let (x, y) = (unit.x, unit.y);
+    let result = payload_calls::payload_dropped(world, units, combat, frame, &mut unit, x, y);
+    units.restore_updated_unit(unit, true);
+    result.map_err(Into::into)
 }
 
 pub(super) fn take_unit(
@@ -69,7 +66,7 @@ pub(super) fn take_unit(
     }
     if let Some(target) = closest {
         let mut carrier = units.units.remove(&id).unwrap();
-        let result = units.pickup_unit_payload_ref(world, &mut carrier, &target, frame);
+        let result = payload_calls::picked_unit_payload(world, units, frame, &mut carrier, &target);
         units.restore_updated_unit(carrier, true);
         result?;
     }
@@ -98,9 +95,7 @@ pub(super) fn take_building(
         } else {
             let block = world.resolve_block(&building.block);
             if matches!(block.build_visibility, BuildVisibility::Hidden)
-                || !world.building_can_pickup(building.id)?
-                || carrier.payload_used(&world.blocks) + (block.size * block.size * 64) as f32
-                    > definition.payload_capacity + 0.001
+                || !carrier.can_pickup_building(definition, world, building.id)?
             {
                 return Ok(());
             }
@@ -108,8 +103,15 @@ pub(super) fn take_building(
         };
     let target = building.id;
     let mut carrier = units.units.remove(&id).unwrap();
-    let result =
-        units.pickup_build_payload(world, &mut carrier, target, whole_building, combat, frame);
+    let result = payload_calls::picked_build_payload(
+        world,
+        units,
+        combat,
+        frame,
+        &mut carrier,
+        target,
+        whole_building,
+    );
     units.restore_updated_unit(carrier, true);
     result.map_err(Into::into)
 }

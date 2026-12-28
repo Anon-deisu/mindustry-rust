@@ -387,7 +387,7 @@ pub trait LogicHost {
         text_buffer: &mut Vec<u16>,
     );
     fn make_marker(&mut self, kind: &str, id: &VarRef, x: &VarRef, y: &VarRef, replace: &VarRef);
-    fn locale_print(&self, value: &VarRef) -> Vec<u16>;
+    fn locale_print(&self, key: &str) -> String;
     fn spawn_wave(
         &mut self,
         natural: &VarRef,
@@ -809,11 +809,12 @@ impl LExecutor {
                 replace,
             } => host.make_marker(&kind, &id, &x, &y, &replace),
             LInstruction::LocalePrint { value } => {
-                let text = host.locale_print(&value);
-                let amount = text
-                    .len()
-                    .min(Self::MAX_TEXT_BUFFER - self.text_buffer.len());
-                self.text_buffer.extend_from_slice(&text[..amount]);
+                // LocalePrintI checks the limit only before appending the entire translation.
+                if self.text_buffer.len() < Self::MAX_TEXT_BUFFER && value.borrow().isobj {
+                    let key = String::from_utf16_lossy(&print_value(&value.borrow(), host));
+                    self.text_buffer
+                        .extend(host.locale_print(&key).encode_utf16());
+                }
             }
             LInstruction::SpawnWave { natural, x, y } => {
                 host.spawn_wave(&natural, &x, &y)?;

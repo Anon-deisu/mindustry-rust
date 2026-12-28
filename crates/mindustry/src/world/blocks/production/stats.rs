@@ -89,7 +89,7 @@ impl ProductionRuntime {
                     drill.hardness_drill_multiplier,
                     (block.size * block.size) as f32,
                     drill.tier,
-                    &drill.blocked_items,
+                    drill.blocked_items.as_deref(),
                     &drill.drill_multipliers,
                     false,
                     is_menu,
@@ -118,7 +118,7 @@ impl ProductionRuntime {
                     drill.hardness_drill_multiplier,
                     (block.size * block.size) as f32,
                     drill.tier,
-                    &drill.blocked_items,
+                    drill.blocked_items.as_deref(),
                     &drill.drill_multipliers,
                     false,
                     is_menu,
@@ -146,7 +146,7 @@ impl ProductionRuntime {
                     0.0,
                     block.size as f32,
                     drill.tier,
-                    &drill.blocked_items,
+                    drill.blocked_items.as_deref(),
                     &drill.drill_multipliers,
                     true,
                     is_menu,
@@ -291,7 +291,7 @@ fn append_drillables(
     hardness_multiplier: f32,
     size: f32,
     tier: i32,
-    blocked: &[ContentId],
+    blocked: Option<&[ContentId]>,
     multipliers: &BTreeMap<ContentId, f32>,
     walls: bool,
     is_menu: bool,
@@ -301,7 +301,9 @@ fn append_drillables(
         let Some(item) = block.item_drop else {
             continue;
         };
-        if world.items[item as usize].hardness > tier || blocked.contains(&item) {
+        if world.items[item as usize].hardness > tier
+            || blocked.is_some_and(|items| items.contains(&item))
+        {
             continue;
         }
         if walls {

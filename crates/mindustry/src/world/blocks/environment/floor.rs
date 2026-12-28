@@ -3,7 +3,8 @@ use crate::{
     ContentId,
     arc::math::Mathf,
     ctype::ContentRef,
-    world::{Block, BlockKind},
+    graphics::draw::RegionSource,
+    world::{Block, BlockKind, TILE_SIZE},
 };
 
 #[derive(Debug)]
@@ -41,6 +42,8 @@ pub struct Floor {
     pub wall_ore: bool,
     pub blend_id: i32,
     pub tiling_variants: i32,
+    pub tiling_size: i32,
+    pub tile_size_pixels: i32,
     pub autotile: bool,
     pub autotile_mid_variants: i32,
     pub autotile_variants: i32,
@@ -94,11 +97,39 @@ impl Floor {
             wall_ore: false,
             blend_id: -1,
             tiling_variants: 0,
+            tiling_size: 0,
+            tile_size_pixels: (TILE_SIZE / 0.25) as i32,
             autotile: false,
             autotile_mid_variants: 1,
             autotile_variants: 1,
             draw_edge_in: true,
             draw_edge_out: true,
+        }
+    }
+    /// Floor.load uses the current atlas scale to split both tiled sprites
+    /// and edge sheets. The last variant sets the common grid dimensions.
+    pub fn load(&mut self, block: &mut Block, regions: &impl RegionSource, tile_size_pixels: i32) {
+        if self.autotile {
+            block.variants = 0;
+        }
+        self.tile_size_pixels = tile_size_pixels;
+        if self.tiling_variants > 0 {
+            let last = regions.region(&format!("{}-tile{}", block.name, self.tiling_variants));
+            self.tiling_size = last.width as i32 / tile_size_pixels;
+            for index in 1..=self.tiling_variants {
+                let name = format!("{}-tile{index}", block.name);
+                let region = regions.region(&name);
+                if region.width as i32 / tile_size_pixels != self.tiling_size
+                    || region.height as i32 / tile_size_pixels != self.tiling_size
+                {
+                    eprintln!(
+                        "Block: {}: In order to prevent crashes, tiling regions must all be valid regions with the same size. Tiling has been disabled. Sprite '{name}' has a width or height inconsistent with other tiles.",
+                        block.name
+                    );
+                    self.tiling_variants = 0;
+                    break;
+                }
+            }
         }
     }
     pub fn init(

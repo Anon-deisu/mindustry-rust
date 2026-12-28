@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/ai/types/PrebuildAI.java
-use super::{AiContext, miner_ai::MinerTransfer};
+use super::{AiContext, builder_ai::BuilderEnvironment, miner_ai::MinerTransfer};
 use crate::{
     ContentId, TilePosition,
     arc::math::{Angles, Mathf, Rect, Vec2},
@@ -11,10 +11,7 @@ use crate::{
     },
     game::{Rules, teams::BlockPlanRef},
     type_::{Category, UnitType},
-    world::{
-        Building,
-        build::{Build, BuildEnvironment},
-    },
+    world::{Building, build::Build},
 };
 use std::collections::VecDeque;
 
@@ -135,7 +132,7 @@ impl PrebuildAI {
         unit: &mut Unit,
         definition: &UnitType,
         context: &AiContext<'_>,
-        environment: &BuildEnvironment<'_>,
+        environment: &BuilderEnvironment<'_>,
     ) -> Option<MinerTransfer> {
         let world = context.world;
         if let Some(reference) = self.base.target.as_ref() {
@@ -154,12 +151,12 @@ impl PrebuildAI {
         }
         unit.update_building = !self.collecting_items;
         let mut moving = false;
-        let mut transfer = None;
         if self.collecting_items {
-            transfer = self.do_mining(unit, definition, context);
+            if let Some(transfer) = self.do_mining(unit, definition, context) {
+                return Some(transfer);
+            }
         } else if let Some(plan_ref) = unit.plans.front().filter(|plan| !plan.is_null()).cloned() {
             let plan = plan_ref.borrow();
-            let build_context = environment.context(world, context.units);
             let valid = !self
                 .last_plan
                 .as_ref()
@@ -169,17 +166,20 @@ impl PrebuildAI {
                     .and_then(|building| world.construction.states.get(&building.id))
                     .is_some_and(|construct| Some(&construct.current) == plan.block.as_ref())
                     || if plan.breaking {
-                        Build::valid_break(&build_context, unit.team, plan.x, plan.y)
-                    } else {
-                        Build::valid_place(
-                            &build_context,
-                            plan.block.as_ref().unwrap(),
+                        Build::valid_break_with_rules(
+                            world,
+                            &context.state.rules,
                             unit.team,
                             plan.x,
                             plan.y,
+                        )
+                    } else {
+                        (environment.valid_place)(
+                            unit,
+                            plan.block.as_ref().unwrap(),
+                            plan.x,
+                            plan.y,
                             plan.rotation,
-                            true,
-                            true,
                         )
                     });
             if valid {
@@ -213,15 +213,12 @@ impl PrebuildAI {
         {
             if let Some(plan_ref) = self.find_next_plan(unit, context) {
                 let plan = plan_ref.borrow();
-                if Build::valid_place(
-                    &environment.context(world, context.units),
+                if (environment.valid_place)(
+                    unit,
                     &plan.block,
-                    unit.team,
                     plan.x as i32,
                     plan.y as i32,
                     plan.rotation as i32,
-                    true,
-                    true,
                 ) {
                     let core = world.resolve_building_ref(
                         context.units,
@@ -251,51 +248,49 @@ impl PrebuildAI {
                 }
             }
         }
-        if !definition.flying {
-            let air = world.block_ref(crate::content::Blocks::AIR);
-            let floor_ref = world
-                .tile_world(unit.x, unit.y)
-                .filter(|tile| tile.block == air)
-                .map_or_else(|| air.clone(), |tile| tile.floor.clone());
-            let boost_floor = {
-                let floor = world.floor(&floor_ref).unwrap();
-                world.resolve_block(&floor_ref).is_duct
-                    || floor.damage_taken > 0.0
-                    || floor.is_deep()
-            };
-            unit.update_boosting(
-                definition.boost_when_building || moving || boost_floor,
-                false,
-                definition,
-                world,
-                context.units,
-                context.delta,
-            );
-        }
-        transfer
+        super::builder_ai::update_build_boost(unit, definition, context, moving);
+        None
     }
     /// Runs immediately after the caller applies Call.transferItemTo to the canonical core.
     pub fn after_transfer(
         &mut self,
-        unit: &Unit,
+        unit: &mut Unit,
+        definition: &UnitType,
         context: &AiContext<'_>,
         building: &crate::world::BuildingRef,
     ) {
+        unit.clear_item();
+        self.mining = true;
+        let core = context
+            .world
+            .resolve_building_ref(context.units, building, None);
         if Self::can_build(
             unit,
-            context.world.resolve_building_ref_with_detached(
-                context.units,
-                building,
-                &[],
-                &[unit],
-                &[],
-            ),
+            core,
             self.collect_block.as_ref().unwrap(),
             context.world,
             &context.state.rules,
         ) {
             self.collecting_items = false;
         }
+        self.circle_core(unit, definition, context, core);
+        super::builder_ai::update_build_boost(unit, definition, context, false);
+    }
+    fn circle_core(
+        &self,
+        unit: &mut Unit,
+        definition: &UnitType,
+        context: &AiContext<'_>,
+        core: &Building,
+    ) {
+        self.base.circle(
+            unit,
+            definition,
+            Vec2::new(core.x, core.y),
+            definition.range / 1.8,
+            self.base.pref_speed(unit, definition, context),
+            context.delta,
+        );
     }
     fn do_mining(
         &mut self,
@@ -325,7 +320,6 @@ impl PrebuildAI {
         ) {
             unit.mine_tile = None;
         }
-        let mut transfer = None;
         if self.mining {
             let mut item = world
                 .resolve_block(block)
@@ -432,7 +426,7 @@ impl PrebuildAI {
                     Some(unit),
                 ) > 0
                 {
-                    transfer = Some(MinerTransfer {
+                    return Some(MinerTransfer {
                         building: core.object_ref(),
                         item: unit.stack.item,
                         amount: unit.stack.amount,
@@ -442,21 +436,12 @@ impl PrebuildAI {
                 }
                 unit.clear_item();
                 self.mining = true;
-                if transfer.is_none()
-                    && Self::can_build(unit, core, block, world, &context.state.rules)
-                {
+                if Self::can_build(unit, core, block, world, &context.state.rules) {
                     self.collecting_items = false;
                 }
             }
-            self.base.circle(
-                unit,
-                definition,
-                Vec2::new(core.x, core.y),
-                definition.range / 1.8,
-                self.base.pref_speed(unit, definition, context),
-                context.delta,
-            );
+            self.circle_core(unit, definition, context, core);
         }
-        transfer
+        None
     }
 }

@@ -1,8 +1,9 @@
 // Source: core/src/mindustry/ai/types/BuilderAI.java
 use super::{AiContext, FlyingAI, GroundAI, prebuild_ai::PrebuildAI};
 use crate::{
-    EntityId, TeamId,
+    EntityId,
     arc::math::{Angles, Mathf, Rand, Rect, Vec2},
+    ctype::ContentRef,
     entities::{
         PlayerWorld, UnitRef,
         comp::unit_comp::Unit,
@@ -14,7 +15,7 @@ use crate::{
     },
     game::{GameState, Rules, Team, teams::BlockPlanRef},
     type_::UnitType,
-    world::build::{Build, BuildEnvironment},
+    world::build::Build,
 };
 
 pub const BUILD_RADIUS: f32 = 1500.0;
@@ -22,11 +23,11 @@ pub const RETREAT_DISTANCE: f32 = 110.0;
 pub const RETREAT_DELAY: f32 = 120.0;
 pub const DEFAULT_REBUILD_PERIOD: f32 = 120.0;
 
-/// References into Groups.player and the canonical unit/turret spatial indices.
+/// The active unit is temporarily outside the owning table during its update.
+/// Placement must include that same allocation in overlap checks.
 pub struct BuilderEnvironment<'a> {
-    pub build: &'a BuildEnvironment<'a>,
     pub players: &'a PlayerWorld,
-    pub near_enemy: &'a dyn Fn(TeamId, Rect) -> bool,
+    pub valid_place: &'a dyn Fn(&Unit, &ContentRef, i32, i32, i32) -> bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuilderFallbackKind {
@@ -39,6 +40,22 @@ pub enum BuilderFallback {
     Prebuild(PrebuildAI),
     Flying(FlyingAI),
     Ground(GroundAI),
+}
+impl BuilderFallback {
+    pub(crate) fn base(&self) -> &AIController {
+        match self {
+            Self::Prebuild(ai) => &ai.base,
+            Self::Flying(ai) => &ai.base,
+            Self::Ground(ai) => &ai.base,
+        }
+    }
+    fn base_mut(&mut self) -> &mut AIController {
+        match self {
+            Self::Prebuild(ai) => &mut ai.base,
+            Self::Flying(ai) => &mut ai.base,
+            Self::Ground(ai) => &mut ai.base,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -79,11 +96,7 @@ impl BuilderAI {
     pub fn set_unit(&mut self, id: EntityId) {
         self.base.unit_id = Some(id);
         if let Some(fallback) = &mut self.fallback {
-            match fallback {
-                BuilderFallback::Prebuild(ai) => ai.base.unit_id = Some(id),
-                BuilderFallback::Flying(ai) => ai.base.unit_id = Some(id),
-                BuilderFallback::Ground(ai) => ai.base.unit_id = Some(id),
-            }
+            fallback.base_mut().unit_id = Some(id);
         }
     }
     pub fn prepare_fallback(
@@ -93,15 +106,32 @@ impl BuilderAI {
         state: &GameState,
         time: f32,
         random: &mut Rand,
-    ) {
-        if Self::use_fallback(unit, state) && self.fallback.is_none() {
+    ) -> Option<&mut BuilderFallback> {
+        if !Self::use_fallback(unit, state) {
+            return None;
+        }
+        let fallback = self.fallback.get_or_insert_with(|| {
             let base = AIController::new(unit.id, time, random);
-            self.fallback = Some(match Self::fallback_kind(unit, definition, state) {
+            match Self::fallback_kind(unit, definition, state) {
                 BuilderFallbackKind::Prebuild => BuilderFallback::Prebuild(PrebuildAI::new(base)),
                 BuilderFallbackKind::Flying => BuilderFallback::Flying(FlyingAI::new(base)),
                 BuilderFallbackKind::Ground => BuilderFallback::Ground(GroundAI::new(base)),
-            });
-        }
+            }
+        });
+        fallback.base_mut().bind_unit_object(unit);
+        Some(fallback)
+    }
+    pub(crate) fn needs_ground_field(
+        controller: Option<&Self>,
+        unit: &Unit,
+        definition: &UnitType,
+        state: &GameState,
+    ) -> bool {
+        Self::use_fallback(unit, state)
+            && match controller.and_then(|ai| ai.fallback.as_ref()) {
+                Some(fallback) => matches!(fallback, BuilderFallback::Ground(_)),
+                None => Self::fallback_kind(unit, definition, state) == BuilderFallbackKind::Ground,
+            }
     }
     pub fn fallback_kind(
         unit: &Unit,
@@ -127,6 +157,46 @@ impl BuilderAI {
     }
     pub fn should_shoot(unit: &Unit, definition: &UnitType) -> bool {
         !unit.is_building() && definition.can_attack
+    }
+    // Units.nearEnemy checks the unit tree and the square of each attacking
+    // Ranged building's live range, not the footprint of the building itself.
+    fn near_enemy(context: &AiContext<'_>, unit: &Unit, rect: Rect) -> bool {
+        let world = context.world;
+        context.state.teams.present.iter().copied().any(|team| {
+            if team == unit.team || team == crate::game::team::DERELICT {
+                return false;
+            }
+            if !context
+                .units
+                .units_in_rect_with(world, Some(team), rect, Some(unit))
+                .is_empty()
+            {
+                return true;
+            }
+            context
+                .state
+                .teams
+                .get(team)
+                .unwrap()
+                .buildings()
+                .iter()
+                .any(|id| {
+                    let building = &world.buildings[id];
+                    world.resolve_block(&building.block).attacks
+                        && world
+                            .defense
+                            .range(building, &context.combat.bullet_types)
+                            .is_some_and(|range| {
+                                Rect::new(
+                                    building.x - range,
+                                    building.y - range,
+                                    range * 2.0,
+                                    range * 2.0,
+                                )
+                                .overlaps(rect)
+                            })
+                })
+        })
     }
     pub fn update_targeting(
         &mut self,
@@ -211,7 +281,7 @@ impl BuilderAI {
             unit.plans.clear();
             unit.plans.push_front(plan);
             self.last_plan = None;
-        } else if (unit.plans.is_empty() || self.always_flee) && !hold {
+        } else if (unit.build_plan_ref().is_none() || self.always_flee) && !hold {
             if self.base.timer_get(3, context.time, 40.0) {
                 self.enemy = context.find_target(
                     unit.team,
@@ -249,7 +319,6 @@ impl BuilderAI {
                 }
             }
         }
-        let build_context = environment.build.context(world, units);
         if let Some(plan_ref) = unit.plans.front().filter(|plan| !plan.is_null()).cloned() {
             if !self.always_flee {
                 self.retreat_timer = 0.0;
@@ -266,16 +335,13 @@ impl BuilderAI {
                                 .is_some_and(|other| other.same_pos(&plan) && other.breaking)
                         {
                             unit.plans.pop_front();
-                            state
-                                .teams
-                                .get(unit.team)
-                                .unwrap()
-                                .plans
-                                .borrow_mut()
-                                .retain(|other| {
-                                    let other = other.borrow();
-                                    other.x as i32 != plan.x || other.y as i32 != plan.y
-                                });
+                            let mut plans = state.teams.get(unit.team).unwrap().plans.borrow_mut();
+                            if let Some(index) = plans.iter().position(|other| {
+                                let other = other.borrow();
+                                other.x as i32 == plan.x && other.y as i32 == plan.y
+                            }) {
+                                plans.remove(index);
+                            }
                             return;
                         }
                     }
@@ -290,17 +356,20 @@ impl BuilderAI {
                     .and_then(|build| world.construction.states.get(&build.id))
                     .is_some_and(|construct| Some(&construct.current) == plan.block.as_ref())
                     || if plan.breaking {
-                        Build::valid_break(&build_context, unit.team, plan.x, plan.y)
-                    } else {
-                        Build::valid_place(
-                            &build_context,
-                            plan.block.as_ref().unwrap(),
+                        Build::valid_break_with_rules(
+                            world,
+                            &state.rules,
                             unit.team,
                             plan.x,
                             plan.y,
+                        )
+                    } else {
+                        (environment.valid_place)(
+                            unit,
+                            plan.block.as_ref().unwrap(),
+                            plan.x,
+                            plan.y,
                             plan.rotation,
-                            true,
-                            true,
                         )
                     });
             if valid {
@@ -431,15 +500,12 @@ impl BuilderAI {
                                 block.y as f32 * 8.0,
                                 definition.build_range,
                             ))
-                            && Build::valid_place(
-                                &build_context,
+                            && (environment.valid_place)(
+                                unit,
                                 &block.block,
-                                unit.team,
                                 block.x as i32,
                                 block.y as i32,
                                 block.rotation as i32,
-                                true,
-                                true,
                             )
                         {
                             unit.add_build(
@@ -470,18 +536,16 @@ impl BuilderAI {
                     {
                         plans.pop_front();
                     } else {
-                        if Build::valid_place(
-                            &build_context,
+                        if (environment.valid_place)(
+                            unit,
                             &block.block,
-                            unit.team,
                             block.x as i32,
                             block.y as i32,
                             block.rotation as i32,
-                            true,
-                            true,
                         ) && (!self.always_flee
-                            || !(environment.near_enemy)(
-                                unit.team,
+                            || !Self::near_enemy(
+                                context,
+                                unit,
                                 Rect::new(
                                     block.x as f32 * 8.0 - self.flee_range / 2.0,
                                     block.y as f32 * 8.0 - self.flee_range / 2.0,
@@ -510,27 +574,35 @@ impl BuilderAI {
                 }
             }
         }
-        if !definition.flying {
-            let air = world.block_ref(crate::content::Blocks::AIR);
-            let floor_ref = world
-                .tile_world(unit.x, unit.y)
-                .filter(|tile| tile.block == air)
-                .map_or_else(|| air.clone(), |tile| tile.floor.clone());
-            let boost_floor = {
-                let floor = world.floor(&floor_ref).unwrap();
-                world.resolve_block(&floor_ref).is_duct
-                    || floor.damage_taken > 0.0
-                    || floor.is_deep()
-            };
-            unit.update_boosting(
-                definition.boost_when_building || moving || boost_floor,
-                false,
-                definition,
-                world,
-                units,
-                context.delta,
-            );
-        }
+        update_build_boost(unit, definition, context, moving);
+    }
+}
+
+pub(super) fn update_build_boost(
+    unit: &mut Unit,
+    definition: &UnitType,
+    context: &AiContext<'_>,
+    moving: bool,
+) {
+    let world = context.world;
+    if !definition.flying {
+        let air = world.block_ref(crate::content::Blocks::AIR);
+        let floor_ref = world
+            .tile_world(unit.x, unit.y)
+            .filter(|tile| tile.block == air)
+            .map_or_else(|| air.clone(), |tile| tile.floor.clone());
+        let boost_floor = {
+            let floor = world.floor(&floor_ref).unwrap();
+            world.resolve_block(&floor_ref).is_duct || floor.damage_taken > 0.0 || floor.is_deep()
+        };
+        unit.update_boosting(
+            definition.boost_when_building || moving || boost_floor,
+            false,
+            definition,
+            world,
+            context.units,
+            context.delta,
+        );
     }
 }
 struct BuilderTargeting {

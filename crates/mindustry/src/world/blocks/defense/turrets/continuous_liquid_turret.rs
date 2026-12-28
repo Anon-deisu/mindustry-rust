@@ -3,16 +3,18 @@ use super::continuous_turret::{ContinuousState, ContinuousTurret};
 use crate::{
     ContentId,
     entities::{CombatWorld, bullet::BulletDefinition},
-    type_::Liquid,
     world::Building,
 };
-use std::collections::BTreeMap;
+use crate::world::consumers::{
+    TurretLiquidAmmo,
+    consume_turret_ammo::{AmmoMultipliers, ammo_multipliers},
+};
 
 #[derive(Debug)]
 pub struct ContinuousLiquidTurret {
     pub continuous: ContinuousTurret,
     pub ammo_types: Vec<(ContentId, ContentId)>,
-    pub ammo_multipliers: BTreeMap<ContentId, f32>,
+    pub ammo_multipliers: AmmoMultipliers,
     pub liquid_consumed: f32,
 }
 impl std::ops::Deref for ContinuousLiquidTurret {
@@ -37,7 +39,7 @@ impl ContinuousLiquidTurret {
         Self {
             continuous,
             ammo_types: Vec::new(),
-            ammo_multipliers: BTreeMap::new(),
+            ammo_multipliers: AmmoMultipliers::default(),
             liquid_consumed: 1.0 / 60.0,
         }
     }
@@ -51,9 +53,9 @@ impl ContinuousLiquidTurret {
             .map(|entry| entry.1)
     }
     pub fn init(&mut self, block: &mut crate::world::Block, bullets: &[BulletDefinition]) {
-        for &(liquid, bullet) in &self.ammo_types {
-            self.ammo_multipliers
-                .insert(liquid, bullets[bullet as usize].ammo_multiplier);
+        self.ammo_multipliers = ammo_multipliers(&self.ammo_types, bullets);
+        TurretLiquidAmmo::install(block, &self.ammo_multipliers, Some(self.liquid_consumed));
+        for &(_, bullet) in &self.ammo_types {
             if self.target_ground {
                 block.place_overlap_range = block.place_overlap_range.max(
                     self.range + bullets[bullet as usize].range_change + self.place_overlap_margin,
@@ -61,53 +63,6 @@ impl ContinuousLiquidTurret {
             }
         }
         self.continuous.init(block, bullets);
-    }
-    fn consumed_liquid(&self, building: &Building, liquids: &[Liquid]) -> Option<ContentId> {
-        let module = building.liquids.as_ref().unwrap();
-        if self.bullet(module.current()).is_some() && module.current_amount() > 0.0 {
-            return Some(module.current());
-        }
-        liquids
-            .iter()
-            .find(|liquid| self.bullet(liquid.id).is_some() && module.get(liquid.id) > 0.0)
-            .map(|liquid| liquid.id)
-    }
-    fn consumption_multiplier(&self, building: &Building, bullets: &[BulletDefinition]) -> f32 {
-        self.bullet(building.liquids.as_ref().unwrap().current())
-            .map_or(1.0, |id| 1.0 / bullets[id as usize].ammo_multiplier)
-    }
-    /// The captured ConsumeLiquidFilter participates in the required-consumer minimum.
-    pub fn consumption_efficiency(
-        &self,
-        building: &Building,
-        delta: f32,
-        liquids: &[Liquid],
-        bullets: &[BulletDefinition],
-    ) -> f32 {
-        let ed = building.edelta(delta);
-        if ed <= 0.00000001 {
-            return 0.0;
-        }
-        self.consumed_liquid(building, liquids)
-            .map_or(0.0, |liquid| {
-                (building.liquids.as_ref().unwrap().get(liquid)
-                    / (self.liquid_consumed * ed * self.consumption_multiplier(building, bullets)))
-                .min(1.0)
-            })
-    }
-    pub fn update_consumption(
-        &self,
-        building: &mut Building,
-        delta: f32,
-        liquids: &[Liquid],
-        bullets: &[BulletDefinition],
-    ) {
-        if let Some(liquid) = self.consumed_liquid(building, liquids) {
-            let amount = self.liquid_consumed
-                * building.edelta(delta)
-                * self.consumption_multiplier(building, bullets);
-            building.liquids.as_mut().unwrap().remove(liquid, amount);
-        }
     }
     pub fn accept_liquid(&self, building: &Building, liquid: ContentId) -> bool {
         let module = building.liquids.as_ref().unwrap();

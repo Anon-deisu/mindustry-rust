@@ -90,7 +90,15 @@ pub(crate) enum Field<'a> {
     BoolVec(&'a mut Vec<bool>),
     BlockFlags(&'a mut Vec<Option<BlockFlag>>),
     Rects(&'a mut Vec<crate::arc::math::geom::Rect>),
+    ItemStack(&'a mut ItemStack),
+    LiquidStack(&'a mut LiquidStack),
+    /// GenericCrafter.init can point a singular stack and array slot zero
+    /// at the same object. Replacing a slot breaks that link; editing a
+    /// member of the stack writes through both paths.
+    OutputSlot(&'a mut bool, Box<(Field<'a>, Field<'a>)>),
+    OutputMember(Box<(Field<'a>, Field<'a>)>),
     ItemStacks(&'a mut Vec<ItemStack>),
+    OptionalItemStack(&'a mut Option<ItemStack>),
     OptionalItemStacks(&'a mut Option<Vec<ItemStack>>),
     OptionalLiquidStack(&'a mut Option<LiquidStack>),
     OptionalLiquidStacks(&'a mut Option<Vec<LiquidStack>>),
@@ -153,7 +161,11 @@ pub(crate) enum Stored {
     BoolVec(Vec<bool>),
     BlockFlags(Vec<Option<BlockFlag>>),
     Rects(Vec<crate::arc::math::geom::Rect>),
+    ItemStack(ItemStack),
+    LiquidStack(LiquidStack),
+    OutputSlot(bool, Box<Stored>),
     ItemStacks(Vec<ItemStack>),
+    OptionalItemStack(Option<ItemStack>),
     OptionalItemStacks(Option<Vec<ItemStack>>),
     OptionalLiquidStack(Option<LiquidStack>),
     OptionalLiquidStacks(Option<Vec<LiquidStack>>),
@@ -285,6 +297,10 @@ impl<'a> Field<'a> {
         headless: bool,
         mut combat: Option<&mut crate::entities::CombatWorld>,
     ) -> Result<Option<String>, String> {
+        let mut warnings = Vec::new();
+        let mut projectile = |value: &Jval| {
+            resolve_bullet(value, bullets, registry, &mut combat, &mut warnings)
+        };
         match self {
             Self::SoundName(target) => {
                 if headless {
@@ -303,88 +319,45 @@ impl<'a> Field<'a> {
                 }
             }
             Self::Content(target, ContentType::Bullet) => {
-                *target = resolve_bullet(value, bullets, registry, &mut combat)?;
+                *target = projectile(value)?;
             }
             Self::OptionalContent(target, ContentType::Bullet) => {
                 *target = if matches!(value, Jval::Null) {
                     None
                 } else {
-                    Some(resolve_bullet(value, bullets, registry, &mut combat)?)
+                    Some(projectile(value)?)
                 };
             }
             Self::ContentVec(target, ContentType::Bullet) => {
-                *target = array(value)?
-                    .iter()
-                    .map(|value| resolve_bullet(value, bullets, registry, &mut combat))
-                    .collect::<Result<_, _>>()?;
+                *target = array(value)?.iter().map(projectile).collect::<Result<_, _>>()?;
             }
             Self::ContentMapEntry(target, key, ContentType::Bullet) => {
-                if matches!(value, Jval::String(value) if value == "-") {
-                    if let Some(index) = target.iter().position(|entry| entry.0 == key) {
-                        target.remove(index);
-                    }
-                } else {
-                    let bullet = resolve_bullet(value, bullets, registry, &mut combat)?;
-                    if let Some(entry) = target.iter_mut().find(|entry| entry.0 == key) {
-                        entry.1 = bullet;
-                    } else {
-                        target.push((key, bullet));
-                    }
-                }
+                assign_bullet_entry(target, key, value, projectile)?;
             }
             Self::ContentMap(target, key_kind, ContentType::Bullet) => {
-                let Jval::Object(values) = value else {
-                    return Err("Expected map object".into());
-                };
-                *target = values
-                    .iter()
-                    .map(|(name, value)| {
-                        Ok((
-                            content(&Jval::String(name.clone()), key_kind, registry)?,
-                            resolve_bullet(value, bullets, registry, &mut combat)?,
-                        ))
-                    })
-                    .collect::<Result<_, String>>()?;
+                assign_bullet_map(target, value, projectile, |name| {
+                    content(&Jval::String(name.into()), key_kind, registry)
+                })?;
             }
             Self::UnlockableBulletEntry(target, key) => {
-                if matches!(value, Jval::String(value) if value == "-") {
-                    if let Some(index) = target.iter().position(|entry| entry.0 == key) {
-                        target.remove(index);
-                    }
-                } else {
-                    let bullet = resolve_bullet(value, bullets, registry, &mut combat)?;
-                    if let Some(entry) = target.iter_mut().find(|entry| entry.0 == key) {
-                        entry.1 = bullet;
-                    } else {
-                        target.push((key, bullet));
-                    }
-                }
+                assign_bullet_entry(target, key, value, projectile)?;
+            }
+            Self::UnlockableBulletMap(target) => {
+                assign_bullet_map(target, value, projectile, |name| {
+                    payload_content(name, registry)
+                })?;
             }
             Self::MassDriverBoltRef(target) => {
                 let combat = combat
-                    .as_deref_mut()
                     .ok_or("MassDriverBolt replacement requires the live CombatWorld owner")?;
-                let definition = super::patch_bullets::construct_with_bullets_and_combat(
-                    value,
-                    registry,
-                    bullets,
-                    Some(&mut *combat),
+                // A patch records the old reference, not a copy of the old projectile.
+                *target = super::patch_bullets::allocate_mass_driver(
+                    value, registry, bullets, combat, &mut warnings,
                 )?;
-                if !matches!(&definition, crate::entities::bullet::BulletDefinition::MassDriver(_))
-                {
-                    return Err("MassDriver bullet replacement must construct MassDriverBolt".into());
-                }
-                let id = usize::try_from(*target)
-                    .map_err(|_| "MassDriver bullet id is negative")?;
-                let slot = combat
-                    .bullet_types
-                    .get_mut(id)
-                    .ok_or("MassDriver's canonical CombatWorld bullet is missing")?;
-                *slot = definition;
             }
             field => return field.assign(value, registry).map(|()| None),
         }
-        Ok(None)
+        Ok((!warnings.is_empty()).then(|| warnings.join("\n")))
     }
     pub fn append_with_bullets(
         self,
@@ -402,6 +375,7 @@ impl<'a> Field<'a> {
         mut combat: Option<&mut crate::entities::CombatWorld>,
     ) -> Result<(), String> {
         if let Self::ContentVec(target, ContentType::Bullet) = self {
+            let mut warnings = Vec::new();
             let values = match value {
                 Jval::Array(values) => values.as_slice(),
                 value => std::slice::from_ref(value),
@@ -409,9 +383,14 @@ impl<'a> Field<'a> {
             target.extend(
                 values
                     .iter()
-                    .map(|value| resolve_bullet(value, bullets, registry, &mut combat))
+                    .map(|value| {
+                        resolve_bullet(value, bullets, registry, &mut combat, &mut warnings)
+                    })
                     .collect::<Result<Vec<_>, _>>()?,
             );
+            for warning in warnings {
+                eprintln!("{warning}");
+            }
             Ok(())
         } else {
             self.append(value, registry)
@@ -419,6 +398,9 @@ impl<'a> Field<'a> {
     }
     pub fn content_target(&self) -> Option<super::data_patcher::PatchTarget> {
         use super::data_patcher::PatchTarget;
+        if let Self::OutputMember(fields) = self {
+            return fields.0.content_target();
+        }
         if let Self::Block(reference) = self {
             return Some(PatchTarget::Block((**reference).clone()));
         }
@@ -467,6 +449,39 @@ impl<'a> Field<'a> {
     pub fn child(self, name: &str, registry: &ContentRegistry) -> Result<Field<'a>, String> {
         match self {
             Self::Object(object) => object.field(name),
+            Self::ItemStack(stack) => stack.field(name),
+            Self::LiquidStack(stack) => stack.field(name),
+            Self::OutputSlot(linked, fields) => {
+                let (field, other) = *fields;
+                let array = matches!(
+                    field,
+                    Self::OptionalItemStacks(_) | Self::OptionalLiquidStacks(_)
+                );
+                let singular = matches!(
+                    field,
+                    Self::OptionalItemStack(_) | Self::OptionalLiquidStack(_)
+                );
+                let child = field.child(name, registry)?;
+                if array {
+                    return if name.parse::<i32>() == Ok(0) {
+                        Ok(Self::OutputSlot(linked, Box::new((child, other))))
+                    } else {
+                        Ok(child)
+                    };
+                }
+                if !*linked {
+                    return Ok(child);
+                }
+                let other = if singular {
+                    other.child("0", registry)?
+                } else {
+                    other
+                };
+                Ok(Self::OutputMember(Box::new((
+                    child,
+                    other.child(name, registry)?,
+                ))))
+            }
             Self::Color(color) => color.field(name),
             Self::Colors(values) => {
                 let index = index(name, values.len())?;
@@ -493,12 +508,16 @@ impl<'a> Field<'a> {
                 let index = index(name, values.len())?;
                 Ok(Self::Object(&mut values[index]))
             }
+            Self::OptionalItemStack(value) => value
+                .as_mut()
+                .ok_or("Cannot resolve field on null ItemStack")?
+                .field(name),
             Self::OptionalItemStacks(values) => {
                 let values = values
                     .as_mut()
                     .ok_or("Cannot resolve field on null ItemStack array")?;
                 let index = index(name, values.len())?;
-                Ok(Self::Object(&mut values[index]))
+                Ok(Self::ItemStack(&mut values[index]))
             }
             Self::OptionalLiquidStack(value) => value
                 .as_mut()
@@ -509,7 +528,7 @@ impl<'a> Field<'a> {
                     .as_mut()
                     .ok_or("Cannot resolve field on null LiquidStack array")?;
                 let index = index(name, values.len())?;
-                Ok(Self::Object(&mut values[index]))
+                Ok(Self::LiquidStack(&mut values[index]))
             }
             Self::LiquidStacks(values) => {
                 let index = index(name, values.len())?;
@@ -600,6 +619,9 @@ impl<'a> Field<'a> {
         }
     }
     pub fn nested(&self) -> bool {
+        if let Self::OutputSlot(_, fields) = self {
+            return fields.0.nested();
+        }
         matches!(
             self,
             Self::Object(_)
@@ -612,6 +634,9 @@ impl<'a> Field<'a> {
                 | Self::Pattern(_)
                 | Self::Engines(_)
                 | Self::ItemStacks(_)
+                | Self::ItemStack(_)
+                | Self::LiquidStack(_)
+                | Self::OptionalItemStack(Some(_))
                 | Self::OptionalItemStacks(Some(_))
                 | Self::OptionalLiquidStack(Some(_))
                 | Self::OptionalLiquidStacks(Some(_))
@@ -686,6 +711,13 @@ impl<'a> Field<'a> {
             Self::BlockFlags(v) => Stored::BlockFlags((**v).clone()),
             Self::Rects(v) => Stored::Rects((**v).clone()),
             Self::ItemStacks(v) => Stored::ItemStacks((**v).clone()),
+            Self::ItemStack(value) => Stored::ItemStack(**value),
+            Self::LiquidStack(value) => Stored::LiquidStack(**value),
+            Self::OutputSlot(linked, fields) => {
+                Stored::OutputSlot(**linked, Box::new(fields.0.snapshot()?))
+            }
+            Self::OutputMember(fields) => fields.0.snapshot()?,
+            Self::OptionalItemStack(v) => Stored::OptionalItemStack(**v),
             Self::OptionalItemStacks(v) => Stored::OptionalItemStacks((**v).clone()),
             Self::OptionalLiquidStack(v) => Stored::OptionalLiquidStack(**v),
             Self::OptionalLiquidStacks(v) => Stored::OptionalLiquidStacks((**v).clone()),
@@ -789,6 +821,17 @@ impl<'a> Field<'a> {
             (Self::BlockFlags(v), Stored::BlockFlags(p)) => *v = p,
             (Self::Rects(v), Stored::Rects(p)) => *v = p,
             (Self::ItemStacks(v), Stored::ItemStacks(p)) => *v = p,
+            (Self::ItemStack(value), Stored::ItemStack(previous)) => *value = previous,
+            (Self::LiquidStack(value), Stored::LiquidStack(previous)) => *value = previous,
+            (Self::OutputSlot(linked, fields), Stored::OutputSlot(was_linked, previous)) => {
+                fields.0.restore(*previous, registry)?;
+                *linked = was_linked;
+            }
+            (Self::OutputMember(fields), previous) => {
+                fields.0.restore(previous.clone(), registry)?;
+                fields.1.restore(previous, registry)?;
+            }
+            (Self::OptionalItemStack(v), Stored::OptionalItemStack(p)) => *v = p,
             (Self::OptionalItemStacks(v), Stored::OptionalItemStacks(p)) => *v = p,
             (Self::OptionalLiquidStack(v), Stored::OptionalLiquidStack(p)) => *v = p,
             (Self::OptionalLiquidStacks(v), Stored::OptionalLiquidStacks(p)) => *v = p,
@@ -925,7 +968,7 @@ impl<'a> Field<'a> {
                 };
             }
             Self::Content(v, kind) => *v = content(value, kind, registry)?,
-            Self::MassDriverBoltRef(_) => return Err("MassDriverBolt replacement constructor is not implemented; existing bullet fields can be patched".into()),
+            Self::MassDriverBoltRef(_) => return Err("MassDriverBolt replacement requires the live CombatWorld owner".into()),
             Self::OptionalContent(v, kind) => {
                 *v = if matches!(value, Jval::Null) {
                     None
@@ -1048,6 +1091,23 @@ impl<'a> Field<'a> {
                     .iter()
                     .map(|value| item_stack(value, registry))
                     .collect::<Result<_, _>>()?
+            }
+            Self::ItemStack(stack) => *stack = item_stack(value, registry)?,
+            Self::LiquidStack(stack) => *stack = liquid_stack(value, registry)?,
+            Self::OutputSlot(linked, fields) => {
+                fields.0.assign(value, registry)?;
+                *linked = false;
+            }
+            Self::OutputMember(fields) => {
+                fields.0.assign(value, registry)?;
+                fields.1.assign(value, registry)?;
+            }
+            Self::OptionalItemStack(v) => {
+                *v = if matches!(value, Jval::Null) {
+                    None
+                } else {
+                    Some(item_stack(value, registry)?)
+                };
             }
             Self::OptionalItemStacks(v) => {
                 *v = if matches!(value, Jval::Null) {
@@ -1193,6 +1253,10 @@ impl<'a> Field<'a> {
         Ok(())
     }
     pub fn append(self, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
+        if let Self::OutputSlot(_, fields) = self {
+            // Appending copies the array but retains all existing stack objects.
+            return fields.0.append(value, registry);
+        }
         let values = match value {
             Jval::Array(values) => values.as_slice(),
             value => std::slice::from_ref(value),
@@ -2005,7 +2069,7 @@ fn attribute_id(value: &Jval, registry: &ContentRegistry) -> Result<usize, Strin
     let name = string(value)?;
     Ok(registry.attribute_id(&name))
 }
-fn content(
+pub(crate) fn content(
     value: &Jval,
     kind: ContentType,
     registry: &ContentRegistry,
@@ -2060,17 +2124,73 @@ fn builtin_bullet(
         .ok_or_else(|| format!("Unknown BulletType content '{name}'"))
 }
 
+// ObjectMap.put replaces an existing key in place. In particular, an
+// OrderedMap's first item is the one supplied to a cheating ItemTurret.
+fn put_bullet<K: PartialEq>(map: &mut Vec<(K, ContentId)>, key: K, bullet: ContentId) {
+    if let Some(entry) = map.iter_mut().find(|entry| entry.0 == key) {
+        entry.1 = bullet;
+    } else {
+        map.push((key, bullet));
+    }
+}
+
+fn assign_bullet_entry<K: PartialEq>(
+    map: &mut Vec<(K, ContentId)>,
+    key: K,
+    value: &Jval,
+    projectile: impl FnOnce(&Jval) -> Result<ContentId, String>,
+) -> Result<(), String> {
+    if matches!(value, Jval::String(value) if value == "-") {
+        if let Some(index) = map.iter().position(|entry| entry.0 == key) {
+            map.remove(index);
+        }
+    } else {
+        put_bullet(map, key, projectile(value)?);
+    }
+    Ok(())
+}
+
+fn assign_bullet_map<K: PartialEq>(
+    map: &mut Vec<(K, ContentId)>,
+    value: &Jval,
+    mut projectile: impl FnMut(&Jval) -> Result<ContentId, String>,
+    key: impl Fn(&str) -> Result<K, String>,
+) -> Result<(), String> {
+    let Jval::Object(values) = value else {
+        return Err("Expected ammunition map object".into());
+    };
+    let merge = values
+        .iter()
+        .any(|(name, value)| name == "add" && matches!(value, Jval::Bool(true)));
+    let mut result = Vec::with_capacity(values.len());
+    for (name, value) in values {
+        if merge && name == "add" {
+            continue;
+        }
+        put_bullet(&mut result, key(name)?, projectile(value)?);
+    }
+    if merge {
+        for (key, bullet) in result {
+            put_bullet(map, key, bullet);
+        }
+    } else {
+        *map = result;
+    }
+    Ok(())
+}
+
 fn resolve_bullet(
     value: &Jval,
     bullets: Option<crate::content::bullets::Bullets>,
     registry: &ContentRegistry,
     combat: &mut Option<&mut crate::entities::CombatWorld>,
+    warnings: &mut Vec<String>,
 ) -> Result<ContentId, String> {
-    if let Jval::Object(_) = value {
+    if matches!(value, Jval::Object(_) | Jval::Array(_)) {
         let combat = combat
             .as_deref_mut()
             .ok_or("Inline BulletType constructor requires the live CombatWorld owner")?;
-        return bullet_value(value, registry, bullets, combat);
+        return bullet_value(value, registry, bullets, combat, warnings);
     }
     builtin_bullet(value, bullets, registry)
 }
@@ -2084,17 +2204,22 @@ pub(crate) fn bullet_value(
     registry: &ContentRegistry,
     bullets: Option<crate::content::bullets::Bullets>,
     combat: &mut crate::entities::CombatWorld,
+    warnings: &mut Vec<String>,
 ) -> Result<ContentId, String> {
-    if matches!(value, Jval::Object(_)) {
-        let definition = super::patch_bullets::construct_with_bullets_and_combat(
-            value,
-            registry,
-            bullets,
-            Some(combat),
-        )?;
-        return Ok(combat.allocate_definition(definition));
+    match value {
+        Jval::Object(_) => super::patch_bullets::allocate(value, registry, bullets, combat, warnings),
+        Jval::Array(values) => {
+            // new MultiBulletType(readValue(BulletType[].class, data)): the
+            // constructor arguments register before the composite projectile.
+            let children = values
+                .iter()
+                .map(|value| bullet_value(value, registry, bullets, combat, warnings))
+                .collect::<Result<_, _>>()?;
+            let multi = crate::entities::bullet::MultiBulletType::new(children);
+            Ok(combat.allocate_definition(multi.into()))
+        }
+        _ => builtin_bullet(value, bullets, registry),
     }
-    builtin_bullet(value, bullets, registry)
 }
 pub(super) fn payload_content(
     name: &str,
@@ -2174,7 +2299,7 @@ fn rect(value: &Jval) -> Result<crate::arc::math::geom::Rect, String> {
         _ => Err("Rect must be an array of four numbers or an object".into()),
     }
 }
-fn item_stack(value: &Jval, registry: &ContentRegistry) -> Result<ItemStack, String> {
+pub(crate) fn item_stack(value: &Jval, registry: &ContentRegistry) -> Result<ItemStack, String> {
     if let Jval::String(text) = value {
         let (name, amount) = text
             .split_once('/')
@@ -2188,7 +2313,7 @@ fn item_stack(value: &Jval, registry: &ContentRegistry) -> Result<ItemStack, Str
     assign_inline(&mut stack, value, registry)?;
     Ok(stack)
 }
-fn liquid_stack(value: &Jval, registry: &ContentRegistry) -> Result<LiquidStack, String> {
+pub(crate) fn liquid_stack(value: &Jval, registry: &ContentRegistry) -> Result<LiquidStack, String> {
     if let Jval::String(text) = value {
         let (name, amount) = text
             .split_once('/')

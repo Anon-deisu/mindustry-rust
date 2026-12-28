@@ -37,8 +37,11 @@ impl FlyingFollowAI {
         time: f32,
         random: &mut Rand,
     ) {
-        if Self::use_fallback(unit, state) && self.fallback.is_none() {
-            self.fallback = Some(FlyingAI::new(AIController::new(unit.id, time, random)));
+        if Self::use_fallback(unit, state) {
+            let fallback = self
+                .fallback
+                .get_or_insert_with(|| FlyingAI::new(AIController::new(unit.id, time, random)));
+            fallback.base.bind_unit_object(unit);
         }
     }
     pub fn active_controller(&self, unit: &Unit, state: &GameState) -> &AIController {

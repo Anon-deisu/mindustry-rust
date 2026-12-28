@@ -8,6 +8,7 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct DirectionLiquidBridge {
     pub bridge: DirectionBridge,
+    pub timer_flow: i32,
     pub speed: f32,
     pub liquid_padding: f32,
 }
@@ -15,13 +16,13 @@ impl Default for DirectionLiquidBridge {
     fn default() -> Self {
         Self {
             bridge: DirectionBridge::default(),
+            timer_flow: 1,
             speed: 5.0,
             liquid_padding: 1.0,
         }
     }
 }
 impl DirectionLiquidBridge {
-    pub const TIMER_FLOW: usize = 1;
     pub fn apply(&self, block: &mut Block) {
         self.bridge.apply(block);
         block.timers += 1;

@@ -2,6 +2,7 @@
 // Source: core/src/mindustry/world/blocks/units/Reconstructor.java
 // Source: core/src/mindustry/world/blocks/units/UnitAssembler.java
 // Source: core/src/mindustry/world/blocks/units/UnitAssemblerModule.java
+// Source: core/src/mindustry/world/blocks/units/UnitBlock.java
 // Source: core/src/mindustry/world/Block.java
 use super::{
     UnitDefinition, UnitState,
@@ -24,9 +25,9 @@ use crate::{
         Block, Building, TILE_SIZE,
         blocks::payloads::{
             Payload,
-            render::{PayloadDraw, blends, draw_block_payload},
+            render::{PayloadDraw, base_icons, blends, draw_base, draw_block_payload},
         },
-        draw::{PlanContext, sprite},
+        draw::{DrawBehavior, DrawDefault, PlanContext, sprite},
     },
 };
 
@@ -46,6 +47,7 @@ impl UnitDefinition {
     ) -> Vec<TextureRegion> {
         let mut icons = vec![regions.region(&block.name)];
         match self {
+            Self::Block(_) => return base_icons(block, regions),
             Self::Factory(_) => icons.push(self.region(block, "-out", regions)),
             Self::Reconstructor(_) => {
                 icons.push(self.region(block, "-in", regions));
@@ -67,14 +69,17 @@ impl UnitDefinition {
     ) {
         let block = context.block;
         let rotation = context.rotation as f32 * 90.0;
-        sprite(
-            draw,
-            &regions.region(&block.name),
-            context.x,
-            context.y,
-            0.0,
-        );
+        if !matches!(self, Self::Block(_)) {
+            sprite(
+                draw,
+                &regions.region(&block.name),
+                context.x,
+                context.y,
+                0.0,
+            );
+        }
         match self {
+            Self::Block(_) => return DrawDefault.draw_plan(context, regions, draw),
             Self::Factory(_) | Self::Reconstructor(_) => {
                 if matches!(self, Self::Reconstructor(_)) {
                     sprite(
@@ -129,6 +134,11 @@ impl UnitDefinition {
         payload_draw: &mut impl PayloadDraw,
     ) {
         let block = world.resolve_block(&building.block);
+        if let (Self::Block(_), UnitState::Block(state)) = (self, &mut *state) {
+            draw_base(building, block, regions, draw);
+            state.payload.draw_team_top();
+            return;
+        }
         let (x, y, rotation) = (building.x, building.y, building.rotation as f32 * 90.0);
         sprite(draw, &regions.region(&block.name), x, y, 0.0);
         let draw_payload = match (self, &mut *state) {

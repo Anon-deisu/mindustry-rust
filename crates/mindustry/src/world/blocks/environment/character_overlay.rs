@@ -39,16 +39,25 @@ impl CharacterOverlay {
     pub fn encode(character: i8, rotation: i8) -> i8 {
         ((character as u8 & 0x3f) | ((rotation as u8 & 3) << 6)) as i8
     }
+    fn char_index(c: char) -> Option<usize> {
+        // Java Character.toUpperCase(char) never expands a character into
+        // multiple glyphs (for example ß does not map to the first S of SS).
+        let mut uppercase = c.to_uppercase();
+        let first = uppercase.next()?;
+        if uppercase.next().is_some() {
+            return None;
+        }
+        Self::CHARS.find(first)
+    }
     pub fn char_to_data(c: char) -> i8 {
-        let upper = c.to_uppercase().next().unwrap();
-        Self::CHARS.find(upper).map_or(0, |index| index as i8)
+        Self::char_index(c).map_or(0, |index| index as i8)
     }
     pub fn valid_editor_input(value: &str) -> bool {
-        value.chars().count() == 1
-            && Self::CHARS.contains(value.chars().next().unwrap().to_uppercase().next().unwrap())
+        value.encode_utf16().count() == 1
+            && value.chars().next().and_then(Self::char_index).is_some()
     }
     pub fn editor_input(&mut self, value: &str) {
-        if value.chars().count() == 1 {
+        if value.encode_utf16().count() == 1 {
             self.last_config = Some(Self::char_to_data(value.chars().next().unwrap()) as i32);
         }
     }

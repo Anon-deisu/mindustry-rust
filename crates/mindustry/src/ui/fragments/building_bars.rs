@@ -39,7 +39,7 @@ enum BarKind {
     Mining(mining::MiningBarKind),
     Heat(heat::HeatBarKind),
     Campaign(campaign::CampaignBarKind),
-    BuildTurretActivation,
+    TurretActivation,
 }
 
 impl BarKind {
@@ -164,28 +164,20 @@ impl BarKind {
             Self::Mining(kind) => mining::sample(kind, world, units, building, block, bundle),
             Self::Heat(kind) => heat::sample(kind, world, units, building, block, bundle),
             Self::Campaign(kind) => campaign::sample(kind, world, units, building, block, bundle),
-            Self::BuildTurretActivation => {
-                use crate::world::blocks::defense::runtime::{DefenseBlock, DefenseState};
-                let definition = world.defense.blocks[&building.block.object_id()].borrow();
-                let DefenseBlock::BuildTurret(config) = &*definition else {
-                    unreachable!()
-                };
+            Self::TurretActivation => {
+                let config = world.defense.base_turret_config(&building.block).unwrap();
                 let state = world
                     .defense
-                    .states
-                    .get(&building.id)
+                    .base_turret_state(building.id)
                     .or_else(|| {
                         world
                             .building_ref_parts(units)
                             .find_payload(&building.reference)
                             .and_then(|payload| payload.defense.as_deref())
-                            .and_then(|state| state.defense.as_ref())
+                            .and_then(|state| state.base_turret())
                     })
                     .unwrap();
-                let DefenseState::BuildTurret(state) = state else {
-                    unreachable!()
-                };
-                let remaining = state.base.activation_timer;
+                let remaining = state.activation_timer;
                 let name = if remaining > 0.0 {
                     bundle.format(
                         "bar.activationtimer",
@@ -201,7 +193,7 @@ impl BarKind {
                     } else {
                         Pal::TECH_BLUE
                     },
-                    1.0 - remaining / config.base.activation_time,
+                    1.0 - remaining / config.activation_time,
                 )
             }
         }
@@ -306,17 +298,17 @@ fn kinds(world: &World, building: &Building, block: &Block) -> Vec<(String, BarK
         ) {
             kinds.retain(|(key, _)| key != "health");
         }
-        if let crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(config) =
-            &*handle.borrow()
-        {
-            if config.base.activation_time > 0.0 {
-                put(
-                    &mut kinds,
-                    "activationtimer".to_owned(),
-                    BarKind::BuildTurretActivation,
-                );
-            }
-        }
+    }
+    if world
+        .defense
+        .base_turret_config(&building.block)
+        .is_some_and(|config| config.activation_time > 0.0)
+    {
+        put(
+            &mut kinds,
+            "activationtimer".to_owned(),
+            BarKind::TurretActivation,
+        );
     }
 
     apply_overrides(

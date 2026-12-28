@@ -37,6 +37,9 @@ impl DuctJunction {
     pub fn init(&self, block: &mut Block) {
         block.item_capacity = 4;
     }
+    pub fn load(&self, block: &mut Block) {
+        block.square_sprite = true;
+    }
 }
 #[derive(Clone, Debug, Default)]
 pub struct DuctJunctionBuild {

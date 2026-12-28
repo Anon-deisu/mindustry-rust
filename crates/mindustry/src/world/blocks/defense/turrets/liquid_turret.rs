@@ -1,12 +1,15 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/LiquidTurret.java
 use super::Turret;
 use crate::{ContentId, entities::bullet::BulletDefinition, world::Building};
-use std::collections::BTreeMap;
+use crate::world::consumers::{
+    TurretLiquidAmmo,
+    consume_turret_ammo::{AmmoMultipliers, ammo_multipliers},
+};
 #[derive(Debug)]
 pub struct LiquidTurret {
     pub turret: Turret,
     pub ammo_types: Vec<(ContentId, ContentId)>,
-    pub ammo_multipliers: BTreeMap<ContentId, f32>,
+    pub ammo_multipliers: AmmoMultipliers,
     pub extinguish: bool,
 }
 impl std::ops::Deref for LiquidTurret {
@@ -31,7 +34,7 @@ impl LiquidTurret {
         Self {
             turret,
             ammo_types: Vec::new(),
-            ammo_multipliers: BTreeMap::new(),
+            ammo_multipliers: AmmoMultipliers::default(),
             extinguish: true,
         }
     }
@@ -42,9 +45,9 @@ impl LiquidTurret {
             .map(|entry| entry.1)
     }
     pub fn init(&mut self, block: &mut crate::world::Block, bullets: &[BulletDefinition]) {
-        for &(liquid, bullet) in &self.ammo_types {
-            self.ammo_multipliers
-                .insert(liquid, bullets[bullet as usize].ammo_multiplier);
+        self.ammo_multipliers = ammo_multipliers(&self.ammo_types, bullets);
+        TurretLiquidAmmo::install(block, &self.ammo_multipliers, None);
+        for &(_, bullet) in &self.ammo_types {
             if self.turret.target_ground {
                 block.place_overlap_range = block.place_overlap_range.max(
                     self.turret.range

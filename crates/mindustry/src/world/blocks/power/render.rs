@@ -248,7 +248,12 @@ impl LogisticsRuntime {
                 );
                 true
             }
-            Some(LogisticsBlock::ImpactReactor(_) | LogisticsBlock::VariableReactor(_)) => {
+            Some(
+                LogisticsBlock::PowerGenerator(_)
+                | LogisticsBlock::SolarGenerator(_)
+                | LogisticsBlock::ImpactReactor(_)
+                | LogisticsBlock::VariableReactor(_),
+            ) => {
                 // PowerGenerator.drawLight calls BuildingComp.drawLight first.
                 let building = world.buildings.get_mut(&id).unwrap();
                 let block = world.blocks.resolve(&building.block);
@@ -284,6 +289,25 @@ impl LogisticsRuntime {
                     definition.as_deref().unwrap(),
                     world.logistics.states.get_ref(&building.reference).unwrap(),
                 ) {
+                    (
+                        LogisticsBlock::PowerGenerator(config),
+                        LogisticsState::PowerGenerator(state),
+                    )
+                    | (
+                        LogisticsBlock::SolarGenerator(super::SolarGenerator { generator: config }),
+                        LogisticsState::SolarGenerator(state),
+                    ) => (
+                        &config.drawer,
+                        reactor_draw_context(
+                            world,
+                            building,
+                            *lod,
+                            state.warmup(building.enabled),
+                            world.time,
+                            0.0,
+                            0.0,
+                        ),
+                    ),
                     (
                         LogisticsBlock::ImpactReactor(config),
                         LogisticsState::ImpactReactor(state),
@@ -584,7 +608,11 @@ impl LogisticsRuntime {
                 );
                 true
             }
-            (LogisticsBlock::SolarGenerator(config), LogisticsState::SolarGenerator(state)) => {
+            (LogisticsBlock::PowerGenerator(config), LogisticsState::PowerGenerator(state))
+            | (
+                LogisticsBlock::SolarGenerator(super::SolarGenerator { generator: config }),
+                LogisticsState::SolarGenerator(state),
+            ) => {
                 draw_generator(
                     world,
                     building,
@@ -592,7 +620,7 @@ impl LogisticsRuntime {
                     draw,
                     random,
                     lod,
-                    &config.generator.drawer,
+                    &config.drawer,
                     state.warmup(building.enabled),
                     world.time,
                     &[],

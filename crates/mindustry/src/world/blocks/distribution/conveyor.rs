@@ -126,21 +126,22 @@ impl ConveyorBuild {
         position: K,
         source: K,
     ) -> bool {
-        if self.len >= CAPACITY {
-            return false;
-        }
-        let facing = world.facing_direction(source, position);
-        if facing == -1 {
-            return false;
-        }
-        let direction = (facing - world.building(position).rotation).abs();
-        ((direction == 0 && self.min_item >= ITEM_SPACE)
-            || (direction % 2 == 1 && self.min_item > 0.7))
-            && !(world.block(&world.building(source).block).rotate
-                && self
-                    .next
-                    .as_ref()
-                    .is_some_and(|next| world.building(source).reference == *next))
+        self.accept_direction(
+            world.facing_direction(source, position),
+            world.building(position).rotation,
+        ) && !(world.block(&world.building(source).block).rotate
+            && self
+                .next
+                .as_ref()
+                .is_some_and(|next| world.building(source).reference == *next))
+    }
+
+    pub(super) fn accept_direction(&self, facing: i32, rotation: i32) -> bool {
+        // A real facing tile may still have relativeTo == -1 (including source == this).
+        let direction = (facing - rotation).abs();
+        self.len < CAPACITY
+            && ((direction == 0 && self.min_item >= ITEM_SPACE)
+                || (direction % 2 == 1 && self.min_item > 0.7))
     }
 
     pub fn handle_item<K: Copy + Eq>(

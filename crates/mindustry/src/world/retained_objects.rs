@@ -214,7 +214,9 @@ fn scan_unit_definition(
                 scan_requirement_array(g, owner, &plan.liquid_req, |_, _, _| {});
             }
         }
-        UnitDefinition::Reconstructor(_) | UnitDefinition::AssemblerModule(_) => {
+        UnitDefinition::Block(_)
+        | UnitDefinition::Reconstructor(_)
+        | UnitDefinition::AssemblerModule(_) => {
             definition.visit_block_refs(&mut |block| g.block(owner, block));
         }
     }
@@ -602,8 +604,20 @@ fn scan_payload_state(g: &mut Graph, node: Node, state: &PayloadState) {
         | PayloadState::Void(_)
         | PayloadState::Loader(_)
         | PayloadState::Unloader(_)
-        | PayloadState::Units(UnitState::Factory(_) | UnitState::Reconstructor(_))
+        | PayloadState::Units(
+            UnitState::Block(_) | UnitState::Factory(_) | UnitState::Reconstructor(_),
+        )
         | PayloadState::Extra(PayloadExtraState::Deconstructor(_)) => {}
+    }
+}
+fn scan_block_plan(g: &mut Graph, node: Node, plan: &crate::game::teams::BlockPlanRef) {
+    let shared = Node::Shared(BLOCK_PLAN, plan.allocation_id());
+    if g.shared(node, shared, plan.reference_count()) {
+        let plan = plan.borrow();
+        g.block(shared, &plan.block);
+        if let Some(config) = &plan.config {
+            scan_config(g, shared, config);
+        }
     }
 }
 fn scan_defense(
@@ -619,14 +633,7 @@ fn scan_defense(
                 g.unit(node, unit);
             }
             if let Some(plan) = &s.last_plan {
-                let shared = Node::Shared(BLOCK_PLAN, plan.allocation_id());
-                if g.shared(node, shared, plan.reference_count()) {
-                    let plan = plan.borrow();
-                    g.block(shared, &plan.block);
-                    if let Some(config) = &plan.config {
-                        scan_config(g, shared, config);
-                    }
-                }
+                scan_block_plan(g, node, plan);
             }
         }
         Some(DefenseState::RepairTurret(s)) => {
@@ -721,6 +728,16 @@ fn scan_logistics(
                 g.building(node, reference);
             }
         }
+        LogisticsState::DirectionBridge(s)
+        | LogisticsState::DuctBridge(crate::world::blocks::distribution::DuctBridgeBuild {
+            bridge: s,
+            ..
+        })
+        | LogisticsState::DirectionLiquidBridge(s) => {
+            for reference in s.occupied.iter().flatten().chain(s.last_link.iter()) {
+                g.building(node, reference);
+            }
+        }
         LogisticsState::BeamNode(s) => {
             for reference in s.links.iter().flatten() {
                 g.building(node, reference);
@@ -737,8 +754,6 @@ fn scan_logistics(
         | LogisticsState::LaunchPad(_)
         | LogisticsState::LandingPad(_)
         | LogisticsState::Accelerator(_)
-        | LogisticsState::DuctBridge(_)
-        | LogisticsState::DirectionLiquidBridge(_)
         | LogisticsState::ItemBridge(_)
         | LogisticsState::BufferedItemBridge(_)
         | LogisticsState::LiquidBridge(_)
@@ -757,6 +772,7 @@ fn scan_logistics(
         | LogisticsState::PowerVoid
         | LogisticsState::PowerDiode
         | LogisticsState::Battery
+        | LogisticsState::PowerGenerator(_)
         | LogisticsState::SolarGenerator(_)
         | LogisticsState::ThermalGenerator(_)
         | LogisticsState::ConsumeGenerator(_)
@@ -797,6 +813,28 @@ fn scan_ai_targets(
     }
 }
 
+fn scan_builder_fields(g: &mut Graph, node: Node, ai: &crate::ai::types::BuilderAI) {
+    use crate::ai::types::builder_ai::BuilderFallback;
+    for unit in ai.following.iter().chain(ai.assist_following.iter()) {
+        g.unit(node, unit);
+    }
+    if let Some(target) = &ai.enemy {
+        scan_weapon_target(g, node, target);
+    }
+    if let Some(plan) = &ai.last_plan {
+        scan_block_plan(g, node, plan);
+    }
+    if let Some(fallback) = &ai.fallback {
+        scan_ai_targets(g, node, fallback.base());
+        if let BuilderFallback::Prebuild(prebuild) = fallback {
+            prebuild.visit_block_refs(&mut |block| g.block(node, block));
+            if let Some(plan) = prebuild.last_plan_ref() {
+                scan_block_plan(g, node, plan);
+            }
+        }
+    }
+}
+
 fn scan_controller(g: &mut Graph, node: Node, controller: &crate::ai::types::ControllerState) {
     use crate::ai::types::{
         ControllerState, command_ai::CommandPosition, command_target::CommandTarget,
@@ -816,6 +854,10 @@ fn scan_controller(g: &mut Graph, node: Node, controller: &crate::ai::types::Con
         ControllerState::Defender(ai) => scan_ai_targets(g, node, &ai.base),
         ControllerState::Miner(ai) => scan_ai_targets(g, node, &ai.base),
         ControllerState::Assembler(ai) => scan_ai_targets(g, node, &ai.base),
+        ControllerState::Builder(ai) => {
+            scan_ai_targets(g, node, &ai.base);
+            scan_builder_fields(g, node, ai);
+        }
         ControllerState::Command(ai) => {
             scan_ai_targets(g, node, &ai.base);
             if let Some(building) = &ai.target_build {
@@ -824,6 +866,9 @@ fn scan_controller(g: &mut Graph, node: Node, controller: &crate::ai::types::Con
             if let Some(nested) = &ai.command_controller {
                 nested.visit_target_refs(&mut |target| scan_weapon_target(g, node, target));
                 nested.visit_building_refs(&mut |building| g.building(node, building));
+                if let Some(ai) = nested.builder() {
+                    scan_builder_fields(g, node, ai);
+                }
             }
             for target in ai
                 .attack_target
@@ -1009,8 +1054,8 @@ pub(crate) fn collect(world: &mut World, units: &mut UnitWorld) {
             use crate::world::blocks::production::ProductionBlock;
             match definition {
                 ProductionBlock::Separator(separator) => {
-                    if let Some(items) = &separator.consumed_items {
-                        scan_requirement_array(graph, owner, items, |_, _, _| {});
+                    if let Some(consumer) = &separator.consumed_items {
+                        scan_consumer(graph, owner, consumer);
                     }
                 }
                 ProductionBlock::WallCrafter(crafter) => {
@@ -1047,6 +1092,20 @@ pub(crate) fn collect(world: &mut World, units: &mut UnitWorld) {
     for definition in world.defense.turrets.blocks.values() {
         scan_definition(&mut graph, definition, |definition, graph, owner| {
             definition.visit_block_refs(&mut |reference| graph.block(owner, reference));
+            if let Some(coolant) = &definition.coolant {
+                scan_consumer(graph, owner, coolant.consumer());
+            }
+        });
+    }
+    for definition in world.defense.turrets.base_blocks.values() {
+        scan_definition(&mut graph, definition, |definition, graph, owner| {
+            if let Some(coolant) = &definition.coolant {
+                scan_consumer(graph, owner, coolant.consumer());
+            }
+        });
+    }
+    for definition in world.defense.turrets.reload_blocks.values() {
+        scan_definition(&mut graph, definition, |definition, graph, owner| {
             if let Some(coolant) = &definition.coolant {
                 scan_consumer(graph, owner, coolant.consumer());
             }
@@ -1222,6 +1281,8 @@ pub(crate) fn collect(world: &mut World, units: &mut UnitWorld) {
         world.production.blocks.remove(&object);
         world.defense.blocks.remove(&object);
         world.defense.turrets.blocks.remove(&object);
+        world.defense.turrets.base_blocks.remove(&object);
+        world.defense.turrets.reload_blocks.remove(&object);
         world.defense.turrets.point_blocks.remove(&object);
         world.defense.turrets.tractor_blocks.remove(&object);
         world.payloads.definitions.remove(&object);

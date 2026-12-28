@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/world/blocks/units/UnitAssembler.java
 // Source: core/src/mindustry/world/blocks/units/UnitAssemblerModule.java
+// Source: core/src/mindustry/world/blocks/units/UnitBlock.java
 use super::{UnitDefinition, UnitProductionEvent, UnitState, unit_assembler::payload_key};
 use crate::{
     EntityId,
@@ -85,7 +86,7 @@ impl UnitDefinition {
             return;
         };
         let Some(PayloadState::Units(
-            state @ (UnitState::Factory(_) | UnitState::Reconstructor(_)),
+            state @ (UnitState::Block(_) | UnitState::Factory(_) | UnitState::Reconstructor(_)),
         )) = world.payloads.states.get_mut(&id)
         else {
             return;

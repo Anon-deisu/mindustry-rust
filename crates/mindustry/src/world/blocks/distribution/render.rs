@@ -551,7 +551,7 @@ impl LogisticsRuntime {
                     block.name.clone()
                 }]
             }
-            LogisticsBlock::DuctBridge(_) => {
+            LogisticsBlock::DirectionBridge(_) | LogisticsBlock::DuctBridge(_) => {
                 vec![block.name.clone(), format!("{}-dir", block.name)]
             }
             LogisticsBlock::DirectionLiquidBridge(_) => vec![
@@ -592,28 +592,7 @@ impl LogisticsRuntime {
             LogisticsBlock::Battery(config) => {
                 return Some(config.drawer.as_ref().unwrap().final_icons(block, regions));
             }
-            LogisticsBlock::SolarGenerator(config) => {
-                return Some(config.generator.drawer.final_icons(block, regions));
-            }
-            LogisticsBlock::ThermalGenerator(config) => {
-                return Some(config.generator.drawer.final_icons(block, regions));
-            }
-            LogisticsBlock::ConsumeGenerator(config) => {
-                return Some(config.generator.drawer.final_icons(block, regions));
-            }
-            LogisticsBlock::HeaterGenerator(config) => {
-                return Some(config.consumer.generator.drawer.final_icons(block, regions));
-            }
-            LogisticsBlock::NuclearReactor(config) => {
-                return Some(config.generator.drawer.final_icons(block, regions));
-            }
-            LogisticsBlock::ImpactReactor(config) => {
-                return Some(config.generator.drawer.final_icons(block, regions));
-            }
-            LogisticsBlock::VariableReactor(config) => {
-                return Some(config.generator.drawer.final_icons(block, regions));
-            }
-            _ => return None,
+            _ => return Some(config.power_generator()?.drawer.final_icons(block, regions)),
         };
         Some(names.iter().map(|name| regions.region(name)).collect())
     }

@@ -1,7 +1,9 @@
 // Source: tools/src/mindustry/tools/ImageTileGenerator.java
 // Source: tools/src/mindustry/tools/Generators.java
+use super::icons::GeneratedEnvironmentImages;
 use crate::{
     core::World,
+    ctype::ModOrigin,
     graphics::{block_icons::MissingIconRegion, unit_icons::RgbaImage},
 };
 use std::{collections::BTreeMap, fmt};
@@ -33,6 +35,11 @@ impl fmt::Display for TileImageError {
     }
 }
 impl std::error::Error for TileImageError {}
+impl From<MissingIconRegion> for TileImageError {
+    fn from(error: MissingIconRegion) -> Self {
+        Self::MissingRegion(error)
+    }
+}
 
 pub fn generate(image: &RgbaImage, layout: &RgbaImage) -> Result<[RgbaImage; 47], TileImageError> {
     let (width, height) = (image.width, image.height);
@@ -77,9 +84,12 @@ pub fn generate_images(
     world: &World,
     layout: &RgbaImage,
     read: impl Fn(&str) -> Option<RgbaImage>,
-) -> Result<Vec<(String, RgbaImage)>, TileImageError> {
-    let mut output = Vec::new();
+) -> Result<GeneratedEnvironmentImages, TileImageError> {
+    let mut output = GeneratedEnvironmentImages::default();
     for block in world.blocks.active() {
+        if matches!(&block.minfo.origin, Some(ModOrigin::Mod { .. })) {
+            continue;
+        }
         let reference = block.reference();
         let floor = world.floor(&reference);
         let autotile = floor.as_ref().is_some_and(|floor| floor.autotile)
@@ -102,14 +112,20 @@ pub fn generate_images(
                     String::new()
                 }
             );
-            let image = read(&source).ok_or_else(|| {
-                TileImageError::MissingRegion(MissingIconRegion {
+            let Some(image) = read(&source) else {
+                output.missing.push(MissingIconRegion {
                     block: block.name.clone(),
                     region: source,
-                })
-            })?;
-            if variant == 0 && read(&block.name).is_none() {
-                output.push((block.name.clone(), image.crop(32, 32, 32, 32)));
+                });
+                continue;
+            };
+            output.autotile_sources.insert(source);
+            if variant == 0 {
+                let preview = image.crop(32, 32, 32, 32);
+                if read(&block.name).is_none() {
+                    output.images.push((block.name.clone(), preview.clone()));
+                }
+                output.gens.insert(block.id, preview);
             }
             let prefix = if variants > 1 {
                 format!("{}-{}", block.name, variant + 1)
@@ -117,7 +133,7 @@ pub fn generate_images(
                 block.name.clone()
             };
             for (index, tile) in generate(&image, layout)?.into_iter().enumerate() {
-                output.push((format!("{prefix}-{index}"), tile));
+                output.images.push((format!("{prefix}-{index}"), tile));
             }
         }
     }

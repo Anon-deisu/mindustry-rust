@@ -86,7 +86,6 @@ impl DuctBuild {
                         .next
                         .as_ref()
                         .is_some_and(|next| world.building(source).reference == *next))
-                    && facing != -1
                     && (facing - build.rotation).abs() != 2
             }
     }
@@ -97,18 +96,18 @@ impl DuctBuild {
         source: K,
         item: ContentId,
     ) {
-        let facing = world.facing_direction(source, position);
-        self.handle_item_building(world.building_mut(position), facing, item);
+        let received_direction = world.relative_to_edge(position, source);
+        self.handle_item_building(world.building_mut(position), received_direction, item);
     }
     pub fn handle_item_building(
         &mut self,
         building: &mut crate::world::Building,
-        facing: i32,
+        received_direction: i32,
         item: ContentId,
     ) {
         self.current = Some(item);
         self.progress = -1.0;
-        self.received_direction = (facing + 2) % 4;
+        self.received_direction = received_direction;
         let build = building;
         build.items.as_mut().unwrap().add(item, 1);
         build.no_sleep();

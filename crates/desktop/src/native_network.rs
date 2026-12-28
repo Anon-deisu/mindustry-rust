@@ -4,6 +4,7 @@
 // Source: core/src/mindustry/core/Platform.java
 // Source: core/src/mindustry/ui/Menus.java
 // Source: core/src/mindustry/ui/dialogs/JoinDialog.java
+// Source: core/src/mindustry/ui/dialogs/HostDialog.java
 // Source: core/src/mindustry/input/InputHandler.java (getSyncedPlans)
 //! Main-thread binding of the application's one Net, Logic, and player store.
 //! Socket framing, admission, RPC schemas and world serialization live in core.
@@ -70,8 +71,7 @@ use std::{
 
 pub struct NativeNetworkState {
     cancel_loading: Rc<Cell<bool>>,
-    connect_tasks: Vec<(Instant, ConnectAttempt)>,
-    host_tasks: Vec<(Instant, u16)>,
+    closing: bool,
     restart_tasks: mindustry::arc::util::time::DelayQueue<TeamId>,
     fps_start: Instant,
     frames_since_fps: i32,
@@ -81,8 +81,7 @@ impl Default for NativeNetworkState {
     fn default() -> Self {
         Self {
             cancel_loading: Rc::new(Cell::new(false)),
-            connect_tasks: Default::default(),
-            host_tasks: Default::default(),
+            closing: false,
             restart_tasks: Default::default(),
             fps_start: Instant::now(),
             frames_since_fps: 0,
@@ -100,12 +99,6 @@ impl NativeNetworkState {
         }));
         state
     }
-}
-
-#[derive(Clone)]
-struct ConnectAttempt {
-    host: String,
-    port: u16,
 }
 
 struct DesktopReadHooks<'a> {
@@ -239,6 +232,7 @@ struct DesktopClientContext<'a> {
     render_dirty: &'a mut bool,
     universe: &'a mut Universe,
     pending_actions: &'a mut Vec<UiAction>,
+    app_tasks: &'a crate::native_app_tasks::NativeAppTasks,
     cancel_loading: Rc<Cell<bool>>,
     restart_tasks: mindustry::arc::util::time::DelayQueue<TeamId>,
     server: &'a mut NetServer,
@@ -798,18 +792,7 @@ impl super::Application {
             self.network_state.fps_start = Instant::now();
         }
         if let Err(error) = self.poll_native_network(delta_seconds) {
-            let mut message = error.to_string();
-            if self.net.client() {
-                if let Err(disconnect) = self.net_client.disconnect_quietly(&mut self.net) {
-                    message.push_str(&format!("\n{disconnect}"));
-                }
-                if let Err(reset) = self.reset_logic() {
-                    message.push_str(&format!("\n{reset}"));
-                }
-                self.ui.join.connection_failed(message.clone());
-                self.ui.loading.hide();
-            }
-            self.ui.show_error_message(message);
+            self.handle_native_network_error(error);
         }
         if let Err(error) = self.pump_network_textures() {
             self.ui.show_error_message(error.to_string());
@@ -832,24 +815,51 @@ impl super::Application {
         );
     }
 
-    pub(super) fn begin_native_connect(&mut self, host: String, port: u16) -> io::Result<()> {
+    fn handle_native_network_error(&mut self, error: io::Error) {
+        let mut message = error.to_string();
+        if self.net.client() {
+            if let Err(disconnect) = self.net_client.disconnect_quietly(&mut self.net) {
+                message.push_str(&format!("\n{disconnect}"));
+            }
+            if let Err(reset) = self.reset_logic() {
+                message.push_str(&format!("\n{reset}"));
+            }
+            self.ui.join.connection_failed(message.clone());
+            self.ui.loading.hide();
+        }
+        self.ui.show_error_message(message);
+    }
+
+    fn post_client_call(&self, packet: RpcPacket) {
+        self.post_native(move |app| {
+            if app.net.transmits(packet.id)
+                && let Err(error) = app.net.send_rpc(&packet)
+            {
+                app.handle_native_network_error(error);
+            }
+            Ok(())
+        });
+    }
+
+    pub(super) fn begin_native_connect(&mut self, host: String, port: u16) {
         self.ui.loading.show("@connecting");
         let cancel = self.network_state.cancel_loading.clone();
         self.ui.loading.set_button(move || cancel.set(true));
         self.ui.editor.hide_completed();
-        self.network_state.connect_tasks.push((
-            Instant::now() + run_task_delay(2.0),
-            ConnectAttempt { host, port },
-        ));
-        Ok(())
+        self.run_native_after(2.0, move |app| {
+            if let Err(error) = app.start_native_connect(host, port) {
+                app.handle_native_network_error(error);
+            }
+            Ok(())
+        });
     }
 
-    pub(super) fn begin_native_host(&mut self, port: u16) -> io::Result<()> {
+    pub(super) fn begin_native_host(&mut self, port: u16) {
         self.ui.loading.show("@hosting");
-        self.network_state
-            .host_tasks
-            .push((Instant::now() + run_task_delay(5.0), port));
-        Ok(())
+        self.run_native_after(5.0, move |app| {
+            app.start_native_host(port);
+            Ok(())
+        });
     }
 
     fn start_native_host(&mut self, port: u16) {
@@ -877,13 +887,15 @@ impl super::Application {
     }
 
     pub(super) fn cancel_native_connect(&mut self) -> io::Result<()> {
-        self.net_client.disconnect_quietly(&mut self.net)?;
+        if !self.ui.join.reconnecting() {
+            self.net_client.disconnect_quietly(&mut self.net)?;
+        }
         self.ui.loading.hide();
         self.ui.join.connection_cancelled();
         Ok(())
     }
 
-    fn start_native_connect(&mut self, attempt: ConnectAttempt) -> io::Result<()> {
+    fn start_native_connect(&mut self, host: String, port: u16) -> io::Result<()> {
         self.reset_logic().map_err(io::Error::other)?;
         if self.net.server() {
             self.net.close_server()?;
@@ -891,10 +903,10 @@ impl super::Application {
         self.net_client.disconnect_no_reset(&mut self.net)?;
         self.net_client.begin_connecting();
         self.fire_network_event(&mut mindustry::game::event_type::ClientServerConnectEvent {
-            ip: attempt.host.clone(),
-            port: i32::from(attempt.port),
+            ip: host.clone(),
+            port: i32::from(port),
         })?;
-        if let Err(error) = self.net.connect_host(attempt.host, attempt.port) {
+        if let Err(error) = self.net.connect_host(host, port) {
             self.net_client.disconnect_quietly(&mut self.net)?;
             self.ui.join.connection_failed(error.to_string());
             self.ui.loading.hide();
@@ -946,24 +958,17 @@ impl super::Application {
         if self.network_state.cancel_loading.replace(false) {
             self.cancel_native_connect()?;
         }
-        let now = Instant::now();
-        while self
-            .network_state
-            .connect_tasks
-            .first()
-            .is_some_and(|(due, _)| *due <= now)
-        {
-            let (_, attempt) = self.network_state.connect_tasks.remove(0);
-            self.start_native_connect(attempt)?;
-        }
-        while self
-            .network_state
-            .host_tasks
-            .first()
-            .is_some_and(|(due, _)| *due <= now)
-        {
-            let (_, port) = self.network_state.host_tasks.remove(0);
-            self.start_native_host(port);
+        if !self.network_state.closing && self.net.server() && self.logic.state.is_menu() {
+            self.network_state.closing = true;
+            self.ui.loading.show("@server.closing");
+            self.run_native_after(5.0, |app| {
+                if let Err(error) = app.net.close_server() {
+                    app.handle_native_network_error(error);
+                }
+                app.ui.loading.hide();
+                app.network_state.closing = false;
+                Ok(())
+            });
         }
         let restarts = self.network_state.restart_tasks.clone();
         restarts.begin_update(mindustry::arc::math::Mathf::clamp_range(
@@ -1081,6 +1086,9 @@ impl super::Application {
                             logic.clear_groups(&mut services)
                         },
                     )?;
+                    if self.net.client() {
+                        self.ui.join.connected();
+                    }
                     self.ui.chat.clear_messages();
                     self.ui.loading.hide();
                     self.ui.loading.show("@connecting.establish");
@@ -1179,18 +1187,21 @@ impl super::Application {
                 NetEvent::ProtocolError { error, .. } => return Err(error),
             }
         }
-        self.net_client
-            .poll_assets(&mut self.net, &mut self.asset_cache)
-            .map_err(|error| {
-                io::Error::new(
-                    error.kind(),
-                    format!(
-                        "{}\n{error}",
-                        self.ui.bundle.resolve("@receiving.assets.fail")
-                    ),
-                )
-            })
-            .map_err(io::Error::other)?;
+        let request_world =
+            self.net_client
+                .poll_assets(&mut self.asset_cache)
+                .map_err(|error| {
+                    io::Error::new(
+                        error.kind(),
+                        format!(
+                            "{}\n{error}",
+                            self.ui.bundle.resolve("@receiving.assets.fail")
+                        ),
+                    )
+                })?;
+        if let Some(packet) = request_world {
+            self.post_client_call(packet);
+        }
         let chat = &mut self.ui.chat;
         let audio = &mut self.audio;
         self.net_server
@@ -1240,7 +1251,7 @@ impl super::Application {
         ) -> io::Result<T>,
     ) -> io::Result<T> {
         let maps = self.ui.settings.settings.get_data_directory().join("maps");
-        run(
+        let result = run(
             &mut self.net_client,
             &mut self.logic,
             &mut self.net,
@@ -1262,6 +1273,7 @@ impl super::Application {
                 render_dirty: &mut self.map_render_dirty,
                 universe: &mut self.universe,
                 pending_actions: &mut self.pending_actions,
+                app_tasks: &self.native_app_tasks,
                 cancel_loading: self.network_state.cancel_loading.clone(),
                 restart_tasks: self.network_state.restart_tasks.clone(),
                 server: &mut self.net_server,
@@ -1280,13 +1292,23 @@ impl super::Application {
                 blocks: &mut self.blocks,
                 fog_renderer: &mut self.fog_renderer,
             },
-        )
+        );
+        // Release the temporary client context before dispatching the actions
+        // generated by this RPC, and finish them before polling another packet.
+        for action in std::mem::take(&mut self.pending_actions) {
+            match self.handle_native_ui_action(action) {
+                Ok(None) => {}
+                Ok(Some(_)) => unreachable!("Network callbacks emit menu and join commands"),
+                Err(error) => self.ui.show_error_message(error.to_string()),
+            }
+        }
+        result
     }
 
     fn receive_network_stream(&mut self, stream: Streamable) -> io::Result<()> {
         match stream.type_id as u8 {
             PACKET_ID_WORLD_STREAM => {
-                self.with_network_client(|client, logic, net, context| {
+                let confirm = self.with_network_client(|client, logic, net, context| {
                     client.receive_world(
                         net,
                         logic,
@@ -1298,7 +1320,9 @@ impl super::Application {
                         |client, logic, net, context| {
                             context.with_services(client, logic, net, |logic, services| {
                                 logic.set_state(mindustry::game::State::Playing, services)
-                            })
+                            })?;
+                            context.ui.join.connected();
+                            Ok(())
                         },
                         receive_client_rpc,
                     )
@@ -1308,8 +1332,11 @@ impl super::Application {
                 if !self.net.client() {
                     return Ok(());
                 }
-                self.ui.loading.hide();
-                self.ui.join.connected();
+                self.post_client_call(confirm);
+                self.post_native(|app| {
+                    app.ui.loading.hide();
+                    Ok(())
+                });
                 self.fog_renderer.world_loaded();
                 self.ui
                     .placement
@@ -1422,8 +1449,11 @@ impl super::Application {
         let player = self.logic.players.player_mut(self.local_player_id);
         player.name = Some(self.ui.settings.settings.get_string_or("name", "").into());
         player.color = Color::rgba8888(self.ui.settings.settings.get_int("color-0") as u32);
-        self.ui.loading.hide();
         if !quiet {
+            self.run_native_after(3.0, |app| {
+                app.ui.loading.hide();
+                Ok(())
+            });
             self.ui.join.connection_cancelled();
             self.ui.show_error_message(match reason {
                 DisconnectReason::Closed => "@disconnect.closed",
@@ -2296,7 +2326,7 @@ fn receive_client_rpc(
                 })?;
             }
         }
-        RpcId::SetTile => {
+        RpcId::SetTile | RpcId::SetFloor | RpcId::SetOverlay => {
             context.with_editor_services(client, logic, net, |logic, services, editor| {
                 let mut frame = UnitFrameContext {
                     state: &mut logic.state,
@@ -2941,14 +2971,24 @@ fn receive_client_rpc(
             context.ui.loading.hide();
             context.ui.join.connection_cancelled();
             if reason == KickReason::ServerRestarting {
-                context.pending_actions.extend(
+                let task =
                     context
                         .ui
                         .join
-                        .reconnect()
-                        .into_iter()
-                        .map(UiAction::JoinCommand),
-                );
+                        .reconnect(&logic.world.app_tasks, |generation, address| {
+                            context.app_tasks.repeating(move |app| {
+                                app.start_reconnect_ping(generation, address.ip, address.port);
+                                Ok(())
+                            })
+                        });
+                if let Some(task) = task {
+                    context.ui.loading.show("@reconnecting");
+                    let cancel = context.cancel_loading.clone();
+                    context.ui.loading.set_button(move || {
+                        task.cancel();
+                        cancel.set(true);
+                    });
+                }
             } else if !reason.quiet() {
                 let key = reason.extra_text_key();
                 if let Some(text) = context.ui.bundle.get(&key) {
@@ -3043,9 +3083,4 @@ fn format_bytes(bytes: i32) -> String {
         bytes as f64 / 1000.0,
         ['k', 'M', 'G', 'T', 'P', 'E'][unit]
     )
-}
-
-// Time.runTask delegates to Timer, which truncates seconds to milliseconds.
-fn run_task_delay(ticks: f32) -> Duration {
-    Duration::from_millis((ticks / 60.0 * 1000.0) as u64)
 }

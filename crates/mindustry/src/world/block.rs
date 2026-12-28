@@ -42,6 +42,7 @@ pub struct Block {
     pub building_cache_layer: crate::graphics::building_cache_layer::BuildingCacheLayer,
     pub subclass: Option<String>,
     pub legacy: Option<super::blocks::legacy::LegacyDefinition>,
+    pub switch: Option<Box<super::blocks::logic::SwitchBlock>>,
     pub group: BlockGroup,
     pub flags: Vec<BlockFlag>,
     pub category: Category,
@@ -241,6 +242,7 @@ impl Block {
             building_cache_layer: crate::graphics::building_cache_layer::BuildingCacheLayer::Normal,
             subclass: None,
             legacy: None,
+            switch: None,
             group: BlockGroup::None,
             flags: Vec::new(),
             category: Category::Distribution,
@@ -530,6 +532,9 @@ impl Block {
                         amount = amount.max(c.liquid.amount * 60.0)
                     }
                     super::consumers::Consumer::LiquidFilter(c) => {
+                        amount = amount.max(c.amount * 60.0)
+                    }
+                    super::consumers::Consumer::TurretLiquidAmmo(c) => {
                         amount = amount.max(c.amount * 60.0)
                     }
                     super::consumers::Consumer::LiquidFlammable(c) => {

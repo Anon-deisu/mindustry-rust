@@ -32,14 +32,8 @@ impl LogisticsRuntime {
             LogisticsBlock::Conveyor(_)
                 | LogisticsBlock::StackConveyor(_)
                 | LogisticsBlock::ArmoredConveyor(_)
-                | LogisticsBlock::SolarGenerator(_)
-                | LogisticsBlock::ThermalGenerator(_)
-                | LogisticsBlock::ConsumeGenerator(_)
-                | LogisticsBlock::HeaterGenerator(_)
-                | LogisticsBlock::NuclearReactor(_)
-                | LogisticsBlock::ImpactReactor(_)
-                | LogisticsBlock::VariableReactor(_)
-        ) {
+        ) && definition.power_generator().is_none()
+        {
             return None;
         }
         let state = world
@@ -54,7 +48,7 @@ impl LogisticsRuntime {
             super::runtime::LogisticsState::Conveyor(state) => {
                 (state.should_ambient_sound(), building.efficiency)
             }
-            super::runtime::LogisticsState::SolarGenerator(state) => {
+            LogisticsState::PowerGenerator(state) | LogisticsState::SolarGenerator(state) => {
                 (building.should_consume(), state.ambient_volume())
             }
             super::runtime::LogisticsState::ThermalGenerator(state) => {
@@ -390,9 +384,12 @@ impl LogisticsRuntime {
                 );
                 stats.add_number(Stat::INPUT, config.max_heat, StatUnit::HEAT_UNITS);
             }
-            LogisticsBlock::SolarGenerator(config) => stats.add_number(
+            LogisticsBlock::PowerGenerator(config)
+            | LogisticsBlock::SolarGenerator(crate::world::blocks::power::SolarGenerator {
+                generator: config,
+            }) => stats.add_number(
                 Stat::BASE_POWER_GENERATION,
-                config.generator.power_production * 60.0,
+                config.power_production * 60.0,
                 StatUnit::POWER_SECOND,
             ),
             LogisticsBlock::ThermalGenerator(config) => {

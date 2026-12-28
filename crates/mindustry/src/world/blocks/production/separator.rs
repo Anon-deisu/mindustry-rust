@@ -4,14 +4,17 @@ use crate::{
     ContentId, TilePosition,
     arc::math::Mathf,
     type_::ItemStack,
-    world::{Block, Building, Definition, consumers::RequirementArray},
+    world::{
+        Block, Building, Definition,
+        consumers::{Consumer, ConsumerRef},
+    },
 };
 use std::io::{Read, Write};
 
 pub struct Separator {
     pub drawer: crate::world::draw::Drawer,
-    pub results: Vec<ItemStack>,
-    pub consumed_items: Option<RequirementArray<ItemStack>>,
+    pub results: Option<Vec<ItemStack>>,
+    pub consumed_items: Option<ConsumerRef>,
     pub craft_time: f32,
 }
 impl Separator {
@@ -23,14 +26,34 @@ impl Separator {
         block.sync = true;
         Self {
             drawer: crate::world::draw::Drawer::default(),
-            results: Vec::new(),
+            results: None,
             consumed_items: None,
             craft_time: 0.0,
         }
     }
+    pub fn init(&mut self, block: &Block) {
+        self.consumed_items = block.find_consumer(|consumer| matches!(consumer, Consumer::Items(_)));
+    }
+    pub fn should_consume(&self, building: &Building, block: &Block) -> bool {
+        let items = building.items.as_ref().unwrap();
+        let mut total = items.total();
+        if let Some(consumer) = &self.consumed_items {
+            // Separator.init keeps the ConsumeItems instance. A patch can
+            // replace its entire items array without replacing the consumer.
+            let consumer = consumer.borrow();
+            let Consumer::Items(consumed) = &*consumer else {
+                unreachable!()
+            };
+            for stack in consumed.items.borrow().iter() {
+                total -= items.get(stack.borrow().item);
+            }
+        }
+        total < block.item_capacity && building.enabled
+    }
     pub fn output_percentages(&self) -> Vec<(ContentId, i32)> {
-        let sum: i32 = self.results.iter().map(|stack| stack.amount).sum();
-        self.results
+        let results = self.results.as_ref().unwrap();
+        let sum: i32 = results.iter().map(|stack| stack.amount).sum();
+        results
             .iter()
             .map(|stack| {
                 (
@@ -60,14 +83,7 @@ impl SeparatorBuild {
         }
     }
     pub fn should_consume(&self, block: &Separator, definition: &Block) -> bool {
-        let items = self.base.items.as_ref().unwrap();
-        let mut total = items.total();
-        if let Some(consumed) = &block.consumed_items {
-            for stack in consumed.borrow().iter() {
-                total -= items.get(stack.borrow().item);
-            }
-        }
-        total < definition.item_capacity && self.base.enabled
+        block.should_consume(&self.base, definition)
     }
     pub fn can_dump(block: &Block, item: ContentId) -> bool {
         !block.consumes_item(item)
@@ -102,12 +118,13 @@ impl SeparatorBuild {
                 let ProductionBlock::Separator(block) = &*config else {
                     unreachable!()
                 };
-                let sum: i32 = block.results.iter().map(|stack| stack.amount).sum();
+                let results = block.results.as_ref().unwrap();
+                let sum: i32 = results.iter().map(|stack| stack.amount).sum();
                 let random = Mathf::random_seed_i32(self.seed as i64, 0, sum - 1);
                 self.seed = self.seed.wrapping_add(1);
                 let mut count = 0;
                 let mut item = None;
-                for stack in &block.results {
+                for stack in results {
                     if random >= count && random < count + stack.amount {
                         item = Some(stack.item);
                         break;

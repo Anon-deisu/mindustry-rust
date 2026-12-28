@@ -140,9 +140,10 @@ pub fn trace_block(
             .map(|definition| definition.borrow());
         let definition = definition_guard.as_deref();
         let flow_timer = match definition {
-            Some(LogisticsBlock::Conduit(_) | LogisticsBlock::ArmoredConduit(_)) => {
-                Some(mindustry::world::blocks::liquid::conduit::TIMER_FLOW)
+            Some(LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config)) => {
+                Some(config.timer_flow)
             }
+            Some(LogisticsBlock::DirectionLiquidBridge(config)) => Some(config.timer_flow),
             _ => None,
         };
         let requirements: Vec<_> = block

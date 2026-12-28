@@ -13,7 +13,7 @@ use crate::{
         blocks::payloads::{
             Payload, PayloadBlock, PayloadBlockState, PayloadContent, PayloadDefinition,
         },
-        consumers::ConsumeItems,
+        consumers::{ConsumeItems, Consumer},
         meta::{BlockFlag, BlockGroup},
     },
 };
@@ -59,8 +59,6 @@ impl UnitAssembler {
         block.rotate_draw = false;
         block.accepts_payload = true;
         block.has_items = true;
-        block.accepts_items = true;
-        block.has_liquids = true;
         block.flags = vec![BlockFlag::UnitAssembler];
         block.region_rotated1 = 1;
         block.sync = true;
@@ -69,15 +67,6 @@ impl UnitAssembler {
         block.quick_rotate = false;
         block.ambient_sound = "loopUnitBuilding".into();
         block.ambient_sound_volume = 0.13;
-        block.add_consumer(crate::world::consumers::Consumer::PayloadDynamic(
-            crate::world::consumers::ConsumePayloadDynamic::default(),
-        ));
-        block.add_consumer(crate::world::consumers::Consumer::ItemDynamic(
-            crate::world::consumers::ConsumeItemDynamic::default(),
-        ));
-        block.add_consumer(crate::world::consumers::Consumer::LiquidsDynamic(
-            crate::world::consumers::ConsumeLiquidsDynamic::default(),
-        ));
         Self {
             payload,
             area_size: 11,
@@ -184,8 +173,11 @@ impl UnitAssembler {
         block.clip_size = block
             .clip_size
             .max(block.size as f32 * TILE_SIZE + (self.area_size + 1) as f32 * TILE_SIZE * 2.0);
-        block.has_consumers = true;
-        block.has_liquids = true;
+        // UnitAssembler.init adds these after the declaration's consumers.
+        // Their apply methods set acceptsItems and hasLiquids in Block.init.
+        block.add_consumer(Consumer::PayloadDynamic(Default::default()));
+        block.add_consumer(Consumer::ItemDynamic(Default::default()));
+        block.add_consumer(Consumer::LiquidsDynamic(Default::default()));
     }
     pub fn check_content_array_capacity(&mut self, items: usize) {
         self.capacities.resize(items, 0);

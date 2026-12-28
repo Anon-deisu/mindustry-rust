@@ -48,6 +48,9 @@ impl UnitDefinition {
         let kind = {
             let definition = definition.borrow();
             match &*definition {
+                // UnitBuild inherits PayloadBlockBuild.updateTile, already
+                // run by PayloadRuntime before subtype dispatch.
+                PayloadDefinition::Units(Self::Block(_)) => return Ok(None),
                 PayloadDefinition::Units(Self::Factory(_)) => 0,
                 PayloadDefinition::Units(Self::Reconstructor(_)) => 1,
                 PayloadDefinition::Units(Self::Assembler(_)) => 2,

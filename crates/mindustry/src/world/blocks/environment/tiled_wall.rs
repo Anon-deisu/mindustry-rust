@@ -12,12 +12,15 @@ use crate::{
 pub struct TiledWall {
     pub wall: StaticWall,
     pub max_size: i32,
+    /// ContentParser checks this four-dimensional array before load replaces it.
+    pub sized_regions_declared: bool,
 }
 impl TiledWall {
     pub fn new(block: &mut Block) -> Self {
         Self {
             wall: StaticWall::new(block),
             max_size: 3,
+            sized_regions_declared: false,
         }
     }
     pub fn with_variants(block: &mut Block, variants: i32, max_size: i32) -> Self {

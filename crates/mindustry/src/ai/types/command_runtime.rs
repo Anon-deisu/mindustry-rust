@@ -2,6 +2,7 @@
 use super::{
     AiContext, ControllerState,
     boost_ai::BoostAI,
+    builder_ai::{BuilderAI, BuilderEnvironment, BuilderFallback},
     command_ai::{
         CommandBehavior, CommandContext, CommandError, CommandOwnerUpdate, CommandPathResult,
         CommandUpdate,
@@ -33,6 +34,7 @@ use crate::{
         unit_world::UnitWorld,
         units::{ai_controller::AIController, unit_controller::UnitController},
     },
+    net::payload_calls,
     type_::{ControllerFactory, UnitType},
 };
 
@@ -74,6 +76,20 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         unit: &Unit,
     ) -> Result<Box<dyn CommandBehavior>, CommandError> {
         let mut controller = match factory {
+            ControllerFactory::Builder {
+                always_flee,
+                flee_range,
+                only_assist,
+            } => {
+                let mut builder = BuilderAI::new(
+                    AIController::new(unit.id, self.time, &mut self.world.rng),
+                    always_flee,
+                    flee_range,
+                    only_assist,
+                );
+                builder.init(unit, &self.frame.state.rules);
+                NestedController::Builder(builder)
+            }
             ControllerFactory::Missile => {
                 NestedController::Missile(MissileAI::new(unit.id, self.time))
             }
@@ -206,8 +222,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         _definition: &UnitType,
         target: &crate::entities::UnitRef,
     ) -> Result<(), CommandError> {
-        self.units
-            .pickup_unit_payload_ref(self.world, carrier, target, self.frame)
+        payload_calls::picked_unit_payload(self.world, self.units, self.frame, carrier, target)
             .map_err(|error| CommandError::Operation(error.to_string()))
     }
     fn can_pickup_build_payload(
@@ -231,17 +246,8 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         definition: &UnitType,
         building: EntityId,
     ) -> Result<bool, CommandError> {
-        let build = &self.world.buildings[&building];
-        let block = self.world.resolve_block(&build.block);
-        self.world
-            .building_can_pickup(building)
-            .map(|can_pickup| {
-                can_pickup
-                    && build.team == carrier.team
-                    && carrier.payload_used(&self.world.blocks)
-                        + (block.size * block.size * 64) as f32
-                        <= definition.payload_capacity + 0.001
-            })
+        carrier
+            .can_pickup_building(definition, self.world, building)
             .map_err(CommandError::Payload)
     }
     fn pickup_build_payload(
@@ -251,18 +257,31 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
         building: EntityId,
         whole_building: bool,
     ) -> Result<(), CommandError> {
-        self.units
-            .pickup_build_payload(
-                self.world,
-                carrier,
-                building,
-                whole_building,
-                self.combat,
-                self.frame,
-            )
-            .map_err(CommandError::Payload)
+        payload_calls::picked_build_payload(
+            self.world,
+            self.units,
+            self.combat,
+            self.frame,
+            carrier,
+            building,
+            whole_building,
+        )
+        .map_err(|error| CommandError::Operation(error.to_string()))
     }
-    fn drop_payload(
+    fn payload_dropped(&mut self, carrier: &mut Unit) -> Result<(), CommandError> {
+        let (x, y) = (carrier.x, carrier.y);
+        payload_calls::payload_dropped(
+            self.world,
+            self.units,
+            self.combat,
+            self.frame,
+            carrier,
+            x,
+            y,
+        )
+        .map_err(|error| CommandError::Operation(error.to_string()))
+    }
+    fn unload_payload(
         &mut self,
         carrier: &mut Unit,
         definition: &UnitType,
@@ -345,28 +364,118 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
             }
         }
     }
+    fn update_builder(
+        &mut self,
+        builder: &mut BuilderAI,
+        unit: &mut Unit,
+        definition: &UnitType,
+        stances: Option<&StanceBits>,
+    ) -> Result<(), CommandError> {
+        let fallback = builder.prepare_fallback(
+            unit,
+            definition,
+            self.frame.state,
+            self.time,
+            &mut self.world.rng,
+        );
+        let visibility = std::cell::OnceCell::new();
+        let environment = BuilderEnvironment {
+            players: self.frame.players,
+            valid_place: &|unit, block, x, y, rotation| {
+                let visibility = visibility.get_or_init(|| {
+                    crate::core::logic::frame_build_visibility(self.world, self.frame)
+                });
+                let build =
+                    crate::core::logic::frame_build_environment(self.world, self.frame, visibility);
+                crate::world::build::Build::valid_place_with_detached(
+                    &build.context(self.world, self.units),
+                    block,
+                    unit.team,
+                    x,
+                    y,
+                    rotation,
+                    true,
+                    true,
+                    Some(unit),
+                )
+            },
+        };
+        match fallback {
+            Some(BuilderFallback::Flying(ai)) => {
+                let view = self.ai();
+                ai.base.update_visuals(unit, definition, &view);
+                ai.update_targeting(unit, definition, &view);
+                if ai.base.should_unload_payload(unit, definition, &view) {
+                    self.unload_payload(unit, definition)?;
+                }
+                ai.update_movement(unit, definition, &self.ai());
+            }
+            Some(BuilderFallback::Ground(ai)) => {
+                if ai.stuck_time
+                    >= (super::ground_ai::STUCK_RANGE * 2.0 / definition.speed).max(1.0)
+                {
+                    self.units.ai.avoidance.get_avoidance();
+                }
+                let view = self.ai();
+                ai.base.update_visuals(unit, definition, &view);
+                ai.base.update_targeting(unit, definition, &view);
+                if let Some(radius) = ai.update_movement(unit, definition, &view) {
+                    self.ground_stuck(unit, radius);
+                }
+            }
+            Some(BuilderFallback::Prebuild(ai)) => {
+                let view = self.ai();
+                ai.base.update_visuals(unit, definition, &view);
+                ai.base.update_targeting(unit, definition, &view);
+                if let Some(transfer) = ai.update_movement(unit, definition, &view, &environment) {
+                    let building = transfer.building.clone();
+                    self.transfer_mined_items(unit, transfer)?;
+                    ai.after_transfer(unit, definition, &self.ai(), &building);
+                }
+            }
+            None => {
+                let view = self.ai();
+                builder.base.update_visuals(unit, definition, &view);
+                builder.update_targeting(
+                    unit,
+                    definition,
+                    &view,
+                    !stances.is_some_and(|s| s.get(UnitStance::HOLD_FIRE)),
+                );
+                builder.update_movement(
+                    unit,
+                    definition,
+                    &view,
+                    &environment,
+                    stances.is_some_and(|s| s.get(UnitStance::HOLD_POSITION)),
+                );
+            }
+        }
+        Ok(())
+    }
     fn transfer_mined_items(
         &mut self,
         unit: &mut Unit,
         transfer: MinerTransfer,
     ) -> Result<(), CommandError> {
-        crate::entities::comp::miner_comp::MiningRuntime::transfer_to_building(
-            unit,
+        crate::net::item_transfer_calls::transfer_item_to(
             self.world,
+            self.units,
+            self.combat,
+            self.frame,
+            unit,
             transfer.item,
             transfer.amount,
             transfer.x,
             transfer.y,
             &transfer.building,
-            self.combat,
-            &mut crate::entities::UnitCombatAccess::new(self.units),
-            self.frame,
         )
         .map_err(|error| CommandError::Operation(error.to_string()))
     }
 }
 
 enum NestedController {
+    Builder(BuilderAI),
     Ground(GroundAI),
     Flying(FlyingAI),
     Missile(MissileAI),
@@ -380,6 +489,7 @@ enum NestedController {
 impl NestedController {
     fn base(&self) -> Option<&AIController> {
         match self {
+            Self::Builder(ai) => Some(&ai.base),
             Self::Ground(ai) => Some(&ai.base),
             Self::Flying(ai) => Some(&ai.base),
             Self::Missile(ai) => Some(&ai.base),
@@ -393,6 +503,7 @@ impl NestedController {
     }
     fn base_mut(&mut self) -> Option<&mut AIController> {
         match self {
+            Self::Builder(ai) => Some(&mut ai.base),
             Self::Ground(ai) => Some(&mut ai.base),
             Self::Flying(ai) => Some(&mut ai.base),
             Self::Missile(ai) => Some(&mut ai.base),
@@ -406,6 +517,12 @@ impl NestedController {
     }
 }
 impl CommandBehavior for NestedController {
+    fn builder(&self) -> Option<&BuilderAI> {
+        match self {
+            Self::Builder(ai) => Some(ai),
+            _ => None,
+        }
+    }
     fn visit_target_refs(
         &self,
         visitor: &mut dyn FnMut(&crate::entities::units::weapon_mount::WeaponTargetRef),
@@ -450,6 +567,7 @@ impl CommandBehavior for NestedController {
     }
     fn set_unit(&mut self, unit: EntityId) {
         match self {
+            Self::Builder(ai) => ai.set_unit(unit),
             Self::None(ai) => ai.set_unit(unit),
             _ => self.base_mut().unwrap().unit_id = Some(unit),
         }
@@ -463,6 +581,7 @@ impl CommandBehavior for NestedController {
     ) -> Result<CommandUpdate, CommandError> {
         let mut stuck = None;
         match self {
+            Self::Builder(ai) => context.update_builder(ai, unit, definition, Some(stances))?,
             Self::Ground(ai) => {
                 let view = context.ai();
                 ai.base.update_visuals(unit, definition, &view);
@@ -479,7 +598,7 @@ impl CommandBehavior for NestedController {
                     .base
                     .should_unload_payload(unit, definition, &context.ai())
                 {
-                    context.drop_payload(unit, definition)?;
+                    context.unload_payload(unit, definition)?;
                 }
                 ai.update_movement(unit, definition, &context.ai());
             }
@@ -493,7 +612,7 @@ impl CommandBehavior for NestedController {
                     .base
                     .should_unload_payload(unit, definition, &context.ai())
                 {
-                    context.drop_payload(unit, definition)?;
+                    context.unload_payload(unit, definition)?;
                 }
                 ai.update_movement(unit, definition, &context.ai());
             }
@@ -517,15 +636,10 @@ impl CommandBehavior for NestedController {
                 );
             }
             Self::Miner(ai) => {
-                let transfer = {
-                    let view = context.ai();
-                    ai.base.update_visuals(unit, definition, &view);
-                    ai.base.update_targeting(unit, definition, &view);
-                    ai.update_movement(unit, definition, &view, Some((stances, context.stances())))
-                };
-                if let Some(transfer) = transfer {
-                    context.transfer_mined_items(unit, transfer)?;
-                }
+                let view = context.ai();
+                ai.base.update_visuals(unit, definition, &view);
+                ai.base.update_targeting(unit, definition, &view);
+                ai.update_movement(unit, definition, context, Some(stances))?;
             }
             Self::None(ai) => ai.update_unit(),
         }

@@ -142,24 +142,19 @@ impl RepairAI {
             }
             self.retreat_timer += context.delta;
             if self.retreat_timer >= RETREAT_DELAY && self.avoid.is_some() {
-                if let Some(core) = context
-                    .target_flag(
-                        unit.team,
-                        unit.x,
-                        unit.y,
-                        crate::world::meta::BlockFlag::Core,
-                        false,
-                        false,
-                    )
-                    .as_ref()
-                    .map(|reference| context.target_with_detached(reference, Some(unit)))
-                {
-                    if !unit.within(core.position.x, core.position.y, RETREAT_DISTANCE) {
+                if let Some(core) = context.state.teams.closest_core(
+                    unit.x,
+                    unit.y,
+                    unit.team,
+                    context.world,
+                    context.units,
+                ) {
+                    if !unit.within(core.x, core.y, RETREAT_DISTANCE) {
                         self.base.move_to(
                             unit,
                             definition,
                             context,
-                            Vec2::new(core.position.x, core.position.y),
+                            Vec2::new(core.x, core.y),
                             RETREAT_DISTANCE,
                             100.0,
                             unit.is_flying(),

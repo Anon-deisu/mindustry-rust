@@ -5,12 +5,11 @@ use crate::{
     entities::{
         comp::unit_comp::Unit,
         units::{
-            ai_controller::AIController,
-            unit_controller::UnitControllerKind,
+            ai_controller::AIController, unit_controller::UnitControllerKind,
             weapon_mount::WeaponTargetRef,
         },
     },
-    type_::{ControllerFactory, UnitType},
+    type_::{ControllerFactory, UnitEntityKind, UnitType},
 };
 
 #[derive(Clone, Debug)]
@@ -38,19 +37,29 @@ impl DefenderAI {
         context: &AiContext<'_>,
     ) -> Option<WeaponTargetRef> {
         let range = definition.max_range.max(400.0);
-        let ally = context.closest_ally(unit, range, |other| {
-            let other_type = context.units.unit_type(other.type_id);
-            // DefenderAI deliberately ignores other defender units, matching
-            // `!(u.controller() instanceof DefenderAI)` in the Java source.
-            // Logic controlled units remain valid candidates regardless of the
-            // block driving their controller.
-            let controllable = other_type.player_controllable
-                && !matches!(
-                    &other.controller,
-                    UnitControllerKind::Factory(ControllerFactory::Defender)
-                );
-            other.type_id != unit.type_id && other.targetable(other_type, unit.team) && controllable
-        }, |other| -other.max_health + Mathf::dst2(other.x, other.y, unit.x, unit.y) / 6400.0);
+        let ally = context.closest_ally(
+            unit,
+            range,
+            |other| {
+                let other_type = context.units.unit_type(other.type_id);
+                other.type_id != unit.type_id
+                    && !matches!(
+                        &other.controller,
+                        UnitControllerKind::Factory(ControllerFactory::Defender)
+                    )
+                    && other.targetable(other_type, unit.team)
+                    && if other.entity_kind == UnitEntityKind::Segment {
+                        other_type.player_controllable && other.parent_segment.is_none()
+                    } else {
+                        crate::input::remote_control::player_controllable(
+                            context.world,
+                            context.units,
+                            &other.reference,
+                        )
+                    }
+            },
+            |other| -other.max_health + Mathf::dst2(other.x, other.y, unit.x, unit.y) / 6400.0,
+        );
         if let Some(ally) = ally {
             return Some(WeaponTargetRef::Unit(ally));
         }

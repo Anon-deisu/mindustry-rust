@@ -1,9 +1,14 @@
 // Source: core/src/mindustry/mod/ContentParser.java (Block deferred field reads)
-use super::patch_fields::{Field, string};
+use super::{
+    block_content::consumers,
+    block_content_init::Family,
+    patch_fields::{Field, string},
+};
 use crate::{
     content::ContentRegistry,
     core::World,
     ctype::{ContentRef, ContentType, ContentValue},
+    entities::CombatWorld,
     io::json_reader::Jval,
     type_::Category,
     world::meta::{BlockFlag, BlockGroup, BuildVisibility},
@@ -14,14 +19,12 @@ pub(crate) fn read_fields(
     reference: &ContentRef,
     fields: &[(String, Jval)],
     registry: &ContentRegistry,
+    mut combat: Option<&mut CombatWorld>,
 ) -> Result<Vec<String>, String> {
     let mut warnings = Vec::new();
+    let family = Family::of(world, reference)?;
     if let Some((_, value @ Jval::Object(_))) = fields.iter().find(|(name, _)| name == "consumes") {
-        warnings.extend(super::patch_consumers::read_declared(
-            world.resolve_block_mut(reference),
-            value,
-            registry,
-        )?);
+        consumers::read(world, reference, value, registry, &mut warnings)?;
     }
     for (raw_name, value) in fields {
         if raw_name == "type"
@@ -31,18 +34,21 @@ pub(crate) fn read_fields(
             continue;
         }
         let name = raw_name.replace(' ', "_");
-        // LaunchPad declares its own lightColor, shadowing Block.lightColor.
-        let launch_light_color = name == "lightColor"
-            && world
-                .logistics
-                .definition(reference)
-                .is_some_and(|definition| {
-                    matches!(
-                        &*definition,
-                        crate::world::blocks::distribution::runtime::LogisticsBlock::LaunchPad(_)
-                    )
-                });
+        if family.read_field(
+            world,
+            reference,
+            &name,
+            value,
+            registry,
+            &mut warnings,
+            combat.as_deref_mut(),
+        )? {
+            continue;
+        }
         let block = world.resolve_block_mut(reference);
+        if consumers::read_field(block, &name, value, registry, &mut warnings)? {
+            continue;
+        }
         match name.as_str() {
             // A non-object consumes property is not consumed by the special
             // parser. There is no reflected Block field named consumes.
@@ -74,24 +80,6 @@ pub(crate) fn read_fields(
             }
             "itemFilter" => Field::BoolVec(&mut block.item_filter).assign(value, registry)?,
             "liquidFilter" => Field::BoolVec(&mut block.liquid_filter).assign(value, registry)?,
-            "mapColor" => assign_declared(
-                Field::Color(&mut block.map_color),
-                value,
-                registry,
-                &mut warnings,
-            )?,
-            "lightColor" if !launch_light_color => assign_declared(
-                Field::Color(&mut block.light_color),
-                value,
-                registry,
-                &mut warnings,
-            )?,
-            "outlineColor" => assign_declared(
-                Field::Color(&mut block.outline_color),
-                value,
-                registry,
-                &mut warnings,
-            )?,
             "category" => {
                 let text = string(value)?;
                 block.category = Category::ALL
@@ -141,22 +129,40 @@ pub(crate) fn read_fields(
                 }
             }
             _ => {
-                let known = known_field(world, reference, &name);
-                let block_name = world.resolve_block(reference).content.name.clone();
+                // The typed chain starts with the concrete definition, so
+                // fields such as LaunchPad.lightColor shadow Block.lightColor.
                 match super::patch_blocks::with_field(world, reference, &name, |field| {
+                    if matches!(
+                        field,
+                        Field::Content(_, ContentType::Bullet)
+                            | Field::OptionalContent(_, ContentType::Bullet)
+                            | Field::ContentVec(_, ContentType::Bullet)
+                            | Field::ContentMap(_, _, ContentType::Bullet)
+                            | Field::UnlockableBulletMap(_)
+                            | Field::MassDriverBoltRef(_)
+                    ) {
+                        let bullets = combat.as_deref().and_then(|v| v.special_bullets);
+                        warnings.extend(field.assign_with_assets_and_combat(
+                            value,
+                            registry,
+                            bullets,
+                            &std::collections::HashSet::new(),
+                            false,
+                            combat.as_deref_mut(),
+                        )?);
+                        return Ok(());
+                    }
                     assign_declared(field, value, registry, &mut warnings)
                 }) {
                     Ok(()) => {}
                     Err(error)
-                        if !known
-                            && error
-                                == format!("Unknown or not-yet-mapped typed field '{name}'") =>
+                        if error == format!("Unknown or not-yet-mapped typed field '{name}'")
+                            && !BASE_FIELDS.contains(&name.as_str()) =>
                     {
                         warnings.push(format!(
                             "Unknown field '{raw_name}' for block '{}'",
-                            block_name
+                            world.resolve_block(reference).content.name
                         ));
-                        continue;
                     }
                     Err(error) => return Err(error),
                 }
@@ -173,10 +179,11 @@ pub(crate) fn read_fields(
     {
         block.build_visibility = BuildVisibility::Shown;
     }
+    family.check_null_fields(world, reference)?;
     Ok(warnings)
 }
 
-fn assign_declared(
+pub(crate) fn assign_declared(
     field: Field<'_>,
     value: &Jval,
     registry: &ContentRegistry,
@@ -184,19 +191,60 @@ fn assign_declared(
 ) -> Result<(), String> {
     match field {
         Field::I32(target) => {
-            if let Jval::Array(values) = value {
-                let mut result = 0;
-                for value in values {
-                    let Jval::String(name) = value else {
-                        return Err("Integer bitfield values must all be strings".into());
-                    };
-                    result |= env_bits(name)?;
-                }
-                *target = result;
-                Ok(())
-            } else {
-                Field::I32(target).assign(value, registry)
+            *target = declared_int(value, registry)?;
+            Ok(())
+        }
+        Field::Usize(target) => {
+            *target = usize::try_from(declared_int(value, registry)?)
+                .map_err(|_| "Negative integer cannot be represented by this typed capacity")?;
+            Ok(())
+        }
+        Field::I32Vec(target) => {
+            let Jval::Array(values) = value else {
+                return Err("Expected integer array".into());
+            };
+            *target = values.iter().map(|v| declared_int(v, registry)).collect::<Result<_, _>>()?;
+            Ok(())
+        }
+        Field::F32(target) => {
+            *target = declared_float(value)?;
+            Ok(())
+        }
+        Field::F32Cell(target) => {
+            target.set(declared_float(value)?);
+            Ok(())
+        }
+        Field::F32Vec(target) => {
+            let Jval::Array(values) = value else {
+                return Err("Expected float array".into());
+            };
+            *target = values.iter().map(declared_float).collect::<Result<_, _>>()?;
+            Ok(())
+        }
+        Field::F64(target) => {
+            if let Jval::String(text) = value {
+                *target = java_float_literal(text).parse()
+                    .map_err(|_| format!("Invalid double '{text}'"))?;
+                return Ok(());
             }
+            Field::F64(target).assign(value, registry)
+        }
+        Field::SoundName(target) => {
+            if let Some((headless, sounds)) = registry.patch_audio() {
+                warnings.extend(Field::SoundName(target).assign_with_assets(
+                    value, registry, None, sounds, headless,
+                )?);
+                return Ok(());
+            }
+            Field::SoundName(target).assign(value, registry)
+        }
+        // internalRead does a content-name lookup before Arc Json can assign
+        // null. Omitting a nullable field preserves its constructor value.
+        Field::OptionalBlock(_) if matches!(value, Jval::Null) => {
+            Err("No block found with name 'null'.".into())
+        }
+        Field::OptionalContent(_, kind) if matches!(value, Jval::Null) => {
+            Err(format!("No {kind} found with name 'null'."))
         }
         Field::ContentSet(target, kind) => {
             let add = if let Jval::Object(children) = value {
@@ -254,6 +302,36 @@ fn assign_declared(
         }
         field => field.assign(value, registry),
     }
+}
+
+pub(super) fn declared_int(value: &Jval, registry: &ContentRegistry) -> Result<i32, String> {
+    let mut result = 0;
+    if let Jval::Array(values) = value {
+        for value in values {
+            let Jval::String(name) = value else {
+                return Err("Integer bitfield values must all be strings".into());
+            };
+            result |= env_bits(name)?;
+        }
+    } else {
+        Field::I32(&mut result).assign(value, registry)?;
+    }
+    Ok(result)
+}
+
+// Float.valueOf and Double.valueOf accept a type suffix. Arc Json also
+// strips a trailing "f," on a float read from an unquoted HJSON string.
+fn java_float_literal(text: &str) -> &str {
+    let literal = text.trim();
+    literal.strip_suffix(['f', 'F', 'd', 'D']).unwrap_or(literal)
+}
+
+pub(super) fn declared_float(value: &Jval) -> Result<f32, String> {
+    if let Jval::String(text) = value {
+        let literal = text.strip_suffix("f,").unwrap_or_else(|| java_float_literal(text));
+        return literal.parse().map_err(|_| format!("Invalid float '{text}'"));
+    }
+    super::patch_fields::number(value).map(|v| v as f32)
 }
 
 // Arc Json reads ObjectSet either as an array or as an object whose values
@@ -369,43 +447,6 @@ fn flag(name: &str) -> Result<BlockFlag, String> {
         "synced" => BlockFlag::Synced,
         _ => return Err(format!("Unknown BlockFlag: '{name}'")),
     })
-}
-
-fn known_field(world: &World, reference: &ContentRef, name: &str) -> bool {
-    use crate::world::blocks::distribution::runtime::LogisticsBlock;
-    if BASE_FIELDS.contains(&name) {
-        return true;
-    }
-    if name == "replacement"
-        && matches!(
-            world.resolve_block(reference).legacy,
-            Some(crate::world::blocks::legacy::LegacyDefinition::UnitFactory { .. })
-        )
-    {
-        return true;
-    }
-    let object_id = reference.object_id();
-    if let Some(definition) = world.logistics.definitions.get(&object_id) {
-        match &*definition.borrow() {
-            LogisticsBlock::Router(_) => name == "speed",
-            LogisticsBlock::Junction(_) => ["speed", "capacity", "displayedSpeed"].contains(&name),
-            LogisticsBlock::Sorter(_) => ["cross", "invert"].contains(&name),
-            LogisticsBlock::OverflowGate(_) => ["speed", "invert"].contains(&name),
-            // Other concrete readers keep their own explicit field errors.
-            _ => true,
-        }
-    } else {
-        world.environment.floor(reference).is_some()
-            || world.production.blocks.contains_key(&object_id)
-            || world.defense.blocks.contains_key(&object_id)
-            || world.defense.turrets.blocks.contains_key(&object_id)
-            || world.defense.turrets.point_blocks.contains_key(&object_id)
-            || world
-                .defense
-                .turrets
-                .tractor_blocks
-                .contains_key(&object_id)
-    }
 }
 
 // Pinned superclass declaration names distinguish unknown properties from

@@ -110,8 +110,10 @@ pub trait ItemWorldView<K: Copy + Eq = TilePosition> {
     fn kind(&self, position: K) -> TransportKind;
     fn nearby(&self, position: K, direction: i32) -> Option<K>;
     fn proximity(&self, position: K) -> Vec<K>;
-    /// Direction from the source's facing edge toward the destination (0 E, 1 N, 2 W, 3 S).
+    /// Tile.relativeTo from the facing edge: -1 for non-adjacent tiles, including self.
     fn facing_direction(&self, source: K, destination: K) -> i32;
+    /// Building.relativeToEdge uses the destination's absolute direction to the facing edge.
+    fn relative_to_edge(&self, destination: K, source: K) -> i32;
     /// Building.relativeTo uses the source center, not its nearest facing edge.
     fn relative_direction(&self, source: K, destination: K) -> i32;
     fn accept_item(

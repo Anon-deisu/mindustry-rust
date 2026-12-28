@@ -1327,25 +1327,9 @@ impl Ui {
         }
         commands
     }
-    pub fn update_saves(
-        &mut self,
-        is_menu: bool,
-    ) -> Vec<(
-        dialogs::load_dialog::SaveDialogKind,
-        dialogs::load_dialog::SaveDialogCommand,
-    )> {
-        use dialogs::load_dialog::SaveDialogKind;
-        self.save_dialog
-            .update(is_menu)
-            .into_iter()
-            .map(|command| (SaveDialogKind::Save, command))
-            .chain(
-                self.load_dialog
-                    .update(is_menu)
-                    .into_iter()
-                    .map(|command| (SaveDialogKind::Load, command)),
-            )
-            .collect()
+    pub fn update_saves(&mut self, is_menu: bool) {
+        self.save_dialog.update(is_menu);
+        self.load_dialog.update(is_menu);
     }
     pub fn save_command_completed(
         &mut self,
@@ -1353,8 +1337,8 @@ impl Ui {
         command: &dialogs::load_dialog::SaveDialogCommand,
     ) {
         match kind {
-            dialogs::load_dialog::SaveDialogKind::Load => self.load_dialog.completed(command),
-            dialogs::load_dialog::SaveDialogKind::Save => self.save_dialog.completed(command),
+            dialogs::load_dialog::SaveDialogKind::Load => self.load_dialog.completed(),
+            dialogs::load_dialog::SaveDialogKind::Save => self.save_dialog.completed(),
         }
         if matches!(
             command,
@@ -1633,12 +1617,7 @@ impl Ui {
         self.research_dialog.update(delta_seconds);
         self.loading.update(delta_seconds);
         self.logic_dialog.update(delta_seconds * 60.0);
-        self.pending_actions.extend(
-            self.chat
-                .update(delta_seconds * 60.0)
-                .into_iter()
-                .map(UiAction::ChatCommand),
-        );
+        self.chat.update(delta_seconds * 60.0);
         self.pending_actions.extend(
             self.join
                 .update(delta_seconds * 60.0)

@@ -4,17 +4,17 @@ use super::runtime::{LogisticsBlock, LogisticsState};
 use crate::{
     ContentId,
     core::{World, runtime_context::UnitFrameContext},
-    entities::{Unit, UnitCombatAccess},
+    entities::{Unit, UnitCombatAccess, UnitWorld},
     world::{
         Building, BuildingRef,
         blocks::defense::block_unit_world,
-        building_ref::{BuildingRefParts, BuildingRefPartsMut, find_in_unit},
+        building_ref::{BuildingRefPartsMut, find_in_unit},
     },
 };
 
 pub fn state<'a>(
     world: &'a World,
-    access: &'a UnitCombatAccess<'_>,
+    units: &'a UnitWorld,
     reference: &BuildingRef,
     detached_unit: Option<&'a Unit>,
     _detached_building: Option<&'a Building>,
@@ -22,17 +22,9 @@ pub fn state<'a>(
     if let Some(state) = world.logistics.states.get_ref(reference) {
         return Some(state);
     }
-    let parts = BuildingRefParts {
-        buildings: &world.buildings,
-        retired_buildings: &world.retired_buildings,
-        payloads: &world.payloads.states,
-        units: &access.units,
-        block_units: &access.block_units,
-        retired_units: &access.retired_units,
-    };
     detached_unit
         .and_then(|unit| find_in_unit(unit, reference))
-        .or_else(|| parts.find_payload(reference))
+        .or_else(|| world.building_ref_parts(units).find_payload(reference))
         .and_then(|payload| payload.logistics.as_deref())
 }
 pub fn state_mut<'a>(

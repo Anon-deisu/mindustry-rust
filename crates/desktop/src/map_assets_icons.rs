@@ -167,8 +167,9 @@ impl Application {
             let content: &UnlockableContent = match target {
                 PatchTarget::Block(reference) => {
                     let world = &mut self.logic.world;
+                    world.blocks.resolve_mut(reference).load_icon(renderer);
+                    Renderer::load_block_regions(world, reference, renderer);
                     let block = world.blocks.resolve_mut(reference);
-                    block.load_icon(renderer);
                     // Team/variant sprites resolve by name. HeaterGenerator
                     // also inherits PowerGenerator.load for its own drawer.
                     if let Some(handle) = world.logistics.definitions.get(&reference.object_id()) {

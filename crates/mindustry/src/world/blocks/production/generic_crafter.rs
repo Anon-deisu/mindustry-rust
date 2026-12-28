@@ -15,6 +15,10 @@ pub struct GenericCrafter {
     pub output_items: Option<Vec<ItemStack>>,
     pub output_liquid: Option<LiquidStack>,
     pub output_liquids: Option<Vec<LiquidStack>>,
+    // Java init links the singular field and element zero only when it
+    // supplied one of them. Equal, independently declared stacks don't link.
+    pub(crate) item_output_linked: bool,
+    pub(crate) liquid_output_linked: bool,
     pub liquid_output_directions: Vec<i32>,
     pub dump_extra_liquid: bool,
     pub ignore_liquid_fullness: bool,
@@ -43,6 +47,8 @@ impl GenericCrafter {
             output_items: None,
             output_liquid: None,
             output_liquids: None,
+            item_output_linked: false,
+            liquid_output_linked: false,
             liquid_output_directions: vec![-1],
             dump_extra_liquid: true,
             ignore_liquid_fullness: false,
@@ -66,13 +72,19 @@ impl GenericCrafter {
         self.output_liquid = output_liquid.or(self.output_liquid);
         if self.output_items.is_none() {
             self.output_items = self.output_item.map(|s| vec![s]);
+            self.item_output_linked = self.output_item.is_some();
         }
         if self.output_liquids.is_none() {
             self.output_liquids = self.output_liquid.map(|s| vec![s]);
+            self.liquid_output_linked = self.output_liquid.is_some();
         }
         // GenericCrafter.init retains the primary output for @totalLiquids.
         if self.output_liquid.is_none() {
-            self.output_liquid = self.output_liquids.as_ref().and_then(|s| s.first().copied());
+            self.output_liquid = self
+                .output_liquids
+                .as_ref()
+                .and_then(|s| s.first().copied());
+            self.liquid_output_linked = self.output_liquid.is_some();
         }
         if self.output_items.is_some() {
             definition.has_items = true;
@@ -338,8 +350,8 @@ impl GenericCrafterBuild {
                     .unwrap()
                     .clone();
                 for output in outputs {
-                    let amount = Mathf::round(output.amount as f32 * modifiers.output_multiplier)
-                        .max(1);
+                    let amount =
+                        Mathf::round(output.amount as f32 * modifiers.output_multiplier).max(1);
                     for _ in 0..amount {
                         if !context.dump(&mut self.base, Some(output.item))? {
                             break;
@@ -379,7 +391,7 @@ impl GenericCrafterBuild {
     }
 
     pub fn progress(&self) -> f32 {
-        self.progress.clamp(0.0, 1.0)
+        Mathf::clamp(self.progress)
     }
     pub fn should_ambient_sound(&self) -> bool {
         self.base.efficiency > 0.0

@@ -12,7 +12,7 @@ use crate::{
     content::{Planets, SectorPresets},
     core::World,
     ctype::{ContentKey, ContentType, ModOrigin, UnlockableContent},
-    entities::UnitWorld,
+    entities::{CombatWorld, UnitWorld},
     io::json_reader::{parse_hjson_document, Jval},
     type_::{
         unit::{ErekirUnitType, MissileUnitType, NeoplasmUnitType, TankUnitType},
@@ -155,6 +155,7 @@ impl ContentParser {
         world: &mut World,
         units: Option<&mut UnitWorld>,
         registry: &mut ContentRegistry,
+        combat: Option<&mut CombatWorld>,
     ) -> Result<PendingContent, String> {
         let name = format!("dp-{}", asset.base.name);
         Self::declare_named(
@@ -166,6 +167,7 @@ impl ContentParser {
             units,
             registry,
             None,
+            combat,
         )
     }
 
@@ -178,6 +180,7 @@ impl ContentParser {
         units: Option<&mut UnitWorld>,
         registry: &mut ContentRegistry,
         mut campaign: Option<&mut CampaignContentOwners<'_>>,
+        combat: Option<&mut CombatWorld>,
     ) -> Result<PendingContent, String> {
         let Jval::Object(mut fields) =
             parse_hjson_document(&asset.data).map_err(|error| error.to_string())?
@@ -212,7 +215,10 @@ impl ContentParser {
                 let id = registry
                     .register(ContentType::Block, name)
                     .map_err(|error| error.to_string())?;
-                let reference = super::block_content::install(world, class, id, name);
+                // Constructors publish their base and subtype together. A
+                // rejected constructor must not leave a hole in loader IDs.
+                let reference = super::block_content::install(world, class, id, name, combat)
+                    .inspect_err(|_| registry.remove_last())?;
                 registry.bind_block(reference.clone());
                 asset.content = Some(PatchTarget::Block(reference.clone()));
                 metadata(
@@ -339,7 +345,6 @@ impl ContentParser {
                     "neoplasm" | "NeoplasmUnitType" => NeoplasmUnitType::new(id, name),
                     value => return Err(format!("Invalid unit type: '{value}'")),
                 };
-                value.before_parse();
                 metadata(&mut value.unlockable, asset, origin, &mut fields)?;
                 fields.retain(|(key, _)| key != "type" && key != "template");
                 units.unit_types.insert(id, Arc::new(value));
@@ -421,6 +426,7 @@ impl ContentParser {
         units: Option<&mut UnitWorld>,
         registry: &mut ContentRegistry,
         mut campaign: Option<&mut CampaignContentOwners<'_>>,
+        combat: Option<&mut CombatWorld>,
     ) -> Result<PendingContent, String> {
         let name = file.file_stem().unwrap().to_string_lossy();
         let full_name = format!("{}-{name}", loaded.name);
@@ -566,6 +572,7 @@ impl ContentParser {
             units,
             registry,
             campaign,
+            combat,
         )?;
         if explicit_block_type && registered.is_some() {
             pending.warnings.insert(0, format!("{full_name} re-declares a type and is interpreted as a new block; omit type to override an existing block"));
@@ -583,6 +590,7 @@ impl ContentParser {
         registry: &mut ContentRegistry,
         bundle: Option<&mut crate::ui::Bundle>,
         mut campaign: Option<&mut CampaignContentOwners<'_>>,
+        combat: Option<&mut CombatWorld>,
     ) -> Result<PendingContent, String> {
         if matches!(content_type, ContentType::Planet | ContentType::Sector)
             && matches!(
@@ -601,6 +609,7 @@ impl ContentParser {
                 units,
                 registry,
                 campaign,
+                combat,
             );
         }
         let Some(bundle) = bundle else {
@@ -613,6 +622,7 @@ impl ContentParser {
                 units,
                 registry,
                 campaign,
+                combat,
             );
         };
         let name = file.file_stem().unwrap().to_string_lossy();
@@ -694,7 +704,11 @@ impl ContentParser {
             units.as_deref_mut(),
             registry,
             campaign.as_deref_mut(),
+            combat,
         )?;
+        if let PatchTarget::Block(reference) = &pending.target {
+            super::block_content::environment::localize(world, reference, bundle);
+        }
         // Existing Block metadata was handled by readBundle above. Merely
         // changing speed must not reset a prior mod's localizedName.
         let existing_block = matches!((&existing_block_reference, &pending.target),
@@ -783,6 +797,7 @@ impl ContentParser {
         units: Option<&mut UnitWorld>,
         registry: &mut ContentRegistry,
         mut campaign: Option<&mut CampaignContentOwners<'_>>,
+        combat: Option<&mut CombatWorld>,
     ) -> Result<Vec<String>, String> {
         registry.set_current_mod(Some(mod_name.into()));
         let result = Self::read_definition_fields(
@@ -792,6 +807,7 @@ impl ContentParser {
             &pending.fields,
             registry,
             campaign.as_deref_mut(),
+            combat,
         );
         registry.set_current_mod(None);
         result
@@ -804,10 +820,11 @@ impl ContentParser {
         fields: &[(String, Jval)],
         registry: &ContentRegistry,
         mut campaign: Option<&mut CampaignContentOwners<'_>>,
+        combat: Option<&mut CombatWorld>,
     ) -> Result<Vec<String>, String> {
         match target {
             PatchTarget::Block(reference) => {
-                super::block_content_fields::read_fields(world, reference, fields, registry)
+                super::block_content_fields::read_fields(world, reference, fields, registry, combat)
             }
             PatchTarget::Other(key) => {
                 match key.content_type {
@@ -1016,14 +1033,16 @@ impl ContentParser {
                         .ok_or("Missing team entry owner")??,
                     ContentType::Unit => {
                         let units = units.ok_or("Missing unit owner")?;
-                        let unit = Arc::get_mut(
-                            units
-                                .unit_types
-                                .get_mut(&key.id)
-                                .ok_or("Missing UnitType")?,
-                        )
-                        .ok_or("UnitType has retained owners")?;
-                        Self::read_fields(unit, fields, registry)?;
+                        let unit = units.canonical_unit_type_mut(key.id)?;
+                        unit.before_parse();
+                        if let Some((_, value)) = fields.iter().find(|(name, _)| name == "requirements") {
+                            super::block_content::units::read_unit_requirements(
+                                world, key.id, value, registry,
+                            )?;
+                        }
+                        for field in fields.iter().filter(|(name, _)| name != "requirements") {
+                            Self::read_fields(unit, std::slice::from_ref(field), registry)?;
+                        }
                     }
                     _ => Self::read_fields(
                         definition_mut(world, units, *key, registry)?,
@@ -1865,14 +1884,28 @@ pub(crate) fn definition_mut<'a>(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn initialize(
     world: &mut World,
     mut units: Option<&mut UnitWorld>,
     target: &PatchTarget,
+    registry: &mut ContentRegistry,
+    combat: Option<&CombatWorld>,
+) -> Result<(), String> {
+    initialize_init(world, units.as_deref_mut(), target, registry, combat)?;
+    initialize_post(world, units, target, registry)
+}
+
+pub(crate) fn initialize_post(
+    world: &mut World,
+    units: Option<&mut UnitWorld>,
+    target: &PatchTarget,
     registry: &ContentRegistry,
 ) -> Result<(), String> {
-    initialize_init(world, units.as_deref_mut(), target)?;
     match target {
+        PatchTarget::Block(reference) => {
+            super::block_content::post_init(world, reference, units)?;
+        }
         PatchTarget::Other(key) if key.content_type == ContentType::Weather => registry
             .with_weather_mut(key.id, |weather| weather.unlockable.post_init())
             .ok_or("Missing weather owner")?,
@@ -1888,45 +1921,12 @@ pub(crate) fn initialize_init(
     world: &mut World,
     units: Option<&mut UnitWorld>,
     target: &PatchTarget,
+    registry: &mut ContentRegistry,
+    combat: Option<&CombatWorld>,
 ) -> Result<(), String> {
     let key = match target {
         PatchTarget::Block(reference) => {
-            if world
-                .defense
-                .blocks
-                .get(&reference.object_id())
-                .is_some_and(|definition| {
-                    matches!(
-                        &*definition.borrow(),
-                        crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(_)
-                    )
-                })
-            {
-                let definition = world.defense.blocks[&reference.object_id()].clone();
-                let mut definition = definition.borrow_mut();
-                let crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(config) =
-                    &mut *definition
-                else {
-                    unreachable!()
-                };
-                let block = world.blocks.resolve_mut(reference);
-                config.base.init(block);
-                block.initialize_content(&world.items, &world.liquids, false);
-                if config.elevation < 0.0 {
-                    config.elevation = block.size as f32 / 2.0;
-                }
-                let units = units.unwrap();
-                let unit = std::sync::Arc::get_mut(
-                    units
-                        .unit_types
-                        .get_mut(&config.unit_type.unwrap())
-                        .unwrap(),
-                )
-                .unwrap();
-                config.after_patch(unit);
-                return Ok(());
-            }
-            return super::block_content_init::initialize(world, reference);
+            return super::block_content::initialize(world, reference, units, registry, combat);
         }
         PatchTarget::Other(key) => *key,
     };

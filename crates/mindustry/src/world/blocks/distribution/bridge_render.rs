@@ -1,15 +1,155 @@
 // Source: core/src/mindustry/world/blocks/distribution/ItemBridge.java
 use super::{
+    ItemBridge, ItemBridgeBuild,
+    direction_bridge::bridge_line,
     payload_render::PayloadDrawPhase,
     render::sprite,
     runtime::{LogisticsBlock, LogisticsRuntime, LogisticsState},
 };
 use crate::{
-    arc::{graphics::Color, math::Mathf},
+    TilePosition,
+    arc::{graphics::Color, math::{Angles, Mathf, Vec2}},
     core::World,
-    graphics::{DrawList, Layer, Lod, draw::RegionSource},
-    world::{Building, TILE_SIZE},
+    entities::UnitCombatAccess,
+    graphics::{DrawList, Drawf, Layer, Lod, Pal, draw::RegionSource, drawf::line_poly},
+    world::{Block, Building, TILE_SIZE, blocks::autotiler::direction},
 };
+
+impl ItemBridge {
+    pub fn draw_place(
+        &self,
+        world: &World,
+        access: &UnitCombatAccess<'_>,
+        block: &Block,
+        x: i32,
+        y: i32,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) {
+        let link = self.find_link(world, access, &block.reference(), x, y, None);
+        for dir in 0..4 {
+            bridge_line(draw, Pal::PLACING, x as f32 * TILE_SIZE, y as f32 * TILE_SIZE, direction(dir), self.range);
+        }
+        draw.reset();
+        draw.color = Pal::PLACING;
+        draw.stroke = 1.0;
+        if let Some(link) = link {
+            let tile = world.resolve_tile(&link);
+            let (lx, ly) = (tile.x as i32, tile.y as i32);
+            if (lx - x).abs() + (ly - y).abs() > 1 {
+                let rotation = tile.absolute_relative_to(x, y, world.resolve_block(&tile.block).size) as i32;
+                let width = if lx == x { TILE_SIZE } else { (lx - x).abs() as f32 * TILE_SIZE - TILE_SIZE };
+                let height = if ly == y { TILE_SIZE } else { (ly - y).abs() as f32 * TILE_SIZE - TILE_SIZE };
+                let left = (x + lx) as f32 / 2.0 * TILE_SIZE - width / 2.0;
+                let bottom = (y + ly) as f32 / 2.0 * TILE_SIZE - height / 2.0;
+                draw.rect(left, bottom, width, draw.stroke);
+                draw.rect(left, bottom + height, width, -draw.stroke);
+                draw.rect(left + width, bottom, -draw.stroke, height);
+                draw.rect(left, bottom, draw.stroke, height);
+                let [dx, dy] = direction(rotation);
+                sprite(
+                    regions, draw, "bridge-arrow",
+                    tile.worldx() + dx as f32 * TILE_SIZE,
+                    tile.worldy() + dy as f32 * TILE_SIZE,
+                    rotation as f32 * 90.0,
+                );
+            }
+        }
+        draw.reset();
+    }
+}
+
+impl ItemBridgeBuild {
+    pub fn draw_select(
+        &self,
+        config: &ItemBridge,
+        world: &World,
+        building: &Building,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) {
+        if config.link_valid(world, building.tile, self.link, true) {
+            self.draw_input(config, world, building, self.link, regions, draw);
+        }
+        for &incoming in &self.incoming {
+            self.draw_input(config, world, building, incoming, regions, draw);
+        }
+        draw.reset();
+    }
+
+    fn draw_input(
+        &self,
+        config: &ItemBridge,
+        world: &World,
+        building: &Building,
+        position: TilePosition,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) {
+        if !config.link_valid(world, building.tile, position, false) {
+            return;
+        }
+        let tile = world.resolve_tile(building.tile_ref());
+        let other = world.tile_at(position).unwrap();
+        let block = world.resolve_block(&tile.block);
+        let other_block = world.resolve_block(&other.block);
+        let linked = position == self.link;
+        let (tx, ty) = (tile.drawx(block), tile.drawy(block));
+        let (ox, oy) = (other.drawx(other_block), other.drawy(other_block));
+        let mut offset = Vec2::ZERO;
+        offset.trns(Angles::angle_between(tx, ty, ox, oy), 2.0);
+        let phase = if linked { 100.0 } else { 0.0 };
+        let alpha = (phase - (world.time * 2.0) % 100.0).abs() / 100.0;
+        let rotation = if linked {
+            tile.absolute_relative_to(other.x as i32, other.y as i32, block.size)
+        } else {
+            other.absolute_relative_to(tile.x as i32, tile.y as i32, other_block.size)
+        };
+        let from = [tx + offset.x, ty + offset.y];
+        let to = [ox - offset.x, oy - offset.y];
+        draw.color = Pal::GRAY;
+        draw.stroke = 2.5;
+        line_poly(draw, ox, oy, 4, 2.0, 0.0);
+        draw.line(from, to);
+
+        let color = if linked { Pal::PLACE } else { Pal::ACCENT };
+        draw.color = color;
+        draw.stroke = 1.0;
+        draw.line(from, to);
+        line_poly(draw, ox, oy, 4, 2.0, 0.0);
+        draw.mix = color;
+        draw.color = Color::WHITE;
+        sprite(
+            regions, draw, &format!("{}-arrow", block.name),
+            Mathf::lerp(ox, tx, alpha), Mathf::lerp(oy, ty, alpha), rotation as f32 * 90.0,
+        );
+        draw.mix = Color::CLEAR;
+    }
+
+    pub fn draw_configure(&self, config: &ItemBridge, world: &World, building: &Building, draw: &mut DrawList) {
+        let size = world.resolve_block(&building.block).size;
+        Drawf::select(draw, building.x, building.y, size as f32 * TILE_SIZE / 2.0 + 2.0, Pal::ACCENT);
+        for distance in 1..=config.range {
+            for dir in 0..4 {
+                let [dx, dy] = direction(dir);
+                let Some(other) = world.tile(building.tile_x() + dx * distance, building.tile_y() + dy * distance) else {
+                    continue;
+                };
+                if config.link_valid(world, building.tile, other.pos(), true) {
+                    let block = world.resolve_block(&other.block);
+                    let linked = other.pos() == self.link;
+                    let pulse = if linked { 0.0 } else { Mathf::absin(world.time, 4.0, 1.0) };
+                    Drawf::select(
+                        draw, other.drawx(block), other.drawy(block),
+                        block.size as f32 * TILE_SIZE / 2.0 + 2.0 + pulse,
+                        if linked { Pal::PLACE } else { Pal::BREAK_INVALID },
+                    );
+                }
+            }
+        }
+    }
+}
+
 impl LogisticsRuntime {
     pub fn draw_item_bridge(
         world: &World,
@@ -57,11 +197,15 @@ impl LogisticsRuntime {
             (LogisticsBlock::LiquidBridge(config), LogisticsState::LiquidBridge(state)) => {
                 (&config.bridge, state)
             }
-            (LogisticsBlock::DuctBridge(config), LogisticsState::DuctBridge(_)) => {
+            (LogisticsBlock::DirectionBridge(config), LogisticsState::DirectionBridge(_))
+            | (
+                LogisticsBlock::DuctBridge(super::DuctBridge { bridge: config, .. }),
+                LogisticsState::DuctBridge(_),
+            ) => {
                 return draw_direction_bridge(
                     world,
                     build,
-                    &config.bridge,
+                    config,
                     None,
                     regions,
                     draw,
@@ -229,17 +373,7 @@ fn draw_direction_bridge(
     if !phase.dynamic() {
         return true;
     }
-    let [dx, dy] = crate::world::blocks::autotiler::direction(build.rotation);
-    let link = (1..=config.range).find_map(|distance| {
-        world
-            .build(
-                build.tile_x() + dx * distance,
-                build.tile_y() + dy * distance,
-            )
-            .filter(|other| other.block == build.block && other.team == build.team)
-            .map(|other| other.tile)
-    });
-    if let Some(link) = link {
+    if let Some(link) = config.find_link_building(world, build) {
         let other = world.build_at(link).unwrap();
         draw.z = Layer::POWER - 1.0;
         draw.color.a = opacity;

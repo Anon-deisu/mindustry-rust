@@ -7,6 +7,7 @@ use mindustry::{
     ctype::ModOrigin,
     graphics::{Pal, unit_icons::RgbaImage},
     modding::mods::Mods,
+    world::blocks::environment::{EnvironmentBlock, Floor, OreBlock},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -218,6 +219,36 @@ pub(crate) fn create_block_icons(
     packer: &mut impl ContentIconPacker,
     linear: bool,
 ) -> Result<(), Box<dyn Error>> {
+    let block = world.resolve_block(reference);
+    if block.kind == mindustry::world::BlockKind::OreBlock {
+        for variant in 1..=block.variants {
+            let name = format!("{}{variant}", block.name);
+            let source = if packer.has_region(&name) {
+                packer.pixels(&name)?
+            } else {
+                let id = block
+                    .item_drop
+                    .ok_or_else(|| format!("{} must have an item drop!", block.name))?;
+                let item = &world.items[id as usize];
+                packer.pixels(&format!("{}{variant}", item.name))?
+            };
+            let image = OreBlock::create_icon(&source)?;
+            let full = (variant == 1).then(|| image.clone());
+            packer.add(IconPage::Environment, name, image)?;
+            if let Some(full) = full {
+                packer.add(IconPage::Main, format!("block-{}-full", block.name), full)?;
+            }
+        }
+        return Ok(());
+    }
+    if let Some(definition) = world.environment.definitions.get(&reference.object_id())
+        && let EnvironmentBlock::ShallowLiquid(shallow) = &*definition.borrow()
+    {
+        for (name, image) in shallow.create_icons(block, world, |name| packer.pixels(name))? {
+            packer.add(IconPage::Environment, name, image)?;
+        }
+        return Ok(());
+    }
     if !world.resolve_block(reference).synthetic() {
         let pixels = packer.pixels(
             &world
@@ -311,6 +342,27 @@ pub(crate) fn create_block_icons(
             }
         }
         packer.add(IconPage::Main, format!("block-{}-full", block.name), image)?;
+    }
+    // Floor.createIcons follows Block.createIcons. Unlike the vanilla tool,
+    // runtime floors may supply their own edge stencil.
+    if let Some(floor) = world.floor(reference)
+        && &floor.blend_group == reference
+    {
+        let edge = format!("{}-edge", block.name);
+        if !packer.has_region(&edge) {
+            let base = packer.pixels(&icons[0].name)?;
+            let stencil = format!("{}-edge-stencil", block.name);
+            let stencil = if packer.has_region(&stencil) {
+                packer.pixels(&stencil)?
+            } else {
+                packer.pixels("edge-stencil")?
+            };
+            packer.add(
+                IconPage::Environment,
+                edge,
+                Floor::create_edge(&base, &stencil),
+            )?;
+        }
     }
     Ok(())
 }
@@ -443,13 +495,14 @@ impl Renderer {
         if tasks == 0 {
             return Ok(());
         }
+        let mut base_environment = HashSet::new();
         if !self.packed_atlas && !self.base_generated {
             let before: HashSet<_> = self.regions.keys().cloned().collect();
             self.prepare_units(&mut units.unit_types)?;
             self.prepare_content_icons(world, &units.status_effects)?;
             // This call is the standalone equivalent of the original build-time
             // base atlas generator; no mod sprite has been overlaid yet.
-            for missing in self.prepare_base_blocks(world, assets)? {
+            for missing in self.prepare_blocks_phase(world, assets, Some(&mut base_environment))? {
                 eprintln!("[Icons] {missing}");
             }
             let mut generated: Vec<_> = self
@@ -486,6 +539,8 @@ impl Renderer {
                     .iter()
                     .find(|(image, _)| *image == region.image)
                     .map_or(IconPage::Main, |(_, p)| *p)
+            } else if base_environment.contains(name) {
+                IconPage::Environment
             } else if region.image.to_string_lossy().starts_with("generated:")
                 && ((name.ends_with("-ui")
                     && ["block-", "unit-", "item-", "liquid-", "status-"]
@@ -587,12 +642,14 @@ impl Renderer {
                 .unwrap()
                 .meta
                 .pregenerated;
-            world.blocks[index].load_icon(&Shadow {
+            let shadow = Shadow {
                 packers: &packers,
                 atlas: self,
-            });
+            };
+            let reference = world.blocks.current_ref(index as mindustry::ContentId);
+            Self::load_block_regions(world, &reference, &shadow);
+            world.blocks[index].load_icon(&shadow);
             if world.blocks[index].generate_icons && !pregenerated {
-                let reference = world.blocks.current_ref(index as mindustry::ContentId);
                 create_block_icons(
                     world,
                     &reference,

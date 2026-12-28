@@ -21,8 +21,7 @@ pub struct BeamDrill {
     pub optional_boost_intensity: f32,
     pub drill_multipliers: BTreeMap<ContentId, f32>,
     pub blocked_item: Option<ContentId>,
-    pub blocked_items_declared: bool,
-    pub blocked_items: Vec<ContentId>,
+    pub blocked_items: Option<Vec<ContentId>>,
     pub glow_intensity: f32,
     pub pulse_intensity: f32,
     pub glow_scl: f32,
@@ -60,8 +59,7 @@ impl BeamDrill {
             optional_boost_intensity: 2.5,
             drill_multipliers: BTreeMap::new(),
             blocked_item: None,
-            blocked_items_declared: false,
-            blocked_items: Vec::new(),
+            blocked_items: None,
             glow_intensity: 0.2,
             pulse_intensity: 0.07,
             glow_scl: 3.0,
@@ -85,11 +83,7 @@ impl BeamDrill {
         }
     }
     pub fn init_blocked_items(&mut self) {
-        super::drill::init_blocked_items(
-            self.blocked_item,
-            self.blocked_items_declared,
-            &mut self.blocked_items,
-        );
+        super::drill::init_blocked_items(self.blocked_item, &mut self.blocked_items);
     }
     pub fn get_drill_time(&self, item: Option<ContentId>) -> f32 {
         let multiplier = match item.and_then(|item| self.drill_multipliers.get(&item)) {
@@ -139,7 +133,10 @@ impl BeamDrill {
                     if world.solid(tile.x as i32, tile.y as i32) {
                         if let Some(item) = wall_drop(world, tile) {
                             if world.items[item as usize].hardness <= self.tier
-                                && !self.blocked_items.contains(&item)
+                                && self
+                                    .blocked_items
+                                    .as_ref()
+                                    .is_none_or(|blocked| !blocked.contains(&item))
                             {
                                 scan.facing_amount += 1;
                                 if scan.last_item.is_some() && scan.last_item != Some(item) {

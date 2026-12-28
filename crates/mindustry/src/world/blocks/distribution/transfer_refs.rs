@@ -179,19 +179,19 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
             .collect()
     }
     fn facing_direction(&self, source: RefKey, destination: RefKey) -> i32 {
-        let source = self.building(source);
-        let destination = self.building(destination);
-        edges::get_facing_edge(
-            &self.world.tiles,
-            self.world.resolve_block(&source.block).size,
-            source.tile_x(),
-            source.tile_y(),
-            destination.tile_x(),
-            destination.tile_y(),
+        let source = self.world.resolve_tile(self.building(source).tile_ref());
+        let destination = self
+            .world
+            .resolve_tile(self.building(destination).tile_ref());
+        edges::get_facing_edge_tile(self.world, source, destination)
+            .relative_to(destination.x as i32, destination.y as i32) as i32
+    }
+    fn relative_to_edge(&self, destination: RefKey, source: RefKey) -> i32 {
+        super::DirectionBridge::relative_to_edge(
+            self.world,
+            self.building(destination),
+            self.building(source),
         )
-        .map_or(-1, |tile| {
-            tile.relative_to(destination.tile_x(), destination.tile_y()) as i32
-        })
     }
     fn accept_item(
         &self,
@@ -678,7 +678,7 @@ pub fn handle_item_ref(
             }
         }
         ItemHandler::State => {
-            let (facing, relative, source_tile) = {
+            let (direction, source_tile) = {
                 let view = TransferView::new(
                     world,
                     access,
@@ -686,11 +686,16 @@ pub fn handle_item_ref(
                     detached_building.as_deref(),
                 );
                 let from = view.capture(source);
-                (
-                    view.facing_direction(from, view.capture(destination)),
-                    view.relative_direction(from, view.capture(destination)),
-                    view.building(from).tile,
-                )
+                let to = view.capture(destination);
+                let direction = match view.state(to).unwrap() {
+                    LogisticsState::Duct(_) => view.relative_to_edge(to, from),
+                    LogisticsState::Conveyor(_) => view.facing_direction(from, to),
+                    LogisticsState::DuctJunction(_) | LogisticsState::Junction(_) => {
+                        view.relative_direction(from, to)
+                    }
+                    _ => -1,
+                };
+                (direction, view.building(from).tile)
             };
             let time = world.time;
             let timers = world.timers.clone();
@@ -715,26 +720,26 @@ pub fn handle_item_ref(
                         });
                     }
                     LogisticsState::Conveyor(state) => {
-                        state.handle_item_building(building, facing, item)
+                        state.handle_item_building(building, direction, item)
                     }
                     LogisticsState::Router(state) => {
                         state.handle_item_building(building, source_tile, item)
                     }
                     LogisticsState::Duct(state) => {
-                        state.handle_item_building(building, facing, item)
+                        state.handle_item_building(building, direction, item)
                     }
                     LogisticsState::DuctRouter(state) => state.handle_item_building(building, item),
                     LogisticsState::StackRouter(state) => {
                         state.router.handle_item_building(building, item)
                     }
                     LogisticsState::DuctJunction(state) => {
-                        state.handle_item_building(building, relative, item)
+                        state.handle_item_building(building, direction, item)
                     }
                     LogisticsState::OverflowDuct(state) => {
                         state.handle_item_building(building, item)
                     }
                     LogisticsState::Junction(state) => {
-                        state.handle_item_direction(relative, item, time)
+                        state.handle_item_direction(direction, item, time)
                     }
                     _ => building.handle_item(item),
                 },
@@ -973,20 +978,10 @@ pub fn dump_accumulate_ref(
 impl BridgeWorldView<RefKey> for TransferView<'_, '_> {
     fn bridge_definition(&self, key: RefKey) -> Option<std::cell::Ref<'_, super::ItemBridge>> {
         let definition = self.world.logistics.definition(&self.building(key).block)?;
-        std::cell::Ref::filter_map(definition, |definition| match definition {
-            LogisticsBlock::ItemBridge(config) => Some(config),
-            LogisticsBlock::BufferedItemBridge(config) => Some(&config.bridge),
-            LogisticsBlock::LiquidBridge(config) => Some(&config.bridge),
-            _ => None,
-        })
-        .ok()
+        std::cell::Ref::filter_map(definition, LogisticsBlock::item_bridge).ok()
     }
     fn bridge_state(&self, key: RefKey) -> Option<&super::ItemBridgeBuild> {
-        match self.state(key)? {
-            LogisticsState::ItemBridge(state) | LogisticsState::LiquidBridge(state) => Some(state),
-            LogisticsState::BufferedItemBridge(state) => Some(&state.bridge),
-            _ => None,
-        }
+        self.state(key)?.item_bridge()
     }
     fn bridge_at(&self, tile: TilePosition) -> Option<RefKey> {
         self.tile_key(tile)
@@ -1052,6 +1047,58 @@ mod tests {
         entities::UnitWorld,
         world::{BlockClass, BlockStore, Definition, blocks::production::Separator},
     };
+
+    #[test]
+    fn conveyor_and_duct_keep_relative_minus_one_for_self_input() {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let belt = blocks.declare(Block::new(1, "belt"), BlockClass::Conveyor);
+        let duct = blocks.declare(Block::new(2, "duct"), BlockClass::Duct);
+        let mut world = World::new(blocks, 1, 0);
+        world.resize(2, 1);
+        world.register_logistics_block(&belt, LogisticsBlock::Conveyor(Default::default()));
+        world.register_logistics_block(&duct, LogisticsBlock::Duct(Default::default()));
+        let mut units = UnitWorld::new(
+            world.sync_entities.clone(),
+            world.draw_entities.clone(),
+            std::array::from_fn(|_| Default::default()),
+            0,
+        );
+        let access = UnitCombatAccess::new(&mut units);
+        let rules = crate::game::Rules::default();
+        for (x, reference, expected) in [
+            (0, belt, [true, false, true, false]),
+            (1, duct, [true, false, true, true]),
+        ] {
+            let block = world.blocks.resolve(&reference);
+            let mut building = Building::new(block, 1, (1, 0), 0);
+            building.set_id(x + 1);
+            let tile = world.tiles.getn_mut(x, 0);
+            tile.block = reference;
+            tile.build = Some(building.object_ref());
+            building.set_tile(tile, block, 0);
+            world.buildings.insert(building.id, building);
+            world.initialize_new_logistics_state_for(x + 1);
+            for (rotation, accepted) in expected.into_iter().enumerate() {
+                world.build_mut(x, 0).unwrap().rotation = rotation as i32;
+                let view = TransferView::new(&world, &access, None, None);
+                let building = world.build(x, 0).unwrap();
+                let key = view.capture(&building.reference);
+                assert_eq!(view.relative_to_edge(key, key), -1);
+                assert_eq!(
+                    view.accept_item(key, key, 0, ItemContext { rules: &rules }),
+                    accepted
+                );
+                assert_eq!(
+                    view.state(key)
+                        .unwrap()
+                        .payload_accept_item(&world, building, 0, ItemContext { rules: &rules })
+                        .unwrap(),
+                    accepted,
+                );
+            }
+        }
+    }
 
     #[test]
     fn separator_dump_obeys_the_live_block_filter_without_fixed_item_stacks() {

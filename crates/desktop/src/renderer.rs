@@ -1763,37 +1763,73 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         world: &mut mindustry::core::World,
         assets: &Path,
     ) -> Result<Vec<mindustry::graphics::block_icons::MissingIconRegion>, Box<dyn Error>> {
-        self.prepare_blocks_phase(world, assets, false)
+        self.prepare_blocks_phase(world, assets, None)
     }
-    fn prepare_base_blocks(
-        &mut self,
+    /// Client-only Block.load overrides shared by the startup atlas, the Mods
+    /// shadow atlas and DataPatcher's replacement content.
+    pub(crate) fn load_block_regions(
         world: &mut mindustry::core::World,
-        assets: &Path,
-    ) -> Result<Vec<mindustry::graphics::block_icons::MissingIconRegion>, Box<dyn Error>> {
-        self.prepare_blocks_phase(world, assets, true)
+        reference: &mindustry::ctype::ContentRef,
+        regions: &impl RegionSource,
+    ) {
+        use mindustry::world::blocks::distribution::runtime::LogisticsBlock;
+        let block = world.blocks.resolve_mut(reference);
+        world.environment.load(block, regions);
+        if let Some(LogisticsBlock::DuctJunction(duct)) =
+            world.logistics.definition(reference).as_deref()
+        {
+            duct.load(block);
+        }
     }
     fn prepare_blocks_phase(
         &mut self,
         world: &mut mindustry::core::World,
         assets: &Path,
-        base_only: bool,
+        base_environment: Option<&mut std::collections::HashSet<String>>,
     ) -> Result<Vec<mindustry::graphics::block_icons::MissingIconRegion>, Box<dyn Error>> {
+        let base_only = base_environment.is_some();
         let mut missing = Vec::new();
         if !self.packed_atlas && !self.base_generated {
+            use mindustry::{
+                graphics::unit_icons::RgbaImage,
+                world::blocks::environment::{EnvironmentRuntime, tiles_generator::LAYOUT_PNG},
+            };
             for (name, image) in mindustry::graphics::crack_generator::generate_cracks() {
                 self.register_rgba(&name, image.width, image.height, &image.pixels)?;
             }
-            let source_images = mindustry::world::blocks::environment::runtime::EnvironmentRuntime::generate_source_images(
-            world, |name| self.source_images.get(name).cloned(),
-        )?;
-            for (name, image) in source_images.images {
+            let layout = image::load_from_memory(LAYOUT_PNG)?.into_rgba8();
+            let layout = RgbaImage {
+                width: layout.width(),
+                height: layout.height(),
+                pixels: layout.into_raw(),
+            };
+            let source_images =
+                EnvironmentRuntime::generate_source_images(world, &layout, |name| {
+                    self.source_images.get(name).cloned()
+                })?;
+            missing.extend(source_images.missing);
+            // Raw autotile sheets are packer inputs, never atlas regions.
+            self.atlas_order
+                .retain(|name| !source_images.autotile_sources.contains(name));
+            for name in source_images.autotile_sources {
+                self.source_images.remove(&name);
+                let region = self.regions.remove(&name).unwrap();
+                if let Some(texture) = self.textures.remove(&region.image) {
+                    unsafe { self.gl.delete_texture(texture.id) };
+                }
+            }
+            if let Some(names) = base_environment {
+                names.extend(source_images.images.iter().map(|(name, _)| name.clone()));
+            }
+            for (name, image) in source_images.images.into_iter().chain(source_images.icons) {
                 self.register_rgba(&name, image.width, image.height, &image.pixels)?;
-                self.source_images.insert(name, image);
             }
             let mut generated = Vec::new();
             let mut colors = Vec::new();
             for block in world.blocks.active() {
-                if !block.generate_icons
+                // Generators skips ores in block-icons, including block_colors.
+                if block.kind == mindustry::world::BlockKind::OreBlock
+                    || !block.generate_icons
                     || matches!(
                         block.minfo.origin,
                         Some(mindustry::ctype::ModOrigin::Mod { .. })
@@ -1853,7 +1889,8 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             }
         }
         world.color_mapper.load(&world.blocks);
-        world.blocks.for_each_active_mut(|block| {
+        for index in 0..world.blocks.len() {
+            let block = &mut world.blocks[index];
             if !base_only
                 || !matches!(
                     block.minfo.origin,
@@ -1861,8 +1898,10 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                 )
             {
                 block.load_icon(self);
+                let reference = block.reference();
+                Self::load_block_regions(world, &reference, self);
             }
-        });
+        }
         // Original drawer load resolves newly packed outline/name regions.
         mindustry::world::blocks::production::runtime::ProductionRuntime::load(world, self);
         mindustry::world::blocks::defense::runtime::DefenseRuntime::load_drawers(world, self);
@@ -1894,52 +1933,6 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             self.gl
                 .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, filter as i32);
         }
-    }
-
-    pub fn prepare_world(&mut self, world: &mindustry::core::World) -> Result<(), Box<dyn Error>> {
-        for block in world.blocks.active() {
-            let Some(floor) = world.floor(&block.reference()) else {
-                continue;
-            };
-            let name = &block.name;
-            let edge_name = format!("{name}-edge");
-            if floor.blend_group != block.reference()
-                || !block.generate_icons
-                || self.regions.contains_key(&edge_name)
-            {
-                continue;
-            }
-            let icon = if block.variants > 0 {
-                format!("{name}1")
-            } else {
-                name.clone()
-            };
-            let icon = if self.regions.contains_key(&icon) {
-                icon
-            } else if self.regions.contains_key(name) {
-                name.clone()
-            } else {
-                continue;
-            };
-            let stencil_name = format!("{name}-edge-stencil");
-            let stencil = if self.regions.contains_key(&stencil_name) {
-                &stencil_name
-            } else {
-                "edge-stencil"
-            };
-            let base = &self.source_images[&icon];
-            let stencil = &self.source_images[stencil];
-            let pixels = mindustry::graphics::floor_renderer::FloorRenderer::create_edge_pixels(
-                &base.pixels,
-                base.width,
-                base.height,
-                &stencil.pixels,
-                stencil.width,
-                stencil.height,
-            );
-            self.register_rgba(&edge_name, stencil.width, stencil.height, &pixels)?;
-        }
-        Ok(())
     }
 
     fn command(&mut self, command: &DrawCommand) -> Result<(), Box<dyn Error>> {

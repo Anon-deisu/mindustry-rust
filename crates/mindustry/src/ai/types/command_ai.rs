@@ -17,7 +17,7 @@ use crate::{
         },
     },
     game::{Rules, Team, Teams},
-    type_::{ControllerFactory, UnitEntityKind, UnitType},
+    type_::{ControllerFactory, UnitType},
     world::{Building, edges, meta::BuildVisibility},
 };
 
@@ -97,6 +97,7 @@ pub trait CommandBehavior {
     fn command_target(&mut self, _target: CommandTarget) {}
     fn visit_target_refs(&self, visitor: &mut dyn FnMut(&WeaponTargetRef));
     fn visit_building_refs(&self, visitor: &mut dyn FnMut(&crate::world::BuildingRef));
+    fn builder(&self) -> Option<&super::BuilderAI>;
 }
 
 /// Concrete world operations are provided by the canonical runtime. This trait
@@ -155,7 +156,8 @@ pub trait CommandContext {
         building: EntityId,
         whole_building: bool,
     ) -> Result<(), CommandError>;
-    fn drop_payload(
+    fn payload_dropped(&mut self, carrier: &mut Unit) -> Result<(), CommandError>;
+    fn unload_payload(
         &mut self,
         carrier: &mut Unit,
         definition: &UnitType,
@@ -166,6 +168,13 @@ pub trait CommandContext {
         building: &crate::world::BuildingRef,
     ) -> Result<Option<crate::world::BuildingRef>, CommandError>;
     fn ground_stuck(&mut self, unit: &Unit, radius: f32);
+    fn update_builder(
+        &mut self,
+        builder: &mut super::BuilderAI,
+        unit: &mut Unit,
+        definition: &UnitType,
+        stances: Option<&StanceBits>,
+    ) -> Result<(), CommandError>;
     fn transfer_mined_items(
         &mut self,
         unit: &mut Unit,
@@ -598,23 +607,16 @@ impl CommandAI {
         }
         Ok(())
     }
-    fn payload_capable(definition: &UnitType) -> bool {
-        matches!(
-            definition.constructor,
-            UnitEntityKind::Payload | UnitEntityKind::BuildingTetherPayload
-        )
-    }
-
     pub fn default_behavior(
         &mut self,
         unit: &mut Unit,
         definition: &UnitType,
         context: &mut dyn CommandContext,
     ) -> Result<CommandUpdate, CommandError> {
-        if !context.network_client() && Self::payload_capable(definition) {
+        if !context.network_client() && unit.is_payload_carrier() {
             self.payload_pickup_cooldown -= context.ai().delta;
             if self.command == Some(UnitCommand::UNLOAD_PAYLOAD) && unit.has_payload() {
-                context.drop_payload(unit, definition)?;
+                context.payload_dropped(unit)?;
             }
             if self.command == Some(UnitCommand::LOAD_UNITS) {
                 self.try_pickup_unit(unit, definition, context)?;
@@ -1046,7 +1048,7 @@ impl CommandAI {
         }
         if !context.network_client()
             && self.command == Some(UnitCommand::LOOP_PAYLOAD)
-            && Self::payload_capable(definition)
+            && unit.is_payload_carrier()
         {
             if self.transfer_state == TransferState::None {
                 self.transfer_state = if unit.has_payload() {
@@ -1063,7 +1065,7 @@ impl CommandAI {
                     let mut previous = None;
                     while unit.has_payload() && previous != Some(unit.payloads.len()) {
                         previous = Some(unit.payloads.len());
-                        context.drop_payload(unit, definition)?;
+                        context.payload_dropped(unit)?;
                     }
                     if unit.has_payload() {
                         return Ok(());

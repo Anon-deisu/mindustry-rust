@@ -865,7 +865,7 @@ pub fn item_bridge(
     use crate::arc::math::Mathf;
     let time = world.time;
     if block_unit_world::resolve_building_mut(world, access, source, None, None).timer(
-        super::super::ItemBridge::TIMER_CHECK_MOVED,
+        config().timer_check_moved as usize,
         30.0,
         time,
     ) {
@@ -978,11 +978,15 @@ pub fn item_bridge(
                 .accept(item, time);
         }
         let scale = building(world, access, source).time_scale;
+        let (speed, timer_accept) = {
+            let config = buffered_config();
+            (config.speed, config.timer_accept as usize)
+        };
         let item = buffered_state_mut(world, access, source)
             .buffer
-            .poll(buffered_config().speed / scale, time);
+            .poll(speed / scale, time);
         if block_unit_world::resolve_building_mut(world, access, source, None, None).timer(
-            super::super::BufferedItemBridgeBuild::TIMER_ACCEPT,
+            timer_accept,
             4.0 / scale,
             time,
         ) && let Some(item) = item.filter(|item| *item != -1)

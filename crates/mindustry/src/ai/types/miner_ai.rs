@@ -1,8 +1,8 @@
 // Source: core/src/mindustry/ai/types/MinerAI.java
-use super::AiContext;
+use super::command_ai::{CommandContext, CommandError};
 use crate::{
     ContentId, TilePosition,
-    ai::unit_stance::{StanceBits, UnitStance, UnitStances},
+    ai::unit_stance::{StanceBits, UnitStance},
     arc::math::Vec2,
     entities::{
         comp::{miner_comp::core_accept_stack, unit_comp::Unit},
@@ -54,9 +54,10 @@ impl MinerAI {
         &mut self,
         unit: &mut Unit,
         definition: &UnitType,
-        context: &AiContext<'_>,
-        command_stances: Option<(&StanceBits, &UnitStances)>,
-    ) -> Option<MinerTransfer> {
+        host: &mut dyn CommandContext,
+        stances: Option<&StanceBits>,
+    ) -> Result<(), CommandError> {
+        let context = &host.ai();
         let world = context.world;
         let core =
             context
@@ -64,7 +65,7 @@ impl MinerAI {
                 .teams
                 .closest_core(unit.x, unit.y, unit.team, world, context.units);
         if !unit.can_mine_any(definition, &context.state.rules) || core.is_none() {
-            return None;
+            return Ok(());
         }
         let core = core.unwrap();
         if !unit.valid_mine(
@@ -75,9 +76,9 @@ impl MinerAI {
         ) {
             unit.mine_tile = None;
         }
-        let mut transfer = None;
         if self.mining {
             if self.base.timer_get(1, context.time, 240.0) || self.target_item.is_none() {
+                let command_stances = stances.map(|bits| (bits, host.stances()));
                 let available = |item: ContentId| {
                     ((definition.mine_floor && world.block_indexer.has_ore(item))
                         || (definition.mine_walls && world.block_indexer.has_wall_ore(item)))
@@ -126,7 +127,7 @@ impl MinerAI {
             }) {
                 unit.clear_item();
                 unit.mine_tile = None;
-                return None;
+                return Ok(());
             }
             if unit.stack.amount >= definition.item_capacity
                 || self
@@ -173,8 +174,9 @@ impl MinerAI {
             unit.mine_tile = None;
             if unit.stack.amount == 0 {
                 self.mining = true;
-                return None;
+                return Ok(());
             }
+            let core_position = Vec2::new(core.x, core.y);
             if unit.within(core.x, core.y, definition.range) {
                 if core_accept_stack(
                     world,
@@ -187,27 +189,31 @@ impl MinerAI {
                     Some(unit),
                 ) > 0
                 {
-                    transfer = Some(MinerTransfer {
+                    let transfer = MinerTransfer {
                         building: core.object_ref(),
                         item: unit.stack.item,
                         amount: unit.stack.amount,
                         x: unit.x,
                         y: unit.y,
-                    });
+                    };
+                    host.transfer_mined_items(unit, transfer)?;
                 }
                 unit.clear_item();
                 self.mining = true;
             }
+            let context = &host.ai();
             self.base.circle(
                 unit,
                 definition,
-                Vec2::new(core.x, core.y),
+                core_position,
                 definition.range / 1.8,
                 self.base.pref_speed(unit, definition, context),
                 context.delta,
             );
         }
         if !definition.flying {
+            let context = &host.ai();
+            let world = context.world;
             let air = world.block_ref(crate::content::Blocks::AIR);
             let floor_ref = world
                 .tile_world(unit.x, unit.y)
@@ -228,7 +234,7 @@ impl MinerAI {
                 context.delta,
             );
         }
-        transfer
+        Ok(())
     }
 }
 fn least_item(

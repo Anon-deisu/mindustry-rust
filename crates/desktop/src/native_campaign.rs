@@ -45,7 +45,6 @@ use std::{
     cell::{Cell, RefCell},
     io,
     rc::Rc,
-    time::{Duration, Instant},
 };
 
 enum SectorListener {
@@ -54,10 +53,6 @@ enum SectorListener {
 }
 
 enum CampaignTask {
-    Play {
-        origin: Option<SectorId>,
-        sector: SectorId,
-    },
     HidePlanet,
     LaunchFrom {
         from: SectorId,
@@ -78,15 +73,9 @@ enum CampaignTask {
     Accelerator(AcceleratorTransition),
 }
 
-struct TimedCampaignTask {
-    execute_at: Instant,
-    task: CampaignTask,
-}
-
 #[derive(Default)]
 pub(super) struct NativeCampaignState {
     pub(super) loader: Option<SectorLoader>,
-    tasks: Vec<TimedCampaignTask>,
     listener: Option<SectorListener>,
     high_score: Rc<Cell<bool>>,
 }
@@ -710,10 +699,7 @@ impl super::Application {
     }
 
     fn schedule_campaign(&mut self, delay: f32, task: CampaignTask) {
-        self.native_campaign.tasks.push(TimedCampaignTask {
-            execute_at: Instant::now() + Duration::from_millis(((delay / 60.0) * 1000.0) as u64),
-            task,
-        });
+        self.run_native_after(delay, move |app| app.run_campaign_task(task));
     }
 
     /// Source UI.loadAnd makes the loading fragment visible seven ticks before executing Control.
@@ -722,12 +708,13 @@ impl super::Application {
         origin: Option<SectorId>,
         sector: SectorId,
     ) -> io::Result<()> {
-        self.ui.loading.show("@loading");
-        self.schedule_campaign(7.0, CampaignTask::Play { origin, sector });
+        self.load_and("@loading", move |app| {
+            app.execute_campaign_sector(origin, sector)
+        });
         Ok(())
     }
 
-    fn update_campaign_building_actions(&mut self) {
+    pub(super) fn update_campaign_building_actions(&mut self) {
         let Some(reference) = self.ui.config.campaign_building().cloned() else {
             return;
         };
@@ -758,94 +745,74 @@ impl super::Application {
         self.ui.config.set_campaign_actions(&reference, actions);
     }
 
-    /// Run on the application clock, including while a modal dialog pauses simulation.
-    pub(super) fn update_native_campaign(&mut self, _delta: f32) -> io::Result<()> {
-        self.update_campaign_building_actions();
-        let now = Instant::now();
-        let mut ready = Vec::new();
-        let mut index = 0;
-        while index < self.native_campaign.tasks.len() {
-            if self.native_campaign.tasks[index].execute_at <= now {
-                ready.push(self.native_campaign.tasks.remove(index).task);
-            } else {
-                index += 1;
+    fn run_campaign_task(&mut self, task: CampaignTask) -> io::Result<()> {
+        match task {
+            CampaignTask::HidePlanet => self.ui.planet_dialog.play_completed(),
+            CampaignTask::LaunchFrom { from, to, core } => {
+                if self.planets.all[from.planet as usize].sectors[from.id as usize]
+                    .is_being_played(&self.logic.state, self.logic.network_client)
+                {
+                    self.show_campaign_core_launch(from, to, core)?;
+                } else {
+                    self.schedule_campaign(9.0, CampaignTask::ShowLaunch { from, to, core });
+                    self.play_campaign_sector(Some(from), from)?;
+                }
             }
-        }
-        for task in ready {
-            match task {
-                CampaignTask::Play { origin, sector } => {
-                    self.execute_campaign_sector(origin, sector)?;
-                    self.ui.loading.hide();
-                }
-                CampaignTask::HidePlanet => self.ui.planet_dialog.play_completed(),
-                CampaignTask::LaunchFrom { from, to, core } => {
-                    if self.planets.all[from.planet as usize].sectors[from.id as usize]
-                        .is_being_played(&self.logic.state, self.logic.network_client)
-                    {
-                        self.show_campaign_core_launch(from, to, core)?;
-                    } else {
-                        self.schedule_campaign(9.0, CampaignTask::ShowLaunch { from, to, core });
-                        self.play_campaign_sector(Some(from), from)?;
-                    }
-                }
-                CampaignTask::ShowLaunch { from, to, core } => {
-                    self.show_campaign_core_launch(from, to, core)?
-                }
-                CampaignTask::BeginTravel { from, to } => {
-                    self.play_campaign_sector(Some(from), to)?
-                }
-                CampaignTask::CorruptedSave => self.ui.show_error_message("@save.corrupted"),
-                CampaignTask::Accelerator(task) => {
-                    let destination = self.with_simulation(|logic, services| {
-                        let mut frame = UnitFrameContext {
-                            state: &mut logic.state,
-                            paths: &mut logic.pathfinder,
-                            fog: &mut logic.fog,
-                            players: &mut logic.players,
-                            effects: &mut logic.effects,
-                            spawner: &mut logic.spawner,
-                            unit_physics: &mut logic.physics,
-                            services,
-                        };
-                        accelerator_runtime::prepare_transition(
+            CampaignTask::ShowLaunch { from, to, core } => {
+                self.show_campaign_core_launch(from, to, core)?
+            }
+            CampaignTask::BeginTravel { from, to } => self.play_campaign_sector(Some(from), to)?,
+            CampaignTask::CorruptedSave => self.ui.show_error_message("@save.corrupted"),
+            CampaignTask::Accelerator(task) => {
+                let destination = self.with_simulation(|logic, services| {
+                    let mut frame = UnitFrameContext {
+                        state: &mut logic.state,
+                        paths: &mut logic.pathfinder,
+                        fog: &mut logic.fog,
+                        players: &mut logic.players,
+                        effects: &mut logic.effects,
+                        spawner: &mut logic.spawner,
+                        unit_physics: &mut logic.physics,
+                        services,
+                    };
+                    accelerator_runtime::prepare_transition(
+                        &mut logic.world,
+                        &mut logic.combat,
+                        &mut UnitCombatAccess::new(&mut logic.units),
+                        &mut frame,
+                        &logic.weather.definitions,
+                        task,
+                    )
+                })?;
+                self.play_campaign_sector(None, destination)?;
+            }
+            CampaignTask::Abandon => {
+                self.with_simulation(|logic, services| {
+                    let cores = logic.state.teams.cores(logic.player_team).to_vec();
+                    let mut frame = UnitFrameContext {
+                        state: &mut logic.state,
+                        paths: &mut logic.pathfinder,
+                        fog: &mut logic.fog,
+                        players: &mut logic.players,
+                        effects: &mut logic.effects,
+                        spawner: &mut logic.spawner,
+                        unit_physics: &mut logic.physics,
+                        services,
+                    };
+                    let mut units = UnitCombatAccess::new(&mut logic.units);
+                    for core in cores {
+                        mindustry::world::blocks::defense::block_unit_world::kill_building_ref(
                             &mut logic.world,
                             &mut logic.combat,
-                            &mut UnitCombatAccess::new(&mut logic.units),
+                            &mut units,
                             &mut frame,
-                            &logic.weather.definitions,
-                            task,
-                        )
-                    })?;
-                    self.play_campaign_sector(None, destination)?;
-                }
-                CampaignTask::Abandon => {
-                    self.with_simulation(|logic, services| {
-                        let cores = logic.state.teams.cores(logic.player_team).to_vec();
-                        let mut frame = UnitFrameContext {
-                            state: &mut logic.state,
-                            paths: &mut logic.pathfinder,
-                            fog: &mut logic.fog,
-                            players: &mut logic.players,
-                            effects: &mut logic.effects,
-                            spawner: &mut logic.spawner,
-                            unit_physics: &mut logic.physics,
-                            services,
-                        };
-                        let mut units = UnitCombatAccess::new(&mut logic.units);
-                        for core in cores {
-                            mindustry::world::blocks::defense::block_unit_world::kill_building_ref(
-                                &mut logic.world,
-                                &mut logic.combat,
-                                &mut units,
-                                &mut frame,
-                                &core,
-                                None,
-                                None,
-                            )?;
-                        }
-                        Ok(())
-                    })?;
-                }
+                            &core,
+                            None,
+                            None,
+                        )?;
+                    }
+                    Ok(())
+                })?;
             }
         }
         Ok(())

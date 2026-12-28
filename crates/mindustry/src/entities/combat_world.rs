@@ -712,21 +712,27 @@ impl CombatWorld {
     }
     /// ContentLoader's ordered init pass, after every constructor/initializer ran.
     pub fn initialize_definitions(&mut self, mut unit_range: impl FnMut(ContentId) -> f32) {
-        let special = self.special_bullets.unwrap();
-        for id in 0..self.bullet_types.len() {
+        self.initialize_definitions_from(0, |unit| Some(unit_range(unit)));
+    }
+    /// DataPatcher appends definitions to an already initialized content table.
+    pub(crate) fn initialize_definitions_from(
+        &mut self,
+        start: usize,
+        mut unit_range: impl FnMut(ContentId) -> Option<f32>,
+    ) {
+        for id in start..self.bullet_types.len() {
             if let Some(frag) = self.bullet_types[id].frag_bullet {
                 self.bullet_types[frag as usize].keep_velocity = false;
                 self.bullet_types[frag as usize].scale_keep_velocity = false;
             }
             if self.bullet_types[id].lightning_type.is_none() {
-                self.bullet_types[id].lightning_type = Some(special.lightning_for(
-                    self.bullet_types[id].collides_air,
-                    self.bullet_types[id].collides_ground,
-                ));
+                let definition = &mut self.bullet_types[id];
+                definition.lightning_type = self.special_bullets.map(|special| {
+                    special.lightning_for(definition.collides_air, definition.collides_ground)
+                });
             }
             self.bullet_types[id].initialize();
-            let range = self.bullet_types[id]
-                .range_with_units(&self.bullet_types, &mut |unit| Some(unit_range(unit)));
+            let range = self.bullet_types[id].range_with_units(&self.bullet_types, &mut unit_range);
             self.bullet_types[id].range = range;
         }
     }

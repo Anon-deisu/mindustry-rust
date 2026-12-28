@@ -14,7 +14,7 @@ use crate::{
             defense::block_unit_world::{resolve_building, resolve_building_mut},
             distribution::{
                 ItemBridge, ItemBridgeBuild,
-                runtime::{LogisticsBlock, LogisticsState},
+                runtime::LogisticsBlock,
                 state_refs,
             },
         },
@@ -32,12 +32,7 @@ fn bridge_definition<'a>(world: &'a World, block: &ContentRef) -> Option<Ref<'a,
             .definitions
             .get(&block.object_id())?
             .borrow(),
-        |definition| match definition {
-            LogisticsBlock::ItemBridge(v) => Some(v),
-            LogisticsBlock::BufferedItemBridge(v) => Some(&v.bridge),
-            LogisticsBlock::LiquidBridge(v) => Some(&v.bridge),
-            _ => None,
-        },
+        LogisticsBlock::item_bridge,
     )
     .ok()
 }
@@ -58,11 +53,10 @@ fn bridge_state<'a>(
     reference: &BuildingRef,
     detached: Option<&'a Unit>,
 ) -> &'a ItemBridgeBuild {
-    match state_refs::state(world, access, reference, detached, None).unwrap() {
-        LogisticsState::ItemBridge(v) | LogisticsState::LiquidBridge(v) => v,
-        LogisticsState::BufferedItemBridge(v) => &v.bridge,
-        _ => unreachable!(),
-    }
+    state_refs::state(world, access, reference, detached, None)
+        .unwrap()
+        .item_bridge()
+        .unwrap()
 }
 /// ItemBridge.linkValid operates on original Tile objects, not positions in the new grid.
 fn bridge_link_valid(
@@ -117,6 +111,27 @@ fn bridge_link_valid(
     bridge_state(world, access, b.build.as_ref().unwrap(), detached).link != a.pos()
 }
 
+impl ItemBridge {
+    /// The placement preview and playerPlaced use the same lastBuild and original Tile.
+    pub(crate) fn find_link(
+        &self,
+        world: &World,
+        access: &UnitCombatAccess<'_>,
+        block: &ContentRef,
+        x: i32,
+        y: i32,
+        detached: Option<&Unit>,
+    ) -> Option<TileRef> {
+        let current = world.tile(x, y)?.object_ref();
+        let last = self.last_build.as_ref()?;
+        let old = resolve_building(world, access, last, detached, None).tile_ref();
+        (bridge_link_valid(world, access, block, &current, old, detached)
+            && *old != current
+            && bridge_state(world, access, last, detached).link == -1)
+            .then(|| old.clone())
+    }
+}
+
 pub fn player_placed(
     world: &mut World,
     combat: &mut CombatWorld,
@@ -133,33 +148,16 @@ pub fn player_placed(
     let Some(definition) = bridge_definition(world, &block) else {
         return Ok(());
     };
-    let last = definition.last_build.clone();
-    drop(definition);
     let tile = world.resolve_tile(&own_tile);
-    let current_tile = world
-        .tile(tile.x as i32, tile.y as i32)
-        .map(|t| t.object_ref());
-    let link = if let (Some(current), Some(last)) = (current_tile, last) {
-        let old_tile = resolve_building(world, access, &last, detached.as_deref(), None)
-            .tile_ref()
-            .clone();
-        if bridge_link_valid(
-            world,
-            access,
-            &block,
-            &current,
-            &old_tile,
-            detached.as_deref(),
-        ) && old_tile != current
-            && bridge_state(world, access, &last, detached.as_deref()).link == -1
-        {
-            Some(old_tile)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    let link = definition.find_link(
+        world,
+        access,
+        &block,
+        tile.x as i32,
+        tile.y as i32,
+        detached.as_deref(),
+    );
+    drop(definition);
     if let Some(link) = link {
         if bridge_link_valid(world, access, &block, &own_tile, &link, detached.as_deref()) {
             let target = world.tile_build_ref(&link).unwrap();

@@ -92,6 +92,39 @@ impl Default for LogicCutsceneState {
         }
     }
 }
+impl LogicCutsceneState {
+    fn apply(
+        &mut self,
+        action: crate::logic::CutsceneAction,
+        params: &[VarRef; 4],
+        events: &mut Vec<crate::entities::CombatEvent>,
+    ) {
+        use crate::logic::CutsceneAction;
+        // Only the two getters write p1. Other operands may share the same LVar.
+        let [p1, p2, p3, _] = params;
+        match action {
+            CutsceneAction::Active => p1.borrow_mut().setbool(self.active),
+            CutsceneAction::Pan => {
+                self.active = true;
+                self.pan = [p1.borrow().numf_world(), p2.borrow().numf_world()];
+                self.speed = p3.borrow().numf();
+            }
+            CutsceneAction::Zoom => {
+                self.active = true;
+                self.zoom = crate::arc::math::Mathf::clamp(p1.borrow().numf());
+            }
+            CutsceneAction::Stop => self.active = false,
+            CutsceneAction::Shake => events.push(crate::entities::CombatEvent::Shake {
+                x: 0.0,
+                y: 0.0,
+                intensity: p1.borrow().numf(),
+                duration: p2.borrow().numf() * 60.0,
+            }),
+            CutsceneAction::GetHud => p1.borrow_mut().setbool(!self.hide_hud),
+            CutsceneAction::SetHud => self.hide_hud = !p1.borrow().bool(),
+        }
+    }
+}
 impl Default for LogicRuntime {
     fn default() -> Self {
         Self {
@@ -855,6 +888,73 @@ fn make_marker(
     markers.add(id, marker);
 }
 
+struct LogicLocale<'a> {
+    locale: &'a str,
+    bundle: Option<&'a crate::ui::Bundle>,
+    mobile: bool,
+}
+
+impl<'a> LogicLocale<'a> {
+    fn new(
+        services: &'a crate::core::runtime_context::RuntimeServices<'_>,
+        globals: &GlobalVars,
+    ) -> Self {
+        let bundle = services
+            .announcement_text
+            .map(|source| source.bundle)
+            .or(services.script_bundle);
+        let configured = services.settings.get_string_or("locale", "default");
+        let language = bundle.map_or("en", |bundle| bundle.locale().split('_').next().unwrap());
+        Self {
+            locale: crate::type_::MapLocales::current_locale(configured, language),
+            bundle,
+            mobile: globals.vars["@clientMobile"].borrow().bool(),
+        }
+    }
+
+    // MapObjectives.fetchText considers the bundle's mobile key only after both
+    // map keys. LocalePrintI checks the mobile key only in the map.
+    fn property(&self, locales: &crate::type_::MapLocales, key: &str, marker: bool) -> String {
+        if self.mobile {
+            let mobile_key = format!("{key}.mobile");
+            if locales.contains_property(self.locale, &mobile_key) {
+                return locales.get_with_bundle(self.locale, &mobile_key, self.bundle);
+            }
+            if marker && !locales.contains_property(self.locale, key) {
+                if let Some(value) = self.bundle.and_then(|bundle| bundle.get(&mobile_key)) {
+                    return value.to_owned();
+                }
+            }
+        }
+        locales.get_with_bundle(self.locale, key, self.bundle)
+    }
+}
+
+// QueryI intersects each team tree before filtering the combined, unordered
+// Seq. Arc's iterator removes a failing entry by swapping in the last entry.
+fn query_objects<T>(
+    teams: &[TeamId],
+    shape: crate::logic::QueryShape,
+    mut intersect: impl FnMut(TeamId) -> Vec<T>,
+    within: impl Fn(&T) -> bool,
+) -> Vec<T> {
+    let mut objects = Vec::new();
+    for &team in teams {
+        objects.extend(intersect(team));
+    }
+    if shape == crate::logic::QueryShape::Circle {
+        let mut index = 0;
+        while index < objects.len() {
+            if within(&objects[index]) {
+                index += 1;
+            } else {
+                objects.swap_remove(index);
+            }
+        }
+    }
+    objects
+}
+
 impl LogicHost for WorldLogicHost<'_, '_, '_> {
     fn query(
         &mut self,
@@ -877,54 +977,41 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             }
             crate::logic::QueryShape::Rect => crate::arc::math::Rect::new(x, y, w, h),
         };
+        let teams = team.as_ref().map_or(
+            self.frame.state.teams.present.as_slice(),
+            std::slice::from_ref,
+        );
         match kind {
-            crate::logic::QueryType::Unit => self
-                .units
-                .units_in_rect(self.world, team, rect)
-                .into_iter()
-                .filter(|reference| {
-                    let unit = self.units.group_unit(reference);
-                    shape != crate::logic::QueryShape::Circle
-                        || crate::arc::math::Mathf::within(
-                            unit.x,
-                            unit.y,
-                            x,
-                            y,
-                            w + unit.hit_size / 2.0,
-                        )
-                })
-                .map(LogicObject::Unit)
-                .collect(),
-            crate::logic::QueryType::Building => self
-                .world
-                .buildings
-                .values()
-                .filter(|building| {
-                    team.is_none_or(|team| building.team == team)
-                        && (team.is_some()
-                            || self.frame.state.teams.present.contains(&building.team))
-                })
-                .filter(|building| {
+            crate::logic::QueryType::Unit => query_objects(
+                teams,
+                shape,
+                |team| self.units.units_in_rect(self.world, Some(team), rect),
+                |reference| {
+                    let unit = self.units.resolve_ref(self.world, reference, None);
+                    crate::arc::math::Mathf::within(unit.x, unit.y, x, y, w + unit.hit_size / 2.0)
+                },
+            )
+            .into_iter()
+            .map(LogicObject::Unit)
+            .collect(),
+            crate::logic::QueryType::Building => query_objects(
+                teams,
+                shape,
+                |team| {
+                    self.world
+                        .block_indexer
+                        .intersect_team_buildings(self.world, team, rect)
+                },
+                |reference| {
+                    let building = self.world.resolve_building_ref(self.units, reference, None);
                     let size = self.world.resolve_block(&building.block).size as f32
                         * crate::world::TILE_SIZE;
-                    let hitbox = crate::arc::math::Rect::new(
-                        building.x - size / 2.0,
-                        building.y - size / 2.0,
-                        size,
-                        size,
-                    );
-                    shape != crate::logic::QueryShape::Circle && hitbox.overlaps(rect)
-                        || shape == crate::logic::QueryShape::Circle
-                            && crate::arc::math::Mathf::within(
-                                building.x,
-                                building.y,
-                                x,
-                                y,
-                                w + size / 2.0,
-                            )
-                })
-                .map(|building| LogicObject::Building(building.object_ref()))
-                .collect(),
+                    crate::arc::math::Mathf::within(building.x, building.y, x, y, w + size / 2.0)
+                },
+            )
+            .into_iter()
+            .map(LogicObject::Building)
+            .collect(),
             crate::logic::QueryType::Bullet => Vec::new(),
         }
     }
@@ -969,13 +1056,15 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         let reference = self
             .units
             .spawn_ref(id, team, x, y, rotation, &mut context)?;
-        if effect.borrow().bool() {
+        let show_effect = effect.borrow().bool();
+        if show_effect {
+            let wave_team = context.frame.state.rules.wave_team;
             self.units.apply_status_ref(
                 context.world,
                 &reference,
                 crate::content::StatusEffects::UNMOVING,
                 30.0,
-                team,
+                wave_team,
                 None,
                 context.frame,
             );
@@ -984,7 +1073,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 &reference,
                 crate::content::StatusEffects::INVINCIBLE,
                 60.0,
-                team,
+                wave_team,
                 None,
                 context.frame,
             );
@@ -1000,15 +1089,8 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         context
             .frame
             .fire_event(context.world, self.units, &mut event, None, None)?;
-        if effect.borrow().bool() {
-            crate::ai::WaveSpawner::emit_spawn_effect(
-                context.world,
-                context.frame,
-                x,
-                y,
-                rotation,
-                Some(definition),
-            );
+        if show_effect {
+            crate::ai::WaveSpawner::call_spawn_effect(self.units, &reference, &mut context)?;
         }
         Ok(Some(LogicObject::Unit(reference)))
     }
@@ -1035,9 +1117,8 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         let Some(weather_world) = self.weather.as_deref_mut() else {
             return Err(std::io::Error::other("Weather service unavailable").into());
         };
-        if self.frame.services.net.client() {
-            return Ok(());
-        }
+        // Only Call.createWeather is server-only. Existing instances are
+        // refreshed or faded by SetWeatherI on every peer.
         let Some(LogicObject::Content { kind, id }) = weather.borrow().obj().cloned() else {
             return Ok(());
         };
@@ -1180,23 +1261,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     TurretDefinition::Power(turret) => Some(turret.shoot_type),
                     TurretDefinition::Continuous(turret) => Some(turret.shoot_type),
                     TurretDefinition::Laser(turret) => Some(turret.power.shoot_type),
-                    TurretDefinition::PayloadAmmo(turret) => {
-                        let content = match &weapon {
-                            Some(LogicObject::Block(reference)) => {
-                                Some(crate::world::blocks::payloads::PayloadContent::Block(
-                                    reference.clone(),
-                                ))
-                            }
-                            Some(LogicObject::Content { kind, id })
-                                if *kind == ContentType::Unit as u8 =>
-                            {
-                                Some(crate::world::blocks::payloads::PayloadContent::Unit(*id))
-                            }
-                            _ => None,
-                        };
-                        content.and_then(|content| turret.bullet(&content))
-                    }
-                    TurretDefinition::Base(_) => None,
+                    TurretDefinition::Base(_) | TurretDefinition::PayloadAmmo(_) => None,
                 }),
             _ => None,
         };
@@ -1309,36 +1374,10 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         Ok(false)
     }
     fn cutscene(&mut self, action: crate::logic::CutsceneAction, params: &[VarRef; 4]) {
-        if self.frame.services.headless {
-            return;
-        }
-        let p1 = &mut *params[0].borrow_mut();
-        let p2 = params[1].borrow();
-        let p3 = params[2].borrow();
-        match action {
-            crate::logic::CutsceneAction::Active => p1.setbool(self.runtime.cutscene.active),
-            crate::logic::CutsceneAction::Pan => {
-                self.runtime.cutscene.active = true;
-                self.runtime.cutscene.pan = [p1.numf() / 8.0, p2.numf() / 8.0];
-                self.runtime.cutscene.speed = p3.numf();
-            }
-            crate::logic::CutsceneAction::Zoom => {
-                self.runtime.cutscene.active = true;
-                self.runtime.cutscene.zoom = crate::arc::math::Mathf::clamp(p1.numf());
-            }
-            crate::logic::CutsceneAction::Stop => self.runtime.cutscene.active = false,
-            crate::logic::CutsceneAction::Shake => {
-                self.combat
-                    .events
-                    .push(crate::entities::CombatEvent::Shake {
-                        x: 0.0,
-                        y: 0.0,
-                        intensity: p1.numf(),
-                        duration: p2.numf() * 60.0,
-                    })
-            }
-            crate::logic::CutsceneAction::GetHud => p1.setbool(!self.runtime.cutscene.hide_hud),
-            crate::logic::CutsceneAction::SetHud => self.runtime.cutscene.hide_hud = !p1.bool(),
+        if !self.frame.services.headless {
+            self.runtime
+                .cutscene
+                .apply(action, params, &mut self.combat.events);
         }
     }
     fn set_prop(
@@ -1953,34 +1992,24 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         if control == crate::logic::LMarkerControl::FlushText {
             let text = String::from_utf16_lossy(text_buffer);
             let fetch = p1.borrow().bool();
-            let configured = self.frame.services.settings.get_string_or("locale", "en");
             let source = self.frame.services.announcement_text;
-            let locale: String = if configured == "default" {
-                source
-                    .map(|source| source.bundle.locale().to_owned())
-                    .unwrap_or_else(|| "en".to_owned())
-            } else {
-                String::from(configured)
-            };
+            let locale = LogicLocale::new(self.frame.services, self.globals);
             let map_locales = &self.frame.state.map_locales;
             self.frame
                 .state
                 .markers
                 .get_mut(id)
                 .unwrap()
-                .set_text(text.clone(), fetch, |value| {
+                .set_text(text, fetch, |value| {
                     let fetched = if let Some(key) = value.strip_prefix('@') {
-                        map_locales.get_with_bundle(
-                            &locale,
-                            key,
-                            source.map(|source| source.bundle),
-                        )
+                        locale.property(map_locales, key, true)
                     } else {
                         value.to_owned()
                     };
-                    source.map_or(fetched.clone(), |source| {
-                        crate::ui::format::format_icons(&fetched, source.icons)
-                    })
+                    match source {
+                        Some(source) => crate::ui::format::format_icons(&fetched, source.icons),
+                        None => fetched,
+                    }
                 });
             text_buffer.clear();
             return;
@@ -2050,32 +2079,12 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             replace.borrow().bool(),
         );
     }
-    fn locale_print(&self, value: &VarRef) -> Vec<u16> {
-        let value = value.borrow();
-        let key = match value.obj() {
-            Some(LogicObject::String(key)) => String::from_utf16_lossy(key),
-            Some(object) => {
-                String::from_utf16_lossy(&self.runtime.object_name(object, self.world, self.units))
-            }
-            None => return Vec::new(),
-        };
-        let configured = self.frame.services.settings.get_string_or("locale", "en");
-        let source = self.frame.services.announcement_text;
-        let locale: String = if configured == "default" {
-            source
-                .map_or("en", |source| source.bundle.locale())
-                .to_owned()
-        } else {
-            String::from(configured)
-        };
-        let empty_bundle = crate::ui::Bundle::default();
-        let bundle = source.map_or(&empty_bundle, |source| source.bundle);
-        let text = self
-            .frame
-            .state
-            .map_locales
-            .get_with_bundle(&locale, &key, Some(bundle));
-        text.encode_utf16().collect()
+    fn locale_print(&self, key: &str) -> String {
+        LogicLocale::new(self.frame.services, self.globals).property(
+            &self.frame.state.map_locales,
+            key,
+            false,
+        )
     }
     fn spawn_wave(
         &mut self,
@@ -2657,6 +2666,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         rotation: i32,
     ) -> Result<(), LogicExecutionError> {
         use crate::logic::TileLayer;
+        use crate::net::tile_calls::{TileUpdate, apply_layers};
         if self.frame.services.net.client() {
             return Ok(());
         }
@@ -2664,16 +2674,21 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             return Ok(());
         };
         let block = self.world.resolve_block(reference);
+        let id = block.id;
+        let source = tile.object_ref();
         match layer {
             TileLayer::Ore => {
                 if (block.is_overlay() || block.is_air()) && &tile.overlay != reference {
-                    self.world.set_overlay_ref_with_context(
-                        x,
-                        y,
+                    apply_layers(
+                        None,
+                        self.world,
+                        &source,
+                        None,
                         reference.clone(),
                         &mut crate::entities::UnitCombatAccess::new(self.units),
                         self.frame,
                     );
+                    TileUpdate::Overlay(id).send(self.frame.services.net, source.pos())?;
                 }
             }
             TileLayer::Floor => {
@@ -2682,13 +2697,19 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     && !block.is_air()
                     && &tile.floor != reference
                 {
-                    self.world.set_floor_ref_with_context(
-                        x,
-                        y,
-                        reference.clone(),
+                    let overlay = crate::content::Blocks::AIR;
+                    let air = self.world.block_ref(overlay);
+                    apply_layers(
+                        None,
+                        self.world,
+                        &source,
+                        Some(reference.clone()),
+                        air,
                         &mut crate::entities::UnitCombatAccess::new(self.units),
                         self.frame,
                     );
+                    TileUpdate::Floor { floor: id, overlay }
+                        .send(self.frame.services.net, source.pos())?;
                 }
             }
             TileLayer::Block => {
@@ -2737,6 +2758,12 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                         }
                     }
                     result?;
+                    TileUpdate::Block {
+                        block: id,
+                        team,
+                        rotation,
+                    }
+                    .send(self.frame.services.net, source.pos())?;
                 }
             }
             TileLayer::Building => {}
@@ -3155,8 +3182,19 @@ impl WorldLogicHost<'_, '_, '_> {
         };
         let logistics_state = match payload {
             Some(payload) => payload.logistics.as_deref(),
-            None => self.world.logistics.states.get(&base.tile),
+            None => self.world.logistics.states.get_ref(reference),
         };
+        if let Some(value) = sense_storage(
+            self.world,
+            self.units,
+            self.frame.state,
+            base.team,
+            logistics_state,
+            property,
+        ) {
+            output.setnum(value);
+            return;
+        }
         let carried_production = payload.and_then(|payload| payload.production.as_deref());
         let production_state = match payload {
             Some(_) => carried_production.map(|production| &production.state),
@@ -3610,6 +3648,38 @@ impl WorldLogicHost<'_, '_, '_> {
         output.setnum(numeric);
     }
 }
+// CoreBuild.sense and StorageBuild.sense delegate only itemCapacity across the link.
+fn sense_storage(
+    world: &World,
+    units: &UnitWorld,
+    state: &GameState,
+    team: TeamId,
+    logistics: Option<&LogisticsState>,
+    property: &LogicObject,
+) -> Option<f64> {
+    use crate::world::blocks::storage::core_lifecycle::core_state_in_world;
+    match (logistics?, property) {
+        (LogisticsState::Core(core), LogicObject::Access(LAccess::ItemCapacity)) => {
+            Some(core.storage_capacity as f64)
+        }
+        (
+            LogisticsState::Storage {
+                linked_core: Some(core),
+            },
+            LogicObject::Access(LAccess::ItemCapacity),
+        ) => Some(core_state_in_world(world, units, core).storage_capacity as f64),
+        (LogisticsState::Core(_), LogicObject::Access(LAccess::MaxUnits)) => {
+            Some(units.unit_payload_cap(state, team) as f64)
+        }
+        (LogisticsState::Core(_), LogicObject::Content { kind, id })
+            if *kind == ContentType::Unit as u8 =>
+        {
+            Some(state.teams.get(team).map_or(0, |data| data.count_type(*id)) as f64)
+        }
+        _ => None,
+    }
+}
+
 fn first_item(
     production: Option<&crate::world::blocks::production::runtime::ProductionState>,
     items: Option<&crate::world::modules::ItemModule>,
@@ -3645,6 +3715,118 @@ fn sense_content(
 mod tests {
     use super::*;
     use crate::logic::{LAssembler, LExecutor, LInstruction};
+
+    #[test]
+    fn cutscene_pan_accepts_equal_operands_in_tile_coordinates() {
+        let code = "cutscene pan 100 100 0.06 0\ncutscene active flag flag flag flag";
+        let asm = LAssembler::assemble(code, true, &GlobalVars::new(1)).unwrap();
+        let mut cutscene = LogicCutsceneState::default();
+        for instruction in &asm.instructions {
+            let LInstruction::Cutscene { action, params } = instruction else {
+                unreachable!()
+            };
+            cutscene.apply(*action, params, &mut Vec::new());
+        }
+        assert_eq!(cutscene.pan, [800.0, 800.0]);
+        assert_eq!(cutscene.speed, 0.06);
+        assert!(asm.get_var("flag").unwrap().borrow().bool());
+    }
+
+    #[test]
+    fn circular_query_swaps_the_last_match_across_team_boundaries() {
+        use crate::logic::QueryShape;
+        let tree = |team: TeamId| vec![team * 10, team * 10 + 1];
+        let teams = [2, 1];
+        assert_eq!(
+            query_objects(&teams, QueryShape::Rect, tree, |_| unreachable!()),
+            [20, 21, 10, 11]
+        );
+        assert_eq!(
+            query_objects(&teams, QueryShape::Circle, tree, |&id| id != 20),
+            [11, 21, 10]
+        );
+    }
+
+    #[test]
+    fn mobile_marker_and_localeprint_use_different_bundle_keys() {
+        let mut bundle = crate::ui::Bundle::default();
+        bundle.put("hint", "bundle");
+        bundle.put("hint.mobile", "touch");
+        let mut locales = crate::type_::MapLocales::default();
+        let locale = LogicLocale {
+            locale: "zh",
+            bundle: Some(&bundle),
+            mobile: true,
+        };
+        assert_eq!(locale.property(&locales, "hint", false), "bundle");
+        assert_eq!(locale.property(&locales, "hint", true), "touch");
+        locales
+            .entry("zh".into())
+            .or_default()
+            .insert("hint".into(), "map".into());
+        assert_eq!(locale.property(&locales, "hint", true), "map");
+        locales
+            .entry("en".into())
+            .or_default()
+            .insert("hint.mobile".into(), "map touch".into());
+        assert_eq!(locale.property(&locales, "hint", false), "map touch");
+        assert_eq!(locale.property(&locales, "hint", true), "map touch");
+    }
+
+    #[test]
+    fn linked_storage_shares_only_the_cores_item_capacity() {
+        use crate::world::{BlockClass, Building, blocks::storage::CoreBuild};
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let core = Building::new(&Block::new(1, "core"), 1, (0, 0), 0);
+        let mut world = World::new(blocks, 0, 0);
+        world.logistics.states.insert_for(
+            &core.reference,
+            core.tile,
+            LogisticsState::Core(CoreBuild::new(2500)),
+        );
+        let mut state = GameState::default();
+        let units = UnitWorld::new(
+            world.sync_entities.clone(),
+            world.draw_entities.clone(),
+            state.teams.unit_counts(),
+            3,
+        );
+        state.rules.unit_cap = 4;
+        state
+            .teams
+            .get_mut(core.team)
+            .building_index
+            .borrow_mut()
+            .unit_cap = 8;
+        units.update_count(core.team, 2, 3);
+        let linked = LogisticsState::Storage {
+            linked_core: Some(core.object_ref()),
+        };
+        let sensor = |logistics, property| {
+            sense_storage(
+                &world,
+                &units,
+                &state,
+                core.team,
+                Some(logistics),
+                &property,
+            )
+        };
+        let data = world.logistics.states.get_ref(&core.reference).unwrap();
+        let capacity = LogicObject::Access(LAccess::ItemCapacity);
+        let cap = LogicObject::Access(LAccess::MaxUnits);
+        let unit = LogicObject::Content {
+            kind: ContentType::Unit as u8,
+            id: 2,
+        };
+        assert_eq!(sensor(data, capacity.clone()), Some(2500.0));
+        assert_eq!(sensor(&linked, capacity), Some(2500.0));
+        assert_eq!(sensor(data, cap.clone()), Some(12.0));
+        assert_eq!(sensor(data, unit.clone()), Some(3.0));
+        assert_eq!(sensor(&linked, cap), None);
+        assert_eq!(sensor(&linked, unit), None);
+    }
 
     #[test]
     fn setrule_ban_and_unban_use_block_identity_and_unit_type() {

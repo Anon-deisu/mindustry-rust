@@ -167,43 +167,9 @@ impl MiningRuntime {
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
-        let build =
-            world.resolve_building_ref_with_detached(access.world, building, &[], &[&*unit], &[]);
-        if build.items.is_none() {
-            return Ok(());
-        }
-        if unit.stack.item == item {
-            unit.stack.amount = (unit.stack.amount - amount).max(0);
-        }
-        for index in 0..(amount / 3).clamp(1, 8) {
-            world.timers.run(
-                index as f32 * 3.0,
-                crate::entities::simulation_timers::SimulationTask::Mining(
-                    MiningTask::DepositEffect {
-                        building: building.clone(),
-                        item,
-                        amount,
-                        x,
-                        y,
-                    },
-                ),
-            );
-        }
-        if amount > 0 {
-            crate::world::blocks::distribution::stack_refs::handle_stack_ref(
-                world,
-                combat,
-                access,
-                frame,
-                building,
-                item,
-                amount,
-                Some(unit.team),
-                Some(unit),
-                None,
-            )?;
-        }
-        Ok(())
+        crate::net::item_transfer_calls::transfer_item_to(
+            world, access.world, combat, frame, unit, item, amount, x, y, building,
+        )
     }
     pub fn transfer_to_unit(
         &mut self,

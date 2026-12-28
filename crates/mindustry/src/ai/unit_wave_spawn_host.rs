@@ -50,6 +50,41 @@ impl WaveVisualTask {
 }
 
 impl WaveSpawner {
+    /// Call.spawnEffect reads the unit after UnitSpawnEvent listeners run.
+    pub(crate) fn call_spawn_effect(
+        units: &UnitWorld,
+        reference: &crate::entities::UnitRef,
+        context: &mut UnitCreateContext<'_, '_, '_>,
+    ) -> std::io::Result<()> {
+        let unit = units.resolve_ref(context.world, reference, None);
+        let (x, y, rotation, unit_type) = (unit.x, unit.y, unit.rotation, unit.type_id);
+        if context
+            .frame
+            .services
+            .net
+            .invokes_locally(RpcId::SpawnEffect)
+        {
+            Self::emit_spawn_effect(
+                context.world,
+                context.frame,
+                x,
+                y,
+                rotation,
+                Some(units.unit_type_ref(unit_type)),
+            );
+        }
+        if context.frame.services.net.transmits(RpcId::SpawnEffect) {
+            let packet = RpcPacket::new(RpcId::SpawnEffect, |out| {
+                out.write_f32(x)?;
+                out.write_f32(y)?;
+                out.write_f32(rotation)?;
+                out.write_i16(unit_type)
+            })?;
+            context.frame.services.net.send_rpc(&packet)?;
+        }
+        Ok(())
+    }
+
     /// Original local body of Call.spawnEffect. Only Effect.create applies the
     /// headless/visibility gates; scheduling Fx.spawn remains unconditional.
     pub fn emit_spawn_effect(
@@ -307,34 +342,7 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
                     .push(WaveSpawnEvent::UnitSpawn {
                         unit: reference.id(),
                     });
-                let unit = units.resolve_ref(context.world, reference, None);
-                let (x, y, rotation, unit_type) = (unit.x, unit.y, unit.rotation, unit.type_id);
-                if context
-                    .frame
-                    .services
-                    .net
-                    .invokes_locally(RpcId::SpawnEffect)
-                {
-                    let unit_type = units.unit_types[&unit_type].clone();
-                    WaveSpawner::emit_spawn_effect(
-                        context.world,
-                        context.frame,
-                        x,
-                        y,
-                        rotation,
-                        Some(unit_type),
-                    );
-                }
-                if context.frame.services.net.transmits(RpcId::SpawnEffect) {
-                    let packet = RpcPacket::new(RpcId::SpawnEffect, |out| {
-                        out.write_f32(x)?;
-                        out.write_f32(y)?;
-                        out.write_f32(rotation)?;
-                        out.write_i16(unit_type)
-                    })?;
-                    context.frame.services.net.send_rpc(&packet)?;
-                }
-                Ok(())
+                WaveSpawner::call_spawn_effect(units, reference, context)
             },
         )
     }

@@ -63,14 +63,13 @@ impl PayloadRuntime {
             .get(&block.reference().object_id())?
             .borrow();
         let definition = &*guard;
-        let region = regions.region(&block.name);
         Some(match definition {
             PayloadDefinition::Conveyor(_) | PayloadDefinition::Router(_) => {
                 vec![regions.region(&format!("{}-icon", block.name))]
             }
             PayloadDefinition::Void(config) => {
                 vec![
-                    region,
+                    regions.region(&block.name),
                     factory_region(&config.payload, block, "-top", regions),
                 ]
             }
@@ -86,21 +85,7 @@ impl PayloadRuntime {
             }
             PayloadDefinition::Units(config) => config.generated_icons(block, regions),
             PayloadDefinition::Extra(config) => config.icons(block, regions),
-            PayloadDefinition::Block(_) => {
-                let region = if block.variants == 0 {
-                    region
-                } else {
-                    regions.region(&format!("{}1", block.name))
-                };
-                let mut icons = vec![region];
-                let team = format!("{}-team", block.name);
-                if regions.has_region(&team)
-                    && !matches!(block.minfo.origin, Some(ModOrigin::Mod { .. }))
-                {
-                    icons.push(regions.region(&format!("{}-team-sharded", block.name)));
-                }
-                icons
-            }
+            PayloadDefinition::Block(_) => base_icons(block, regions),
         })
     }
     pub fn draw(
@@ -401,7 +386,25 @@ fn factory_region(
     };
     config.factory_region(block, suffix, mod_name, regions)
 }
-fn draw_base(building: &Building, block: &Block, regions: &impl RegionSource, draw: &mut DrawList) {
+pub(crate) fn base_icons(block: &Block, regions: &impl RegionSource) -> Vec<TextureRegion> {
+    let region = if block.variants == 0 {
+        regions.region(&block.name)
+    } else {
+        regions.region(&format!("{}1", block.name))
+    };
+    let mut icons = vec![region];
+    let team = format!("{}-team", block.name);
+    if regions.has_region(&team) && !matches!(block.minfo.origin, Some(ModOrigin::Mod { .. })) {
+        icons.push(regions.region(&format!("{}-team-sharded", block.name)));
+    }
+    icons
+}
+pub(crate) fn draw_base(
+    building: &Building,
+    block: &Block,
+    regions: &impl RegionSource,
+    draw: &mut DrawList,
+) {
     let name = if block.variants == 0 {
         block.name.clone()
     } else {

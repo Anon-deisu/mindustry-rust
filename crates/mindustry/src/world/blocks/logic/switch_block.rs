@@ -7,9 +7,16 @@ use crate::{
         meta::{BlockGroup, env},
     },
 };
-pub struct SwitchBlock;
+/// SwitchBuild keeps its state in Building.enabled; only the definition owns the click sound.
+#[derive(Clone, Debug)]
+pub struct SwitchBlock {
+    pub click_sound: String,
+}
 impl SwitchBlock {
     pub fn apply(block: &mut Block) {
+        block.switch = Some(Box::new(Self {
+            click_sound: "click".into(),
+        }));
         block.configurable = true;
         block.configure_sound = "none".into();
         block.update = true;

@@ -4,7 +4,7 @@ use crate::{
     arc::{
         graphics::Color,
         settings::{SettingValue, Settings},
-        util::strings::strip_colors,
+        util::{TaskQueue, TimerTask, strings::strip_colors},
     },
     core::Version,
     graphics::{
@@ -89,11 +89,6 @@ pub enum JoinCommand {
     /// Fired before connecting to a discovered host, matching JoinDialog's
     /// ClientPreConnectEvent hook. The native owner dispatches this command.
     PreConnect(Host),
-    PingReconnect {
-        generation: u64,
-        ip: String,
-        port: i32,
-    },
     Connect {
         ip: String,
         port: i32,
@@ -163,7 +158,6 @@ pub struct JoinDialog {
     pub color: Color,
     pub network_active: bool,
     pub connecting: bool,
-    pub reconnecting: bool,
     pub discovery_running: bool,
     pub community_enabled: bool,
     pub community_status: String,
@@ -190,7 +184,7 @@ pub struct JoinDialog {
     popup: Option<Popup>,
     address_draft: String,
     reconnect_generation: u64,
-    reconnect_elapsed: f32,
+    reconnect_timer: Option<TimerTask>,
 }
 impl Default for JoinDialog {
     fn default() -> Self {
@@ -202,7 +196,6 @@ impl Default for JoinDialog {
             color: Color::WHITE,
             network_active: false,
             connecting: false,
-            reconnecting: false,
             discovery_running: false,
             community_enabled: true,
             community_status: String::new(),
@@ -229,7 +222,7 @@ impl Default for JoinDialog {
             popup: None,
             address_draft: String::new(),
             reconnect_generation: 0,
-            reconnect_elapsed: 0.0,
+            reconnect_timer: None,
         }
     }
 }
@@ -412,21 +405,26 @@ impl JoinDialog {
         }
     }
     /// Source Timer.schedule(1, 1): probe once per second until a real reply.
-    pub fn reconnect(&mut self) -> Vec<JoinCommand> {
-        if self
-            .last_address
-            .as_ref()
-            .is_none_or(|address| address.ip.is_empty())
-        {
-            return Vec::new();
-        }
-        self.reconnect_generation += 1;
-        self.reconnect_elapsed = 0.0;
-        self.reconnecting = true;
+    pub fn reconnect<T>(
+        &mut self,
+        tasks: &TaskQueue<T>,
+        ping: impl FnOnce(u64, SavedServer) -> T,
+    ) -> Option<TimerTask> {
+        let address = self.last_address.clone().filter(|a| !a.ip.is_empty())?;
+        self.cancel_reconnect_timer();
         self.connecting = true;
-        self.shown = true;
         self.error = None;
-        Vec::new()
+        let task = tasks.timer().schedule_repeating(
+            ping(self.reconnect_generation, address),
+            1.0,
+            1.0,
+            -1,
+        );
+        self.reconnect_timer = Some(task.clone());
+        Some(task)
+    }
+    pub fn reconnecting(&self) -> bool {
+        self.reconnect_timer.is_some()
     }
     pub fn update(&mut self, delta_ticks: f32) -> Vec<JoinCommand> {
         self.time += delta_ticks;
@@ -434,20 +432,7 @@ impl JoinDialog {
             self.scroll = 0.0;
             return self.refresh();
         }
-        if !self.reconnecting {
-            return Vec::new();
-        }
-        self.reconnect_elapsed += delta_ticks;
-        if self.reconnect_elapsed < 60.0 {
-            return Vec::new();
-        }
-        self.reconnect_elapsed -= 60.0;
-        let address = self.last_address.as_ref().unwrap();
-        vec![JoinCommand::PingReconnect {
-            generation: self.reconnect_generation,
-            ip: address.ip.clone(),
-            port: address.port,
-        }]
+        Vec::new()
     }
     pub fn reconnect_ping_result(
         &mut self,
@@ -455,21 +440,27 @@ impl JoinDialog {
         result: Result<Host, String>,
         bundle: &Bundle,
     ) -> Vec<JoinCommand> {
-        if !self.reconnecting || generation != self.reconnect_generation {
+        if generation != self.reconnect_generation
+            || !self
+                .reconnect_timer
+                .as_ref()
+                .is_some_and(TimerTask::is_scheduled)
+        {
             return Vec::new();
         }
         // The original error callback keeps polling; it does not report a connection.
         if result.is_err() {
             return Vec::new();
         }
-        self.reconnecting = false;
+        self.cancel_reconnect_timer();
         self.connecting = false;
         self.connect(self.last_address.clone().unwrap(), None, bundle)
     }
     fn cancel_reconnect_timer(&mut self) {
-        self.reconnecting = false;
+        if let Some(task) = self.reconnect_timer.take() {
+            task.cancel();
+        }
         self.reconnect_generation += 1;
-        self.reconnect_elapsed = 0.0;
     }
     /// Only call after the real connection callback. TCP registration is not a world ACK.
     pub fn connected(&mut self) {
@@ -1402,7 +1393,7 @@ impl JoinDialog {
             self.frame.label(
                 list,
                 bundle,
-                if self.reconnecting {
+                if self.reconnecting() {
                     "@reconnecting"
                 } else {
                     "@connecting"

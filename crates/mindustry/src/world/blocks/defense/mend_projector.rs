@@ -25,6 +25,7 @@ pub struct MendProjector {
     pub phase_boost: f32,
     pub phase_range_boost: f32,
     pub use_time: f32,
+    pub mend_sound: String,
     pub mend_sound_volume: f32,
 }
 impl MendProjector {
@@ -53,6 +54,7 @@ impl MendProjector {
             phase_boost: 12.0,
             phase_range_boost: 50.0,
             use_time: 400.0,
+            mend_sound: "healWave".into(),
             mend_sound_volume: 0.5,
         }
     }
@@ -76,7 +78,7 @@ pub trait MendContext {
     fn health_changed(&mut self, building: &Building);
     fn recently_healed(&mut self, id: EntityId);
     fn heal_effect(&mut self, owner: &Building, id: EntityId, color: Color);
-    fn mend_sound(&mut self, building: &Building, volume: f32);
+    fn mend_sound(&mut self, building: &Building, name: String, volume: f32);
 }
 
 pub struct MendBuild {
@@ -180,10 +182,9 @@ impl MendBuild {
                 }
             }
             if any {
-                context.mend_sound(
-                    &self.base,
-                    definition.with_mend(|config| config.mend_sound_volume),
-                );
+                let (name, volume) = definition
+                    .with_mend(|config| (config.mend_sound.clone(), config.mend_sound_volume));
+                context.mend_sound(&self.base, name, volume);
             }
         }
     }

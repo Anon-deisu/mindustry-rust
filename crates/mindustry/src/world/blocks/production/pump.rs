@@ -2,6 +2,7 @@
 use super::{BuildingLease, ProductionBlock, ProductionContext, approach};
 use crate::{
     ContentId,
+    arc::math::Mathf,
     world::{Block, Building, Definition},
 };
 
@@ -110,8 +111,10 @@ impl PumpBuild {
                 };
                 let capacity = context.block(definition.content_ref()).liquid_capacity;
                 (
-                    (capacity - self.base.liquids.as_ref().unwrap().get(liquid))
-                        .min(self.amount * block.pump_amount * self.base.edelta(delta)),
+                    Mathf::min(
+                        capacity - self.base.liquids.as_ref().unwrap().get(liquid),
+                        self.amount * block.pump_amount * self.base.edelta(delta),
+                    ),
                     block.consume_time,
                 )
             };
@@ -152,7 +155,7 @@ impl PumpBuild {
         Ok(())
     }
     pub fn progress(&self, block: &Pump) -> f32 {
-        (self.cons_timer / block.consume_time).clamp(0.0, 1.0)
+        Mathf::clamp(self.cons_timer / block.consume_time)
     }
     pub fn sensed_efficiency(&self, definition: &Block) -> f64 {
         if self.should_consume(definition) {

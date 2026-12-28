@@ -66,6 +66,8 @@ pub struct ConsumptionState {
     pub trigger_valid: bool,
     pub efficiency_scale: f32,
     pub cheating: bool,
+    /// ItemTurret's ammo stack is not the ordinary Building.items inventory.
+    pub turret_ammo_ready: bool,
 }
 #[derive(Clone, Copy)]
 pub struct ConsumerContext<'a> {
@@ -80,6 +82,7 @@ impl ConsumptionState {
             trigger_valid: false,
             efficiency_scale: 1.0,
             cheating: false,
+            turret_ammo_ready: false,
         }
     }
 }
@@ -98,6 +101,7 @@ pub enum Consumer {
     Payloads(ConsumePayloads),
     PayloadFilter(ConsumePayloadFilter),
     ItemFilter(ConsumeItemFilter),
+    TurretItemAmmo(super::TurretItemAmmo),
     ItemEfficiency(ConsumeItemEfficiency),
     ItemExplode(ConsumeItemExplode),
     ItemFlammable(ConsumeItemFlammable),
@@ -106,6 +110,7 @@ pub enum Consumer {
     ItemCharged(ConsumeItemCharged),
     ItemList(ConsumeItemList),
     LiquidFilter(ConsumeLiquidFilter),
+    TurretLiquidAmmo(super::TurretLiquidAmmo),
     LiquidFlammable(ConsumeLiquidFlammable),
     Coolant(ConsumeCoolant),
 }
@@ -238,7 +243,9 @@ impl Consumer {
                     );
                 }
             }
-            Self::ItemDynamic(_)
+            Self::TurretItemAmmo(_)
+            | Self::TurretLiquidAmmo(_)
+            | Self::ItemDynamic(_)
             | Self::LiquidsDynamic(_)
             | Self::PayloadDynamic(_)
             | Self::Payloads(_)
@@ -366,6 +373,8 @@ impl Consumer {
             Self::Payloads(c) => &c.base,
             Self::PayloadFilter(c) => &c.base,
             Self::ItemFilter(c) => &c.base,
+            Self::TurretItemAmmo(c) => &c.base,
+            Self::TurretLiquidAmmo(c) => &c.base,
             Self::ItemEfficiency(c) => &c.filter.base,
             Self::ItemExplode(c) => &c.base,
             Self::ItemFlammable(c) => &c.base,
@@ -395,6 +404,8 @@ impl Consumer {
             Self::Payloads(c) => &mut c.base,
             Self::PayloadFilter(c) => &mut c.base,
             Self::ItemFilter(c) => &mut c.base,
+            Self::TurretItemAmmo(c) => &mut c.base,
+            Self::TurretLiquidAmmo(c) => &mut c.base,
             Self::ItemEfficiency(c) => &mut c.filter.base,
             Self::ItemExplode(c) => &mut c.base,
             Self::ItemFlammable(c) => &mut c.base,
@@ -425,6 +436,8 @@ impl Consumer {
             Self::LiquidsDynamic(_) => block.has_liquids = true,
             Self::PayloadDynamic(_) | Self::Payloads(_) | Self::PayloadFilter(_) => {}
             Self::ItemFilter(c) => c.apply(block, content.items),
+            Self::TurretItemAmmo(c) => c.apply(block, content.items),
+            Self::TurretLiquidAmmo(c) => c.apply(block, content.liquids),
             Self::ItemEfficiency(c) => c.filter.apply(block, content.items),
             Self::ItemExplode(c) => c.apply(block),
             Self::ItemFlammable(c) => c.apply(block, content.items),
@@ -460,6 +473,10 @@ impl Consumer {
             Self::Liquid(c) => c.efficiency(build, delta, state.efficiency_scale),
             Self::Liquids(c) => c.efficiency(build, delta, state.efficiency_scale),
             Self::ItemFilter(c) => c.efficiency(build, content.items, state.trigger_valid),
+            Self::TurretItemAmmo(_) => {
+                if state.turret_ammo_ready { 1.0 } else { 0.0 }
+            }
+            Self::TurretLiquidAmmo(c) => c.efficiency(build, delta, content.liquids),
             Self::ItemEfficiency(c) => {
                 c.filter
                     .efficiency(build, content.items, state.trigger_valid)
@@ -485,6 +502,7 @@ impl Consumer {
             Self::Liquid(c) => c.update(build, delta),
             Self::Liquids(c) => c.update(build, delta),
             Self::LiquidFilter(c) => c.update(build, delta, content.liquids),
+            Self::TurretLiquidAmmo(c) => c.update(build, delta, content.liquids),
             Self::LiquidFlammable(c) => c.update(build, delta, content.liquids),
             Self::Coolant(c) => c.update(build, delta, content.liquids),
             Self::Power(_)
@@ -496,6 +514,7 @@ impl Consumer {
             | Self::Payloads(_)
             | Self::PayloadFilter(_)
             | Self::ItemFilter(_)
+            | Self::TurretItemAmmo(_)
             | Self::ItemEfficiency(_)
             | Self::ItemFlammable(_)
             | Self::ItemExplosive(_)
@@ -508,6 +527,11 @@ impl Consumer {
         match self {
             Self::Items(c) => c.trigger(build),
             Self::ItemFilter(c) => c.trigger(build, content.items),
+            Self::TurretItemAmmo(c) => super::consume_item_filter::trigger_filter(
+                build,
+                content.items,
+                |item| c.consumes(item),
+            ),
             Self::ItemEfficiency(c) => c.filter.trigger(build, content.items),
             Self::ItemExplode(c) => c.trigger(build),
             Self::ItemFlammable(c) => c.trigger(build, content.items),
@@ -523,6 +547,7 @@ impl Consumer {
         matches!(
             self,
             Self::ItemFilter(_)
+                | Self::TurretItemAmmo(_)
                 | Self::ItemEfficiency(_)
                 | Self::ItemExplode(_)
                 | Self::ItemFlammable(_)
@@ -535,12 +560,16 @@ impl Consumer {
     pub fn is_liquid_filter(&self) -> bool {
         matches!(
             self,
-            Self::LiquidFilter(_) | Self::LiquidFlammable(_) | Self::Coolant(_)
+            Self::LiquidFilter(_)
+                | Self::TurretLiquidAmmo(_)
+                | Self::LiquidFlammable(_)
+                | Self::Coolant(_)
         )
     }
     pub fn accepts_item(&self, item: &Item) -> bool {
         match self {
             Self::ItemFilter(c) => c.consumes(item),
+            Self::TurretItemAmmo(c) => c.consumes(item),
             Self::ItemEfficiency(c) => c.filter.consumes(item),
             Self::ItemExplode(c) => c.consumes(item),
             Self::ItemFlammable(c) => c.consumes(item),
@@ -559,6 +588,11 @@ impl Consumer {
     pub fn consumed_item(&self, build: &Building, items: &[Item]) -> Option<ContentId> {
         match self {
             Self::ItemFilter(c) => c.get_consumed(build, items),
+            Self::TurretItemAmmo(c) => super::consume_item_filter::get_consumed(
+                build,
+                items,
+                |item| c.consumes(item),
+            ),
             Self::ItemEfficiency(c) => c.filter.get_consumed(build, items),
             Self::ItemExplode(c) => c.get_consumed(build, items),
             Self::ItemFlammable(c) => c.get_consumed(build, items),
@@ -572,6 +606,13 @@ impl Consumer {
     pub fn efficiency_multiplier(&self, build: &Building, content: ConsumerContext<'_>) -> f32 {
         match self {
             Self::ItemFilter(c) => c.efficiency_multiplier(build, content.items),
+            Self::TurretItemAmmo(_) => {
+                if self.consumed_item(build, content.items).is_some() {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
             Self::ItemEfficiency(c) => c.filter.efficiency_multiplier(build, content.items),
             Self::ItemExplode(c) => c.efficiency_multiplier(build, content.items),
             Self::ItemFlammable(c) => c.efficiency_multiplier(build, content.items),
@@ -580,6 +621,17 @@ impl Consumer {
             Self::ItemCharged(c) => c.efficiency_multiplier(build, content.items),
             Self::ItemList(c) => c.efficiency_multiplier(build, content.items),
             Self::LiquidFilter(c) => c.efficiency_multiplier(build, content.liquids),
+            Self::TurretLiquidAmmo(c) => {
+                if super::consume_liquid_filter::get_consumed(build, content.liquids, |liquid| {
+                    c.consumes(liquid)
+                })
+                .is_some()
+                {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
             Self::LiquidFlammable(c) => c.efficiency_multiplier(build, content.liquids),
             Self::Coolant(c) => {
                 if c.get_consumed(build, content.liquids).is_some() {

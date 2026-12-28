@@ -2,7 +2,10 @@
 use super::{
     CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionBlock, ProductionContext,
 };
-use crate::world::{Block, Definition, blocks::heat::HeatConsumer};
+use crate::{
+    arc::math::Mathf,
+    world::{Block, Definition, blocks::heat::HeatConsumer},
+};
 
 pub struct HeatCrafter {
     pub crafter: GenericCrafter,
@@ -18,6 +21,19 @@ impl HeatCrafter {
             overheat_scale: 1.0,
             max_efficiency: 4.0,
         }
+    }
+    pub fn warmup_target(&self, heat: f32) -> f32 {
+        Mathf::clamp(heat / self.heat_requirement)
+    }
+    pub fn efficiency_scale(&self, heat: f32) -> f32 {
+        let over = Mathf::max(heat - self.heat_requirement, 0.0);
+        Mathf::min(
+            self.warmup_target(heat) + over / self.heat_requirement * self.overheat_scale,
+            self.max_efficiency,
+        )
+    }
+    pub fn has_heat(&self, heat: f32) -> bool {
+        self.heat_requirement <= 0.0 || heat > 0.0
     }
 }
 pub struct HeatCrafterBuild {
@@ -36,16 +52,13 @@ impl HeatCrafterBuild {
         }
     }
     pub fn warmup_target(&self, block: &HeatCrafter) -> f32 {
-        (self.heat / block.heat_requirement).clamp(0.0, 1.0)
+        block.warmup_target(self.heat)
     }
     pub fn efficiency_scale(&self, block: &HeatCrafter) -> f32 {
-        let over = (self.heat - block.heat_requirement).max(0.0);
-        ((self.heat / block.heat_requirement).clamp(0.0, 1.0)
-            + over / block.heat_requirement * block.overheat_scale)
-            .min(block.max_efficiency)
+        block.efficiency_scale(self.heat)
     }
     pub fn should_consume(&self, block: &HeatCrafter, definition: &Block) -> bool {
-        (block.heat_requirement <= 0.0 || self.heat > 0.0)
+        block.has_heat(self.heat)
             && self
                 .crafter
                 .should_consume(&block.crafter, definition, CrafterModifiers::default())

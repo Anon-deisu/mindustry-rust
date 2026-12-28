@@ -12,7 +12,9 @@ use super::{
     DuctRouterBuild, ItemWorldView, Junction, JunctionBuild, OverflowDuct, OverflowDuctBuild,
     OverflowGate, OverflowGateBuild, Router, RouterBuild, Sorter, SorterBuild, TransportKind,
 };
-use super::{DirectionBridgeBuild, DirectionLiquidBridge, DuctBridge, DuctBridgeBuild};
+use super::{
+    DirectionBridge, DirectionBridgeBuild, DirectionLiquidBridge, DuctBridge, DuctBridgeBuild,
+};
 use super::{DirectionalUnloader, DirectionalUnloaderBuild};
 use super::{StackConveyor, StackConveyorBuild};
 use super::{StackRouter, StackRouterBuild};
@@ -30,8 +32,8 @@ use crate::world::blocks::{
     power::{
         Battery, ConsumeGenerator, ConsumeGeneratorBuild, GeneratorBuild, ImpactReactor,
         ImpactReactorBuild, NuclearReactor, NuclearReactorBuild, PowerDiode, PowerEnvironment,
-        PowerEvent, PowerGraph, PowerNode, PowerWorld, SolarGenerator, ThermalGenerator,
-        ThermalGeneratorBuild, VariableReactor, VariableReactorBuild,
+        PowerEvent, PowerGenerator, PowerGraph, PowerNode, PowerWorld, SolarGenerator,
+        ThermalGenerator, ThermalGeneratorBuild, VariableReactor, VariableReactorBuild,
     },
     production::runtime::ProductionRuntime,
     storage::{CoreBlock, CoreBuild, StorageBlock},
@@ -57,6 +59,7 @@ pub enum LogisticsBlock {
     LaunchPad(LaunchPad),
     LandingPad(LandingPad),
     Accelerator(Accelerator),
+    DirectionBridge(DirectionBridge),
     DuctBridge(DuctBridge),
     DirectionLiquidBridge(DirectionLiquidBridge),
     ItemBridge(ItemBridge),
@@ -81,6 +84,7 @@ pub enum LogisticsBlock {
     PowerVoid(crate::world::blocks::sandbox::PowerVoid),
     PowerDiode(PowerDiode),
     Battery(Battery),
+    PowerGenerator(PowerGenerator),
     SolarGenerator(SolarGenerator),
     ThermalGenerator(ThermalGenerator),
     ConsumeGenerator(ConsumeGenerator),
@@ -108,6 +112,7 @@ pub(crate) enum LogisticsBlockKind {
     LaunchPad,
     LandingPad,
     Accelerator,
+    DirectionBridge,
     DuctBridge,
     DirectionLiquidBridge,
     ItemBridge,
@@ -132,6 +137,7 @@ pub(crate) enum LogisticsBlockKind {
     PowerVoid,
     PowerDiode,
     Battery,
+    PowerGenerator,
     SolarGenerator,
     ThermalGenerator,
     ConsumeGenerator,
@@ -160,6 +166,7 @@ pub enum LogisticsState {
     LaunchPad(LaunchPadBuild),
     LandingPad(LandingPadBuild),
     Accelerator(AcceleratorBuild),
+    DirectionBridge(DirectionBridgeBuild),
     DuctBridge(DuctBridgeBuild),
     DirectionLiquidBridge(DirectionBridgeBuild),
     ItemBridge(ItemBridgeBuild),
@@ -183,6 +190,7 @@ pub enum LogisticsState {
     PowerVoid,
     PowerDiode,
     Battery,
+    PowerGenerator(GeneratorBuild),
     SolarGenerator(GeneratorBuild),
     ThermalGenerator(ThermalGeneratorBuild),
     ConsumeGenerator(ConsumeGeneratorBuild),
@@ -359,16 +367,11 @@ impl LogisticsBlock {
                     drawer.visit_block_refs(visitor);
                 }
             }
-            Self::SolarGenerator(config) => config.generator.drawer.visit_block_refs(visitor),
-            Self::ThermalGenerator(config) => config.generator.drawer.visit_block_refs(visitor),
-            Self::ConsumeGenerator(config) => config.generator.drawer.visit_block_refs(visitor),
-            Self::HeaterGenerator(config) => {
-                config.consumer.generator.drawer.visit_block_refs(visitor)
+            _ => {
+                if let Some(generator) = self.power_generator() {
+                    generator.drawer.visit_block_refs(visitor);
+                }
             }
-            Self::NuclearReactor(config) => config.generator.drawer.visit_block_refs(visitor),
-            Self::ImpactReactor(config) => config.generator.drawer.visit_block_refs(visitor),
-            Self::VariableReactor(config) => config.generator.drawer.visit_block_refs(visitor),
-            _ => {}
         }
     }
     pub(crate) fn kind(&self) -> LogisticsBlockKind {
@@ -383,6 +386,7 @@ impl LogisticsBlock {
             Self::LaunchPad(..) => LogisticsBlockKind::LaunchPad,
             Self::LandingPad(..) => LogisticsBlockKind::LandingPad,
             Self::Accelerator(..) => LogisticsBlockKind::Accelerator,
+            Self::DirectionBridge(..) => LogisticsBlockKind::DirectionBridge,
             Self::DuctBridge(..) => LogisticsBlockKind::DuctBridge,
             Self::DirectionLiquidBridge(..) => LogisticsBlockKind::DirectionLiquidBridge,
             Self::ItemBridge(..) => LogisticsBlockKind::ItemBridge,
@@ -407,6 +411,7 @@ impl LogisticsBlock {
             Self::PowerVoid(..) => LogisticsBlockKind::PowerVoid,
             Self::PowerDiode(..) => LogisticsBlockKind::PowerDiode,
             Self::Battery(..) => LogisticsBlockKind::Battery,
+            Self::PowerGenerator(..) => LogisticsBlockKind::PowerGenerator,
             Self::SolarGenerator(..) => LogisticsBlockKind::SolarGenerator,
             Self::ThermalGenerator(..) => LogisticsBlockKind::ThermalGenerator,
             Self::ConsumeGenerator(..) => LogisticsBlockKind::ConsumeGenerator,
@@ -434,6 +439,43 @@ impl LogisticsBlock {
         }
     }
 
+    pub fn power_generator(&self) -> Option<&PowerGenerator> {
+        match self {
+            Self::PowerGenerator(config) => Some(config),
+            Self::SolarGenerator(config) => Some(&config.generator),
+            Self::ThermalGenerator(config) => Some(&config.generator),
+            Self::ConsumeGenerator(config) => Some(&config.generator),
+            Self::HeaterGenerator(config) => Some(&config.consumer.generator),
+            Self::NuclearReactor(config) => Some(&config.generator),
+            Self::ImpactReactor(config) => Some(&config.generator),
+            Self::VariableReactor(config) => Some(&config.generator),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn power_generator_mut(&mut self) -> Option<&mut PowerGenerator> {
+        match self {
+            Self::PowerGenerator(config) => Some(config),
+            Self::SolarGenerator(config) => Some(&mut config.generator),
+            Self::ThermalGenerator(config) => Some(&mut config.generator),
+            Self::ConsumeGenerator(config) => Some(&mut config.generator),
+            Self::HeaterGenerator(config) => Some(&mut config.consumer.generator),
+            Self::NuclearReactor(config) => Some(&mut config.generator),
+            Self::ImpactReactor(config) => Some(&mut config.generator),
+            Self::VariableReactor(config) => Some(&mut config.generator),
+            _ => None,
+        }
+    }
+
+    pub fn direction_bridge(&self) -> Option<&DirectionBridge> {
+        match self {
+            Self::DirectionBridge(bridge) => Some(bridge),
+            Self::DuctBridge(config) => Some(&config.bridge),
+            Self::DirectionLiquidBridge(config) => Some(&config.bridge),
+            _ => None,
+        }
+    }
+
     /// Constructor defaults, applied before content-specific overrides.
     pub fn apply(&self, block: &mut Block) {
         match self {
@@ -445,6 +487,7 @@ impl LogisticsBlock {
             Self::LaunchPad(config) => config.apply(block),
             Self::LandingPad(config) => config.apply(block),
             Self::Accelerator(config) => config.apply(block),
+            Self::DirectionBridge(config) => config.apply(block),
             Self::DuctBridge(config) => config.apply(block),
             Self::DirectionLiquidBridge(config) => config.apply(block),
             Self::ItemBridge(config) => config.apply(block),
@@ -571,6 +614,7 @@ impl LogisticsBlock {
             Self::PowerVoid(config) => config.apply(block),
             Self::PowerDiode(config) => config.apply(block),
             Self::Battery(config) => config.apply(block),
+            Self::PowerGenerator(config) => config.apply(block),
             Self::SolarGenerator(config) => config.apply(block),
             Self::ThermalGenerator(config) => config.apply(block),
             Self::ConsumeGenerator(config) => config.apply(block),
@@ -599,6 +643,9 @@ impl LogisticsBlock {
             Self::LaunchPad(_) => LogisticsState::LaunchPad(LaunchPadBuild::default()),
             Self::LandingPad(_) => LogisticsState::LandingPad(LandingPadBuild::new(random)),
             Self::Accelerator(_) => LogisticsState::Accelerator(AcceleratorBuild::default()),
+            Self::DirectionBridge(_) => {
+                LogisticsState::DirectionBridge(DirectionBridgeBuild::default())
+            }
             Self::DuctBridge(_) => LogisticsState::DuctBridge(DuctBridgeBuild::default()),
             Self::DirectionLiquidBridge(_) => {
                 LogisticsState::DirectionLiquidBridge(DirectionBridgeBuild::default())
@@ -642,6 +689,7 @@ impl LogisticsBlock {
             }
             Self::PowerDiode(_) => LogisticsState::PowerDiode,
             Self::Battery(_) => LogisticsState::Battery,
+            Self::PowerGenerator(_) => LogisticsState::PowerGenerator(GeneratorBuild::default()),
             Self::SolarGenerator(_) => LogisticsState::SolarGenerator(GeneratorBuild::default()),
             Self::ThermalGenerator(_) => {
                 LogisticsState::ThermalGenerator(ThermalGeneratorBuild::default())
@@ -665,6 +713,7 @@ impl LogisticsBlock {
         match self {
             Self::BeamNode(config) => config.init(block),
             Self::LandingPad(config) => config.init(block),
+            Self::DirectionBridge(config) => config.init(block),
             Self::DuctBridge(config) => config.bridge.init(block),
             Self::DirectionLiquidBridge(config) => config.bridge.init(block),
             Self::ItemBridge(config) => config.init(block),
@@ -1047,7 +1096,11 @@ impl World {
                     self, combat, access, frame, &receiver, delta,
                 );
             }
-            LogisticsBlockKind::ItemVoid
+            // The base classes inherit BuildingComp.updateTile; only their
+            // subclasses transfer contents or change productionEfficiency.
+            LogisticsBlockKind::DirectionBridge
+            | LogisticsBlockKind::PowerGenerator
+            | LogisticsBlockKind::ItemVoid
             | LogisticsBlockKind::LiquidBlock
             | LogisticsBlockKind::LiquidVoid
             | LogisticsBlockKind::PowerSource
@@ -1210,23 +1263,25 @@ impl World {
                 );
             }
             LogisticsBlockKind::DirectionLiquidBridge => {
-                let range = match &*definition.borrow() {
-                    LogisticsBlock::DirectionLiquidBridge(config) => config.bridge.range,
+                let (range, timer) = match &*definition.borrow() {
+                    LogisticsBlock::DirectionLiquidBridge(config) => {
+                        (config.bridge.range, config.timer_flow)
+                    }
                     _ => unreachable!(),
                 };
                 return crate::world::blocks::liquid::update_refs::direction_bridge(
-                    self, combat, access, frame, &receiver, range, delta,
+                    self, combat, access, frame, &receiver, range, timer as usize, delta,
                 );
             }
             LogisticsBlockKind::Conduit | LogisticsBlockKind::ArmoredConduit => {
-                let leaks = match &*definition.borrow() {
+                let (leaks, timer) = match &*definition.borrow() {
                     LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config) => {
-                        config.leaks
+                        (config.leaks, config.timer_flow)
                     }
                     _ => unreachable!(),
                 };
                 return crate::world::blocks::liquid::update_refs::conduit(
-                    self, combat, access, frame, &receiver, leaks, delta,
+                    self, combat, access, frame, &receiver, leaks, timer as usize, delta,
                 );
             }
             LogisticsBlockKind::LiquidRouter => {
@@ -1448,17 +1503,9 @@ impl super::TransportWorldView for World {
         World::nearby(self, position, direction).map(|b| b.tile)
     }
     fn facing_direction(&self, source: TilePosition, destination: TilePosition) -> i32 {
-        let a = self.build_at(source).unwrap();
-        let b = self.build_at(destination).unwrap();
-        edges::get_facing_edge(
-            &self.tiles,
-            self.resolve_block(&a.block).size,
-            a.tile_x(),
-            a.tile_y(),
-            b.tile_x(),
-            b.tile_y(),
-        )
-        .map_or(-1, |tile| tile.relative_to(b.tile_x(), b.tile_y()) as i32)
+        let a = self.resolve_tile(self.build_at(source).unwrap().tile_ref());
+        let b = self.resolve_tile(self.build_at(destination).unwrap().tile_ref());
+        edges::get_facing_edge_tile(self, a, b).relative_to(b.x as i32, b.y as i32) as i32
     }
 }
 
@@ -1618,13 +1665,17 @@ impl LiquidWorld for World {
     }
     fn flow_timer(&mut self, position: TilePosition, interval: f32) -> bool {
         let time = self.time;
-        let index = self
-            .resolve_block(&self.build_at(position).unwrap().block)
-            .timers as usize
-            - 1;
+        let block = &self.build_at(position).unwrap().block;
+        let index = match &*self.logistics.definitions[&block.object_id()].borrow() {
+            LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config) => {
+                config.timer_flow
+            }
+            LogisticsBlock::DirectionLiquidBridge(config) => config.timer_flow,
+            _ => unreachable!(),
+        };
         self.build_at_mut(position)
             .unwrap()
-            .timer(index, interval, time)
+            .timer(index as usize, interval, time)
     }
 }
 
@@ -1784,18 +1835,13 @@ pub(crate) fn requested_power_of(world: &World, building: &Building) -> f32 {
         else {
             unreachable!()
         };
-        // ConsumePowerCondition only evaluates target != null, not shouldConsume/enabled.
-        return if state.target.is_some() {
-            world
-                .resolve_block(&building.block)
-                .cons_power
-                .as_ref()
-                .unwrap()
-                .power()
-                .usage
-        } else {
-            0.0
-        };
+        let power = world
+            .resolve_block(&building.block)
+            .cons_power
+            .as_ref()
+            .unwrap()
+            .power();
+        return power.requested_power(building, power.repair_demand(building, state));
     }
     if matches!(
         world

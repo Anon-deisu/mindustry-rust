@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/ai/types/HugAI.java
 use super::AiContext;
 use crate::{
-    arc::math::{Mathf, Vec2},
+    arc::math::{Mathf, Vec2, geom::Geometry},
     core::World,
     entities::{
         comp::unit_comp::Unit,
@@ -59,20 +59,13 @@ impl HugAI {
             .as_ref()
             .map(|reference| context.target_with_detached(reference, Some(unit)));
         if let Some(target) = target.filter(|target| {
+            let (tx, ty) = context.target_tile(target, unit);
             unit.within(target.position.x, target.position.y, definition.range)
-                && !World::raycast(
-                    unit.tile_x(),
-                    unit.tile_y(),
-                    World::to_tile(target.position.x),
-                    World::to_tile(target.position.y),
-                    |x, y| {
-                        [(1, 0), (0, 1), (-1, 0), (0, -1)]
-                            .into_iter()
-                            .any(|(dx, dy)| {
-                                !unit.can_pass(x + dx, y + dy, definition, context.world)
-                            })
-                    },
-                )
+                && !World::raycast(unit.tile_x(), unit.tile_y(), tx, ty, |x, y| {
+                    Geometry::D4C.into_iter().any(|point| {
+                        !unit.can_pass(x + point.x, y + point.y, definition, context.world)
+                    })
+                })
         }) {
             let mut vector = Vec2::new(target.position.x - unit.x, target.position.y - unit.y);
             if unit.within(

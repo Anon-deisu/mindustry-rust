@@ -1,6 +1,10 @@
 // Source: core/src/mindustry/world/blocks/production/BurstDrill.java
 use super::{Drill, DrillBuild, ProductionBlock, ProductionContext, approach, lerp_delta};
-use crate::world::{Block, Definition};
+use crate::{
+    ContentId,
+    arc::math::Mathf,
+    world::{Block, Definition},
+};
 
 pub struct BurstDrill {
     pub drill: Drill,
@@ -41,6 +45,20 @@ impl BurstDrill {
             glow_color: crate::arc::graphics::Color::rgba8888(0xfeb380ff),
         }
     }
+    pub fn get_drill_time(&self, item: ContentId) -> f32 {
+        self.drill.drill_time
+            / self
+                .drill
+                .drill_multipliers
+                .get(&item)
+                .copied()
+                .unwrap_or(1.0)
+    }
+    pub(super) fn progress(&self, dominant_item: Option<ContentId>, progress: f32) -> f32 {
+        dominant_item.map_or(0.0, |item| {
+            Mathf::clamp(progress / self.get_drill_time(item))
+        })
+    }
 }
 pub struct BurstDrillBuild {
     pub drill: DrillBuild,
@@ -61,7 +79,11 @@ impl BurstDrillBuild {
             && self.drill.base.enabled
     }
     pub fn ambient_volume(&self, block: &BurstDrill, base: &Block) -> f32 {
-        self.drill.ambient_volume(base) * self.drill.progress(&block.drill).powi(4)
+        self.drill.ambient_volume(base)
+            * Mathf::pow(
+                block.progress(self.drill.dominant_item, self.drill.progress),
+                4.0,
+            )
     }
     pub fn update_tile(
         &mut self,
@@ -96,7 +118,7 @@ impl BurstDrillBuild {
             let ProductionBlock::BurstDrill(block) = &*original else {
                 unreachable!()
             };
-            block.drill.get_drill_time(item, 0)
+            block.get_drill_time(item)
         };
         self.smooth_progress = lerp_delta(
             self.smooth_progress,

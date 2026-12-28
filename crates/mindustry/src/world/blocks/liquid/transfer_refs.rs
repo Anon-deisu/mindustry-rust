@@ -107,11 +107,9 @@ impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
                     self.world,
                     building,
                     ItemWorldView::building(self, source),
-                    match source_definition.as_deref() {
-                        Some(LogisticsBlock::DuctBridge(config)) => Some(&config.bridge),
-                        Some(LogisticsBlock::DirectionLiquidBridge(config)) => Some(&config.bridge),
-                        _ => None,
-                    },
+                    source_definition
+                        .as_deref()
+                        .and_then(LogisticsBlock::direction_bridge),
                     liquid,
                 )
             }

@@ -15,12 +15,40 @@ use crate::{
 };
 
 impl DefenseRuntime {
+    pub fn base_turret_config(
+        &self,
+        block: &crate::ctype::ContentRef,
+    ) -> Option<std::cell::Ref<'_, super::turrets::BaseTurret>> {
+        if let Some(definition) = self.blocks.get(&block.object_id()) {
+            return std::cell::Ref::filter_map(definition.borrow(), |definition| match definition {
+                DefenseBlock::BuildTurret(config) => Some(&config.base),
+                _ => None,
+            })
+            .ok();
+        }
+        self.turrets.base_config(block)
+    }
+    pub fn base_turret_state(&self, id: EntityId) -> Option<&super::turrets::BaseTurretBuild> {
+        if let Some(DefenseState::BuildTurret(state)) = self.states.get(&id) {
+            return Some(&state.base);
+        }
+        self.turrets.base_state(id)
+    }
     pub fn build_turret_status(
         world: &World,
         units: &UnitWorld,
         building: &Building,
         tick: f64,
     ) -> Option<crate::world::meta::BlockStatus> {
+        if let Some(state) = world.defense.turrets.base_state(building.id) {
+            if state.activation_timer > 0.0 {
+                return Some(crate::world::meta::BlockStatus::Inactive);
+            }
+            if world.defense.turrets.standalone_states.contains_key(&building.id) {
+                return Some(building.status(tick, building.should_consume(), true));
+            }
+            return None;
+        }
         let DefenseState::BuildTurret(state) = world.defense.states.get(&building.id)? else {
             return None;
         };
@@ -180,8 +208,9 @@ impl DefenseRuntime {
             }
         }
     }
-    pub fn draw_build_turret_place(
-        config: &super::build_turret::BuildTurret,
+    pub fn draw_base_turret_place(
+        &self,
+        config: &super::turrets::BaseTurret,
         block: &Block,
         x: i32,
         y: i32,
@@ -190,15 +219,21 @@ impl DefenseRuntime {
     ) {
         use crate::graphics::{Drawf, Pal};
         let (x, y) = (x as f32 * 8.0 + block.offset, y as f32 * 8.0 + block.offset);
-        Drawf::dash_circle(draw, x, y, config.base.range, Pal::PLACING);
-        if config.base.fog_radius_multiplier < 0.99 && fog {
+        Drawf::dash_circle(draw, x, y, config.range, Pal::PLACING);
+        if config.fog_radius_multiplier < 0.99 && fog {
             Drawf::dash_circle(
                 draw,
                 x,
                 y,
-                config.base.range * config.base.fog_radius_multiplier,
+                config.range * config.fog_radius_multiplier,
                 Pal::LIGHTISH_GRAY,
             );
+        }
+        if let Some(turret) = self.turrets.blocks.get(&block.reference().object_id()) {
+            let turret = turret.borrow();
+            if turret.draw_min_range {
+                Drawf::dash_circle(draw, x, y, turret.min_range, Pal::PLACING);
+            }
         }
     }
     /// Full draw overrides which replace Building.draw; additive overlays retain their separate pass.
@@ -666,15 +701,8 @@ impl DefenseRuntime {
         access: crate::logic::LAccess,
     ) -> Option<f64> {
         use crate::logic::LAccess;
-        if let Some(definition) = self.turrets.point_blocks.get(&building.block.object_id()) {
-            let config = definition.borrow();
-            if access == LAccess::Range {
-                return Some((config.range / 8.0) as f64);
-            }
-        }
-        if let Some(definition) = self.turrets.tractor_blocks.get(&building.block.object_id()) {
-            let config = definition.borrow();
-            if access == LAccess::Range {
+        if access == LAccess::Range && !self.turrets.blocks.contains_key(&building.block.object_id()) {
+            if let Some(config) = self.turrets.base_config(&building.block) {
                 return Some((config.range / 8.0) as f64);
             }
         }
@@ -855,8 +883,18 @@ impl DefenseRuntime {
             }
             return true;
         }
-        if let Some(definition) = self.turrets.point_blocks.get(&object_id) {
-            let config = definition.borrow();
+        let base_stats = |stats: &mut crate::world::meta::Stats, config: &super::turrets::BaseTurret| {
+            stats.add_number(Stat::SHOOT_RANGE, config.range / 8.0, StatUnit::BLOCKS);
+            if config.activation_time > 0.0 {
+                stats.add_number(
+                    Stat::ACTIVATION_TIME,
+                    config.activation_time / 60.0,
+                    StatUnit::SECONDS,
+                );
+            }
+        };
+        let reload_stats = |stats: &mut crate::world::meta::Stats, config: &super::turrets::ReloadTurret| {
+            base_stats(stats, &config.base);
             if let Some(coolant) = &config.coolant {
                 stats.remove(&Stat::BOOSTER);
                 stats.add(
@@ -870,28 +908,25 @@ impl DefenseRuntime {
                     },
                 );
             }
-            stats.add_number(Stat::SHOOT_RANGE, config.range / 8.0, StatUnit::BLOCKS);
-            if config.activation_time > 0.0 {
-                stats.add_number(
-                    Stat::ACTIVATION_TIME,
-                    config.activation_time / 60.0,
-                    StatUnit::SECONDS,
-                );
-            }
+        };
+        if let Some(definition) = self.turrets.base_blocks.get(&object_id) {
+            base_stats(stats, &definition.borrow());
+            return true;
+        }
+        if let Some(definition) = self.turrets.reload_blocks.get(&object_id) {
+            reload_stats(stats, &definition.borrow());
+            return true;
+        }
+        if let Some(definition) = self.turrets.point_blocks.get(&object_id) {
+            let config = definition.borrow();
+            reload_stats(stats, &config.base);
             stats.add_number(Stat::RELOAD, 60.0 / config.reload, StatUnit::PER_SECOND);
             stats.add_value(Stat::DAMAGE, config.bullet_damage);
             return true;
         }
         if let Some(definition) = self.turrets.tractor_blocks.get(&object_id) {
             let config = definition.borrow();
-            stats.add_number(Stat::SHOOT_RANGE, config.range / 8.0, StatUnit::BLOCKS);
-            if config.activation_time > 0.0 {
-                stats.add_number(
-                    Stat::ACTIVATION_TIME,
-                    config.activation_time / 60.0,
-                    StatUnit::SECONDS,
-                );
-            }
+            base_stats(stats, &config.base);
             stats.add_bool(Stat::TARGETS_AIR, config.target_air);
             stats.add_bool(Stat::TARGETS_GROUND, config.target_ground);
             if config.damage > 0.0 {
@@ -913,27 +948,7 @@ impl DefenseRuntime {
             return false;
         };
         let config = definition.borrow();
-        if let Some(coolant) = &config.coolant {
-            stats.remove(&Stat::BOOSTER);
-            stats.add(
-                Stat::BOOSTER,
-                StatValue::Boosters {
-                    reload: config.reload,
-                    max_used: coolant.amount(),
-                    multiplier: config.coolant_multiplier,
-                    base_reload: true,
-                    liquids: SpeedBoosterLiquids::Consumer(coolant.consumer().clone()),
-                },
-            );
-        }
-        stats.add_number(Stat::SHOOT_RANGE, config.range / 8.0, StatUnit::BLOCKS);
-        if config.activation_time > 0.0 {
-            stats.add_number(
-                Stat::ACTIVATION_TIME,
-                config.activation_time / 60.0,
-                StatUnit::SECONDS,
-            );
-        }
+        reload_stats(stats, &config.base);
         stats.add_number(
             Stat::INACCURACY,
             config.inaccuracy as i32 as f32,
@@ -1142,7 +1157,7 @@ impl DefenseRuntime {
                     state.draw_overlay(
                         &base,
                         config,
-                        &region(&format!("{}-team", block.name)),
+                        &region(&format!("{}-team-top", block.name)),
                         team_color(base.team),
                         draw,
                     );
@@ -1320,6 +1335,10 @@ impl DefenseRuntime {
         display: &impl super::target_dummy::TargetDummyDisplay,
     ) {
         let block = world.resolve_block(&building.block);
+        if state.standalone.is_some() {
+            crate::graphics::BlockRenderer::draw_building_default(building, block, regions, draw);
+            return;
+        }
         if let Some(turret) = state.turret.as_ref() {
             TurretRuntime::draw_turret_fields(
                 world,
@@ -1466,7 +1485,7 @@ impl DefenseRuntime {
                 state.draw_overlay(
                     building,
                     config,
-                    &regions.region(&format!("{}-team", block.name)),
+                    &regions.region(&format!("{}-team-top", block.name)),
                     team_color,
                     draw,
                 );

@@ -129,15 +129,11 @@ pub enum ProductionEffect {
 }
 
 pub(crate) fn approach(value: f32, target: f32, amount: f32) -> f32 {
-    if value < target {
-        (value + amount).min(target)
-    } else {
-        (value - amount).max(target)
-    }
+    crate::arc::math::Mathf::approach(value, target, amount)
 }
 
 pub(crate) fn lerp_delta(value: f32, target: f32, alpha: f32, delta: f32) -> f32 {
-    value + (target - value) * (alpha * delta).clamp(0.0, 1.0)
+    crate::arc::math::Mathf::lerp_delta(value, target, alpha, delta)
 }
 
 pub(crate) fn read_f32(read: &mut (impl std::io::Read + ?Sized)) -> std::io::Result<f32> {

@@ -61,7 +61,8 @@ impl UnitDefinition {
             (Self::Reconstructor(_), UnitState::Reconstructor(state)) => state
                 .command
                 .map_or(Object::Null, |command| Object::UnitCommand(command as u16)),
-            (Self::Assembler(_), UnitState::Assembler(_))
+            (Self::Block(_), UnitState::Block(_))
+            | (Self::Assembler(_), UnitState::Assembler(_))
             | (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => Object::Null,
             _ => unreachable!("unit definition matches state"),
         }
@@ -84,7 +85,8 @@ impl UnitDefinition {
             (Self::Assembler(_), UnitState::Assembler(state)) => {
                 state.command_position = Some(target.clone())
             }
-            (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => {}
+            (Self::Block(_), UnitState::Block(_))
+            | (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => {}
             _ => unreachable!("unit definition matches state"),
         }
     }

@@ -4,18 +4,21 @@
 // Source: core/src/mindustry/world/blocks/sandbox/LiquidSource.java
 // Source: core/src/mindustry/world/blocks/units/UnitCargoUnloadPoint.java
 // Source: core/src/mindustry/world/blocks/power/PowerNode.java
+// Source: core/src/mindustry/world/blocks/distribution/ItemBridge.java
+// Source: core/src/mindustry/world/blocks/distribution/MassDriver.java
+// Source: core/src/mindustry/world/blocks/distribution/DirectionBridge.java
 use crate::{
     arc::math::{Mathf, Vec2},
     core::World,
     entities::UnitWorld,
     game::{team::DERELICT, Rules, Team, Teams},
-    graphics::DrawList,
+    graphics::{DrawList, draw::RegionSource},
     world::{
+        Block, Building, BuildingRef, TILE_SIZE,
         blocks::{
-            distribution::runtime::{LogisticsBlock, LogisticsState},
+            distribution::{runtime::{LogisticsBlock, LogisticsState}, state_refs},
             units::cargo_runtime::{CargoDefinition, CargoState},
         },
-        BuildingRef,
     },
     TeamId,
 };
@@ -96,31 +99,70 @@ fn displayed_core_team(team1: TeamId, team2: TeamId, viewer: TeamId) -> Option<T
     }
 }
 
-/// The three original selection-icon overrides share the ordinary Block base:
-/// its drawOverlay is empty, and none has inactiveUnitFactory status. Resolve
-/// their actual subclass state through the same original Building reference.
+impl Building {
+    /// BuildingComp.drawItemSelection positions the full icon at the block's upper left.
+    pub(crate) fn draw_item_selection(
+        &self,
+        block: &Block,
+        selection: Option<&crate::ctype::UnlockableContent>,
+        draw: &mut DrawList,
+    ) {
+        if let Some(selection) = selection {
+            let icon = selection.full_icon.as_ref().unwrap();
+            let half = block.size as f32 * TILE_SIZE / 2.0;
+            let (x, y) = (self.x - half, self.y + half);
+            let height = 24.0 / 4.0;
+            let width = height * icon.width / icon.height;
+            draw.mix = crate::arc::graphics::Color::DARK_GRAY;
+            draw.sprite(&icon.name, x, y - 1.0, width, height, 0.0);
+            draw.reset();
+            draw.sprite(&icon.name, x, y, width, height, 0.0);
+        }
+    }
+}
+
+/// Dispatch drawSelect through the original selected Building and its live state.
 pub fn draw_item_select(
     world: &World,
     units: &UnitWorld,
+    bullets: &[crate::entities::bullet::BulletDefinition],
+    regions: &impl RegionSource,
     reference: &BuildingRef,
     draw: &mut DrawList,
 ) -> bool {
     let building = world.resolve_building_ref(units, reference, None);
     let block = world.resolve_block(&building.block);
     let object_id = building.block.object_id();
+    if let Some(config) = world.defense.base_turret_config(&building.block) {
+        let color = crate::game::Team::get(building.team as i32).color;
+        if let Some(definition) = world.defense.turrets.blocks.get(&object_id) {
+            let turret = definition.borrow();
+            let state = world
+                .defense
+                .turrets
+                .states
+                .get(&building.id)
+                .or_else(|| {
+                    world
+                        .building_ref_parts(units)
+                        .find_payload(reference)
+                        .and_then(|payload| payload.defense.as_deref())
+                        .and_then(|state| state.turret.as_ref())
+                })
+                .unwrap();
+            let range = state.range(&turret, building, bullets);
+            crate::graphics::Drawf::dash_circle(draw, building.x, building.y, range, color);
+            if turret.draw_min_range {
+                let min_range = state.min_range(&turret, building, bullets);
+                crate::graphics::Drawf::dash_circle(draw, building.x, building.y, min_range, color);
+            }
+        } else {
+            crate::graphics::Drawf::dash_circle(draw, building.x, building.y, config.range, color);
+        }
+        return true;
+    }
     if let Some(definition) = world.defense.blocks.get(&object_id) {
         let config = definition.borrow();
-        if let crate::world::blocks::defense::runtime::DefenseBlock::BuildTurret(config) = &*config
-        {
-            crate::graphics::Drawf::dash_circle(
-                draw,
-                building.x,
-                building.y,
-                config.base.range,
-                crate::game::Team::get(building.team as i32).color,
-            );
-            return true;
-        }
         if let crate::world::blocks::defense::runtime::DefenseBlock::RepairTurret(config) = &*config
         {
             config.draw_select(building, draw);
@@ -133,29 +175,48 @@ pub fn draw_item_select(
             config.draw_select(building, draw);
             return true;
         }
+        if let Some(config) = config.direction_bridge() {
+            config.draw_select(world, units, building, draw);
+            return true;
+        }
+        if let Some(bridge) = config.item_bridge() {
+            state_refs::state(world, units, reference, None, None)
+                .unwrap()
+                .item_bridge()
+                .unwrap()
+                .draw_select(bridge, world, building, regions, draw);
+            return true;
+        }
         if matches!(
             &*config,
-            LogisticsBlock::ItemSource(_) | LogisticsBlock::LiquidSource(_)
+            LogisticsBlock::ItemSource(_)
+                | LogisticsBlock::LiquidSource(_)
+                | LogisticsBlock::Sorter(_)
+                | LogisticsBlock::DuctRouter(_)
+                | LogisticsBlock::StackRouter(_)
+                | LogisticsBlock::DirectionalUnloader(_)
         ) {
-            let state = world
-                .logistics
-                .states
-                .get_ref(reference)
-                .or_else(|| {
-                    world
-                        .building_ref_parts(units)
-                        .find_payload(reference)
-                        .and_then(|payload| payload.logistics.as_deref())
-                })
+            let state = state_refs::state(world, units, reference, None, None)
                 .unwrap();
+            let draw_item = |item: Option<crate::ContentId>, draw: &mut DrawList| {
+                building.draw_item_selection(
+                    block,
+                    item.map(|id| &world.items[id as usize].unlockable),
+                    draw,
+                );
+            };
             match state {
+                LogisticsState::Sorter(state) => draw_item(state.sort_item, draw),
+                LogisticsState::DuctRouter(state) => draw_item(state.sort_item, draw),
+                LogisticsState::StackRouter(state) => draw_item(state.router.sort_item, draw),
+                LogisticsState::DirectionalUnloader(state) => draw_item(state.unload_item, draw),
                 LogisticsState::ItemSource(state) => {
                     state.draw_item_selection(block, building, &world.items, draw);
                 }
                 LogisticsState::LiquidSource(state) => {
                     state.draw_item_selection(world, building, draw);
                 }
-                _ => unreachable!("Source block retains its original subclass state"),
+                _ => unreachable!("The selected block retains its original subclass state"),
             }
             return true;
         }
@@ -186,6 +247,21 @@ pub fn draw_power_configure(
         let config = definition.borrow();
         if let Some(config) = config.power_node() {
             config.draw_configure(world, building, draw);
+            return true;
+        }
+        if let Some(bridge) = config.item_bridge() {
+            state_refs::state(world, units, reference, None, None)
+                .unwrap()
+                .item_bridge()
+                .unwrap()
+                .draw_configure(bridge, world, building, draw);
+            return true;
+        }
+        if let LogisticsBlock::MassDriver(config) = &*config {
+            let LogisticsState::MassDriver(state) = state_refs::state(world, units, reference, None, None).unwrap() else {
+                unreachable!()
+            };
+            state.draw_configure(config, world, units, building, world.time, draw);
             return true;
         }
     }

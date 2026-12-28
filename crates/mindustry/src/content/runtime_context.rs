@@ -4,6 +4,7 @@
 // Source: core/src/mindustry/type/Planet.java
 // Source: core/src/mindustry/type/UnitType.java
 // Source: core/src/mindustry/world/Block.java (postInit)
+// Source: core/src/mindustry/world/blocks/storage/CoreBlock.java (postInit)
 // Source: core/src/mindustry/io/SaveVersion.java
 // Source: core/src/mindustry/net/NetworkIO.java
 // Source: core/src/mindustry/core/Logic.java
@@ -422,6 +423,7 @@ pub fn load_tech_tree(
     for item in &mut logic.world.items {
         load_services(&mut item.unlockable);
     }
+    logic.world.refresh_ore_names(bundle);
     for liquid in &mut logic.world.liquids {
         load_services(&mut liquid.unlockable);
     }
@@ -469,6 +471,25 @@ pub fn load_tech_tree(
         context.planets.all[Planets::EREKIR as usize].tech_tree = Some(root);
     }
     tree
+}
+
+/// Block.postInit infers planet tabs from requirements before UnlockableContent.postInit.
+pub(crate) fn assign_block_planets(
+    block: &mut crate::world::Block,
+    items: &[crate::type_::Item],
+    planets: &Planets,
+) {
+    if !block.requirements.is_empty() && block.shown_planets.is_empty() {
+        for planet in &planets.all {
+            if planet.is_landable()
+                && block.requirements.iter().all(|stack| {
+                    items[stack.item as usize].is_on_planet(Some(planet.id), Planets::SUN)
+                })
+            {
+                block.shown_planets.insert(planet.id);
+            }
+        }
+    }
 }
 
 /// Deferred mod research is resolved after load_tech_tree and before this initialization pass.
@@ -525,21 +546,16 @@ pub fn initialize_progression(
     }
     let items = &logic.world.items;
     logic.world.blocks.for_each_active_mut(|block| {
-        if !block.requirements.is_empty() && block.shown_planets.is_empty() {
-            for planet in &planets.all {
-                if planet.is_landable()
-                    && block.requirements.iter().all(|stack| {
-                        items[stack.item as usize].is_on_planet(Some(planet.id), Planets::SUN)
-                    })
-                {
-                    block.shown_planets.insert(planet.id);
-                }
-            }
-        }
+        assign_block_planets(block, items, planets);
         if block.database_tag.as_deref().is_none_or(str::is_empty) {
             block.database_tag = Some(block.category.name().to_owned());
         }
         block.content.post_init();
+        if let Some(LogisticsBlock::Core(core)) =
+            logic.world.logistics.definition(&block.reference()).as_deref()
+        {
+            core.post_init(block, &mut logic.units);
+        }
     });
     for liquid in &mut logic.world.liquids {
         liquid.unlockable.post_init();

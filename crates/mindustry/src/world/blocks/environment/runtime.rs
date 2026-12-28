@@ -161,6 +161,26 @@ pub struct EnvironmentRuntime {
     pub recache_tiles: std::cell::RefCell<Vec<crate::TilePosition>>,
 }
 impl EnvironmentRuntime {
+    pub fn load(&self, block: &mut Block, regions: &impl RegionSource) {
+        let Some(definition) = self.definitions.get(&block.object_id()) else {
+            return;
+        };
+        let mut definition = definition.borrow_mut();
+        // AirBlock.load explicitly skips its Floor implementation.
+        if matches!(&*definition, EnvironmentBlock::Air(_)) {
+            return;
+        }
+        if let Some(floor) = definition.floor_mut() {
+            let tile_size_pixels =
+                (crate::world::TILE_SIZE * regions.region("scale_marker").width) as i32;
+            floor.load(block, regions, tile_size_pixels);
+        }
+        match &mut *definition {
+            EnvironmentBlock::TiledFloor(floor) => floor.sized_regions_declared = true,
+            EnvironmentBlock::TiledWall(wall) => wall.sized_regions_declared = true,
+            _ => {}
+        }
+    }
     pub fn floor(&self, reference: &ContentRef) -> Option<Ref<'_, Floor>> {
         let definition = self.definitions.get(&reference.object_id())?;
         Ref::filter_map(definition.borrow(), EnvironmentBlock::floor).ok()

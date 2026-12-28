@@ -117,7 +117,7 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
             None,
         );
         self.common.events.push(DefenseEvent::Sound {
-            name: "shieldBreak".into(),
+            name: self.config.with_force(|config| config.break_sound.clone()),
             x: building.x,
             y: building.y,
             pitch: 1.0,
@@ -165,7 +165,7 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
     ) {
         let bullet = self.combat.captured_bullet_ref(reference);
         self.common.events.push(DefenseEvent::Sound {
-            name: "shieldHit".into(),
+            name: self.config.with_force(|config| config.hit_sound.clone()),
             x: bullet.x,
             y: bullet.y,
             pitch: 1.0 + self.common.world.rng.range(0.1),
@@ -296,9 +296,9 @@ impl MendContext for RuntimeContext<'_, '_, '_> {
             None,
         );
     }
-    fn mend_sound(&mut self, building: &Building, volume: f32) {
+    fn mend_sound(&mut self, building: &Building, name: String, volume: f32) {
         self.events.push(DefenseEvent::Sound {
-            name: "healWave".into(),
+            name,
             x: building.x,
             y: building.y,
             pitch: 1.0 + self.world.rng.range(0.1),

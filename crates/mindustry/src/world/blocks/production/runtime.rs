@@ -423,7 +423,7 @@ impl ProductionRuntime {
         let definition = self.blocks.get(&building.block.object_id())?.borrow();
         match (&*definition, state?, access) {
             (_, ProductionState::Crafter { progress, .. }, LAccess::Progress) => {
-                Some(progress.clamp(0.0, 1.0) as f64)
+                Some(crate::arc::math::Mathf::clamp(*progress) as f64)
             }
             (_, ProductionState::Crafter { .. }, LAccess::TotalLiquids) => {
                 let output = definition.crafter()?.output_liquid?;
@@ -683,16 +683,12 @@ impl ProductionRuntime {
                     let ProductionState::Crafter { attrsum, .. } = &state.state else {
                         unreachable!()
                     };
-                    modifiers.output_multiplier = attribute.base_efficiency
-                        + crate::arc::math::Mathf::min(
-                            attribute.max_boost,
-                            attribute.output_scale * *attrsum,
-                        )
-                        + env_attrs.get(attribute.attribute);
+                    modifiers.output_multiplier =
+                        attribute.output_multiplier(*attrsum, env_attrs.get(attribute.attribute));
                 }
             }
             if let ProductionBlock::HeatCrafter(heat) = &*definition {
-                if heat.heat_requirement > 0.0 && state.heat.as_ref().unwrap().heat <= 0.0 {
+                if !heat.has_heat(state.heat.as_ref().unwrap().heat) {
                     return false;
                 }
             }
@@ -731,20 +727,7 @@ impl ProductionRuntime {
                     < base.liquid_capacity - 0.01
             }
             (ProductionBlock::Separator(separator), _) => {
-                let items = building.items.as_ref().unwrap();
-                let total = items.total()
-                    - separator
-                        .consumed_items
-                        .iter()
-                        .map(|requirements| {
-                            requirements
-                                .borrow()
-                                .iter()
-                                .map(|stack| items.get(stack.borrow().item))
-                                .sum::<i32>()
-                        })
-                        .sum::<i32>();
-                building.enabled && total < base.item_capacity
+                separator.should_consume(building, base)
             }
             (ProductionBlock::WallCrafter(crafter), _) => {
                 building.items.as_ref().unwrap().get(crafter.output) < base.item_capacity
@@ -871,9 +854,7 @@ impl ProductionRuntime {
                     else {
                         unreachable!()
                     };
-                    let fraction = dominant_item.map_or(0.0, |item| {
-                        (progress / burst.drill.get_drill_time(item, 0)).clamp(0.0, 1.0)
-                    });
+                    let fraction = burst.progress(dominant_item, progress);
                     scale *= crate::arc::math::Mathf::pow(fraction, 4.0);
                 }
                 building.efficiency > 0.01
@@ -1097,12 +1078,8 @@ impl ProductionRuntime {
                         else {
                             unreachable!()
                         };
-                        modifiers.output_multiplier = attribute.base_efficiency
-                            + crate::arc::math::Mathf::min(
-                                attribute.max_boost,
-                                attribute.output_scale * *attrsum,
-                            )
-                            + env_attrs.get(attribute.attribute);
+                        modifiers.output_multiplier = attribute
+                            .output_multiplier(*attrsum, env_attrs.get(attribute.attribute));
                     }
                 }
                 if let ProductionBlock::HeatCrafter(heat) = &*definition {
@@ -1150,20 +1127,7 @@ impl ProductionRuntime {
                     < canonical.liquid_capacity - 0.01
             }
             ProductionBlock::Separator(separator) => {
-                let items = building.items.as_ref().unwrap();
-                let total = items.total()
-                    - separator
-                        .consumed_items
-                        .iter()
-                        .map(|requirements| {
-                            requirements
-                                .borrow()
-                                .iter()
-                                .map(|stack| items.get(stack.borrow().item))
-                                .sum::<i32>()
-                        })
-                        .sum::<i32>();
-                total < canonical.item_capacity && building.enabled
+                separator.should_consume(building, canonical)
             }
             ProductionBlock::Incinerator(_) => {
                 let ProductionState::Incinerator { heat } = world.production.states[&building.id]
@@ -1766,43 +1730,24 @@ impl ProductionRuntime {
                 let mut consumption = ConsumptionState::base(&build.base);
                 consumption.cheating = frame.state.rules.teams.get(build.base.team).cheat;
                 let mut modifiers = CrafterModifiers::default();
-                match &*config {
+                let has_heat = match &*config {
                     ProductionBlock::AttributeCrafter(attribute) => {
                         let env = frame.state.env_attrs.get(attribute.attribute);
-                        let efficiency = attribute.base_efficiency
-                            + crate::arc::math::Mathf::min(
-                                attribute.max_boost,
-                                attribute.boost_scale * attrsum,
-                            )
-                            + env;
-                        modifiers.progress_multiplier = efficiency;
-                        if attribute.output_scale > 0.0 {
-                            modifiers.output_multiplier = attribute.base_efficiency
-                                + crate::arc::math::Mathf::min(
-                                    attribute.max_boost,
-                                    attribute.output_scale * attrsum,
-                                )
-                                + env;
-                        }
+                        modifiers = attribute.modifiers(attrsum, env);
                         if attribute.scale_liquid_consumption {
-                            consumption.efficiency_scale = efficiency;
+                            consumption.efficiency_scale = modifiers.progress_multiplier;
                         }
+                        true
                     }
                     ProductionBlock::HeatCrafter(heat) => {
                         let current = world.production.heat_states[&id].heat;
-                        consumption.efficiency_scale = ((current / heat.heat_requirement)
-                            .clamp(0.0, 1.0)
-                            + (current - heat.heat_requirement).max(0.0) / heat.heat_requirement
-                                * heat.overheat_scale)
-                            .min(heat.max_efficiency);
+                        consumption.efficiency_scale = heat.efficiency_scale(current);
+                        heat.has_heat(current)
                     }
-                    _ => {}
-                }
-                consumption.should_consume = build.should_consume(block, canonical, modifiers);
-                if let ProductionBlock::HeatCrafter(heat) = &*config {
-                    consumption.should_consume &= heat.heat_requirement <= 0.0
-                        || world.production.heat_states[&id].heat > 0.0;
-                }
+                    _ => true,
+                };
+                consumption.should_consume =
+                    has_heat && build.should_consume(block, canonical, modifiers);
                 build.base.update_consumption(
                     canonical,
                     delta,
@@ -1825,11 +1770,10 @@ impl ProductionRuntime {
                     let state = world.production.heat_states.get_mut(&id).unwrap();
                     state.heat = amount;
                     state.side_heat = side_heat;
-                    let heat_requirement = match &*definition.borrow() {
-                        ProductionBlock::HeatCrafter(heat) => heat.heat_requirement,
+                    modifiers.warmup_target = match &*definition.borrow() {
+                        ProductionBlock::HeatCrafter(heat) => heat.warmup_target(amount),
                         _ => unreachable!(),
                     };
-                    modifiers.warmup_target = (amount / heat_requirement).clamp(0.0, 1.0);
                 }
                 let mut context = WorldProductionContext::new(
                     world,

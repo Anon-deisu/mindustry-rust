@@ -133,16 +133,15 @@ pub enum PayloadEvent {
 pub struct PayloadUnitIdTask {
     pub unit: crate::entities::unit_ref::UnitRef,
 }
-pub enum UnitPayloadEnterError {
-    BeforeRemoval {
-        error: PayloadRuntimeError,
-        unit: Unit,
-        controller: Box<ControllerState>,
-    },
-    AfterRemoval(PayloadRuntimeError),
-}
-
 impl Unit {
+    pub fn is_payload_carrier(&self) -> bool {
+        matches!(
+            self.entity_kind,
+            crate::type_::UnitEntityKind::Payload
+                | crate::type_::UnitEntityKind::BuildingTetherPayload
+        )
+    }
+
     /// PowerGraph(false) resolves all carried powered buildings together before
     /// their updates. Graph membership retains each original building reference.
     pub fn update_payload_power(
@@ -324,6 +323,20 @@ impl Unit {
             && target.team == self.team
             && target.is_ai()
             && target_definition.allowed_in_payloads
+    }
+    pub fn can_pickup_building(
+        &self,
+        definition: &UnitType,
+        world: &World,
+        building: EntityId,
+    ) -> Result<bool, PayloadRuntimeError> {
+        let build = &world.buildings[&building];
+        let size = world.resolve_block(&build.block).size;
+        Ok(self.payload_used(&world.blocks)
+            + (size * size) as f32 * crate::world::TILE_SIZE * crate::world::TILE_SIZE
+            <= definition.payload_capacity + 0.001
+            && world.building_can_pickup(building)?
+            && build.team == self.team)
     }
     pub fn can_pickup_payload(
         &self,
@@ -750,37 +763,19 @@ impl UnitWorld {
         &mut self,
         world: &mut World,
         combat: &mut crate::entities::CombatWorld,
-        mut unit: Unit,
-        building: crate::world::BuildingRef,
-        mut controller: Box<ControllerState>,
+        reference: &crate::entities::UnitRef,
+        building: &BuildingRef,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) -> Result<(), UnitPayloadEnterError> {
-        let receiver =
-            world.resolve_building_ref_with_detached(self, &building, &[], &[&unit], &[]);
-        if unit.team != receiver.team {
-            return Err(UnitPayloadEnterError::BeforeRemoval {
-                error: PayloadRuntimeError::InvalidPayloadKind(receiver.block.id()),
-                unit,
-                controller,
-            });
+    ) -> Result<(), PayloadRuntimeError> {
+        if self.resolve_ref(world, reference, None).team
+            != world.resolve_building_ref(self, building, None).team
+        {
+            return Ok(());
         }
-        if unit.added {
-            self.unit_group.remove(&unit.unit_ref());
-            self.sync_entities
-                .remove(&crate::entities::sync_group::SyncEntity::Unit(
-                    unit.unit_ref(),
-                ));
-            self.draw_entities
-                .remove(&crate::entities::draw_group::DrawEntity::Unit(
-                    unit.unit_ref(),
-                ));
-            self.update_count(unit.team, unit.type_id, -1);
-            unit.added = false;
-            self.events.push(UnitEvent::Removed(unit.id));
-            self.remove_carried_payloads(world, &mut unit);
-            controller.removed();
-        }
-        if let ControllerState::Command(command) = controller.as_mut() {
+        self.remove_ref(world, combat, reference, None);
+        let mut controller = self.take_controller_ref(world, reference);
+        let (unit, _) = self.take_group_unit(reference);
+        if let Some(ControllerState::Command(command)) = controller.as_deref_mut() {
             if command.command == Some(crate::ai::unit_command::UnitCommand::ENTER_PAYLOAD) {
                 command.clear_commands();
                 command.command = Some(crate::ai::unit_command::UnitCommand::MOVE);
@@ -795,9 +790,9 @@ impl UnitWorld {
                 .clear_removed_entity(unit.id);
         }
         let mut payload = UnitPayload::new(unit);
-        payload.controller_state = Some(controller);
+        payload.controller_state = controller;
         let mut payload = Payload::Unit(payload);
-        match world.accept_payload_ref(&building, &building, &mut payload, self, frame) {
+        match world.accept_payload_ref(building, building, &mut payload, self, frame) {
             Ok(true) => {}
             Ok(false) => {
                 self.retire_payload(world, payload);
@@ -805,10 +800,10 @@ impl UnitWorld {
             }
             Err(error) => {
                 self.retire_payload(world, payload);
-                return Err(UnitPayloadEnterError::AfterRemoval(error));
+                return Err(error);
             }
         }
-        let building_data = world.resolve_building_ref(self, &building, None);
+        let building_data = world.resolve_building_ref(self, building, None);
         frame.emit_plain_effect(
             &world.timers,
             "unitDrop",
@@ -817,16 +812,11 @@ impl UnitWorld {
             0.0,
             Color::WHITE,
         );
-        world
-            .handle_payload_ref(&building, &building, payload, self, None)
-            .map_err(UnitPayloadEnterError::AfterRemoval)?;
+        world.handle_payload_ref(building, building, payload, self, None)?;
         let delta = self.last_delta;
-        let handled =
-            crate::world::blocks::payloads::runtime::PayloadRuntime::after_handle_payload_ref(
-                world, self, combat, frame, &building, delta, None,
-            );
-        handled.map_err(UnitPayloadEnterError::AfterRemoval)?;
-        Ok(())
+        crate::world::blocks::payloads::runtime::PayloadRuntime::after_handle_payload_ref(
+            world, self, combat, frame, building, delta, None,
+        )
     }
     pub fn can_pickup_unit_payload(
         &self,

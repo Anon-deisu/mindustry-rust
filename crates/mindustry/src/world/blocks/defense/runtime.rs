@@ -192,13 +192,26 @@ pub struct DefenseRuntime {
     pub events: Vec<DefenseEvent>,
     pub turrets: TurretRuntime,
 }
+#[derive(Default)]
 pub struct DefensePayloadState {
     pub defense: Option<DefenseState>,
+    pub standalone: Option<super::turrets::runtime::StandaloneTurretBuild>,
     pub turret: Option<super::turrets::TurretBuild>,
     pub point: Option<super::turrets::PointDefenseBuild>,
     pub tractor: Option<super::turrets::TractorBeamBuild>,
 }
 impl DefensePayloadState {
+    pub fn base_turret(&self) -> Option<&super::turrets::BaseTurretBuild> {
+        if let Some(DefenseState::BuildTurret(state)) = &self.defense {
+            return Some(&state.base);
+        }
+        self.turret
+            .as_ref()
+            .map(|state| &state.base.base)
+            .or_else(|| self.point.as_ref().map(|state| &state.base.base))
+            .or_else(|| self.tractor.as_ref().map(|state| &state.base))
+            .or_else(|| self.standalone.as_ref().map(|state| state.base()))
+    }
     pub fn filter_damage(&mut self, world: &World, building: &Building, damage: f32) -> f32 {
         let Some(definition) = world.defense.blocks.get(&building.block.object_id()) else {
             return damage;
@@ -556,38 +569,33 @@ impl DefenseRuntime {
                     random,
                     units,
                 )),
-                turret: None,
-                point: None,
-                tractor: None,
+                ..Default::default()
             });
         }
         if let Some(config) = self.turrets.blocks.get(&block) {
             let turret = super::turrets::TurretBuild::new(&config.borrow(), base);
             return Some(DefensePayloadState {
-                defense: None,
                 turret: Some(turret),
-                point: None,
-                tractor: None,
+                ..Default::default()
             });
         }
         if self.turrets.point_blocks.contains_key(&block) {
             let point = super::turrets::PointDefenseBuild::default();
             return Some(DefensePayloadState {
-                defense: None,
-                turret: None,
                 point: Some(point),
-                tractor: None,
+                ..Default::default()
             });
         }
         if self.turrets.tractor_blocks.contains_key(&block) {
             return Some(DefensePayloadState {
-                defense: None,
-                turret: None,
-                point: None,
                 tractor: Some(super::turrets::TractorBeamBuild::default()),
+                ..Default::default()
             });
         }
-        None
+        self.turrets.new_standalone(block).map(|state| DefensePayloadState {
+            standalone: Some(state),
+            ..Default::default()
+        })
     }
     pub fn state_revision(&self, block: &ContentRef) -> Option<i8> {
         self.turrets.version(block).or_else(|| {
@@ -625,7 +633,7 @@ impl DefenseRuntime {
             write_defense_fields(defense, output)?;
             return Ok(true);
         }
-        Ok(false)
+        Ok(state.standalone.is_some())
     }
     pub fn read_payload_state<R: Read>(
         &self,
@@ -679,8 +687,8 @@ impl DefenseRuntime {
                 resolve_item,
                 resolve_payload,
             )?;
-        } else {
-            read_defense_fields_into(state.defense.as_mut().unwrap(), input, revision)?;
+        } else if let Some(defense) = &mut state.defense {
+            read_defense_fields_into(defense, input, revision)?;
         }
         Ok(())
     }
@@ -717,8 +725,8 @@ impl DefenseRuntime {
         }
     }
     pub fn take_payload_state(&mut self, id: EntityId) -> DefensePayloadState {
-        let mut defense = self.states.remove(&id);
-        match defense.as_mut() {
+        let mut state = self.detach_payload_state(id);
+        match state.defense.as_mut() {
             Some(DefenseState::ShieldWall { radius, .. }) => *radius = 0.0,
             Some(DefenseState::Force { radscl, warmup, .. }) => {
                 *radscl = 0.0;
@@ -726,8 +734,12 @@ impl DefenseRuntime {
             }
             _ => {}
         }
+        state
+    }
+    pub fn detach_payload_state(&mut self, id: EntityId) -> DefensePayloadState {
         DefensePayloadState {
-            defense,
+            defense: self.states.remove(&id),
+            standalone: self.turrets.standalone_states.remove(&id),
             turret: self.turrets.states.remove(&id),
             point: self.turrets.point_states.remove(&id),
             tractor: self.turrets.tractor_states.remove(&id),
@@ -736,6 +748,9 @@ impl DefenseRuntime {
     pub fn restore_payload_state(&mut self, id: EntityId, state: DefensePayloadState) {
         if let Some(defense) = state.defense {
             self.states.insert(id, defense);
+        }
+        if let Some(standalone) = state.standalone {
+            self.turrets.standalone_states.insert(id, standalone);
         }
         if let Some(turret) = state.turret {
             self.turrets.states.insert(id, turret);
@@ -987,12 +1002,7 @@ impl DefenseRuntime {
                     });
             }
         }
-        DefensePayloadState {
-            defense: self.states.remove(&building.id),
-            turret: self.turrets.states.remove(&building.id),
-            point: self.turrets.point_states.remove(&building.id),
-            tractor: self.turrets.tractor_states.remove(&building.id),
-        }
+        self.detach_payload_state(building.id)
     }
     pub fn read_state<R: Read>(
         &mut self,
@@ -1048,6 +1058,7 @@ impl DefenseRuntime {
         if self.turrets.tractor_states.contains_key(&id)
             || self.turrets.point_states.contains_key(&id)
             || self.turrets.states.contains_key(&id)
+            || self.turrets.standalone_states.contains_key(&id)
         {
             return self.turrets.write_state(building, output);
         }

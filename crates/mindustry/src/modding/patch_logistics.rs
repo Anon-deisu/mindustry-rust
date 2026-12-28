@@ -200,9 +200,11 @@ root_fields!(Sorter, "invert" => Bool(invert));
 root_fields!(DirectionBridge, "range" => I32(range));
 inherited_fields!(DuctBridge, bridge, "speed" => F32(speed));
 inherited_fields!(DirectionLiquidBridge, bridge,
+    "timerFlow" => I32(timer_flow),
     "speed" => F32(speed), "liquidPadding" => F32(liquid_padding),
 );
 root_fields!(ItemBridge,
+    "timerCheckMoved" => I32(timer_check_moved),
     "range" => I32(range),
     "transportTime" => F32(transport_time),
     "fadeIn" => Bool(fade_in),
@@ -217,6 +219,7 @@ root_fields!(ItemBridge,
     "noAcceptDisabled" => Bool(no_accept_disabled),
 );
 inherited_fields!(BufferedItemBridge, bridge,
+    "timerAccept" => I32(timer_accept),
     "speed" => F32(speed), "displayedSpeed" => F32(displayed_speed),
     "bufferCapacity" => Usize(buffer_capacity),
 );
@@ -238,6 +241,7 @@ root_fields!(OverflowDuct, "speed" => F32(speed), "invert" => Bool(invert));
 root_fields!(Unloader, "speed" => F32(speed), "allowCoreUnload" => Bool(allow_core_unload));
 root_fields!(DirectionalUnloader, "speed" => F32(speed), "allowCoreUnload" => Bool(allow_core_unload));
 root_fields!(Conduit,
+    "timerFlow" => I32(timer_flow),
     "padCorners" => Bool(pad_corners), "leaks" => Bool(leaks), "botColor" => Color(bottom_color),
     "junctionReplacement" => OptionalBlock(junction_replacement),
     "bridgeReplacement" => OptionalBlock(bridge_replacement),
@@ -245,7 +249,7 @@ root_fields!(Conduit,
 );
 root_fields!(LiquidRouter, "liquidPadding" => F32(liquid_padding));
 root_fields!(StorageBlock, "coreMerge" => Bool(core_merge));
-root_fields!(CoreBlock,
+inherited_fields!(CoreBlock, storage,
     "isFirstTier" => Bool(is_first_tier),
     "allowSpawn" => Bool(allow_spawn),
     "unitType" => Content(unit_type, ContentType::Unit),
@@ -254,6 +258,13 @@ root_fields!(CoreBlock,
     "thrusterLength" => F32(thruster_length),
     "thrusterOffset" => F32(thruster_offset),
     "landDuration" => F32(land_duration),
+    "landMusic" => OptionalText(land_music),
+    "launchSoundVolume" => F32(launch_sound_volume),
+    "landSoundVolume" => F32(land_sound_volume),
+    "launchSound" => SoundName(launch_sound),
+    "landSound" => SoundName(land_sound),
+    "launchEffect" => EffectName(launch_effect),
+    "landZoomInterp" => InterpValue(land_zoom_interp),
     "landZoomFrom" => F32(land_zoom_from),
     "landZoomTo" => F32(land_zoom_to),
     "captureInvicibility" => F32(capture_invincibility),
@@ -344,6 +355,7 @@ impl BlockPatch for LogisticsBlock {
             Self::ItemVoid(v) => v.block_field(canonical, name),
             Self::LiquidSource(v) => v.block_field(canonical, name),
             Self::LiquidVoid(v) => v.block_field(canonical, name),
+            Self::DirectionBridge(v) => v.block_field(canonical, name),
             Self::DuctBridge(v) => v.block_field(canonical, name),
             Self::DirectionLiquidBridge(v) => v.block_field(canonical, name),
             Self::ItemBridge(v) => v.block_field(canonical, name),
@@ -366,6 +378,7 @@ impl BlockPatch for LogisticsBlock {
             Self::BeamNode(v) => v.block_field(canonical, name),
             Self::PowerDiode(_) => canonical.field(name),
             Self::Battery(v) => v.block_field(canonical, name),
+            Self::PowerGenerator(v) => v.block_field(canonical, name),
             Self::SolarGenerator(v) => v.block_field(canonical, name),
             Self::ThermalGenerator(v) => v.block_field(canonical, name),
             Self::ConsumeGenerator(v) => v.block_field(canonical, name),

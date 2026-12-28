@@ -8,11 +8,14 @@ impl UnitDefinition {
     pub fn stats_time_period(&self) -> Option<f32> {
         match self {
             Self::Reconstructor(config) => Some(config.construct_time),
-            Self::Factory(_) | Self::Assembler(_) | Self::AssemblerModule(_) => None,
+            Self::Block(_) | Self::Factory(_) | Self::Assembler(_) | Self::AssemblerModule(_) => {
+                None
+            }
         }
     }
     pub fn set_stats(&self, stats: &mut Stats) {
         match self {
+            Self::Block(_) => {}
             Self::Factory(config) => {
                 stats.remove(&Stat::ITEM_CAPACITY);
                 stats.add(

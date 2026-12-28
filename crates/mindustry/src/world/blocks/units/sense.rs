@@ -69,7 +69,7 @@ impl UnitDefinition {
         units: &UnitWorld,
         game: &GameState,
     ) -> BlockStatus {
-        if !matches!(self, Self::AssemblerModule(_))
+        if !matches!(self, Self::Block(_) | Self::AssemblerModule(_))
             && !(game.tick >= f64::from(game.rules.unit_activation_delay(building.team)))
         {
             return BlockStatus::InactiveUnitFactory;
@@ -93,7 +93,7 @@ impl UnitState {
             Self::Factory(state) => state.command_position.clone(),
             Self::Reconstructor(state) => state.command_position.clone(),
             Self::Assembler(state) => state.command_position.clone(),
-            Self::AssemblerModule(_) => None,
+            Self::Block(_) | Self::AssemblerModule(_) => None,
         }
     }
 }

@@ -4,6 +4,7 @@
 // Source: core/src/mindustry/world/blocks/units/UnitBlock.java
 // Source: core/src/mindustry/world/blocks/units/UnitFactory.java
 use super::reconstructor::{Reconstructor, ReconstructorBuild};
+use super::unit_block::{UnitBlock, UnitBuild};
 use super::unit_factory::{UnitFactory, UnitFactoryBuild};
 use super::{
     unit_assembler::{UnitAssembler, UnitAssemblerBuild, payload_key},
@@ -29,12 +30,14 @@ use std::io::{self, Read, Write};
 
 #[derive(Clone, Debug)]
 pub enum UnitDefinition {
+    Block(UnitBlock),
     Factory(UnitFactory),
     Reconstructor(Reconstructor),
     Assembler(UnitAssembler),
     AssemblerModule(UnitAssemblerModule),
 }
 pub enum UnitState {
+    Block(UnitBuild),
     Factory(UnitFactoryBuild),
     Reconstructor(ReconstructorBuild),
     Assembler(UnitAssemblerBuild),
@@ -136,6 +139,7 @@ impl UnitDefinition {
     }
     pub fn payload_block(&self) -> &PayloadBlock {
         match self {
+            Self::Block(config) => &config.payload,
             Self::Factory(factory) => &factory.unit.payload,
             Self::Reconstructor(config) => &config.unit.payload,
             Self::Assembler(config) => &config.payload,
@@ -147,7 +151,7 @@ impl UnitDefinition {
             Self::Factory(config) => config.init_capacities(base, item_count),
             Self::Reconstructor(config) => config.init_capacities(base, item_count),
             Self::Assembler(config) => config.init_capacities(base, item_count),
-            Self::AssemblerModule(_) => {}
+            Self::Block(_) | Self::AssemblerModule(_) => {}
         }
     }
     pub fn check_content_array_capacity(&mut self, items: usize) {
@@ -155,7 +159,7 @@ impl UnitDefinition {
             Self::Factory(config) => config.check_content_array_capacity(items),
             Self::Reconstructor(config) => config.check_content_array_capacity(items),
             Self::Assembler(config) => config.check_content_array_capacity(items),
-            Self::AssemblerModule(_) => {}
+            Self::Block(_) | Self::AssemblerModule(_) => {}
         }
     }
     pub fn can_place_on(
@@ -180,11 +184,12 @@ impl UnitDefinition {
             Self::AssemblerModule(config) => {
                 Some(config.can_place_on(base, world, team, x, y, rotation))
             }
-            Self::Factory(_) | Self::Reconstructor(_) => None,
+            Self::Block(_) | Self::Factory(_) | Self::Reconstructor(_) => None,
         }
     }
     pub fn create_state(&self) -> UnitState {
         match self {
+            Self::Block(_) => UnitState::Block(UnitBuild::default()),
             Self::Factory(_) => UnitState::Factory(UnitFactoryBuild::default()),
             Self::Reconstructor(_) => UnitState::Reconstructor(ReconstructorBuild::default()),
             Self::Assembler(_) => UnitState::Assembler(UnitAssemblerBuild::default()),
@@ -198,7 +203,7 @@ impl UnitDefinition {
             Self::Factory(_) => UnitFactoryBuild::VERSION,
             Self::Reconstructor(_) => ReconstructorBuild::VERSION,
             Self::Assembler(_) => UnitAssemblerBuild::VERSION,
-            Self::AssemblerModule(_) => 0,
+            Self::Block(_) | Self::AssemblerModule(_) => 0,
         }
     }
     pub fn consumption_inputs(
@@ -217,7 +222,8 @@ impl UnitDefinition {
             (Self::Assembler(config), UnitState::Assembler(state)) => {
                 config.consumption_inputs(state, rules, team)
             }
-            (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => {
+            (Self::Block(_), UnitState::Block(_))
+            | (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => {
                 crate::world::consumers::ConsumptionInputs::default()
             }
             _ => unreachable!("unit block definition matches its state"),
@@ -242,7 +248,8 @@ impl UnitDefinition {
             (Self::Assembler(config), UnitState::Assembler(state)) => {
                 state.accept_item(config, building, item, rules)
             }
-            (Self::AssemblerModule(config), UnitState::AssemblerModule(_)) => {
+            (Self::Block(_), UnitState::Block(_))
+            | (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => {
                 building.accept_item(base, item)
             }
             _ => unreachable!("unit block definition matches its state"),
@@ -260,13 +267,14 @@ impl UnitDefinition {
             Self::Factory(factory) => factory.maximum_accepted(item, team, rules),
             Self::Reconstructor(config) => config.maximum_accepted(item, team, rules),
             Self::Assembler(config) => config.maximum_accepted(item, team, rules),
-            Self::AssemblerModule(_) => base.item_capacity,
+            Self::Block(_) | Self::AssemblerModule(_) => base.item_capacity,
         }
     }
     pub fn created(&self, state: &mut UnitState, context: BuildingCreateContext<'_>) {
         match (self, state) {
             (Self::Factory(factory), UnitState::Factory(state)) => state.created(factory, context),
-            (Self::Reconstructor(_), UnitState::Reconstructor(_))
+            (Self::Block(_), UnitState::Block(_))
+            | (Self::Reconstructor(_), UnitState::Reconstructor(_))
             | (Self::Assembler(_), UnitState::Assembler(_))
             | (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => {}
             _ => unreachable!("unit block definition matches its state"),
@@ -290,7 +298,10 @@ impl UnitDefinition {
             (Self::Assembler(config), UnitState::Assembler(state)) => {
                 state.should_consume(config, building, units, game)
             }
-            (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => building.should_consume(),
+            (Self::Block(_), UnitState::Block(_))
+            | (Self::AssemblerModule(_), UnitState::AssemblerModule(_)) => {
+                building.should_consume()
+            }
             _ => unreachable!("unit definition matches state"),
         }
     }
@@ -308,7 +319,10 @@ impl UnitDefinition {
         }
     }
     pub fn is_unit_block(&self) -> bool {
-        matches!(self, Self::Factory(_) | Self::Reconstructor(_))
+        matches!(
+            self,
+            Self::Block(_) | Self::Factory(_) | Self::Reconstructor(_)
+        )
     }
     pub fn removed(world: &mut World, units: &mut UnitWorld, id: EntityId) {
         Self::removed_access(
@@ -393,6 +407,7 @@ impl UnitDefinition {
         detached: Option<&crate::entities::Unit>,
     ) -> bool {
         match (self, state) {
+            (Self::Block(_), UnitState::Block(state)) => state.payload.accept_payload(),
             (Self::Factory(_), UnitState::Factory(_)) => false,
             (Self::Reconstructor(config), UnitState::Reconstructor(state)) => match payload {
                 Payload::Unit(payload) => state.check_payload_accept(
@@ -455,6 +470,7 @@ impl UnitDefinition {
         detached: Option<&crate::entities::Unit>,
     ) -> bool {
         match (self, state) {
+            (Self::Block(_), UnitState::Block(state)) => state.payload.accept_payload(),
             (Self::Factory(_), UnitState::Factory(_)) => false,
             (Self::Reconstructor(config), UnitState::Reconstructor(state)) => {
                 if !state.accepts_source(building, source) {
@@ -520,7 +536,9 @@ impl UnitDefinition {
         game: &GameState,
     ) -> bool {
         match (self, state) {
-            (Self::Factory(_), UnitState::Factory(_)) => false,
+            (Self::Block(_), UnitState::Block(_)) | (Self::Factory(_), UnitState::Factory(_)) => {
+                false
+            }
             (Self::Reconstructor(config), UnitState::Reconstructor(_)) => {
                 config.accept_unit_payload(unit.type_id, building.team, units, game)
             }
@@ -542,9 +560,10 @@ impl UnitDefinition {
     pub fn outputs_items(&self, base: &Block) -> bool {
         match self {
             Self::Factory(factory) => factory.outputs_items(),
-            Self::Reconstructor(_) => base.has_items,
-            Self::Assembler(_) => base.has_items,
-            Self::AssemblerModule(_) => base.has_items,
+            Self::Block(_)
+            | Self::Reconstructor(_)
+            | Self::Assembler(_)
+            | Self::AssemblerModule(_) => base.has_items,
         }
     }
 
@@ -566,6 +585,7 @@ impl UnitDefinition {
 impl UnitState {
     pub fn base(&self) -> &PayloadBlockState {
         match self {
+            Self::Block(state) => &state.payload,
             Self::Factory(state) => &state.unit.payload,
             Self::Reconstructor(state) => &state.unit.payload,
             Self::Assembler(state) => &state.payload,
@@ -574,6 +594,7 @@ impl UnitState {
     }
     pub fn base_mut(&mut self) -> &mut PayloadBlockState {
         match self {
+            Self::Block(state) => &mut state.payload,
             Self::Factory(state) => &mut state.unit.payload,
             Self::Reconstructor(state) => &mut state.unit.payload,
             Self::Assembler(state) => &mut state.payload,
@@ -582,6 +603,7 @@ impl UnitState {
     }
     pub fn spawned(&mut self) {
         match self {
+            Self::Block(state) => state.spawned(),
             Self::Factory(state) => state.unit.spawned(),
             Self::Reconstructor(state) => state.unit.spawned(),
             Self::Assembler(_) | Self::AssemblerModule(_) => {
@@ -594,7 +616,7 @@ impl UnitState {
             Self::Factory(state) => state.write_extra(output),
             Self::Reconstructor(state) => state.write_extra(output),
             Self::Assembler(state) => state.write_extra(output),
-            Self::AssemblerModule(_) => Ok(()),
+            Self::Block(_) | Self::AssemblerModule(_) => Ok(()),
         }
     }
     pub fn read_extra(
@@ -619,7 +641,7 @@ impl UnitState {
                 })
             }),
             Self::Assembler(state) => state.read_extra(input, revision, map_content),
-            Self::AssemblerModule(_) => Ok(()),
+            Self::Block(_) | Self::AssemblerModule(_) => Ok(()),
         }
     }
 }

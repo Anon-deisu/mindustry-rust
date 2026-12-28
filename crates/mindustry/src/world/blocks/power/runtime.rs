@@ -250,17 +250,14 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
             else {
                 unreachable!()
             };
-            return if state.target.is_some() {
-                self.world
-                    .resolve_block(&building.block)
-                    .cons_power
-                    .as_ref()
-                    .unwrap()
-                    .power()
-                    .usage
-            } else {
-                0.0
-            };
+            let power = self
+                .world
+                .resolve_block(&building.block)
+                .cons_power
+                .as_ref()
+                .unwrap()
+                .power();
+            return power.requested_power(building, power.repair_demand(building, state));
         }
         if self
             .world
@@ -1270,7 +1267,9 @@ impl World {
 
 pub fn generator_state(state: &LogisticsState) -> Option<&GeneratorBuild> {
     match state {
-        LogisticsState::SolarGenerator(state) => Some(state),
+        LogisticsState::PowerGenerator(state) | LogisticsState::SolarGenerator(state) => {
+            Some(state)
+        }
         LogisticsState::ThermalGenerator(state) => Some(&state.generator),
         LogisticsState::ConsumeGenerator(state) => Some(&state.generator),
         LogisticsState::HeaterGenerator(state) => Some(&state.consumer.generator),
@@ -1302,6 +1301,9 @@ impl LogisticsState {
                 Some(config.power_production(building))
             }
 
+            (LogisticsBlock::PowerGenerator(config), Self::PowerGenerator(state)) => {
+                Some(state.power_production(config, building.enabled))
+            }
             (LogisticsBlock::SolarGenerator(config), Self::SolarGenerator(state)) => {
                 Some(state.power_production(&config.generator, building.enabled))
             }

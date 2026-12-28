@@ -185,6 +185,7 @@ impl ServerRuntime {
                         build: version.build,
                     },
                 ),
+                Some(&mut logic.combat),
             )?,
         ));
         let base_weather_count = logic.weather.definitions.len();

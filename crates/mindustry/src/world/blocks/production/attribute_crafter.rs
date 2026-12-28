@@ -2,7 +2,10 @@
 use super::{
     CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionBlock, ProductionContext,
 };
-use crate::world::{Block, Definition};
+use crate::{
+    arc::math::Mathf,
+    world::{Block, Definition},
+};
 
 pub struct AttributeCrafter {
     pub crafter: GenericCrafter,
@@ -34,6 +37,27 @@ impl AttributeCrafter {
     pub fn can_place_on(&self, attribute_sum: f32) -> bool {
         self.base_efficiency + attribute_sum >= self.min_efficiency
     }
+    pub fn efficiency_multiplier(&self, attrsum: f32, environment_attribute: f32) -> f32 {
+        self.base_efficiency
+            + Mathf::min(self.max_boost, self.boost_scale * attrsum)
+            + environment_attribute
+    }
+    pub fn output_multiplier(&self, attrsum: f32, environment_attribute: f32) -> f32 {
+        self.base_efficiency
+            + Mathf::min(self.max_boost, self.output_scale * attrsum)
+            + environment_attribute
+    }
+    pub fn modifiers(&self, attrsum: f32, environment_attribute: f32) -> CrafterModifiers {
+        CrafterModifiers {
+            progress_multiplier: self.efficiency_multiplier(attrsum, environment_attribute),
+            output_multiplier: if self.output_scale > 0.0 {
+                self.output_multiplier(attrsum, environment_attribute)
+            } else {
+                1.0
+            },
+            warmup_target: 1.0,
+        }
+    }
 }
 
 pub struct AttributeCrafterBuild {
@@ -52,14 +76,10 @@ impl AttributeCrafterBuild {
         block: &AttributeCrafter,
         environment_attribute: f32,
     ) -> f32 {
-        block.base_efficiency
-            + block.max_boost.min(block.boost_scale * self.attrsum)
-            + environment_attribute
+        block.efficiency_multiplier(self.attrsum, environment_attribute)
     }
     pub fn output_multiplier(&self, block: &AttributeCrafter, environment_attribute: f32) -> f32 {
-        block.base_efficiency
-            + block.max_boost.min(block.output_scale * self.attrsum)
-            + environment_attribute
+        block.output_multiplier(self.attrsum, environment_attribute)
     }
     pub fn efficiency_scale(&self, block: &AttributeCrafter, environment_attribute: f32) -> f32 {
         if block.scale_liquid_consumption {
@@ -73,15 +93,7 @@ impl AttributeCrafterBuild {
         block: &AttributeCrafter,
         environment_attribute: f32,
     ) -> CrafterModifiers {
-        CrafterModifiers {
-            progress_multiplier: self.efficiency_multiplier(block, environment_attribute),
-            output_multiplier: if block.output_scale > 0.0 {
-                self.output_multiplier(block, environment_attribute)
-            } else {
-                1.0
-            },
-            warmup_target: 1.0,
-        }
+        block.modifiers(self.attrsum, environment_attribute)
     }
     pub fn picked_up(&mut self) {
         self.attrsum = 0.0;

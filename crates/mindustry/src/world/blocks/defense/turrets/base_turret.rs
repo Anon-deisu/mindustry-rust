@@ -26,6 +26,7 @@ impl TurretCoolant {
                 | Consumer::Liquid(_)
                 | Consumer::LandingPadLiquid(_)
                 | Consumer::LiquidFilter(_)
+                | Consumer::TurretLiquidAmmo(_)
                 | Consumer::LiquidFlammable(_)
         )
     }
@@ -40,6 +41,7 @@ impl TurretCoolant {
                 Consumer::LandingPadLiquid(c) => return c.liquid.consumes(liquid.id),
                 Consumer::LiquidFlammable(c) => return c.consumes(liquid),
                 Consumer::LiquidFilter(c) => c.filter,
+                Consumer::TurretLiquidAmmo(c) => return c.consumes(liquid),
                 _ => unreachable!("Turret coolant is ConsumeLiquidBase"),
             }
         };
@@ -57,6 +59,7 @@ impl TurretCoolant {
             Consumer::Liquid(c) => c.amount,
             Consumer::LandingPadLiquid(c) => c.liquid.amount,
             Consumer::LiquidFilter(c) => c.amount,
+            Consumer::TurretLiquidAmmo(c) => c.amount,
             Consumer::LiquidFlammable(c) => c.amount,
             _ => unreachable!("Turret coolant is ConsumeLiquidBase"),
         }

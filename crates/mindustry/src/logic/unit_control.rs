@@ -378,7 +378,7 @@ pub fn control(
             let block = world.resolve_block(&target.block);
             if target.team == unit.team
                 && world.building_is_valid(target)
-                && (block.always_allow_deposit || !frame.state.rules.only_deposit_core)
+                && world.allow_deposit(target, &frame.state.rules)
                 && dropped > 0
                 && unit.within(target.x, target.y, 45.0 + block.size as f32 * 4.0)
             {
