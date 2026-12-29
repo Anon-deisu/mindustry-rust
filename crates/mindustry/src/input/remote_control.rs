@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/input/InputHandler.java:unitControl,unitClear,buildingControlSelect,unitBuildingControlSelect
 // Source: core/src/mindustry/entities/comp/UnitComp.java:playerControllable
+// Source: core/src/mindustry/entities/comp/SegmentComp.java:playerControllable
 // Source: core/src/mindustry/entities/Effect.java:at,create
 // Source: annotations/src/main/java/mindustry/annotations/remote/CallGenerator.java
 // Source: core/src/mindustry/io/TypeIO.java:writeUnit
@@ -71,6 +72,9 @@ pub fn player_controllable(world: &World, units: &UnitWorld, reference: &UnitRef
     let unit = units.resolve_ref(world, reference, None);
     if !units.unit_type(unit.type_id).player_controllable {
         return false;
+    }
+    if unit.entity_kind == crate::type_::UnitEntityKind::Segment {
+        return crate::entities::comp::segment_comp::is_head(unit);
     }
     if let Some(ControllerState::Logic(controller)) = units.controller_ref(world, reference) {
         if let Some(building) = &controller.controller {

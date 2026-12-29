@@ -6,7 +6,7 @@ use super::{
     Binding, BindingValue, DesktopInput, InputHandler, InputState, Key, KeyBindings,
     command_selection_keyboard::update_keyboard_selection,
     command_selection_queries::{
-        is_commandable_building, is_commandable_unit, selected_command_buildings,
+        allow_command, is_commandable_building, selected_command_buildings,
         selected_command_unit, selected_command_units, selected_enemy_unit,
     },
 };
@@ -186,7 +186,7 @@ impl InputHandler {
     ) {
         self.command_units.borrow_mut().retain(|reference| {
             let unit = units.resolve_ref(world, reference, None);
-            is_commandable_unit(unit) && unit.is_valid() && unit.team == team
+            allow_command(unit) && unit.is_valid() && unit.team == team
         });
     }
 

@@ -81,7 +81,7 @@ fn draw_commanded_layer(
         // This is the original drawCommanded's allowCommand maintenance, in
         // addition to DesktopInput's validity/team maintenance during update.
         handler.command_units.borrow_mut().retain(|reference| {
-            queries::is_commandable_unit(units.resolve_ref(world, reference, None))
+            queries::allow_command(units.resolve_ref(world, reference, None))
         });
         let selected = handler.command_units.borrow();
         for reference in selected.iter() {

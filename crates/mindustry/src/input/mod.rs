@@ -3,6 +3,7 @@ pub mod command_selection;
 pub mod desktop_input;
 pub mod input_handler;
 pub mod mobile_input;
+mod payload_input;
 pub mod place_mode;
 pub mod placement;
 pub(crate) mod placement_chain;

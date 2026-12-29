@@ -1,6 +1,4 @@
 // Source: core/src/mindustry/input/MobileInput.java (checkTargets, longPress, updateMovement)
-// Source: core/src/mindustry/input/InputHandler.java (tryDropPayload)
-// Source: core/src/mindustry/entities/comp/PayloadComp.java (canDropPayload)
 use super::{MobileContext, MobileInput};
 use crate::{
     ai::types::AiContext,
@@ -8,15 +6,11 @@ use crate::{
     core::World,
     entities::{Unit, UnitRef, UnitWorld, predict::Predict, units::WeaponTargetRef},
     game::team::DERELICT,
-    io::player_serialization,
-    net::{payload_calls, rpc::RpcPacket, rpc_schema::RpcId},
+    input::payload_input::PayloadInput,
     type_::{UnitEntityKind, UnitType},
     world::{
         BuildingRef,
-        blocks::{
-            control_block::ControlBlock, distribution::runtime::LogisticsState, payloads::Payload,
-        },
-        build::Build,
+        blocks::{control_block::ControlBlock, distribution::runtime::LogisticsState},
     },
 };
 use std::io;
@@ -27,12 +21,7 @@ pub enum MobileTarget {
     Building(BuildingRef),
 }
 
-#[derive(Clone, Debug)]
-pub enum PayloadTarget {
-    Unit(UnitRef),
-    Building(BuildingRef),
-    Position(Vec2),
-}
+pub use crate::input::payload_input::PayloadTarget;
 
 impl MobileTarget {
     fn weapon_target(&self) -> WeaponTargetRef {
@@ -63,7 +52,20 @@ impl MobileTarget {
     }
 }
 
-impl MobileContext<'_, '_, '_> {
+impl<'frame, 'services> MobileContext<'_, 'frame, 'services> {
+    fn payload_input(&mut self) -> PayloadInput<'_, 'frame, 'services> {
+        PayloadInput {
+            player: self.player,
+            world: self.world,
+            units: self.units,
+            combat: self.combat,
+            frame: self.frame,
+            visibility: self.visibility,
+            advanced_launch_pad_unlocked: self.advanced_launch_pad_unlocked,
+            sun_id: self.sun_id,
+        }
+    }
+
     fn targeting(&self, delta: f32) -> AiContext<'_> {
         AiContext {
             world: self.world,
@@ -409,18 +411,18 @@ impl MobileInput {
         }
         match &target {
             PayloadTarget::Position(_) if unit.has_payload() => {
-                self.try_drop_payload(ctx, reference)?
+                ctx.payload_input().try_drop(reference, self.movement_scratch)?
             }
             PayloadTarget::Building(build) => {
                 let team = ctx.world.resolve_building_ref(ctx.units, build, None).team;
                 let unit_team = unit.team;
                 if unit.has_payload()
                     && team == ctx.frame.players.resolve_handle(ctx.player).team
-                    && accepts_payload(ctx, reference, build)?
+                    && ctx.payload_input().accepts(reference, build)?
                 {
-                    self.try_drop_payload(ctx, reference)?;
+                    ctx.payload_input().try_drop(reference, self.movement_scratch)?;
                 } else if team == unit_team {
-                    request_payload(ctx, target)?;
+                    ctx.payload_input().request(target)?;
                 }
             }
             PayloadTarget::Unit(other) => {
@@ -431,157 +433,13 @@ impl MobileInput {
                     ctx.units.unit_type(unit.type_id),
                     other,
                 ) {
-                    request_payload(ctx, target)?;
+                    ctx.payload_input().request(target)?;
                 }
             }
             PayloadTarget::Position(_) => {}
         }
         Ok(0.0)
     }
-
-    fn try_drop_payload(
-        &self,
-        ctx: &mut MobileContext<'_, '_, '_>,
-        reference: &UnitRef,
-    ) -> io::Result<()> {
-        let unit = ctx.units.resolve_ref(ctx.world, reference, None);
-        let receiver = ctx
-            .world
-            .build_world(unit.x, unit.y)
-            .filter(|build| build.team == unit.team)
-            .map(|build| build.object_ref());
-        let accepted = if let Some(receiver) = receiver {
-            accepts_payload(ctx, reference, &receiver)?
-        } else {
-            false
-        };
-        if !accepted {
-            let unit = ctx.units.resolve_ref(ctx.world, reference, None);
-            let can_drop = match unit.payloads.last().unwrap() {
-                Payload::Build(payload) => {
-                    let build = &payload.build;
-                    let offset = ctx.world.resolve_block(&build.block).offset;
-                    let x = World::to_tile(unit.x - offset);
-                    let y = World::to_tile(unit.y - offset);
-                    ctx.world.tile(x, y).is_some()
-                        && Build::valid_place(
-                            &ctx.environment().context(ctx.world, ctx.units),
-                            &build.block,
-                            build.team,
-                            x,
-                            y,
-                            build.rotation,
-                            false,
-                            true,
-                        )
-                }
-                Payload::Unit(payload) => {
-                    let other = &payload.unit;
-                    // PayloadComp reads Tmp.v1 from the camera phase; only the
-                    // actual drop, not this query, samples a random offset.
-                    other.can_pass(
-                        World::to_tile(unit.x + self.movement_scratch.x),
-                        World::to_tile(unit.y + self.movement_scratch.y),
-                        ctx.units.unit_type(other.type_id),
-                        ctx.world,
-                    ) && ctx.units.count_units_in_square(
-                        ctx.world,
-                        unit.x,
-                        unit.y,
-                        other.physic_size(),
-                        &[],
-                        |nearby| nearby.is_grounded() && nearby.hit_size > 14.0,
-                    ) <= 1
-                }
-            };
-            if !can_drop {
-                return Ok(());
-            }
-        }
-        let player = ctx.frame.players.resolve_handle(ctx.player);
-        let point = Vec2::new(player.x, player.y);
-        request_payload(ctx, PayloadTarget::Position(point))
-    }
-}
-
-fn accepts_payload(
-    ctx: &mut MobileContext<'_, '_, '_>,
-    reference: &UnitRef,
-    build: &BuildingRef,
-) -> io::Result<bool> {
-    let (mut carrier, occupied) = ctx.units.take_group_unit(reference);
-    let index = carrier.payloads.len() - 1;
-    // Building.acceptPayload may display a rejection on the actual payload or
-    // fire cannotUpgrade, even when the subsequent drop request is suppressed.
-    let result = ctx.world.accept_carrier_payload_ref(
-        build,
-        build,
-        &mut carrier,
-        index,
-        ctx.units,
-        ctx.frame,
-    );
-    ctx.units.restore_updated_unit(carrier, occupied);
-    result.map_err(io::Error::other)
-}
-
-/// Generated Call order: the server runs the original request body first.
-/// Client-originated requests omit the Player field.
-fn request_payload(ctx: &mut MobileContext<'_, '_, '_>, request: PayloadTarget) -> io::Result<()> {
-    let id = match request {
-        PayloadTarget::Unit(_) => RpcId::RequestUnitPayload,
-        PayloadTarget::Building(_) => RpcId::RequestBuildPayload,
-        PayloadTarget::Position(_) => RpcId::RequestDropPayload,
-    };
-    if ctx.frame.services.net.invokes_locally(id) {
-        let player = ctx.player.id();
-        match &request {
-            PayloadTarget::Unit(unit) => payload_calls::request_unit_payload(
-                ctx.frame,
-                ctx.world,
-                ctx.units,
-                ctx.combat,
-                player,
-                Some(unit.clone()),
-            ),
-            PayloadTarget::Building(build) => payload_calls::request_build_payload(
-                ctx.frame,
-                ctx.world,
-                ctx.units,
-                ctx.combat,
-                player,
-                Some(build.clone()),
-            ),
-            PayloadTarget::Position(point) => payload_calls::request_drop_payload(
-                ctx.frame, ctx.world, ctx.units, ctx.combat, player, point.x, point.y,
-            ),
-        }?;
-    }
-    if ctx.frame.services.net.transmits(id) {
-        let packet = RpcPacket::new(id, |out| {
-            if ctx.frame.services.net.server() {
-                out.write_i32(ctx.player.id())?;
-            }
-            match &request {
-                PayloadTarget::Unit(unit) => player_serialization::write_unit_reference(
-                    out,
-                    Some(unit),
-                    ctx.world,
-                    ctx.units,
-                    ctx.frame.services.player_units,
-                ),
-                PayloadTarget::Building(build) => {
-                    out.write_i32(ctx.world.resolve_building_ref(ctx.units, build, None).pos())
-                }
-                PayloadTarget::Position(point) => {
-                    out.write_f32(point.x)?;
-                    out.write_f32(point.y)
-                }
-            }
-        })?;
-        ctx.frame.services.net.send_rpc(&packet)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -735,6 +593,7 @@ mod tests {
         entities::{UnitCombatAccess, unit_creation::UnitCreateContext, units::BuildPlan},
         game::team::{CRUX, SHARDED},
         input::{TouchEvent, TouchPhase},
+        world::blocks::payloads::Payload,
     };
 
     fn spawn(

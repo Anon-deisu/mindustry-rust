@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/input/InputHandler.java:2183-2228
 // Source: core/src/mindustry/entities/comp/UnitComp.java:232-249,508-514
+// Source: core/src/mindustry/entities/comp/SegmentComp.java:104-106
 use crate::{
     TeamId,
     arc::math::{
@@ -15,10 +16,13 @@ use crate::{
     },
 };
 
-/// Both UnitComp.allowCommand and isCommandable inspect the current controller,
-/// rather than the UnitType's default controller or its available commands.
-pub fn is_commandable_unit(unit: &Unit) -> bool {
+/// Existing selections use UnitComp.allowCommand, not the SegmentComp override.
+pub(super) fn allow_command(unit: &Unit) -> bool {
     matches!(unit.controller, UnitControllerKind::Command)
+}
+
+pub fn is_commandable_unit(unit: &Unit) -> bool {
+    crate::entities::comp::segment_comp::is_head(unit) && allow_command(unit)
 }
 
 /// BuildingComp.isCommandable and the actual CoreBuild override.
