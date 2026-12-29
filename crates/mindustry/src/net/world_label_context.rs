@@ -1,11 +1,11 @@
 // Source: core/src/mindustry/entities/comp/WorldLabelComp.java
 // Source: core/src/mindustry/entities/comp/SyncComp.java
 // Source: core/src/mindustry/core/NetClient.java:removeWorldLabel
-use super::{Net, arc_net_provider::ConnectionId, rpc::RpcPacket, rpc_schema::RpcId};
+use super::{Net, NetConnectionRef, rpc::RpcPacket, rpc_schema::RpcId};
 use crate::{
     EntityId,
     core::net_client::NetClient,
-    entities::{sync_group::SyncEntity, world_labels::WorldLabelContext},
+    entities::world_labels::WorldLabelContext,
 };
 use std::io;
 
@@ -24,31 +24,20 @@ impl WorldLabelContext for NetworkWorldLabelContext<'_> {
             .expect("Client WorldLabel removal requires canonical NetClient")
             .add_removed_entity(id);
     }
-    fn remove_local_entity(
+    fn remove_world_label(
         &mut self,
-        connection: ConnectionId,
-        entity: &SyncEntity,
+        id: EntityId,
+        target: Option<&NetConnectionRef>,
     ) -> io::Result<()> {
-        let mut session = self.net.connections.get_mut(&connection).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotConnected,
-                "WorldLabel target session was retired",
-            )
-        })?;
-        if let Some(index) = session
-            .local_entities
-            .iter()
-            .position(|entry| entry == entity)
-        {
-            session.local_entities.swap_remove(index);
-        }
-        Ok(())
-    }
-    fn remove_world_label(&mut self, id: EntityId, target: Option<ConnectionId>) -> io::Result<()> {
         if self.net.transmits(RpcId::RemoveWorldLabel) {
             let packet = RpcPacket::new(RpcId::RemoveWorldLabel, |output| output.write_i32(id))?;
             match target {
-                Some(connection) => self.net.send_rpc_to(connection, &packet)?,
+                // The original player.con can outlive the transport. A newer
+                // session using that numeric ID must not receive its label.
+                Some(connection) if self.net.connections.contains_session(connection) => {
+                    self.net.send_rpc_to(connection.id(), &packet)?;
+                }
+                Some(_) => {}
                 None => self.net.send_rpc(&packet)?,
             }
         }

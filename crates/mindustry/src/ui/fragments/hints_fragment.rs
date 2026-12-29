@@ -4,7 +4,7 @@ use crate::{
     ai::types::ControllerState,
     arc::{
         events::EventListener,
-        math::interp::{Interp, Interpolation},
+        math::interp::Interp,
         settings::{SettingValue, Settings},
     },
     content::{Blocks, Items, Planets, SectorPresets},
@@ -365,7 +365,7 @@ impl Hint for DefaultHint {
                 serpulo
                     && state
                         .boss()
-                        .and_then(|id| logic.units.unit(id))
+                        .map(|reference| logic.units.resolve_ref(world, reference, None))
                         .is_some_and(|boss| {
                             boss.shield_comp.armor >= 4.0
                                 && unlocked(Blocks::SALVO)

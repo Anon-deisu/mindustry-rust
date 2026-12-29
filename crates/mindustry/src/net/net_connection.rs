@@ -126,6 +126,9 @@ impl ConnectionStore {
             .expect("connection reference requires active session")
             .clone()
     }
+    pub fn contains_session(&self, connection: &NetConnectionRef) -> bool {
+        self.0.get(&connection.id()) == Some(connection)
+    }
     pub fn values(&self) -> impl Iterator<Item = Ref<'_, NetConnection>> {
         self.0.values().map(NetConnectionRef::borrow)
     }

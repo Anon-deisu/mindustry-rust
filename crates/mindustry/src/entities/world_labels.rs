@@ -21,19 +21,18 @@ use crate::{
         sync_group::SyncEntity,
     },
     graphics::{DrawList, FontKind, Viewport},
-    net::{arc_net_provider::ConnectionId, net_connection::NetConnection},
+    net::NetConnectionRef,
 };
 
 /// Synchronous Net/NetClient operations performed by the source component.
 pub trait WorldLabelContext {
     fn is_client(&self) -> bool;
     fn add_removed_entity(&mut self, id: EntityId);
-    fn remove_local_entity(
+    fn remove_world_label(
         &mut self,
-        connection: ConnectionId,
-        entity: &SyncEntity,
+        id: EntityId,
+        target: Option<&NetConnectionRef>,
     ) -> io::Result<()>;
-    fn remove_world_label(&mut self, id: EntityId, target: Option<ConnectionId>) -> io::Result<()>;
 }
 
 /// The sole WorldLabel body store. Network IDs are not keys: UI labels all use
@@ -157,13 +156,14 @@ impl WorldLabels {
     pub fn show(
         world: &mut World,
         reference: &EntityHandle,
-        connection: Option<&mut NetConnection>,
+        connection: Option<&NetConnectionRef>,
     ) {
         if world.world_labels.resolve(reference).added {
             return;
         }
         let Some(connection) = connection else { return };
         connection
+            .borrow_mut()
             .local_entities
             .push(SyncEntity::WorldLabel(reference.clone()));
         world.world_labels.resolve_mut(reference).added = true;
@@ -172,7 +172,7 @@ impl WorldLabels {
     pub fn hide_for(
         world: &mut World,
         reference: &EntityHandle,
-        connection: Option<ConnectionId>,
+        connection: Option<&NetConnectionRef>,
         context: &mut dyn WorldLabelContext,
     ) -> io::Result<()> {
         if !world.world_labels.resolve(reference).added {
@@ -181,7 +181,13 @@ impl WorldLabels {
         let Some(connection) = connection else {
             return Ok(());
         };
-        context.remove_local_entity(connection, &SyncEntity::WorldLabel(reference.clone()))?;
+        {
+            let mut session = connection.borrow_mut();
+            let entity = SyncEntity::WorldLabel(reference.clone());
+            if let Some(index) = session.local_entities.iter().position(|entry| entry == &entity) {
+                session.local_entities.swap_remove(index);
+            }
+        }
         context.remove_world_label(world.world_labels.resolve(reference).id, Some(connection))?;
         world.world_labels.resolve_mut(reference).added = false;
         Ok(())
