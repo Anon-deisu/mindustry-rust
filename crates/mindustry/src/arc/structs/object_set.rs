@@ -16,6 +16,20 @@ pub trait JavaHash {
     fn java_hash_code(&self) -> i32;
 }
 
+impl JavaHash for str {
+    fn java_hash_code(&self) -> i32 {
+        self.encode_utf16().fold(0i32, |hash, ch| {
+            hash.wrapping_mul(31).wrapping_add(i32::from(ch))
+        })
+    }
+}
+
+impl JavaHash for String {
+    fn java_hash_code(&self) -> i32 {
+        self.as_str().java_hash_code()
+    }
+}
+
 impl<T: JavaHash + ?Sized> JavaHash for &T {
     fn java_hash_code(&self) -> i32 {
         (**self).java_hash_code()

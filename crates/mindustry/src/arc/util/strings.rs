@@ -1,6 +1,45 @@
 // Source: Arc/arc-core/src/arc/util/Strings.java
 use crate::arc::graphics::colors::Colors;
 
+/// Arc Strings.formatByteCount, including String.format's half-up rounding.
+pub fn format_byte_count(mut bytes: i64) -> String {
+    if -1000 < bytes && bytes < 1000 {
+        return format!("{bytes} B");
+    }
+    let mut unit = 0;
+    while bytes <= -999_950 || bytes >= 999_950 {
+        bytes /= 1000;
+        unit += 1;
+    }
+    let sign = if bytes < 0 { "-" } else { "" };
+    let tenths = (bytes.unsigned_abs() + 50) / 100;
+    let prefix = ['k', 'M', 'G', 'T', 'P', 'E'][unit];
+    format!("{sign}{}.{} {prefix}B", tenths / 10, tenths % 10)
+}
+
+/// Arc Strings.capitalize changes only the first char and those after '_' or '-'.
+pub fn capitalize(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut initial = true;
+    for ch in text.chars() {
+        if ch == '_' || ch == '-' {
+            result.push(' ');
+            initial = true;
+        } else {
+            // Character.toUpperCase(char) never expands a single UTF-16 unit.
+            result.push(if initial && ch.len_utf16() == 1 {
+                let mut upper = ch.to_uppercase();
+                let first = upper.next().unwrap();
+                if upper.next().is_none() { first } else { ch }
+            } else {
+                ch
+            });
+            initial = false;
+        }
+    }
+    result
+}
+
 /// Arc Strings.checkNewerSemver's loose version comparison used by the mod
 /// updater. Non-version text compares unequal unless both inputs are identical.
 pub fn check_newer_semver(version: Option<&str>, target: Option<&str>) -> bool {

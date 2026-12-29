@@ -300,7 +300,7 @@ impl Settings {
 
     pub fn load(&mut self) -> io::Result<()> {
         if let Err(error) = self.load_values() {
-            eprintln!("Error loading settings: {error}");
+            crate::arc::util::log::error!("Error loading settings: {error}");
             self.handle_error(error)?;
         }
         self.loaded = true;
@@ -320,7 +320,7 @@ impl Settings {
         {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("Failed to load base settings file, attempting to load backup: {error}");
+                crate::arc::util::log::error!("Failed to load base settings file, attempting to load backup: {error}");
                 let folder = self.get_backup_folder();
                 let mut attempts = list_settings_files(&folder);
                 attempts.push(backup);
@@ -337,10 +337,10 @@ impl Settings {
                         .and_then(|_| fs::copy(&attempt, &file).map(|_| ()))
                     {
                         Ok(()) => {
-                            eprintln!("Loaded backup settings file successfully!");
+                            crate::arc::util::log::info!("Loaded backup settings file successfully!");
                             return Ok(());
                         }
-                        Err(error) => eprintln!(
+                        Err(error) => crate::arc::util::log::error!(
                             "Failed to load backup settings file {}: {error}",
                             attempt.display()
                         ),
@@ -466,7 +466,7 @@ impl Settings {
             return Ok(());
         }
         if let Err(error) = self.save_values() {
-            eprintln!("Error writing settings: {error}");
+            crate::arc::util::log::error!("Error writing settings: {error}");
             self.handle_error(error)?;
         }
         self.modified = false;
@@ -507,7 +507,7 @@ impl Settings {
                         for task in receiver {
                             let _guard = lock.lock().unwrap();
                             if let Err(error) = create_backup(task) {
-                                eprintln!("Settings backup: {error}");
+                                crate::arc::util::log::error!("Settings backup: {error}");
                             }
                         }
                     })?;
@@ -753,7 +753,7 @@ impl Settings {
         match value {
             Ok(value) => value,
             Err(error) => {
-                eprintln!("Error reading JSON with key '{name}': {error}");
+                crate::arc::util::log::error!("Error reading JSON with key '{name}': {error}");
                 default()
             }
         }
