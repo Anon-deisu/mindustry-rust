@@ -231,6 +231,16 @@ impl<'a> PatchContext<'a> {
                     operation(Field::Object(self.world.resolve_block_mut(reference)))
                 }
             }
+            PatchTarget::Other(key) if key.content_type == ContentType::Team => self
+                .registry
+                .with_team_entry_mut(key.id, |entry| {
+                    let mut field = Field::Object(entry);
+                    for part in path {
+                        field = field.child(part, registry)?;
+                    }
+                    operation(field)
+                })
+                .ok_or("Missing team entry owner")?,
             PatchTarget::Other(key) => {
                 let mut field = self.root_other(*key)?;
                 for part in path {
@@ -426,6 +436,16 @@ impl<'a> PatchContext<'a> {
                     .unlockable
                     .after_patch();
             }
+            ContentType::Team => {
+                let entry = self
+                    .registry
+                    .with_team_entry_mut(key.id, |entry| {
+                        entry.unlockable.after_patch();
+                        entry.clone()
+                    })
+                    .ok_or("Missing team entry owner")?;
+                self.world.processors.registry.bind_team_entry(entry);
+            }
             // Both inherit Content.afterPatch (empty). Only UnitStance.init
             // populates compatibility bits from the two convenience lists.
             ContentType::UnitCommand | ContentType::UnitStance => {}
@@ -509,7 +529,54 @@ pub struct DataPatcher {
     original_bullet_count: Option<usize>,
     original_weather_count: Option<usize>,
     added_content: Vec<PatchTarget>,
-    added_vars: Vec<String>,
+    added_vars: Vec<crate::logic::VarRef>,
+}
+
+/// Arc JsonValue looks up metadata case-insensitively. A planet mismatch
+/// removes only this patch, and only a headless host applies the filter.
+fn parse_patch(
+    asset: &mut PatchAsset,
+    planet: Option<&str>,
+    headless: bool,
+) -> Result<Option<Vec<(String, Jval)>>, String> {
+    let Jval::Object(mut fields) =
+        parse_hjson_document(&asset.patch).map_err(|error| error.to_string())?
+    else {
+        return Err("Patch must be a JSON object.".into());
+    };
+    if let Some(planet) = planet
+        && let Some(index) = fields
+            .iter()
+            .position(|(key, _)| key.eq_ignore_ascii_case("requiredPlanets"))
+    {
+        let (_, required) = fields.remove(index);
+        if headless {
+            let values = match &required {
+                Jval::Array(values) => values.as_slice(),
+                value => std::slice::from_ref(value),
+            };
+            let mut matched = false;
+            for value in values {
+                if !matches!(value, Jval::Null) {
+                    matched |= string(value)? == planet;
+                }
+            }
+            if !matched {
+                return Ok(None);
+            }
+        }
+    }
+    asset.base.name.clear();
+    if let Some(index) = fields
+        .iter()
+        .position(|(key, _)| key.eq_ignore_ascii_case("name"))
+    {
+        let (_, name) = fields.remove(index);
+        if matches!(name, Jval::String(_) | Jval::Number(_) | Jval::Bool(_)) {
+            asset.base.name = string(&name)?;
+        }
+    }
+    Ok(Some(fields))
 }
 
 impl DataPatcher {
@@ -618,6 +685,15 @@ impl DataPatcher {
             asset.errored = false;
             asset.content = None;
             asset.warnings.clear();
+            if !ContentAsset::LOADABLE_CONTENT.contains(&asset.content_type) {
+                let warning = format!(
+                    "Content {} is of type '{}', which is not supported. Skipping.",
+                    asset.base.path, asset.content_type
+                );
+                asset.warnings.push(warning.clone());
+                report.warnings.push(warning);
+                continue;
+            }
             if matches!(
                 asset.content_type,
                 ContentType::Item | ContentType::Liquid | ContentType::Block
@@ -785,7 +861,7 @@ impl DataPatcher {
                 .vars
                 .contains_key(&variable)
             {
-                context.world.processors.globals.put_object(
+                let added = context.world.processors.globals.put_object(
                     &variable,
                     Some(match &value.target {
                         PatchTarget::Block(reference) => {
@@ -798,7 +874,7 @@ impl DataPatcher {
                     }),
                     false,
                 );
-                self.added_vars.push(variable);
+                self.added_vars.push(added);
             }
             report.added_content.push(value.key);
         }
@@ -812,70 +888,45 @@ impl DataPatcher {
             context.world.processors.globals.vars.keys(),
         );
         let mut index = 0;
+        let planet = context
+            .planet
+            .and_then(|id| registry.name(ContentType::Planet, id));
         while index < patches.len() {
             let asset = &mut patches[index];
             asset.warnings.clear();
             asset.error = false;
-            let parsed = parse_hjson_document(&asset.patch);
-            let mut value = match parsed {
-                Ok(Jval::Object(values)) => values,
-                Ok(_) => {
-                    asset.error = true;
-                    asset.base.name.clear();
-                    asset.warnings.push("Patch must be a JSON object.".into());
-                    index += 1;
+            let fields = match parse_patch(asset, planet, context.headless) {
+                Ok(Some(fields)) => fields,
+                Ok(None) => {
+                    patches.remove(index);
+                    report.removed_for_planet += 1;
                     continue;
                 }
                 Err(error) => {
                     asset.error = true;
                     asset.base.name.clear();
-                    asset.warnings.push(error.to_string());
+                    asset.warnings.push(error.clone());
+                    report.warnings.push(error);
                     index += 1;
                     continue;
                 }
             };
-            if let Some(planet) = context
-                .planet
-                .and_then(|id| registry.name(ContentType::Planet, id))
-            {
-                if let Some(required_index) =
-                    value.iter().position(|(name, _)| name == "requiredPlanets")
-                {
-                    let (_, required) = value.remove(required_index);
-                    if context.headless {
-                        let required = match required {
-                            Jval::Array(values) => values,
-                            value => vec![value],
-                        };
-                        let matches = required.iter().map(string).collect::<Result<Vec<_>, _>>()?;
-                        if !matches.iter().any(|name| name == planet) {
-                            patches.remove(index);
-                            report.removed_for_planet += 1;
-                            continue;
-                        }
-                    }
-                }
-            }
-            asset.base.name = match value.iter().find(|(name, _)| name == "name") {
-                Some((_, value)) => string(value)?,
-                None => String::new(),
-            };
-            if let Some(name_index) = value.iter().position(|(name, _)| name == "name") {
-                value.remove(name_index);
-            }
-            asset.json = Jval::Object(value.clone());
-            for (field, value) in value {
+            let warning_start = report.warnings.len();
+            for (field, value) in &fields {
                 if let Err(error) = self.assign_root(
                     context,
                     &registry,
                     field.split('.').map(str::to_owned).collect(),
-                    &value,
+                    value,
                     &mut report,
                 ) {
-                    asset.warnings.push(error.clone());
                     report.warnings.push(error);
                 }
             }
+            asset.json = Jval::Object(fields);
+            // warnContext routes nested assignment warnings to the patch being
+            // edited as well as the session report used by the native logger.
+            asset.warnings.extend_from_slice(&report.warnings[warning_start..]);
             report.applied_assets += 1;
             index += 1;
         }
@@ -1236,7 +1287,7 @@ impl DataPatcher {
         // Attribute reset runs last: dotted paths still need their patch IDs.
         context.registry.restore_attributes(original_attributes);
         for variable in self.added_vars.drain(..) {
-            context.world.processors.globals.vars.remove(&variable);
+            context.world.processors.globals.remove_var(&variable);
         }
         let added_units =
             context.registry.count(ContentType::Unit)..reset_registry.count(ContentType::Unit);
