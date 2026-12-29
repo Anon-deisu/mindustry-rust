@@ -8,14 +8,17 @@ pub use preview::PreviewUpdate;
 use crate::{
     arc::{
         math::Vec2,
-        scene::ui::tooltip::{Tooltip, TooltipTarget},
+        scene::ui::{
+            scroll_pane::ScrollPane,
+            tooltip::{Tooltip, TooltipTarget},
+        },
     },
     content::{Blocks, ContentRegistry},
     core::World,
     ctype::{ContentRef, ContentType},
     graphics::draw::DrawList,
     maps::filters::{Filter, FilterKind, FilterOption},
-    ui::{Bundle, Styles, UiInput, element::Bounds},
+    ui::{Bundle, Styles, UiInput, element::Bounds, menu_builder::MenuAssetSource},
     world::BlockStore,
 };
 use std::{
@@ -95,10 +98,32 @@ struct Card {
     options: Vec<(FilterOption, Bounds)>,
 }
 
-enum ScrollDrag {
-    Knob(f32),
-    Press([f32; 2]),
-    Pan,
+#[derive(Default)]
+struct Pane {
+    scroll: ScrollPane,
+    widget: Bounds,
+}
+
+impl Pane {
+    fn prepare(
+        &mut self,
+        bounds: Bounds,
+        content: [f32; 2],
+        styles: &Styles,
+        atlas: &impl MenuAssetSource,
+        scale: f32,
+        delta: f32,
+    ) {
+        self.scroll.act(delta);
+        self.scroll
+            .set_style(styles.get("defaultPane"), atlas, scale);
+        self.widget = self.scroll.layout(bounds, content);
+    }
+}
+
+fn slider_value(value: f32, min: f32, max: f32, step: f32) -> f32 {
+    let rounded = ((value / step) as f64 + 0.5).floor() as i32;
+    (rounded as f32 * step).clamp(min, max)
 }
 
 pub struct MapGenerateDialog {
@@ -108,12 +133,13 @@ pub struct MapGenerateDialog {
     pub clipboard_available: bool,
     edit_shown: bool,
     edit_pressed: Option<EditHit>,
-    edit_scroll: f32,
+    edit: Pane,
     editing_logic: Option<usize>,
     preview: preview::Preview,
     popup: Option<Popup>,
-    popup_scroll: f32,
+    selection: Pane,
     slider: Option<(usize, usize, Bounds)>,
+    slider_values: HashMap<(usize, usize), f32>,
     dragging_mirror: Option<usize>,
     last_drag: Option<Instant>,
     pressed: Option<Hit>,
@@ -122,8 +148,7 @@ pub struct MapGenerateDialog {
     width: f32,
     height: f32,
     scale: f32,
-    scroll: f32,
-    scroll_drag: Option<ScrollDrag>,
+    cards_pane: Pane,
     tooltips: HashMap<Hit, Tooltip>,
 }
 
@@ -142,12 +167,13 @@ impl MapGenerateDialog {
             clipboard_available: false,
             edit_shown: false,
             edit_pressed: None,
-            edit_scroll: 0.0,
+            edit: Pane::default(),
             editing_logic: None,
             preview: preview::Preview::default(),
             popup: None,
-            popup_scroll: 0.0,
+            selection: Pane::default(),
             slider: None,
+            slider_values: HashMap::new(),
             dragging_mirror: None,
             last_drag: None,
             pressed: None,
@@ -156,8 +182,7 @@ impl MapGenerateDialog {
             width: 0.0,
             height: 0.0,
             scale: 1.0,
-            scroll: 0.0,
-            scroll_drag: None,
+            cards_pane: Pane::default(),
             tooltips: HashMap::new(),
         }
     }
@@ -166,11 +191,13 @@ impl MapGenerateDialog {
         self.shown = true;
         self.edit_shown = false;
         self.edit_pressed = None;
-        self.edit_scroll = 0.0;
         self.popup = None;
-        self.scroll = 0.0;
+        self.cards_pane = Pane::default();
+        self.cards_pane.scroll.set_scrolling_disabled(true, false);
         self.preview.setup(world, mobile);
-        self.rebuild(world);
+        // setup() starts the first preview before constructing the options.
+        self.update_preview(world);
+        self.rebuild_controls();
     }
 
     pub fn hide(&mut self) {
@@ -180,7 +207,6 @@ impl MapGenerateDialog {
         self.dragging_mirror = None;
         self.pressed = None;
         self.right_pressed = None;
-        self.scroll_drag = None;
         self.tooltips.clear();
     }
 
@@ -188,18 +214,80 @@ impl MapGenerateDialog {
         self.width = width;
         self.height = height;
         self.scale = scale;
-        self.edit_scroll = self.edit_scroll.clamp(
-            0.0,
-            (self.edit_panel().height - self.edit_pane().height).max(0.0),
-        );
-        self.clamp_scroll();
-        self.tooltips.clear();
+        if self.shown {
+            self.rebuild_controls();
+        }
     }
 
     pub fn rebuild(&mut self, world: &World) {
-        self.clamp_scroll();
-        self.tooltips.clear();
+        self.rebuild_controls();
         self.update_preview(world);
+    }
+
+    fn rebuild_controls(&mut self) {
+        self.tooltips.clear();
+        self.slider_values.clear();
+        for (index, filter) in self.filters.iter_mut().enumerate() {
+            for (slot, option) in filter.options().into_iter().enumerate() {
+                if let FilterOption::Slider {
+                    name,
+                    value,
+                    min,
+                    max,
+                    step,
+                } = option
+                {
+                    // Slider.moved is installed before setValue. The control
+                    // stores the stepped float even if its setter writes an int.
+                    let value = slider_value(value, min, max, step);
+                    self.slider_values.insert((index, slot), value);
+                    if value != min {
+                        filter.set_option(
+                            name,
+                            FilterOption::Slider {
+                                name,
+                                value,
+                                min,
+                                max,
+                                step,
+                            },
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn prepare(&mut self, styles: &Styles, atlas: &impl MenuAssetSource, delta: f32) {
+        let bounds = self.card_pane();
+        let height = self.cards().1;
+        self.cards_pane.prepare(
+            bounds,
+            [bounds.width, height],
+            styles,
+            atlas,
+            self.scale,
+            delta,
+        );
+        if self.popup.is_some() {
+            let (pane, height, _) = self.popup_layout();
+            self.selection
+                .prepare(pane, [pane.width, height], styles, atlas, self.scale, delta);
+        } else if self.edit_shown {
+            let panel = self.edit_panel();
+            let bounds = self.edit_pane();
+            self.edit.prepare(
+                bounds,
+                [
+                    panel.width + 20.0 * self.scale,
+                    panel.height + 20.0 * self.scale,
+                ],
+                styles,
+                atlas,
+                self.scale,
+                delta,
+            );
+        }
     }
 
     pub fn copy_text(
@@ -403,12 +491,12 @@ impl MapGenerateDialog {
 
     fn cards(&self) -> (Vec<Card>, f32) {
         let s = self.scale;
-        let pane = self.card_pane();
+        let pane = self.cards_pane.widget;
         let columns = ((self.width / 2.0 / (290.0 * s)) as usize).max(1);
         let mut cards = Vec::new();
         let mut height = 0.0;
         for (row, filters) in self.filters.chunks(columns).enumerate() {
-            let top = pane.y + pane.height + self.scroll - height - 3.0 * s;
+            let top = pane.y + pane.height - height - 3.0 * s;
             let mut row_height = 0.0_f32;
             let start = cards.len();
             for (column, filter) in filters.iter().enumerate() {
@@ -510,7 +598,7 @@ impl MapGenerateDialog {
             .enumerate()
             .map(|(index, hit)| {
                 let x = pane.x + ((index % columns) as f32 * width + pad) * s;
-                let y = pane.y + height + self.popup_scroll
+                let y = self.selection.widget.y + self.selection.widget.height
                     - ((index / columns + 1) as f32 * cell - pad) * s;
                 (
                     hit,
@@ -553,8 +641,8 @@ impl MapGenerateDialog {
             if self.over(self.popup_back()) {
                 return Some(Hit::Back);
             }
-            let (pane, _, controls) = self.popup_layout();
-            if self.over(pane) {
+            let (_, _, controls) = self.popup_layout();
+            if self.over(self.selection.scroll.area) {
                 return controls
                     .into_iter()
                     .find(|(_, b)| self.over(*b))
@@ -562,7 +650,7 @@ impl MapGenerateDialog {
             }
             return None;
         }
-        if self.over(self.card_pane()) {
+        if self.over(self.cards_pane.scroll.area) {
             for card in self.cards().0 {
                 if !self.over(card.bounds) {
                     continue;
@@ -585,62 +673,19 @@ impl MapGenerateDialog {
             .map(|(hit, _, _, _)| hit)
     }
 
-    fn scroll_metrics(&self) -> (Bounds, f32, f32) {
+    fn scroll_mut(&mut self) -> &mut ScrollPane {
         if self.popup.is_some() {
-            let (pane, total, _) = self.popup_layout();
-            (pane, (total - pane.height).max(0.0), self.popup_scroll)
+            &mut self.selection.scroll
         } else {
-            let pane = self.card_pane();
-            (pane, (self.cards().1 - pane.height).max(0.0), self.scroll)
+            &mut self.cards_pane.scroll
         }
     }
 
-    fn set_scroll(&mut self, value: f32, max: f32) {
-        let offset = if self.popup.is_some() {
-            &mut self.popup_scroll
-        } else {
-            &mut self.scroll
-        };
-        *offset = value.clamp(0.0, max);
-    }
-
-    fn clamp_scroll(&mut self) {
-        let (_, max, value) = self.scroll_metrics();
-        self.set_scroll(value, max);
-    }
-
-    fn scrollbar(&self) -> Option<(Bounds, Bounds)> {
-        let (pane, max, offset) = self.scroll_metrics();
-        let width = 24.0 * self.scale;
-        if max == 0.0 || pane.height <= 40.0 * self.scale {
-            return None;
-        }
-        let track = Bounds::new(pane.x + pane.width - width, pane.y, width, pane.height);
-        let height = (track.height.powi(2) / (track.height + max))
-            .floor()
-            .max(40.0 * self.scale);
-        let y = track.y + ((track.height - height) * (1.0 - offset / max)).floor();
-        Some((track, Bounds::new(track.x, y, width, height)))
-    }
-
-    fn drag_scroll(&mut self, x: f32, y: f32) {
-        let (_, max, offset) = self.scroll_metrics();
-        match self.scroll_drag {
-            Some(ScrollDrag::Knob(grab)) => {
-                if let Some((track, knob)) = self.scrollbar() {
-                    let fraction = 1.0 - (y - track.y - grab) / (track.height - knob.height);
-                    self.set_scroll(fraction * max, max);
-                }
-            }
-            Some(ScrollDrag::Press([px, py])) if (x - px).abs() < 20.0 && (y - py).abs() < 20.0 => {
-            }
-            Some(ScrollDrag::Press(_)) | Some(ScrollDrag::Pan) => {
-                self.scroll_drag = Some(ScrollDrag::Pan);
-                self.pressed = None;
-                self.set_scroll(offset + y - self.pointer[1], max);
-            }
-            None => {}
-        }
+    fn open_popup(&mut self, popup: Popup) {
+        self.popup = Some(popup);
+        self.selection = Pane::default();
+        self.selection.scroll.set_scrolling_disabled(true, false);
+        self.tooltips.clear();
     }
 
     pub fn tooltip_targets(&mut self, world: &World, bundle: &Bundle) -> Vec<TooltipTarget> {
@@ -649,17 +694,21 @@ impl MapGenerateDialog {
         }
         let mut out = Vec::new();
         let mut add = |hit, mut bounds: Bounds, pane: Bounds, label: &str| {
+            let right = (bounds.x + bounds.width).min(pane.x + pane.width);
+            bounds.x = bounds.x.max(pane.x);
+            bounds.width = right - bounds.x;
             let top = (bounds.y + bounds.height).min(pane.y + pane.height);
             bounds.y = bounds.y.max(pane.y);
             bounds.height = top - bounds.y;
-            if bounds.height > 0.0 {
+            if bounds.height > 0.0 && bounds.width > 0.0 {
                 out.push((hit, bounds, label.to_owned()));
             }
         };
         match &self.popup {
             Some(Popup::Add) => {}
             Some(Popup::Blocks { choices, .. }) => {
-                let (pane, _, controls) = self.popup_layout();
+                let (_, _, controls) = self.popup_layout();
+                let pane = self.selection.scroll.area;
                 for (hit, bounds) in controls {
                     let Hit::Block(index) = hit else {
                         unreachable!()
@@ -674,7 +723,7 @@ impl MapGenerateDialog {
                 }
             }
             None => {
-                let pane = self.card_pane();
+                let pane = self.cards_pane.scroll.area;
                 for card in self.cards().0 {
                     for (action, bounds) in card.actions {
                         add(
@@ -710,11 +759,10 @@ impl MapGenerateDialog {
 
     fn edit_panel(&self) -> Bounds {
         let height = if self.applied { 180.0 } else { 240.0 } * self.scale;
-        let pane = self.edit_pane();
+        let pane = self.edit.widget;
         Bounds::new(
-            (self.width - 280.0 * self.scale) / 2.0,
-            pane.y + pane.height - height - (pane.height - height).max(0.0) / 2.0
-                + self.edit_scroll,
+            pane.x + (pane.width - 280.0 * self.scale) / 2.0,
+            pane.y + (pane.height - height) / 2.0,
             280.0 * self.scale,
             height,
         )
@@ -761,8 +809,7 @@ impl MapGenerateDialog {
             .into_iter()
             .find(|(hit, bounds, _, _)| {
                 (*hit != EditHit::Paste || self.clipboard_available)
-                    && (*hit == EditHit::Back
-                        || self.edit_pane().contains(self.pointer[0], self.pointer[1]))
+                    && (*hit == EditHit::Back || self.over(self.edit.scroll.area))
                     && bounds.contains(self.pointer[0], self.pointer[1])
             })
             .map(|(hit, _, _, _)| hit)
@@ -771,9 +818,23 @@ impl MapGenerateDialog {
     fn input_edit(&mut self, event: UiInput, world: &World) -> Vec<GenerateCommand> {
         let mut commands = Vec::new();
         match event {
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
-            UiInput::PointerDown => self.edit_pressed = self.edit_hit(),
+            UiInput::PointerMoved { x, y } => {
+                self.pointer = [x, y];
+                if self.edit.scroll.drag(self.pointer) {
+                    self.edit_pressed = None;
+                }
+            }
+            UiInput::PointerDown => {
+                self.edit_pressed = if self.edit.scroll.press(self.pointer, true) {
+                    None
+                } else {
+                    self.edit_hit()
+                };
+            }
             UiInput::PointerUp => {
+                if self.edit.scroll.release(self.pointer) {
+                    self.edit_pressed = None;
+                }
                 let pressed = self.edit_pressed.take();
                 if pressed == self.edit_hit() {
                     match pressed {
@@ -803,13 +864,7 @@ impl MapGenerateDialog {
                 self.edit_shown = false;
                 self.edit_pressed = None;
             }
-            UiInput::Scroll { amount } => {
-                let pane = self.edit_pane();
-                let height = self.edit_panel().height;
-                self.edit_scroll = (self.edit_scroll
-                    + amount * pane.height.min(pane.height * 0.9 / 4.0))
-                .clamp(0.0, (height - pane.height).max(0.0));
-            }
+            UiInput::Scroll { amount } => self.edit.scroll.wheel(0.0, amount),
             _ => {}
         }
         commands
@@ -829,8 +884,8 @@ impl MapGenerateDialog {
         let inset = (4.0 + 29.0 / 2.0) * self.scale;
         let progress = (self.pointer[0] - bounds.x - inset) / (bounds.width - 2.0 * inset);
         let raw = min + (max - min) * progress;
-        let rounded = ((raw / step) as f64 + 0.5).floor() as i32;
-        let value = (rounded as f32 * step).clamp(min, max);
+        let value = slider_value(raw, min, max, step);
+        self.slider_values.insert((index, option), value);
         self.filters[index].set_option(
             name,
             FilterOption::Slider {
@@ -856,31 +911,23 @@ impl MapGenerateDialog {
     }
 
     fn down(&mut self, world: &World) {
-        let (pane, max, offset) = self.scroll_metrics();
-        if let Some((track, knob)) = self.scrollbar().filter(|(track, _)| self.over(*track)) {
-            if self.over(knob) {
-                self.scroll_drag = Some(ScrollDrag::Knob(self.pointer[1] - knob.y));
-            } else {
-                let page = if self.pointer[1] < knob.y {
-                    track.height
-                } else {
-                    -track.height
-                };
-                self.set_scroll(offset + page, max);
-            }
-            return;
-        }
-        self.pressed = self.hit();
-        if let Some(Hit::Option(index, option)) = self.pressed {
+        let hit = self.hit();
+        let mut slider = None;
+        if let Some(Hit::Option(index, option)) = hit {
             let (value, bounds) = &self.cards().0[index].options[option];
             if matches!(value, FilterOption::Slider { .. }) {
-                self.slider = Some((index, option, *bounds));
-                self.drag_slider(index, option, *bounds);
-                return;
+                slider = Some((index, option, *bounds));
             }
         }
-        if self.over(pane) && max > 0.0 {
-            self.scroll_drag = Some(ScrollDrag::Press(self.pointer));
+        let point = self.pointer;
+        if self.scroll_mut().press(point, slider.is_none()) {
+            self.pressed = None;
+            return;
+        }
+        self.pressed = hit;
+        self.slider = slider;
+        if let Some((index, option, bounds)) = slider {
+            self.drag_slider(index, option, bounds);
         } else if let Some(index) = self.hit_mirror() {
             self.dragging_mirror = Some(index);
             self.drag_mirror(index, world, true);
@@ -910,7 +957,7 @@ impl MapGenerateDialog {
             Hit::Edit => {
                 self.edit_shown = true;
                 self.edit_pressed = None;
-                self.edit_scroll = 0.0;
+                self.edit = Pane::default();
             }
             Hit::Randomize => {
                 for filter in &mut self.filters {
@@ -918,10 +965,7 @@ impl MapGenerateDialog {
                 }
                 self.update_preview(world);
             }
-            Hit::Add => {
-                self.popup = Some(Popup::Add);
-                self.popup_scroll = 0.0;
-            }
+            Hit::Add => self.open_popup(Popup::Add),
             Hit::Type(class) => {
                 let mut filter = Filter::default_type(class, registry);
                 filter.randomize(&mut world.rng);
@@ -963,13 +1007,11 @@ impl MapGenerateDialog {
                         .filter(|b| selection.accepts(b, &air))
                         .map(|block| block.reference())
                         .collect();
-                    self.popup = Some(Popup::Blocks {
+                    self.open_popup(Popup::Blocks {
                         filter: index,
                         option,
                         choices,
                     });
-                    self.popup_scroll = 0.0;
-                    self.tooltips.clear();
                 }
                 FilterOption::Toggle { name, value } => {
                     self.filters[index].set_option(
@@ -1019,8 +1061,8 @@ impl MapGenerateDialog {
         let mut commands = Vec::new();
         match event {
             UiInput::PointerMoved { x, y } => {
-                if self.scroll_drag.is_some() {
-                    self.drag_scroll(x, y);
+                if self.scroll_mut().drag([x, y]) {
+                    self.pressed = None;
                 }
                 self.pointer = [x, y];
                 if let Some((index, option, bounds)) = self.slider {
@@ -1031,10 +1073,8 @@ impl MapGenerateDialog {
                 }
             }
             UiInput::Scroll { amount } => {
-                let (pane, max, offset) = self.scroll_metrics();
-                if self.over(pane) {
-                    let step = pane.height.min((pane.height * 0.9 / 4.0).max(max * 0.1));
-                    self.set_scroll(offset + amount * step, max);
+                if self.popup.is_some() || self.over(self.card_pane()) {
+                    self.scroll_mut().wheel(0.0, amount);
                 }
             }
             UiInput::KeyEscape => self.back(&mut commands),
@@ -1059,7 +1099,10 @@ impl MapGenerateDialog {
                 }
             }
             UiInput::PointerUp => {
-                self.scroll_drag = None;
+                let point = self.pointer;
+                if self.scroll_mut().release(point) {
+                    self.pressed = None;
+                }
                 let pressed = self.pressed.take();
                 if let Some((index, option, bounds)) = self.slider.take() {
                     self.drag_slider(index, option, bounds);

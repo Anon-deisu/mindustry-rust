@@ -103,6 +103,9 @@ impl MapLocalesDialog {
         let over = b.contains(self.frame.pointer[0], self.frame.pointer[1]);
         let cx = b.x + b.width / 2.0;
         let cy = b.y + b.height / 2.0;
+        if enabled {
+            list.cursor_hit(b.rect(), crate::ui::fonts::Cursor::Hand);
+        }
         match hit {
             Hit::ApplyAll => {
                 self.frame.checkbox(

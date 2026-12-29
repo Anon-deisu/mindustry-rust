@@ -1,6 +1,10 @@
 // Source: core/src/mindustry/entities/bullet/MultiBulletType.java
 use super::BulletType;
-use crate::{ContentId, entities::{BulletSpawn, entity_pool::EntityHandle}};
+use crate::{
+    ContentId,
+    arc::math::Mathf,
+    entities::{BulletSpawn, entity_pool::EntityHandle},
+};
 use std::io;
 
 #[derive(Clone, Debug)]
@@ -36,12 +40,7 @@ impl MultiBulletType {
     pub fn calculate_range(&self, mut calculate: impl FnMut(ContentId) -> f32) -> f32 {
         let mut result: f32 = 0.0;
         for &id in &self.bullets {
-            let range = calculate(id);
-            result = if result.is_nan() || range.is_nan() {
-                f32::NAN
-            } else {
-                result.max(range)
-            };
+            result = Mathf::max(result, calculate(id));
         }
         result
     }

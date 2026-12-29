@@ -32,7 +32,7 @@ impl MobileInput {
         match action {
             MobileAction::Break => {
                 self.mode = if self.mode == PlaceMode::Breaking {
-                    if ctx.handler.block.is_some() {
+                    if ctx.handler.is_placing() {
                         PlaceMode::Placing
                     } else {
                         PlaceMode::None
@@ -40,13 +40,13 @@ impl MobileInput {
                 } else {
                     PlaceMode::Breaking
                 };
-                self.last_block = ctx.handler.block.clone();
+                self.last_block = ctx.handler.block();
             }
             MobileAction::Diagonal => ctx.frame.services.settings.toggle("swapdiagonal"),
             MobileAction::RotateOrCopy => {
                 let block = ctx
                     .handler
-                    .block
+                    .block()
                     .as_ref()
                     .map(|id| ctx.world.resolve_block(id));
                 if block.is_some_and(|block| block.rotate) {

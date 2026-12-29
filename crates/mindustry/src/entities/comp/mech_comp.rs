@@ -4,7 +4,7 @@ use crate::{
     arc::math::{Angles, Mathf, Vec2, geom::Geometry},
     core::{World, runtime_context::UnitFrameContext},
     ctype::ContentRef,
-    entities::units::weapon_mount::WeaponEvent,
+    entities::{effect::Effect, units::weapon_mount::WeaponEvent},
     type_::UnitType,
 };
 
@@ -98,22 +98,13 @@ impl Unit {
                 });
             }
             if definition.mech_step_particles {
-                if let Some(tile) = world.tile_world(x, y) {
-                    frame.emit_plain_effect(
-                        &world.timers,
-                        "unitLand",
-                        x,
-                        y,
-                        self.hit_size / 8.0,
-                        crate::graphics::minimap_renderer::block_color(world, tile, &tile.floor),
-                    );
-                }
+                Effect::floor_dust(world, frame, x, y, self.hit_size / 8.0);
             }
             events.push(WeaponEvent::Sound {
                 name: definition.step_sound.clone(),
                 x,
                 y,
-                pitch: definition.step_sound_pitch + world.rng.range(0.1),
+                pitch: definition.step_sound_pitch + Mathf::random_range(-0.1, 0.1),
                 volume: definition.step_sound_volume,
             });
         }

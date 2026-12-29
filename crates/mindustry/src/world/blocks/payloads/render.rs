@@ -14,7 +14,10 @@ use super::{
 };
 use crate::{
     ContentId,
-    arc::{graphics::Color, math::Mathf},
+    arc::{
+        graphics::Color,
+        math::{Interp, Mathf, Rect, Vec2, geom::Intersector},
+    },
     core::World,
     ctype::{ContentRef, ModOrigin},
     game::Team,
@@ -244,36 +247,21 @@ impl PayloadRuntime {
                 BlockRenderer::draw_team_top(building, block, regions, draw);
                 let fraction = state.fract(config);
                 draw.mix = Team::get(building.team as i32).color;
-                draw.mix.a = ((0.8 - (fraction - 0.5).abs() * 2.0) / 0.8).max(0.0);
+                draw.mix.a = Mathf::max((0.8 - (fraction - 0.5).abs() * 2.0) / 0.8, 0.0);
                 let top = regions.region(&format!("{}-top", block.name));
                 let size = block.size as f32 * TILE_SIZE;
-                let next_width = top.width * (1.0 - fraction);
-                let next_x = (size - next_width * top.scale) * 0.5;
-                let height_offset = (size - top.height * top.scale) * 0.5;
-                slice(
-                    draw,
-                    &top,
-                    [0.0, 0.0, next_width, top.height],
-                    x,
-                    y,
-                    next_x,
-                    height_offset,
-                    rotation,
+                let tile = world.resolve_tile(building.tile_ref());
+                let tile_block = world.resolve_block(&tile.block);
+                let mut bounds = Rect::default();
+                bounds.set_centered_square(
+                    tile.drawx(tile_block),
+                    tile.drawy(tile_block),
+                    tile_block.size as f32 * TILE_SIZE,
                 );
-                let previous_width = top.width * fraction;
-                let previous_x = (previous_width * top.scale - size) * 0.5;
-                let previous_y = (top.height * top.scale - size) * 0.5;
-                let previous_crop = [top.width - previous_width, 0.0, previous_width, top.height];
-                slice(
-                    draw,
-                    &top,
-                    previous_crop,
-                    x,
-                    y,
-                    previous_x,
-                    previous_y,
-                    rotation,
-                );
+                let next = clip_region(bounds, size * fraction, &top);
+                let previous = clip_region(bounds, size * (fraction - 1.0), &top);
+                slice(draw, &top, next, x, y, size, 1.0, rotation);
+                slice(draw, &top, previous, x, y, size, -1.0, rotation);
                 let blends = |direction| {
                     if direction == building.rotation {
                         !state.blocked || state.next.is_some()
@@ -283,15 +271,15 @@ impl PayloadRuntime {
                 };
                 for direction in 0..4 {
                     if blends(direction) && direction != building.rotation {
-                        draw.color.a = 1.0 - fraction.powi(5);
+                        draw.color.a = 1.0 - Interp::POW5_IN.apply(fraction);
                         slice(
                             draw,
                             &top,
-                            previous_crop,
+                            previous,
                             x,
                             y,
-                            previous_x,
-                            previous_y,
+                            size,
+                            -1.0,
                             (direction * 90 + 180) as f32,
                         );
                     }
@@ -312,7 +300,7 @@ impl PayloadRuntime {
                 sprite(draw, &region, x, y, 0.0);
                 let fraction = state.conveyor.fract(&config.conveyor);
                 draw.mix = Team::get(building.team as i32).color;
-                draw.mix.a = ((0.8 - (fraction - 0.5).abs() * 2.0) / 0.8).max(0.0);
+                draw.mix.a = Mathf::max((0.8 - (fraction - 0.5).abs() * 2.0) / 0.8, 0.0);
                 sprite(
                     draw,
                     &regions.region(&format!("{}-top", block.name)),
@@ -589,25 +577,40 @@ fn draw_loader(
         sprite(draw, &regions.region(&over), x, y, 0.0);
     }
 }
+fn clip_region(bounds: Rect, distance: f32, region: &TextureRegion) -> [f32; 4] {
+    let mut sprite = bounds;
+    sprite.move_by(distance, 0.0);
+    let mut over = Rect::default();
+    if !Intersector::intersect_rectangles(bounds, sprite, &mut over) {
+        return [0.0; 4];
+    }
+    [
+        (over.x - sprite.x) / sprite.width * region.width,
+        (over.y - sprite.y) / sprite.height * region.height,
+        over.width / sprite.width * region.width,
+        over.height / sprite.height * region.height,
+    ]
+}
 fn slice(
     draw: &mut DrawList,
     region: &TextureRegion,
     crop: [f32; 4],
     x: f32,
     y: f32,
-    offset_x: f32,
-    offset_y: f32,
+    size: f32,
+    sign: f32,
     rotation: f32,
 ) {
-    let (cos, sin) = (Mathf::cos_deg(rotation), Mathf::sin_deg(rotation));
+    // TextureRegion.set keeps fractional UVs but rounds the drawing dimensions.
+    let width = crop[2].round() * region.scale;
+    let height = crop[3].round() * region.scale;
+    let mut offset = Vec2::new((size - width) * sign * 0.5, (size - height) * sign * 0.5);
+    offset.rotate(rotation);
     draw.sprite_slice(
         &region.name,
         crop,
-        [
-            x + offset_x * cos - offset_y * sin,
-            y + offset_x * sin + offset_y * cos,
-        ],
-        [crop[2] * region.scale, crop[3] * region.scale],
+        [x + offset.x, y + offset.y],
+        [width, height],
         rotation,
     );
 }
@@ -643,6 +646,6 @@ pub fn blends(world: &World, building: &Building, block: &Block, direction: i32)
             && (!other_block.rotate
                 || world
                     .nearby(other.tile, other.rotation)
-                    .is_some_and(|front| front.id == building.id)
+                    .is_some_and(|front| front.reference == building.reference)
                 || !other_block.output_facing))
 }

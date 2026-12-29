@@ -4,6 +4,7 @@ use crate::{
     arc::math::{Mathf, Rand},
     graphics::{
         draw::{DrawList, RegionSource, TextureRegion},
+        drawf::line_angle_center,
         pal::Pal,
     },
     world::{Block, TILE_SIZE},
@@ -23,13 +24,12 @@ impl DrawBehavior for DrawWeave {
             c.total_progress,
         );
         d.color = Pal::ACCENT;
-        d.color.a = c.warmup;
+        d.alpha(c.warmup);
         let x = c.building.x
             + self.x
             + Mathf::sin_scaled(c.total_progress, 6.0, TILE_SIZE / 3.0 * c.block.size as f32);
         let y = c.building.y + self.y;
-        let half = c.block.size as f32 * TILE_SIZE / 4.0;
-        d.line([x, y - half], [x, y + half]);
+        line_angle_center(d, x, y, 90.0, c.block.size as f32 * TILE_SIZE / 2.0);
         d.reset();
     }
     fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {

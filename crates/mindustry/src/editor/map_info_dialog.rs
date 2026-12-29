@@ -9,7 +9,7 @@ use crate::{
     graphics::draw::{DrawList, FontKind, align},
     ui::{
         Bundle, Styles, UiInput,
-        dialogs::network_widgets::DialogFrame,
+        dialogs::{network_widgets::DialogFrame, settings_menu_dialog::SettingsScroll},
         element::{Bounds, TextMetrics, WHITE},
         fonts::icon_code,
         menu_builder::MenuAssetSource,
@@ -71,7 +71,7 @@ pub struct MapInfoDialog {
     author: TextField,
     focused: Option<Field>,
     pressed: Option<Hit>,
-    scroll: f32,
+    scroll: SettingsScroll,
     label_width: f32,
     button_padding: [f32; 4],
 }
@@ -85,7 +85,7 @@ impl Default for MapInfoDialog {
             author: TextField::default(),
             focused: None,
             pressed: None,
-            scroll: 0.0,
+            scroll: SettingsScroll::default(),
             label_width: 150.0,
             button_padding: [0.0; 4],
         }
@@ -96,6 +96,7 @@ impl MapInfoDialog {
         &mut self,
         tags: &mut HashMap<String, String>,
         metrics: &impl TextMetrics,
+        mobile: bool,
     ) -> io::Result<()> {
         // Table.field/area installs its initial text before Cell.maxTextLength.
         // Existing long metadata is not truncated by merely opening Map Info.
@@ -108,6 +109,7 @@ impl MapInfoDialog {
         self.author.max_length = 50;
         // setup's name.change(), description.change(), author.change().
         for field in Field::ALL {
+            self.field_mut(field).mobile = mobile;
             tags.insert(
                 field.key().into(),
                 self.field(field).text().map_err(io::Error::other)?,
@@ -116,7 +118,7 @@ impl MapInfoDialog {
         self.shown = true;
         self.focused = None;
         self.pressed = None;
-        self.scroll = 0.0;
+        self.scroll = SettingsScroll::default();
         Ok(())
     }
     pub fn hide(&mut self) {
@@ -126,7 +128,7 @@ impl MapInfoDialog {
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
-        self.clamp_scroll();
+        self.scroll.resize(self.pane(), self.content_height());
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
         if !self.shown {
@@ -176,12 +178,16 @@ impl MapInfoDialog {
     fn content_height(&self) -> f32 {
         (582.0 + self.button_padding[2] + self.button_padding[3]) * self.frame.scale
     }
+    fn content_center(&self) -> f32 {
+        let pane = self.pane();
+        pane.x + SettingsScroll::content_width(pane, self.content_height(), self.frame.scale) / 2.0
+    }
     fn button_group(&self) -> Bounds {
         let s = self.frame.scale;
         let [left, right, top, bottom] = self.button_padding;
         let width = (460.0 + left + right) * s;
         Bounds::new(
-            (self.frame.width - width) / 2.0,
+            self.content_center() - width / 2.0,
             self.content_top() - (566.0 + top + bottom) * s,
             width,
             (240.0 + top + bottom) * s,
@@ -189,12 +195,14 @@ impl MapInfoDialog {
     }
     fn content_top(&self) -> f32 {
         let pane = self.pane();
-        pane.y + pane.height - (pane.height - self.content_height()).max(0.0) / 2.0 + self.scroll
+        let height = self.content_height();
+        pane.y + pane.height - (pane.height - height).max(0.0) / 2.0
+            + self.scroll.offset(pane, height)
     }
     fn field_bounds(&self, field: Field) -> Bounds {
         let s = self.frame.scale;
         let width = (self.label_width + 400.0) * s;
-        let x = (self.frame.width - width) / 2.0 + self.label_width * s;
+        let x = self.content_center() - width / 2.0 + self.label_width * s;
         let (below, height) = match field {
             Field::Name => (86.0, 55.0),
             Field::Description => (241.0, 140.0),
@@ -246,11 +254,6 @@ impl MapInfoDialog {
             })
             .map(|(hit, _, _, _)| hit)
     }
-    fn clamp_scroll(&mut self) {
-        self.scroll = self
-            .scroll
-            .clamp(0.0, (self.content_height() - self.pane().height).max(0.0));
-    }
     fn traverse(&mut self, current: Field, backwards: bool, out: &mut Vec<MapInfoCommand>) {
         let bounds = self.field_bounds(current);
         let targets: Vec<_> = Field::ALL
@@ -286,10 +289,23 @@ impl MapInfoDialog {
             let bounds = self.field_bounds(field);
             self.field_mut(field).set_bounds(bounds, metrics);
         }
+        let pane = self.pane();
+        let height = self.content_height();
+        let s = self.frame.scale;
         if let UiInput::PointerMoved { x, y } = &event {
+            let previous = self.frame.pointer;
             self.frame.pointer = [*x, *y];
+            if self
+                .scroll
+                .drag(previous, self.frame.pointer, pane, height, s)
+            {
+                self.pressed = None;
+                return Ok(out);
+            }
             for field in Field::ALL {
-                self.field_mut(field).input(&event, metrics);
+                if self.focused != Some(field) {
+                    self.field_mut(field).input(&event, metrics);
+                }
             }
         }
         if matches!(event, UiInput::PointerDown) {
@@ -301,6 +317,10 @@ impl MapInfoDialog {
                         .contains(self.frame.pointer[0], self.frame.pointer[1])
             });
             self.focus(next);
+            if next.is_none() && self.scroll.press(self.frame.pointer, pane, height, s) {
+                self.pressed = None;
+                return Ok(out);
+            }
         }
         if let Some(field) = self.focused {
             let response = self.field_mut(field).input(&event, metrics);
@@ -322,13 +342,14 @@ impl MapInfoDialog {
         }
         match event {
             UiInput::KeyEscape => self.hide(),
-            UiInput::Scroll { amount } => {
-                let height = self.pane().height;
-                self.scroll += amount * height.min(height * 0.9 / 4.0);
-                self.clamp_scroll();
+            UiInput::Scroll { amount }
+                if pane.contains(self.frame.pointer[0], self.frame.pointer[1]) =>
+            {
+                self.scroll.wheel(amount, pane, height);
             }
             UiInput::PointerDown => self.pressed = self.hit(),
             UiInput::PointerUp => {
+                self.scroll.release();
                 let hit = self.hit();
                 if self.pressed.take() == hit {
                     if let Some(hit) = hit {
@@ -367,7 +388,6 @@ impl MapInfoDialog {
     ) {
         let s = self.frame.scale;
         self.button_padding = assets.drawable_padding("button");
-        self.clamp_scroll();
         self.label_width = Field::ALL
             .into_iter()
             .map(|field| metrics.width(bundle.resolve(field.label()), FontKind::Default, 1.0))
@@ -417,6 +437,7 @@ impl MapInfoDialog {
             let close = hit == Hit::Back;
             if !close {
                 list.push_clip(pane.rect());
+                list.cursor_hit(bounds.rect(), crate::ui::fonts::Cursor::Hand);
             }
             self.frame.pressed = if self.pressed == Some(hit) {
                 Some(index)
@@ -465,6 +486,8 @@ impl MapInfoDialog {
                 list.pop_clip();
             }
         }
+        self.scroll
+            .draw(list, styles, pane, self.content_height(), s);
         self.frame.pressed = None;
         list.reset();
     }

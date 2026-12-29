@@ -57,6 +57,16 @@ impl Scripts {
         }
         Ok(scripts)
     }
+
+    /// Desktop and headless scripts write at the call site, so changing
+    /// Log.level later in the same script cannot suppress an earlier message.
+    pub fn with_arc_logger() -> Result<Self, ScriptError> {
+        let mut scripts = Self::new()?;
+        call_global(&mut scripts.context, "__useArcLogger", &[])
+            .map_err(|error| script_error("native-host", error))?;
+        Ok(scripts)
+    }
+
     /// Scripts.java loads the generated global.js once in the shared realm,
     /// before evaluating any mod. Its class aliases require the live host.
     pub fn load_global(
@@ -177,15 +187,7 @@ impl Scripts {
         Ok(())
     }
     pub fn run_console(&mut self, text: &str) -> String {
-        match self.eval(text, "console.js").and_then(|value| {
-            call_global(&mut self.context, "__formatScriptValue", &[value])
-                .and_then(|value| value.to_string(&mut self.context))
-                .map(|value| value.to_std_string_escaped())
-                .map_err(|e| script_error("console.js", e))
-        }) {
-            Ok(value) => value,
-            Err(error) => error.message,
-        }
+        eval_console(&mut self.context, text)
     }
     /// Evaluates a server/desktop console command while borrowing the actual
     /// application runtime.  No detached snapshot or synthetic globals are
@@ -263,7 +265,7 @@ impl Scripts {
         value: &crate::io::type_io::Object,
     ) -> Result<(), ScriptError> {
         let player = script_host::GameHost::player_value(player);
-        let value = runtime.packet_value(value);
+        let value = script_host::GameHost::packet_value(value);
         let result = script_host::with_runtime(runtime, || {
             let player = script_host::into_js(player, &mut self.context)?;
             let value = script_host::into_js(value, &mut self.context)?;
@@ -418,6 +420,17 @@ impl Scripts {
                     .with_message(format!("Method '{method}' is not callable"))
             })?
             .call(&object.clone().into(), arguments, &mut self.context)
+    }
+}
+
+pub(super) fn eval_console(context: &mut Context, text: &str) -> String {
+    match context
+        .eval(Source::from_bytes(text).with_path(Path::new("console.js")))
+        .and_then(|value| call_global(context, "__formatScriptValue", &[value]))
+        .and_then(|value| value.to_string(context))
+    {
+        Ok(value) => value.to_std_string_escaped(),
+        Err(error) => error.to_string(),
     }
 }
 

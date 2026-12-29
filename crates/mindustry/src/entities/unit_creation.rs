@@ -64,7 +64,6 @@ impl UnitWorld {
                 command.command = Some(default_command);
             }
         }
-        unit.rule_health_multiplier = rules.unit_health(team);
         unit.initialize_abilities(rules.unit_health(team));
         unit.elevation = if definition.flying { 1.0 } else { 0.0 };
         unit.health_comp.heal_full();

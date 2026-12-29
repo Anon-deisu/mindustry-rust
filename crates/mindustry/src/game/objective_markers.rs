@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/game/MapObjectives.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/Lines.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/Fill.java
-use super::json_fields::JsonField;
+use super::json_fields::{JsonField, is_unlockable};
 use crate::{
     arc::{
         graphics::Color,
@@ -15,33 +15,69 @@ use crate::{
         draw::{DrawList, FontKind, Primitive, RawVertex, TextureBinding},
         Pal,
     },
-    io::{json_value::{as_int, as_string, field}, ubjson::UbjsonValue},
+    io::{
+        json_value::{as_int, as_string, field, float_json},
+        ubjson::UbjsonValue,
+    },
     logic::LMarkerControl,
     world::{BlockStore, BuildingRef, TILE_SIZE},
     TilePosition,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
 use serde_json::Value;
 
+// Json.writeFields visits inherited fields first, comparing each field with
+// a fresh prototype. Rust-only cached values are transient in both formats.
 macro_rules! marker_fields {
-    ($name:ident { $($(#[$meta:meta])* $field:ident: $ty:ty = $value:expr),* $(,)? }) => {
+    ($name:ident { $($(#[serde($attr:ident)])? $field:ident $([$key:literal])?: $ty:ty = $value:expr),* $(,)? }) => {
         #[derive(Clone, Debug, Serialize, Deserialize)]
-        #[serde(default, rename_all = "camelCase")]
-        pub struct $name { $($(#[$meta])* pub $field: $ty,)* }
-        impl Default for $name { fn default() -> Self { Self { $($field: $value,)* } } }
-    }
+        #[serde(default)]
+        pub struct $name {
+            $($(#[serde($attr)])? $(#[serde(rename = $key)])? pub $field: $ty,)*
+        }
+        impl Default for $name {
+            fn default() -> Self { Self { $($field: $value,)* } }
+        }
+        impl $name {
+            fn write_fields<M: SerializeMap>(&self, map: &mut M, writer: &SerializedMarker<'_>) -> Result<(), M::Error> {
+                let defaults = Self::default();
+                $(marker_fields!(@write $($attr)?; map, writer, self, defaults, $field $(, $key)?);)*
+                Ok(())
+            }
+        }
+    };
+    (@write skip; $map:ident, $writer:ident, $this:ident, $defaults:ident, texture) => {
+        $map.serialize_entry("texture", &$writer.texture)?;
+    };
+    (@write skip; $map:ident, $writer:ident, $this:ident, $defaults:ident, $field:ident) => {};
+    (@write ; $map:ident, $writer:ident, $this:ident, $defaults:ident, $field:ident $(, $key:literal)?) => {
+        $this.$field.write_marker_field(
+            &$defaults.$field, marker_fields!(@key $field $(, $key)?), $map, $writer.binary,
+        )?;
+    };
+    (@key $field:ident, $key:literal) => { $key };
+    (@key $field:ident) => { stringify!($field) };
 }
 marker_fields!(MarkerCommon {
     world: i32 = 1,
     minimap: i32 = -1,
     light: i32 = -1,
     autoscale: bool = false,
-    draw_layer: f32 = 120.0,
+    draw_layer["drawLayer"]: f32 = 120.0,
 });
 marker_fields!(ShapeTextMarker {
-    pos: Vec2 = Vec2::default(), text: String = "frog".into(), font_size: f32 = 1.0, text_height: f32 = 7.0,
-    flags: i8 = 3, text_align: i32 = 1, line_align: i32 = 1, radius: f32 = 6.0, rotation: f32 = 0.0,
-    sides: i32 = 4, color: Color = Color::rgba8888(0xffd37fff), #[serde(skip)] fetched_text: Option<String> = None,
+    pos: Vec2 = Vec2::default(),
+    text: String = "frog".into(),
+    font_size["fontSize"]: f32 = 1.0,
+    text_height["textHeight"]: f32 = 7.0,
+    flags: i8 = 3,
+    text_align["textAlign"]: i32 = 1,
+    line_align["lineAlign"]: i32 = 1,
+    radius: f32 = 6.0,
+    rotation: f32 = 0.0,
+    sides: i32 = 4,
+    color: Color = Color::rgba8888(0xffd37fff),
+    #[serde(skip)] fetched_text: Option<String> = None,
 });
 marker_fields!(PointMarker {
     pos: Vec2 = Vec2::default(),
@@ -54,20 +90,25 @@ marker_fields!(ShapeMarker {
     radius: f32 = 8.0,
     rotation: f32 = 0.0,
     stroke: f32 = 1.0,
-    start_angle: f32 = 0.0,
-    end_angle: f32 = 360.0,
+    start_angle["startAngle"]: f32 = 0.0,
+    end_angle["endAngle"]: f32 = 360.0,
     fill: bool = false,
     outline: bool = true,
     sides: i32 = 4,
     color: Color = Color::rgba8888(0xffd37fff),
 });
 marker_fields!(TextMarker {
-    pos: Vec2 = Vec2::default(), text: String = "uwu".into(), font_size: f32 = 1.0,
-    flags: i8 = 3, text_align: i32 = 1, line_align: i32 = 1, #[serde(skip)] fetched_text: Option<String> = None,
+    pos: Vec2 = Vec2::default(),
+    text: String = "uwu".into(),
+    font_size["fontSize"]: f32 = 1.0,
+    flags: i8 = 3,
+    text_align["textAlign"]: i32 = 1,
+    line_align["lineAlign"]: i32 = 1,
+    #[serde(skip)] fetched_text: Option<String> = None,
 });
 marker_fields!(LineMarker {
     pos: Vec2 = Vec2::default(),
-    end_pos: Vec2 = Vec2::default(),
+    end_pos["endPos"]: Vec2 = Vec2::default(),
     stroke: f32 = 1.0,
     outline: bool = true,
     color1: Color = Color::rgba8888(0xffd37fff),
@@ -78,13 +119,22 @@ marker_fields!(TextureMarker {
     rotation: f32 = 0.0,
     width: f32 = 0.0,
     height: f32 = 0.0,
-    #[serde(skip)]
-    texture: TextureHolder = TextureHolder::default(),
+    #[serde(skip)] texture: TextureHolder = TextureHolder::default(),
     color: Color = Color::WHITE,
 });
 marker_fields!(QuadMarker {
-    #[serde(skip)] texture: TextureHolder = TextureHolder::default(), vertices: Vec<f32> = quad_vertices(), map_region: bool = true,
+    #[serde(skip)] texture: TextureHolder = TextureHolder::default(),
+    vertices: Vec<f32> = quad_vertices(),
+    map_region["mapRegion"]: bool = true,
+    #[serde(skip)] fetched_region: Option<QuadRegion> = None,
+    #[serde(skip)] pending_uv: u8 = 0,
 });
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QuadRegion {
+    pub uv: [f32; 4],
+    pub repeat: [bool; 2],
+}
 marker_fields!(LightMarker {
     pos: Vec2 = Vec2::default(),
     radius: f32 = 5.0,
@@ -119,27 +169,47 @@ impl Default for TextureHolder {
         }
     }
 }
+#[derive(Serialize)]
+#[serde(untagged)]
+enum SerializedTexture<'a> {
+    String { string: &'a str },
+    Content { content: &'a str },
+    Building { building: TilePosition },
+    Empty {},
+}
+
 impl TextureHolder {
-    pub fn to_json(
-        &self,
-        registry: &ContentRegistry,
-        blocks: &BlockStore,
-    ) -> Result<Value, String> {
+    fn serialized<'a>(
+        &'a self,
+        registry: &'a ContentRegistry,
+        blocks: &'a BlockStore,
+    ) -> Result<SerializedTexture<'a>, String> {
         Ok(match &self.value {
-            TextureReference::String(value) => serde_json::json!({"string": value}),
-            TextureReference::Content(content) => {
-                let name = match content {
+            TextureReference::String(string) => SerializedTexture::String { string },
+            TextureReference::Content(content) if is_unlockable(content) => {
+                let content = match content {
                     ContentValue::Block(reference) => blocks.resolve(reference).name.as_str(),
                     ContentValue::Other(key) => registry
                         .name(key.content_type, key.id)
                         .ok_or("Unknown marker texture content")?,
                 };
-                serde_json::json!({"content": name})
+                SerializedTexture::Content { content }
             }
-            TextureReference::Building(reference) => serde_json::json!({"building": reference.pos()}),
-            TextureReference::PendingBuilding(position) => serde_json::json!({"building": position}),
-            TextureReference::None => serde_json::json!({}),
+            TextureReference::Building(reference) => SerializedTexture::Building {
+                building: reference.pos(),
+            },
+            TextureReference::PendingBuilding(position) => SerializedTexture::Building {
+                building: *position,
+            },
+            TextureReference::None | TextureReference::Content(_) => SerializedTexture::Empty {},
         })
+    }
+    pub fn to_json(
+        &self,
+        registry: &ContentRegistry,
+        blocks: &BlockStore,
+    ) -> Result<Value, String> {
+        serde_json::to_value(self.serialized(registry, blocks)?).map_err(|error| error.to_string())
     }
     pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
         let object = value.as_object().ok_or("TextureHolder must be an object")?;
@@ -199,12 +269,121 @@ pub struct MarkerDrawContext<'a> {
     pub resolve_texture: &'a dyn Fn(&TextureReference) -> (TextureBinding, [f32; 2]),
 }
 
-#[derive(Serialize)]
 pub(crate) struct SerializedMarker<'a> {
-    #[serde(flatten)]
     marker: &'a ObjectiveMarker,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    texture: Option<Value>,
+    texture: Option<SerializedTexture<'a>>,
+    binary: bool,
+}
+
+impl Serialize for SerializedMarker<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        // registerLegacyMarker runs last and replaces Arc's reverse class tag.
+        let name = match self.marker.kind {
+            MarkerKind::Point(_) => "Minimap",
+            _ => self.marker.type_name(),
+        };
+        map.serialize_entry("class", name)?;
+        self.marker.common.write_fields(&mut map, self)?;
+        match &self.marker.kind {
+            MarkerKind::ShapeText(marker) => marker.write_fields(&mut map, self)?,
+            MarkerKind::Point(marker) => marker.write_fields(&mut map, self)?,
+            MarkerKind::Shape(marker) => marker.write_fields(&mut map, self)?,
+            MarkerKind::Text(marker) => marker.write_fields(&mut map, self)?,
+            MarkerKind::Line(marker) => marker.write_fields(&mut map, self)?,
+            MarkerKind::Texture(marker) => marker.write_fields(&mut map, self)?,
+            MarkerKind::Quad(marker) => marker.write_fields(&mut map, self)?,
+            MarkerKind::Light(marker) => marker.write_fields(&mut map, self)?,
+        }
+        map.end()
+    }
+}
+
+trait MarkerField: Serialize + PartialEq {
+    fn write_marker_field<M: SerializeMap>(
+        &self,
+        default: &Self,
+        key: &str,
+        map: &mut M,
+        _binary: bool,
+    ) -> Result<(), M::Error> {
+        if self != default {
+            map.serialize_entry(key, self)?;
+        }
+        Ok(())
+    }
+}
+impl MarkerField for i32 {}
+impl MarkerField for i8 {}
+impl MarkerField for String {}
+impl MarkerField for bool {}
+impl MarkerField for Color {}
+
+impl MarkerField for f32 {
+    fn write_marker_field<M: SerializeMap>(
+        &self,
+        default: &Self,
+        key: &str,
+        map: &mut M,
+        binary: bool,
+    ) -> Result<(), M::Error> {
+        if self.to_bits() != default.to_bits() {
+            if binary {
+                map.serialize_entry(key, self)?;
+            } else {
+                map.serialize_entry(key, &float_json(*self))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl MarkerField for Vec2 {
+    fn write_marker_field<M: SerializeMap>(
+        &self,
+        default: &Self,
+        key: &str,
+        map: &mut M,
+        binary: bool,
+    ) -> Result<(), M::Error> {
+        struct Position(Vec2, bool);
+        impl Serialize for Position {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let mut map = serializer.serialize_map(None)?;
+                self.0.x.write_marker_field(&0.0, "x", &mut map, self.1)?;
+                self.0.y.write_marker_field(&0.0, "y", &mut map, self.1)?;
+                map.end()
+            }
+        }
+        if self != default {
+            map.serialize_entry(key, &Position(*self, binary))?;
+        }
+        Ok(())
+    }
+}
+
+impl MarkerField for Vec<f32> {
+    fn write_marker_field<M: SerializeMap>(
+        &self,
+        default: &Self,
+        key: &str,
+        map: &mut M,
+        binary: bool,
+    ) -> Result<(), M::Error> {
+        if self
+            .iter()
+            .map(|v| v.to_bits())
+            .ne(default.iter().map(|v| v.to_bits()))
+        {
+            if binary {
+                map.serialize_entry(key, self)?;
+            } else {
+                let vertices: Vec<_> = self.iter().copied().map(float_json).collect();
+                map.serialize_entry(key, &vertices)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl ObjectiveMarker {
@@ -503,13 +682,15 @@ impl ObjectiveMarker {
         registry: &ContentRegistry,
         blocks: &BlockStore,
     ) -> Result<Value, String> {
-        serde_json::to_value(self.serialized(registry, blocks)?).map_err(|error| error.to_string())
+        serde_json::to_value(self.serialized(registry, blocks, false)?)
+            .map_err(|error| error.to_string())
     }
-    pub(crate) fn serialized(
-        &self,
-        registry: &ContentRegistry,
-        blocks: &BlockStore,
-    ) -> Result<SerializedMarker<'_>, String> {
+    pub(crate) fn serialized<'a>(
+        &'a self,
+        registry: &'a ContentRegistry,
+        blocks: &'a BlockStore,
+        binary: bool,
+    ) -> Result<SerializedMarker<'a>, String> {
         let texture = match &self.kind {
             MarkerKind::Texture(value) => Some(&value.texture),
             MarkerKind::Quad(value) => Some(&value.texture),
@@ -517,8 +698,9 @@ impl ObjectiveMarker {
         };
         Ok(SerializedMarker {
             marker: self,
+            binary,
             texture: texture
-                .map(|texture| texture.to_json(registry, blocks))
+                .map(|texture| texture.serialized(registry, blocks))
                 .transpose()?,
         })
     }
@@ -733,16 +915,7 @@ impl ObjectiveMarker {
                         Uvi => {
                             let i = p1 as i32;
                             if (0..4).contains(&i) {
-                                let offset = i as usize * 6;
-                                // Keep the controlled UV in its logical region
-                                // space. RawTextureQuad maps it into the atlas
-                                // region at submission, like QuadMarker.setUv.
-                                if !p2.is_nan() {
-                                    value.vertices[offset + 3] = Mathf::clamp(p2 as f32);
-                                }
-                                if !p3.is_nan() {
-                                    value.vertices[offset + 4] = Mathf::clamp(p3 as f32);
-                                }
+                                value.set_uv(i as usize, p2 as f32, p3 as f32);
                             }
                         }
                         Colori if !p2.is_nan() => {
@@ -843,21 +1016,70 @@ fn read_marker_field(key: &str, value: &mut UbjsonValue) -> Result<(), String> {
 }
 
 impl QuadMarker {
+    fn set_uv(&mut self, vertex: usize, u: f32, v: f32) {
+        for (axis, mut coordinate) in [u, v].into_iter().enumerate() {
+            if coordinate.is_nan() {
+                continue;
+            }
+            if let Some(region) = self.fetched_region {
+                if !region.repeat[axis] {
+                    coordinate = Mathf::clamp(coordinate);
+                }
+                if axis == 1 {
+                    coordinate = 1.0 - coordinate;
+                }
+                coordinate = Mathf::map_unit(coordinate, region.uv[axis], region.uv[axis + 2]);
+            } else {
+                // Logic can set one component before the desktop has bound its
+                // texture, including on a save whose other UVs are already raw.
+                self.pending_uv |= 1 << (vertex * 2 + axis);
+            }
+            self.vertices[vertex * 6 + 3 + axis] = coordinate;
+        }
+    }
+
+    /// QuadMarker.setTexture: convert normalized UVs once. A later texture
+    /// change first unmaps the old region, preserving the same local corners.
+    pub fn prepare_region(&mut self, region: QuadRegion) {
+        if self.fetched_region == Some(region) {
+            return;
+        }
+        let previous = self.fetched_region.replace(region);
+        for vertex in 0..4 {
+            let coordinates = [0, 1].map(|axis| {
+                let value = self.vertices[vertex * 6 + 3 + axis];
+                if let Some(old) = previous {
+                    let (from, to) = (old.uv[axis], old.uv[axis + 2]);
+                    let normalized = if Mathf::equal(from, to) {
+                        value
+                    } else {
+                        (value - from) / (to - from)
+                    };
+                    if axis == 0 { normalized } else { 1.0 - normalized }
+                } else if self.map_region || self.pending_uv & (1 << (vertex * 2 + axis)) != 0 {
+                    value
+                } else {
+                    f32::NAN
+                }
+            });
+            self.set_uv(vertex, coordinates[0], coordinates[1]);
+        }
+        self.map_region = false;
+        self.pending_uv = 0;
+    }
+
     fn draw(&self, draw: &mut DrawList, binding: TextureBinding) {
         // Draw.vert receives absolute world positions, not autoscaled offsets.
-        let standalone = matches!(binding, TextureBinding::Standalone(_));
         let vertices = std::array::from_fn(|index| {
             let offset = index * 6;
-            let u = self.vertices[offset + 3];
-            let v = self.vertices[offset + 4];
             RawVertex {
                 position: [self.vertices[offset], self.vertices[offset + 1]],
                 color: packed_color(self.vertices[offset + 2]),
-                uv: [u, if standalone && self.map_region { 1.0 - v } else { v }],
+                uv: [self.vertices[offset + 3], self.vertices[offset + 4]],
                 mix: packed_color(self.vertices[offset + 5]),
             }
         });
-        draw.raw_texture_quad(binding, vertices, self.map_region && !standalone);
+        draw.raw_texture_quad(binding, vertices, false);
     }
 }
 fn packed_color(value: f32) -> Color {
@@ -960,7 +1182,11 @@ mod tests {
         marker.control(LMarkerControl::Uvi, 0.0, f64::NAN, 1.25);
 
         let mut draw = DrawList::new();
-        let MarkerKind::Quad(quad) = &marker.kind else { unreachable!() };
+        let MarkerKind::Quad(quad) = &mut marker.kind else { unreachable!() };
+        quad.prepare_region(QuadRegion {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            repeat: [false; 2],
+        });
         quad.draw(&mut draw, TextureBinding::Atlas("white".into()));
         let Primitive::RawTextureQuad {
             vertices,
@@ -970,8 +1196,8 @@ mod tests {
         else {
             panic!("Quad marker must submit a textured quad");
         };
-        assert!(*map_region);
-        assert_eq!(vertices[2].uv, [0.35, 0.8]);
-        assert_eq!(vertices[0].uv, [0.0, 1.0]);
+        assert!(!*map_region);
+        assert_eq!(vertices[2].uv, [0.35, 1.0 - 0.8]);
+        assert_eq!(vertices[0].uv, [0.0, 0.0]);
     }
 }

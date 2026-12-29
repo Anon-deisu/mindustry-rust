@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/io/SaveIO.java and SaveVersion.java (current version 13).
+// Source: core/src/mindustry/editor/MapEditor.java (Context)
 // Runtime regions are generated from canonical state. No prior save document is retained.
 use super::{
     SaveMeta, SaveOptions,
@@ -29,6 +30,7 @@ use crate::{
         data_patcher::PatchContext,
     },
     type_::SectorId,
+    world::tile::TileKind,
 };
 use std::{
     collections::BTreeMap,
@@ -378,6 +380,32 @@ pub fn content_header(registry: &ContentRegistry) -> ContentHeader {
     }
 }
 impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
+    pub fn fire_rules_load(&mut self, from_save: bool) -> io::Result<()> {
+        with_event_services(
+            self.logic,
+            self.registry,
+            self.hooks,
+            self.asset_runtime
+                .as_mut()
+                .map(|runtime| &mut **runtime as &mut dyn DataAssetRuntime),
+            &mut |logic, services| logic.dispatch_rules_load(services, from_save),
+        )?;
+        self.hooks.rules_load_event(self.logic, self.registry, from_save)
+    }
+
+    pub fn fire_data_patch_load(&mut self, assets: &mut Vec<Asset>) -> io::Result<()> {
+        self.hooks.data_patch_load_event(assets)?;
+        with_event_services(
+            self.logic,
+            self.registry,
+            self.hooks,
+            self.asset_runtime
+                .as_mut()
+                .map(|runtime| &mut **runtime as &mut dyn DataAssetRuntime),
+            &mut |logic, services| logic.dispatch_data_patch_load(services, assets),
+        )
+    }
+
     pub fn write_current_document(&mut self, options: &SaveOptions) -> io::Result<SaveDocument> {
         match self.asset_runtime.as_mut() {
             Some(runtime) => {
@@ -453,10 +481,11 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                     };
                     logic
                         .world
-                        .end_map_load(&mut logic.combat, &mut access, &mut frame)
+                        .end_map_load(&mut logic.combat, &mut access, &mut frame)?;
+                    logic.on_world_load();
+                    logic.dispatch_world_load(services)
                 },
             )?;
-            self.logic.on_world_load();
             self.hooks
                 .world_load_event(self.logic, self.registry, self.client.as_mut(), resources)
         };
@@ -469,26 +498,48 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             None => finish(None),
         }
     }
-    fn load_primary(&mut self, file: &Path) -> io::Result<SaveMeta> {
-        self.load_primary_with_filter(file, None)
-    }
-    fn load_primary_with_filter(
+    fn load_stream(
         &mut self,
         file: &Path,
+        mut stream: Reads<impl Read>,
+        tile_kind: TileKind,
         filter: Option<&mut SaveMapFilter<'_, H>>,
-    ) -> io::Result<SaveMeta> {
+    ) -> io::Result<()> {
         let result = (|| {
             self.reset_game()?;
-            let document = save_io::read_file(file)?;
-            self.install_current_document_with_filter(file, &document, filter)?;
-            save_io::get_meta(
-                &mut save_io::get_stream(file)?,
-                self.registry,
-                Some(self.maps),
-            )
+            let document = save_io::read_document(&mut stream)?;
+            self.install_document_in_context(file, &document, tile_kind, filter)
         })();
         self.logic.world.set_generating(false);
         result
+    }
+    /// Only SaveIO.load failures retry the world load, never SaveSlot.getMeta failures.
+    fn load_world(
+        &mut self,
+        file: &Path,
+        tile_kind: TileKind,
+        mut filter: Option<&mut SaveMapFilter<'_, H>>,
+    ) -> io::Result<()> {
+        let stream = save_io::get_stream(file)?;
+        if let Err(error) = self.load_stream(file, stream, tile_kind, filter.as_deref_mut()) {
+            crate::arc::util::log::error!("[SaveIO] {error}");
+            let backup = save_io::backup_file_for(file);
+            if !backup.exists() {
+                return Err(error);
+            }
+            self.load_stream(&backup, save_io::get_stream(&backup)?, tile_kind, filter)?;
+        }
+        Ok(())
+    }
+    pub fn load_file(&mut self, file: &Path) -> io::Result<()> {
+        self.load_world(file, TileKind::Normal, None)
+    }
+    /// MapEditor.Context overrides tile creation, not WorldContext.isMap().
+    pub fn load_editor_file(&mut self, file: &Path) -> io::Result<()> {
+        self.load_world(file, TileKind::Editor, None)
+    }
+    pub fn save_file(&mut self, file: &Path, options: &SaveOptions) -> io::Result<()> {
+        save_file_with(file, || self.write(file, options))
     }
     /// FileMapGenerator's FilterContext uses the complete SaveIO load lifecycle,
     /// including reset, backup retry, and the generating flag's finally block.
@@ -496,30 +547,21 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
         &mut self,
         file: &Path,
         filter: &mut SaveMapFilter<'_, H>,
-    ) -> io::Result<SaveMeta> {
-        match self.load_primary_with_filter(file, Some(&mut *filter)) {
-            Ok(meta) => Ok(meta),
-            Err(error) => {
-                let backup = save_io::backup_file_for(file);
-                if backup.exists() {
-                    self.load_primary_with_filter(&backup, Some(filter))
-                } else {
-                    Err(error)
-                }
-            }
-        }
+    ) -> io::Result<()> {
+        self.load_world(file, TileKind::Normal, Some(filter))
     }
     pub fn install_current_document(
         &mut self,
         file: &Path,
         document: &SaveDocument,
     ) -> io::Result<()> {
-        self.install_current_document_with_filter(file, document, None)
+        self.install_document_in_context(file, document, TileKind::Normal, None)
     }
-    pub fn install_current_document_with_filter(
+    fn install_document_in_context(
         &mut self,
         file: &Path,
         document: &SaveDocument,
+        tile_kind: TileKind,
         mut before_end: Option<&mut SaveMapFilter<'_, H>>,
     ) -> io::Result<()> {
         if !(1..=save_io::CURRENT_VERSION).contains(&document.version) {
@@ -598,7 +640,9 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             self.hooks.campaign_owners(),
             self.client.is_none(),
         );
-        patch_context.editor = false;
+        // Logic.reset has cleared the previous grid. The new editor grid is
+        // created only after the content patch and header phases complete.
+        patch_context.editor = tile_kind == TileKind::Editor;
         map_io::apply_loaded_patches(
             assets,
             patch_context,
@@ -657,6 +701,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                         true,
                         Some(MapReadState {
                             header: &header,
+                            tile_kind,
                             time,
                             read_buildings: &mut read_buildings,
                         }),
@@ -756,14 +801,14 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
         read_buildings: &[crate::world::building_ref::BuildingRef],
     ) -> io::Result<()> {
         let mut input = Reads::new(bytes);
-        let mut decoded = Some(super::save_legacy::read_entities(&mut input, version)?);
         let registry = &*self.registry;
         let mut install = |logic: &mut Logic, services: &mut RuntimeServices<'_>| {
-            super::world_entity_io::install_entities(
+            super::save_legacy::read_entities(
+                &mut input,
+                version,
                 logic,
                 registry,
                 header,
-                decoded.take().unwrap(),
                 read_buildings,
                 services,
             )
@@ -789,28 +834,32 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
 
 impl<H: SaveRuntimeHooks> SaveBackend for SaveRuntime<'_, H> {
     fn load(&mut self, file: &Path) -> io::Result<SaveMeta> {
-        match self.load_primary(file) {
-            Ok(meta) => Ok(meta),
-            Err(error) => {
-                let backup = save_io::backup_file_for(file);
-                if backup.exists() {
-                    self.load_primary(&backup)
-                } else {
-                    Err(error)
-                }
-            }
-        }
+        self.load_file(file)?;
+        save_io::get_meta_file(file, self.registry, Some(self.maps))
     }
     fn save(&mut self, file: &Path, options: &SaveOptions) -> io::Result<SaveMeta> {
-        save_file_with(file, || self.write(file, options))?;
-        save_io::get_meta(
-            &mut save_io::get_stream(file)?,
-            self.registry,
-            Some(self.maps),
-        )
+        self.save_file(file, options)?;
+        save_io::get_meta_file(file, self.registry, Some(self.maps))
     }
     fn write(&mut self, file: &Path, options: &SaveOptions) -> io::Result<()> {
         write_file_with(file, || self.write_current_document(options))
+    }
+}
+
+/// The bundle is owned by the native asset runtime. Borrow its current value
+/// for each listener, including callbacks on either side of DataManager.unload.
+fn with_event_services<H: SaveRuntimeHooks>(
+    logic: &mut Logic,
+    registry: &ContentRegistry,
+    hooks: &mut H,
+    runtime: Option<&mut dyn DataAssetRuntime>,
+    action: &mut dyn FnMut(&mut Logic, &mut RuntimeServices<'_>) -> io::Result<()>,
+) -> io::Result<()> {
+    match runtime {
+        Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, text| {
+            hooks.with_runtime_services(logic, registry, Some((regions, minimap, text)), action)
+        }),
+        None => hooks.with_runtime_services(logic, registry, None, action),
     }
 }
 
@@ -829,30 +878,20 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
         registry,
         runtime,
         |logic, registry, runtime| {
-            let mut clear = |logic: &mut Logic, services: &mut RuntimeServices<'_>| {
-                logic.clear_groups(services)
-            };
-            match runtime {
-                Some(runtime) => {
-                    runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
-                        hooks.borrow_mut().with_runtime_services(
-                            logic,
-                            registry,
-                            Some((regions, minimap, announcement_text)),
-                            &mut clear,
-                        )
-                    })
-                }
-                None => hooks
-                    .borrow_mut()
-                    .with_runtime_services(logic, registry, None, &mut clear),
-            }
-        },
-        |logic, registry| {
-            hooks.borrow_mut().with_runtime_services(
+            with_event_services(
                 logic,
                 registry,
-                None,
+                *hooks.borrow_mut(),
+                runtime,
+                &mut |logic, services| logic.clear_groups(services),
+            )
+        },
+        |logic, registry, runtime| {
+            with_event_services(
+                logic,
+                registry,
+                *hooks.borrow_mut(),
+                runtime,
                 &mut |logic, services| {
                     let mut frame = UnitFrameContext {
                         state: &mut logic.state,
@@ -870,7 +909,9 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
                         &mut crate::game::event_type::ResetEvent,
                         None,
                         None,
-                    )
+                    )?;
+                    logic.flush_script_events(services)?;
+                    services.net_server.fire_java_event(services.net, logic, "ResetEvent")
                 },
             )?;
             hooks.borrow_mut().reset_event(logic, registry, client)
@@ -885,7 +926,16 @@ pub fn reset_game_with_hooks<H: SaveRuntimeHooks>(
             }
             data.borrow_mut().unload(&mut context, runtime)
         },
-        |logic, registry, event| hooks.borrow_mut().reset_completed(logic, registry, event),
+        |logic, registry, runtime, event| {
+            with_event_services(
+                logic,
+                registry,
+                *hooks.borrow_mut(),
+                runtime,
+                &mut |logic, services| logic.flush_script_events(services),
+            )?;
+            hooks.borrow_mut().reset_completed(logic, registry, event)
+        },
     )
 }
 
@@ -899,7 +949,11 @@ pub fn reset_game(
         &ContentRegistry,
         Option<&mut dyn DataAssetRuntime>,
     ) -> io::Result<()>,
-    reset_event: impl FnOnce(&mut Logic, &ContentRegistry) -> io::Result<()>,
+    reset_event: impl FnOnce(
+        &mut Logic,
+        &ContentRegistry,
+        Option<&mut dyn DataAssetRuntime>,
+    ) -> io::Result<()>,
     unload: impl FnOnce(
         &mut Logic,
         &mut ContentRegistry,
@@ -908,6 +962,7 @@ pub fn reset_game(
     reset_completed: impl FnOnce(
         &mut Logic,
         &ContentRegistry,
+        Option<&mut dyn DataAssetRuntime>,
         crate::game::StateChangeEvent,
     ) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -925,7 +980,14 @@ pub fn reset_game(
                         .map(|runtime| &mut **runtime as &mut dyn DataAssetRuntime),
                 )
             },
-            |logic| reset_event(logic, &registry.borrow()),
+            |logic| {
+                reset_event(
+                    logic,
+                    &registry.borrow(),
+                    runtime.borrow_mut().as_mut()
+                        .map(|runtime| &mut **runtime as &mut dyn DataAssetRuntime),
+                )
+            },
             |logic| {
                 let mut registry = registry.borrow_mut();
                 let mut runtime = runtime.borrow_mut();
@@ -937,7 +999,15 @@ pub fn reset_game(
                         .map(|runtime| &mut **runtime as &mut dyn DataAssetRuntime),
                 )
             },
-            |logic, event| reset_completed(logic, &registry.borrow(), event),
+            |logic, event| {
+                reset_completed(
+                    logic,
+                    &registry.borrow(),
+                    runtime.borrow_mut().as_mut()
+                        .map(|runtime| &mut **runtime as &mut dyn DataAssetRuntime),
+                    event,
+                )
+            },
         )
         .map_err(io::Error::other)?;
     Ok(())

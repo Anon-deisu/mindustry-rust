@@ -7,7 +7,7 @@ use crate::entities::part::{DrawPart, PartParams};
 use crate::graphics::{Pal, Trail, draw::{DrawList, RegionSource}, layer::Layer};
 use crate::{
     ContentId,
-    arc::math::{Mathf, Rand, Vec2},
+    arc::math::{Mathf, Vec2},
 };
 
 #[derive(Clone, Debug)]
@@ -377,15 +377,6 @@ impl Default for BulletType {
         }
     }
 }
-#[derive(Clone, Copy, Debug)]
-pub struct Fragment {
-    pub bullet_type: ContentId,
-    pub x: f32,
-    pub y: f32,
-    pub angle: f32,
-    pub velocity_scale: f32,
-    pub lifetime_scale: f32,
-}
 impl BulletType {
     pub fn new(speed: f32, damage: f32) -> Self {
         Self {
@@ -406,11 +397,11 @@ impl BulletType {
         !self.heals() || building_team != bullet_team || health_fraction < 1.0
     }
     /// Unit-based range is resolved from the UnitType registry by the caller.
-    pub fn calculate_range(&self, spawned_unit_range: Option<f32>) -> f32 {
+    pub fn calculate_range(&self, unit_range: &mut dyn FnMut(ContentId) -> Option<f32>) -> f32 {
         if self.range_override > 0.0 {
             return self.range_override;
         }
-        if let Some(range) = spawned_unit_range {
+        if let Some(range) = self.spawn_unit.or(self.despawn_unit).and_then(unit_range) {
             return range;
         }
         let range = if Mathf::zero(self.drag) {
@@ -418,11 +409,7 @@ impl BulletType {
         } else {
             self.speed * (1.0 - Mathf::pow(1.0 - self.drag, self.lifetime)) / self.drag
         };
-        if range.is_nan() || self.max_range.is_nan() {
-            f32::NAN
-        } else {
-            range.max(self.max_range)
-        }
+        Mathf::max(range, self.max_range)
     }
     #[must_use]
     pub fn handle_pierce(&self, bullet: &mut Bullet, initial_health: f32) -> bool {
@@ -434,7 +421,7 @@ impl BulletType {
         bullet.damage -= if subtract.is_nan() {
             bullet.damage
         } else {
-            bullet.damage.min(subtract)
+            Mathf::min(bullet.damage, subtract)
         };
         if self.remove_after_pierce && bullet.damage <= 0.0 {
             bullet.hit = true;
@@ -443,44 +430,7 @@ impl BulletType {
             false
         }
     }
-    pub fn create_frags(
-        &self,
-        bullet: &mut Bullet,
-        x: f32,
-        y: f32,
-        random: &mut Rand,
-        emit: &mut dyn FnMut(Fragment, &mut Rand),
-    ) {
-        if let Some(bullet_type) = self.frag_bullet {
-            if (self.frag_on_absorb || !bullet.absorbed)
-                && (self.pierce_frag_cap < 0 || bullet.frags < self.pierce_frag_cap)
-            {
-                for i in 0..self.frag_bullets {
-                    let length = random.random(self.frag_offset_min, self.frag_offset_max);
-                    let angle = bullet.rotation()
-                        + random.range(self.frag_random_spread / 2.0)
-                        + self.frag_angle
-                        + self.frag_spread * i as f32
-                        - (self.frag_bullets - 1) as f32 * self.frag_spread / 2.0;
-                    let velocity_scale =
-                        random.random(self.frag_velocity_min, self.frag_velocity_max);
-                    let lifetime_scale = random.random(self.frag_life_min, self.frag_life_max);
-                    emit(
-                        Fragment {
-                            bullet_type,
-                            x: x + Mathf::cos_deg(angle) * length,
-                            y: y + Mathf::sin_deg(angle) * length,
-                            angle,
-                            velocity_scale,
-                            lifetime_scale,
-                        },
-                        random,
-                    );
-                }
-                bullet.frags += 1;
-            }
-        }
-    }
+
     pub fn update_weaving(&self, bullet: &mut Bullet, delta: f32) {
         if self.weave_mag != 0.0 {
             let sign = if self.weave_random && Mathf::random_seed_int(bullet.id as i64, 0, 1) == 1 {
@@ -570,25 +520,23 @@ impl BulletType {
             }
         }
     }
-    pub fn init(&mut self) {
-        if self.light_radius <= -1.0 {
-            self.light_radius = 18.0f32.max(self.hit_size * 5.0);
-        }
+    pub fn init(&mut self, range: f32) {
         if self.pierce_cap >= 1 {
             self.pierce = true;
         }
-        if self.set_defaults
-            && (self.frag_bullet.is_some() || self.splash_damage_radius > 0.0 || self.lightning > 0)
-        {
-            self.despawn_hit = true;
+        if self.set_defaults {
+            if self.lightning > 0 && self.status == crate::content::StatusEffects::NONE {
+                self.status = crate::content::StatusEffects::SHOCKED;
+            }
+            if self.frag_bullet.is_some() || self.splash_damage_radius > 0.0 || self.lightning > 0 {
+                self.despawn_hit = true;
+            }
         }
-        if self.set_defaults && self.lightning > 0 && self.status == 0 {
-            self.status = crate::content::StatusEffects::SHOCKED;
+        if self.light_radius <= -1.0 {
+            self.light_radius = Mathf::max(18.0, self.hit_size * 5.0);
         }
-        self.draw_size = self
-            .draw_size
-            .max(self.trail_length as f32 * self.speed * 2.0);
-        self.range = self.calculate_range(None);
+        self.draw_size = Mathf::max(self.draw_size, self.trail_length as f32 * self.speed * 2.0);
+        self.range = range;
     }
 }
 

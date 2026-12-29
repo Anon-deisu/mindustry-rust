@@ -14,6 +14,7 @@ pub(super) fn read(packet: &RpcPacket, context: &mut DesktopClientContext<'_>) -
                 let pitch = input.read_f32()?.clamp(0.0, 20.0);
                 let pan = input.read_f32()?;
                 if let Some(audio) = context.audio.as_deref_mut() {
+                    let audio = &mut *audio.borrow_mut();
                     let sound = audio.sound_from_registry(id);
                     audio.play_sound(sound, volume * audio.sfx_volume, pitch, pan, false, false);
                 }
@@ -24,6 +25,7 @@ pub(super) fn read(packet: &RpcPacket, context: &mut DesktopClientContext<'_>) -
                 let volume = input.read_f32()?.clamp(0.0, 4.0);
                 let pitch = input.read_f32()?.clamp(0.0, 20.0);
                 if let Some(audio) = context.audio.as_deref_mut() {
+                    let audio = &mut *audio.borrow_mut();
                     let sound = audio.sound_from_registry(id);
                     // Loaded worlds and earlier SetCameraPosition calls can move
                     // Core.camera after the frame's regular audio update.

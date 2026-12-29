@@ -6,12 +6,12 @@ use crate::{
     world::{BuildingRef, TileRef},
 };
 
-pub(super) struct CombatContext<'a, 'u, 'frame, 'services> {
-    pub(super) combat: &'a mut CombatWorld,
-    pub(super) world: &'a mut World,
-    pub(super) units: crate::entities::UnitCombatAccess<'u>,
-    pub(super) frame: &'a mut crate::core::runtime_context::UnitFrameContext<'frame, 'services>,
-    pub(super) detached: Option<&'u mut crate::entities::Unit>,
+pub(in crate::entities) struct CombatContext<'a, 'u, 'frame, 'services> {
+    pub(in crate::entities) combat: &'a mut CombatWorld,
+    pub(in crate::entities) world: &'a mut World,
+    pub(in crate::entities) units: crate::entities::UnitCombatAccess<'u>,
+    pub(in crate::entities) frame: &'a mut UnitFrameContext<'frame, 'services>,
+    pub(in crate::entities) detached: Option<&'u mut crate::entities::Unit>,
     pub(super) detached_building: Option<&'u mut Building>,
 }
 impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
@@ -32,13 +32,21 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
     }
     pub(super) fn target_snapshot(building: &Building) -> BulletTarget {
         BulletTarget {
-            id: building.id,
-            team: Some(building.team),
+            team: building.team,
             position: Vec2::new(building.x, building.y),
             rotation: None,
-            health: Some(building.health),
+            health: building.health,
             valid: !building.dead,
-            flying: None,
+        }
+    }
+    fn building_snapshot(world: &World, building: &Building) -> BulletBuilding {
+        let block = world.resolve_block(&building.block);
+        BulletBuilding {
+            reference: building.object_ref(),
+            target: Self::target_snapshot(building),
+            under_bullets: block.under_bullets,
+            dead: building.dead,
+            absorb_lasers: block.absorb_lasers,
         }
     }
     fn indexed_building(&self, id: EntityId) -> &Building {
@@ -54,7 +62,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             .map(|id| self.indexed_building(id).object_ref())
             .collect()
     }
-    fn tile_building(&self, x: i32, y: i32) -> Option<&Building> {
+    pub(in crate::entities) fn tile_building(&self, x: i32, y: i32) -> Option<&Building> {
         let reference = self.world.tile(x, y)?.build.as_ref()?;
         Some(self.building_reference(reference))
     }
@@ -102,7 +110,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             None,
         )
     }
-    pub(super) fn create(
+    pub(in crate::entities) fn create(
         &mut self,
         spawn: BulletSpawn,
     ) -> std::io::Result<Option<crate::entities::entity_pool::EntityHandle>> {
@@ -192,43 +200,14 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
         let _ = bullet; // LiquidBulletType's hit override does not use the bullet state.
         Ok(())
     }
-    pub(super) fn lightning(
-        &mut self,
-        bullet: &mut Bullet,
-        definition: &BulletType,
-        damage: f32,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        length: i32,
-    ) -> std::io::Result<()> {
-        let branch = crate::entities::lightning::LightningBranch {
-            bullet_type: definition.lightning_type.unwrap(),
-            owner: bullet.owner.clone(),
-            team: bullet.team,
-            color: definition.lightning_color,
-            damage,
-            x,
-            y,
-            rotation,
-            length,
-            hitter: true,
-            collides_air: definition.collides_air,
-            collides_ground: definition.collides_ground,
-            pierce_cap: definition.pierce_cap,
-        };
-        crate::entities::lightning::Lightning::create(self, branch)?;
-        Ok(())
-    }
+
     pub(super) fn unit_snapshot(unit: &crate::entities::Unit) -> BulletTarget {
         BulletTarget {
-            id: unit.id,
-            team: Some(unit.team),
+            team: unit.team,
             position: Vec2::new(unit.x, unit.y),
             rotation: Some(unit.rotation),
-            health: Some(unit.health),
+            health: unit.health,
             valid: unit.is_valid(),
-            flying: Some(unit.is_flying()),
         }
     }
     pub(super) fn homing_target(
@@ -458,7 +437,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             let was_dead = unit.dead;
             let distance = Mathf::dst(unit.x, unit.y, x, y);
             let falloff_distance = if scaled {
-                (distance - units.unit_type(unit.type_id).hit_size / 2.0).max(0.0)
+                Mathf::max(0.0, distance - units.unit_type(unit.type_id).hit_size / 2.0)
             } else {
                 distance
             };
@@ -550,7 +529,13 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
         }
         Ok(())
     }
-    fn splash_status(&mut self, team: TeamId, definition: &BulletType, x: f32, y: f32) {
+    fn splash_status(
+        &mut self,
+        team: TeamId,
+        definition: &BulletType,
+        x: f32,
+        y: f32,
+    ) -> std::io::Result<()> {
         let units = &mut self.units;
         let radius = definition.splash_damage_radius;
         let rectangle =
@@ -568,29 +553,33 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             if Mathf::chance(&mut self.world.rng, definition.status_chance as f64) {
                 units.apply_status_ref(
                     self.world,
+                    self.combat,
+                    self.frame,
                     &reference,
                     definition.status,
                     definition.status_duration,
-                    self.frame.state.rules.wave_team,
                     self.detached.as_deref_mut(),
-                    self.frame,
-                );
+                )?;
             }
         }
+        Ok(())
     }
-    pub(super) fn frags(
+    pub(super) fn create_frags(
         &mut self,
-        bullet: &mut Bullet,
         definition: &BulletType,
         x: f32,
         y: f32,
+        parent: BulletSource<'_>,
     ) -> std::io::Result<()> {
-        // Child creation consumes the same RNG between fragment draws, as in the Java callback.
         if let Some(frag_type) = definition.frag_bullet {
+            let bullet = parent.get(self.combat);
             if (definition.frag_on_absorb || !bullet.absorbed)
                 && (definition.pierce_frag_cap < 0 || bullet.frags < definition.pierce_frag_cap)
             {
                 for i in 0..definition.frag_bullets {
+                    // A delayed child may obtain the pooled parent. Read the same
+                    // allocation again after each create, without taking it out.
+                    let bullet = parent.get(self.combat);
                     let length = self
                         .world
                         .rng
@@ -617,7 +606,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                         .random(definition.frag_life_min, definition.frag_life_max);
                     self.create(spawn)?;
                 }
-                bullet.frags += 1;
+                parent.increment_frags(self.combat);
             }
         }
         Ok(())
@@ -708,7 +697,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                     }),
                 );
             } else {
-                self.frags(bullet, definition, x, y)?;
+                self.create_frags(definition, x, y, BulletSource::Immediate(bullet))?;
             }
         }
         if let Some(liquid_id) = definition.puddle_liquid {
@@ -783,7 +772,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                 definition.armor_multiplier,
             )?;
             if definition.status != 0 {
-                self.splash_status(bullet.team, definition, x, y);
+                self.splash_status(bullet.team, definition, x, y)?;
             }
             if definition.heals() {
                 let candidates = self.world.block_indexer.each_block_with(
@@ -844,8 +833,16 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             } else {
                 definition.lightning_damage
             };
-            self.lightning(
-                bullet, definition, damage, bullet.x, bullet.y, rotation, length,
+            let (x, y) = (bullet.x, bullet.y);
+            Lightning::from_bullet(
+                self,
+                BulletSource::Immediate(bullet),
+                definition.lightning_color,
+                damage,
+                x,
+                y,
+                rotation,
+                length,
             )?;
         }
         if let BulletDefinition::Emp(emp) =
@@ -893,39 +890,27 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
     fn world_size(&self) -> (i32, i32) {
         (self.world.width(), self.world.height())
     }
-    fn resolve_target(
-        &self,
-        reference: &crate::entities::comp::bullet_comp::BulletPositionData,
-    ) -> BulletTarget {
-        use crate::entities::comp::bullet_comp::BulletPositionData;
+    fn resolve_target(&self, reference: &BulletTargetRef) -> BulletTarget {
         match reference {
-            BulletPositionData::Unit(reference) => Self::unit_snapshot(self.units.resolve_ref(
+            BulletTargetRef::Unit(reference) => Self::unit_snapshot(self.units.resolve_ref(
                 self.world,
                 reference,
                 self.detached.as_deref(),
             )),
-            BulletPositionData::Building(reference) => {
+            BulletTargetRef::Building(reference) => {
                 let building = self.building_reference(reference);
                 let mut target = Self::target_snapshot(building);
                 target.valid = self.world.building_is_valid(building);
                 target
             }
-            BulletPositionData::Position(_) => {
-                unreachable!("StickyTarget captures Healthc objects, not position values")
-            }
         }
     }
     fn building_at(&self, x: i32, y: i32) -> Option<BulletBuilding> {
         let building = self.tile_building(x, y)?;
-        let block = self.world.resolve_block(&building.block);
-        Some(BulletBuilding {
-            reference: building.object_ref(),
-            target: Self::target_snapshot(building),
-            tile_position: building.tile,
-            under_bullets: block.under_bullets,
-            dead: building.dead,
-            absorb_lasers: block.absorb_lasers,
-        })
+        Some(Self::building_snapshot(self.world, building))
+    }
+    fn collision_building(&self, reference: &BuildingRef) -> BulletBuilding {
+        Self::building_snapshot(self.world, self.building_reference(reference))
     }
     fn tile_at(&self, x: i32, y: i32) -> Option<BulletTile> {
         let tile = self.world.tile(x, y)?;
@@ -1125,13 +1110,15 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
                     .world
                     .rng
                     .random_int_max(definition.lightning_length_rand);
-            self.lightning(
-                bullet,
-                definition,
+            let (x, y, rotation) = (bullet.x, bullet.y, bullet.rotation());
+            Lightning::from_bullet(
+                self,
+                BulletSource::Immediate(bullet),
+                definition.lightning_color,
                 definition.damage,
-                bullet.x,
-                bullet.y,
-                bullet.rotation(),
+                x,
+                y,
+                rotation,
                 length,
             )?;
         }
@@ -1359,16 +1346,17 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         let mut health = target_unit.health;
         let was_dead = target_unit.dead;
         let mut amount = bullet.damage;
-        let shield = target_unit.shield_comp.shield.max(0.0);
+        let shield = Mathf::max_zero(target_unit.shield_comp.shield);
         if definition.max_damage_fraction > 0.0 {
             let cap = target_unit.max_health * definition.max_damage_fraction + shield;
-            amount = amount.min(cap);
-            health = health.min(cap);
+            amount = Mathf::min(amount, cap);
+            health = Mathf::min(health, cap);
         } else {
             health += shield;
         }
         if definition.lifesteal > 0.0 {
-            let lifesteal = target_unit.health.min(amount).max(0.0) * definition.lifesteal;
+            let lifesteal = Mathf::max_zero(Mathf::min(target_unit.health, amount))
+                * definition.lifesteal;
             self.heal_owner(bullet, lifesteal)?;
         }
         let units = &mut self.units;
@@ -1411,13 +1399,13 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         if Mathf::chance(&mut self.world.rng, definition.status_chance as f64) {
             units.apply_status_ref(
                 self.world,
+                self.combat,
+                self.frame,
                 reference,
                 definition.status,
                 definition.status_duration,
-                self.frame.state.rules.wave_team,
                 self.detached.as_deref_mut(),
-                self.frame,
-            );
+            )?;
         }
         self.frame.fire_combat_event(
             self.world,
@@ -1518,7 +1506,8 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             self.hit(bullet, definition, bullet.x, bullet.y)?;
             if definition.lifesteal > 0.0 {
                 let remaining = self.building_reference(reference).health;
-                let amount = remaining.min(definition.damage).max(0.0) * definition.lifesteal;
+                let amount = Mathf::max_zero(Mathf::min(remaining, definition.damage))
+                    * definition.lifesteal;
                 self.heal_owner(bullet, amount)?;
             }
         }
@@ -1607,13 +1596,20 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             }
         }
         if bullet.frags == 0 && definition.frag_on_despawn && definition.frag_bullet.is_some() {
-            self.frags(bullet, definition, bullet.x, bullet.y)?;
+            self.create_frags(definition, bullet.x, bullet.y, BulletSource::Immediate(bullet))?;
         }
         Ok(())
     }
 }
 
 impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, '_, '_, '_> {
+    fn emp_absorber(
+        &self, team: TeamId, x: f32, y: f32, end_x: f32, end_y: f32,
+    ) -> Option<BuildingRef> {
+        crate::entities::damage_laser::find_absorber(
+            self.world, team, x, y, end_x, end_y, |tx, ty| self.tile_building(tx, ty),
+        )
+    }
     fn emp_buildings(&self, x: f32, y: f32, radius: f32) -> Vec<BuildingRef> {
         let candidates = self
             .world
@@ -1700,18 +1696,21 @@ impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, 
         )?;
         Ok(())
     }
-    fn emp_status(&mut self, reference: &UnitRef, status: ContentId, duration: f32) {
-        let units = &mut self.units;
-        let wave_team = self.frame.state.rules.wave_team;
-        units.apply_status_ref(
+    fn emp_status(
+        &mut self,
+        reference: &UnitRef,
+        status: ContentId,
+        duration: f32,
+    ) -> std::io::Result<()> {
+        self.units.apply_status_ref(
             self.world,
+            self.combat,
+            self.frame,
             reference,
             status,
             duration,
-            wave_team,
             self.detached.as_deref_mut(),
-            self.frame,
-        );
+        )
     }
     fn emp_chance(&mut self, chance: f32) -> bool {
         Mathf::chance(&mut self.world.rng, chance as f64)
@@ -1783,29 +1782,7 @@ impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, 
     }
 }
 impl crate::entities::bullet::sap_bullet_type::SapContext for CombatContext<'_, '_, '_, '_> {
-    fn sap_units(
-        &self,
-        team: TeamId,
-        rect: crate::arc::math::geom::Rect,
-        air: bool,
-        ground: bool,
-    ) -> Vec<crate::entities::bullet::sap_bullet_type::SapUnit> {
-        let units = &self.units;
-        units
-            .enemy_units_in_rect(self.world, team, rect, self.detached.as_deref())
-            .into_iter()
-            .map(|reference| {
-                let unit = units.resolve_ref(self.world, &reference, self.detached.as_deref());
-                crate::entities::bullet::sap_bullet_type::SapUnit {
-                    reference,
-                    target: Self::unit_snapshot(unit),
-                    hitbox: unit.hitbox.hitbox(unit.x, unit.y),
-                    targetable: unit.targetable(units.unit_type(unit.type_id), team),
-                    check_target: unit.check_target(air, ground),
-                }
-            })
-            .collect()
-    }
+
     fn sap_heal_owner(&mut self, bullet: &Bullet, amount: f32) -> std::io::Result<()> {
         self.heal_owner(bullet, amount)
     }
@@ -1859,31 +1836,7 @@ impl crate::entities::bullet::interceptor_bullet_type::InterceptorContext
     }
 }
 impl crate::entities::bullet::point_bullet_type::PointContext for CombatContext<'_, '_, '_, '_> {
-    fn point_units(
-        &self,
-        team: TeamId,
-        rect: crate::arc::math::geom::Rect,
-        air: bool,
-        ground: bool,
-    ) -> Vec<crate::entities::bullet::point_bullet_type::PointUnit> {
-        let units = &self.units;
-        units
-            .enemy_units_in_rect(self.world, team, rect, self.detached.as_deref())
-            .into_iter()
-            .map(|reference| {
-                let unit = units.resolve_ref(self.world, &reference, self.detached.as_deref());
-                crate::entities::bullet::point_bullet_type::PointUnit {
-                    reference,
-                    target: Self::unit_snapshot(unit),
-                    hitbox: unit.hitbox.hitbox(unit.x, unit.y),
-                    hit_size: unit.hit_size,
-                    dead: unit.dead,
-                    hittable: unit.hittable(units.unit_type(unit.type_id)),
-                    check_target: unit.check_target(air, ground),
-                }
-            })
-            .collect()
-    }
+
     fn point_trail_effect(&mut self, name: &str, x: f32, y: f32, rotation: f32) {
         self.frame.emit_plain_effect(
             &self.world.timers,
@@ -1943,15 +1896,7 @@ impl crate::entities::damage_laser::LineQueryContext for CombatDrawQuery<'_> {
     fn query_building_at(&self, x: i32, y: i32) -> Option<BulletBuilding> {
         let reference = self.world.tile(x, y)?.build.as_ref()?;
         let building = self.world.resolve_building_ref(self.units, reference, None);
-        let block = self.world.resolve_block(&building.block);
-        Some(BulletBuilding {
-            reference: reference.clone(),
-            target: CombatContext::target_snapshot(building),
-            tile_position: building.tile,
-            under_bullets: block.under_bullets,
-            dead: building.dead,
-            absorb_lasers: block.absorb_lasers,
-        })
+        Some(CombatContext::building_snapshot(self.world, building))
     }
     fn query_building_collides(&mut self, _bullet: &Bullet, reference: &BuildingRef) -> bool {
         let building = self.world.resolve_building_ref(self.units, reference, None);
@@ -1968,61 +1913,36 @@ impl crate::entities::damage_laser::LineQueryContext for CombatDrawQuery<'_> {
     fn query_aim_building(&self, tile: &TileRef) -> Option<BuildingRef> {
         self.world.resolve_tile(tile).build.clone()
     }
-    fn query_units(
-        &self,
-        team: TeamId,
-        rect: crate::arc::math::geom::Rect,
-        air: bool,
-        ground: bool,
-    ) -> Vec<crate::entities::damage_laser::LineUnit> {
+    fn query_units(&self, team: TeamId, rect: crate::arc::math::geom::Rect) -> Vec<UnitRef> {
+        self.units.enemy_units_in_rect(self.world, team, rect, None)
+    }
+    fn query_unit(&self, reference: &UnitRef) -> (&crate::entities::Unit, &crate::type_::UnitType) {
+        let unit = self.units.resolve_ref(self.world, reference, None);
+        (unit, self.units.unit_type(unit.type_id))
+    }
+}
+impl crate::entities::damage_laser::LineQueryContext for CombatContext<'_, '_, '_, '_> {
+    fn query_building_at(&self, x: i32, y: i32) -> Option<BulletBuilding> {
+        self.building_at(x, y)
+    }
+    fn query_building_collides(&mut self, bullet: &Bullet, building: &BuildingRef) -> bool {
+        self.building_collides(bullet, building)
+    }
+    fn query_aim_building(&self, tile: &TileRef) -> Option<BuildingRef> {
+        self.aim_building(tile)
+    }
+    fn query_units(&self, team: TeamId, rect: crate::arc::math::geom::Rect) -> Vec<UnitRef> {
         self.units
-            .enemy_units_in_rect(self.world, team, rect, None)
-            .into_iter()
-            .map(|reference| self.units.resolve_ref(self.world, &reference, None))
-            .map(|unit| crate::entities::damage_laser::LineUnit {
-                reference: unit.unit_ref(),
-                target: CombatContext::unit_snapshot(unit),
-                hitbox: unit.hitbox.hitbox(unit.x, unit.y),
-                hittable: unit.hittable(self.units.unit_type(unit.type_id)),
-                check_target: unit.check_target(air, ground),
-            })
-            .collect()
+            .enemy_units_in_rect(self.world, team, rect, self.detached.as_deref())
+    }
+    fn query_unit(&self, reference: &UnitRef) -> (&crate::entities::Unit, &crate::type_::UnitType) {
+        let unit = self
+            .units
+            .resolve_ref(self.world, reference, self.detached.as_deref());
+        (unit, self.units.unit_type(unit.type_id))
     }
 }
 impl crate::entities::damage_laser::LineDamageContext for CombatContext<'_, '_, '_, '_> {
-    fn line_units(
-        &self,
-        team: TeamId,
-        rect: crate::arc::math::geom::Rect,
-        air: bool,
-        ground: bool,
-    ) -> Vec<crate::entities::damage_laser::LineUnit> {
-        let units = &self.units;
-        units
-            .enemy_units_in_rect(self.world, team, rect, self.detached.as_deref())
-            .into_iter()
-            .map(|reference| units.resolve_ref(self.world, &reference, self.detached.as_deref()))
-            .map(|u| crate::entities::damage_laser::LineUnit {
-                reference: u.unit_ref(),
-                target: Self::unit_snapshot(u),
-                hitbox: u.hitbox.hitbox(u.x, u.y),
-                hittable: u.hittable(units.unit_type(u.type_id)),
-                check_target: u.check_target(air, ground),
-            })
-            .collect()
-    }
-    fn line_building(&self, reference: &BuildingRef) -> BulletBuilding {
-        let building = self.building_reference(reference);
-        let block = self.world.resolve_block(&building.block);
-        BulletBuilding {
-            reference: reference.clone(),
-            target: Self::target_snapshot(building),
-            tile_position: building.tile,
-            under_bullets: block.under_bullets,
-            dead: building.dead,
-            absorb_lasers: block.absorb_lasers,
-        }
-    }
     fn unit_collision(
         &mut self,
         reference: &UnitRef,
@@ -2209,68 +2129,7 @@ impl crate::entities::dynamic_explosion::DynamicExplosionContext for SchedulingC
         });
     }
 }
-impl crate::entities::lightning::LightningContext for CombatContext<'_, '_, '_, '_> {
-    fn create_damage_bullet(
-        &mut self,
-        branch: crate::entities::lightning::LightningBranch,
-        x: f32,
-        y: f32,
-        rotation: f32,
-    ) -> std::io::Result<()> {
-        let mut spawn = BulletSpawn::new(branch.bullet_type, branch.team, x, y, rotation);
-        spawn.set_owner(branch.owner);
-        // Bullet creation applies the owner/team multiplier once.  Keeping the
-        // branch's base damage here avoids multiplying lightning twice.
-        spawn.damage = branch.damage;
-        self.create(spawn)?;
-        Ok(())
-    }
-    fn jitter(&mut self, range: f32) -> f32 {
-        self.world.rng.range(range)
-    }
-    fn insulated_enemy(&self, team: TeamId, x: i32, y: i32) -> bool {
-        self.tile_building(x, y)
-            .is_some_and(|b| b.team != team && self.world.resolve_block(&b.block).insulated)
-    }
-    fn nearby_enemy_units(
-        &self,
-        team: TeamId,
-        rect: crate::arc::math::geom::Rect,
-    ) -> Vec<crate::entities::lightning::LightningTarget> {
-        let units = &self.units;
-        units
-            .enemy_units_in_rect(self.world, team, rect, self.detached.as_deref())
-            .into_iter()
-            .map(|reference| units.resolve_ref(self.world, &reference, self.detached.as_deref()))
-            .map(|u| crate::entities::lightning::LightningTarget {
-                id: u.id,
-                position: Vec2::new(u.x, u.y),
-                flying: u.is_flying(),
-                grounded: u.is_grounded(),
-            })
-            .collect()
-    }
-    fn lightning_effect(
-        &mut self,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        color: crate::arc::graphics::Color,
-        lines: Vec<Vec2>,
-    ) {
-        self.frame.emit_effect_data(
-            &self.world.timers,
-            "lightning",
-            x,
-            y,
-            rotation,
-            color,
-            Some(std::rc::Rc::new(lines)),
-            None,
-            None,
-        );
-    }
-}
+
 impl damage::TileDamageWorld for CombatContext<'_, '_, '_, '_> {
     fn width(&self) -> i32 {
         self.world.width()

@@ -1,11 +1,13 @@
 // Source: core/src/mindustry/mod/DataPatcher.java
+mod diagnostics;
+
 use super::{
     data::{ContentAsset, PatchAsset},
     patch_fields::{Field, PatchObject, RequirementFieldIdentity, Stored, string},
 };
 use crate::{
     ContentId,
-    ai::{UnitCommand, UnitStance},
+    ai::{UnitCommand, UnitStance, UnitStanceEntry},
     content::{ContentRegistry, Planets, SectorPresets},
     core::{Logic, World},
     ctype::{ContentKey, ContentRef, ContentType},
@@ -32,13 +34,16 @@ fn mappable_field_error(name: &str) -> String {
         "id" | "minfo" | "removed" | "name" => {
             format!("Field '{name}' cannot be edited (@NoPatch)")
         }
-        _ => format!("Unknown or not-yet-mapped typed field '{name}'"),
+        _ => format!("Unknown field '{name}'"),
     }
 }
 
 impl PatchObject for UnitCommand {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
+            "icon" => Field::Text(&mut self.icon),
+            "keybind" => Field::Meta(super::patch_meta::MetaField::Keybind(&mut self.keybind)),
+            "controller" => return Err("Command callbacks cannot be edited".into()),
             "switchToMove" => Field::Bool(&mut self.switch_to_move),
             "drawTarget" => Field::Bool(&mut self.draw_target),
             "resetTarget" => Field::Bool(&mut self.reset_target),
@@ -51,10 +56,26 @@ impl PatchObject for UnitCommand {
     }
 }
 
+impl PatchObject for UnitStanceEntry {
+    fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        match self {
+            Self::Stance(stance) => stance.field(name),
+            Self::Item(item) => match name {
+                "item" => Ok(Field::Content(&mut item.item, ContentType::Item)),
+                _ => item.stance.field(name),
+            },
+        }
+    }
+}
+
 impl PatchObject for UnitStance {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
             "icon" => Field::Text(&mut self.icon),
+            "keybind" => Field::Meta(super::patch_meta::MetaField::Keybind(&mut self.keybind)),
+            "incompatibleStanceBits" | "incompatibleCommandBits" => {
+                return Err("Bits has no public fields that can be edited".into());
+            }
             "toggle" => Field::Bool(&mut self.toggle),
             "incompatibleCommands" => {
                 Field::ContentVec(&mut self.incompatible_commands, ContentType::UnitCommand)
@@ -154,8 +175,7 @@ impl<'a> PatchContext<'a> {
                     .ok_or("Unit command exists in registry but has no live definition")?,
             ),
             ContentType::UnitStance => Field::Object(
-                &mut **self
-                    .world
+                self.world
                     .unit_stances
                     .all
                     .get_mut(index)
@@ -357,6 +377,7 @@ impl<'a> PatchContext<'a> {
                 )
             };
             block.content.after_patch();
+            block.set_bar_stats();
             block.offset = ((block.size + 1) % 2) as f32 * 4.0;
             block.size_offset = -((block.size - 1) / 2);
             after_patch_block_consumers(
@@ -452,16 +473,10 @@ impl<'a> PatchContext<'a> {
                     .unlockable
                     .after_patch();
             }
-            ContentType::Team => {
-                let entry = self
-                    .registry
-                    .with_team_entry_mut(key.id, |entry| {
-                        entry.unlockable.after_patch();
-                        entry.clone()
-                    })
-                    .ok_or("Missing team entry owner")?;
-                self.world.processors.registry.bind_team_entry(entry);
-            }
+            ContentType::Team => self
+                .registry
+                .with_team_entry_mut(key.id, |entry| entry.unlockable.after_patch())
+                .ok_or("Missing team entry owner")?,
             // Both inherit Content.afterPatch (empty). Only UnitStance.init
             // populates compatibility bits from the two convenience lists.
             ContentType::UnitCommand | ContentType::UnitStance => {}
@@ -491,7 +506,7 @@ fn after_patch_block_consumers(
     block.item_filter = vec![false; items.len()];
     block.liquid_filter = vec![false; liquids.len()];
     let context = crate::world::consumers::ConsumerContext { items, liquids };
-    for consumer in block.consumers.clone() {
+    for consumer in block.consume_builder.clone() {
         consumer.apply(block, context);
     }
 }
@@ -527,6 +542,11 @@ pub struct PatchReport {
     /// that these mutations were applied merely because parsing succeeded.
     pub unimplemented: Vec<String>,
     pub added_content: Vec<ContentKey>,
+}
+
+enum ContentPass {
+    Rebind,
+    Initialized(Option<usize>),
 }
 
 #[derive(Default)]
@@ -624,6 +644,14 @@ impl DataPatcher {
         }
     }
 
+    fn load_new_bullets(context: &mut PatchContext<'_>, start: Option<usize>) {
+        if !context.headless
+            && let (Some(combat), Some(start)) = (context.combat.as_deref_mut(), start)
+        {
+            combat.load_definitions_from(start);
+        }
+    }
+
     fn initialize_new_bullets(
         &mut self,
         context: &mut PatchContext<'_>,
@@ -680,227 +708,35 @@ impl DataPatcher {
         if patches.is_empty() && content.is_empty() {
             return Ok(report);
         }
-        self.applied = true;
-        // Registry views share Attribute.all/map during parsing, so the
-        // loader's membership copy alone is not an attribute snapshot.
-        self.original_registry = Some((context.registry.clone(), context.registry.attributes()));
-        self.original_item_count = context.world.items.len();
-        self.original_liquid_count = context.world.liquids.len();
-        self.original_blocks = context.world.blocks.snapshot_membership();
-        self.original_status_count = context
-            .units
-            .as_deref()
-            .map(|units| units.status_effects.len());
-        self.original_bullet_count = context
-            .combat
-            .as_deref()
-            .map(|combat| combat.bullet_types.len());
         content.sort_by(|left, right| left.compare_to(right));
-        let mut pending = Vec::new();
-        for (index, asset) in content.iter_mut().enumerate() {
+        for asset in content.iter_mut() {
             asset.errored = false;
-            asset.content = None;
-            asset.warnings.clear();
-            if !ContentAsset::LOADABLE_CONTENT.contains(&asset.content_type) {
-                let warning = format!(
-                    "Content {} is of type '{}', which is not supported. Skipping.",
-                    asset.base.path, asset.content_type
-                );
-                asset.warnings.push(warning.clone());
-                report.warnings.push(warning);
-                continue;
-            }
-            if matches!(
-                asset.content_type,
-                ContentType::Item | ContentType::Liquid | ContentType::Block
-            ) {
-                context.content_array_fix.set(true);
-            }
-            match super::content_parser::ContentParser::declare(
-                asset,
-                index,
-                context.world,
-                context.units.as_deref_mut(),
-                context.registry,
-                context.combat.as_deref_mut(),
-            ) {
-                Ok(value) => {
-                    self.added_content.push(value.target.clone());
-                    pending.push(value);
-                }
-                Err(error) => {
-                    asset.errored = true;
-                    asset.warnings.push(error.clone());
-                    report.unimplemented.push(error);
+        }
+        // Deferred reads can reject a declaration in the middle of an ID
+        // sequence. Rebind the remaining declarations against the original
+        // loader so references to later siblings use their final ordinals.
+        let initialized_bullets = loop {
+            let inline_start = context.registry.inline_effects.borrow().len();
+            match self.bind_content(content, context, &mut report)? {
+                ContentPass::Initialized(count) => break count,
+                ContentPass::Rebind => {
+                    context
+                        .registry
+                        .inline_effects
+                        .borrow_mut()
+                        .truncate(inline_start);
+                    self.unapply_with_reload(context, false)?;
                 }
             }
+        };
+        for asset in content.iter() {
+            report.warnings.extend(
+                asset
+                    .warnings
+                    .iter()
+                    .map(|warning| format!("{}: {warning}", asset.base.path)),
+            );
         }
-        context.registry.set_data_patch_namespace(
-            context.headless,
-            context.world.processors.globals.vars.keys(),
-        );
-        for value in &pending {
-            match super::content_parser::ContentParser::read_definition_fields(
-                context.world,
-                context.units.as_deref_mut(),
-                &value.target,
-                &value.fields,
-                context.registry,
-                None,
-                context.combat.as_deref_mut(),
-            ) {
-                Ok(warnings) => {
-                    content[value.asset_index]
-                        .warnings
-                        .extend(warnings.iter().cloned());
-                    report.warnings.extend(warnings);
-                }
-                Err(error) => {
-                    content[value.asset_index].errored = true;
-                    content[value.asset_index].warnings.push(error.clone());
-                    report.unimplemented.push(error);
-                }
-            }
-        }
-        context.registry.set_current_mod(None);
-        if let Some(effects) = context.effects.as_deref_mut() {
-            effects.sync_inline_effects(context.registry)?;
-        }
-        pending.retain(|value| !content[value.asset_index].errored);
-        let declared_units = context.registry.count(ContentType::Unit);
-        for value in &pending {
-            super::content_parser::initialize_init(
-                context.world,
-                context.units.as_deref_mut(),
-                &value.target,
-                context.registry,
-                context.combat.as_deref(),
-            )?;
-        }
-        let initialized_bullets = self.initialize_new_bullets(context, self.original_bullet_count);
-        if let Some(units) = context.units.as_deref_mut() {
-            units.content_unit_count = context.registry.count(ContentType::Unit);
-            // BuildTurret.init appends hidden units after the asset declarations.
-            let unit_ids = pending
-                .iter()
-                .filter(|value| value.key.content_type == ContentType::Unit)
-                .map(|value| value.key.id)
-                .chain((declared_units..units.content_unit_count).map(|id| id as ContentId));
-            for id in unit_ids {
-                let unit = units.canonical_unit_type_mut(id)?;
-                if let Some(combat) = context.combat.as_deref_mut() {
-                    // RepairBeamWeapon.init writes through its BulletType reference.
-                    for weapon in &unit.weapons {
-                        if matches!(
-                            weapon.behavior,
-                            crate::type_::weapon::WeaponBehavior::RepairBeam(_)
-                        ) {
-                            self.record_init_field(
-                                ContentType::Bullet,
-                                weapon.bullet,
-                                "healPercent",
-                                Stored::F32(
-                                    combat.bullet_types[weapon.bullet as usize].heal_percent,
-                                ),
-                            );
-                        }
-                    }
-                    if let Some(effects) = context.effects.as_deref_mut() {
-                        unit.init_tread_effect(effects);
-                    }
-                    unit.init_gameplay(combat);
-                    units.estimate_dps(id, &combat.bullet_types);
-                } else {
-                    unit.init_path_type();
-                }
-            }
-        }
-        for value in &pending {
-            if let PatchTarget::Block(reference) = &value.target {
-                let block = context.world.blocks.resolve_mut(reference);
-                crate::content::runtime_context::assign_block_planets(
-                    block,
-                    &context.world.items,
-                    context.planets,
-                );
-                // CoreBlock.postInit extends the spawn unit's set in place.
-                if let (Some(units), Some(LogisticsBlock::Core(core))) = (
-                    context.units.as_deref(),
-                    context.world.logistics.definition(reference).as_deref(),
-                ) {
-                    let spawn = units.unit_type(core.unit_type);
-                    if !block.shown_planets.is_subset(&spawn.shown_planets) {
-                        self.record_init_field(
-                            ContentType::Unit,
-                            core.unit_type,
-                            "shownPlanets",
-                            Stored::ContentSet(spawn.shown_planets.clone()),
-                        );
-                    }
-                }
-            }
-            super::content_parser::initialize_post(
-                context.world,
-                context.units.as_deref_mut(),
-                &value.target,
-                context.registry,
-            )?;
-        }
-        if let Some(units) = context.units.as_deref_mut() {
-            for index in declared_units..units.content_unit_count {
-                units
-                    .canonical_unit_type_mut(index as ContentId)?
-                    .post_init();
-            }
-        }
-        // ContentParser stages weather in the registry through postInit.
-        // Publish it before global variables or a patch can use its ID.
-        if pending
-            .iter()
-            .any(|value| value.key.content_type == ContentType::Weather)
-        {
-            let weather = context
-                .weather
-                .as_deref_mut()
-                .ok_or("Weather content requires the live WeatherWorld owner")?;
-            self.original_weather_count = Some(weather.definitions.len());
-            weather.reconcile_definitions(context.registry.weather_definitions())?;
-        }
-        for value in &pending {
-            let name = context
-                .registry
-                .name(value.key.content_type, value.key.id)
-                .unwrap();
-            let variable = if value.key.content_type == ContentType::Status {
-                format!("@status-{name}")
-            } else {
-                format!("@{name}")
-            };
-            if !context
-                .world
-                .processors
-                .globals
-                .vars
-                .contains_key(&variable)
-            {
-                let added = context.world.processors.globals.put_object(
-                    &variable,
-                    Some(match &value.target {
-                        PatchTarget::Block(reference) => {
-                            crate::logic::LogicObject::Block(reference.clone())
-                        }
-                        PatchTarget::Other(key) => crate::logic::LogicObject::Content {
-                            kind: key.content_type as u8,
-                            id: key.id,
-                        },
-                    }),
-                    false,
-                );
-                self.added_vars.push(added);
-            }
-            report.added_content.push(value.key);
-        }
-        context.world.processors.registry = context.registry.clone();
         if reload_content_world && !content.is_empty() {
             fix_content_arrays(context)?;
         }
@@ -956,6 +792,7 @@ impl DataPatcher {
             effects.sync_inline_effects(context.registry)?;
         }
         self.initialize_new_bullets(context, initialized_bullets);
+        Self::load_new_bullets(context, initialized_bullets);
         context.refresh_ammo_views();
         for content in &self.after_callbacks {
             context.after_patch(content)?;
@@ -964,6 +801,275 @@ impl DataPatcher {
             context.registry.sync_internal_units(units);
         }
         Ok(report)
+    }
+
+    fn bind_content(
+        &mut self,
+        content: &mut [ContentAsset],
+        context: &mut PatchContext<'_>,
+        report: &mut PatchReport,
+    ) -> Result<ContentPass, String> {
+        self.applied = true;
+        let original_units = context.registry.count(ContentType::Unit);
+        // Registry views share Attribute.all/map during parsing, so the
+        // loader's membership copy alone is not an attribute snapshot.
+        self.original_registry = Some((context.registry.clone(), context.registry.attributes()));
+        self.original_item_count = context.world.items.len();
+        self.original_liquid_count = context.world.liquids.len();
+        self.original_blocks = context.world.blocks.snapshot_membership();
+        self.original_status_count = context
+            .units
+            .as_deref()
+            .map(|units| units.status_effects.len());
+        self.original_bullet_count = context
+            .combat
+            .as_deref()
+            .map(|combat| combat.bullet_types.len());
+        let mut pending = Vec::new();
+        for (index, asset) in content.iter_mut().enumerate() {
+            if asset.errored {
+                continue;
+            }
+            asset.content = None;
+            asset.warnings.clear();
+            if !ContentAsset::LOADABLE_CONTENT.contains(&asset.content_type) {
+                let warning = format!(
+                    "Content {} is of type '{}', which is not supported. Skipping.",
+                    asset.base.path, asset.content_type
+                );
+                asset.warnings.push(warning);
+                continue;
+            }
+            if matches!(
+                asset.content_type,
+                ContentType::Item | ContentType::Liquid | ContentType::Block
+            ) {
+                context.content_array_fix.set(true);
+            }
+            match super::content_parser::ContentParser::declare(
+                asset,
+                index,
+                context.world,
+                context.units.as_deref_mut(),
+                context.registry,
+                context.combat.as_deref_mut(),
+            ) {
+                Ok(value) => {
+                    asset.warnings.extend_from_slice(&value.warnings);
+                    self.added_content.push(value.target.clone());
+                    pending.push(value);
+                }
+                Err(error) => {
+                    report.content_error(asset, error);
+                }
+            }
+        }
+        context.registry.set_data_patch_namespace(
+            context.headless,
+            context.world.processors.globals.vars.keys(),
+        );
+        let mut rejected = false;
+        let mut inline_statuses = Vec::new();
+        for value in &pending {
+            let first_status = context.registry.count(ContentType::Status);
+            match super::content_parser::ContentParser::finish_patch_content(
+                value,
+                context.world,
+                context.units.as_deref_mut(),
+                context.registry,
+                context.combat.as_deref_mut(),
+            ) {
+                Ok(warnings) => content[value.asset_index].warnings.extend(warnings),
+                Err(error) => {
+                    report.content_error(&mut content[value.asset_index], error);
+                    rejected = true;
+                }
+            }
+            for id in first_status..context.registry.count(ContentType::Status) {
+                let key = ContentKey {
+                    content_type: ContentType::Status,
+                    id: id as ContentId,
+                };
+                inline_statuses.push(super::content_parser::PendingContent {
+                    key,
+                    target: PatchTarget::Other(key),
+                    asset_index: value.asset_index,
+                    fields: Vec::new(),
+                    warnings: Vec::new(),
+                });
+            }
+        }
+        context.registry.set_current_mod(None);
+        if rejected {
+            return Ok(ContentPass::Rebind);
+        }
+        // DataPatcher gathers all dpMod content in ContentLoader type/ID order.
+        // Inline statuses follow the declared status files and precede units.
+        if !inline_statuses.is_empty() {
+            let at = pending.partition_point(|value| value.key.content_type <= ContentType::Status);
+            self.added_content
+                .splice(at..at, inline_statuses.iter().map(|s| s.target.clone()));
+            pending.splice(at..at, inline_statuses);
+        }
+        let declared_units = context.registry.count(ContentType::Unit);
+        for value in &pending {
+            if let Err(error) = super::content_parser::initialize_init(
+                context.world,
+                context.units.as_deref_mut(),
+                &value.target,
+                context.registry,
+                context.combat.as_deref(),
+            ) {
+                report.content_error(&mut content[value.asset_index], error);
+                rejected = true;
+            }
+        }
+        if rejected {
+            return Ok(ContentPass::Rebind);
+        }
+        let initialized_bullets = self.initialize_new_bullets(context, self.original_bullet_count);
+        if let Some(units) = context.units.as_deref_mut() {
+            units.content_unit_count = context.registry.count(ContentType::Unit);
+            // BuildTurret.init appends hidden units after the asset declarations.
+            let unit_ids = pending
+                .iter()
+                .filter(|value| value.key.content_type == ContentType::Unit)
+                .map(|value| value.key.id)
+                .chain((declared_units..units.content_unit_count).map(|id| id as ContentId));
+            for id in unit_ids {
+                let unit = units.canonical_unit_type_mut(id)?;
+                if let Some(combat) = context.combat.as_deref_mut() {
+                    // RepairBeamWeapon.init writes through its BulletType reference.
+                    for weapon in &unit.weapons {
+                        if matches!(
+                            weapon.behavior,
+                            crate::type_::weapon::WeaponBehavior::RepairBeam(_)
+                        ) {
+                            self.record_init_field(
+                                ContentType::Bullet,
+                                weapon.bullet,
+                                "healPercent",
+                                Stored::F32(
+                                    combat.bullet_types[weapon.bullet as usize].heal_percent,
+                                ),
+                            );
+                        }
+                    }
+                    unit.init_gameplay(combat);
+                    units.estimate_dps(id, &combat.bullet_types);
+                } else {
+                    unit.init_path_type();
+                }
+            }
+        }
+        for value in &pending {
+            if let PatchTarget::Block(reference) = &value.target {
+                let block = context.world.blocks.resolve_mut(reference);
+                crate::content::runtime_context::assign_block_planets(
+                    block,
+                    &context.world.items,
+                    context.planets,
+                );
+                // CoreBlock.postInit extends the spawn unit's set in place.
+                if let (Some(units), Some(LogisticsBlock::Core(core))) = (
+                    context.units.as_deref(),
+                    context.world.logistics.definition(reference).as_deref(),
+                ) {
+                    let spawn = units.unit_type(core.unit_type);
+                    if !block.shown_planets.is_subset(&spawn.shown_planets) {
+                        self.record_init_field(
+                            ContentType::Unit,
+                            core.unit_type,
+                            "shownPlanets",
+                            Stored::ContentSet(spawn.shown_planets.clone()),
+                        );
+                    }
+                }
+            }
+            if let Err(error) = super::content_parser::initialize_post(
+                context.world,
+                context.units.as_deref_mut(),
+                &value.target,
+                context.registry,
+            ) {
+                report.content_error(&mut content[value.asset_index], error);
+                rejected = true;
+            }
+        }
+        if rejected {
+            return Ok(ContentPass::Rebind);
+        }
+        // Publish effects in parse order only for the accepted declarations.
+        if let Some(effects) = context.effects.as_deref_mut() {
+            effects.sync_inline_effects(context.registry)?;
+            if let Some(units) = context.units.as_deref_mut()
+                && context.combat.is_some()
+            {
+                for id in original_units..units.content_unit_count {
+                    units
+                        .canonical_unit_type_mut(id as ContentId)?
+                        .init_tread_effect(effects);
+                }
+            }
+        }
+        if let Some(units) = context.units.as_deref_mut() {
+            for index in declared_units..units.content_unit_count {
+                units
+                    .canonical_unit_type_mut(index as ContentId)?
+                    .post_init();
+            }
+        }
+        // ContentParser stages weather in the registry through postInit.
+        // Publish it before global variables or a patch can use its ID.
+        if pending
+            .iter()
+            .any(|value| value.key.content_type == ContentType::Weather)
+        {
+            let weather = context
+                .weather
+                .as_deref_mut()
+                .ok_or("Weather content requires the live WeatherWorld owner")?;
+            self.original_weather_count = Some(weather.definitions.len());
+            weather.reconcile_definitions(context.registry.weather_definitions())?;
+        }
+        for value in &pending {
+            let variable = if value.key.content_type == ContentType::Status {
+                let status = &context.units.as_deref().unwrap().status_effects[value.key.id as usize];
+                format!("@status-{}", status.name)
+            } else {
+                let name = context
+                    .registry
+                    .name(value.key.content_type, value.key.id)
+                    .unwrap();
+                format!("@{name}")
+            };
+            if !context
+                .world
+                .processors
+                .globals
+                .vars
+                .contains_key(&variable)
+            {
+                let added = context.world.processors.globals.put_object(
+                    &variable,
+                    Some(match &value.target {
+                        PatchTarget::Block(reference) => {
+                            crate::logic::LogicObject::Block(reference.clone())
+                        }
+                        PatchTarget::Other(key) => crate::logic::LogicObject::Content {
+                            kind: key.content_type as u8,
+                            id: key.id,
+                        },
+                    }),
+                    false,
+                );
+                self.added_vars.push(added);
+            }
+            report.added_content.push(value.key);
+        }
+        context.world.processors.registry = context.registry.clone();
+        Self::load_new_bullets(context, self.original_bullet_count);
+        Ok(ContentPass::Initialized(initialized_bullets))
     }
 
     fn assign_root(
@@ -1051,11 +1157,7 @@ impl DataPatcher {
                     previous,
                 });
             })
-            .inspect_err(|error| {
-                if !error.contains("@NoPatch") && !error.contains("cannot be edited") {
-                    report.unimplemented.push(error.clone());
-                }
-            })?;
+            .inspect_err(|error| report.resolution_error(error))?;
         for visited in visited {
             if self.used_patches.insert(visited.clone()) {
                 self.after_callbacks.push(visited);
@@ -1071,16 +1173,7 @@ impl DataPatcher {
                     field.requirement_entry(),
                 ))
             })
-            .inspect_err(|error| {
-                if !error.contains("@NoPatch") && !error.contains("cannot be edited") {
-                    report.unimplemented.push(format!(
-                        "{}#{}.{}: {error}",
-                        key.content_type.name(),
-                        key.id,
-                        path.join(".")
-                    ));
-                }
-            })?;
+            .inspect_err(|error| report.resolution_error(error))?;
         let has_constructor =
             matches!(value, Jval::Object(values) if values.iter().any(|(name, _)| name == "type"));
         if has_constructor
@@ -1088,9 +1181,7 @@ impl DataPatcher {
                 .as_ref()
                 .is_some_and(|target| target.key().content_type != ContentType::Bullet)
         {
-            let error = "Constructing replacement content references requires a concrete ContentParser constructor".to_owned();
-            report.unimplemented.push(error.clone());
-            return Err(error);
+            return Err(format!("New content must not be instantiated: {}", value.to_plain()));
         }
         // assign resolves a dotted path to its final receiver before choosing
         // the array branch. Only a terminal array index copies the parent array;
@@ -1223,12 +1314,7 @@ impl DataPatcher {
                 Ok(())
             }
             Err(error) => {
-                if error.contains("constructor")
-                    || error.contains("not implemented")
-                    || error.contains("unimplemented")
-                    || error.contains("not-yet-mapped")
-                    || error.contains("typed factory")
-                {
+                if diagnostics::missing_implementation(&error) {
                     report.unimplemented.push(error.clone());
                 }
                 Err(format!(
@@ -1944,6 +2030,11 @@ mod block_tests {
                 r#"{"template":{}}"#.into(),
             ),
             ContentAsset::new(
+                "bad-field.json",
+                ContentType::Unit,
+                r#"{"speed":{}}"#.into(),
+            ),
+            ContentAsset::new(
                 "builder.json",
                 ContentType::Block,
                 r#"{"type":"BuildTurret"}"#.into(),
@@ -1953,9 +2044,13 @@ mod block_tests {
         let report = patcher
             .apply(&mut Vec::new(), &mut assets, &mut context)
             .unwrap();
-        assert_eq!(report.unimplemented.len(), 2);
+        assert!(report.unimplemented.is_empty(), "{report:?}");
+        assert_eq!(report.warnings.len(), 3);
+        assert_eq!(assets.iter().filter(|asset| asset.errored).count(), 3);
+        assert!(assets.iter().filter(|asset| asset.errored).all(|asset| asset.content.is_none()));
         assert!(context.registry.by_name("dp-bad").is_none());
         assert!(context.registry.by_name("dp-invalid").is_none());
+        assert!(context.registry.by_name("dp-bad-field").is_none());
         assert_eq!(
             context.registry.names(ContentType::Unit),
             &["turret-unit-dp-builder"]
@@ -2035,11 +2130,11 @@ mod block_tests {
             spawn_unit: Some(missile),
             ..BulletType::default()
         };
-        let visited = logic.combat.register_type(shot.clone());
-        let unvisited = logic.combat.register_type(shot);
-        logic.combat.initialize_unit_ranges(|id| {
+        let visited = logic.combat.allocate_definition(shot.clone().into());
+        let unvisited = logic.combat.allocate_definition(shot.into());
+        logic.combat.initialize_definitions(|id| {
             let unit = logic.units.unit_type(id);
-            (unit.lifetime, unit.speed)
+            unit.lifetime * unit.speed
         });
         let launcher = registry.register(ContentType::Unit, "launcher").unwrap();
         let mut unit = UnitType::new(launcher, "launcher");

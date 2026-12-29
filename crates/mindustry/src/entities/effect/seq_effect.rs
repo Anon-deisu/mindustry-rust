@@ -23,7 +23,7 @@ fn init(base: &mut Effect) {
     base.lifetime = 0.0;
     for child in sequence.0.borrow_mut().iter_mut() {
         child.init();
-        base.clip = base.clip.max(child.clip);
+        base.clip = crate::arc::math::Mathf::max(base.clip, child.clip);
         base.lifetime += child.lifetime;
     }
 }

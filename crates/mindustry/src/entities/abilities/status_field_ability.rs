@@ -18,7 +18,7 @@ pub trait StatusFieldWorld: AbilityWorld {
         target: &UnitRef,
         effect: ContentId,
         duration: f32,
-    );
+    ) -> std::io::Result<()>;
 }
 
 #[derive(Clone, Debug)]
@@ -68,7 +68,12 @@ impl StatusFieldAbility {
             ..Self::default()
         }
     }
-    pub fn update<W: StatusFieldWorld>(&mut self, unit: &mut W::Unit, world: &mut W, delta: f32)
+    pub fn update<W: StatusFieldWorld>(
+        &mut self,
+        unit: &mut W::Unit,
+        world: &mut W,
+        delta: f32,
+    ) -> std::io::Result<()>
     where
         W::Unit: StatusFieldUnit,
     {
@@ -77,7 +82,7 @@ impl StatusFieldAbility {
             let (x, y) = unit.position();
             for other in world.nearby_allied(unit, unit.team(), x, y, self.range) {
                 if let Some(effect) = self.effect {
-                    world.apply_status(unit, &other.reference, effect, self.duration);
+                    world.apply_status(unit, &other.reference, effect, self.duration)?;
                 }
                 world.effect(
                     unit,
@@ -114,5 +119,6 @@ impl StatusFieldAbility {
             );
             self.timer = 0.0;
         }
+        Ok(())
     }
 }

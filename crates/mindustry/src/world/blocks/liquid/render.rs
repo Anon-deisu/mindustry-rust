@@ -7,7 +7,6 @@
 use super::{
     Conduit, ConduitBuild,
     conduit::{ROTATE_OFFSETS, ROTATE_PAD},
-    tiled_frames,
 };
 use crate::world::blocks::distribution::{
     render::sprite,
@@ -244,30 +243,16 @@ pub(crate) fn draw_tiled_frames(
     liquid: crate::ContentId,
     alpha: f32,
 ) {
-    if alpha < 1.0 / 255.0 {
-        return;
-    }
-    let size = world.resolve_block(&build.block).size;
-    let region = fluid(world, liquid, regions);
-    let color = world.liquids[liquid as usize].color;
-    for tile in tiled_frames(size, build.x, build.y, [padding; 4], TILE_SIZE) {
-        let width = region.width - tile.crop_right;
-        let height = region.height - tile.crop_top;
-        draw.color = color;
-        draw.color.a = alpha;
-        // Arc keeps fractional UVs but rounds the size used by Draw.rect to pixels.
-        draw.sprite_slice(
-            &region.name,
-            [0.0, tile.crop_top, width, height],
-            [tile.x, tile.y],
-            [
-                width.round() * region.scale * draw.scale[0],
-                height.round() * region.scale * draw.scale[1],
-            ],
-            0.0,
-        );
-        draw.color = Color::WHITE;
-    }
+    super::liquid_block::draw_tiled_frames(
+        world.resolve_block(&build.block).size,
+        build,
+        [padding; 4],
+        &world.liquids[liquid as usize],
+        alpha,
+        world.time,
+        regions,
+        draw,
+    );
 }
 
 fn conduit_at(

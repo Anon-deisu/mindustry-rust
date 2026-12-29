@@ -132,7 +132,13 @@ fn read_fields(
         // Constructing a child can relocate the bullet table. Release the
         // field borrow and reacquire it by the original registration ID.
         let name = name.replace(' ', "_");
-        let field = field_at(&mut combat.bullet_types[id as usize], &name, registry)?;
+        let field = match field_at(&mut combat.bullet_types[id as usize], &name, registry) {
+            Err(error) if error.starts_with("Unknown ") => {
+                warnings.push(error);
+                continue;
+            }
+            result => result?,
+        };
         let content = match field {
             Field::Content(_, ContentType::Bullet) => {
                 Stored::Content(bullet_value(value, registry, bullets, combat, warnings)?)
@@ -358,7 +364,7 @@ impl PatchObject for BulletType {
             }
             _ => {
                 return Err(format!(
-                    "Unknown or not-yet-mapped BulletType field '{name}'"
+                    "Unknown BulletType field '{name}'"
                 ));
             }
         })
@@ -509,6 +515,8 @@ impl PatchObject for SapBulletType {
             "color" => Field::Color(&mut self.color),
             "width" => Field::F32(&mut self.width),
             "sprite" => Field::Text(&mut self.sprite),
+            "laserRegion" => Field::Text(&mut self.laser_region),
+            "laserEndRegion" => Field::Text(&mut self.laser_end_region),
             _ => return self.base.field(name),
         })
     }
@@ -556,6 +564,8 @@ impl PatchObject for PointLaserBulletType {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
             "sprite" => Field::Text(&mut self.sprite),
+            "laser" => Field::Text(&mut self.laser),
+            "laserEnd" => Field::Text(&mut self.laser_end),
             "color" => Field::Color(&mut self.color),
             "beamEffect" => Field::EffectName(&mut self.beam_effect),
             "beamEffectInterval" => Field::F32(&mut self.beam_effect_interval),

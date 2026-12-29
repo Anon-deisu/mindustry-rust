@@ -1,9 +1,10 @@
 // Source: core/src/mindustry/Vars.java (loadLogger, loadFileLogger)
 // Source: core/src/mindustry/ClientLauncher.java
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use mindustry::arc::util::log as arc_log;
-pub(crate) use mindustry::arc::util::log::{Level, error, info, log, warn};
-use mindustry::ui::fragments::console_fragment::ConsoleFragment;
+use mindustry::arc::util::log::Level;
+pub(crate) use mindustry::arc::util::log::{error, info, warn};
+use mindustry::ui::fragments::console_fragment::ConsoleRef;
 use std::{fs::File, io::Write, path::Path, sync::Mutex};
 
 struct ClientLog {
@@ -47,14 +48,15 @@ pub(super) fn load_file_logger(directory: &Path) {
     }
 }
 
-pub(super) fn flush_console(console: &mut ConsoleFragment) {
+pub(super) fn flush_console(console: &ConsoleRef) {
     let pending = std::mem::take(&mut LOG.lock().unwrap().pending);
+    let mut console = console.borrow_mut();
     for message in pending {
         console.add_message(message);
     }
 }
 
-pub(super) fn gl_info(gl: &glow::Context, vendor: &str, intel: bool) {
+pub(super) fn gl_info(gl: &glow::Context, vendor: &str, intel: bool) -> String {
     let version = gl.version();
     let version_string = unsafe { gl.get_parameter_string(glow::VERSION) };
     let renderer = unsafe { gl.get_parameter_string(glow::RENDERER) };
@@ -64,18 +66,19 @@ pub(super) fn gl_info(gl: &glow::Context, vendor: &str, intel: bool) {
     } else {
         "OpenGL"
     };
-    info!(
-        "[GL] Version: {kind} {}.{}.{} / {vendor} / {renderer} / {version_string}",
+    let description = format!(
+        "{kind} {}.{}.{} / {vendor} / {renderer} / {version_string}",
         version.major,
         version.minor,
         version.revision.unwrap_or(0)
     );
+    info!("[GL] Version: {description}");
     info!("[GL] Max texture size: {max_texture}");
     info!(
         "[GL] Using OpenGL {} API.",
-        if version.major >= 3 { 3 } else { 2 }
+        if gl.gl30() { 3 } else { 2 }
     );
-    if version.major < 3 {
+    if !gl.gl30() {
         if intel {
             warn!(
                 "[GL] Intel GPU detected on previous launch. Due to memory corruption issues, OpenGL 3 support has been disabled for Intel GPUs. See issue #11041."
@@ -91,4 +94,5 @@ pub(super) fn gl_info(gl: &glow::Context, vendor: &str, intel: bool) {
             "[GL] Your maximum texture size is below the recommended minimum of 4096. This will cause severe performance issues."
         );
     }
+    description
 }

@@ -27,6 +27,7 @@ pub struct ServiceRuntime<S: GameService> {
     pub achievements: AchievementBook,
     pub units_built: HashSet<String>,
     pub blocks_built: HashSet<String>,
+    pub frame_id: u64,
 }
 
 impl<S: GameService> ServiceRuntime<S> {
@@ -40,6 +41,7 @@ impl<S: GameService> ServiceRuntime<S> {
             achievements: AchievementBook::default(),
             units_built: settings.get_json("units-built", HashSet::new),
             blocks_built: settings.get_json("blocks-built", HashSet::new),
+            frame_id: 0,
         }
     }
 
@@ -131,18 +133,57 @@ impl<S: GameService> ServiceRuntime<S> {
                 .units_built
                 .insert(unit_types[&unit.type_id].name.clone())
             {
-                let count = unit_types
-                    .values()
-                    .filter(|definition| {
-                        self.units_built.contains(&definition.name) && !definition.is_hidden()
-                    })
-                    .count() as i32;
-                self.max_stat(SStat::UnitTypesBuilt, count, context);
-                self.save(settings)?;
+                self.save_unit_types(unit_types, settings, context)?;
             }
             if Self::is_t5(unit) {
                 self.complete(Achievement::BuildT5, context);
             }
+        }
+        Ok(())
+    }
+
+    fn save_unit_types(
+        &mut self,
+        unit_types: &BTreeMap<ContentId, Arc<UnitType>>,
+        settings: &mut Settings,
+        context: &AchievementContext<'_>,
+    ) -> io::Result<()> {
+        let count = unit_types
+            .values()
+            .filter(|definition| {
+                self.units_built.contains(&definition.name) && !definition.is_hidden()
+            })
+            .count() as i32;
+        self.max_stat(SStat::UnitTypesBuilt, count, context);
+        self.save(settings)
+    }
+
+    /// GameService waits two app posts after SaveLoadEvent for TeamData's type cache.
+    pub fn save_loaded(
+        &mut self,
+        state: &GameState,
+        units: &UnitWorld,
+        settings: &mut Settings,
+        context: &AchievementContext<'_>,
+    ) -> io::Result<()> {
+        if !state.is_campaign() {
+            return Ok(());
+        }
+        let mut added = false;
+        let team = state.teams.get(state.rules.default_team);
+        for (&type_id, definition) in &units.unit_types {
+            if team
+                .and_then(|data| data.unit_cache(type_id))
+                .is_some_and(|group| !group.is_empty())
+            {
+                if Self::is_t5_type(type_id) {
+                    self.complete(Achievement::BuildT5, context);
+                }
+                added |= self.units_built.insert(definition.name.clone());
+            }
+        }
+        if added {
+            self.save_unit_types(&units.unit_types, settings, context)?;
         }
         Ok(())
     }
@@ -155,8 +196,12 @@ impl<S: GameService> ServiceRuntime<S> {
     }
 
     pub(crate) fn is_t5(unit: &Unit) -> bool {
+        Self::is_t5_type(unit.type_id)
+    }
+
+    fn is_t5_type(type_id: ContentId) -> bool {
         matches!(
-            unit.type_id,
+            type_id,
             UnitTypes::OMURA
                 | UnitTypes::REIGN
                 | UnitTypes::TOXOPID
@@ -409,12 +454,9 @@ impl<S: GameService> ServiceRuntime<S> {
                 break;
             }
         }
-        for graph in world
-            .logistics
-            .graphs
-            .values()
-            .filter(|graph| graph.updater_active)
-        {
+        let group = &world.logistics.power_graph_group;
+        for index in 0..group.size() {
+            let graph = world.power_graph(group.index(index));
             if graph.all.len() > 1
                 && PowerWorld::building(world, &graph.all[0]).team == player_team
                 && graph.has_power_balance_samples()

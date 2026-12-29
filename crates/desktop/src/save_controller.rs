@@ -8,9 +8,13 @@
 // Source: core/src/mindustry/core/Control.java (playMap)
 // Source: desktop/src/mindustry/desktop/DesktopLauncher.java
 //! Application-thread save commands. SaveRuntime alone borrows the canonical Logic.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use crate::native_file_dialog::NativeFileDialog;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use crate::platform::PlatformRequest;
 use crate::{
     asset_runtime::NativeAssetRuntime, campaign_context::DesktopCampaignHooks,
-    native_file_dialog::NativeFileDialog, ui_actions::NativeUiFileRequest,
+    ui_actions::NativeUiFileRequest,
 };
 use mindustry::{
     arc::math::Vec2,
@@ -54,7 +58,11 @@ enum NativeFilePurpose {
 #[derive(Default)]
 pub(super) struct NativeFileQueue {
     requests: VecDeque<(FileChooserRequest, NativeFilePurpose)>,
-    active: Option<(NativeFileDialog, NativeFilePurpose)>,
+    active: Option<(FileChooserRequest, NativeFilePurpose)>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    worker: Option<NativeFileDialog>,
+    #[cfg(target_os = "android")]
+    legacy: bool,
 }
 
 struct NativeSavePreviews<'a> {
@@ -117,15 +125,20 @@ impl super::Application {
         });
         let mut camera_position = Vec2::new(self.camera.x, self.camera.y);
         let result = {
-            let mut native_assets = self.native.as_mut().map(|native| NativeAssetRuntime {
-                owner: self.logic.state.data.clone(),
-                renderer: &mut native.renderer,
-                audio: self.audio.as_mut(),
-                bundle: &mut self.ui.bundle,
-                state: &mut self.native_assets,
-                linear,
-            });
+            let (mut native_assets, script_bundle) = match self.native.as_mut() {
+                Some(native) => (Some(NativeAssetRuntime {
+                    owner: self.logic.state.data.clone(),
+                    renderer: &mut native.renderer,
+                    audio: self.audio.as_mut(),
+                    bundle: &mut self.ui.bundle,
+                    state: &mut self.native_assets,
+                    linear,
+                }), None),
+                None => (None, Some(&self.ui.bundle)),
+            };
             let mut hooks = DesktopCampaignHooks {
+                script_runtime: self.scripts.as_mut(),
+                script_bundle,
                 planets: &mut self.planets,
                 presets: &mut self.sector_presets,
                 tech_tree: &self.tech_tree,
@@ -142,7 +155,7 @@ impl super::Application {
                 runtime_events: &self.simulation_events,
                 service: self.service.as_mut(),
                 achievement: mindustry::service::AchievementContext {
-                    console_shown: self.ui.menu.console_shown,
+                    console_shown: self.ui.menu.console_shown(),
                     username: &self.os_username,
                 },
                 blocks: &mut self.blocks,
@@ -420,6 +433,7 @@ impl super::Application {
                 };
                 editor.resume_editing(&mut logic.world, &mut access, &mut frame)
             })?;
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             self.editor_presence_shown();
             return Ok(());
         }
@@ -467,110 +481,120 @@ impl super::Application {
         mode: Gamemode,
         edited_rules: Option<Rules>,
     ) -> io::Result<()> {
-        let map = mindustry::io::map_io::read_map_info(path, &self.logic.world, &self.content)?;
+        let selected = self.ui.custom.play.last_map.as_ref()
+            .filter(|map| map.file == path)
+            .or_else(|| self.ui.custom.list.maps.iter().find(|map| map.file == path));
+        let map = match selected {
+            Some(map) => map.clone(),
+            None => mindustry::io::map_io::read_map_info(path, &self.logic.world, &self.content)?,
+        };
         let mut rules = match edited_rules {
             Some(rules) => rules,
             None => map
-                .apply_rules(mode, &self.content, &mut self.waves)
+                .apply_rules(mode, &self.content, &mut self.waves, &mut self.logic.state.rules.teams)
                 .map_err(io::Error::other)?,
         };
         // Control.playMap resets before World.loadMap; SaveIO's stream overload
         // performs a second reset inside World's exception boundary.
         self.with_save_runtime(|runtime| runtime.reset_game())?;
-        let result = self.with_save_runtime(|runtime| {
-            runtime.is_map = true;
-            runtime.load_with_filter(path, &mut |_, logic, registry, hooks, resources| {
-                hooks.with_runtime_services(logic, registry, resources, &mut |logic, services| {
-                    let default_team = logic.state.rules.default_team;
-                    let wave_team = logic.state.rules.wave_team;
-                    let mut frame = mindustry::core::runtime_context::UnitFrameContext {
-                        state: &mut logic.state,
-                        paths: &mut logic.pathfinder,
-                        fog: &mut logic.fog,
-                        players: &mut logic.players,
-                        effects: &mut logic.effects,
-                        spawner: &mut logic.spawner,
-                        unit_physics: &mut logic.physics,
-                        services,
-                    };
-                    map.apply_filters(
-                        &mut logic.world,
-                        &mut logic.combat,
-                        &mut mindustry::entities::UnitCombatAccess::new(&mut logic.units),
-                        &mut frame,
-                        registry,
-                        default_team,
-                        wave_team,
-                        |filter, world, combat, access, frame| {
-                            mindustry::world::blocks::logic::runtime::LogicRuntime::run_map_filter(
-                                filter,
-                                world,
-                                &mut *access.world,
-                                combat,
-                                &mut logic.weather,
-                                frame,
-                                1.0,
-                            )
-                            .map(|_| ())
-                            .map_err(|error| error.to_string())
-                        },
-                    )
-                    .map_err(io::Error::other)
-                })
-            })?;
-            Ok(())
-        });
-        match result {
-            Ok(()) => {
-                self.logic.state.map = map;
-                self.logic.world.set_invalid_map(false);
-                let message =
-                    if !rules.pvp && self.logic.state.teams.cores(rules.default_team).is_empty() {
-                        let team = Team::get(i32::from(rules.default_team));
-                        Some(self.ui.bundle.format(
-                            "map.nospawn",
-                            &[&team.colored_name(team.localized(&self.ui.bundle))],
-                        ))
-                    } else if rules.pvp {
-                        let active = self
-                            .logic
-                            .state
-                            .teams
-                            .get_active(&self.logic.state.rules)
-                            .to_vec();
-                        (active
-                            .into_iter()
-                            .filter(|team| !self.logic.state.teams.cores(*team).is_empty())
-                            .count()
-                            < 2)
-                        .then(|| "@map.nospawn.pvp".to_owned())
-                    } else if rules.attack_mode
-                        && self.logic.state.teams.cores(rules.wave_team).is_empty()
-                    {
-                        let team = Team::get(i32::from(rules.wave_team));
-                        Some(self.ui.bundle.format(
-                            "map.nospawn.attack",
-                            &[&team.colored_name(team.localized(&self.ui.bundle))],
-                        ))
-                    } else {
-                        None
-                    };
-                if let Some(message) = message {
+        if let Some(loader) = self.logic.world.map_loader(&map) {
+            self.with_save_runtime(|runtime| loader(runtime))?;
+        } else {
+            let result = self.with_save_runtime(|runtime| {
+                runtime.is_map = true;
+                runtime.load_with_filter(path, &mut |_, logic, registry, hooks, resources| {
+                    hooks.with_runtime_services(logic, registry, resources, &mut |logic, services| {
+                        let default_team = logic.state.rules.default_team;
+                        let wave_team = logic.state.rules.wave_team;
+                        let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                            state: &mut logic.state,
+                            paths: &mut logic.pathfinder,
+                            fog: &mut logic.fog,
+                            players: &mut logic.players,
+                            effects: &mut logic.effects,
+                            spawner: &mut logic.spawner,
+                            unit_physics: &mut logic.physics,
+                            services,
+                        };
+                        map.apply_filters(
+                            &mut logic.world,
+                            &mut logic.combat,
+                            &mut mindustry::entities::UnitCombatAccess::new(&mut logic.units),
+                            &mut frame,
+                            registry,
+                            default_team,
+                            wave_team,
+                            |filter, world, combat, access, frame| {
+                                mindustry::world::blocks::logic::runtime::LogicRuntime::run_map_filter(
+                                    filter,
+                                    world,
+                                    &mut *access.world,
+                                    combat,
+                                    &mut logic.weather,
+                                    frame,
+                                    1.0,
+                                )
+                                .map(|_| ())
+                                .map_err(|error| error.to_string())
+                            },
+                        )
+                        .map_err(io::Error::other)
+                    })
+                })?;
+                Ok(())
+            });
+            match result {
+                Ok(()) => {
+                    self.logic.state.map = map;
+                    self.logic.world.set_invalid_map(false);
+                    let message =
+                        if !rules.pvp && self.logic.state.teams.cores(rules.default_team).is_empty() {
+                            let team = Team::get(i32::from(rules.default_team));
+                            Some(self.ui.bundle.format(
+                                "map.nospawn",
+                                &[&team.colored_name(team.localized(&self.ui.bundle))],
+                            ))
+                        } else if rules.pvp {
+                            let active = self
+                                .logic
+                                .state
+                                .teams
+                                .get_active(&self.logic.state.rules)
+                                .to_vec();
+                            (active
+                                .into_iter()
+                                .filter(|team| !self.logic.state.teams.cores(*team).is_empty())
+                                .count()
+                                < 2)
+                            .then(|| "@map.nospawn.pvp".to_owned())
+                        } else if rules.attack_mode
+                            && self.logic.state.teams.cores(self.logic.state.rules.wave_team).is_empty()
+                        {
+                            let team = Team::get(i32::from(rules.wave_team));
+                            Some(self.ui.bundle.format(
+                                "map.nospawn.attack",
+                                &[&team.colored_name(team.localized(&self.ui.bundle))],
+                            ))
+                        } else {
+                            None
+                        };
+                    if let Some(message) = message {
+                        self.logic.world.set_invalid_map(true);
+                        self.ui.show_error_message(message);
+                    }
+                }
+                Err(error) => {
+                    crate::native_log::error!("{error}");
+                    self.ui.show_error_message("@map.invalid");
                     self.logic.world.set_invalid_map(true);
-                    self.ui.show_error_message(message);
+                    self.logic.world.set_generating(false);
                 }
             }
-            Err(error) => {
-                crate::native_log::error!("{error}");
-                self.ui.show_error_message("@map.invalid");
-                self.logic.world.set_invalid_map(true);
-                self.logic.world.set_generating(false);
+            if self.logic.world.is_invalid_map() {
+                self.logic.world.app_tasks.post(
+                    mindustry::entities::application_tasks::ApplicationTask::SetState(State::Menu),
+                );
             }
-        }
-        if self.logic.world.is_invalid_map() {
-            self.logic.world.app_tasks.post(
-                mindustry::entities::application_tasks::ApplicationTask::SetState(State::Menu),
-            );
         }
         let old_rules = std::mem::replace(&mut self.logic.state.rules, Rules::default());
         rules.retain_content_fields(old_rules, |content| {
@@ -580,11 +604,7 @@ impl super::Application {
         rules.editor = false;
         self.logic.state.rules = rules;
         self.logic.world.default_team = self.logic.state.rules.default_team;
-        self.with_save_runtime(|runtime| {
-            runtime
-                .hooks
-                .rules_load_event(runtime.logic, runtime.registry, false)
-        })
+        self.with_save_runtime(|runtime| runtime.fire_rules_load(false))
     }
 
     /// Saves.update: playtime first, then autosave using scalar settings snapshots.
@@ -695,67 +715,147 @@ impl super::Application {
     }
 
     fn start_next_native_file(&mut self) -> io::Result<()> {
-        if self.native_files.active.is_none() {
-            if let Some((request, purpose)) = self.native_files.requests.pop_front() {
-                let home = PathBuf::from(
-                    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-                        .expect("Desktop user home directory"),
-                );
-                let last = FileChooserDialog::last_directory(&self.ui.settings.settings, &home);
-                self.native_files.active =
-                    Some((NativeFileDialog::launch(request, last)?, purpose));
+        if self.native_files.active.is_some() {
+            return Ok(());
+        }
+        let Some((request, purpose)) = self.native_files.requests.pop_front() else {
+            return Ok(());
+        };
+        self.native_files.active = Some((request.clone(), purpose));
+
+        #[cfg(target_os = "ios")]
+        if let Some(name) = &request.export_name {
+            let path = FileChooser::ios_export_path(
+                &self.ui.settings.settings.get_data_directory(),
+                name,
+                &request.extensions[0],
+            );
+            return self.platform_file_result(Ok(vec![path]));
+        }
+        #[cfg(target_os = "android")]
+        {
+            self.native_files.legacy = false;
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.platform.request(PlatformRequest::Choose(request));
+
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let home = std::env::home_dir().expect("Desktop user home directory");
+            let last = FileChooserDialog::last_directory(&self.ui.settings.settings, &home);
+            match NativeFileDialog::launch(request.clone(), last) {
+                Ok(worker) => self.native_files.worker = Some(worker),
+                Err(error) => {
+                    crate::native_log::error!("Failed to execute native file chooser: {error}");
+                    self.show_legacy_file_chooser(&request, home)?;
+                }
             }
         }
         Ok(())
     }
 
-    pub(super) fn poll_native_files(&mut self) -> io::Result<()> {
-        if self
-            .native_files
-            .active
-            .as_ref()
-            .is_some_and(|(dialog, _)| dialog.is_finished())
+    /// Android's pre-SAF launcher calls this after permission is granted.
+    /// DesktopLauncher uses the same dialog if the native chooser failed to run.
+    pub fn show_legacy_file_chooser(
+        &mut self,
+        request: &FileChooserRequest,
+        home: PathBuf,
+    ) -> io::Result<()> {
+        #[cfg(target_os = "android")]
         {
-            let (dialog, purpose) = self.native_files.active.take().unwrap();
-            let selection = dialog
-                .finish()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-            match selection {
-                Some(selection) => {
+            self.native_files.legacy = true;
+        }
+        self.ui.show_file_chooser(request.clone(), home);
+        Ok(())
+    }
+
+    pub(super) fn poll_native_files(&mut self) -> io::Result<()> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if self.native_files.worker.as_ref().is_some_and(NativeFileDialog::is_finished) {
+            let dialog = self.native_files.worker.take().unwrap();
+            match dialog.finish() {
+                Ok(Some(selection)) => {
                     FileChooserDialog::set_last_directory(
                         &mut self.ui.settings.settings,
                         &selection.last_directory,
                     );
-                    match purpose {
-                        NativeFilePurpose::Ui(purpose) => {
-                            if let Err(error) =
-                                self.complete_native_ui_file(purpose, selection.files)
-                            {
-                                crate::native_log::error!("{error}");
-                                self.ui.show_error_message(error.to_string());
-                            }
-                        }
-                        NativeFilePurpose::Save { kind, command } => {
-                            self.complete_native_save_file(kind, command, selection.files);
-                        }
-                        NativeFilePurpose::Canvas(purpose) => {
-                            if let Err(error) =
-                                self.complete_native_canvas_file(purpose, selection.files)
-                            {
-                                crate::native_log::error!("{error}");
-                                self.ui.show_error_message(error.to_string());
-                            }
-                        }
-                    }
+                    self.platform_file_result(Ok(selection.files))?;
                 }
-                None => match purpose {
-                    NativeFilePurpose::Ui(purpose) => self.native_ui_file_cancelled(purpose),
-                    NativeFilePurpose::Save { kind, .. } => self.ui.save_command_failed(kind),
-                    NativeFilePurpose::Canvas(_) => {}
-                },
+                Ok(None) => self.platform_file_result(Ok(Vec::new()))?,
+                Err(error) => {
+                    crate::native_log::error!("Failed to execute native file chooser: {error:?}");
+                    let request = self.native_files.active.as_ref().unwrap().0.clone();
+                    let home = std::env::home_dir().expect("Desktop user home directory");
+                    self.show_legacy_file_chooser(&request, home)?;
+                }
             }
         }
         self.start_next_native_file()
+    }
+
+    /// A cancelled native picker has no files. No chooser is reopened on cancellation.
+    pub fn platform_file_result(&mut self, result: io::Result<Vec<PathBuf>>) -> io::Result<()> {
+        let files = match result {
+            Ok(files) => files,
+            Err(error) => {
+                crate::native_log::error!("{error}");
+                self.ui.show_exception("", &error);
+                Vec::new()
+            }
+        };
+        if files.is_empty() {
+            let (_, purpose) = self.native_files.active.take().unwrap();
+            match purpose {
+                NativeFilePurpose::Ui(purpose) => self.native_ui_file_cancelled(purpose),
+                NativeFilePurpose::Save { kind, .. } => self.ui.save_command_failed(kind),
+                NativeFilePurpose::Canvas(_) => {}
+            }
+            return self.start_next_native_file();
+        }
+
+        let (request, _) = self.native_files.active.as_ref().unwrap();
+        let files = request.handle_choose_result(files);
+        if request.export_name.is_some() {
+            // Keep the request active until the scheduled writer has actually run.
+            self.load_and("@loading", move |app| {
+                app.complete_native_file(files);
+                Ok(())
+            });
+            Ok(())
+        } else {
+            self.complete_native_file(files);
+            self.start_next_native_file()
+        }
+    }
+
+    fn complete_native_file(&mut self, files: Vec<PathBuf>) {
+        let (request, purpose) = self.native_files.active.take().unwrap();
+        #[cfg(target_os = "android")]
+        let output = (!request.open && !self.native_files.legacy).then(|| files[0].clone());
+        #[cfg(target_os = "ios")]
+        let output = (!request.open).then(|| files[0].clone());
+        let result = match purpose {
+            NativeFilePurpose::Ui(purpose) => self.complete_native_ui_file(purpose, files),
+            NativeFilePurpose::Save { kind, command } => self
+                .complete_native_save_file(kind, command, files)
+                .map_err(Box::<dyn std::error::Error>::from),
+            NativeFilePurpose::Canvas(purpose) => self.complete_native_canvas_file(purpose, files),
+        };
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if let Some(path) = output {
+            self.platform.request(PlatformRequest::FileWritten {
+                path,
+                success: result.is_ok(),
+            });
+        }
+        if let Err(error) = result {
+            crate::native_log::error!("{error}");
+            if request.export_name.is_some() {
+                self.ui.show_exception("", error.as_ref());
+            } else {
+                self.ui.show_error_message(error.to_string());
+            }
+        }
     }
 
     fn complete_native_save_file(
@@ -763,7 +863,7 @@ impl super::Application {
         kind: SaveDialogKind,
         command: SaveDialogCommand,
         files: Vec<PathBuf>,
-    ) {
+    ) -> io::Result<()> {
         match command {
             SaveDialogCommand::Import => {
                 for file in files {
@@ -809,17 +909,15 @@ impl super::Application {
                         self.with_save_runtime(|runtime| runtime.write(&target, &options))
                     }
                 };
-                match result {
-                    Ok(()) => self.ui.save_command_completed(kind, &command),
-                    Err(error) => {
-                        crate::native_log::error!("{error}");
-                        self.ui.save_command_failed(kind);
-                        self.ui.show_error_message(error.to_string());
-                    }
+                if result.is_err() {
+                    self.ui.save_command_failed(kind);
                 }
+                result?;
+                self.ui.save_command_completed(kind, &command);
             }
             _ => unreachable!("Only import/export commands launch a save chooser"),
         }
+        Ok(())
     }
 
     pub(super) fn clear_game_saves(&mut self) -> io::Result<()> {

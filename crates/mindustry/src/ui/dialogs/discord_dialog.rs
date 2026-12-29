@@ -1,17 +1,21 @@
 // Source: core/src/mindustry/ui/dialogs/DiscordDialog.java
+// Source: Arc/arc-core/src/arc/scene/ui/Dialog.java
 use crate::graphics::draw::{DrawList, FontKind, align};
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
-    element::{Bounds, WHITE, rgba},
+    element::{Bounds, TextMetrics, WHITE, rgba},
     fonts::icon_code,
+    fragments::menu_fragment::draw_button_label,
+    menu_builder::MenuAssetSource,
 };
 
 pub const DISCORD_URL: &str = "https://discord.gg/mindustry";
 #[derive(Default)]
 pub struct DiscordDialog {
     pub shown: bool,
-    width: f32,
-    height: f32,
+    stage: Bounds,
+    panel: Bounds,
+    card: Bounds,
     scale: f32,
     pointer: [f32; 2],
     pressed: Option<usize>,
@@ -22,15 +26,39 @@ impl DiscordDialog {
         self.pressed = None;
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
-        self.width = width;
-        self.height = height;
+        self.stage = Bounds::new(0.0, 0.0, width, height);
         self.scale = scale;
         self.pressed = None;
     }
+    pub fn prepare(
+        &mut self,
+        scene: Bounds,
+        metrics: &impl TextMetrics,
+        atlas: &impl MenuAssetSource,
+    ) {
+        let s = self.scale;
+        let [left, right, top, bottom] = atlas.drawable_padding("window-empty").map(|p| p * s);
+        // Even the empty title takes one line. Dialog adds 3 on either side
+        // of each row; the content has margin 12 and the card has pad 10.
+        let width = 570.0 * s + left + right;
+        let height = 182.0 * s + metrics.line_height(FontKind::Default, s) + top + bottom;
+        self.panel = Bounds::new(
+            scene.x + ((scene.width - width) / 2.0).round(),
+            scene.y + ((scene.height - height) / 2.0).round(),
+            width,
+            height,
+        );
+        self.card = Bounds::new(
+            self.panel.x + left + 25.0 * s,
+            self.panel.y + bottom + 87.0 * s,
+            520.0 * s,
+            70.0 * s,
+        );
+    }
     fn button(&self, index: usize) -> Bounds {
         Bounds::new(
-            self.width / 2.0 - 85.0 * self.scale + (index as f32 - 1.0) * 176.0 * self.scale,
-            self.height / 2.0 - 77.0 * self.scale,
+            self.card.x + (index as f32 * 176.0 - 1.0) * self.scale,
+            self.card.y - 81.0 * self.scale,
             170.0 * self.scale,
             50.0 * self.scale,
         )
@@ -60,30 +88,24 @@ impl DiscordDialog {
         }
         Vec::new()
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+    pub fn draw(
+        &self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        atlas: &impl MenuAssetSource,
+    ) {
         let style = styles.get("defaultDialog");
-        style.drawable("stageBackground").unwrap().draw(
-            list,
-            Bounds::new(0.0, 0.0, self.width, self.height),
-            self.scale,
-            1.0,
-        );
-        let panel = Bounds::new(
-            self.width / 2.0 - 282.0 * self.scale,
-            self.height / 2.0 - 92.0 * self.scale,
-            564.0 * self.scale,
-            196.0 * self.scale,
-        );
+        style
+            .drawable("stageBackground")
+            .unwrap()
+            .draw(list, self.stage, self.scale, 1.0);
         style
             .drawable("background")
             .unwrap()
-            .draw(list, panel, self.scale, 1.0);
-        let card = Bounds::new(
-            self.width / 2.0 - 260.0 * self.scale,
-            self.height / 2.0 + 5.0 * self.scale,
-            520.0 * self.scale,
-            70.0 * self.scale,
-        );
+            .draw(list, self.panel, self.scale, 1.0);
+        let card = self.card;
         list.nine_patch("button", card.rect(), self.scale);
         list.color = rgba(0x7289daff);
         list.rect(
@@ -133,21 +155,16 @@ impl DiscordDialog {
                 .unwrap()
                 .draw(list, bounds, self.scale, 1.0);
             list.color = WHITE;
-            crate::ui::icon_draw::centered(
+            draw_button_label(
                 list,
-                icon_code(icon).unwrap(),
-                [bounds.x + 24.0 * self.scale, bounds.y + 25.0 * self.scale],
-            );
-            list.text_wrapped(
+                bounds,
+                icon_code(icon),
                 bundle.resolve(text),
-                [
-                    bounds.x + bounds.width / 2.0 + 15.0 * self.scale,
-                    bounds.y + bounds.height / 2.0,
-                ],
-                bounds.width - 48.0 * self.scale,
+                false,
+                true,
                 self.scale,
-                align::CENTER,
-                FontKind::Default,
+                metrics,
+                atlas,
             );
         }
         list.reset();

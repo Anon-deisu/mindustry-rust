@@ -1,13 +1,19 @@
 // Source: core/src/mindustry/ui/dialogs/FileChooserDialog.java
-//! Original in-game file chooser used only by the platform's documented native-dialog failure path.
+// Source: Arc/arc-core/src/arc/files/Fi.java (list, parent)
+//! In-game chooser for legacy Android storage and DesktopLauncher native-dialog failures.
+use super::network_widgets::{DialogFields, DialogFrame};
 use crate::ui::{
-    Bundle, Styles, UiInput,
-    element::{Bounds, WHITE},
+    Bundle, Styles, UiAction, UiInput,
+    element::{Bounds, TextMetrics, WHITE, ellipsis},
     file_chooser::FileChooserRequest,
-    fonts::icon_code,
+    fonts::{Cursor, icon_code},
+    menu_builder::MenuAssetSource,
 };
 use crate::{
-    arc::settings::{SettingValue, Settings},
+    arc::{
+        scene::ui::scroll_pane::ScrollPane,
+        settings::{SettingValue, Settings},
+    },
     graphics::draw::{DrawList, FontKind, align},
 };
 use std::{
@@ -51,7 +57,7 @@ impl FileHistory {
     }
 }
 struct Entry {
-    path: PathBuf,
+    name: String,
     directory: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,11 +66,18 @@ enum Hit {
     Back,
     Forward,
     Up,
+    Parent,
     Entry(usize),
     FileName,
     Cancel,
     Accept,
 }
+const NAV: [(Hit, &str); 4] = [
+    (Hit::Home, "home"),
+    (Hit::Back, "left"),
+    (Hit::Forward, "right"),
+    (Hit::Up, "upOpen"),
+];
 
 pub struct FileChooserDialog {
     pub shown: bool,
@@ -74,39 +87,29 @@ pub struct FileChooserDialog {
     home: PathBuf,
     history: FileHistory,
     entries: Vec<Entry>,
-    width: f32,
-    height: f32,
-    scale: f32,
-    scroll: f32,
-    pointer: [f32; 2],
+    frame: DialogFrame,
+    pane: ScrollPane,
+    rows: Bounds,
     pressed: Option<Hit>,
-    field_focus: bool,
+    field: DialogFields<1>,
 }
+
 impl FileChooserDialog {
-    pub fn new(
-        request: FileChooserRequest,
-        home: PathBuf,
-        settings: &Settings,
-    ) -> io::Result<Self> {
-        let directory = Self::last_directory(settings, &home);
-        let mut result = Self {
+    pub fn new(request: FileChooserRequest, home: PathBuf, settings: &Settings) -> Self {
+        Self {
             shown: false,
-            directory,
+            directory: Self::last_directory(settings, &home),
             file_name: String::new(),
             request,
             home,
             history: FileHistory::default(),
             entries: Vec::new(),
-            width: 0.0,
-            height: 0.0,
-            scale: 1.0,
-            scroll: 0.0,
-            pointer: [0.0, 0.0],
+            frame: DialogFrame::default(),
+            pane: ScrollPane::default(),
+            rows: Bounds::default(),
             pressed: None,
-            field_focus: false,
-        };
-        result.update_files(true)?;
-        Ok(result)
+            field: DialogFields::new([0]),
+        }
     }
     pub fn last_directory(settings: &Settings, home: &Path) -> PathBuf {
         let last = settings
@@ -121,181 +124,144 @@ impl FileChooserDialog {
             SettingValue::String(directory.to_string_lossy().into_owned()),
         );
     }
-    pub fn show(&mut self) -> io::Result<()> {
+    pub fn show(&mut self) {
         self.shown = true;
-        self.file_name.clear();
-        self.update_files(true)
+        self.setup_widgets();
     }
-    pub fn resize(&mut self, width: f32, height: f32, scale: f32) -> io::Result<()> {
-        self.width = width;
-        self.height = height;
-        self.scale = scale;
-        self.file_name.clear();
-        self.update_files(true)
+    pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        self.frame.resize(width, height, scale);
+        if self.shown {
+            self.setup_widgets();
+        }
     }
-    fn update_files(&mut self, push: bool) -> io::Result<()> {
+    fn setup_widgets(&mut self) {
+        self.file_name.clear();
+        self.field = DialogFields::new([0]);
+        self.field.fields[0].only_font_chars = false;
+        self.field.fields[0].disabled = self.request.open;
+        self.pressed = None;
+        self.pane = ScrollPane::default();
+        self.pane.set_overscroll(false, false);
+        self.update_files(true);
+    }
+    fn update_files(&mut self, push: bool) {
         if push {
             self.history.push(self.directory.clone());
         }
         self.entries.clear();
-        for entry in fs::read_dir(&self.directory)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            if name.to_string_lossy().starts_with('.') {
-                continue;
-            }
-            let path = entry.path();
-            let directory = path.is_dir();
-            if directory
-                || self.request.extensions.iter().any(|extension| {
-                    path.extension()
-                        .and_then(|value| value.to_str())
-                        .is_some_and(|value| extension.eq_ignore_ascii_case(value))
-                })
-            {
-                self.entries.push(Entry { path, directory });
+        // Fi.list(FileFilter) returns an empty array if File.list() is null.
+        if let Ok(entries) = fs::read_dir(&self.directory) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let path = entry.path();
+                let directory = path.is_dir();
+                if directory
+                    || self.request.extensions.iter().any(|extension| {
+                        path.extension()
+                            .and_then(|value| value.to_str())
+                            .is_some_and(|value| extension.eq_ignore_ascii_case(value))
+                    })
+                {
+                    self.entries.push(Entry { name, directory });
+                }
             }
         }
         self.entries.sort_by(|a, b| {
             b.directory.cmp(&a.directory).then_with(|| {
-                a.path
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
+                a.name
                     .to_lowercase()
                     .encode_utf16()
-                    .cmp(
-                        b.path
-                            .file_name()
-                            .unwrap()
-                            .to_string_lossy()
-                            .to_lowercase()
-                            .encode_utf16(),
-                    )
+                    .cmp(b.name.to_lowercase().encode_utf16())
             })
         });
-        self.scroll = 0.0;
+        self.pane.set_scroll_y(0.0);
         if self.request.open {
             self.file_name.clear();
         }
-        Ok(())
     }
-    fn change_directory(
-        &mut self,
-        directory: PathBuf,
-        push: bool,
-        settings: &mut Settings,
-    ) -> io::Result<()> {
+    fn change_directory(&mut self, directory: PathBuf, push: bool, settings: &mut Settings) {
         self.directory = directory;
         Self::set_last_directory(settings, &self.directory);
-        self.update_files(push)
-    }
-    fn pane(&self) -> Bounds {
-        Bounds::new(
-            13.0 * self.scale,
-            if self.request.open {
-                76.0 * self.scale
-            } else {
-                122.0 * self.scale
-            },
-            self.width - 36.0 * self.scale,
-            self.height
-                - if self.request.open {
-                    250.0 * self.scale
-                } else {
-                    296.0 * self.scale
-                },
-        )
+        self.update_files(push);
     }
     fn nav_button(&self, index: usize) -> Bounds {
+        let s = self.frame.scale;
+        let width = (self.frame.width - 20.0 * s) / 4.0;
         Bounds::new(
-            10.0 * self.scale + index as f32 * (self.width - 20.0 * self.scale) / 4.0,
-            self.height - 124.0 * self.scale,
-            (self.width - 20.0 * self.scale) / 4.0,
-            60.0 * self.scale,
+            10.0 * s + index as f32 * width,
+            self.frame.height - 124.0 * s,
+            width,
+            60.0 * s,
         )
     }
     fn entry_bounds(&self, index: usize) -> Bounds {
-        let pane = self.pane();
+        let s = self.frame.scale;
+        let offset = if index == 0 { 2.0 } else { 4.0 };
         Bounds::new(
-            pane.x,
-            pane.y + pane.height + self.scroll - (index + 1) as f32 * 50.0 * self.scale,
-            pane.width,
-            50.0 * self.scale,
+            self.rows.x + 5.0 * s,
+            self.rows.y + self.rows.height - ((index + 1) as f32 * 50.0 + offset) * s,
+            self.rows.width - 17.0 * s,
+            50.0 * s,
         )
     }
     fn bottom(&self, accept: bool) -> Bounds {
+        let s = self.frame.scale;
         Bounds::new(
             if accept {
-                self.width / 2.0
+                self.frame.width * 0.5
             } else {
-                10.0 * self.scale
+                10.0 * s
             },
-            8.0 * self.scale,
-            self.width / 2.0 - 10.0 * self.scale,
-            60.0 * self.scale,
+            8.0 * s,
+            self.frame.width * 0.5 - 10.0 * s,
+            60.0 * s,
         )
     }
-    fn file_field(&self) -> Bounds {
-        Bounds::new(
-            120.0 * self.scale,
-            76.0 * self.scale,
-            self.width - 140.0 * self.scale,
-            40.0 * self.scale,
-        )
-    }
-    fn can_accept(&self) -> bool {
-        if self.request.open {
-            let file = self.directory.join(&self.file_name);
-            file.exists() && !file.is_dir()
-        } else {
-            !self.file_name.replace(' ', "").is_empty()
+    fn enabled(&self, hit: Hit) -> bool {
+        match hit {
+            Hit::Back => self.history.can_back(),
+            Hit::Forward => self.history.can_forward(),
+            Hit::Accept if self.request.open => {
+                let file = self.directory.join(&self.file_name);
+                file.exists() && !file.is_dir()
+            }
+            Hit::Accept => self.file_name.chars().any(|c| c != ' '),
+            _ => true,
         }
     }
     fn hit(&self) -> Option<Hit> {
-        if self
-            .bottom(false)
-            .contains(self.pointer[0], self.pointer[1])
-        {
+        let [x, y] = self.frame.pointer;
+        if self.bottom(false).contains(x, y) {
             return Some(Hit::Cancel);
         }
-        if self.can_accept() && self.bottom(true).contains(self.pointer[0], self.pointer[1]) {
+        if self.bottom(true).contains(x, y) && self.enabled(Hit::Accept) {
             return Some(Hit::Accept);
         }
-        if !self.request.open && self.file_field().contains(self.pointer[0], self.pointer[1]) {
+        if !self.request.open && self.field.fields[0].bounds.contains(x, y) {
             return Some(Hit::FileName);
         }
-        for (index, hit) in [Hit::Home, Hit::Back, Hit::Forward, Hit::Up]
-            .into_iter()
-            .enumerate()
-        {
-            if (hit != Hit::Back || self.history.can_back())
-                && (hit != Hit::Forward || self.history.can_forward())
-                && self
-                    .nav_button(index)
-                    .contains(self.pointer[0], self.pointer[1])
-            {
+        for (index, (hit, _)) in NAV.into_iter().enumerate() {
+            if self.enabled(hit) && self.nav_button(index).contains(x, y) {
                 return Some(hit);
             }
         }
-        if self.pane().contains(self.pointer[0], self.pointer[1]) {
-            for index in 0..=self.entries.len() {
-                if self
-                    .entry_bounds(index)
-                    .contains(self.pointer[0], self.pointer[1])
-                {
-                    return Some(if index == 0 {
-                        Hit::Up
-                    } else {
-                        Hit::Entry(index - 1)
-                    });
+        if self.pane.area.contains(x, y) {
+            if self.entry_bounds(0).contains(x, y) {
+                return Some(Hit::Parent);
+            }
+            for index in 0..self.entries.len() {
+                if self.entry_bounds(index + 1).contains(x, y) {
+                    return Some(Hit::Entry(index));
                 }
             }
         }
         None
     }
     pub fn enter(&mut self) -> Option<PathBuf> {
-        if !self.can_accept() {
+        if !self.enabled(Hit::Accept) {
             return None;
         }
         self.shown = false;
@@ -305,117 +271,128 @@ impl FileChooserDialog {
         }
         Some(path)
     }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        self.field.focus_id(&[0])
+    }
+    pub fn cancel_native_repeat(&mut self, field: u64) {
+        self.field.cancel_native_repeat(field);
+    }
+    pub fn act(&mut self, delta: f32) {
+        self.pane.act(delta);
+    }
     pub fn input(
         &mut self,
         event: UiInput,
         settings: &mut Settings,
-    ) -> io::Result<Option<PathBuf>> {
+        metrics: &impl TextMetrics,
+        scroll_x: f32,
+    ) -> io::Result<(Vec<UiAction>, Option<PathBuf>)> {
+        let target = (self.hit() == Some(Hit::FileName)).then_some(0);
+        let changes = self
+            .field
+            .input(&[0], target, self.frame.pointer, &event, metrics)?;
+        if let Some((_, text)) = changes.changed {
+            self.file_name = text;
+        }
+        if changes.enter.is_some() || matches!(event, UiInput::KeyEnter) {
+            return Ok((changes.actions, self.enter()));
+        }
         match event {
-            UiInput::KeyEnter => return Ok(self.enter()),
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
+            UiInput::PointerMoved { x, y } => {
+                self.frame.pointer = [x, y];
+                if self.pane.drag([x, y]) {
+                    self.pressed = None;
+                }
+            }
             UiInput::KeyEscape => self.shown = false,
             UiInput::PointerDown => {
-                self.pressed = self.hit();
-                self.field_focus = self.pressed == Some(Hit::FileName);
+                self.pressed = if self.pane.press(self.frame.pointer, true) {
+                    None
+                } else {
+                    self.hit()
+                };
             }
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
-                if pressed == self.hit() {
+                if !self.pane.release(self.frame.pointer) && pressed == self.hit() {
                     match pressed {
                         Some(Hit::Cancel) => self.shown = false,
-                        Some(Hit::Accept) => return Ok(self.enter()),
-                        Some(Hit::Home) => {
-                            self.change_directory(self.home.clone(), true, settings)?
-                        }
-                        Some(Hit::Up) => {
-                            let parent = self
-                                .directory
-                                .parent()
-                                .unwrap_or(&self.directory)
-                                .to_owned();
-                            self.change_directory(parent, true, settings)?;
+                        Some(Hit::Accept) => return Ok((changes.actions, self.enter())),
+                        Some(Hit::Home) => self.change_directory(self.home.clone(), true, settings),
+                        Some(Hit::Up | Hit::Parent) => {
+                            self.directory.pop();
+                            // The toolbar up button does not persist lastDirectory.
+                            if pressed == Some(Hit::Parent) {
+                                Self::set_last_directory(settings, &self.directory);
+                            }
+                            self.update_files(true);
                         }
                         Some(Hit::Back) => {
                             let directory = self.history.back().unwrap().to_owned();
-                            self.change_directory(directory, false, settings)?;
+                            self.change_directory(directory, false, settings);
                         }
                         Some(Hit::Forward) => {
                             let directory = self.history.forward().unwrap().to_owned();
-                            self.change_directory(directory, false, settings)?;
+                            self.change_directory(directory, false, settings);
                         }
                         Some(Hit::Entry(index)) => {
                             let entry = &self.entries[index];
                             if entry.directory {
-                                let path = entry.path.clone();
-                                self.change_directory(path, true, settings)?;
+                                self.change_directory(
+                                    self.directory.join(&entry.name),
+                                    true,
+                                    settings,
+                                );
                             } else {
-                                self.file_name = entry
-                                    .path
-                                    .file_name()
-                                    .unwrap()
-                                    .to_string_lossy()
-                                    .into_owned();
+                                self.file_name.clone_from(&entry.name);
+                                self.field.fields[0].set_text(&self.file_name, metrics);
                             }
                         }
                         _ => {}
                     }
                 }
             }
-            UiInput::Scroll { amount } => {
-                let content = (self.entries.len() + 1) as f32 * 50.0 * self.scale;
-                self.scroll = (self.scroll + amount * 40.0 * self.scale)
-                    .clamp(0.0, (content - self.pane().height).max(0.0));
-            }
-            UiInput::Text(text) if self.field_focus && !self.request.open => self
-                .file_name
-                .extend(text.chars().filter(|character| !character.is_control())),
-            UiInput::KeyBackspace if self.field_focus && !self.request.open => {
-                self.file_name.pop();
-            }
+            UiInput::Scroll { amount } => self.pane.wheel(scroll_x, amount),
             _ => {}
         }
-        Ok(None)
+        Ok((changes.actions, None))
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
-        list.z = crate::graphics::Layer::MAX + 1.0;
-        styles
-            .get("defaultDialog")
-            .drawable("stageBackground")
-            .unwrap()
-            .draw(
-                list,
-                Bounds::new(0.0, 0.0, self.width, self.height),
-                self.scale,
-                1.0,
-            );
-        list.color = crate::graphics::Pal::ACCENT;
-        list.text(
-            &self.request.title,
-            [self.width / 2.0, self.height - 30.0 * self.scale],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
-        );
-        list.rect(
-            10.0 * self.scale,
-            self.height - 54.0 * self.scale,
-            self.width - 20.0 * self.scale,
-            3.0 * self.scale,
-        );
-        for (index, icon) in ["home", "left", "right", "upOpen"].into_iter().enumerate() {
-            let enabled = match index {
-                1 => self.history.can_back(),
-                2 => self.history.can_forward(),
-                _ => true,
-            };
+    fn state(&self, list: &mut DrawList, hit: Hit, bounds: Bounds, checked: bool) -> &'static str {
+        if !self.enabled(hit) {
+            return "disabled";
+        }
+        list.cursor_hit(bounds.rect(), Cursor::Hand);
+        if self.pressed == Some(hit) {
+            "down"
+        } else if checked {
+            "checked"
+        } else if bounds.contains(self.frame.pointer[0], self.frame.pointer[1]) {
+            "over"
+        } else {
+            "up"
+        }
+    }
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+        mobile: bool,
+    ) {
+        let s = self.frame.scale;
+        self.frame
+            .background(list, bundle, styles, &self.request.title);
+        for (index, (hit, icon)) in NAV.into_iter().enumerate() {
             let bounds = self.nav_button(index);
+            let state = self.state(list, hit, bounds, false);
             styles
                 .get("defaulti")
-                .drawable(if enabled { "up" } else { "disabled" })
+                .drawable(state)
                 .unwrap()
-                .draw(list, bounds, self.scale, 1.0);
-            list.color = if enabled {
+                .draw(list, bounds, s, 1.0);
+            list.color = if self.enabled(hit) {
                 WHITE
             } else {
                 crate::arc::graphics::Color::GRAY
@@ -423,126 +400,117 @@ impl FileChooserDialog {
             crate::ui::icon_draw::centered(
                 list,
                 icon_code(icon).unwrap(),
-                [bounds.x + bounds.width / 2.0, bounds.y + 30.0 * self.scale],
+                [bounds.x + bounds.width / 2.0, bounds.y + 30.0 * s],
             );
         }
-        list.color = WHITE;
-        list.push_clip([
-            10.0 * self.scale,
-            self.height - 168.0 * self.scale,
-            self.width - 20.0 * self.scale,
-            40.0 * self.scale,
-        ]);
-        list.text(
-            self.directory.to_string_lossy(),
-            [13.0 * self.scale, self.height - 148.0 * self.scale],
-            self.scale,
-            0.0,
-            align::LEFT,
-            FontKind::Default,
+
+        let bottom = if self.request.open { 68.0 } else { 110.0 } * s;
+        let pane = Bounds::new(
+            10.0 * s,
+            bottom,
+            self.frame.width - 20.0 * s,
+            self.nav_button(0).y - bottom,
         );
-        list.pop_clip();
-        list.push_clip(self.pane().rect());
+        let up = format!("..{}", self.directory.display());
+        let row_width = metrics.width(&up, FontKind::Default, s) + 60.0 * s;
+        let content_height = ((self.entries.len() + 1) as f32 * 50.0 + 4.0) * s;
+        let style = styles.get("defaultPane");
+        self.pane.set_style(style, assets, s);
+        self.rows = self.pane.layout(pane, [row_width, content_height]);
+        list.push_clip(self.pane.area.rect());
         for index in 0..=self.entries.len() {
             let bounds = self.entry_bounds(index);
-            let (name, icon, selected) = if index == 0 {
-                (format!("..{}", self.directory.display()), "upOpen", false)
+            if bounds.y + bounds.height <= self.pane.area.y
+                || bounds.y >= self.pane.area.y + self.pane.area.height
+            {
+                continue;
+            }
+            let (hit, name, icon, selected) = if index == 0 {
+                (Hit::Parent, up.clone(), "upOpen", false)
             } else {
                 let entry = &self.entries[index - 1];
-                let name = entry
-                    .path
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
-                let selected = name == self.file_name;
+                let name = ellipsis(
+                    &entry.name.replace('[', "[["),
+                    bounds.width - 43.0 * s,
+                    FontKind::Default,
+                    metrics,
+                    s,
+                );
                 (
-                    name.replace('[', "[["),
+                    Hit::Entry(index - 1),
+                    name,
                     if entry.directory {
                         "folder"
                     } else {
                         "fileText"
                     },
-                    selected,
+                    entry.name == self.file_name,
                 )
             };
-            let state = if selected {
-                "checked"
-            } else if bounds.contains(self.pointer[0], self.pointer[1]) {
-                "over"
-            } else {
-                "up"
-            };
+            let state = self.state(list, hit, bounds, selected);
             styles
                 .get("flatTogglet")
                 .drawable(state)
                 .unwrap()
-                .draw(list, bounds, self.scale, 1.0);
+                .draw(list, bounds, s, 1.0);
             list.color = WHITE;
             crate::ui::icon_draw::centered(
                 list,
                 icon_code(icon).unwrap(),
-                [bounds.x + 20.0 * self.scale, bounds.y + 25.0 * self.scale],
+                [bounds.x + 20.0 * s, bounds.y + 25.0 * s],
             );
             list.text(
                 name,
-                [bounds.x + 43.0 * self.scale, bounds.y + 25.0 * self.scale],
-                self.scale,
+                [bounds.x + 43.0 * s, bounds.y + 25.0 * s],
+                s,
                 0.0,
                 align::LEFT,
                 FontKind::Default,
             );
         }
         list.pop_clip();
+        self.pane.draw_bars(list, style, s, WHITE);
         if !self.request.open {
-            let field = self.file_field();
+            let label = bundle.resolve("@filename");
+            let x = 20.0 * s + metrics.width(label, FontKind::Default, s);
+            let bounds = Bounds::new(x, 70.0 * s, self.frame.width - 10.0 * s - x, 40.0 * s);
             list.color = WHITE;
             list.text(
-                bundle.resolve("@filename"),
-                [10.0 * self.scale, field.y + 20.0 * self.scale],
-                self.scale,
+                label,
+                [10.0 * s, bounds.y + 20.0 * s],
+                s,
                 0.0,
                 align::LEFT,
                 FontKind::Default,
             );
-            styles
-                .get("defaultField")
-                .drawable("background")
-                .unwrap()
-                .draw(list, field, self.scale, 1.0);
-            list.color = WHITE;
-            list.text(
-                &self.file_name,
-                [field.x + 4.0 * self.scale, field.y + 20.0 * self.scale],
-                self.scale,
-                0.0,
-                align::LEFT,
-                FontKind::Default,
-            );
+            self.field
+                .prepare(0, &self.file_name, bounds, s, mobile, metrics);
+            self.field.draw(0, list, styles, metrics, assets);
         }
-        for accept in [false, true] {
-            let bounds = self.bottom(accept);
-            let enabled = !accept || self.can_accept();
+        for hit in [Hit::Cancel, Hit::Accept] {
+            let bounds = self.bottom(hit == Hit::Accept);
+            let state = self.state(list, hit, bounds, false);
             styles
                 .get("defaultt")
-                .drawable(if enabled { "up" } else { "disabled" })
+                .drawable(state)
                 .unwrap()
-                .draw(list, bounds, self.scale, 1.0);
-            list.color = if enabled {
+                .draw(list, bounds, s, 1.0);
+            list.color = if self.enabled(hit) {
                 WHITE
             } else {
                 crate::arc::graphics::Color::GRAY
             };
+            let text = if hit == Hit::Cancel {
+                "@cancel"
+            } else if self.request.open {
+                "@load"
+            } else {
+                "@save"
+            };
             list.text(
-                bundle.resolve(if !accept {
-                    "@cancel"
-                } else if self.request.open {
-                    "@load"
-                } else {
-                    "@save"
-                }),
-                [bounds.x + bounds.width / 2.0, bounds.y + 30.0 * self.scale],
-                self.scale,
+                bundle.resolve(text),
+                [bounds.x + bounds.width / 2.0, bounds.y + 30.0 * s],
+                s,
                 0.0,
                 align::CENTER,
                 FontKind::Default,

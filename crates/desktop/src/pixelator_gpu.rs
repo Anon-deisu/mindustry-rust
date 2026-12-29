@@ -1,7 +1,9 @@
 // Source: core/src/mindustry/graphics/Pixelator.java
+// Source: core/src/mindustry/graphics/Shaders.java
+// Source: core/assets/shaders/screenspace.vert
 // Source: core/assets/shaders/screenspace.frag
 //! The real nearest-filtered Pixelator framebuffer and Layer.end blit.
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use std::error::Error;
 
 pub(super) struct PixelatorGpu {
@@ -14,42 +16,16 @@ pub(super) struct PixelatorGpu {
 }
 
 impl PixelatorGpu {
-    pub(super) fn new(gl: &glow::Context) -> Result<Self, Box<dyn Error>> {
+    pub(super) fn new(
+        gl: &glow::Context,
+        files: &mindustry::core::FileTree,
+    ) -> Result<Self, Box<dyn Error>> {
+        let vertex = std::fs::read_to_string(files.get("shaders/screenspace.vert"))?;
+        let fragment = std::fs::read_to_string(files.get("shaders/screenspace.frag"))?;
+        let program = crate::planet_gpu::program(gl, &vertex, &fragment, true)?;
         unsafe {
-            let program = gl.create_program()?;
-            let vertex = super::shader(
-                gl,
-                glow::VERTEX_SHADER,
-                r#"#version 330 core
-layout(location=0) in vec2 position;
-layout(location=1) in vec2 texture_coordinates;
-out vec2 uv;
-void main(){gl_Position=vec4(position,0.0,1.0);uv=texture_coordinates;}
-"#,
-            )?;
-            let fragment = super::shader(
-                gl,
-                glow::FRAGMENT_SHADER,
-                r#"#version 330 core
-uniform sampler2D image;
-in vec2 uv;
-out vec4 out_color;
-void main(){out_color=texture(image,uv);}
-"#,
-            )?;
-            gl.attach_shader(program, vertex);
-            gl.attach_shader(program, fragment);
-            gl.link_program(program);
-            if !gl.get_program_link_status(program) {
-                return Err(gl.get_program_info_log(program).into());
-            }
-            gl.detach_shader(program, vertex);
-            gl.detach_shader(program, fragment);
-            gl.delete_shader(vertex);
-            gl.delete_shader(fragment);
             gl.use_program(Some(program));
-            gl.uniform_1_i32(gl.get_uniform_location(program, "image").as_ref(), 0);
-
+            gl.uniform_1_i32(gl.get_uniform_location(program, "u_texture").as_ref(), 0);
             let vao = gl.create_vertex_array()?;
             gl.bind_vertex_array(Some(vao));
             let vertices = gl.create_buffer()?;

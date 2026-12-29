@@ -25,7 +25,7 @@ impl Default for DrawFade {
 }
 impl DrawBehavior for DrawFade {
     fn draw(&self, c: &DrawContext<'_>, r: &dyn RegionSource, d: &mut DrawList, _: &mut Rand) {
-        d.color.a = Mathf::absin(c.total_progress, self.scale, self.alpha) * c.warmup;
+        d.alpha(Mathf::absin(c.total_progress, self.scale, self.alpha) * c.warmup);
         sprite(
             d,
             &r.region(&format!("{}{}", c.block.name, self.suffix)),

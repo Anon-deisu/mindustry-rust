@@ -1,13 +1,21 @@
 // Source: core/src/mindustry/world/Build.java
 use crate::{
     ContentId, EntityId, TeamId,
-    arc::{graphics::Color, math::geom::Rect},
+    arc::{graphics::Color, math::{Mathf, geom::{Geometry, Rect}}},
     core::World,
     core::runtime_context::UnitFrameContext,
     ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess, UnitRef, UnitWorld, combat_world::CombatEvent},
     game::{GameState, Teams, fog_control::FogControl, team::DERELICT},
-    world::{Block, TILE_SIZE, blocks::construction_lifecycle, edges, meta::VisibilityContext},
+    world::{
+        Block, TILE_SIZE,
+        blocks::{
+            construct_block::{ConstructBlock, ConstructRuntime},
+            construction_lifecycle,
+            defense::block_unit_world::{resolve_building, resolve_building_mut},
+        },
+        edges, meta::VisibilityContext,
+    },
 };
 
 pub struct BuildContext<'a> {
@@ -139,7 +147,7 @@ impl Build {
                 if !unit.is_grounded() || units.unit_type(unit.type_id).allow_leg_step {
                     return false;
                 }
-                let size = (unit.hit_size * 0.66).min(7.8);
+                let size = Mathf::min(unit.hit_size * 0.66, 7.8);
                 bounds.overlaps(Rect::new(
                     unit.x - size / 2.0,
                     unit.y - size / 2.0,
@@ -168,13 +176,12 @@ impl Build {
             return result;
         }
         if let Some(result) = context.world.logistics.can_place_on(
-            context.world,
+            context,
             block,
             x,
             y,
             rotation,
             team,
-            &context.state.rules,
         ) {
             return result;
         }
@@ -230,7 +237,7 @@ impl Build {
         let block = world.resolve_block(reference);
         if !rules.editor
             && check_visible
-            && (!block.environment_buildable(Some(rules.planet), context.sun_id)
+            && (!block.environment_buildable(Some(state.get_planet()), context.sun_id)
                 || (!block.is_placeable(
                     rules,
                     Some(context.visibility),
@@ -325,7 +332,10 @@ impl Build {
                 };
                 let floor = world.floor(&check.floor).unwrap();
                 let old = world.resolve_block(&check.block);
-                let building = check.build_id().and_then(|id| world.buildings.get(&id));
+                let building = check
+                    .build
+                    .as_ref()
+                    .map(|build| world.resolve_building_ref(context.units, build, None));
                 let old_team = building.map_or(DERELICT, |b| b.team);
                 if (block.size == 2 && world.get_darkness(wx, wy, rules) >= 3.0)
                     || (rules.static_fog
@@ -355,9 +365,17 @@ impl Build {
                 {
                     return false;
                 }
-                let (cx, cy) = building.map_or((wx, wy), |b| (b.tile_x(), b.tile_y()));
+                let (cx, cy) = building.map_or((check.x as i32, check.y as i32), |b| {
+                    (b.tile_ref().x(), b.tile_ref().y())
+                });
                 let replacing =
                     Self::can_replace(world, block, old)
+                        // Building.canBeReplaced uses its creation block, which a
+                        // Tile.updateBlockReference patch deliberately leaves alone.
+                        || building.is_some_and(|build| {
+                            build.block != check.block
+                                && Self::can_replace(world, block, world.resolve_block(&build.block))
+                        })
                         || (reference == &check.block && team != DERELICT && old_team == DERELICT)
                         || building.is_some_and(|building| {
                             world.construction.states.get(&building.id).is_some_and(
@@ -407,31 +425,36 @@ impl Build {
         )
     }
     pub fn contacts_ground(world: &World, x: i32, y: i32, block: &Block) -> bool {
-        edges::get_edges(block.size).iter().any(|point| {
+        let ground = |point: &crate::arc::math::geom::Point2| {
             world
                 .tile(x + point.x, y + point.y)
                 .is_some_and(|tile| !world.floor(&tile.floor).unwrap().is_liquid)
-        })
+        };
+        if block.is_multiblock() {
+            edges::get_edges(block.size).iter().any(ground)
+        } else {
+            Geometry::D4.iter().any(ground)
+        }
     }
     pub fn contacts_shallows(world: &World, x: i32, y: i32, block: &Block) -> bool {
-        let mut positions = edges::get_edges(block.size);
-        if block.size > 1 {
-            positions.extend(edges::get_inside_edges(block.size));
-        } else {
-            positions.push(crate::arc::math::geom::Point2::new(0, 0));
-        }
-        positions.iter().any(|point| {
+        let shallow = |point: &crate::arc::math::geom::Point2| {
             world
                 .tile(x + point.x, y + point.y)
                 .is_some_and(|tile| !world.floor(&tile.floor).unwrap().is_deep())
-        })
+        };
+        if block.is_multiblock() {
+            edges::get_inside_edges(block.size).iter().any(shallow)
+                || edges::get_edges(block.size).iter().any(shallow)
+        } else {
+            Geometry::D4C.iter().any(shallow)
+        }
     }
     pub fn valid_break(context: &BuildContext<'_>, team: TeamId, x: i32, y: i32) -> bool {
-        Self::valid_break_with_rules(context.world, &context.state.rules, team, x, y)
+        Self::valid_break_with_state(context.world, context.state, team, x, y)
     }
-    pub fn valid_break_with_rules(
+    pub fn valid_break_with_state(
         world: &World,
-        rules: &crate::game::Rules,
+        state: &GameState,
         team: TeamId,
         x: i32,
         y: i32,
@@ -439,20 +462,18 @@ impl Build {
         let Some(tile) = world.tile(x, y) else {
             return false;
         };
+        let rules = &state.rules;
         let block = world.resolve_block(&tile.block);
+        let owner = tile.build_id().map_or(DERELICT, |id| world.buildings[&id].team);
         let allowed = world
             .logistics
-            .can_break(world, &tile.block, x, y, rules)
+            .can_break(&tile.block, owner, state)
             .or_else(|| world.processors.can_break(block, rules))
             .unwrap_or(true);
         tile.block != world.block_ref(crate::content::Blocks::AIR)
             && allowed
             && (tile.breakable(block) || rules.allow_environment_deconstruct)
-            && Teams::can_interact(
-                team,
-                tile.build_id()
-                    .map_or(DERELICT, |id| world.buildings[&id].team),
-            )
+            && Teams::can_interact(team, owner)
     }
 
     pub fn begin_break(
@@ -466,7 +487,6 @@ impl Build {
         frame: &mut UnitFrameContext<'_, '_>,
         mut detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<Option<EntityId>> {
-        use super::blocks::construct_block::ConstructRuntime;
         let valid = {
             let visibility = crate::core::logic::frame_build_visibility(world, frame);
             let environment =
@@ -477,17 +497,14 @@ impl Build {
             return Ok(None);
         }
         let tile = world.tile_building(x, y).unwrap();
-        let (x, y, previous, position) =
-            (tile.x as i32, tile.y as i32, tile.block.clone(), tile.pos());
+        let previous = tile.block.clone();
         let old = tile.build.clone();
-        let rotation = tile
-            .build_id()
-            .map_or(0, |id| world.buildings[&id].rotation);
-        let health_fraction = tile
-            .build_id()
-            .map_or(1.0, |id| world.buildings[&id].healthf());
+        let tile = tile.object_ref();
+        let (rotation, health_fraction) = old.as_ref().map_or((0, 1.0), |reference| {
+            let build = resolve_building(world, access, reference, detached.as_deref(), None);
+            (build.rotation, build.healthf())
+        });
         if world.resolve_block(&previous).instant_deconstruct {
-            let tile = world.tile_ref_at(position).unwrap();
             ConstructRuntime::deconstruct_finish_ref(
                 world,
                 &tile,
@@ -500,17 +517,19 @@ impl Build {
             )?;
             return Ok(None);
         }
+        let construction = ConstructBlock::get(world, world.resolve_block(&previous).size);
         if let Some(reference) = &old {
             construction_lifecycle::on_deconstructed(
                 world, combat, access, frame, reference, detached.as_deref_mut(),
             )?;
-            world.buildings.get_mut(&reference.id()).unwrap().dead = true;
+            let receiver = world.tile_build_ref(&tile).unwrap();
+            resolve_building_mut(world, access, &receiver, detached.as_deref_mut(), None).dead = true;
         }
         let previous_build = old.into_iter().collect();
         let id = ConstructRuntime::begin_deconstruct(
             world,
-            x,
-            y,
+            &tile,
+            construction,
             previous,
             team,
             rotation,
@@ -525,13 +544,12 @@ impl Build {
         construction_lifecycle::update_last_access(
             world, access, frame, &receiver, unit, detached.as_deref_mut(),
         );
-        let event_tile = world.buildings[&id].tile_ref().clone();
         frame.fire_combat_event(
             world,
             access,
             combat,
             &mut crate::game::event_type::BlockBuildBeginEvent {
-                tile: event_tile,
+                tile,
                 team,
                 unit: unit.cloned(),
                 breaking: true,
@@ -557,7 +575,6 @@ impl Build {
         frame: &mut UnitFrameContext<'_, '_>,
         mut detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<Option<EntityId>> {
-        use super::blocks::construct_block::ConstructRuntime;
         let valid = {
             let visibility = crate::core::logic::frame_build_visibility(world, frame);
             let environment =
@@ -578,29 +595,30 @@ impl Build {
             return Ok(None);
         }
         let original_tile = world.raw_tile(x, y).object_ref();
-        if let Some(existing) = world.build(x, y) {
+        if let Some(receiver) = world.tile_build_ref(&original_tile) {
+            let existing = resolve_building(world, access, &receiver, detached.as_deref(), None);
             let id = existing.id;
-            let receiver = existing.object_ref();
             if existing.team == team
-                && existing.block == result
+                && world.resolve_tile(&original_tile).block == result
                 && world.resolve_block(&result).quick_rotate
             {
-                let previous_rotation = existing.rotation;
                 construction_lifecycle::update_last_access(
                     world, access, frame, &receiver, unit, detached.as_deref_mut(),
                 );
-                let building = world.buildings.get_mut(&id).unwrap();
+                let building = resolve_building_mut(world, access, &receiver, detached.as_deref_mut(), None);
+                let previous_rotation = building.rotation;
                 building.rotation = rotation.rem_euclid(4);
                 world.update_building_proximity_ref(&receiver, combat, access, frame)?;
-                let building = world.buildings.get_mut(&id).unwrap();
+                let receiver = world.tile_build_ref(&original_tile).unwrap();
+                let building = resolve_building_mut(world, access, &receiver, detached.as_deref_mut(), None);
                 building.no_sleep();
-                let (bx, by) = (building.x, building.y);
+                let (bx, by, block) = (building.x, building.y, building.block.clone());
                 frame.emit_position_effect(
                     world,
                     "rotateBlock",
                     bx,
                     by,
-                    world.resolve_block(&result).size as f32,
+                    world.resolve_block(&block).size as f32,
                     Color::WHITE,
                 );
                 frame.fire_combat_event(
@@ -617,10 +635,12 @@ impl Build {
                     None,
                 )?;
                 if !frame.services.headless {
+                    let receiver = world.tile_build_ref(&original_tile).unwrap();
+                    let building = resolve_building(world, access, &receiver, detached.as_deref(), None);
                     combat.events.push(CombatEvent::Sound {
                         name: "blockRotate".into(),
-                        x: bx,
-                        y: by,
+                        x: building.x,
+                        y: building.y,
                         pitch: 1.0 + world.rng.range(0.1),
                         volume: 1.0,
                     });
@@ -629,11 +649,12 @@ impl Build {
             }
             if existing.team == DERELICT
                 && team != DERELICT
-                && existing.block == result
+                && world.resolve_tile(&original_tile).block == result
                 && world.resolve_block(&result).allow_derelict_repair
                 && frame.state.rules.derelict_repair
             {
-                world.buildings.get_mut(&id).unwrap().rotation = rotation.rem_euclid(4);
+                resolve_building_mut(world, access, &receiver, detached.as_deref_mut(), None)
+                    .rotation = rotation.rem_euclid(4);
                 construction_lifecycle::repair(
                     world, combat, access, frame, &receiver, team, detached.as_deref_mut(),
                 )?;
@@ -670,35 +691,31 @@ impl Build {
                 return Ok(Some(id));
             }
         }
-        let size = world.resolve_block(&result).size;
-        let offset = -(size - 1) / 2;
-        for dx in 0..size {
-            for dy in 0..size {
-                let tile = world.raw_tile(x + offset + dx, y + offset + dy);
-                if tile.block != world.block_ref(crate::content::Blocks::AIR)
-                    && world.resolve_block(&tile.block).always_replace
-                {
-                    let prop = world.resolve_block(&tile.block);
-                    frame.emit_position_effect(
-                        world,
-                        &prop.break_effect,
-                        tile.drawx(prop),
-                        tile.drawy(prop),
-                        prop.size as f32,
-                        prop.map_color,
-                    );
-                    world.set_block_with_detached(
-                        x + offset + dx,
-                        y + offset + dy,
-                        world.block_ref(crate::content::Blocks::AIR),
-                        DERELICT,
-                        0,
-                        combat,
-                        access,
-                        frame,
-                        detached.as_deref_mut(),
-                    )?;
-                }
+        let mut linked = world.resolve_tile(&original_tile).linked_tiles_as(world.resolve_block(&result));
+        while let Some(tile) = linked.next(world) {
+            if tile.block != world.block_ref(crate::content::Blocks::AIR)
+                && world.resolve_block(&tile.block).always_replace
+            {
+                let prop = world.resolve_block(&tile.block);
+                frame.emit_position_effect(
+                    world,
+                    &prop.break_effect,
+                    tile.drawx(prop),
+                    tile.drawy(prop),
+                    prop.size as f32,
+                    prop.map_color,
+                );
+                let out = tile.object_ref();
+                world.set_block_on_tile(
+                    &out,
+                    world.block_ref(crate::content::Blocks::AIR),
+                    DERELICT,
+                    0,
+                    combat,
+                    access,
+                    frame,
+                    detached.as_deref_mut(),
+                )?;
             }
         }
         if world.resolve_block(&result).instant_build {
@@ -736,25 +753,26 @@ impl Build {
                 detached.as_deref_mut(),
             );
         }
-        let previous = world.raw_tile(x, y).block.clone();
+        let previous = world.resolve_tile(&original_tile).block.clone();
+        let construction = ConstructBlock::get(world, world.resolve_block(&result).size);
         let next_items = construction_lifecycle::before_place_began(
             world, frame.state, &original_tile, &result,
         );
         let mut previous_ids = std::collections::BTreeSet::new();
         let mut previous_builds = Vec::new();
-        for dx in 0..size {
-            for dy in 0..size {
-                if let Some(building) = world.build(x + offset + dx, y + offset + dy) {
-                    if building.team == team && previous_ids.insert(building.id) {
-                        previous_builds.push(building.object_ref());
-                    }
+        let mut linked = world.resolve_tile(&original_tile).linked_tiles_as(world.resolve_block(&result));
+        while let Some(tile) = linked.next(world) {
+            if let Some(reference) = &tile.build {
+                let building = resolve_building(world, access, reference, detached.as_deref(), None);
+                if building.team == team && previous_ids.insert(building.id) {
+                    previous_builds.push(reference.clone());
                 }
             }
         }
         let id = ConstructRuntime::begin_construct(
             world,
-            x,
-            y,
+            &original_tile,
+            construction,
             result.clone(),
             team,
             rotation,
@@ -769,7 +787,7 @@ impl Build {
         construction_lifecycle::update_last_access(
             world, access, frame, &receiver, unit, detached.as_deref_mut(),
         );
-        let event_tile = world.buildings[&id].tile_ref().clone();
+        let event_tile = original_tile;
         frame.fire_combat_event(
             world,
             access,

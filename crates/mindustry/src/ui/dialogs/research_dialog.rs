@@ -4,12 +4,12 @@ use crate::{
     arc::{events::EventListener, graphics::Color, math::Interp, settings::Settings},
     content::{
         ContentRegistry, Planets, SectorPresets, TechNode,
-        runtime_context::RuntimeTechSaveContext,
+        runtime_context::{RuntimeTechSaveContext, UnlockableRef, unlockable_content_name},
         tech_tree::{TechNodeId, TechTree},
     },
-    core::{Logic, World, simulation_events::SimulationEvents},
-    ctype::{ContentType, ContentValue, RuntimeUnlockContext, UnlockableContent},
-    entities::{UnitWorld, application_tasks::ApplicationTask},
+    core::{Logic, simulation_events::SimulationEvents},
+    ctype::{ContentValue, RuntimeUnlockContext},
+    entities::application_tasks::ApplicationTask,
     game::{
         ObjectiveContext,
         event_type::{ResearchEvent, UnlockEvent},
@@ -39,31 +39,10 @@ pub struct CampaignView<'a> {
     pub tree: &'a TechTree,
     pub bundle: &'a Bundle,
 }
-pub fn campaign_content<'a>(
-    world: &'a World,
-    units: &'a UnitWorld,
-    weathers: &'a [crate::type_::Weather],
-    planets: &'a Planets,
-    presets: &'a SectorPresets,
-    content: &ContentValue,
-) -> &'a UnlockableContent {
-    let key = match content {
-        ContentValue::Block(reference) => return &world.resolve_block(reference).content,
-        ContentValue::Other(key) => key,
-    };
-    match key.content_type {
-        ContentType::Item => &world.items[key.id as usize].unlockable,
-        ContentType::Liquid => &world.liquids[key.id as usize].unlockable,
-        ContentType::Unit => &units.unit_types[&key.id].unlockable,
-        ContentType::Status => &units.status_effects[key.id as usize].unlockable,
-        ContentType::Weather => &weathers[key.id as usize].unlockable,
-        ContentType::Sector => &presets.all[key.id as usize].unlockable,
-        ContentType::Planet => &planets.all[key.id as usize].unlockable,
-        _ => panic!("Campaign tree content is not unlockable: {key:?}"),
-    }
-}
+pub use crate::content::runtime_context::unlockable_content_value as campaign_content;
+
 impl CampaignView<'_> {
-    pub fn content(&self, content: &ContentValue) -> &UnlockableContent {
+    pub fn content(&self, content: &ContentValue) -> UnlockableRef<'_> {
         campaign_content(
             &self.logic.world,
             &self.logic.units,
@@ -183,11 +162,18 @@ impl ObjectiveContext for CampaignView<'_> {
             .and_then(|node| self.tree.get(node).parent)
             .map(|parent| self.tree.get(parent).content.clone())
     }
-    fn content_localized_name(&self, content: &ContentValue) -> &str {
-        &self.content(content).localized_name
+    fn content_localized_name(&self, content: &ContentValue) -> String {
+        self.content(content).localized_name.clone()
     }
     fn content_name(&self, content: &ContentValue) -> &str {
-        &self.content(content).name
+        unlockable_content_name(
+            &self.logic.world,
+            &self.logic.units,
+            &self.logic.weather.definitions,
+            &self.planets.all,
+            &self.presets.all,
+            content,
+        )
     }
     fn sector_has_save(&self, preset: ContentId) -> bool {
         self.sector(self.presets.all[preset as usize].sector.unwrap())
@@ -409,6 +395,7 @@ enum Hit {
     Info(TechNodeId),
     Research(TechNodeId),
     Items,
+    ItemPane,
 }
 struct ViewNode {
     id: TechNodeId,
@@ -430,7 +417,6 @@ pub struct ResearchDialog {
     preferred_root: Option<TechNodeId>,
     items: ItemSeq,
     requirement_shine: Option<(Vec<bool>, f32)>,
-    item_header: Bounds,
     nodes: Vec<ViewNode>,
     bounds: Bounds,
     viewport: [f32; 2],
@@ -438,6 +424,7 @@ pub struct ResearchDialog {
     pointer: [f32; 2],
     pressed: Option<Hit>,
     drag_start: Option<[f32; 2]>,
+    pinch: super::planet_dialog::CampaignPinch,
     moved: bool,
     measured_description: Option<(TechNodeId, f32)>,
     measured_info_width: Option<(TechNodeId, f32)>,
@@ -461,7 +448,6 @@ impl Default for ResearchDialog {
             preferred_root: None,
             items: ItemSeq::new(0),
             requirement_shine: None,
-            item_header: Bounds::default(),
             nodes: Vec::new(),
             bounds: Bounds::default(),
             viewport: [0.0; 2],
@@ -469,6 +455,7 @@ impl Default for ResearchDialog {
             pointer: [0.0; 2],
             pressed: None,
             drag_start: None,
+            pinch: Default::default(),
             moved: false,
             measured_description: None,
             measured_info_width: None,
@@ -528,6 +515,7 @@ impl ResearchDialog {
             .or_else(|| view.logic.state.rules.sector.map(|sector| sector.planet))
             .and_then(|planet| view.planets.all[planet as usize].tech_tree);
         self.shown = true;
+        self.pinch = Default::default();
         self.select_tree = false;
         self.reveal_mobile_info = None;
         self.last_node = self
@@ -868,8 +856,11 @@ impl ResearchDialog {
         if self.show_tech_select(view) && self.title().contains(x, y) {
             return Some(Hit::RootSelect);
         }
-        if !view.logic.network_client && self.item_header.contains(x, y) {
+        if !view.logic.network_client && self.item_display.header.contains(x, y) {
             return Some(Hit::Items);
+        }
+        if !view.logic.network_client && self.item_display.pane_hit(self.pointer) {
+            return Some(Hit::ItemPane);
         }
         if let Some(id) = self.hover_node {
             let info = self.info_bounds(view, id);
@@ -891,6 +882,24 @@ impl ResearchDialog {
             .find(|node| node.visible && self.node_bounds(node).contains(x, y))
             .map(|node| Hit::Node(node.id))
     }
+    pub fn touch(
+        &mut self,
+        id: u64,
+        phase: crate::input::TouchPhase,
+        point: [f32; 2],
+        time_ns: u64,
+        accepts: bool,
+    ) {
+        if let Some((zoom, initial, distance)) =
+            self.pinch.update(id, phase, point, time_ns, accepts && !self.select_tree, self.zoom)
+        {
+            self.zoom = (distance / initial * zoom).clamp(0.25, 1.0);
+            self.clamp();
+        }
+        if self.pinch.active() || phase == crate::input::TouchPhase::Cancel {
+            self.moved = true;
+        }
+    }
     pub fn input(&mut self, event: UiInput, view: &CampaignView<'_>) -> Option<ResearchCommand> {
         match event {
             UiInput::KeyEscape => {
@@ -904,7 +913,10 @@ impl ResearchDialog {
             UiInput::PointerMoved { x, y } => {
                 let delta = [x - self.pointer[0], y - self.pointer[1]];
                 self.pointer = [x, y];
-                if let Some([start_x, start_y]) = self.drag_start {
+                if self.pressed == Some(Hit::ItemPane) && !self.pinch.active() {
+                    self.item_display.scroll.drag(self.pointer);
+                }
+                if let Some([start_x, start_y]) = self.drag_start && !self.pinch.active() {
                     // Arc's ElementGestureListener pans after leaving the tap rectangle.
                     self.moved |= (x - start_x).abs() >= 20.0 || (y - start_y).abs() >= 20.0;
                     if self.moved {
@@ -929,6 +941,9 @@ impl ResearchDialog {
             }
             UiInput::PointerDown => {
                 self.pressed = self.hit(view);
+                if self.pressed == Some(Hit::ItemPane) {
+                    self.item_display.scroll.press(self.pointer, true);
+                }
                 if self.mobile
                     && self.pressed.is_none()
                     && !self.select_tree
@@ -947,6 +962,9 @@ impl ResearchDialog {
             }
             UiInput::PointerUp => {
                 self.drag_start = None;
+                if self.pressed == Some(Hit::ItemPane) {
+                    self.item_display.scroll.release(self.pointer);
+                }
                 let hit = self.hit(view);
                 if self.pressed.take() == hit && !self.moved {
                     match hit {
@@ -997,7 +1015,10 @@ impl ResearchDialog {
                 }
             }
             UiInput::Scroll { amount } if !self.select_tree => {
-                self.zoom = (self.zoom - amount / 10.0 * self.zoom).clamp(0.25, 1.0);
+                if self.hit(view) == Some(Hit::ItemPane) && self.item_display.wheel(amount) {
+                    return None;
+                }
+                self.zoom = (self.zoom + amount / 10.0 * self.zoom).clamp(0.25, 1.0);
                 self.clamp();
             }
             _ => {}
@@ -1011,6 +1032,7 @@ impl ResearchDialog {
         styles: &Styles,
         metrics: &impl crate::ui::element::TextMetrics,
         icons: &ContentIcons,
+        assets: &impl crate::ui::menu_builder::MenuAssetSource,
     ) {
         if !self.shown {
             return;
@@ -1039,8 +1061,9 @@ impl ResearchDialog {
             let unlocked = view.unlocked(&node.content);
             let scale = self.scale * self.zoom;
             let width = |text: &str| metrics.width(text, FontKind::Default, scale);
+            let content = view.content(&node.content);
             let mut body_width = width(if selectable {
-                &view.content(&node.content).localized_name
+                &content.localized_name
             } else {
                 "[accent]???"
             });
@@ -1200,56 +1223,6 @@ impl ResearchDialog {
                 list.transform = parent_transform;
             }
         }
-        let show_tech_select = self.show_tech_select(view);
-        let item_margin = if self.viewport[1] > self.viewport[0] && show_tech_select {
-            60.0 * self.scale
-        } else {
-            0.0
-        };
-        let item_bounds = Bounds::new(
-            0.0,
-            self.viewport[1] - 350.0 * self.scale - item_margin,
-            250.0 * self.scale,
-            350.0 * self.scale,
-        );
-        self.item_header =
-            crate::ui::items_display::ItemsDisplay::header_bounds(item_bounds, metrics, self.scale);
-        self.item_display.draw(
-            list,
-            item_bounds,
-            &view.logic.world.items,
-            view.bundle,
-            styles,
-            metrics,
-            self.scale,
-            1.0,
-        );
-        if show_tech_select {
-            let bounds = self.title();
-            styles
-                .get("defaultt")
-                .drawable("up")
-                .unwrap()
-                .draw(list, bounds, self.scale, 1.0);
-            self.draw_root(list, view, self.last_node.unwrap(), bounds, Pal::ACCENT);
-        }
-        for (right, label) in [(false, "@back"), (true, "@database")] {
-            let b = self.footer(right);
-            styles
-                .get("defaultt")
-                .drawable("up")
-                .unwrap()
-                .draw(list, b, self.scale, 1.0);
-            list.color = WHITE;
-            list.text(
-                view.bundle.resolve(label),
-                [b.x + b.width / 2.0, b.y + b.height / 2.0],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
-            );
-        }
         if let Some(id) = self.hover_node {
             let b = self.info_bounds(view, id);
             let node = view.tree.get(id);
@@ -1260,9 +1233,10 @@ impl ResearchDialog {
             let mut y = b.y + b.height - 56.0 * scale;
             list.color = WHITE;
             list.nine_patch("button", b.rect(), scale);
+            let content = view.content(&node.content);
             list.text(
                 if selectable {
-                    &view.content(&node.content).localized_name
+                    &content.localized_name
                 } else {
                     "[accent]???"
                 },
@@ -1392,7 +1366,7 @@ impl ResearchDialog {
             if let Some((_, height)) = self.measured_description.filter(|(node, _)| *node == id) {
                 list.color = rgba(0xbfbfbfff);
                 list.text_wrapped(
-                    view.content(&node.content)
+                    content
                         .display_description(|name| view.bundle.format("mod.display", &[name]))
                         .unwrap(),
                     [b.x + 12.0 * scale, b.y + height - 6.0 * scale],
@@ -1436,6 +1410,58 @@ impl ResearchDialog {
                     FontKind::Default,
                 );
             }
+        }
+        let show_tech_select = self.show_tech_select(view);
+        let item_margin = if self.viewport[1] > self.viewport[0] && show_tech_select {
+            60.0 * self.scale
+        } else {
+            0.0
+        };
+        let bottom = self.footer(false).y + self.footer(false).height;
+        let item_bounds = Bounds::new(
+            0.0,
+            bottom,
+            self.viewport[0],
+            self.viewport[1] - item_margin - bottom,
+        );
+        self.item_display.draw(
+            list,
+            item_bounds,
+            &view.logic.world.items,
+            view.bundle,
+            styles,
+            metrics,
+            assets,
+            self.scale,
+            1.0,
+            self.pointer,
+            self.pressed == Some(Hit::Items),
+        );
+        if show_tech_select {
+            let bounds = self.title();
+            styles
+                .get("defaultt")
+                .drawable("up")
+                .unwrap()
+                .draw(list, bounds, self.scale, 1.0);
+            self.draw_root(list, view, self.last_node.unwrap(), bounds, Pal::ACCENT);
+        }
+        for (right, label) in [(false, "@back"), (true, "@database")] {
+            let b = self.footer(right);
+            styles
+                .get("defaultt")
+                .drawable("up")
+                .unwrap()
+                .draw(list, b, self.scale, 1.0);
+            list.color = WHITE;
+            list.text(
+                view.bundle.resolve(label),
+                [b.x + b.width / 2.0, b.y + b.height / 2.0],
+                self.scale,
+                0.0,
+                align::CENTER,
+                FontKind::Default,
+            );
         }
         if self.select_tree {
             styles.drawables["black9"].draw(
@@ -1491,6 +1517,7 @@ mod tests {
     use crate::{
         content::{Items, runtime_context::RuntimeTechContext},
         core::ContentLoader,
+        ctype::ContentType,
         game::Objective,
         type_::ItemStack,
     };

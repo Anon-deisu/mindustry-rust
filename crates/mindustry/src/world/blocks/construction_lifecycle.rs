@@ -146,28 +146,25 @@ pub(crate) fn on_deconstructed(
     };
     let (liquid, amount) = (module.current(), module.current_amount());
     let block = world.resolve_block(&building.block);
-    if amount <= 0.0 || (world.liquids[liquid as usize].incinerable && !block.deconstruct_drop_all_liquid) {
+    if !(amount > 0.0 && (!world.liquids[liquid as usize].incinerable || block.deconstruct_drop_all_liquid)) {
         return Ok(());
     }
-    let (x, y) = (building.tile_x(), building.tile_y());
-    let (size, offset) = (block.size, block.size_offset);
-    let per_cell = amount / (size * size) as f32 * 2.0;
+    let mut linked = world.resolve_tile(building.tile_ref()).linked_tiles(world);
+    let per_cell = amount / block.size.wrapping_mul(block.size) as f32 * 2.0;
     let context = PuddleContext::from_state(
         frame.state,
         combat.environment.delta,
         frame.services.net.client(),
         frame.services.headless,
     );
-    for dx in 0..size {
-        for dy in 0..size {
-            if let Some(tile) = world.tile(x + dx + offset, y + dy + offset) {
-                let pos = tile.pos();
-                Puddles::deposit(
-                    world, combat, access, frame, pos, pos, liquid, per_cell, true, false,
-                    context, detached.as_deref_mut(),
-                )?;
-            }
-        }
+    while let Some(other) = linked.next(world) {
+        let tile = other.object_ref();
+        let liquid = resolve_building(world, access, receiver, detached.as_deref(), None)
+            .liquids.as_ref().unwrap().current();
+        Puddles::deposit_ref(
+            world, combat, access, frame, &tile, &tile, liquid, per_cell, true, false,
+            context, detached.as_deref_mut(), None,
+        )?;
     }
     Ok(())
 }

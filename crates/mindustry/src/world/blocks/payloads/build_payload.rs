@@ -187,6 +187,14 @@ pub struct BuildPayload {
     pub cargo: Option<crate::world::blocks::units::CargoStateRef>,
 }
 impl BuildPayload {
+    pub(super) fn update_construct_tile(&mut self, world: &mut World, delta: f32) {
+        if self.construction.as_ref().unwrap().current == world.block_ref(crate::content::Blocks::AIR)
+        {
+            self.remove(world);
+        }
+        self.construction.as_deref_mut().unwrap().update_tile(delta);
+    }
+
     pub fn payload(
         &self,
         world: &World,
@@ -312,73 +320,6 @@ impl BuildPayload {
                 .create_payload_state(&self.build.block, self.build.rotation)
                 .map(Box::new);
         }
-    }
-    pub(crate) fn power_should_consume(
-        &self,
-        world: &World,
-        units: &UnitWorld,
-        game: &crate::game::GameState,
-    ) -> Result<bool, super::runtime::PayloadRuntimeError> {
-        if let Some(state) = &self.cargo {
-            return Ok(state.borrow().should_consume(&self.build));
-        }
-        if let Some(state) = &self.production {
-            return Ok(world.production.payload_should_consume(
-                &self.build,
-                state,
-                world.resolve_block(&self.build.block),
-                &game.env_attrs,
-            ));
-        }
-        if let Some(state) = &self.logistics {
-            if let LogisticsState::LaunchPad(state) = state.as_ref() {
-                let config = world.logistics.definition(&self.build.block).unwrap();
-                let crate::world::blocks::distribution::runtime::LogisticsBlock::LaunchPad(config) =
-                    &*config
-                else {
-                    unreachable!()
-                };
-                return Ok(state.should_consume(config));
-            }
-            return Ok(state.should_consume(&self.build));
-        }
-        if let Some(state) = &self.payloads {
-            return Ok(world.payloads.payload_should_consume(
-                world,
-                &self.build,
-                state,
-                units,
-                game,
-            ));
-        }
-        if self.is_defense(world) {
-            let defense = self.defense.as_ref().ok_or(
-                super::runtime::PayloadRuntimeError::RuntimeUnavailable(self.build.block.id()),
-            )?;
-            if let Some(crate::world::blocks::defense::runtime::DefenseState::RepairTurret(state)) =
-                &defense.defense
-            {
-                let power = world
-                    .resolve_block(&self.build.block)
-                    .cons_power
-                    .as_ref()
-                    .unwrap()
-                    .power();
-                return Ok(power.repair_demand(&self.build, state));
-            }
-            return Ok(defense.should_consume(world, units, &self.build));
-        }
-        // No logic building in this revision overrides Building.shouldConsume.
-        if world
-            .processors
-            .definitions
-            .contains_key(&self.build.block.object_id())
-        {
-            return Ok(self.build.should_consume());
-        }
-        Err(super::runtime::PayloadRuntimeError::RuntimeUnavailable(
-            self.build.block.id(),
-        ))
     }
     pub fn accept_item(
         &mut self,
@@ -696,21 +637,18 @@ impl BuildPayload {
         block: &crate::ctype::ContentRef,
         team: TeamId,
     ) -> Self {
-        let graph_id = if world.resolve_block(block).has_power {
-            let graph = crate::world::blocks::power::PowerGraph::new();
-            let id = graph.id();
-            world.logistics.graphs.insert(id, graph);
-            id
-        } else {
-            0
-        };
         let mut payload = Self::new(
             world.resolve_block(block),
             team,
             (world.item_count, world.liquid_count),
-            graph_id,
+            0,
             world.empty_tile_ref(),
         );
+        if payload.build.power.is_some() {
+            let mut graph = crate::world::blocks::power::PowerGraph::new();
+            graph.add_building(&mut payload.build, world.resolve_block(block));
+            world.logistics.graphs.insert(graph.id(), graph);
+        }
         payload.initialize_state(world, units);
         payload
     }

@@ -233,7 +233,7 @@ impl WallCrafterBuild {
             self.base.edelta(delta) * self.state.warmup * if efficiency <= 0.0 { 0.0 } else { 1.0 };
         let dump_interval =
             context.block(definition.content_ref()).dump_time as f32 / self.base.time_scale;
-        if context.dump_timer(&self.base, dump_interval) {
+        if context.dump_timer(&mut self.base, dump_interval) {
             let output = {
                 let original = definition.borrow();
                 let ProductionBlock::WallCrafter(block) = &*original else {

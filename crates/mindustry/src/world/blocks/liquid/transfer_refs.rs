@@ -27,7 +27,7 @@ use crate::{
 };
 use std::io;
 
-impl LiquidWorldView<RefKey> for TransferView<'_, '_> {
+impl LiquidWorldView<RefKey> for TransferView<'_> {
     fn building(&self, key: RefKey) -> &Building {
         ItemWorldView::building(self, key)
     }

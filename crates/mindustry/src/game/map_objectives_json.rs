@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     ContentId,
-    content::ContentRegistry,
+    content::{ContentRegistry, Items, UnitTypes},
     ctype::{ContentKey, ContentRef, ContentType, ContentValue},
     io::json_value::{as_int, as_string, field, float_json},
     world::BlockStore,
@@ -133,106 +133,151 @@ fn objective_to_json(
 ) -> Result<Value, String> {
     let mut object = Map::new();
     object.insert("class".into(), objective.kind.type_name().into());
-    object.insert("hidden".into(), objective.hidden.into());
-    object.insert(
-        "details".into(),
-        serde_json::to_value(&objective.details).map_err(|e| e.to_string())?,
-    );
-    object.insert(
-        "completionLogicCode".into(),
-        serde_json::to_value(&objective.completion_logic_code).map_err(|e| e.to_string())?,
-    );
-    object.insert(
-        "flagsAdded".into(),
-        serde_json::to_value(&objective.flags_added).map_err(|e| e.to_string())?,
-    );
-    object.insert(
-        "flagsRemoved".into(),
-        serde_json::to_value(&objective.flags_removed).map_err(|e| e.to_string())?,
-    );
-    object.insert(
-        "markers".into(),
-        Value::Array(
-            objective
-                .markers
-                .iter()
-                .map(|marker| marker.to_json(registry, blocks))
-                .collect::<Result<_, _>>()?,
-        ),
-    );
-    object.insert("completed".into(), objective.is_completed().into());
+    // Json.writeFields compares each value with the no-argument prototype.
+    // JsonIO adds parents and editorPos separately, only for the executor.
+    if objective.hidden {
+        object.insert("hidden".into(), true.into());
+    }
+    if let Some(details) = &objective.details {
+        object.insert("details".into(), details.clone().into());
+    }
+    if let Some(code) = &objective.completion_logic_code {
+        object.insert("completionLogicCode".into(), code.clone().into());
+    }
+    for (name, flags) in [
+        ("flagsAdded", &objective.flags_added),
+        ("flagsRemoved", &objective.flags_removed),
+    ] {
+        if !flags.is_empty() {
+            object.insert(name.into(), Value::from(flags.clone()));
+        }
+    }
+    if !objective.markers.is_empty() {
+        let markers = objective
+            .markers
+            .iter()
+            .map(|marker| marker.to_json(registry, blocks))
+            .collect::<Result<_, _>>()?;
+        object.insert("markers".into(), Value::Array(markers));
+    }
+    if objective.is_completed() {
+        object.insert("completed".into(), true.into());
+    }
+    use MapObjectiveKind::*;
     match &objective.kind {
-        MapObjectiveKind::Research { content } | MapObjectiveKind::Produce { content } => {
-            object.insert(
-                "content".into(),
-                content_name(registry, blocks, content)?.into(),
-            );
+        Research { content } | Produce { content } => {
+            if content.key() != COPPER {
+                object.insert(
+                    "content".into(),
+                    content_name(registry, blocks, content)?.into(),
+                );
+            }
         }
-        MapObjectiveKind::Item { item, amount } | MapObjectiveKind::CoreItem { item, amount } => {
-            object.insert(
-                "item".into(),
-                name(registry, ContentType::Item, *item)?.into(),
-            );
-            object.insert("amount".into(), (*amount).into());
+        Item { item, amount } | CoreItem { item, amount } => {
+            if *item != Items::COPPER {
+                object.insert("item".into(), name(registry, ContentType::Item, *item)?.into());
+            }
+            let default = if matches!(objective.kind, Item { .. }) {
+                1
+            } else {
+                2
+            };
+            if *amount != default {
+                object.insert("amount".into(), (*amount).into());
+            }
         }
-        MapObjectiveKind::BuildCount { block, count } => {
-            object.insert("block".into(), blocks.resolve(block).name.clone().into());
-            object.insert("count".into(), (*count).into());
+        BuildCount { count, .. } | UnitCount { count, .. } | DestroyUnits { count } => {
+            match &objective.kind {
+                BuildCount { block, .. } => {
+                    write_block(&mut object, registry, blocks, block, "conveyor");
+                }
+                UnitCount { unit, .. } if *unit != UnitTypes::DAGGER => {
+                    object.insert(
+                        "unit".into(),
+                        name(registry, ContentType::Unit, *unit)?.into(),
+                    );
+                }
+                _ => {}
+            }
+            if *count != 1 {
+                object.insert("count".into(), (*count).into());
+            }
         }
-        MapObjectiveKind::UnitCount { unit, count } => {
-            object.insert(
-                "unit".into(),
-                name(registry, ContentType::Unit, *unit)?.into(),
-            );
-            object.insert("count".into(), (*count).into());
-        }
-        MapObjectiveKind::DestroyUnits { count } => {
-            object.insert("count".into(), (*count).into());
-        }
-        MapObjectiveKind::Timer {
+        Timer {
             text,
             duration,
             countup,
         } => {
-            object.insert(
-                "text".into(),
-                serde_json::to_value(text).map_err(|e| e.to_string())?,
-            );
-            object.insert("duration".into(), float_json(*duration));
-            object.insert("countup".into(), float_json(*countup));
+            if let Some(text) = text {
+                object.insert("text".into(), text.clone().into());
+            }
+            if *duration != 60.0 * 30.0 {
+                object.insert("duration".into(), float_json(*duration));
+            }
+            if countup.to_bits() != 0 {
+                object.insert("countup".into(), float_json(*countup));
+            }
         }
-        MapObjectiveKind::DestroyBlock { x, y, team, block } => {
-            object.insert("pos".into(), serde_json::json!({"x": x, "y": y}));
-            object.insert("team".into(), (*team).into());
-            object.insert("block".into(), blocks.resolve(block).name.clone().into());
+        DestroyBlock { team, block, .. } | DestroyBlocks { team, block, .. } => {
+            match &objective.kind {
+                DestroyBlock { x, y, .. } if *x != 0 || *y != 0 => {
+                    object.insert("pos".into(), point_json(*x, *y));
+                }
+                DestroyBlocks { positions, .. } if !positions.is_empty() => {
+                    object.insert(
+                        "positions".into(),
+                        Value::Array(positions.iter().map(|&(x, y)| point_json(x, y)).collect()),
+                    );
+                }
+                _ => {}
+            }
+            if *team != super::team::CRUX {
+                object.insert("team".into(), (*team).into());
+            }
+            write_block(&mut object, registry, blocks, block, "router");
         }
-        MapObjectiveKind::DestroyBlocks {
-            positions,
-            team,
-            block,
-        } => {
-            object.insert(
-                "positions".into(),
-                Value::Array(
-                    positions
-                        .iter()
-                        .map(|&(x, y)| serde_json::json!({"x": x, "y": y}))
-                        .collect(),
-                ),
-            );
-            object.insert("team".into(), (*team).into());
-            object.insert("block".into(), blocks.resolve(block).name.clone().into());
+        Flag { flag, text } => {
+            if flag != "flag" {
+                object.insert("flag".into(), flag.clone().into());
+            }
+            if let Some(text) = text {
+                object.insert("text".into(), text.clone().into());
+            }
         }
-        MapObjectiveKind::Flag { flag, text } => {
-            object.insert("flag".into(), flag.clone().into());
-            object.insert(
-                "text".into(),
-                serde_json::to_value(text).map_err(|e| e.to_string())?,
-            );
-        }
-        MapObjectiveKind::DestroyCore | MapObjectiveKind::CommandMode => {}
+        DestroyCore | CommandMode => {}
     }
     Ok(Value::Object(object))
+}
+
+const COPPER: ContentKey = ContentKey {
+    content_type: ContentType::Item,
+    id: Items::COPPER,
+};
+
+fn write_block(
+    object: &mut Map<String, Value>,
+    registry: &ContentRegistry,
+    blocks: &BlockStore,
+    block: &ContentRef,
+    default: &str,
+) {
+    let prototype = registry
+        .id(ContentType::Block, default)
+        .map(|id| registry.block_reference(id));
+    if prototype.as_ref() != Some(block) {
+        object.insert("block".into(), blocks.resolve(block).name.clone().into());
+    }
+}
+
+fn point_json(x: i32, y: i32) -> Value {
+    let mut point = Map::new();
+    if x != 0 {
+        point.insert("x".into(), x.into());
+    }
+    if y != 0 {
+        point.insert("y".into(), y.into());
+    }
+    Value::Object(point)
 }
 
 fn objective_from_json(
@@ -248,10 +293,7 @@ fn objective_from_json(
                 .map(|value| read_unlockable(registry, value))
                 .transpose()?
                 .flatten()
-                .unwrap_or(ContentValue::Other(ContentKey {
-                    content_type: ContentType::Item,
-                    id: crate::content::Items::COPPER,
-                }));
+                .unwrap_or(ContentValue::Other(COPPER));
             if class == "Research" {
                 Research { content }
             } else {
@@ -296,7 +338,7 @@ fn objective_from_json(
             DestroyBlock {
                 x,
                 y,
-                team: read(object, "team", 2)?,
+                team: read(object, "team", super::team::CRUX)?,
                 block: block_content(object, "block", "router", registry)?,
             }
         }
@@ -312,7 +354,7 @@ fn objective_from_json(
             };
             DestroyBlocks {
                 positions,
-                team: read(object, "team", 2)?,
+                team: read(object, "team", super::team::CRUX)?,
                 block: block_content(object, "block", "router", registry)?,
             }
         }

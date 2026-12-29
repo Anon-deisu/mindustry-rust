@@ -214,9 +214,7 @@ impl Application {
     pub(super) fn sync_native_mobile_ui(&mut self) {
         let platform = self.ui.menu.platform;
         self.ui.hud.set_mobile_platform(platform);
-        if !self.ui.settings.settings.get_bool("console") {
-            self.ui.menu.console_shown = false;
-        } else if self.logic.state.is_game() {
+        if self.ui.settings.settings.get_bool("console") && self.logic.state.is_game() {
             self.ui.hud.shown = true;
         }
         let pressed = match self.mobile_button {
@@ -251,7 +249,7 @@ impl Application {
         let state = &self.logic.state;
         let handler = &self.desktop_input.handler;
         let settings = &self.ui.settings.settings;
-        if !state.is_game() && !self.ui.menu.console_shown {
+        if !state.is_game() && !self.ui.menu.console_shown() {
             if self.ui.menu.visible && settings.get_bool("console") {
                 let bounds = Bounds::new(
                     left + 4.0 * scale,
@@ -322,7 +320,7 @@ impl Application {
         {
             self.add_mobile_toolbar(&mut layout, &native.input);
         }
-        if self.ui.menu.console_shown {
+        if self.ui.menu.console_shown() {
             for (index, (action, icon)) in [
                 (MobileButton::ConsoleInput, "chat"),
                 (MobileButton::ConsoleUp, "upOpen"),
@@ -340,8 +338,8 @@ impl Application {
                     58.0 * scale,
                 );
                 let enabled = match action {
-                    MobileButton::ConsoleUp => self.console.can_scroll_up(),
-                    MobileButton::ConsoleDown => self.console.can_scroll_down(),
+                    MobileButton::ConsoleUp => self.ui.menu.console.borrow().can_scroll_up(),
+                    MobileButton::ConsoleDown => self.ui.menu.console.borrow().can_scroll_down(),
                     _ => true,
                 };
                 let mut button = Control::new(action, bounds, icon).enabled(enabled);
@@ -365,7 +363,7 @@ impl Application {
             player,
             &self.logic.world,
             &self.logic.units,
-            self.ui.menu.console_shown,
+            self.ui.menu.console_shown(),
         );
         if cancel {
             let cell = |column: f32| {
@@ -430,7 +428,7 @@ impl Application {
             button(1, MobileAction::Diagonal, "diagonal")
                 .toggle(self.ui.settings.settings.get_bool("swapdiagonal")),
         );
-        let arrow = handler.block.as_ref().is_some_and(|block| self.logic.world.resolve_block(block).rotate);
+        let arrow = handler.block().as_ref().is_some_and(|block| self.logic.world.resolve_block(block).rotate);
         let mut rotate = button(
             2,
             MobileAction::RotateOrCopy,
@@ -532,8 +530,8 @@ impl Application {
             list.color = WHITE;
             list.nine_patch("pane", bounds.rect(), scale);
         }
-        if self.ui.menu.console_shown {
-            self.console.draw(
+        if self.ui.menu.console_shown() {
+            self.ui.menu.console.borrow_mut().draw(
                 list,
                 self.ui.menu.platform,
                 styles,
@@ -570,12 +568,12 @@ impl Application {
         match button {
             MobileButton::Disabled => return Ok(actions),
             MobileButton::Input(action) => self.mobile_action(action)?,
-            MobileButton::Placement(command) => self.mobile_command(command)?,
+            MobileButton::Placement(command) => self.apply_placement_command(command, false)?,
             MobileButton::Respawn => self.clear_mobile_unit()?,
             MobileButton::Menu => actions = self.ui.paused_dialog.show(),
             MobileButton::Flip => {
                 if self.ui.settings.settings.get_bool("console") {
-                    self.ui.menu.console_shown = !self.ui.menu.console_shown;
+                    self.ui.menu.console.borrow_mut().toggle_mobile();
                 } else {
                     self.ui.hud.toggle_menus();
                 }
@@ -585,9 +583,9 @@ impl Application {
             MobileButton::PauseOrPlayers => actions.push(UiAction::TogglePause),
             MobileButton::ChatOrLibrary if self.net.active() => {
                 if self.ui.chat.shown {
-                    self.ui.chat.hide();
-                } else {
-                    self.ui.chat.show();
+                    self.ui.chat.hide(self.native.as_ref().unwrap().renderer.font_metrics());
+                } else if let Some(command) = self.ui.chat.toggle() {
+                    actions.push(UiAction::ChatCommand(command));
                 }
             }
             MobileButton::ChatOrLibrary if self.logic.state.is_campaign() => {
@@ -610,8 +608,8 @@ impl Application {
                     self.ui.menus.console_text_input();
                 }
             }
-            MobileButton::ConsoleUp => self.console.scroll(1.0),
-            MobileButton::ConsoleDown => self.console.scroll(-1.0),
+            MobileButton::ConsoleUp => self.ui.menu.console.borrow_mut().scroll(1.0),
+            MobileButton::ConsoleDown => self.ui.menu.console.borrow_mut().scroll(-1.0),
             MobileButton::ConsoleFile => {
                 let request = mindustry::ui::file_chooser::FileChooser::open(["js"])
                     .submit(&self.ui.bundle)
@@ -622,19 +620,23 @@ impl Application {
                 )?;
             }
             MobileButton::ConsoleClose => {
-                self.ui.menu.console_shown = false;
+                self.ui.menu.console.borrow_mut().close();
             }
         }
         if actions.is_empty() {
             if let Some(audio) = &mut self.audio {
-                audio.play_ui("uiButton");
+                audio.borrow_mut().play_ui("uiButton");
             }
         }
         self.sync_native_mobile_ui();
         Ok(actions)
     }
 
-    fn mobile_command(&mut self, command: PlacementCommand) -> io::Result<()> {
+    pub(super) fn apply_placement_command(
+        &mut self,
+        command: PlacementCommand,
+        remove_type: bool,
+    ) -> io::Result<()> {
         let player = self
             .logic
             .players
@@ -660,11 +662,12 @@ impl Application {
                         .command_units
                         .borrow_mut()
                         .retain(|reference| {
-                            logic
+                            let same_type = logic
                                 .units
                                 .resolve_ref(&logic.world, reference, None)
                                 .type_id
-                                == id
+                                == id;
+                            same_type != remove_type
                         });
                     frame.fire_trigger(
                         &mut logic.world,

@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/content/Loadouts.java
 use super::ContentRegistry;
 use crate::game::{SchematicBlockKind, SchematicHandle, Schematics};
-use crate::{core::World, world::Building};
+use crate::core::World;
 use std::{cell::RefCell, io, rc::Rc};
 
 /// The source embeds complete msch files, including their tags and exact tile placement.
@@ -20,7 +20,9 @@ impl Loadouts {
                 registry,
                 &world.blocks,
                 |_| SchematicBlockKind::Other,
-                &|position| world.build_at(position).map(Building::object_ref),
+                &|position| world.current_build_ref(position),
+                // Loadouts.load runs during base content registration, before Groups.unit.
+                &|_| None,
             )
             .map(|schematic| Rc::new(RefCell::new(schematic)))
         };

@@ -13,39 +13,11 @@ use mindustry::{
     io::{save_runtime::SaveRuntimeHooks, save_runtime_meta::MetaWriteHooks},
     modding::{
         data::Asset,
-        script_host::{GameHost, HostEvent, HostHandle, HostValue},
         scripts::Scripts,
     },
     type_::SectorId,
 };
 use std::io;
-
-/// Server and save listeners use the running script realm, including its
-/// original Vars.state and Core.settings objects, synchronously at each event.
-pub fn dispatch_script_event(
-    scripts: &mut Scripts,
-    host: &mut GameHost<'_>,
-    class: &str,
-    flag: Option<bool>,
-) -> io::Result<()> {
-    let key = match flag {
-        Some(value) => format!("event:{class}:{value}"),
-        None => format!("event:{class}"),
-    };
-    scripts
-        .dispatch_host_event(
-            host,
-            HostEvent {
-                class: class.into(),
-                trigger: None,
-                payload: HostValue::Object(HostHandle::new(
-                    format!("mindustry.game.EventType.{class}"),
-                    key,
-                )),
-            },
-        )
-        .map_err(io::Error::other)
-}
 
 pub struct ServerSaveEventContext;
 pub struct ServerSaveEventState<'a> {
@@ -122,29 +94,6 @@ pub struct ServerSaveHooks<'a> {
     pub player_units: &'a mut mindustry::core::runtime_context::RuntimePlayerUnitResolver,
     pub username: &'a str,
 }
-impl ServerSaveHooks<'_> {
-    fn script_event(
-        &mut self,
-        logic: &mut Logic,
-        registry: &ContentRegistry,
-        class: &str,
-        flag: Option<bool>,
-    ) -> io::Result<()> {
-        let mut cursor = 0;
-        let mut host = GameHost::new(
-            logic,
-            registry,
-            self.settings,
-            self.announcement_text.bundle,
-            Some(self.net),
-            None,
-            true,
-            self.scripts.event_hub(),
-            &mut cursor,
-        );
-        dispatch_script_event(self.scripts, &mut host, class, flag)
-    }
-}
 impl MetaWriteHooks for ServerSaveHooks<'_> {
     // SaveVersion.writeMeta: headless ? 0 : control.saves.getTotalPlaytime().
     fn save_playtime(&self) -> i64 {
@@ -193,7 +142,6 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         _client: Option<&mut mindustry::io::save_runtime::SaveClient<'_>>,
         _resources: mindustry::io::save_runtime::MapRuntimeResources<'_>,
     ) -> io::Result<()> {
-        self.script_event(logic, registry, "WorldLoadEvent", None)?;
         self.bus.fire(
             &mut ServerSaveEventState {
                 logic,
@@ -254,7 +202,9 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         registry: &ContentRegistry,
         _resources: mindustry::io::save_runtime::MapRuntimeResources<'_>,
     ) -> io::Result<()> {
-        self.script_event(logic, registry, "SaveWriteEvent", None)?;
+        self.with_runtime_services(logic, registry, None, &mut |logic, services| {
+            logic.dispatch_save_write(services)
+        })?;
         self.bus.fire(
             &mut ServerSaveEventState {
                 logic,
@@ -276,7 +226,9 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         _client: Option<mindustry::io::save_runtime::SaveClientState>,
         _resources: mindustry::io::save_runtime::MapRuntimeResources<'_>,
     ) -> io::Result<()> {
-        self.script_event(logic, registry, "SaveLoadEvent", Some(is_map))?;
+        self.with_runtime_services(logic, registry, None, &mut |logic, services| {
+            logic.dispatch_save_load(services, is_map)
+        })?;
         self.bus.fire(
             &mut ServerSaveEventState {
                 logic,
@@ -297,9 +249,6 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         registry: &ContentRegistry,
         _client: Option<&mut mindustry::io::save_runtime::SaveClient<'_>>,
     ) -> io::Result<()> {
-        self.with_runtime_services(logic, registry, None, &mut |logic, services| {
-            logic.flush_script_events(services)
-        })?;
         self.bus.fire(
             &mut ServerSaveEventState {
                 logic,
@@ -319,9 +268,6 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         registry: &ContentRegistry,
         mut event: mindustry::game::StateChangeEvent,
     ) -> io::Result<()> {
-        self.with_runtime_services(logic, registry, None, &mut |logic, services| {
-            logic.flush_script_events(services)
-        })?;
         self.bus.fire(
             &mut ServerSaveEventState {
                 logic,
@@ -342,7 +288,6 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         registry: &ContentRegistry,
         from_save: bool,
     ) -> io::Result<()> {
-        self.script_event(logic, registry, "RulesLoadEvent", Some(from_save))?;
         self.bus.fire(
             &mut ServerSaveEventState {
                 logic,

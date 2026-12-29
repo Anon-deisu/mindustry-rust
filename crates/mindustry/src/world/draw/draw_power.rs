@@ -66,7 +66,7 @@ impl DrawBehavior for DrawPower {
             }
         } else {
             sprite(d, &r.region(&empty), c.building.x, c.building.y, 0.0);
-            d.color.a = status;
+            d.alpha(status);
             sprite(
                 d,
                 &r.region(&format!("{}{}-full", c.block.name, self.suffix)),

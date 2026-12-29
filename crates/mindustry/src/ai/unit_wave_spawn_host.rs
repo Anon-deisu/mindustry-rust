@@ -215,6 +215,7 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
         };
         group.create_unit(
             self.units,
+            self.frame.combat,
             team,
             x,
             y,
@@ -224,26 +225,25 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
                 world,
                 frame: &mut frame,
             },
-            &mut |units, reference, context| {
-                let wave_team = context.frame.state.rules.wave_team;
+            &mut |units, combat, reference, context| {
                 units.apply_status_ref(
                     context.world,
+                    combat,
+                    context.frame,
                     reference,
                     StatusEffects::UNMOVING,
                     30.0,
-                    wave_team,
                     None,
-                    context.frame,
-                );
+                )?;
                 units.apply_status_ref(
                     context.world,
+                    combat,
+                    context.frame,
                     reference,
                     StatusEffects::INVINCIBLE,
                     60.0,
-                    wave_team,
                     None,
-                    context.frame,
-                );
+                )?;
                 let definition =
                     units.unit_type_ref(units.resolve_ref(context.world, reference, None).type_id);
                 units.with_unit_ref_mut(context.world, reference, |unit, world| {

@@ -60,9 +60,9 @@ impl DrawBehavior for DrawMulti {
             drawer.prepare();
         }
     }
-    fn load_block(&mut self, block: &mut Block) -> Result<(), String> {
+    fn load_block(&mut self, block: &mut Block, owner: super::DrawerOwner) -> Result<(), String> {
         for drawer in &mut self.drawers {
-            drawer.load_block(block)?;
+            drawer.load_block(block, owner)?;
         }
         Ok(())
     }

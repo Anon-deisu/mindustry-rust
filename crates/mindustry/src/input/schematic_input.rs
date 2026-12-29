@@ -5,15 +5,13 @@
 use super::{DesktopInput, InputHandler, PlaceMode, placement::Placement};
 use crate::{
     TilePosition,
-    arc::math::{Vec2, geom::Rect},
+    arc::math::{Mathf, Vec2, geom::Rect},
     core::World,
-    ctype::ContentRef,
     entities::{UnitWorld, comp::Player, units::BuildPlan},
     game::{Schematic, Schematics, team::DERELICT},
     io::type_io::Object,
     world::{
         TILE_SIZE,
-        blocks::logic::LogicBlock,
         build::{Build, BuildContext, BuildEnvironment},
     },
 };
@@ -32,7 +30,7 @@ impl DesktopInput {
         network_client: bool,
         check_hidden: bool,
     ) {
-        self.handler.select_block(None);
+        *self.handler.block_mut() = None;
         self.schematic_x = World::to_tile(cursor_world.x);
         self.schematic_y = World::to_tile(cursor_world.y);
         self.handler.select_plans = Schematics::to_plans(
@@ -183,14 +181,18 @@ impl InputHandler {
             }
             let block = world.resolve_block(plan.block.as_ref().unwrap());
             let off = if block.size % 2 == 0 { -0.5 } else { 0.0 };
-            plan.try_point_config(
-                |point| {
-                    let (x, y) = (point.x as f32 + off, point.y as f32 + off);
-                    let (x, y) = if direction >= 0 { (-y, x) } else { (y, -x) };
-                    point.set((x - off).floor() as i32, (y - off).floor() as i32);
-                },
-                |id, config, transform| transform_config(world, id, config, transform),
-            )?;
+            if let Some(config) = &plan.config {
+                plan.config = Some(BuildPlan::point_config_shared(
+                    world,
+                    plan.block.as_ref().unwrap(),
+                    config,
+                    |point| {
+                        let (x, y) = (point.x as f32 + off, point.y as f32 + off);
+                        let (x, y) = if direction >= 0 { (-y, x) } else { (y, -x) };
+                        point.set(Mathf::floor(x - off), Mathf::floor(y - off));
+                    },
+                )?);
+            }
             let (x, y) = (
                 (plan.x - ox) as f32 * TILE_SIZE + block.offset,
                 (plan.y - oy) as f32 * TILE_SIZE + block.offset,
@@ -228,16 +230,20 @@ impl InputHandler {
             } else {
                 plan.y = position;
             }
-            plan.try_point_config(
-                |point| {
-                    let point = if x_axis { &mut point.x } else { &mut point.y };
-                    if block.size % 2 == 0 {
-                        *point -= 1;
-                    }
-                    *point = -*point;
-                },
-                |id, config, transform| transform_config(world, id, config, transform),
-            )?;
+            if let Some(config) = &plan.config {
+                plan.config = Some(BuildPlan::point_config_shared(
+                    world,
+                    plan.block.as_ref().unwrap(),
+                    config,
+                    |point| {
+                        let point = if x_axis { &mut point.x } else { &mut point.y };
+                        if block.size % 2 == 0 {
+                            *point = point.wrapping_sub(1);
+                        }
+                        *point = point.wrapping_neg();
+                    },
+                )?);
+            }
             if (x_axis == (plan.rotation % 2 == 0)) != block.invert_flip {
                 plan.rotation = if !block.rotate && block.lock_rotation {
                     0
@@ -387,19 +393,6 @@ impl InputHandler {
             unit.add_build(plan, true, &definition, world);
         });
         Ok(true)
-    }
-}
-
-fn transform_config(
-    world: &World,
-    block: &ContentRef,
-    config: &Object,
-    transform: &mut dyn FnMut(&mut crate::arc::math::geom::Point2),
-) -> io::Result<Object> {
-    if world.resolve_block(block).subclass.as_deref() == Some("LogicBlock") {
-        LogicBlock::point_config(config, transform).map_err(io::Error::other)
-    } else {
-        Ok(config.clone())
     }
 }
 

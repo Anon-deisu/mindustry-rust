@@ -1,6 +1,5 @@
 // Source: core/src/mindustry/entities/EntityCollisions.java
 use crate::{
-    EntityId,
     arc::math::{
         Mathf, Vec2,
         geom::{Geometry, Rect},
@@ -10,7 +9,6 @@ use crate::{
 
 #[derive(Clone, Copy, Debug)]
 pub struct CollisionSnapshot {
-    pub id: EntityId,
     pub position: Vec2,
     pub last_position: Vec2,
     pub hit_size: f32,
@@ -25,12 +23,11 @@ impl CollisionSnapshot {
         )
     }
     pub fn previous_hitbox(&self) -> Rect {
-        Rect::new(
-            self.last_position.x - self.hit_size / 2.0,
-            self.last_position.y - self.hit_size / 2.0,
-            self.hit_size,
-            self.hit_size,
-        )
+        // checkCollide translates the current hitbox, preserving float rounding.
+        let mut rect = self.hitbox();
+        rect.x += self.last_position.x - self.position.x;
+        rect.y += self.last_position.y - self.position.y;
+        rect
     }
     pub fn swept_bounds(&self) -> Rect {
         let mut rect = self.hitbox();
@@ -77,7 +74,7 @@ impl EntityCollisions {
         delta_y: f32,
         mut solid: impl FnMut(i32, i32) -> bool,
     ) {
-        if !solid(round(position.x / 8.0), round(position.y / 8.0)) {
+        if !solid(World::to_tile(position.x), World::to_tile(position.y)) {
             self.move_with_state(position, hit_size, delta_x, delta_y, solid);
         }
     }
@@ -98,9 +95,9 @@ impl EntityCollisions {
         }
         delta_x = delta_x.clamp(-1000.0, 1000.0);
         delta_y = delta_y.clamp(-1000.0, 1000.0);
-        let size = (hit_size * 0.66).min(7.8);
+        let size = Mathf::min(hit_size * 0.66, 7.8);
         self.scratch_rect.set(tile_hitbox(*position, size));
-        let radius = round(self.scratch_rect.get().width / 8.0).max(1);
+        let radius = World::to_tile(self.scratch_rect.get().width).max(1);
         let mut moved_x = false;
         while delta_x.abs() > 0.0 || !moved_x {
             moved_x = true;
@@ -154,8 +151,8 @@ impl EntityCollisions {
         scratch.x += delta_x;
         scratch.y += delta_y;
         self.scratch_rect.set(scratch);
-        let tile_x = round((scratch.x + scratch.width / 2.0) / 8.0);
-        let tile_y = round((scratch.y + scratch.height / 2.0) / 8.0);
+        let tile_x = World::to_tile(scratch.x + scratch.width / 2.0);
+        let tile_y = World::to_tile(scratch.y + scratch.height / 2.0);
         for dx in -radius..=radius {
             for dy in -radius..=radius {
                 let (x, y) = (tile_x + dx, tile_y + dy);
@@ -183,10 +180,10 @@ impl EntityCollisions {
             return false;
         };
         // Upstream intentionally uses the scratch r1 width from the preceding movement query.
-        let radius = round(self.scratch_rect.get().width / 8.0).max(1);
+        let radius = World::to_tile(self.scratch_rect.get().width).max(1);
         let center = rect.center();
-        let tile_x = round(center.x / 8.0);
-        let tile_y = round(center.y / 8.0);
+        let tile_x = World::to_tile(center.x);
+        let tile_y = World::to_tile(center.y);
         for dx in -radius..=radius {
             for dy in -radius..=radius {
                 let (x, y) = (tile_x + dx, tile_y + dy);
@@ -261,16 +258,8 @@ impl EntityCollisions {
         let x_exit = x_inverse_exit / vx;
         let y_entry = y_inverse_entry / vy;
         let y_exit = y_inverse_exit / vy;
-        let entry = if x_entry.is_nan() || y_entry.is_nan() {
-            f32::NAN
-        } else {
-            x_entry.max(y_entry)
-        };
-        let exit = if x_exit.is_nan() || y_exit.is_nan() {
-            f32::NAN
-        } else {
-            x_exit.min(y_exit)
-        };
+        let entry = Mathf::max(x_entry, y_entry);
+        let exit = Mathf::min(x_exit, y_exit);
         if entry > exit || x_exit < 0.0 || y_exit < 0.0 || x_entry > 1.0 || y_entry > 1.0 {
             None
         } else {
@@ -280,9 +269,6 @@ impl EntityCollisions {
             ))
         }
     }
-}
-fn round(value: f32) -> i32 {
-    (value + 0.5).floor() as i32
 }
 fn tile_hitbox(position: Vec2, size: f32) -> Rect {
     Rect::new(position.x - size / 2.0, position.y - size / 2.0, size, size)

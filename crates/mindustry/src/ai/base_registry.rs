@@ -76,6 +76,7 @@ impl BaseRegistry {
         &mut self,
         assets: &Path,
         world: &World,
+        units: &crate::entities::UnitWorld,
         registry: &ContentRegistry,
         schematic_kind: impl Fn(&ContentRef) -> SchematicBlockKind,
     ) -> io::Result<()> {
@@ -116,11 +117,8 @@ impl BaseRegistry {
                 registry,
                 &world.blocks,
                 &schematic_kind,
-                &|position| {
-                    world
-                        .build_at(position)
-                        .map(crate::world::Building::object_ref)
-                },
+                &|position| world.current_build_ref(position),
+                &|id| units.unit_ref(id),
             )?));
             let mut part = BasePart::new(Rc::clone(&schematic));
             let mut center = Vec2::ZERO;

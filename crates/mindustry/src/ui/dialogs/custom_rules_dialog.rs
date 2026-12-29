@@ -8,8 +8,9 @@ use super::{
     weather_dialog::WeatherDialog,
 };
 use crate::ui::{
-    Bundle, Styles, UiInput,
-    element::{Bounds, WHITE, rgba},
+    Bundle, Styles, UiAction, UiInput,
+    element::{Bounds, TextMetrics, WHITE, rgba},
+    menu_builder::MenuAssetSource,
     fonts::icon_code,
 };
 use crate::{
@@ -183,6 +184,12 @@ enum Row {
     Child(RulesChild),
     Music(bool),
     Planets,
+}
+
+#[derive(Default)]
+pub struct RulesContentResponse {
+    pub message: Option<String>,
+    pub actions: Vec<UiAction>,
 }
 
 pub struct CustomRulesDialog {
@@ -911,7 +918,8 @@ impl CustomRulesDialog {
         rules: &mut Rules,
         logic: &mut crate::core::Logic,
         bundle: &Bundle,
-    ) -> Option<String> {
+        metrics: &impl TextMetrics,
+    ) -> std::io::Result<RulesContentResponse> {
         self.input_content_parts(
             event,
             rules,
@@ -919,6 +927,7 @@ impl CustomRulesDialog {
             &logic.units,
             &logic.weather.definitions,
             bundle,
+            metrics,
         )
     }
 
@@ -930,7 +939,9 @@ impl CustomRulesDialog {
         units: &crate::entities::UnitWorld,
         weather: &[crate::type_::Weather],
         bundle: &Bundle,
-    ) -> Option<String> {
+        metrics: &impl TextMetrics,
+    ) -> std::io::Result<RulesContentResponse> {
+        let mut response = RulesContentResponse::default();
         if self.loadout.shown {
             match self.loadout.input(event, &mut rules.loadout, None) {
                 Some(LoadoutAction::Reset) => {
@@ -943,7 +954,7 @@ impl CustomRulesDialog {
                     self.changed = true;
                 }
                 Some(LoadoutAction::InvalidAmount(capacity)) => {
-                    return Some(bundle.format("configure.invalid", &[&capacity.to_string()]));
+                    response.message = Some(bundle.format("configure.invalid", &[&capacity.to_string()]));
                 }
                 Some(LoadoutAction::Hidden | LoadoutAction::Updated) => self.changed = true,
                 None => {}
@@ -952,12 +963,16 @@ impl CustomRulesDialog {
             self.changed |= self.banned_blocks.input(
                 event,
                 BannedCatalogMut::Blocks(&world.blocks, &mut rules.banned_blocks),
-            );
+                metrics,
+                &mut response.actions,
+            )?;
         } else if self.banned_units.shown {
             self.changed |= self.banned_units.input(
                 event,
                 BannedCatalogMut::Units(&units.unit_types, &mut rules.banned_units),
-            );
+                metrics,
+                &mut response.actions,
+            )?;
         } else if self.weather.shown {
             self.changed |= self
                 .weather
@@ -968,15 +983,18 @@ impl CustomRulesDialog {
                 self.changed = true;
             }
         }
-        None
+        Ok(response)
     }
     pub fn draw_content(
-        &self,
+        &mut self,
         list: &mut DrawList,
         rules: &Rules,
         logic: &crate::core::Logic,
         bundle: &Bundle,
         styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+        mobile: bool,
     ) {
         if self.weather.shown {
             self.weather.draw(
@@ -999,6 +1017,9 @@ impl CustomRulesDialog {
                 BannedCatalog::Blocks(&logic.world.blocks, &rules.banned_blocks),
                 bundle,
                 styles,
+                metrics,
+                assets,
+                mobile,
             );
         }
         if self.banned_units.shown {
@@ -1007,6 +1028,9 @@ impl CustomRulesDialog {
                 BannedCatalog::Units(&logic.units.unit_types, &rules.banned_units),
                 bundle,
                 styles,
+                metrics,
+                assets,
+                mobile,
             );
         }
     }

@@ -238,13 +238,13 @@ impl Puddle {
                 }
                 units.apply_status_ref(
                     world,
+                    combat,
+                    frame,
                     &reference,
                     liquid.effect,
                     120.0,
-                    context.wave_team,
                     None,
-                    frame,
-                );
+                )?;
                 let unit = units.resolve_ref(world, &reference, None);
                 let (unit_x, unit_y, velocity2, ripple_scale) = (
                     unit.x,

@@ -5,26 +5,11 @@ use crate::{
     arc::graphics::Color,
     content::{ContentRegistry, Planets, SectorPresets, runtime_context::unlockable_content},
     core::Logic,
-    ctype::{ContentKey, ContentType, ContentValue, UnlockableContent},
-    type_::TeamEntry,
+    ctype::{ContentKey, ContentType, ContentValue},
     world::meta::VisibilityContext,
 };
 
-/// Team lore lives in the mutable content registry, not in the world or campaign tables.
-pub enum DatabaseContent<'a> {
-    Direct(&'a UnlockableContent),
-    Team(std::cell::Ref<'a, TeamEntry>),
-}
-impl std::ops::Deref for DatabaseContent<'_> {
-    type Target = UnlockableContent;
-
-    fn deref(&self) -> &Self::Target {
-        match self {
-            Self::Direct(content) => content,
-            Self::Team(entry) => &entry.unlockable,
-        }
-    }
-}
+pub use crate::content::runtime_context::UnlockableRef as DatabaseContent;
 
 pub struct DatabaseContext<'a> {
     pub logic: &'a Logic,

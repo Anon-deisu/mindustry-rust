@@ -99,21 +99,9 @@ impl Unit {
         let result = if definition.mine_floor
             && tile.block == world.block_ref(crate::content::Blocks::AIR)
         {
-            world
-                .resolve_block(&tile.overlay)
-                .item_drop
-                .or(world.resolve_block(&tile.floor).item_drop)
+            tile.item_drop(world)
         } else if definition.mine_walls {
-            let block = world.resolve_block(&tile.block);
-            if !block.solid {
-                None
-            } else if block.item_drop.is_some() {
-                block.item_drop
-            } else if world.floor(&tile.overlay).unwrap().wall_ore && !block.synthetic() {
-                world.resolve_block(&tile.overlay).item_drop
-            } else {
-                None
-            }
+            tile.wall_drop(world)
         } else {
             None
         };

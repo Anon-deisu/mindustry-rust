@@ -1,7 +1,27 @@
-// Source: core/src/mindustry/input/InputHandler.java selectedUnits.
-use crate::entities::unit_ref::UnitRef;
-use std::{cell::RefCell, rc::Rc};
+// Source: core/src/mindustry/input/InputHandler.java (selectedUnits, block)
+// Source: core/src/mindustry/entities/comp/PlayerComp.java (unit)
+use crate::{ctype::ContentRef, entities::unit_ref::UnitRef};
+use std::{
+    cell::{Ref, RefCell, RefMut},
+    rc::Rc,
+};
 
-/// The one selectedUnits sequence shared by desktop input and objective readers.
-/// Cloning this handle retains the sequence, not a snapshot of its membership.
-pub type CommandSelection = Rc<RefCell<Vec<UnitRef>>>;
+/// Control.input is shared with synchronous simulation events. Changing
+/// units may clear the block while an objective is reading selectedUnits.
+pub type CommandSelection = Rc<InputSelection>;
+
+#[derive(Debug, Default)]
+pub struct InputSelection {
+    units: RefCell<Vec<UnitRef>>,
+    pub(crate) block: RefCell<Option<ContentRef>>,
+}
+
+impl InputSelection {
+    pub fn borrow(&self) -> Ref<'_, Vec<UnitRef>> {
+        self.units.borrow()
+    }
+
+    pub fn borrow_mut(&self) -> RefMut<'_, Vec<UnitRef>> {
+        self.units.borrow_mut()
+    }
+}

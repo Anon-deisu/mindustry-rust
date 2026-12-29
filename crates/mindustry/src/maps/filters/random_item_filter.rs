@@ -1,5 +1,7 @@
 // Source: core/src/mindustry/maps/filters/RandomItemFilter.java
-use crate::{core::World, ctype::ContentRef, entities::UnitWorld, type_::ItemStack};
+use crate::{
+    arc::math::Mathf, core::World, ctype::ContentRef, entities::UnitWorld, type_::ItemStack,
+};
 
 #[derive(Clone, Debug)]
 pub struct RandomItemFilter {
@@ -33,7 +35,7 @@ impl RandomItemFilter {
                 let block = tile.block.clone();
                 let building = tile.build.as_ref().unwrap().clone();
                 for stack in &self.drops {
-                    if self.chance >= 1.0 || world.rng.next_float() < self.chance {
+                    if Mathf::chance(&mut world.rng, self.chance as f64) {
                         let random = world.rng.random_int_max(stack.amount);
                         let capacity = world.resolve_block(&block).item_capacity;
                         let amount = random.min(capacity);

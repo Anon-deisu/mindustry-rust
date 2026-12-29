@@ -41,7 +41,7 @@ impl DrawBehavior for DrawCircles {
             return;
         }
         d.color = self.color;
-        d.color.a = c.warmup * self.color.a;
+        d.alpha(c.warmup * self.color.a);
         for i in 0..self.amount {
             let life = (c.world.time / self.time_scl + i as f32 / self.amount as f32) % 1.0;
             d.stroke = c.warmup

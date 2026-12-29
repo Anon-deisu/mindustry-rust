@@ -4,7 +4,7 @@
 // Source: core/assets/shaders/buildbeam.frag
 // Source: core/assets/shaders/{water,mud,cryofluid,tar,slag,arkycite,space}.frag
 //! Floor layers, build beams and shields share Renderer.effectBuffer.
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use mindustry::graphics::{
     Layer,
     cache_layer::{CacheLayer, SurfaceShader},

@@ -8,7 +8,7 @@ use crate::{
     arc::{
         graphics::Color,
         scene::ui::tooltip::TooltipTarget,
-        settings::{SettingValue, Settings},
+        settings::Settings,
         util::{TaskQueue, TimerTask, strings::strip_colors},
     },
     core::Version,
@@ -96,6 +96,7 @@ pub enum JoinHost {
 pub enum JoinCommand {
     Name(String),
     ChooseColor,
+    Info(String),
     AddressDraft(String),
     SaveServers(Vec<SavedServer>),
     Setting {
@@ -165,7 +166,6 @@ enum Popup {
     Address { index: Option<usize>, value: String },
     Delete(usize),
     Disclaimer { address: SavedServer, version: i32 },
-    Info(String),
 }
 enum RowKind {
     Section(usize),
@@ -348,12 +348,6 @@ impl JoinDialog {
         self.fields = DialogFields::new([40, 0, 100]);
         self.search.clone_from(&self.search_query);
         self.error = None;
-    }
-    pub fn show_info_once(&mut self, settings: &mut Settings) {
-        if !self.steam && !settings.get_bool_or("joininfo", false) {
-            settings.put("joininfo", SettingValue::Bool(true));
-            self.popup = Some(Popup::Info("@join.info".into()));
-        }
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         let columns = self.columns();
@@ -774,7 +768,6 @@ impl JoinDialog {
     fn buttons(&self) -> Vec<(usize, Bounds, bool)> {
         if let Some(popup) = &self.popup {
             return match popup {
-                Popup::Info(_) => vec![(20, self.frame.footer(0, 1), true)],
                 Popup::Address { value, .. } => vec![
                     (20, self.frame.footer(0, 2), true),
                     (
@@ -941,19 +934,17 @@ impl JoinDialog {
             } else {
                 "@server.kicked.serverOutdated"
             };
-            self.popup = Some(Popup::Info(format!(
+            return vec![JoinCommand::Info(format!(
                 "[scarlet]{}\n[]{}",
                 bundle.resolve(reason),
                 bundle.format(
                     "server.versions",
                     &[&self.version.build.to_string(), &version.to_string()]
                 )
-            )));
-            return Vec::new();
+            ))];
         }
         if self.name.trim().is_empty() {
-            self.popup = Some(Popup::Info("@noname".into()));
-            return Vec::new();
+            return vec![JoinCommand::Info("@noname".into())];
         }
         self.last_address = Some(address.clone());
         self.connecting = true;
@@ -1014,7 +1005,6 @@ impl JoinDialog {
                 commands.extend(self.connect(address, Some(version), bundle));
                 return commands;
             }
-            Popup::Info(_) => return Vec::new(),
         }
         self.save_remote(false)
     }
@@ -1034,7 +1024,7 @@ impl JoinDialog {
                 self.cancel_reconnect_timer();
                 return vec![JoinCommand::CancelConnect];
             }
-            6 => self.popup = Some(Popup::Info("@join.info".into())),
+            6 => return vec![JoinCommand::Info("@join.info".into())],
             10..=12 => {
                 let section = id - 10;
                 self.collapsed[section] = !self.collapsed[section];
@@ -1293,12 +1283,8 @@ impl JoinDialog {
                 }
             }
             UiInput::KeyF5 if self.popup.is_none() && !self.connecting => return self.refresh(),
-            UiInput::KeyEnter if !self.connecting => {
-                if matches!(&self.popup, Some(Popup::Address { value, .. }) if !value.is_empty() && !self.network_active)
-                    || matches!(self.popup, Some(Popup::Delete(_) | Popup::Info(_)))
-                {
-                    return self.accept_popup(bundle);
-                }
+            UiInput::KeyEnter if matches!(self.popup, Some(Popup::Delete(_))) => {
+                return self.accept_popup(bundle);
             }
             UiInput::Scroll { amount } if active => {
                 let pane = self.scroll_pane();
@@ -1563,19 +1549,6 @@ impl JoinDialog {
                         styles,
                         21,
                         self.frame.footer(1, 2),
-                        "@ok",
-                        true,
-                    );
-                }
-                Popup::Info(text) => {
-                    self.frame
-                        .message(list, bundle.resolve(text), self.frame.center(400.0, 180.0));
-                    self.frame.button(
-                        list,
-                        bundle,
-                        styles,
-                        20,
-                        self.frame.footer(0, 1),
                         "@ok",
                         true,
                     );

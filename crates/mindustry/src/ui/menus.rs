@@ -3,10 +3,11 @@
 // Source: core/src/mindustry/core/UI.java (showTextInput)
 use super::{
     Bundle, Styles, UiInput,
+    dialogs::base_dialog::{BaseDialogLayout, DialogFade, draw_dialog_button},
     dialogs::load_dialog::{SaveDialogCommand, SaveDialogKind},
     dialogs::network_widgets::DialogFrame,
-    element::{Bounds, TextMetrics, WHITE, rgba},
-    fonts::icon_code,
+    dialogs::{schematic_tags::SchematicTagCommand, schematics_dialog::SchematicCommand},
+    element::{Bounds, TextMetrics, WHITE, ellipsis, rgba},
     fragments::menu_fragment::MenuPlatform,
     menu_builder::{
         MenuAssetSource, MenuBuilder, MenuResult, NodeBuilder, StreamImages, UiTree, label, table,
@@ -15,6 +16,7 @@ use super::{
 use crate::{
     arc::{
         events::EventListener,
+        scene::ui::scroll_pane::ScrollPane,
         scene::ui::text_field::{
             TextField, TextFieldCommand, TextFieldFilter, TextFieldInput, TextFieldKey,
             TextFieldStyle,
@@ -36,6 +38,10 @@ use std::{
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuCommand {
+    CheckBeUpdate,
+    DownloadBeBuild(crate::net::be_control::Build),
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    ConnectServer { host: String, port: i32 },
     SaveDialog(SaveDialogKind, SaveDialogCommand),
     MenuChoose {
         menu_id: i32,
@@ -49,11 +55,13 @@ pub enum MenuCommand {
         name: String,
         confirmed: bool,
     },
+    Schematic(SchematicCommand),
     PingLocation {
         map_position: Option<[f32; 2]>,
         text: String,
     },
     RunConsole(String),
+    Chat(Option<String>),
     Pause(super::dialogs::paused_dialog::PauseConfirmation),
     Planet(super::dialogs::planet_dialog::PlanetCommand),
     PreviewResult(MenuResult),
@@ -68,14 +76,16 @@ type MenuListener = Rc<dyn Fn(&mut Player, i32)>;
 type TextInputListener = Rc<dyn Fn(&mut Player, Option<&str>)>;
 type MenuBuilderListener = Rc<dyn Fn(&mut Player, &mut MenuResult)>;
 
-#[derive(Clone, Copy)]
 enum TextInputTarget {
     Remote(i32),
     SaveName(SaveDialogKind, Option<i32>),
     SaveSchematic,
+    NewSchematicTag(Option<usize>),
+    RenameSchematicTag(String),
     RenameSector(crate::type_::SectorId),
     PingLocation(Option<[f32; 2]>),
     Console,
+    Chat,
 }
 
 struct InputField {
@@ -177,6 +187,7 @@ enum RemoteDialogKind {
         message: String,
         options: Vec<Vec<Option<String>>>,
         follow_up: bool,
+        pane: Box<ScrollPane>,
     },
     Builder {
         source: BuilderSource,
@@ -193,15 +204,19 @@ enum RemoteDialogKind {
         title: String,
         message: String,
         command: MenuCommand,
+        labels: Option<[String; 2]>,
+    },
+    BeDownload {
+        transfer: std::sync::Arc<crate::net::be_control::Download>,
+        bar: super::bar::Bar,
+        ticks: f32,
     },
 }
 struct RemoteDialog {
     identity: u64,
     kind: RemoteDialogKind,
-    scroll: f32,
-    pane: Bounds,
+    fade: DialogFade,
     buttons: Vec<(usize, Bounds, bool)>,
-    content_height: f32,
 }
 
 /// The application's one menu registry, including server/plugin callbacks.
@@ -291,19 +306,41 @@ impl Menus {
         })
     }
     pub fn shown(&self) -> bool {
+        self.dialogs.iter().any(|dialog| dialog.fade.active())
+    }
+    pub fn visible(&self) -> bool {
         !self.dialogs.is_empty()
     }
     pub fn cancel_pointer(&mut self) {
         self.frame.pressed = None;
+        for dialog in &mut self.dialogs {
+            match &mut dialog.kind {
+                RemoteDialogKind::Menu { pane, .. } => pane.cancel(),
+                RemoteDialogKind::Builder { tree, .. } => tree.cancel_pointer(),
+                _ => {}
+            }
+        }
+    }
+    pub fn act(&mut self, delta_seconds: f32) {
+        self.dialogs.retain_mut(|dialog| {
+            dialog.fade.act(delta_seconds);
+            match &mut dialog.kind {
+                RemoteDialogKind::Menu { pane, .. } => pane.act(delta_seconds),
+                RemoteDialogKind::Builder { tree, .. } => tree.act(delta_seconds),
+                RemoteDialogKind::BeDownload { ticks, .. } => *ticks = delta_seconds * 60.0,
+                _ => {}
+            }
+            dialog.fade.visible()
+        });
     }
     pub fn editing_text(&self) -> bool {
         matches!(
-            self.dialogs.last().map(|dialog| &dialog.kind),
+            self.dialogs.iter().rfind(|dialog| dialog.fade.active()).map(|dialog| &dialog.kind),
             Some(RemoteDialogKind::TextInput { .. })
         )
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
-        match &self.dialogs.last()?.kind {
+        match &self.dialogs.iter().rfind(|dialog| dialog.fade.active())?.kind {
             RemoteDialogKind::Builder { tree, .. } => tree.focused_text_field_id(),
             RemoteDialogKind::TextInput { input, .. } if input.field.focused() => {
                 Some(input.field.instance_id())
@@ -329,16 +366,14 @@ impl Menus {
         }
     }
     fn push(&mut self, kind: RemoteDialogKind) -> u64 {
-        self.frame.pressed = None;
+        self.cancel_pointer();
         let identity = self.next_identity;
         self.next_identity += 1;
         self.dialogs.push(RemoteDialog {
             identity,
             kind,
-            scroll: 0.0,
-            pane: Bounds::default(),
+            fade: DialogFade::Queued,
             buttons: Vec::new(),
-            content_height: 0.0,
         });
         identity
     }
@@ -355,6 +390,7 @@ impl Menus {
             message: message.unwrap_or_default(),
             options: options.unwrap_or_default(),
             follow_up: false,
+            pane: Box::default(),
         });
     }
     pub fn follow_up_menu(
@@ -364,19 +400,26 @@ impl Menus {
         message: Option<String>,
         options: Option<Vec<Vec<Option<String>>>>,
     ) {
-        self.hide_follow_up_menu(menu_id);
+        let previous = self.follow_up_menus.remove(&menu_id);
         let identity = self.push(RemoteDialogKind::Menu {
             menu_id,
             title: title.unwrap_or_default(),
             message: message.unwrap_or_default(),
             options: options.unwrap_or_default(),
             follow_up: true,
+            pane: Box::default(),
         });
+        if let Some(old) = previous {
+            self.dialogs.last_mut().unwrap().fade = DialogFade::Shown;
+            self.dialogs.retain(|dialog| dialog.identity != old);
+        }
         self.follow_up_menus.insert(menu_id, identity);
     }
     pub fn hide_follow_up_menu(&mut self, menu_id: i32) {
         if let Some(identity) = self.follow_up_menus.remove(&menu_id) {
-            self.dialogs.retain(|dialog| dialog.identity != identity);
+            if let Some(dialog) = self.dialogs.iter_mut().find(|dialog| dialog.identity == identity) {
+                dialog.fade.hide();
+            }
         }
     }
     pub fn open_preview(&mut self, file: PathBuf) {
@@ -394,10 +437,10 @@ impl Menus {
             self.frame.scale,
         )?;
         let mut commands = Vec::new();
-        if let Some(identity) = self.menu_dialogs.remove(&builder.id) {
-            if builder.hide_existing {
-                commands.extend(self.close_builder(identity, false));
-            }
+        let previous = self.menu_dialogs.remove(&builder.id).filter(|_| builder.hide_existing);
+        if let Some(identity) = previous {
+            commands.extend(self.close_builder(identity, false));
+            self.dialogs.retain(|dialog| dialog.identity != identity);
         }
         self.current_images
             .borrow_mut()
@@ -407,6 +450,9 @@ impl Menus {
             source: BuilderSource::Remote(builder),
             tree,
         });
+        if previous.is_some() {
+            self.dialogs.last_mut().unwrap().fade = DialogFade::Shown;
+        }
         self.menu_dialogs.insert(id, identity);
         Ok(commands)
     }
@@ -430,13 +476,13 @@ impl Menus {
         tree.update_table(table_id, builder)
     }
     fn close_builder(&mut self, identity: u64, chosen: bool) -> Vec<MenuCommand> {
-        let index = self
+        let dialog = self
             .dialogs
-            .iter()
-            .position(|dialog| dialog.identity == identity)
+            .iter_mut()
+            .find(|dialog| dialog.identity == identity)
             .unwrap();
-        let dialog = self.dialogs.remove(index);
-        let RemoteDialogKind::Builder { source, .. } = dialog.kind else {
+        dialog.fade.hide();
+        let RemoteDialogKind::Builder { source, .. } = &dialog.kind else {
             unreachable!()
         };
         let BuilderSource::Remote(builder) = source else {
@@ -504,6 +550,24 @@ impl Menus {
             allow_empty: false,
         });
     }
+    pub fn schematic_tag(&mut self, schematic: Option<usize>) {
+        self.push(RemoteDialogKind::TextInput {
+            target: TextInputTarget::NewSchematicTag(schematic),
+            title: "@schematic.addtag".into(),
+            message: String::new(),
+            input: InputField::new(String::new(), 32, false),
+            allow_empty: false,
+        });
+    }
+    pub fn rename_schematic_tag(&mut self, tag: String) {
+        self.push(RemoteDialogKind::TextInput {
+            target: TextInputTarget::RenameSchematicTag(tag.clone()),
+            title: "@schematic.renametag".into(),
+            message: "@name".into(),
+            input: InputField::new(tag, 32, false),
+            allow_empty: false,
+        });
+    }
     pub fn confirm(
         &mut self,
         title: impl Into<String>,
@@ -514,7 +578,47 @@ impl Menus {
             title: title.into(),
             message: message.into(),
             command,
+            labels: None,
         });
+    }
+
+    // UI.showCustomConfirm uses two text-only buttons and no Enter shortcut.
+    pub fn custom_confirm(
+        &mut self,
+        title: String,
+        message: String,
+        yes: &str,
+        no: &str,
+        command: MenuCommand,
+    ) {
+        self.push(RemoteDialogKind::Confirm {
+            title,
+            message,
+            labels: Some([no.into(), yes.into()]),
+            command,
+        });
+    }
+
+    pub fn show_be_download(&mut self, transfer: std::sync::Arc<crate::net::be_control::Download>) {
+        self.push(RemoteDialogKind::BeDownload {
+            transfer,
+            bar: super::bar::Bar::dynamic("", crate::graphics::Pal::ACCENT, 0.0),
+            ticks: 0.0,
+        });
+    }
+
+    pub fn hide_be_download(&mut self) {
+        if let Some(dialog) = self.dialogs.iter_mut().rfind(|dialog| {
+            dialog.fade.active() && matches!(dialog.kind, RemoteDialogKind::BeDownload { .. })
+        }) {
+            dialog.fade.hide();
+        }
+    }
+
+    pub(crate) fn be_dialog_shown(&self) -> bool {
+        self.dialogs.iter().any(|dialog| dialog.fade.active()
+            && matches!(dialog.kind, RemoteDialogKind::BeDownload { .. }
+                | RemoteDialogKind::Confirm { command: MenuCommand::DownloadBeBuild(_), .. }))
     }
     pub fn confirm_schematic_replace(&mut self, name: String) {
         self.confirm(
@@ -566,6 +670,19 @@ impl Menus {
             allow_empty: true,
         });
     }
+    pub fn chat_text_input(&mut self) {
+        self.push(RemoteDialogKind::TextInput {
+            target: TextInputTarget::Chat,
+            title: String::new(),
+            message: String::new(),
+            input: InputField::new(
+                String::new(),
+                super::fragments::chat_fragment::MAX_TEXT_LENGTH as i32,
+                false,
+            ),
+            allow_empty: true,
+        });
+    }
     pub fn open_uri(&mut self, uri: Option<String>, bundle: &Bundle) {
         if let Some(uri) = uri.filter(|uri| is_web_link(uri)) {
             self.confirm("@confirm", bundle.format("linkopen", &[&uri]), MenuCommand::OpenUri(uri));
@@ -590,7 +707,7 @@ impl Menus {
         self.in_game = in_game;
         let mut commands = Vec::new();
         let mut closing = Vec::new();
-        for dialog in &mut self.dialogs {
+        for dialog in self.dialogs.iter_mut().filter(|dialog| dialog.fade.active()) {
             if let RemoteDialogKind::Builder { source, tree } = &mut dialog.kind {
                 match source {
                     BuilderSource::Remote(_) if !network_active => closing.push(dialog.identity),
@@ -614,20 +731,25 @@ impl Menus {
         }
     }
     fn cancel(&mut self) -> Vec<MenuCommand> {
-        let dialog = self.dialogs.last().unwrap();
+        let dialog = self.dialogs.iter_mut().rfind(|dialog| dialog.fade.active()).unwrap();
         if matches!(dialog.kind, RemoteDialogKind::Builder { .. }) {
-            return self.close_builder(dialog.identity, false);
+            let id = dialog.identity;
+            return self.close_builder(id, false);
         }
-        let dialog = self.dialogs.pop().unwrap();
-        match dialog.kind {
+        // The progress dialog only closes via its explicit cancel button.
+        if matches!(dialog.kind, RemoteDialogKind::BeDownload { .. }) {
+            return Vec::new();
+        }
+        dialog.fade.hide();
+        match &dialog.kind {
             RemoteDialogKind::Menu {
                 menu_id, follow_up, ..
             } => {
-                if follow_up {
-                    self.follow_up_menus.remove(&menu_id);
+                if *follow_up {
+                    self.follow_up_menus.remove(menu_id);
                 }
                 vec![MenuCommand::MenuChoose {
-                    menu_id,
+                    menu_id: *menu_id,
                     option: -1,
                 }]
             }
@@ -636,13 +758,19 @@ impl Menus {
                 ..
             } => {
                 vec![MenuCommand::TextInputResult {
-                    text_input_id,
+                    text_input_id: *text_input_id,
                     text: None,
                 }]
             }
             RemoteDialogKind::TextInput {
+                target: TextInputTarget::Chat,
+                ..
+            } => vec![MenuCommand::Chat(None)],
+            RemoteDialogKind::TextInput {
                 target:
                     TextInputTarget::SaveSchematic
+                    | TextInputTarget::NewSchematicTag(_)
+                    | TextInputTarget::RenameSchematicTag(_)
                     | TextInputTarget::SaveName(_, _)
                     | TextInputTarget::RenameSector(_)
                     | TextInputTarget::PingLocation(_)
@@ -650,11 +778,11 @@ impl Menus {
                 ..
             }
             | RemoteDialogKind::Confirm { .. } => Vec::new(),
-            RemoteDialogKind::Builder { .. } => unreachable!(),
+            RemoteDialogKind::Builder { .. } | RemoteDialogKind::BeDownload { .. } => unreachable!(),
         }
     }
     fn activate(&mut self, id: usize) -> io::Result<Vec<MenuCommand>> {
-        let dialog = self.dialogs.last_mut().unwrap();
+        let dialog = self.dialogs.iter_mut().rfind(|dialog| dialog.fade.active()).unwrap();
         Ok(match &mut dialog.kind {
             RemoteDialogKind::Menu {
                 menu_id, follow_up, ..
@@ -664,7 +792,7 @@ impl Menus {
                     option: id as i32,
                 };
                 if !*follow_up || !self.in_game {
-                    self.dialogs.pop();
+                    dialog.fade.hide();
                 }
                 vec![command]
             }
@@ -698,10 +826,23 @@ impl Menus {
                         name: text,
                         confirmed: false,
                     },
+                    TextInputTarget::NewSchematicTag(schematic) => {
+                        MenuCommand::Schematic(SchematicCommand::Tags(SchematicTagCommand::Create {
+                            tag: text,
+                            schematic,
+                        }))
+                    }
+                    TextInputTarget::RenameSchematicTag(ref from) => {
+                        MenuCommand::Schematic(SchematicCommand::Tags(SchematicTagCommand::Rename {
+                            from: from.clone(),
+                            to: text,
+                        }))
+                    }
                     TextInputTarget::PingLocation(map_position) => {
                         MenuCommand::PingLocation { map_position, text }
                     }
                     TextInputTarget::Console => MenuCommand::RunConsole(text),
+                    TextInputTarget::Chat => MenuCommand::Chat(Some(text)),
                     TextInputTarget::RenameSector(sector) => MenuCommand::Planet(
                         super::dialogs::planet_dialog::PlanetCommand::RenameSector {
                             sector,
@@ -709,8 +850,13 @@ impl Menus {
                         },
                     ),
                 };
-                self.dialogs.pop();
+                dialog.fade.hide();
                 vec![command]
+            }
+            RemoteDialogKind::BeDownload { transfer, .. } => {
+                transfer.cancel();
+                dialog.fade.hide();
+                Vec::new()
             }
             RemoteDialogKind::Confirm { command, .. } => {
                 let result = if id == 1 {
@@ -718,7 +864,7 @@ impl Menus {
                 } else {
                     Vec::new()
                 };
-                self.dialogs.pop();
+                dialog.fade.hide();
                 result
             }
         })
@@ -728,34 +874,53 @@ impl Menus {
         event: UiInput,
         metrics: &impl TextMetrics,
         text_commands: &mut Vec<TextFieldCommand>,
+        scroll_x: f32,
     ) -> io::Result<Vec<MenuCommand>> {
-        if self.dialogs.is_empty() {
+        if !self.shown() {
+            return Ok(Vec::new());
+        }
+        if !self.dialogs.last().unwrap().fade.active()
+            && matches!(event, UiInput::PointerDown | UiInput::PointerUp)
+        {
             return Ok(Vec::new());
         }
         if event == UiInput::KeyEscape {
             return Ok(self.cancel());
         }
+        let dialog = self.dialogs.iter_mut().rfind(|dialog| dialog.fade.active()).unwrap();
         match &event {
-            UiInput::PointerMoved { x, y } => self.frame.pointer = [*x, *y],
+            UiInput::PointerMoved { x, y } => {
+                self.frame.pointer = [*x, *y];
+                if let RemoteDialogKind::Menu { pane, .. } = &mut dialog.kind {
+                    if pane.drag(self.frame.pointer) {
+                        self.frame.pressed = None;
+                    }
+                }
+            }
             UiInput::PointerDown => {
-                self.frame.pressed = self
-                    .frame
-                    .hits(self.dialogs.last().unwrap().buttons.iter().copied())
+                self.frame.pressed = self.frame.hits(dialog.buttons.iter().copied());
+                if let RemoteDialogKind::Menu { pane, .. } = &mut dialog.kind {
+                    if pane.press(self.frame.pointer, true) {
+                        self.frame.pressed = None;
+                    }
+                }
             }
             UiInput::PointerUp => {
+                if let RemoteDialogKind::Menu { pane, .. } = &mut dialog.kind {
+                    if pane.release(self.frame.pointer) {
+                        self.frame.pressed = None;
+                    }
+                }
                 let pressed = self.frame.pressed.take();
-                let hit = self
-                    .frame
-                    .hits(self.dialogs.last().unwrap().buttons.iter().copied());
+                let hit = self.frame.hits(dialog.buttons.iter().copied());
                 if let Some(id) = hit.filter(|id| Some(*id) == pressed) {
                     return self.activate(id);
                 }
             }
             _ => {}
         }
-        let dialog = self.dialogs.last_mut().unwrap();
         if let RemoteDialogKind::Builder { source, tree } = &mut dialog.kind {
-            if let Some(mut result) = tree.input(event, metrics, text_commands)? {
+            if let Some(mut result) = tree.input(event, metrics, text_commands, scroll_x)? {
                 let BuilderSource::Remote(builder) = source else {
                     return Ok(vec![MenuCommand::PreviewResult(result)]);
                 };
@@ -808,13 +973,12 @@ impl Menus {
                     }
                 }
             }
-            RemoteDialogKind::Confirm { .. } if event == UiInput::KeyEnter => {
+            RemoteDialogKind::Confirm { labels: None, .. } if event == UiInput::KeyEnter => {
                 return self.activate(1);
             }
-            RemoteDialogKind::Menu { .. } => {
+            RemoteDialogKind::Menu { pane, .. } => {
                 if let UiInput::Scroll { amount } = event {
-                    dialog.scroll = (dialog.scroll + amount * 40.0 * self.frame.scale)
-                        .clamp(0.0, (dialog.content_height - dialog.pane.height).max(0.0));
+                    pane.wheel(scroll_x, amount);
                 }
             }
             _ => {}
@@ -855,28 +1019,10 @@ impl Menus {
             Bounds::new(x + left, y + bottom, width, height)
         };
         let icon_button = |list: &mut DrawList, id, button: Bounds, label: &str, icon: &str| {
-            frame.button(list, bundle, styles, id, button, "", true);
-            let font = FontKind::Default;
-            let label = bundle.resolve(label);
-            let icon = icon_code(icon).unwrap();
-            let icon_width = atlas.glyph_min_size(icon, FontKind::Icon);
-            let x = button.x + button.width / 2.0;
-            let y = button.y + button.height / 2.0;
-            super::icon_draw::centered(
-                list,
-                icon,
-                [x - metrics.width(label, font, s) / 2.0 - 2.0 * s, y],
-            );
-            list.text(
-                label,
-                [x + icon_width / 2.0 + 2.0 * s, y],
-                s,
-                0.0,
-                align::CENTER,
-                font,
-            );
+            draw_dialog_button(frame, list, styles, bundle, metrics, atlas, id, button, label, Some(icon));
         };
         for dialog in &mut self.dialogs {
+            let start = list.commands.len();
             styles
                 .get("defaultDialog")
                 .drawable("stageBackground")
@@ -898,13 +1044,8 @@ impl Menus {
                     };
                     let font = FontKind::Default;
                     let title = title.map(|text| bundle.resolve(text));
-                    let line = metrics.line_height(font, s);
-                    let title_height = if title.is_some() {
-                        line + 11.0 * s
-                    } else {
-                        0.0
-                    };
-                    // Dialog.pad(3) around cont and buttons, plus buttons.defaults().pad(3).
+                    let line = title.map(|text| metrics.wrapped_height(text, font, s, f32::INFINITY));
+                    let title_height = line.map_or(0.0, |h| h + 11.0 * s);
                     let footer = 76.0 * s;
                     let [left, right, top, bottom] =
                         atlas.drawable_padding("window-empty").map(|p| p * s);
@@ -920,107 +1061,109 @@ impl Menus {
                         let height = preferred[1] + title_height + footer + 6.0 * s;
                         panel(list, width.min(max_w), height.min(max_h))
                     };
-                    let cx = content.x + content.width / 2.0;
-                    let top = content.y + content.height;
-                    list.push_clip(content.rect());
+                    let layout = BaseDialogLayout::new(content, line, s);
                     if let Some(title) = title {
-                        list.color = rgba(0xffd37fff);
-                        list.text(title, [cx, top - line / 2.0], s, 0.0, align::CENTER, font);
-                        list.rect(
-                            content.x + 4.0 * s,
-                            top - line - 7.0 * s,
-                            content.width - 8.0 * s,
-                            3.0 * s,
-                        );
+                        layout.draw_title(list, styles, title, metrics);
                     }
-                    let area = Bounds::new(
-                        content.x + 3.0 * s,
-                        content.y + footer + 3.0 * s,
-                        content.width - 6.0 * s,
-                        content.height - title_height - footer - 6.0 * s,
-                    );
-                    tree.layout(area, bundle, styles, atlas, metrics);
+                    tree.layout(layout.cont, bundle, styles, atlas, metrics);
                     tree.draw(list, bundle, styles, metrics);
-                    let close =
-                        Bounds::new(cx - 105.0 * s, content.y + 6.0 * s, 210.0 * s, 64.0 * s);
-                    dialog.buttons.push((0, close, true));
-                    icon_button(list, 0, close, "@back", "left");
-                    list.pop_clip();
+                    dialog.buttons.push((0, layout.close, true));
+                    icon_button(list, 0, layout.close, "@back", "left");
                 }
                 RemoteDialogKind::Menu {
                     title,
                     message,
                     options,
+                    pane,
                     ..
                 } => {
+                    let [left, right, top, bottom] =
+                        atlas.drawable_padding("window-empty").map(|p| p * s);
+                    let panel = panel(list, scene.width - left - right, scene.height - top - bottom);
+                    let cx = panel.x + panel.width / 2.0;
+                    let font = FontKind::Default;
                     let width = 400.0 * s;
-                    let message_height = metrics.wrapped_height(
-                        bundle.resolve(message),
-                        FontKind::Default,
-                        s,
-                        width,
+                    let title = bundle.resolve(title);
+                    let message = bundle.resolve(message);
+                    let title_height = metrics.wrapped_height(title, font, s, f32::INFINITY);
+                    let message_height = metrics.wrapped_height(message, font, s, width);
+                    let rows = options.iter().filter(|row| row.iter().any(Option::is_some));
+                    let row_width = |row: &[Option<String>]| {
+                        menu_buttons(row)
+                            .map(|(_, width)| (width + 8.0) * s)
+                            .sum::<f32>()
+                    };
+                    let mut size = [width, message_height];
+                    for row in rows.clone() {
+                        size[0] = size[0].max(row_width(row));
+                        size[1] += 58.0 * s;
+                    }
+                    let style = styles.get("defaultPane");
+                    pane.set_style(style, atlas, s);
+                    // Dialog.cont has 3px padding and an empty buttons row beneath it.
+                    // The pane grows in X only; title and line keep their 400px widths.
+                    let cont = Bounds::new(
+                        panel.x + 3.0 * s,
+                        panel.y + 9.0 * s,
+                        panel.width - 6.0 * s,
+                        panel.height - 12.0 * s,
                     );
-                    let rows = options.iter().filter(|row| !row.is_empty()).count();
-                    let content = message_height + rows as f32 * 58.0 * s;
-                    let height = content.min(frame.height - 150.0 * s);
-                    let pane = Bounds::new(
-                        (frame.width - width) / 2.0,
-                        (frame.height - height - 58.0 * s) / 2.0,
-                        width,
+                    let header = title_height + 14.0 * s;
+                    let height = pane.preferred_size(size)[1]
+                        .min((cont.height - header - 6.0 * s).max(0.0));
+                    let pane_width = (cont.width - 6.0 * s).max(width);
+                    let bounds = Bounds::new(
+                        cx - pane_width / 2.0,
+                        cont.y + (cont.height - header - height) / 2.0,
+                        pane_width,
                         height,
                     );
-                    dialog.pane = pane;
-                    dialog.content_height = content;
+                    let widget = pane.layout(bounds, size);
+                    let viewport = intersection_menu(pane.area, panel);
+                    list.push_clip(panel.rect());
                     list.color = rgba(0xffd37fff);
+                    let start_x = cx - width / 2.0;
+                    let line_y = bounds.y + height + 5.0 * s;
+                    list.rect(start_x, line_y, width, 4.0 * s);
                     list.text(
-                        bundle.resolve(title),
-                        [frame.width / 2.0, pane.y + pane.height + 34.0 * s],
+                        ellipsis(title, width, font, metrics, s),
+                        [start_x, line_y + 9.0 * s + title_height / 2.0],
                         s,
                         0.0,
-                        align::CENTER,
-                        FontKind::Default,
+                        align::LEFT,
+                        font,
                     );
-                    list.rect(pane.x, pane.y + pane.height + 10.0 * s, width, 4.0 * s);
-                    list.push_clip(pane.rect());
+                    let center = widget.x + widget.width / 2.0;
+                    let top = widget.y + (widget.height + size[1]) / 2.0;
+                    list.push_clip(viewport.rect());
                     list.color = WHITE;
                     list.text_wrapped(
-                        bundle.resolve(message),
-                        [frame.width / 2.0, pane.y + pane.height + dialog.scroll],
+                        message,
+                        [center, top],
                         width,
                         s,
                         align::CENTER | align::TOP,
-                        FontKind::Default,
+                        font,
                     );
-                    let mut y = pane.y + pane.height + dialog.scroll - message_height;
+                    let mut y = top - message_height;
                     let mut option = 0;
-                    for row in options.iter().filter(|row| !row.is_empty()) {
+                    for row in rows {
                         y -= 58.0 * s;
-                        let full = 400 - (row.len() as i32 - 1) * 8;
-                        let ordinary = full / row.len() as i32;
-                        let last = full - ordinary * (row.len() as i32 - 1);
-                        let actual: f32 = row
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, value)| value.is_some())
-                            .map(|(i, _)| {
-                                (if i + 1 == row.len() { last } else { ordinary }) as f32 + 8.0
-                            })
-                            .sum::<f32>()
-                            * s;
-                        let mut x = frame.width / 2.0 - actual / 2.0;
-                        for (i, value) in row.iter().enumerate() {
-                            if let Some(value) = value {
-                                let w =
-                                    (if i + 1 == row.len() { last } else { ordinary }) as f32 * s;
-                                let b = Bounds::new(x + 4.0 * s, y + 4.0 * s, w, 50.0 * s);
-                                frame.button(list, bundle, styles, option, b, value, true);
-                                let visible = intersection_menu(b, pane);
-                                dialog.buttons.push((option, visible, true));
-                                option += 1;
-                                x += w + 8.0 * s;
-                            }
+                        let mut x = center - row_width(row) / 2.0;
+                        for (value, width) in menu_buttons(row) {
+                            let w = width * s;
+                            let b = Bounds::new(x + 4.0 * s, y + 4.0 * s, w, 50.0 * s);
+                            draw_dialog_button(
+                                frame, list, styles, bundle, metrics, atlas, option, b, value, None,
+                            );
+                            let visible = intersection_menu(b, viewport);
+                            dialog.buttons.push((option, visible, true));
+                            option += 1;
+                            x += w + 8.0 * s;
                         }
                     }
+                    list.pop_clip();
+                    pane.draw_bars(list, style, s, WHITE);
                     list.pop_clip();
                 }
                 RemoteDialogKind::TextInput {
@@ -1093,7 +1236,30 @@ impl Menus {
                         frame.button(list, bundle, styles, id, b, label, enabled);
                     }
                 }
-                RemoteDialogKind::Confirm { title, message, .. } => {
+                RemoteDialogKind::BeDownload { transfer, bar, ticks } => {
+                    let title = bundle.resolve("@be.updating");
+                    let title_font = styles.get("defaultDialog").font("titleFont").unwrap();
+                    let line = metrics.line_height(title_font, s);
+                    let content = panel(list, (406.0 * s).max(metrics.width(title, title_font, s)), line + 163.0 * s);
+                    let layout = BaseDialogLayout::new(content, Some(line), s);
+                    layout.draw_title(list, styles, title, metrics);
+                    let (copied, length, fraction) = transfer.progress();
+                    bar.name = if length == 0 {
+                        title.to_owned()
+                    } else {
+                        format!("{}/{} MB", copied / 1024 / 1024, length / 1024 / 1024)
+                    };
+                    let bounds = Bounds::new(
+                        content.x + content.width / 2.0 - 200.0 * s,
+                        layout.cont.y,
+                        400.0 * s,
+                        70.0 * s,
+                    );
+                    bar.draw(list, bounds, fraction, *ticks, 1.0, s, atlas.region("bar-top").width);
+                    dialog.buttons.push((0, layout.close, true));
+                    icon_button(list, 0, layout.close, "@cancel", "cancel");
+                }
+                RemoteDialogKind::Confirm { title, message, labels, .. } => {
                     let font = FontKind::Default;
                     let message = bundle.resolve(message);
                     let title = bundle.resolve(title);
@@ -1139,13 +1305,30 @@ impl Menus {
                             54.0 * s,
                         );
                         dialog.buttons.push((id, button, true));
-                        icon_button(list, id, button, label, icon);
+                        if let Some(labels) = labels.as_ref() {
+                            draw_dialog_button(frame, list, styles, bundle, metrics, atlas, id, button, &labels[id], None);
+                        } else {
+                            icon_button(list, id, button, label, icon);
+                        }
                     }
                 }
             }
+            dialog.fade.apply(list, start);
         }
         list.reset();
     }
+}
+
+// Null entries count toward the integer width split but do not take a cell or an option ID.
+fn menu_buttons(row: &[Option<String>]) -> impl Iterator<Item = (&str, f32)> {
+    let count = row.len() as i32;
+    let full = 400 - (count - 1) * 8;
+    let width = full / count;
+    let last = full - width * (count - 1);
+    row.iter().enumerate().filter_map(move |(i, label)| {
+        let w = if i + 1 == row.len() { last } else { width };
+        Some((label.as_deref()?, w as f32))
+    })
 }
 
 /// Matches Menus.openURI's source contract: only HTTP(S) URIs with a host
@@ -1227,7 +1410,7 @@ mod mobile_tests {
         }
     }
     fn input(menus: &mut Menus, event: UiInput) -> Vec<MenuCommand> {
-        menus.input(event, &Font, &mut Vec::new()).unwrap()
+        menus.input(event, &Font, &mut Vec::new(), 0.0).unwrap()
     }
 
     #[test]

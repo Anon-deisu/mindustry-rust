@@ -7,6 +7,7 @@ use super::{
     payload_render::PayloadDrawPhase,
     render::sprite,
     runtime::{LogisticsBlock, LogisticsRuntime, LogisticsState},
+    transfer_refs::TransferView,
 };
 use crate::{
     TilePosition,
@@ -15,7 +16,7 @@ use crate::{
         math::{Angles, Mathf, Vec2},
     },
     core::World,
-    entities::UnitCombatAccess,
+    entities::{UnitCombatAccess, UnitWorld},
     graphics::{DrawList, Drawf, Layer, Lod, Pal, draw::RegionSource, drawf::line_poly},
     world::{Block, Building, TILE_SIZE, blocks::autotiler::direction},
 };
@@ -118,15 +119,18 @@ impl ItemBridgeBuild {
         &self,
         config: &ItemBridge,
         world: &World,
+        units: &UnitWorld,
         building: &Building,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        if config.link_valid(world, building.tile, self.link, true) {
-            self.draw_input(config, world, building, self.link, regions, draw);
+        let view = TransferView::new(world, units, None, Some(building));
+        let source = view.capture(&building.reference);
+        if config.link_valid_view(&view, source, self.link, true) {
+            self.draw_input(config, &view, building, self.link, regions, draw);
         }
         for &incoming in &self.incoming {
-            self.draw_input(config, world, building, incoming, regions, draw);
+            self.draw_input(config, &view, building, incoming, regions, draw);
         }
         draw.reset();
     }
@@ -134,15 +138,16 @@ impl ItemBridgeBuild {
     fn draw_input(
         &self,
         config: &ItemBridge,
-        world: &World,
+        view: &TransferView<'_>,
         building: &Building,
         position: TilePosition,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        if !config.link_valid(world, building.tile, position, false) {
+        if !config.link_valid_view(view, view.capture(&building.reference), position, false) {
             return;
         }
+        let world = view.world;
         let tile = world.resolve_tile(building.tile_ref());
         let other = world.tile_at(position).unwrap();
         let block = world.resolve_block(&tile.block);
@@ -176,7 +181,7 @@ impl ItemBridgeBuild {
         sprite(
             regions,
             draw,
-            &format!("{}-arrow", block.name),
+            &format!("{}-arrow", world.resolve_block(&building.block).name),
             Mathf::lerp(ox, tx, alpha),
             Mathf::lerp(oy, ty, alpha),
             rotation as f32 * 90.0,
@@ -188,10 +193,13 @@ impl ItemBridgeBuild {
         &self,
         config: &ItemBridge,
         world: &World,
+        units: &UnitWorld,
         building: &Building,
         draw: &mut DrawList,
     ) {
-        let size = world.resolve_block(&building.block).size;
+        let tile = world.resolve_tile(building.tile_ref());
+        let view = TransferView::new(world, units, None, Some(building));
+        let size = world.resolve_block(&tile.block).size;
         Drawf::select(
             draw,
             building.x,
@@ -203,12 +211,12 @@ impl ItemBridgeBuild {
             for dir in 0..4 {
                 let [dx, dy] = direction(dir);
                 let Some(other) = world.tile(
-                    building.tile_x() + dx * distance,
-                    building.tile_y() + dy * distance,
+                    tile.x as i32 + dx * distance,
+                    tile.y as i32 + dy * distance,
                 ) else {
                     continue;
                 };
-                if config.link_valid(world, building.tile, other.pos(), true) {
+                if config.link_valid_tiles(&view, &building.block, tile, other, true) {
                     let block = world.resolve_block(&other.block);
                     let linked = other.pos() == self.link;
                     let pulse = if linked {
@@ -316,7 +324,7 @@ impl LogisticsRuntime {
         }
         let warmup = if block.has_power { state.warmup } else { 1.0 };
         draw.color.a = if config.fade_in {
-            warmup.max(0.25)
+            Mathf::max(warmup, 0.25)
         } else {
             1.0
         } * bridge_opacity;

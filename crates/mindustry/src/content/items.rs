@@ -33,6 +33,41 @@ impl Items {
     pub const FISSILE_MATTER: ContentId = 20;
     pub const DORMANT_CYST: ContentId = 21;
 
+    pub const SERPULO_ITEMS: &[ContentId] = &[
+        Self::SCRAP,
+        Self::COPPER,
+        Self::LEAD,
+        Self::GRAPHITE,
+        Self::COAL,
+        Self::TITANIUM,
+        Self::THORIUM,
+        Self::SILICON,
+        Self::PLASTANIUM,
+        Self::PHASE_FABRIC,
+        Self::SURGE_ALLOY,
+        Self::SPORE_POD,
+        Self::SAND,
+        Self::BLAST_COMPOUND,
+        Self::PYRATITE,
+        Self::METAGLASS,
+    ];
+    pub const EREKIR_ITEMS: &[ContentId] = &[
+        Self::GRAPHITE,
+        Self::THORIUM,
+        Self::SILICON,
+        Self::PHASE_FABRIC,
+        Self::SURGE_ALLOY,
+        Self::SAND,
+        Self::BERYLLIUM,
+        Self::TUNGSTEN,
+        Self::OXIDE,
+        Self::CARBIDE,
+        Self::FISSILE_MATTER,
+        Self::DORMANT_CYST,
+    ];
+    // Items.erekirItems minus Items.serpuloItems in the same insertion order.
+    pub const EREKIR_ONLY_ITEMS: &[ContentId] = Self::EREKIR_ITEMS.split_at(6).1;
+
     pub fn load(registry: &mut ContentRegistry) -> Result<Self, DuplicateContentName> {
         let definitions: [(&str, u32); 22] = [
             ("copper", 0xd99d73ff),
@@ -119,18 +154,11 @@ impl Items {
         all[20].hidden = true;
         all[21].flammability = 0.1;
         all[21].hidden = true;
-        let serpulo_items = vec![8, 0, 1, 3, 5, 6, 7, 9, 10, 11, 12, 13, 4, 14, 15, 2];
-        let erekir_items = vec![3, 7, 9, 11, 12, 4, 16, 17, 18, 19, 20, 21];
-        let erekir_only_items = erekir_items
-            .iter()
-            .copied()
-            .filter(|id| !serpulo_items.contains(id))
-            .collect();
         Ok(Self {
             all,
-            serpulo_items,
-            erekir_items,
-            erekir_only_items,
+            serpulo_items: Self::SERPULO_ITEMS.to_vec(),
+            erekir_items: Self::EREKIR_ITEMS.to_vec(),
+            erekir_only_items: Self::EREKIR_ONLY_ITEMS.to_vec(),
         })
     }
     pub fn get(&self, id: ContentId) -> &Item {

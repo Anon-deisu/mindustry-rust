@@ -31,29 +31,31 @@ pub fn build_health_update(net: &mut Net, buildings: &[i32]) -> io::Result<()> {
     Ok(())
 }
 pub fn create_bullet(
-    net: &mut Net,
-    bullet: ContentId,
-    team: TeamId,
-    x: f32,
-    y: f32,
-    angle: f32,
-    damage: f32,
-    velocity_scale: f32,
-    lifetime_scale: f32,
-    local_body: impl FnOnce() -> io::Result<()>,
+    world: &mut crate::core::World,
+    units: &mut crate::entities::UnitCombatAccess<'_>,
+    combat: &mut crate::entities::CombatWorld,
+    frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    spawn: crate::entities::combat_world::CreateBullet,
+    detached: Option<&mut crate::entities::Unit>,
+    detached_building: Option<&mut crate::world::Building>,
 ) -> io::Result<()> {
-    net.generated_call(RpcId::CreateBullet, local_body, || {
-        RpcPacket::new(RpcId::CreateBullet, |out| {
-            out.write_i16(bullet)?;
-            out.write_u8(team)?;
-            out.write_f32(x)?;
-            out.write_f32(y)?;
-            out.write_f32(angle)?;
-            out.write_f32(damage)?;
-            out.write_f32(velocity_scale)?;
-            out.write_f32(lifetime_scale)
-        })
-    })
+    if frame.services.net.invokes_locally(RpcId::CreateBullet) {
+        combat.execute_create_bullet_body(world, spawn, units, frame, detached, detached_building)?;
+    }
+    if frame.services.net.transmits(RpcId::CreateBullet) {
+        let packet = RpcPacket::new(RpcId::CreateBullet, |out| {
+            out.write_i16(spawn.bullet_type)?;
+            out.write_u8(spawn.team)?;
+            out.write_f32(spawn.position.x)?;
+            out.write_f32(spawn.position.y)?;
+            out.write_f32(spawn.angle)?;
+            out.write_f32(spawn.damage)?;
+            out.write_f32(spawn.velocity_scale)?;
+            out.write_f32(spawn.lifetime_scale)
+        })?;
+        frame.services.net.send_rpc(&packet)?;
+    }
+    Ok(())
 }
 pub fn unit_tether_block_spawned(
     net: &mut Net,
@@ -241,16 +243,21 @@ pub fn send_player_chat(
     sender: Option<EntityId>,
 ) -> io::Result<()> {
     if net.transmits(RpcId::SendMessage2) {
-        net.send_rpc_to(
-            connection,
-            &RpcPacket::new(RpcId::SendMessage2, |out| {
-                type_io::write_string(out, Some(text))?;
-                type_io::write_string(out, unformatted)?;
-                out.write_i32(sender.unwrap_or(-1))
-            })?,
-        )?;
+        net.send_rpc_to(connection, &chat_packet(text, unformatted, sender)?)?;
     }
     Ok(())
+}
+
+pub(crate) fn chat_packet(
+    text: &str,
+    unformatted: Option<&str>,
+    sender: Option<EntityId>,
+) -> io::Result<RpcPacket> {
+    RpcPacket::new(RpcId::SendMessage2, |out| {
+        type_io::write_string(out, Some(text))?;
+        type_io::write_string(out, unformatted)?;
+        out.write_i32(sender.unwrap_or(-1))
+    })
 }
 
 // Source: core/src/mindustry/entities/Units.java

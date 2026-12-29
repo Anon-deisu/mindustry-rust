@@ -66,7 +66,7 @@ impl DrawBehavior for DrawParticles {
                 let fout = 1.0 - fin;
                 let angle = rand.random_max(360.0) + (c.world.time / self.rotate_scl) % 360.0;
                 let len = self.particle_rad * self.particle_interp.apply(fout);
-                d.color.a = a * (1.0 - Mathf::curve_from(fin, 1.0 - self.fade_margin));
+                d.alpha(a * (1.0 - Mathf::curve_from(fin, 1.0 - self.fade_margin)));
                 let x = c.building.x + self.x + Mathf::cos_deg(angle) * len;
                 let y = c.building.y + self.y + Mathf::sin_deg(angle) * len;
                 let radius = self.particle_size * self.particle_size_interp.apply(fin) * c.warmup;

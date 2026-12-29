@@ -2,10 +2,11 @@
 use super::{DataAsset, DataAssetType};
 use crate::io::{
     data::{Reads, Writes},
+    json_io::pretty_print,
     json_reader::{Jval, normalize_hjson},
 };
 use std::{
-    fs,
+    fmt, fs,
     io::{self, Read, Write},
     path::Path,
 };
@@ -17,6 +18,17 @@ pub struct PatchAsset {
     pub json: Jval,
     pub error: bool,
     pub warnings: Vec<String>,
+}
+
+impl fmt::Display for PatchAsset {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.json {
+            // At two columns every nonempty, nonnumeric container wraps,
+            // exactly as in JsonIO's zero-column minimal formatter.
+            object @ Jval::Object(_) => formatter.write_str(&pretty_print(object)),
+            _ => formatter.write_str(&self.patch),
+        }
+    }
 }
 
 impl Default for PatchAsset {

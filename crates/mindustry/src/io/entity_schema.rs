@@ -4,6 +4,8 @@ use std::io;
 #[derive(Clone, Copy, Debug)]
 pub enum Field {
     Abilities,
+    AimX,
+    AimY,
     Ammo,
     Armor,
     BaseRotation,

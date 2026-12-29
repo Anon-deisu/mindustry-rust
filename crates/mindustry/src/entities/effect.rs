@@ -5,7 +5,7 @@ use crate::{
     EntityId,
     arc::{
         graphics::Color,
-        math::{Angles, Vec2},
+        math::{Angles, Interp, Rect, Vec2},
         util::time::DelayQueue,
     },
     entities::{
@@ -208,6 +208,28 @@ impl Effect {
         draw.reset();
         container.lifetime
     }
+    pub fn floor_dust(
+        world: &crate::core::World,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        x: f32,
+        y: f32,
+        size: f32,
+    ) {
+        Self::floor_dust_angle(world, frame, Some("unitLand"), x, y, size);
+    }
+    pub fn floor_dust_angle(
+        world: &crate::core::World,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        effect: Option<&str>,
+        x: f32,
+        y: f32,
+        angle: f32,
+    ) {
+        if let Some(tile) = world.tile_world(x, y) {
+            let color = crate::graphics::minimap_renderer::block_color(world, tile, &tile.floor);
+            frame.emit_plain_effect(&world.timers, effect.unwrap(), x, y, angle, color);
+        }
+    }
     pub fn decal(
         world: &mut crate::core::World,
         regions: &(impl crate::graphics::draw::RegionSource + ?Sized),
@@ -295,15 +317,13 @@ impl EffectContainer<'_> {
         1.0 - self.fin()
     }
     pub fn finpow(&self) -> f32 {
-        let x = self.fin() - 1.0;
-        x * x * x + 1.0
+        Interp::POW3_OUT.apply(self.fin())
     }
     pub fn foutpow(&self) -> f32 {
         1.0 - self.finpow()
     }
     pub fn finpowdown(&self) -> f32 {
-        let x = self.fin();
-        x * x * x
+        Interp::POW3_IN.apply(self.fin())
     }
     pub fn foutpowdown(&self) -> f32 {
         1.0 - self.finpowdown()
@@ -392,7 +412,7 @@ enum EffectCreation {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct EffectGroupRef(EntityHandle);
+pub(crate) struct EffectGroupRef(pub(crate) EntityHandle);
 
 impl crate::entities::sync_group::GroupEntity for EffectGroupRef {
     const MAPPING: bool = false;
@@ -409,7 +429,7 @@ pub struct EffectSystem {
     /// Canonical live bodies keyed by stable allocation identity. Iteration
     /// order belongs exclusively to the effect and draw reference groups.
     pub states: HashMap<EntityHandle, EffectState>,
-    group: crate::entities::sync_group::EntityReferenceGroup<EffectGroupRef>,
+    pub(crate) group: crate::entities::sync_group::EntityReferenceGroup<EffectGroupRef>,
     draw_entities: crate::entities::draw_group::DrawGroup,
     retired: Vec<EffectState>,
     free_states: Vec<EffectState>,
@@ -658,9 +678,20 @@ impl EffectSystem {
                 min_volume,
                 max_volume,
                 effect,
-                base,
+                mut base,
             } => {
                 let effect = self.resolve_inline_child(&effect)?;
+                base.definition_data = Some(Rc::new(self.definitions[&effect].start_delay));
+                base.initializer = Some(|base| {
+                    if base.start_delay < 0.0 {
+                        base.start_delay = *base
+                            .definition_data
+                            .as_ref()
+                            .unwrap()
+                            .downcast_ref::<f32>()
+                            .unwrap();
+                    }
+                });
                 self.creation.insert(
                     id,
                     EffectCreation::Sound {
@@ -726,15 +757,9 @@ impl EffectSystem {
                 max_volume,
                 effect: child,
             }) => {
-                let child_start_delay = self.definitions[&child].start_delay;
-                let definition = self.definitions.get_mut(&spawn.effect).unwrap();
-                if !definition.initialized {
-                    definition.initialized = true;
-                    if definition.start_delay < 0.0 {
-                        definition.start_delay = child_start_delay;
-                    }
-                    definition.init();
-                }
+                // SoundEffect overrides create: only an explicit init (for
+                // instance by SeqEffect) copies the child's startDelay.
+                let definition = &self.definitions[&spawn.effect];
                 let sound = EffectSoundSpawn {
                     sounds,
                     random_sound,
@@ -830,12 +855,11 @@ impl EffectSystem {
             }
             None => {}
         }
-        let half = effect.clip / 2.0;
-        if spawn.x + half <= camera.x - camera.width / 2.0
-            || spawn.x - half >= camera.x + camera.width / 2.0
-            || spawn.y + half <= camera.y - camera.height / 2.0
-            || spawn.y - half >= camera.y + camera.height / 2.0
-        {
+        let mut bounds = Rect::default();
+        let mut clip = Rect::default();
+        bounds.set_centered(camera.x, camera.y, camera.width, camera.height);
+        clip.set_centered_square(spawn.x, spawn.y, effect.clip);
+        if !bounds.overlaps(clip) {
             return false;
         }
         let effect = self.definitions.get_mut(&spawn.effect).unwrap();
@@ -1096,6 +1120,7 @@ mod sound_effect_tests {
         let delayed = system
             .register_inline("inline-delayed", &sound_effect(None, Some(4)))
             .unwrap();
+        system.definitions.get_mut(&delayed).unwrap().init();
         let camera = Viewport {
             x: 0.0,
             y: 0.0,

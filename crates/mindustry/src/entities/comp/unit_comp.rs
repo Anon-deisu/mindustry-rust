@@ -10,12 +10,12 @@ use crate::{
         math::{Angles, Mathf, Rand, Vec2},
     },
     entities::{
-        comp::{HealthComp, HealthEvent, HitboxComp, PhysicsComp, ShieldComp, ShieldDamage},
-        units::{StatusEntry, unit_controller::UnitControllerKind, weapon_mount::WeaponMount},
+        comp::{HealthComp, HitboxComp, PhysicsComp, ShieldComp},
+        units::{StatusEntryRef, unit_controller::UnitControllerKind, weapon_mount::WeaponMount},
     },
     game::Rules,
     type_::{ItemStack, StatusEffect, UnitType},
-    world::blocks::payloads::{Payload, UnitPayload},
+    world::blocks::payloads::Payload,
 };
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,26 +24,14 @@ static NEXT_UNIT_OBJECT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug)]
 pub enum UnitEvent {
-    Payload(super::payload_comp::PayloadEvent),
-    Created(EntityId),
-    Removed(EntityId),
     WeaponSoundStop {
         unit: EntityId,
         mount: usize,
     },
-    Killed(EntityId),
-    Destroyed(EntityId),
     StatisticsDestroyed {
         unit: crate::entities::unit_ref::UnitRef,
         team: TeamId,
         type_id: ContentId,
-    },
-    Drowned(EntityId),
-    Unloaded(EntityId),
-    StatusUnlocked(crate::ctype::ContentValue),
-    StatusRemoved {
-        unit: EntityId,
-        effect: ContentId,
     },
     Sound {
         unit: EntityId,
@@ -60,21 +48,6 @@ pub enum UnitEvent {
         pitch: f32,
     },
     Trigger(crate::game::event_type::Trigger),
-    Pickup {
-        carrier: EntityId,
-        unit: EntityId,
-    },
-    ShieldBreak(EntityId),
-    DynamicExplosion {
-        unit: EntityId,
-        x: f32,
-        y: f32,
-        flammability: f32,
-        explosiveness: f32,
-        power: f32,
-        radius: f32,
-        damage: bool,
-    },
 }
 
 /// Canonical live unit. Component state is owned once, including payload units.
@@ -155,7 +128,7 @@ pub struct Unit {
     pub payloads: Vec<Payload>,
     /// PayloadComp.payloadPower refers to the same graph as each PowerModule.
     pub payload_power: Option<i32>,
-    pub statuses: Vec<StatusEntry>,
+    pub statuses: Vec<StatusEntryRef>,
     pub applied: HashSet<ContentId>,
     pub speed_multiplier: f32,
     pub damage_multiplier: f32,
@@ -165,7 +138,6 @@ pub struct Unit {
     pub drag_multiplier: f32,
     pub armor_override: f32,
     pub disarmed: bool,
-    pub rule_health_multiplier: f32,
     pub drown_time: f32,
     pub last_drown_floor: Option<crate::ctype::ContentRef>,
     pub splash_timer: f32,
@@ -176,6 +148,7 @@ pub struct Unit {
     pub has_target: bool,
     pub target_dummy_building: Option<crate::world::BuildingRef>,
     pub tether_building: Option<crate::world::BuildingRef>,
+    pub unit_tether: Option<super::UnitTetherComp>,
     pub time: f32,
     pub lifetime: f32,
     pub parent_segment: Option<crate::entities::UnitRef>,
@@ -328,7 +301,6 @@ impl Unit {
             drag_multiplier: 1.0,
             armor_override: -1.0,
             disarmed: false,
-            rule_health_multiplier: 1.0,
             drown_time: 0.0,
             last_drown_floor: None,
             splash_timer: 0.0,
@@ -339,6 +311,7 @@ impl Unit {
             has_target: false,
             target_dummy_building: None,
             tether_building: None,
+            unit_tether: None,
             time: 0.0,
             lifetime: def.lifetime,
             parent_segment: None,
@@ -459,7 +432,6 @@ impl Unit {
             drag_multiplier: 1.0,
             armor_override: -1.0,
             disarmed: false,
-            rule_health_multiplier: 1.0,
             drown_time: 0.0,
             last_drown_floor: None,
             splash_timer: 0.0,
@@ -470,6 +442,7 @@ impl Unit {
             has_target: false,
             target_dummy_building: None,
             tether_building: None,
+            unit_tether: None,
             time: 0.0,
             lifetime: 0.0,
             parent_segment: None,
@@ -954,85 +927,10 @@ impl Unit {
     pub fn payload_used(&self, blocks: &crate::world::BlockStore) -> f32 {
         self.payloads.iter().map(|p| p.size(blocks).powi(2)).sum()
     }
-    pub fn pickup_unit(&mut self, mut unit: Unit) {
-        unit.added = false;
-        let id = unit.id;
-        self.payloads.push(Payload::Unit(UnitPayload::new(unit)));
-        self.events.push(UnitEvent::Pickup {
-            carrier: self.id,
-            unit: id,
-        });
-    }
-    pub fn damage(&mut self, amount: f32, def: &UnitType, rules: &Rules) -> ShieldDamage {
-        let result = self.shield_comp.damage(
-            &mut self.health_comp,
-            amount,
-            self.armor_override,
-            self.health_multiplier,
-            rules.unit_health(self.team),
-            def.killable,
-        );
-        self.process_damage(result, def);
-        result
-    }
-    pub fn damage_pierce(
-        &mut self,
-        amount: f32,
-        with_effect: bool,
-        def: &UnitType,
-        rules: &Rules,
-    ) -> ShieldDamage {
-        let result = self.shield_comp.damage_pierce(
-            &mut self.health_comp,
-            amount,
-            self.health_multiplier,
-            rules.unit_health(self.team),
-            def.killable,
-            with_effect,
-        );
-        self.process_damage(result, def);
-        result
-    }
-    pub fn damage_armor_mult(
-        &mut self,
-        amount: f32,
-        mult: f32,
-        with_effect: bool,
-        def: &UnitType,
-        rules: &Rules,
-    ) -> ShieldDamage {
-        let result = self.shield_comp.damage_armor_mult(
-            &mut self.health_comp,
-            amount,
-            mult,
-            self.armor_override,
-            self.health_multiplier,
-            rules.unit_health(self.team),
-            def.killable,
-            with_effect,
-        );
-        self.process_damage(result, def);
-        result
-    }
-    pub(crate) fn process_damage(&mut self, result: ShieldDamage, def: &UnitType) {
-        if result.health_event == HealthEvent::Killed {
-            self.killed(def);
-        }
-        if result.shield_broken {
-            self.events.push(UnitEvent::ShieldBreak(self.id));
-        }
-    }
-    pub fn kill(&mut self, def: &UnitType) {
-        if !self.dead && def.killable {
-            let _ = self.health_comp.kill();
-            self.killed(def);
-        }
-    }
     pub fn killed(&mut self, def: &UnitType) {
         self.was_player = self.local;
-        self.health = self.health.min(0.0);
+        self.health = Mathf::min(self.health, 0.0);
         self.dead = true;
-        self.events.push(UnitEvent::Killed(self.id));
         if !def.flying || !def.create_wreck {
             self.pending_destroy = true;
         } else {
@@ -1055,7 +953,6 @@ impl Unit {
         if let Some(legs) = &mut self.legs {
             legs.reset(self.x, self.y, self.rotation, def, 1.0, random);
         }
-        self.events.push(UnitEvent::Unloaded(self.id));
     }
     pub fn status_color(&self, statuses: &[StatusEffect]) -> Color {
         if self.statuses.is_empty() {
@@ -1063,6 +960,7 @@ impl Unit {
         }
         let (mut r, mut g, mut b, mut total) = (1.0, 1.0, 1.0, 0.0);
         for entry in &self.statuses {
+            let entry = entry.borrow();
             let intensity = if entry.time < 10.0 {
                 entry.time / 10.0
             } else {

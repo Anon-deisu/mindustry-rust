@@ -61,7 +61,6 @@ pub struct MapListDialog {
     pub modes: Vec<Gamemode>,
     pub search_string: String,
     pub previews: HashMap<MapRef, TextureRegion>,
-    pub mod_names: HashMap<PathBuf, String>,
     pub map_planets: HashMap<PathBuf, String>,
     pub available_planets: Vec<String>,
     modified: HashMap<PathBuf, i64>,
@@ -87,7 +86,6 @@ impl MapListDialog {
             modes: Vec::new(),
             search_string: String::new(),
             previews: HashMap::new(),
-            mod_names: HashMap::new(),
             map_planets: HashMap::new(),
             available_planets: Vec::new(),
             modified: HashMap::new(),
@@ -146,8 +144,7 @@ impl MapListDialog {
             .iter()
             .enumerate()
             .filter(|(_, map)| {
-                let modded = self.mod_names.contains_key(&map.file);
-                if if modded {
+                if if map.source_mod.is_some() {
                     !self.settings.show_modded
                 } else if map.custom {
                     !self.settings.show_custom
@@ -178,10 +175,11 @@ impl MapListDialog {
                     || (self.settings.search_description
                         && map.plain_description().to_lowercase().contains(&search))
                     || (self.settings.search_modname
-                        && self
-                            .mod_names
-                            .get(&map.file)
-                            .is_some_and(|name| name.to_lowercase().contains(&search)))
+                        && map.source_mod.as_ref().is_some_and(|source| {
+                            crate::arc::util::strings::strip_colors(&source.display_name)
+                                .to_lowercase()
+                                .contains(&search)
+                        }))
             })
             .map(|(index, _)| index)
             .collect();
@@ -475,51 +473,28 @@ impl MapListDialog {
                 bounds.width - 26.0 * self.scale,
                 self.scale,
             );
-            let preview = self.previews.get(&map.reference());
-            let (name, width, height) = preview
-                .map(|region| (region.name.as_str(), region.width, region.height))
-                .unwrap_or(("error", 1.0, 1.0));
-            let fit = (180.0 * self.scale / width).min(180.0 * self.scale / height);
-            list.color = WHITE;
-            list.sprite(
-                name,
-                bounds.x + bounds.width / 2.0,
-                bounds.y + bounds.height - 146.0 * self.scale,
-                width * fit,
-                height * fit,
-                0.0,
+            let side = 180.0 * self.scale;
+            crate::ui::border_image::BorderImage::default().draw_map(
+                list,
+                self.previews.get(&map.reference()),
+                Bounds::new(
+                    bounds.x + (bounds.width - side) / 2.0,
+                    bounds.y + bounds.height - 236.0 * self.scale,
+                    side,
+                    side,
+                ),
+                self.scale,
+                true,
             );
-            list.color = rgba(0x454545ff);
-            list.stroke = 4.0 * self.scale;
-            list.push(crate::graphics::draw::Primitive::Polyline {
-                points: vec![
-                    [
-                        bounds.x + 10.0 * self.scale,
-                        bounds.y + bounds.height - 236.0 * self.scale,
-                    ],
-                    [
-                        bounds.x + 190.0 * self.scale,
-                        bounds.y + bounds.height - 236.0 * self.scale,
-                    ],
-                    [
-                        bounds.x + 190.0 * self.scale,
-                        bounds.y + bounds.height - 56.0 * self.scale,
-                    ],
-                    [
-                        bounds.x + 10.0 * self.scale,
-                        bounds.y + bounds.height - 56.0 * self.scale,
-                    ],
-                ],
-                stroke: list.stroke,
-                closed: true,
-            });
             if self.display_type {
+                let mod_name;
                 let kind = if map.custom {
                     bundle.resolve("@custom")
                 } else if map.workshop {
                     bundle.resolve("@workshop")
-                } else if let Some(name) = self.mod_names.get(&map.file) {
-                    name
+                } else if let Some(source) = &map.source_mod {
+                    mod_name = format!("[lightgray]{}", source.display_name);
+                    &mod_name
                 } else {
                     bundle.resolve("@builtin")
                 };

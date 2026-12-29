@@ -7,7 +7,7 @@ use crate::{
     core::World,
     ctype::{ContentRef, ContentValue},
     entities::UnitWorld,
-    world::{Block, BlockStore, Building, BuildingRef, meta::BuildVisibility},
+    world::{Block, BlockStore, BuildingRef, meta::BuildVisibility},
 };
 use std::{
     cell::RefCell,
@@ -112,7 +112,8 @@ impl SchematicsLibrary {
             context.registry,
             context.blocks,
             kind,
-            &|position| context.world.build_at(position).map(Building::object_ref),
+            &|position| context.world.current_build_ref(position),
+            &|id| context.units.unit_ref(id),
         )?));
         self.all.push(Rc::clone(&schematic));
         self.check_loadout(&schematic, true, context);
@@ -264,7 +265,8 @@ impl SchematicsLibrary {
             context.registry,
             context.blocks,
             kind,
-            &|position| context.world.build_at(position).map(Building::object_ref),
+            &|position| context.world.current_build_ref(position),
+            &|id| context.units.unit_ref(id),
         )?));
         self.add(Rc::clone(&schematic), context)?;
         Ok(schematic)
@@ -280,7 +282,8 @@ impl SchematicsLibrary {
             context.registry,
             context.blocks,
             kind,
-            &|position| context.world.build_at(position).map(Building::object_ref),
+            &|position| context.world.current_build_ref(position),
+            &|id| context.units.unit_ref(id),
         )?));
         self.add(Rc::clone(&schematic), context)?;
         Ok(schematic)

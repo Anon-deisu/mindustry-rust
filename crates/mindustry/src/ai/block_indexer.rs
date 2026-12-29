@@ -156,21 +156,10 @@ impl BlockIndexer {
         self.update_present_ores();
     }
     pub fn drop(world: &World, tile: &Tile) -> Option<ContentId> {
-        world
-            .resolve_block(&tile.overlay)
-            .item_drop
-            .or(world.resolve_block(&tile.floor).item_drop)
+        tile.item_drop(world)
     }
     pub fn wall_drop(world: &World, tile: &Tile) -> Option<ContentId> {
-        let block = world.resolve_block(&tile.block);
-        if !block.solid {
-            return None;
-        }
-        block.item_drop.or_else(|| {
-            (world.floor(&tile.overlay).unwrap().wall_ore && !block.synthetic())
-                .then(|| world.resolve_block(&tile.overlay).item_drop)
-                .flatten()
-        })
+        tile.wall_drop(world)
     }
     fn update_present_ores(&mut self) {
         self.all_present_ores = (0..self.ores.len())

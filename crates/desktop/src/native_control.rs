@@ -110,6 +110,7 @@ impl ControlEventHandler for NativeControlHost<'_> {
                 if let Some(name) = &config.land_music {
                     if let Some(audio) = self.audio.as_mut() {
                         use mindustry::audio::MusicBackend;
+                        let mut audio = audio.borrow_mut();
                         let music = audio.music_id(name);
                         audio.music_stop(music);
                         audio.music_play(music);
@@ -216,7 +217,7 @@ impl crate::Application {
             && !self.native_text_focus()
             && !self.ui.config.has_keyboard_focus()
             && !self.ui.chat.shown
-            && !self.ui.menu.console_shown
+            && !self.ui.menu.console_shown()
             && !self.ui.restart.shown
         {
             if self.logic.state.rules.pause_disabled {
@@ -243,7 +244,7 @@ impl crate::Application {
             || self.native_text_focus()
             || self.ui.config.has_keyboard_focus()
             || self.ui.chat.shown
-            || self.ui.menu.console_shown
+            || self.ui.menu.console_shown()
         {
             return Ok(());
         }
@@ -328,7 +329,7 @@ impl crate::Application {
             settings: &mut self.ui.settings.settings,
             service: self.service.as_mut(),
             achievement: mindustry::service::AchievementContext {
-                console_shown: self.ui.menu.console_shown,
+                console_shown: self.ui.menu.console_shown(),
                 username: &self.os_username,
             },
             detached_units: Vec::new(),

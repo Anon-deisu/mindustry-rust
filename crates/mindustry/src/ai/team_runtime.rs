@@ -19,7 +19,7 @@ impl Logic {
     pub fn load_ai_bases(&self, assets: &Path, registry: &ContentRegistry) -> io::Result<()> {
         self.bases
             .borrow_mut()
-            .load(assets, &self.world, registry, |reference| {
+            .load(assets, &self.world, &self.units, registry, |reference| {
                 SchematicBlockKind::for_block(self.world.resolve_block(reference))
             })
     }

@@ -277,6 +277,7 @@ pub struct AiRuntime {
     pub control_pathfinder: ControlPathfinder,
     /// Only active formation tasks retain a group here. Commands own the published result.
     pub groups: Vec<UnitGroupRef>,
+    pub(super) rts_weights: super::rts_ai::RtsWeights,
     pub errors: Vec<(EntityId, command_ai::CommandError)>,
 }
 impl Default for AiRuntime {
@@ -287,6 +288,7 @@ impl Default for AiRuntime {
             avoidance: AvoidanceProcess::default(),
             control_pathfinder: ControlPathfinder::new(0, 0),
             groups: Vec::new(),
+            rts_weights: Default::default(),
             errors: Vec::new(),
         }
     }

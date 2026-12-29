@@ -421,6 +421,68 @@ impl DefenseRuntime {
         result
     }
 
+    /// PayloadConveyor calls next.updateTile() before offering its payload.
+    /// Do not repeat Building.update's sleep, time-scale or consumer passes.
+    pub(crate) fn update_tile_ref(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut UnitWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        receiver: &crate::world::BuildingRef,
+        delta: f32,
+    ) -> std::io::Result<()> {
+        let building = world.resolve_building_ref(units, receiver, None);
+        let id = building.id;
+        let config = world.defense.blocks.get(&building.block.object_id()).cloned();
+        if let Some(config) = &config
+            && matches!(&*config.borrow(), DefenseBlock::BuildTurret(_))
+        {
+            return Self::update_build_turret_tile(
+                world, combat, units, frame, receiver.clone(), config.clone(), delta,
+            );
+        }
+
+        let update = |world: &mut World,
+                      units: &mut UnitWorld,
+                      mut building: Building,
+                      state: &mut super::runtime::DefensePayloadState| {
+            if let Some(defense) = &mut state.defense {
+                Self::update_defense_tile(
+                    world, combat, units, frame, building, defense, config.unwrap(), delta, None,
+                )
+            } else {
+                let result = TurretRuntime::update_tile_detached(
+                    world, combat, units, frame, &mut building, state, delta, None,
+                );
+                (building, result)
+            }
+        };
+        if world
+            .buildings
+            .get(&id)
+            .is_some_and(|b| b.reference == *receiver)
+        {
+            let building = world.buildings.remove(&id).unwrap();
+            let mut state = world.defense.detach_payload_state(id);
+            let (building, result) = update(world, units, building, &mut state);
+            world.defense.restore_payload_state(id, state);
+            finish_building_update(world, building);
+            result
+        } else {
+            let (mut payload, location) =
+                crate::world::building_ref::take_carried(world, units, receiver).unwrap();
+            let (building, result) = update(
+                world,
+                units,
+                payload.build,
+                payload.defense.as_deref_mut().unwrap(),
+            );
+            payload.build = building;
+            location.restore(world, units, payload);
+            result
+        }
+    }
+
     /// BuildPayload.update sets the empty tile first. Building.updatePayload then
     /// runs the usual consumption and updateTile on the original subclass state.
     pub(crate) fn update_payload(
@@ -503,6 +565,22 @@ impl DefenseRuntime {
         if !building.enabled && world.resolve_block(&building.block).no_update_disabled {
             return (building, Ok(()));
         }
+        Self::update_defense_tile(
+            world, combat, units, frame, building, state, config, delta, detached_unit,
+        )
+    }
+
+    fn update_defense_tile(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut UnitWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        building: Building,
+        state: &mut DefenseState,
+        config: Definition<DefenseBlock>,
+        delta: f32,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) -> (Building, std::io::Result<()>) {
         let mut events = Vec::new();
         let mut context = RuntimeContext {
             world,

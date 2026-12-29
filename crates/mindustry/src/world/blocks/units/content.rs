@@ -15,23 +15,18 @@ use crate::{
 use std::collections::BTreeMap;
 
 /// Applies the official subtype data to the canonical content blocks before world installation.
-pub fn install(
-    blocks: &mut BlockStore,
-    runtime: &mut PayloadRuntime,
-    pending: &mut Vec<ContentRef>,
-) {
+pub fn install(blocks: &BlockStore, runtime: &PayloadRuntime) {
     let beryllium_wall = blocks.current_ref(Blocks::BERYLLIUM_WALL_LARGE);
     let tungsten_wall = blocks.current_ref(Blocks::TUNGSTEN_WALL_LARGE);
     let carbide_wall = blocks.current_ref(Blocks::CARBIDE_WALL_LARGE);
-    for reference in blocks.snapshot_membership() {
-        let Some(handle) = runtime.definitions.get(&reference.object_id()) else {
+    for block in blocks.active() {
+        let Some(handle) = runtime.definitions.get(&block.object_id()) else {
             continue;
         };
         let mut stored = handle.borrow_mut();
         let PayloadDefinition::Units(definition) = &mut *stored else {
             continue;
         };
-        let block = blocks.resolve_mut(&reference);
         match block.name.as_str() {
             "ground-factory" => {
                 let UnitDefinition::Factory(config) = &mut *definition else {
@@ -335,8 +330,6 @@ pub fn install(
             }
             _ => continue,
         };
-        block.requirements.sort_by_key(|stack| stack.item);
-        pending.push(reference);
     }
 }
 

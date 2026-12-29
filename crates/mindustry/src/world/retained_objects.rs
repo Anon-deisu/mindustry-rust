@@ -280,32 +280,13 @@ fn scan_payload_sequence(g: &mut Graph, owner: Node, sequence: &crate::type_::Pa
 }
 
 pub(crate) fn scan_type_io_object(g: &mut Graph, owner: Node, object: &Object) {
-    scan_type_io_object_with(g, owner, object, &|g, owner, reference| {
-        g.building(owner, reference);
-    });
-}
-
-/// readObjectBoxed arrays keep their nested BuildingBox positions, not Building handles.
-pub(crate) fn scan_boxed_type_io_object(
-    g: &mut Graph,
-    owner: Node,
-    object: &Object<ContentRef, crate::TilePosition>,
-) {
-    scan_type_io_object_with(g, owner, object, &|_, _, _| {});
-}
-
-fn scan_type_io_object_with<E>(
-    g: &mut Graph,
-    owner: Node,
-    object: &Object<ContentRef, E>,
-    building: &impl Fn(&mut Graph, Node, &E),
-) {
     match object {
         Object::Block(reference) | Object::BlockTechNode(reference) => g.block(owner, reference),
-        Object::Building(reference) => building(g, owner, reference),
+        Object::Building(reference) => g.building(owner, reference),
+        Object::Unit(reference) => g.unit(owner, reference),
         Object::Objects(objects) => {
             for object in objects {
-                scan_type_io_object_with(g, owner, object, building);
+                scan_type_io_object(g, owner, object);
             }
         }
         Object::Null
@@ -324,7 +305,8 @@ fn scan_type_io_object_with<E>(
         | Object::LAccess(_)
         | Object::Bytes(_)
         | Object::Booleans(_)
-        | Object::Unit(_)
+        | Object::BuildingBox(_)
+        | Object::UnitBox(_)
         | Object::Vec2Array(_)
         | Object::Vec2(_)
         | Object::Team(_)
@@ -449,6 +431,9 @@ fn scan_unit(g: &mut Graph, unit: &Unit) {
         .flatten()
     {
         g.building(node, build);
+    }
+    if let Some(spawner) = unit.unit_tether.as_ref().and_then(|t| t.spawner.as_ref()) {
+        g.unit(node, spawner);
     }
     for segment in [&unit.parent_segment, &unit.child_segment, &unit.head_segment]
         .into_iter()

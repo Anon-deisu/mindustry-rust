@@ -64,22 +64,7 @@ impl DefenseRuntime {
                 );
             }
             (DefenseBlock::Regen(config), DefenseState::Regen(state)) => {
-                let mut context = crate::world::draw::DrawContext {
-                    world,
-                    building,
-                    block,
-                    warmup: state.warmup,
-                    total_progress: state.total_time,
-                    progress: 0.0,
-                    heat: 0.0,
-                    heat_fraction: 0.0,
-                    heat_requirement: 0.0,
-                    lod,
-                    side_heat: [0.0; 4],
-                    liquid_drop: None,
-                    output_liquids: &[],
-                    liquid_output_directions: &[],
-                };
+                let mut context = crate::world::draw::DrawContext::new(world, building, lod);
                 state.draw_light(config, &mut context, regions, lights, lighting);
             }
             _ => return false,
@@ -512,22 +497,7 @@ impl DefenseRuntime {
                 draw,
             ),
             (DefenseBlock::Regen(config), DefenseState::Regen(state)) => {
-                let mut context = crate::world::draw::DrawContext {
-                    world,
-                    building,
-                    block: world.resolve_block(&building.block),
-                    warmup: state.warmup,
-                    total_progress: state.total_time,
-                    progress: 0.0,
-                    heat: 0.0,
-                    heat_fraction: 0.0,
-                    heat_requirement: 0.0,
-                    lod,
-                    side_heat: [0.0; 4],
-                    liquid_drop: None,
-                    output_liquids: &[],
-                    liquid_output_directions: &[],
-                };
+                let mut context = crate::world::draw::DrawContext::new(world, building, lod);
                 state.draw(config, &mut context, regions, draw, random);
             }
             _ => return false,
@@ -1698,22 +1668,7 @@ impl DefenseRuntime {
                 draw,
             ),
             (DefenseBlock::Regen(config), DefenseState::Regen(state)) => {
-                let mut context = crate::world::draw::DrawContext {
-                    world,
-                    building,
-                    block,
-                    warmup: state.warmup,
-                    total_progress: state.total_time,
-                    progress: 0.0,
-                    heat: 0.0,
-                    heat_fraction: 0.0,
-                    heat_requirement: 0.0,
-                    lod,
-                    side_heat: [0.0; 4],
-                    liquid_drop: None,
-                    output_liquids: &[],
-                    liquid_output_directions: &[],
-                };
+                let mut context = crate::world::draw::DrawContext::new(world, building, lod);
                 state.draw(config, &mut context, regions, draw, random);
             }
             (

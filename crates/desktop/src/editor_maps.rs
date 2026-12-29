@@ -22,7 +22,6 @@ impl super::Application {
         let target = &mut self.ui.editor_maps.list;
         target.set_maps(source.maps.clone());
         target.previews = source.previews.clone();
-        target.mod_names = source.mod_names.clone();
         target.map_planets = source.map_planets.clone();
         target.available_planets = source.available_planets.clone();
         target.settings = source.settings.clone();
@@ -65,6 +64,7 @@ impl super::Application {
                 self.refresh_editor_maps();
                 self.ui.editor_maps.list.show();
             }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             EditorMapsCommand::ViewWorkshop(path) => {
                 let map = self
                     .ui
@@ -74,10 +74,7 @@ impl super::Application {
                     .iter()
                     .find(|map| map.file == path)
                     .unwrap();
-                super::open_url(&format!(
-                    "https://steamcommunity.com/sharedfiles/filedetails/?id={}",
-                    map.tags["steamid"],
-                ))?;
+                self.view_workshop_listing(crate::steam_workshop::WorkshopItem::Map(map.clone()))?;
             }
             EditorMapsCommand::ConfirmImport {
                 source,
@@ -104,6 +101,7 @@ impl super::Application {
         self.reset_logic()?;
         self.logic.state.rules = mindustry::game::Rules::default();
         self.ui.editor.begin_edit(&mut self.logic.world);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.editor_presence_shown();
         self.ui.editor.editor.tags.insert("name".into(), name);
         self.fire_native_ui_event(&mut mindustry::game::event_type::MapMakeEvent)?;
@@ -113,29 +111,35 @@ impl super::Application {
 
     pub(super) fn open_editor_map_file(&mut self, path: &Path) -> Result<(), Box<dyn Error>> {
         let map = mindustry::io::map_io::create_map(path, true, self.version.build)?;
-        self.with_editor_simulation(|editor, logic, services| {
-            let registry = services.registry;
-            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
-                state: &mut logic.state,
-                paths: &mut logic.pathfinder,
-                fog: &mut logic.fog,
-                players: &mut logic.players,
-                effects: &mut logic.effects,
-                spawner: &mut logic.spawner,
-                unit_physics: &mut logic.physics,
-                services,
-            };
-            let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
-            editor.begin_edit_map(
-                &mut logic.world,
-                registry,
-                &map,
-                &mut logic.combat,
-                &mut access,
-                &mut frame,
-            )
-        })?;
+        self.load_editor_map_document(&map)?;
+        self.ui.editor.show();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.editor_presence_shown();
+        Ok(())
+    }
+
+    pub(super) fn load_editor_map_document(&mut self, map: &mindustry::maps::Map) -> io::Result<()> {
+        let stone = self.logic.world.block_ref(mindustry::content::Blocks::STONE);
+        self.ui.editor.editor.begin_edit_map(
+            map,
+            stone,
+            self.ui.menu.platform.steam,
+        );
+        // MapEditor.Context creates EditorTiles but keeps WorldContext.isMap() false.
+        let loaded = self.with_save_runtime(|runtime| runtime.load_editor_file(&map.file));
+        self.ui.editor.editor.end_load();
+        loaded?;
+        self.ui.editor.editor.resize_renderer(&mut self.logic.world);
+        let added = self
+            .logic
+            .state
+            .data
+            .borrow()
+            .patcher
+            .added_content()
+            .to_vec();
+        self.load_editor_content_regions(&added)?;
+        self.ui.editor.rebuild_block_selection();
         self.map_render_dirty = true;
         Ok(())
     }
@@ -176,7 +180,7 @@ impl super::Application {
             .list
             .maps
             .iter()
-            .find(|existing| names_equal_ignore_case(existing.name(), &name));
+            .find(|existing| existing.name_equals_ignore_case(&name));
         if let Some(conflict) = conflict {
             if !conflict.custom {
                 self.ui
@@ -283,23 +287,7 @@ impl super::Application {
         } else if message.contains("Incorrect header!") {
             self.ui.show_error_message("@editor.errorheader");
         } else {
-            self.ui.show_error_message(format!(
-                "{}\n{message}",
-                self.ui.bundle.resolve("@editor.errorload")
-            ));
+            self.ui.show_exception("@editor.errorload", error);
         }
     }
-}
-
-fn names_equal_ignore_case(left: &str, right: &str) -> bool {
-    // String.equalsIgnoreCase uses single-character case mappings, not Unicode
-    // full-fold expansions: a sharp-s is not the two characters "ss".
-    let fold = |value: char| {
-        let mut upper = value.to_uppercase();
-        let first = upper.next().unwrap();
-        let upper = if upper.next().is_none() { first } else { value };
-        upper.to_lowercase().next().unwrap()
-    };
-    left.encode_utf16().count() == right.encode_utf16().count()
-        && left.chars().map(fold).eq(right.chars().map(fold))
 }

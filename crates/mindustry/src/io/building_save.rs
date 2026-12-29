@@ -11,7 +11,7 @@ use crate::{
     ContentId,
     ctype::ContentType,
     world::{
-        Block, Building,
+        Block, BlockClass, Building,
         blocks::{
             logic::SwitchBlock,
             payloads::{BuildPayload, PayloadContent, PayloadSlot, PayloadState},
@@ -23,7 +23,18 @@ use std::{
     io::{self, Read, Write},
 };
 
-fn no_subclass_state(block: &Block) -> io::Result<()> {
+// Block.initBuilding chooses a plain Building for PowerBlock, PowerDistributor
+// and for environment definitions made updateable by a mod.
+fn no_subclass_state(world: &crate::core::World, block: &Block) -> io::Result<()> {
+    let reference = block.reference();
+    if world.environment.definitions.contains_key(&reference.object_id())
+        || matches!(
+            world.blocks.class(&reference),
+            BlockClass::PowerBlock | BlockClass::PowerDistributor
+        )
+    {
+        return Ok(());
+    }
     match block.subclass.as_deref() {
         None | Some("Block") => Ok(()),
         Some(class) => Err(io::Error::new(
@@ -165,7 +176,7 @@ pub fn capture_building(
         legacy.write_saved(&mut data)?;
         0
     } else {
-        no_subclass_state(block)?;
+        no_subclass_state(world, block)?;
         0
     };
     Ok(StoredBuilding { revision, data })
@@ -211,17 +222,10 @@ pub(crate) fn write_payload_scoped(
             writer.building_position(reference, scope)
         })?;
         0
-    } else if payload.defense.as_deref().is_some_and(|state| {
-        state.defense.is_some()
-            || state.turret.is_some()
-            || state.point.is_some()
-            || state.tractor.is_some()
+    } else if let Some(state) = payload.defense.as_deref().filter(|state| {
+        state.defense.is_some() || state.base_turret().is_some()
     }) {
-        world.defense.write_payload_state(
-            &payload.build.block,
-            payload.defense.as_deref().unwrap(),
-            &mut data,
-        )?;
+        world.defense.write_payload_state(&payload.build.block, state, &mut data)?;
         world.defense.state_revision(&block.reference()).unwrap()
     } else if let Some(state) = &payload.cargo {
         state.borrow().write(&mut data)?;
@@ -252,7 +256,7 @@ pub(crate) fn write_payload_scoped(
         legacy.write_saved(&mut data)?;
         0
     } else {
-        no_subclass_state(block)?;
+        no_subclass_state(world, block)?;
         0
     };
     output.write_all(&[revision as u8])?;
@@ -317,7 +321,9 @@ pub fn read_payload(
         })?;
     } else if let Some(state) = payload.logic.as_mut() {
         let definition = world.processors.definitions[&block_reference.object_id()].borrow();
-        state.read_saved(&definition, block, &mut input, revision as u8)?;
+        state.read_saved(&definition, block, &mut input, revision as u8, &|object| {
+            header.resolve_boxed_object(registry, &world.blocks, object)
+        })?;
     } else if block.subclass.as_deref() == Some("SwitchBlock") {
         SwitchBlock::read_saved(&mut payload.build, &mut input, revision as u8)?;
     } else if let Some(state) = payload.payloads.as_mut() {
@@ -333,7 +339,7 @@ pub fn read_payload(
     } else if let Some(legacy) = block.legacy.as_ref() {
         legacy.read_saved(&mut input, revision as u8)?;
     } else {
-        no_subclass_state(block)?;
+        no_subclass_state(world, block)?;
     }
     payload.build.bind_tile_ref(reader.world.empty_tile_ref());
     Ok(payload)
@@ -431,6 +437,7 @@ pub fn read_building_all(
             world.blocks.resolve(&block),
             &mut input,
             revision,
+            &|object| header.resolve_boxed_object(registry, &world.blocks, object),
         )?;
         if !handled && world.payloads.definitions.contains_key(&block.object_id()) {
             let mut state = world.payloads.states.remove(&id).unwrap();
@@ -487,7 +494,7 @@ pub fn building_revision(world: &crate::core::World, building: &Building) -> io:
     if block.legacy.is_some() {
         return Ok(0);
     }
-    no_subclass_state(block)?;
+    no_subclass_state(world, block)?;
     Ok(0)
 }
 

@@ -53,7 +53,11 @@ impl DrawFlame {
     }
 }
 impl DrawBehavior for DrawFlame {
-    fn load_block(&mut self, block: &mut crate::world::Block) -> Result<(), String> {
+    fn load_block(
+        &mut self,
+        block: &mut crate::world::Block,
+        _: super::DrawerOwner,
+    ) -> Result<(), String> {
         block.emit_light = true;
         block.light_clip_size = block
             .light_clip_size
@@ -64,7 +68,7 @@ impl DrawBehavior for DrawFlame {
         if c.warmup > 0.0 && self.flame_color.a > 0.001 {
             let cr = random.random_max(0.1);
             d.z = Layer::BLOCK + 0.01;
-            d.color.a = c.warmup;
+            d.alpha(c.warmup);
             sprite(
                 d,
                 &r.region(&format!("{}-top", c.block.name)),
@@ -76,7 +80,7 @@ impl DrawBehavior for DrawFlame {
                 - 0.06)
                 * c.warmup;
             d.color = self.flame_color;
-            d.color.a = alpha;
+            d.alpha(alpha);
             fill_circle(
                 d,
                 c.building.x + self.flame_x,
@@ -86,7 +90,7 @@ impl DrawBehavior for DrawFlame {
                     + cr,
             );
             d.color = white();
-            d.color.a = c.warmup;
+            d.alpha(c.warmup);
             fill_circle(
                 d,
                 c.building.x + self.flame_x,

@@ -1,11 +1,12 @@
 // Source: core/src/mindustry/ui/dialogs/DatabaseDialog.java
 //! Ordered database presentation. Block rows retain their original content references.
 use super::{
-    database_context::DatabaseContext, network_widgets::DialogFrame,
+    database_context::DatabaseContext, network_widgets::{ContentTooltips, DialogFrame},
     settings_menu_dialog::SettingsScroll,
 };
 use crate::{
     arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldStyle},
+    arc::scene::ui::tooltip::TooltipTarget,
     ctype::{ContentValue, UnlockableContent},
     graphics::{
         Pal,
@@ -52,6 +53,7 @@ pub struct DatabaseDialog {
     scroll: SettingsScroll,
     pressed: Option<Hit>,
     brightness: HashMap<ContentValue, f32>,
+    tooltips: ContentTooltips,
     rebuild_pending: bool,
 }
 impl Default for DatabaseDialog {
@@ -69,11 +71,15 @@ impl Default for DatabaseDialog {
             scroll: SettingsScroll::default(),
             pressed: None,
             brightness: HashMap::new(),
+            tooltips: ContentTooltips::default(),
             rebuild_pending: false,
         }
     }
 }
 impl DatabaseDialog {
+    pub fn tooltip_targets(&self) -> &[TooltipTarget] {
+        &self.tooltips.targets
+    }
     pub fn cancel_native_repeat(&mut self, field_id: u64) {
         self.search.cancel_native_repeat(field_id);
     }
@@ -101,6 +107,7 @@ impl DatabaseDialog {
         }
     }
     pub fn show(&mut self, context: &DatabaseContext<'_>) {
+        self.search.mobile = self.mobile;
         self.check_tabs(context);
         self.sorted_contents.clear();
         for key in context.keys() {
@@ -155,6 +162,7 @@ impl DatabaseDialog {
         self.pressed = None;
         self.rows.clear();
         self.brightness.clear();
+        self.tooltips = ContentTooltips::default();
         let text = self.search_text.to_lowercase();
         let tab = self.tab.as_ref().unwrap();
         for category in &self.sorted_contents {
@@ -279,7 +287,7 @@ impl DatabaseDialog {
         self.hit_at(self.frame.pointer)
     }
     fn hit_at(&self, [x, y]: [f32; 2]) -> Option<Hit> {
-        if self.frame.footer(0, 1).contains(x, y) {
+        if self.frame.close_button().contains(x, y) {
             return Some(Hit::Close);
         }
         let pane = self.viewport();
@@ -421,13 +429,14 @@ impl DatabaseDialog {
             self.rebuild(context);
         }
         self.frame.background(list, bundle, styles, "@database");
-        self.frame.button(
+        self.frame.text_button(
             list,
             bundle,
             styles,
             0,
-            self.frame.footer(0, 1),
+            self.frame.close_button(),
             "@back",
+            Some("left"),
             true,
         );
         self.search.scale = self.frame.scale;
@@ -449,7 +458,7 @@ impl DatabaseDialog {
         let content = self.content_height();
         let mut top = pane.y + pane.height + self.scroll.offset(pane, content);
         list.push_clip(pane.rect());
-        let mut tooltip = None;
+        self.tooltips.targets.clear();
         for (index, value) in self.all_tabs.as_ref().unwrap().iter().enumerate() {
             let b = self.tab_bounds(pane, index, top);
             let [x, y] = self.frame.pointer;
@@ -495,16 +504,15 @@ impl DatabaseDialog {
                 list.color = WHITE;
                 Self::draw_unlockable_icon(list, &context.content_value(value), b);
             }
-            if over {
-                tooltip = Some(if value == &ContentValue::Other(context.sun()) {
-                    bundle.resolve("@all").to_owned()
-                } else {
-                    context.content_value(value).localized_name.clone()
-                });
+            if value == &ContentValue::Other(context.sun()) {
+                self.tooltips.add(pane, index, b, bundle.resolve("@all"), false);
+            } else {
+                self.tooltips.add(pane, index, b, &context.content_value(value).localized_name, false);
             }
         }
         top -= self.tabs_height();
         let hovered = self.hit();
+        let mut listener = self.all_tabs.as_ref().unwrap().len();
         for row in &self.rows {
             match row {
                 Row::Category(key) => {
@@ -590,14 +598,16 @@ impl DatabaseDialog {
                                 );
                             }
                         }
-                        if over && unlocked {
+                        if unlocked {
                             let c = context.content_value(value);
-                            tooltip = Some(if console {
+                            let text = if console {
                                 format!("{}\n[gray]{}", c.localized_name, c.name)
                             } else {
                                 c.localized_name.clone()
-                            });
+                            };
+                            self.tooltips.add(pane, listener, b, &text, true);
                         }
+                        listener += 1;
                     }
                 }
             }
@@ -616,27 +626,6 @@ impl DatabaseDialog {
         }
         list.pop_clip();
         self.scroll.draw(list, styles, self.pane(), content, s);
-        if let Some(text) = tooltip {
-            let width = metrics.width(&text, FontKind::Default, s) + 20.0 * s;
-            let height = metrics.wrapped_height(&text, FontKind::Default, s, width) + 12.0 * s;
-            let x = (self.frame.pointer[0] + 12.0 * s).min(self.frame.width - width);
-            let y = (self.frame.pointer[1] + 20.0 * s).min(self.frame.height - height);
-            let b = Bounds::new(x, y, width, height);
-            styles
-                .get("defaultt")
-                .drawable("up")
-                .unwrap()
-                .draw(list, b, s, 1.0);
-            list.color = WHITE;
-            list.text(
-                text,
-                [x + 10.0 * s, y + height / 2.0],
-                s,
-                0.0,
-                align::LEFT,
-                FontKind::Default,
-            );
-        }
         list.reset();
     }
     fn draw_content_icon(

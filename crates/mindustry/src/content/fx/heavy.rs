@@ -479,8 +479,12 @@ fn core_explosion(e: &mut EffectContainer, d: &mut DrawList, _: &mut LightRender
 fn line_angle_offset(d: &mut DrawList, x: f32, y: f32, angle: f32, length: f32, offset: f32) {
     let mut v = Vec2::ZERO;
     v.trns(angle, 1.0);
-    d.line(
-        [x + v.x * offset, y + v.y * offset],
-        [x + v.x * (length + offset), y + v.y * (length + offset)],
+    crate::entities::effect::lines::line(
+        d,
+        x + v.x * offset,
+        y + v.y * offset,
+        x + v.x * (length + offset),
+        y + v.y * (length + offset),
+        true,
     );
 }

@@ -338,7 +338,7 @@ impl GenericCrafterBuild {
         if has_items {
             let interval =
                 context.block(definition.content_ref()).dump_time as f32 / self.base.time_scale;
-            if context.dump_timer(&self.base, interval) {
+            if context.dump_timer(&mut self.base, interval) {
                 // ItemStack remains a value type in this Block-only migration.
                 // The source enhanced-for captures its output array once.
                 let outputs = definition

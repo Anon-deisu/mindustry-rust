@@ -403,7 +403,13 @@ pub trait LogicHost {
         extra: Option<&LogicObject>,
         result: &mut LVar,
     );
-    fn status(&mut self, clear: bool, effect: &VarRef, unit: &VarRef, duration: &VarRef);
+    fn status(
+        &mut self,
+        clear: bool,
+        effect: &VarRef,
+        unit: &VarRef,
+        duration: &VarRef,
+    ) -> Result<(), LogicExecutionError>;
     fn effect(
         &mut self,
         effect: i32,
@@ -858,7 +864,7 @@ impl LExecutor {
                 unit,
                 duration,
             } => {
-                host.status(clear, &effect, &unit, &duration);
+                host.status(clear, &effect, &unit, &duration)?;
             }
             LInstruction::Effect {
                 effect,

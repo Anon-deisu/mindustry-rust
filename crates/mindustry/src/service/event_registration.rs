@@ -11,7 +11,7 @@ use crate::{
     game::event_type::{
         ClientChatEvent, ClientLoadEvent, ClientPreConnectEvent, GeneratorPressureExplodeEvent,
         LaunchItemEvent, MapMakeEvent, MapPublishEvent, PayloadDropEvent, PickupEvent, PlayerJoin,
-        SchematicCreateEvent, SectorCaptureEvent, SectorLaunchEvent, TurnEvent,
+        SchematicCreateEvent, SectorCaptureEvent, SectorLaunchEvent, Trigger, TurnEvent,
         UnitBulletDestroyEvent, UnitControlEvent, UnlockEvent, WaveEvent, WinEvent,
     },
     service::Achievement,
@@ -56,6 +56,43 @@ fn register_events(events: &SimulationEventBus) {
             Ok(())
         },
     ));
+    events.run(Trigger::Update, |_, context| {
+        if !context.state.is_campaign() {
+            return Ok(());
+        }
+        let service = context.service.as_deref_mut().unwrap();
+        if !service
+            .achievements
+            .is_achieved(Achievement::HoverUnitLiquid, &service.backend)
+            && service.frame_id % 20 == 0
+            && context
+                .state
+                .teams
+                .get(context.state.rules.default_team)
+                .and_then(|team| team.unit_cache(UnitTypes::ELUDE))
+                .is_some_and(|units| {
+                    units.iter().any(|reference| {
+                        let unit = context.unit(reference);
+                        context
+                            .world
+                            .tile_world(unit.x, unit.y)
+                            .is_some_and(|tile| context.world.floor(&tile.floor).unwrap().is_liquid)
+                    })
+                })
+        {
+            complete(context, Achievement::HoverUnitLiquid);
+        }
+        let player = context.players.player(context.local_player_id.unwrap());
+        if player.unit.as_ref().is_some_and(|reference| {
+            let unit = context.unit(reference);
+            unit.is_valid()
+                && context.units.unit_type(unit.type_id).can_boost
+                && unit.elevation >= 0.25
+        }) {
+            complete(context, Achievement::BoostUnit);
+        }
+        Ok(())
+    });
     simulation_events::register_service_building_bullet_destroyed(events);
     simulation_events::register_service_unit_created_types(events);
     events.on(&EventListener::<SimulationEvents, UnitControlEvent>::new(

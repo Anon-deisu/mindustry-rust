@@ -612,7 +612,7 @@ impl MapObjectivesCanvas {
         bundle: &Bundle,
         styles: &Styles,
         metrics: &impl TextMetrics,
-        _delta_ticks: f32,
+        active: bool,
         time: f32,
     ) {
         self.layout(bundle, metrics);
@@ -684,7 +684,11 @@ impl MapObjectivesCanvas {
             );
         }
         list.reset();
-        let hit = if self.is_querying() { None } else { self.hit() };
+        let hit = if active && !self.is_querying() {
+            self.hit()
+        } else {
+            None
+        };
         for &index in &self.tiles {
             self.draw_tile(list, bundle, styles, index, hit);
         }
@@ -776,6 +780,9 @@ impl MapObjectivesCanvas {
             } else {
                 Hit::Edit(index)
             };
+            if hit == Some(button_hit) {
+                list.cursor_hit(bounds.rect(), crate::ui::fonts::Cursor::Hand);
+            }
             let visual = self
                 .button_visual
                 .contains_key(&button_key(button_hit).unwrap());
@@ -822,6 +829,9 @@ impl MapObjectivesCanvas {
                 unit,
                 tile.height,
             );
+            if hit == Some(Hit::Connector(connector)) {
+                list.cursor_hit(bounds.rect(), crate::ui::fonts::Cursor::Hand);
+            }
             let over = hit == Some(Hit::Connector(connector))
                 && self
                     .connecting

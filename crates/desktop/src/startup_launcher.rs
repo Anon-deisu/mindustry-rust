@@ -1,8 +1,11 @@
 // Source: core/src/mindustry/ClientLauncher.java and graphics/LoadRenderer.java
+// Source: desktop/src/mindustry/desktop/DesktopLauncher.java
+// Source: Arc/backends/backend-sdl/src/arc/backend/sdl/SdlApplication.java
+// Source: Arc/backends/backend-sdl/src/arc/backend/sdl/SdlGraphics.java
 // Loading is a main-thread future: original Rc/World/GL objects never cross a
 // worker boundary. Each await is an actual completed asset-task boundary.
 use crate::{Application, DesktopConfig, load_renderer_gpu::LoadRendererGpu};
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use glutin::{
     config::{ConfigTemplateBuilder, GlConfig},
     context::{ContextApi, ContextAttributesBuilder, GlProfile, PossiblyCurrentContext, Version},
@@ -14,10 +17,12 @@ use glutin_winit::DisplayBuilder;
 use mindustry::{
     core::Version as GameVersion,
     graphics::load_renderer::{LoadInput, LoadMetrics, LoadPlatform, LoadRenderer, LoadedAsset},
+    net::crash_handler::{Crash, CrashHandler, Runtime},
+    ui::fragments::hud_fragment::HudMemory,
 };
 use raw_window_handle::HasWindowHandle;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     error::Error,
     ffi::CString,
     future::Future,
@@ -45,10 +50,17 @@ pub(super) struct NativeDisplay {
 impl NativeDisplay {
     fn create(
         config: &DesktopConfig,
+        version: &GameVersion,
+        intel: bool,
         event_loop: &ActiveEventLoop,
     ) -> Result<(Rc<Self>, Rc<glow::Context>), Box<dyn Error>> {
-        let icon = image::open(config.assets.join("icons/icon.png"))?.into_rgba8();
-        let icon = Icon::from_rgba(icon.as_raw().clone(), icon.width(), icon.height())?;
+        let icon = if cfg!(target_os = "macos") && version.build != -1 {
+            None
+        } else {
+            let icon = image::open(config.assets.join("icons/icon.png"))?.into_rgba8();
+            let (width, height) = icon.dimensions();
+            Some(Icon::from_rgba(icon.into_raw(), width, height)?)
+        };
         let cursors = Rc::new(super::native_cursor::NativeCursors::load(&config.assets, event_loop)?);
         let attributes = Window::default_attributes()
             .with_cursor(cursors.arrow())
@@ -56,7 +68,7 @@ impl NativeDisplay {
             .with_inner_size(LogicalSize::new(config.width, config.height))
             .with_maximized(config.maximized)
             .with_visible(config.visible)
-            .with_window_icon(Some(icon));
+            .with_window_icon(icon);
         let mut template = ConfigTemplateBuilder::new().with_alpha_size(8);
         if config.samples != 0 {
             template = template.with_multisampling(config.samples);
@@ -72,19 +84,29 @@ impl NativeDisplay {
         let window = window.expect("DisplayBuilder was given window attributes");
         let raw = window.window_handle()?.as_raw();
         let display = gl_config.display();
-        let attributes = ContextAttributesBuilder::new()
-            .with_profile(if config.core_profile {
+        let core = cfg!(target_os = "macos") || config.core_profile.unwrap_or(!intel);
+        let mut versions = config.gl_versions(intel).iter().peekable();
+        let context = loop {
+            let &(major, minor) = versions.next().unwrap();
+            let profile = if major != 2 && core {
                 GlProfile::Core
             } else {
                 GlProfile::Compatibility
-            })
-            .with_context_api(ContextApi::OpenGl(Some(Version::new(
-                config.gl.0,
-                config.gl.1,
-            ))))
-            .build(Some(raw));
-        let context = unsafe { display.create_context(&gl_config, &attributes) }
-            .map_err(|error| format!("Couldn't create window: {error}"))?;
+            };
+            let attributes = ContextAttributesBuilder::new()
+                .with_profile(profile)
+                .with_context_api(ContextApi::OpenGl(Some(Version::new(major, minor))))
+                .build(Some(raw));
+            match unsafe { display.create_context(&gl_config, &attributes) } {
+                Ok(context) => break context,
+                Err(error) => {
+                    crate::native_log::error!("Failed to initialize OpenGL {major}.{minor}: {error}");
+                    if versions.peek().is_none() {
+                        return Err(format!("Couldn't create window: {error}").into());
+                    }
+                }
+            }
+        };
         // A window can report a zero extent while it is being created (for
         // example when restored from a minimized state).  Winit/glutin
         // requires non zero surface dimensions, so keep the initial surface
@@ -96,8 +118,20 @@ impl NativeDisplay {
         let surface = unsafe { display.create_window_surface(&gl_config, &attributes)? };
         let context = context.make_current(&surface)?;
         let gl = unsafe {
-            glow::Context::from_loader_function(|name| {
-                display.get_proc_address(&CString::new(name).unwrap())
+            ::glow::Context::from_loader_function(|name| {
+                let address = display.get_proc_address(&CString::new(name).unwrap());
+                // GL_EXT_framebuffer_object exposes the same operations
+                // under EXT names on OpenGL 2.x.
+                if address.is_null() && matches!(name,
+                    "glGenFramebuffers" | "glBindFramebuffer" | "glDeleteFramebuffers" |
+                    "glCheckFramebufferStatus" | "glFramebufferTexture2D" | "glFramebufferRenderbuffer" |
+                    "glGenRenderbuffers" | "glBindRenderbuffer" | "glRenderbufferStorage" |
+                    "glDeleteRenderbuffers" | "glGenerateMipmap")
+                {
+                    display.get_proc_address(&CString::new(format!("{name}EXT")).unwrap())
+                } else {
+                    address
+                }
             })
         };
         Ok((
@@ -107,7 +141,7 @@ impl NativeDisplay {
                 surface: Rc::new(surface),
                 window: Rc::new(window),
             }),
-            Rc::new(gl),
+            Rc::new(glow::Context::with_profile(gl, config.gl_trace, !intel || config.gl.is_some())),
         ))
     }
     fn resize(&self, size: winit::dpi::PhysicalSize<u32>) {
@@ -158,7 +192,26 @@ const TASKS: &[(&str, &str)] = &[
 ];
 const RENDERER_TASK: usize = 15;
 
+// ClientLauncher.update advances an absolute clock. A cap change starts a
+// new schedule immediately instead of adding a frame to the old deadline.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(super) fn next_frame_deadline(
+    previous: Instant,
+    now: Instant,
+    fps: i32,
+    last_target: &mut i32,
+) -> Instant {
+    let changed = *last_target != -1 && *last_target != fps;
+    *last_target = fps;
+    if (1..=240).contains(&fps) && !changed {
+        previous + Duration::from_nanos(1_000_000_000 / fps as u64)
+    } else {
+        now
+    }
+}
+
 pub(super) struct StartupLoader {
+    pub(super) crash: Rc<RefCell<CrashHandler>>,
     gpu: Option<LoadRendererGpu>,
     scene: LoadRenderer,
     pub gl: Rc<glow::Context>,
@@ -168,10 +221,12 @@ pub(super) struct StartupLoader {
     completed: usize,
     pub ui_scale: f32,
     pub fps_cap: i32,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    last_target_fps: i32,
     pub settings_keys: usize,
     pub mods_count: Option<usize>,
     pub save_slots: Option<usize>,
-    username: String,
+    pub(super) username: String,
     pub(super) version: GameVersion,
     version_string: String,
     cores: usize,
@@ -192,14 +247,12 @@ impl StartupLoader {
         display: Rc<NativeDisplay>,
         gl: Rc<glow::Context>,
         assets: &Path,
-        existing_version: Option<&GameVersion>,
+        version: GameVersion,
+        resuming: bool,
+        crash: Rc<RefCell<CrashHandler>>,
         next_frame: Rc<Cell<Instant>>,
         cancelled: Rc<Cell<bool>>,
     ) -> Result<Self, Box<dyn Error>> {
-        let version = match existing_version {
-            Some(version) => version.clone(),
-            None => GameVersion::load(assets)?,
-        };
         let gl_version = gl.version();
         let (gles, gl_major, gl_minor) = (
             gl_version.is_embedded,
@@ -207,11 +260,12 @@ impl StartupLoader {
             gl_version.minor as i32,
         );
         Ok(Self {
+            crash,
             gpu: Some(LoadRendererGpu::new(&gl, assets)?),
             scene: LoadRenderer::new(),
             gl,
             display,
-            tasks: if existing_version.is_some() {
+            tasks: if resuming {
                 &TASKS[RENDERER_TASK..]
             } else {
                 TASKS
@@ -220,6 +274,8 @@ impl StartupLoader {
             completed: 0,
             ui_scale: 1.0,
             fps_cap: 120,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            last_target_fps: -1,
             settings_keys: 0,
             mods_count: None,
             save_slots: None,
@@ -371,14 +427,13 @@ impl StartupLoader {
         if let Some(directory) = &self.capture_loading {
             self.capture_frame(directory, [size.width, size.height])?;
         }
+        self.gl.end_frame();
         self.display.surface.swap_buffers(&self.display.context)?;
         self.last_render = Some(Instant::now());
-        self.next_frame
-            .set(if self.fps_cap > 0 && self.fps_cap <= 240 {
-                Instant::now() + Duration::from_secs_f64(1.0 / self.fps_cap as f64)
-            } else {
-                Instant::now()
-            });
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        self.next_frame.set(next_frame_deadline(
+            self.next_frame.get(), Instant::now(), self.fps_cap, &mut self.last_target_fps,
+        ));
         Ok(())
     }
     // stage() renders each current task at most once; finish() renders the
@@ -536,7 +591,7 @@ pub(super) fn heap_bytes() -> Result<Option<u64>, Box<dyn Error>> {
     Ok(Some((info.uordblks + info.hblkhd) as u64))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 pub(super) fn heap_bytes() -> Result<Option<u64>, Box<dyn Error>> {
     #[repr(C)]
     #[derive(Default)]
@@ -555,9 +610,49 @@ pub(super) fn heap_bytes() -> Result<Option<u64>, Box<dyn Error>> {
     Ok(Some(stats.size_in_use as u64))
 }
 
-#[cfg(not(any(windows, target_os = "macos", all(target_os = "linux", target_env = "gnu"))))]
+#[cfg(not(any(
+    windows,
+    target_vendor = "apple",
+    target_os = "android",
+    all(target_os = "linux", target_env = "gnu")
+)))]
 pub(super) fn heap_bytes() -> Result<Option<u64>, Box<dyn Error>> {
     Ok(None)
+}
+
+#[cfg(not(target_os = "android"))]
+pub(super) fn hud_heaps() -> Result<Option<HudMemory>, Box<dyn Error>> {
+    Ok(heap_bytes()?.map(HudMemory::Single))
+}
+
+// Arc Application.getJavaHeap and AndroidApplication.getNativeHeap.
+#[cfg(target_os = "android")]
+fn android_heaps() -> jni::errors::Result<(u64, u64)> {
+    // The Activity initializes ndk-context before starting the GL-thread client.
+    let vm = unsafe { jni::JavaVM::from_raw(ndk_context::android_context().vm().cast())? };
+    let mut env = vm.get_env()?;
+    env.with_local_frame(8, |env| {
+        let runtime = env
+            .call_static_method("java/lang/Runtime", "getRuntime", "()Ljava/lang/Runtime;", &[])?
+            .l()?;
+        let total = env.call_method(&runtime, "totalMemory", "()J", &[])?.j()?;
+        let free = env.call_method(&runtime, "freeMemory", "()J", &[])?.j()?;
+        let native = env
+            .call_static_method("android/os/Debug", "getNativeHeapAllocatedSize", "()J", &[])?
+            .j()?;
+        Ok(((total - free) as u64, native as u64))
+    })
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn heap_bytes() -> Result<Option<u64>, Box<dyn Error>> {
+    Ok(Some(android_heaps()?.0))
+}
+
+#[cfg(target_os = "android")]
+pub(super) fn hud_heaps() -> Result<Option<HudMemory>, Box<dyn Error>> {
+    let (java, native) = android_heaps()?;
+    Ok(Some(HudMemory::Android { java, native }))
 }
 
 #[derive(Debug)]
@@ -584,11 +679,14 @@ pub(super) struct ClientLauncher {
     config: Option<DesktopConfig>,
     loading: Option<Loading>,
     application: Option<Box<Application>>,
-    error: Option<String>,
+    error: Option<Crash>,
+    crash: Rc<RefCell<CrashHandler>>,
 }
 impl ClientLauncher {
     pub fn new(config: DesktopConfig) -> Self {
+        let directory = config.resolved_data_directory();
         Self {
+            crash: Rc::new(RefCell::new(CrashHandler::new(directory, false))),
             config: Some(config),
             loading: None,
             application: None,
@@ -604,7 +702,18 @@ impl ClientLauncher {
         } else {
             self.config.as_ref().unwrap()
         };
-        let (display, gl) = NativeDisplay::create(config, event_loop)?;
+        let directory = config.resolved_data_directory();
+        let version = if let Some(app) = &self.application {
+            app.version.clone()
+        } else {
+            let version = GameVersion::load(&config.assets)?;
+            self.crash.borrow_mut().version = version.clone();
+            std::fs::create_dir_all(&directory)?;
+            crate::native_log::load_file_logger(&directory);
+            version
+        };
+        let intel = crate::intel_gpu_check::was_intel(&directory.join("was_intel_gpu"));
+        let (display, gl) = NativeDisplay::create(config, &version, intel, event_loop)?;
         let visible = config.visible;
         let next_frame = Rc::new(Cell::new(Instant::now()));
         let cancelled = Rc::new(Cell::new(false));
@@ -612,7 +721,9 @@ impl ClientLauncher {
             display.clone(),
             gl,
             &config.assets,
-            self.application.as_ref().map(|app| &app.version),
+            version,
+            self.application.is_some(),
+            self.crash.clone(),
             next_frame.clone(),
             cancelled.clone(),
         )?;
@@ -701,9 +812,9 @@ impl ClientLauncher {
             }
             Poll::Ready(Err(failure)) => {
                 let cancelled = failure.error.is::<LoadingCancelled>();
-                let error = failure.error.to_string();
                 self.application = failure.application;
                 if !cancelled {
+                    let error = Crash::from_error(failure.error.as_ref());
                     if let Some(app) = &mut self.application {
                         app.error = Some(error.clone());
                     }
@@ -724,6 +835,17 @@ impl ClientLauncher {
         }
         Ok(())
     }
+
+    pub(super) fn handle_crash(&mut self, visible: bool, crash: &Crash) -> std::process::ExitCode {
+        let mut handler = self.crash.borrow_mut();
+        let runtime = self.application.as_mut().map(|app| Runtime {
+            mods: &app.mods,
+            settings: &mut app.ui.settings.settings,
+            state: &app.logic.state,
+            net: &mut app.net,
+        });
+        crate::error_dialog::crash(visible, crash, &mut handler, runtime)
+    }
 }
 impl ApplicationHandler for ClientLauncher {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -735,7 +857,7 @@ impl ApplicationHandler for ClientLauncher {
             return;
         }
         if let Err(error) = self.start(event_loop) {
-            self.error = Some(error.to_string());
+            self.error = Some(Crash::from_error(error.as_ref()));
             event_loop.exit();
         }
     }

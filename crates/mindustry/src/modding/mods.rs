@@ -439,6 +439,7 @@ pub struct Mods {
     pub directory: PathBuf,
     pub cache_directory: PathBuf,
     pub mods: Vec<LoadedMod>,
+    pub(super) java: super::java_mod::JavaMods,
     pub bundles: HashMap<String, Vec<PathBuf>>,
     research: Vec<super::content_research::PendingResearch>,
     pending_initialization: Vec<(ContentLoadRun, super::data_patcher::PatchTarget)>,
@@ -459,6 +460,7 @@ impl Mods {
             directory,
             cache_directory,
             mods: Vec::new(),
+            java: super::java_mod::JavaMods::new(),
             bundles: HashMap::new(),
             research: Vec::new(),
             pending_initialization: Vec::new(),
@@ -694,11 +696,11 @@ impl Mods {
         }
         let mut source = fs::File::open(file).map_err(|e| e.to_string())?;
         let mut archive = fs::File::create_new(&destination).map_err(|e| e.to_string())?;
-        let mut loaded = (|| -> Result<LoadedMod, String> {
+        let loaded = (|| -> Result<LoadedMod, String> {
             io::copy(&mut source, &mut archive).map_err(|e| e.to_string())?;
             drop(archive);
             drop(source);
-            let loaded = self
+            let mut loaded = self
                 .read_mod(&destination)?
                 .ok_or("Invalid file: No mod.json found.")?;
             if let Some(other) = self.get_mod(&loaded.name) {
@@ -710,6 +712,15 @@ impl Mods {
                 }
                 self.remove_mod(&loaded.name)?;
             }
+            self.java
+                .load(
+                    &mut loaded,
+                    &self.directory,
+                    settings,
+                    self.headless,
+                    self.skip_mod_code,
+                )
+                .map_err(|error| error.to_string())?;
             Ok(loaded)
         })()
         .inspect_err(|_| {
@@ -720,9 +731,6 @@ impl Mods {
         settings.put(format!("mod-{name}-failed"), SettingValue::Bool(false));
         if force_enable {
             settings.put(format!("mod-{name}-enabled"), SettingValue::Bool(true));
-        }
-        if loaded.java_entrypoint.is_some() && !self.skip_mod_code {
-            loaded.state = ModState::Unsupported;
         }
         self.mods.push(loaded);
         self.new_imports.push(name.clone());
@@ -745,6 +753,7 @@ impl Mods {
         if !file.starts_with(&directory) || file == directory {
             return Err("Mod source is not inside the mod directory".into());
         }
+        self.java.unload(name).map_err(|error| error.to_string())?;
         if file.is_dir() {
             fs::remove_dir_all(file).map_err(|e| e.to_string())?;
         } else {
@@ -835,6 +844,7 @@ impl Mods {
         candidates.extend_from_slice(options.workshop_files);
         let skip_loading =
             options.failed_to_launch && settings.get_bool_or("modcrashdisable", true);
+        self.java.begin_load(options.version, options.failed_to_launch)?;
         self.mods.clear();
         self.new_imports.clear();
         self.research.clear();
@@ -866,12 +876,25 @@ impl Mods {
         });
         for (name, state) in states {
             let mut loaded = by_name.remove(&name).unwrap();
+            loaded.state = state;
+            if let Err(error) = self.java.load(
+                &mut loaded,
+                &self.directory,
+                settings,
+                options.headless,
+                options.skip_mod_code,
+            ) {
+                report.failures.push(ModLoadFailure {
+                    file: loaded.file,
+                    message: format!("Error loading mod {name}: {error}"),
+                });
+                continue;
+            }
             if skip_loading {
                 let enabled = loaded.should_be_enabled(settings);
                 settings.put(format!("mod-{name}-enabled"), SettingValue::Bool(false));
                 settings.put(format!("mod-{name}-failed"), SettingValue::Bool(enabled));
             }
-            loaded.state = state;
             if let Some(id) = &loaded.workshop_id {
                 settings.put(format!("{name}-steamid"), SettingValue::String(id.clone()));
             }
@@ -886,15 +909,6 @@ impl Mods {
                     loaded.state = ModState::Unsupported;
                 } else if !loaded.should_be_enabled(settings) {
                     loaded.state = ModState::Disabled;
-                } else if loaded.java_entrypoint.is_some() && !options.skip_mod_code {
-                    loaded.state = ModState::Unsupported;
-                    report.failures.push(ModLoadFailure {
-                        file: loaded.file.clone(),
-                        message: format!(
-                            "Java bytecode entrypoint '{}' requires a JVM mod provider",
-                            loaded.java_entrypoint.as_ref().unwrap()
-                        ),
-                    });
                 }
             }
         }
@@ -955,6 +969,7 @@ impl Mods {
         }
         self.bundles = bundles;
         self.file_tree = tree.clone();
+        self.fire_java_load_event("FileTreeInitEvent")?;
         Ok(())
     }
     pub fn content_load_runs(&self) -> io::Result<(Vec<ContentLoadRun>, Vec<String>)> {
@@ -1096,6 +1111,15 @@ impl Mods {
         weather: &mut crate::entities::WeatherWorld,
     ) -> io::Result<ModLoadReport> {
         use super::content_parser::{ContentParser, unlockable_mut};
+        // Java loadContent follows the scripts stage, ahead of the first
+        // JSON declaration, and is skipped for hidden mods/plugins.
+        self.load_java_content(
+            world,
+            units.as_deref_mut(),
+            registry,
+            bundle.as_deref(),
+            campaign.as_deref().map(|owners| owners.settings),
+        )?;
         let (runs, warnings) = self.content_load_runs()?;
         registry.mod_headless = self.headless;
         registry.mod_sound_tree = self.file_tree.clone();
@@ -1152,19 +1176,27 @@ impl Mods {
                 .map(|index| content.fields.remove(index).1);
             match ContentParser::finish_mod_content(
                 &content,
-                &run.mod_name,
+                self.get_mod(&run.mod_name).unwrap(),
+                bundle.as_deref(),
                 world,
                 units.as_deref_mut(),
                 registry,
                 campaign.as_deref_mut(),
                 combat.as_deref_mut(),
             ) {
-                Ok(warnings) => {
+                Ok((warnings, inline_research)) => {
                     report.warnings.extend(
                         warnings
                             .into_iter()
                             .map(|warning| format!("{}: {warning}", run.file.display())),
                     );
+                    for (target, value) in inline_research {
+                        self.research.push(super::content_research::PendingResearch {
+                            run: run.clone(),
+                            content: target,
+                            value,
+                        });
+                    }
                     if let Some(value) = research {
                         self.research
                             .push(super::content_research::PendingResearch {
@@ -1265,6 +1297,7 @@ impl Mods {
             .unit_stances
             .load_after_mods(registry, &world.items)
             .map_err(io::Error::other)?;
+        self.fire_java_load_event("ModContentLoadEvent")?;
         let mut pending_blocks = self.pending_block_ids();
         pending_blocks.extend(
             world

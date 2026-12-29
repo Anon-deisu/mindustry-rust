@@ -4,9 +4,11 @@
 //! Generated logic media RPCs.  The packet body is deliberately kept here so
 //! processors use the same TypeIO object codec as the rest of the network.
 use crate::{
+    content::runtime_context::unlockable_content_slices,
     core::{Logic, runtime_context::RuntimeServices},
+    ctype::ContentType,
     entities::unit_world::UnitWorld,
-    io::{data::Writes, type_io},
+    io::{data::{Reads, Writes}, type_io},
     logic::{LMarkerControl, value_io},
     net::{Net, rpc::RpcPacket, rpc_schema::RpcId},
     world::{
@@ -18,6 +20,33 @@ use crate::{
     },
 };
 use std::io;
+
+/// CallGenerator uses the same TypeIO.readObjectSafe binding on both ends.
+/// The packet owns live references before the receiver's method is invoked.
+pub(super) fn read_object(
+    input: &mut Reads<&[u8]>,
+    logic: &Logic,
+    services: &RuntimeServices<'_>,
+) -> io::Result<type_io::Object> {
+    type_io::read_object_net(input, &logic.world, &logic.units, services.registry, &|key| {
+        if key.content_type == ContentType::Team {
+            let entry = services.registry.team_entry(key.id).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "Missing TeamEntry owner")
+            })?;
+            return Ok(entry.tech_node.is_some());
+        }
+        Ok(unlockable_content_slices(
+            &logic.world,
+            &logic.units,
+            &logic.weather.definitions,
+            services.planets,
+            services.presets,
+            key,
+        )
+        .tech_node
+        .is_some())
+    })
+}
 
 /// SyncI calls the generated server-to-client method.  The generated wire
 /// method has no local body and does nothing while offline.
@@ -111,12 +140,13 @@ pub fn read_client(
             runtime::set_objective_flag(&mut logic.state.rules, &flag, add);
         }
         RpcId::CreateMarker => {
-            let (id, marker) = packet.read(|input| {
+            let (id, mut marker) = packet.read(|input| {
                 Ok((
                     input.read_i32()?,
                     type_io::read_objective_marker(input, services.registry)?,
                 ))
             })?;
+            marker.bind_texture_building(&logic.world);
             logic.state.markers.add(id, marker);
         }
         RpcId::RemoveMarker => {
@@ -161,10 +191,7 @@ pub fn read_client(
         }
         RpcId::UpdateMarkerTexture => {
             let (id, texture) = packet.read(|input| {
-                Ok((
-                    input.read_i32()?,
-                    value_io::read_runtime(input, &logic.world, &logic.units, services.registry)?,
-                ))
+                Ok((input.read_i32()?, read_object(input, logic, services)?))
             })?;
             if let Some(holder) = logic
                 .state
@@ -172,11 +199,7 @@ pub fn read_client(
                 .get_mut(id)
                 .and_then(|m| m.texture_mut())
             {
-                let object = match &texture {
-                    value_io::ResolvedValue::Object(object) => object.as_ref(),
-                    value_io::ResolvedValue::Number(_) => None,
-                };
-                holder.value = runtime::marker_texture(object);
+                holder.value = runtime::marker_texture(value_io::logic_object(texture).as_ref());
             }
         }
         _ => unreachable!(),
@@ -194,7 +217,7 @@ fn read_sync_variable(
     let (tile, variable, value) = packet.read(|input| {
         let tile = input.read_i32()?;
         let variable = input.read_i32()?;
-        let value = value_io::read_runtime(input, &logic.world, &logic.units, services.registry)?;
+        let value = read_object(input, logic, services)?;
         Ok((tile, variable, value))
     })?;
     let Some(building) = logic.world.current_build_ref(tile) else {
@@ -211,7 +234,7 @@ fn read_sync_variable(
     if let Some(variable) = processor.executor.optional_var(variable) {
         let mut variable = variable.borrow_mut();
         if !variable.constant {
-            value.apply(&mut variable);
+            value_io::ResolvedValue::from_runtime(value).apply(&mut variable);
         }
     }
     Ok(())

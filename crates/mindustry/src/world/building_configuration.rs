@@ -2,6 +2,7 @@
 // Source: core/src/mindustry/world/Block.java
 // Source: core/src/mindustry/input/InputHandler.java (local tileConfig dispatch)
 // Source: core/src/mindustry/world/blocks/storage/CoreBlock.java
+// Source: core/src/mindustry/world/blocks/power/LightBlock.java
 use crate::{
     ContentId, EntityId,
     arc::math::geom::Point2,
@@ -12,7 +13,7 @@ use crate::{
     world::{
         blocks::{
             distribution::runtime::{LogisticsBlock, LogisticsState},
-            logic::runtime::LogicRuntime,
+            logic::runtime::{LogicDefinition, LogicRuntime},
             payloads::{
                 PayloadContent,
                 runtime::{PayloadDefinition, PayloadState},
@@ -522,7 +523,12 @@ pub fn configured_parts_detached(
             matches!(value, Object::Null | Object::Content(ContentType::Item, _)),
             false,
         ),
-        _ => (false, false),
+        _ => (
+            false,
+            definition_matches(world.processors.definitions.get(&block.object_id()), |def| {
+                matches!(def, LogicDefinition::Light(_))
+            }),
+        ),
     };
     configured_base_parts_detached(
         world,
@@ -542,7 +548,7 @@ pub fn configured_parts_detached(
             world, units, combat, frame, reference, builder, *team, detached,
         );
     }
-    if recache && !frame.services.headless {
+    if (recache || minimap) && !frame.services.headless {
         let building = world.resolve_building_ref_with_detached(
             units,
             reference,
@@ -550,7 +556,9 @@ pub fn configured_parts_detached(
             detached.as_deref().as_slice(),
             &[],
         );
-        frame.recache_building(world, building);
+        if recache {
+            frame.recache_building(world, building);
+        }
         if minimap {
             if let Some(minimap) = frame.services.minimap.as_deref_mut() {
                 minimap.update_tile(
@@ -902,7 +910,7 @@ fn configure_payload_reference(
         frame.state,
         frame.services.net.client(),
     );
-    let planet = frame.state.rules.sector.map(|sector| sector.planet);
+    let planet = Some(frame.state.get_planet());
     let sun = crate::content::Planets::SUN;
     let extra_config = {
         let definition = definition.borrow();

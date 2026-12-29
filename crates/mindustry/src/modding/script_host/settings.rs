@@ -1,17 +1,39 @@
 // Source: core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
 // Source: Arc/arc-core/src/arc/Settings.java
 use super::{
-    GameHost, HostError, HostRuntime, HostValue, ScriptUiRequest, SettingValue, call_global,
+    GameHost, HostError, HostEventHub, HostRuntime, HostValue, ScriptUiRequest, SettingValue, call_global,
     callback_arg, into_js, number_arg, string_arg, with_runtime,
 };
 use crate::{
     modding::scripts::Scripts,
     ui::dialogs::settings_menu_dialog::{
-        Setting, SettingKind, SettingsMenuDialog, SettingsTable, ValueFormat, slider_value,
+        Setting, SettingKind, SettingsMenuDialog, SettingsTable, ValueFormat, slider_derived, slider_value,
     },
 };
 use boa_engine::{JsResult, JsValue};
 use std::{cell::RefCell, io, rc::Rc};
+
+/// The native Setting identities are stable even if a mod reorders, removes or
+/// moves them to another table. Preference values always live in Core.settings.
+pub(super) struct MenuMetadata {
+    tables: [SettingsTable; 5],
+    last_ui_scale: i32,
+}
+
+impl HostEventHub {
+    pub fn set_settings_menu(&self, menu: &SettingsMenuDialog) {
+        self.settings_menu.get_or_init(|| MenuMetadata {
+            tables: [
+                menu.main.clone(),
+                menu.game.clone(),
+                menu.graphics.clone(),
+                menu.sound.clone(),
+                menu.dev.clone(),
+            ],
+            last_ui_scale: menu.last_ui_scale,
+        });
+    }
+}
 
 pub enum MenuRequest {
     Category {
@@ -19,39 +41,18 @@ pub enum MenuRequest {
         icon: Option<String>,
         rows: Vec<Setting>,
     },
-    Add(i32, Setting),
-    SliderLabel(i32, String, String),
+    Rebuild(i32, Vec<Setting>),
     Show,
     Hide,
 }
 
 impl MenuRequest {
     pub fn apply(self, dialog: &mut SettingsMenuDialog) {
-        fn table(dialog: &mut SettingsMenuDialog, id: i32) -> &mut SettingsTable {
-            match id {
-                -1 => &mut dialog.main,
-                0 => &mut dialog.game,
-                1 => &mut dialog.graphics,
-                2 => &mut dialog.sound,
-                3 => &mut dialog.dev,
-                _ => &mut dialog.categories[id as usize - 4].table,
-            }
-        }
         match self {
             Self::Category { name, icon, rows } => {
                 dialog.add_category(name, icon, move |table| table.settings.clone_from(&rows));
             }
-            Self::Add(id, setting) => table(dialog, id).pref(setting),
-            Self::SliderLabel(id, name, label) => {
-                for row in &table(dialog, id).settings {
-                    if row.name == name {
-                        if let SettingKind::Slider { format: ValueFormat::Custom(text), .. } = &row.kind {
-                            text.replace(label);
-                            break;
-                        }
-                    }
-                }
-            }
+            Self::Rebuild(id, rows) => dialog.rebuild_table(id, rows),
             Self::Show => dialog.show(),
             Self::Hide => dialog.shown = false,
         }
@@ -67,6 +68,12 @@ impl GameHost<'_> {
         use HostValue::{Bool, Null, Number, String as Text, Undefined};
         if name == "isModified" {
             return Ok(Bool(self.settings.modified()));
+        }
+        if name == "keys" {
+            return Ok(HostValue::Array(self.settings.keys().cloned().map(Text).collect()));
+        }
+        if name == "keySize" {
+            return Ok(Number(self.settings.key_size() as f64));
         }
         if name == "defaults" {
             for pair in args.chunks(2) {
@@ -97,6 +104,10 @@ impl GameHost<'_> {
                 Some(_) => self.settings.get_long_or(key, number_arg(args, 1)? as i64),
                 None => self.settings.get_long(key),
             } as f64),
+            "getBytes" => match value {
+                Some(default) if !self.settings.has(key) => default.clone(),
+                _ => self.settings.get(key).map_or(Null, Self::setting),
+            },
             "getFloat" => Number(match value {
                 Some(_) => self.settings.get_float_or(key, number_arg(args, 1)? as f32),
                 None => self.settings.get_float(key),
@@ -130,11 +141,42 @@ impl GameHost<'_> {
         })
     }
 
+    fn menu_metadata(&self) -> Result<&MenuMetadata, HostError> {
+        self.event_hub.settings_menu.get()
+            .ok_or_else(|| HostError::new("No settings dialog is attached to this client"))
+    }
+
+    fn menu_table(&self, id: i32) -> Result<&SettingsTable, HostError> {
+        self.menu_metadata()?.tables.get((id + 1) as usize)
+            .ok_or_else(|| HostError::new(format!("Unknown built-in settings table {id}")))
+    }
+
+    fn native_setting(&self, source: &[HostValue]) -> Result<&Setting, HostError> {
+        let table = self.menu_table(number_arg(source, 0)? as i32)?;
+        let index = number_arg(source, 1)? as usize;
+        table.settings.get(index).ok_or_else(|| HostError::new(format!("Unknown preference {index}")))
+    }
+
     fn setting_row(&self, row: &HostValue) -> Result<Setting, HostError> {
         let HostValue::Array(args) = row else {
             return Err(HostError::new("Expected settings table row"));
         };
         let name = string_arg(args, 1)?.to_owned();
+        let display = if args.len() > 8 {
+            let description = match args.get(9) {
+                Some(HostValue::Null) => None,
+                _ => Some(string_arg(args, 9)?.to_owned()),
+            };
+            Some((string_arg(args, 8)?.to_owned(), description))
+        } else {
+            None
+        };
+        if let Some(HostValue::Array(source)) = args.get(10) {
+            let mut setting = self.native_setting(source)?.clone();
+            setting.name = name;
+            setting.display = display;
+            return Ok(setting);
+        }
         let (default, kind, label) = match string_arg(args, 0)? {
             "check" => {
                 let Some(HostValue::Bool(value)) = args.get(2) else {
@@ -163,7 +205,7 @@ impl GameHost<'_> {
             }
             method => return Err(HostError::new(format!("Unknown preference type '{method}'"))),
         };
-        let mut setting = Setting { name, default, kind, changed: None };
+        let mut setting = Setting { name, default, kind, changed: None, display };
         if !matches!(args.get(3), Some(HostValue::Null)) {
             let callback = callback_arg(args, 3)?;
             let queue = Rc::downgrade(&self.event_hub.ui_requests);
@@ -184,32 +226,68 @@ impl GameHost<'_> {
         args: &[HostValue],
     ) -> Result<HostValue, HostError> {
         let request = match name {
-            "__default" => {
-                let setting = self.setting_row(&args[0])?;
-                // Builders can read defaults and further change Core.settings synchronously.
-                self.settings.defaults(&setting.name, setting.default.clone());
+            "__builtins" => {
+                use HostValue::{Array, Null, Number, String as Text};
+                let id = number_arg(args, 0)? as i32;
+                let table = self.menu_table(id)?;
+                return Ok(Array(table.settings.iter().enumerate().map(|(index, setting)| {
+                    let (kind, range) = match setting.kind {
+                        SettingKind::Check => ("check", [Null, Null, Null]),
+                        SettingKind::Text { multiline } => {
+                            (if multiline { "area" } else { "text" }, [Null, Null, Null])
+                        }
+                        SettingKind::Slider { min, max, step, .. } => (
+                            "slider", [Number(min as f64), Number(max as f64), Number(step as f64)],
+                        ),
+                    };
+                    let [min, max, step] = range;
+                    Array(vec![
+                        Text(kind.to_owned()),
+                        Text(setting.name.clone()),
+                        Self::setting(&setting.default),
+                        Null, min, max, step, Text(String::new()),
+                        Text(setting.title(self.bundle).to_owned()),
+                        setting.description(self.bundle).map_or(Null, |text| Text(text.to_owned())),
+                        Array(vec![Number(id as f64), Number(index as f64)]),
+                    ])
+                }).collect()));
+            }
+            "__formatSlider" => {
+                let Some(HostValue::Array(source)) = args.first() else {
+                    return Err(HostError::new("Expected built-in slider"));
+                };
+                let setting = self.native_setting(source)?;
+                let SettingKind::Slider { format, .. } = &setting.kind else {
+                    return Err(HostError::new("Expected SliderSetting"));
+                };
+                let value = number_arg(args, 1)? as i32;
+                let label = format.format(value, self.bundle);
+                let derived = slider_derived(&setting.name, value, self.menu_metadata()?.last_ui_scale, true);
+                if let Some((name, value)) = derived {
+                    self.settings.put(name, value);
+                }
+                return Ok(HostValue::String(label));
+            }
+            "__title" => {
+                let key = string_arg(args, 0)?;
                 return Ok(HostValue::Array(vec![
-                    HostValue::String(setting.title(self.bundle).to_owned()),
-                    setting.description(self.bundle)
+                    HostValue::String(Setting::title_for(key, self.bundle).to_owned()),
+                    Setting::description_for(key, self.bundle)
                         .map_or(HostValue::Null, |text| HostValue::String(text.to_owned())),
                 ]));
             }
             "__sliderValue" => {
                 let key = string_arg(args, 0)?;
-                let value = slider_value(
-                    self.settings.get_int(key) as f32,
-                    number_arg(args, 1)? as i32,
-                    number_arg(args, 2)? as i32,
-                    number_arg(args, 3)? as i32,
-                );
+                let min = number_arg(args, 1)? as i32;
+                let max = number_arg(args, 2)? as i32;
+                let step = number_arg(args, 3)? as i32;
+                if step <= 0 || min > max {
+                    return Err(HostError::new("Invalid slider range or step"));
+                }
+                let value = slider_value(self.settings.get_int(key) as f32, min, max, step);
                 self.settings.put(key, SettingValue::Int(value));
                 return Ok(HostValue::Number(value as f64));
             }
-            "__sliderLabel" => MenuRequest::SliderLabel(
-                number_arg(args, 0)? as i32,
-                string_arg(args, 1)?.to_owned(),
-                string_arg(args, 2)?.to_owned(),
-            ),
             "__addCategory" => {
                 let Some(HostValue::Array(rows)) = args.get(2) else {
                     return Err(HostError::new("Expected a category settings table"));
@@ -223,7 +301,15 @@ impl GameHost<'_> {
                     rows: rows.iter().map(|row| self.setting_row(row)).collect::<Result<_, _>>()?,
                 }
             }
-            "__addPref" => MenuRequest::Add(number_arg(args, 0)? as i32, self.setting_row(&args[1])?),
+            "__rebuild" => {
+                let Some(HostValue::Array(rows)) = args.get(1) else {
+                    return Err(HostError::new("Expected settings table rows"));
+                };
+                MenuRequest::Rebuild(
+                    number_arg(args, 0)? as i32,
+                    rows.iter().map(|row| self.setting_row(row)).collect::<Result<_, _>>()?,
+                )
+            }
             "show" => MenuRequest::Show,
             "hide" => MenuRequest::Hide,
             _ => return Err(HostError::new(format!("Unknown SettingsMenuDialog method '{name}'"))),

@@ -8,7 +8,7 @@ use crate::{
 };
 
 impl MapEditor {
-    pub(super) fn resize_renderer(&mut self, world: &mut World) {
+    pub fn resize_renderer(&mut self, world: &mut World) {
         // EditorRenderer.resize clears StaticWall darkness before recaching.
         for tile in world.tiles.iter_mut() {
             if world.environment.static_wall(&tile.block).is_some() {

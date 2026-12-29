@@ -329,13 +329,13 @@ impl TractorBeamBuild {
                     drop(config);
                     units.apply_status_ref(
                         world,
+                        combat,
+                        frame,
                         &reference,
                         status,
                         duration,
-                        frame.state.rules.wave_team,
                         detached_unit.as_deref_mut(),
-                        frame,
-                    );
+                    )?;
                     config = definition.borrow();
                 }
                 self.any = true;

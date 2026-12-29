@@ -127,11 +127,7 @@ impl CaptureSaveHost<'_> {
                 )
             })
         })?;
-        let meta = save_io::get_meta(
-            &mut save_io::get_stream(&request.file)?,
-            services.registry,
-            Some(self.maps),
-        )?;
+        let meta = save_io::get_meta_file(&request.file, services.registry, Some(self.maps))?;
         self.saves
             .commit_slot_saved(request, meta, logic.state.is_game());
         if reason == SectorSaveReason::Captured {
@@ -148,6 +144,9 @@ impl crate::Application {
         }
         let size = self.native.as_ref().unwrap().window.inner_size();
         let effect_viewport = self.camera.view(size.width, size.height);
+        if let Some(scripts) = &self.scripts {
+            scripts.event_hub().set_graphics_view(effect_viewport, [size.width, size.height]);
+        }
         let mouse = self.camera.world_point(self.input.pointer, size.width, size.height);
         self.logic.script_mouse_world = Some((mouse[0], mouse[1]));
         let (regions, minimap) = self
@@ -175,7 +174,7 @@ impl crate::Application {
             settings: &mut self.ui.settings.settings,
             service: self.service.as_mut(),
             achievement: mindustry::service::AchievementContext {
-                console_shown: self.ui.menu.console_shown,
+                console_shown: self.ui.menu.console_shown(),
                 username: &self.os_username,
             },
             regions: Some(&regions),
@@ -203,7 +202,8 @@ impl crate::Application {
             input: &self.desktop_input.handler,
             player_id: self.local_player_id,
         };
-        self.logic.update(
+        self.logic.begin_update(&mut services)?;
+        self.logic.update_simulation(
             delta,
             &mut services,
             Some(&mut |logic, services, reason| host.save(logic, services, reason)),

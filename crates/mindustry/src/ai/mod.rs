@@ -27,7 +27,7 @@ pub use pathfinder::{
     EnemyCoreField, EnemyTarget, Flowfield, PathCost, PathTile, PathTileProperties, PathWorld,
     Pathfinder,
 };
-pub use rts_ai::{RtsAI, RtsContext, RtsDebugEvent, RtsError};
+pub use rts_ai::{RtsAI, RtsContext, RtsError};
 pub use unit_command::UnitCommand;
 pub use unit_group::{UnitGroup, UnitGroupRef};
 pub use unit_stance::{StanceBits, UnitStance, UnitStanceEntry, UnitStances};

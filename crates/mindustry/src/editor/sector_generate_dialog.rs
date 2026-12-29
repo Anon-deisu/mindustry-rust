@@ -13,7 +13,7 @@ use crate::{
     type_::{Planet, SectorId},
     ui::{
         Bundle, Styles, UiInput,
-        dialogs::network_widgets::DialogFrame,
+        dialogs::{network_widgets::DialogFrame, settings_menu_dialog::SettingsScroll},
         element::{Bounds, TextMetrics, WHITE},
         fonts::{icon_code, icon_font},
         menu_builder::MenuAssetSource,
@@ -38,7 +38,7 @@ pub struct SectorGenerateDialog {
     validation_planet: Option<(ContentId, usize)>,
     label_width: f32,
     choosing_planet: bool,
-    planet_scroll: f32,
+    planet_scroll: SettingsScroll,
 }
 
 impl Default for SectorGenerateDialog {
@@ -54,13 +54,16 @@ impl Default for SectorGenerateDialog {
             validation_planet: None,
             label_width: 110.0,
             choosing_planet: false,
-            planet_scroll: 0.0,
+            planet_scroll: SettingsScroll::default(),
         }
     }
 }
 
 impl SectorGenerateDialog {
-    pub fn show(&mut self) {
+    pub fn show(&mut self, mobile: bool) {
+        for field in &mut self.fields {
+            field.mobile = mobile;
+        }
         self.shown = true;
         self.choosing_planet = false;
         self.frame.pressed = None;
@@ -146,10 +149,14 @@ impl SectorGenerateDialog {
     }
 
     fn picker(&self, count: usize) -> Bounds {
-        self.frame.center(
-            count.min(4) as f32 * 110.0 + 20.0,
-            count.div_ceil(4) as f32 * 45.0 + 102.0,
-        )
+        let height = count.div_ceil(4) as f32 * 45.0 + 102.0;
+        let scroll = if height * self.frame.scale > self.frame.height - 100.0 * self.frame.scale {
+            SettingsScroll::WIDTH
+        } else {
+            0.0
+        };
+        self.frame
+            .center(count.min(4) as f32 * 110.0 + 20.0 + scroll, height)
     }
 
     fn picker_pane(&self, count: usize) -> Bounds {
@@ -179,17 +186,15 @@ impl SectorGenerateDialog {
         let s = self.frame.scale;
         Bounds::new(
             pane.x + (index % 4) as f32 * 110.0 * s,
-            pane.y + pane.height + self.planet_scroll - (index / 4 + 1) as f32 * 45.0 * s,
+            pane.y + pane.height + self.planet_scroll.offset(pane, self.planet_height(count))
+                - (index / 4 + 1) as f32 * 45.0 * s,
             110.0 * s,
             45.0 * s,
         )
     }
 
-    fn clamp_planet_scroll(&mut self, count: usize) {
-        let total = count.div_ceil(4) as f32 * 45.0 * self.frame.scale;
-        self.planet_scroll = self
-            .planet_scroll
-            .clamp(0.0, (total - self.picker_pane(count).height).max(0.0));
+    fn planet_height(&self, count: usize) -> f32 {
+        count.div_ceil(4) as f32 * 45.0 * self.frame.scale
     }
 
     fn hit(&self, planets: &Planets) -> Option<usize> {
@@ -262,11 +267,35 @@ impl SectorGenerateDialog {
         metrics: &impl TextMetrics,
     ) -> Vec<SectorGenerateCommand> {
         self.prepare_fields(planets, metrics);
+        let previous = self.frame.pointer;
         if let UiInput::PointerMoved { x, y } = &event {
             self.frame.pointer = [*x, *y];
         }
         let mut commands = Vec::new();
-        if !self.choosing_planet {
+        if self.choosing_planet {
+            let count = Self::available(planets).len();
+            let pane = self.picker_pane(count);
+            let height = self.planet_height(count);
+            let pointer = self.frame.pointer;
+            let s = self.frame.scale;
+            match event {
+                UiInput::PointerDown if self.planet_scroll.press(pointer, pane, height, s) => {
+                    self.frame.pressed = None;
+                    return commands;
+                }
+                UiInput::PointerMoved { .. }
+                    if self.planet_scroll.drag(previous, pointer, pane, height, s) =>
+                {
+                    self.frame.pressed = None;
+                    return commands;
+                }
+                UiInput::PointerUp => self.planet_scroll.release(),
+                UiInput::Scroll { amount } if pane.contains(pointer[0], pointer[1]) => {
+                    self.planet_scroll.wheel(amount, pane, height);
+                }
+                _ => {}
+            }
+        } else {
             let mut traverse = None;
             for index in 0..self.fields.len() {
                 let bounds = self.row(index + 1);
@@ -315,10 +344,6 @@ impl SectorGenerateDialog {
                 }
                 self.frame.pressed = None;
             }
-            UiInput::Scroll { amount } if self.choosing_planet => {
-                self.planet_scroll += amount * 40.0 * self.frame.scale;
-                self.clamp_planet_scroll(Self::available(planets).len());
-            }
             UiInput::PointerDown => self.frame.pressed = self.hit(planets),
             UiInput::PointerUp => {
                 let pressed = self.frame.pressed.take();
@@ -336,7 +361,7 @@ impl SectorGenerateDialog {
                         }
                         Some(2) => {
                             self.choosing_planet = true;
-                            self.planet_scroll = 0.0;
+                            self.planet_scroll = SettingsScroll::default();
                             for field in &mut self.fields {
                                 field.set_focused(false);
                             }
@@ -442,7 +467,6 @@ impl SectorGenerateDialog {
         if self.choosing_planet {
             let available = Self::available(planets);
             let count = available.len();
-            self.clamp_planet_scroll(count);
             let panel = self.picker(count);
             styles
                 .get("defaultDialog")
@@ -475,6 +499,7 @@ impl SectorGenerateDialog {
             let hovered = self.hit(planets);
             for (index, planet) in available.into_iter().enumerate() {
                 let bounds = self.planet_bounds(index, count);
+                list.cursor_hit(bounds.rect(), crate::ui::fonts::Cursor::Hand);
                 let state = if self.frame.pressed == Some(index + 4) {
                     "down"
                 } else if planet.id == self.planet {
@@ -503,6 +528,8 @@ impl SectorGenerateDialog {
                 );
             }
             list.pop_clip();
+            self.planet_scroll
+                .draw(list, styles, pane, self.planet_height(count), s);
             self.footer_button(
                 list,
                 bundle,

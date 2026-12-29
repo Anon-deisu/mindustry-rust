@@ -10,8 +10,8 @@ use crate::{
     },
     core::{World, runtime_context::UnitFrameContext},
     entities::{
-        BulletSpawn, CombatWorld, Fires, PuddleContext, Puddles, Unit, UnitCombatAccess, UnitWorld,
-        combat_world::CombatEvent, decals::Decals,
+        CombatWorld, Fires, PuddleContext, Puddles, Unit, UnitCombatAccess, UnitWorld,
+        combat_world::{CombatEvent, CreateBullet}, decals::Decals,
         simulation_timers::SimulationTask,
     },
     game::team::DERELICT,
@@ -322,8 +322,7 @@ fn on_explosion(
             let angle = world.rng.random_max(360.0);
             let velocity = world.rng.random(0.5, 1.0);
             let fireball = combat.special_bullets.unwrap().fireball;
-            let mut spawn = BulletSpawn::new(fireball, DERELICT, x, y, angle);
-            spawn.velocity_scale = velocity;
+            let spawn = CreateBullet::new(fireball, DERELICT, x, y, angle, -1.0, velocity, 1.0);
             combat.create_net_with_detached(
                 world,
                 spawn,

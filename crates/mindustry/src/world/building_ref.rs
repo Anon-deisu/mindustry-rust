@@ -24,7 +24,7 @@ use std::{
 #[derive(Debug)]
 struct BuildingIdentity {
     id: Cell<EntityId>,
-    tile: Cell<TilePosition>,
+    tile: Cell<(TilePosition, Option<u64>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -39,7 +39,7 @@ impl BuildingRef {
             object_id,
             identity: Rc::new(BuildingIdentity {
                 id: Cell::new(id),
-                tile: Cell::new(0),
+                tile: Cell::new((0, None)),
             }),
         }
     }
@@ -58,10 +58,13 @@ impl BuildingRef {
     /// TextureHolder writes Building.pos() at save time, including a building
     /// that has moved as a payload since a marker captured its reference.
     pub fn pos(&self) -> TilePosition {
-        self.identity.tile.get()
+        self.identity.tile.get().0
     }
-    pub(crate) fn set_pos(&self, position: TilePosition) {
-        self.identity.tile.set(position);
+    pub(super) fn tile_object_id(&self) -> Option<u64> {
+        self.identity.tile.get().1
+    }
+    pub(super) fn bind_tile(&self, tile: &super::TileRef) {
+        self.identity.tile.set((tile.pos(), Some(tile.object_id())));
     }
     pub fn reference_count(&self) -> usize {
         Rc::strong_count(&self.identity)
@@ -735,40 +738,66 @@ pub fn with_building_ref<R>(
     result
 }
 
+fn with_unit_payload<R>(
+    owner: &mut Unit,
+    index: usize,
+    children: &[PayloadChild],
+    action: impl FnOnce(BuildPayload, &mut Unit) -> (BuildPayload, R),
+) -> R {
+    let payload = if children.is_empty() {
+        let Payload::Build(payload) = owner.payloads.remove(index) else {
+            unreachable!("located Building payload")
+        };
+        payload
+    } else {
+        take_descendant(&mut owner.payloads[index], children)
+    };
+    let (payload, result) = action(payload, owner);
+    if children.is_empty() {
+        owner.payloads.insert(index, Payload::Build(payload));
+    } else {
+        restore_descendant(&mut owner.payloads[index], children, payload);
+    }
+    result
+}
+
+/// A conveyor in a borrowed Unit may still point to another carried building.
+/// Keep that building reachable by reference while it runs its own updateTile.
+pub(crate) fn with_detached_payload_registered<R>(
+    world: &mut World,
+    detached: Option<&mut Unit>,
+    reference: &BuildingRef,
+    action: impl FnOnce(&mut World) -> R,
+) -> R {
+    if let Some(unit) = detached
+        && let Some((index, children)) = locate_in_unit(unit, reference)
+    {
+        return with_unit_payload(unit, index, &children, |payload, _| {
+            let object = reference.object_id();
+            world.retired_buildings.insert(object, payload);
+            let result = action(world);
+            (world.retired_buildings.remove(&object).unwrap(), result)
+        });
+    }
+    action(world)
+}
+
 /// Includes the actual carrier currently borrowed by its update owner.
 pub fn with_building_ref_detached<R>(
     world: &mut World,
     units: &mut UnitWorld,
     reference: &BuildingRef,
-    mut detached: Option<&mut Unit>,
+    detached: Option<&mut Unit>,
     action: impl FnOnce(BuildingRefTarget<'_>, &mut World, &mut UnitWorld, Option<&mut Unit>) -> R,
 ) -> R {
     if let Some((index, children)) = detached
         .as_deref()
         .and_then(|unit| locate_in_unit(unit, reference))
     {
-        let owner = detached.as_deref_mut().unwrap();
-        let mut payload = if children.is_empty() {
-            let Payload::Build(payload) = owner.payloads.remove(index) else {
-                unreachable!("located Building payload")
-            };
-            payload
-        } else {
-            take_descendant(&mut owner.payloads[index], &children)
-        };
-        let result = action(
-            BuildingRefTarget::Payload(&mut payload),
-            world,
-            units,
-            detached.as_deref_mut(),
-        );
-        let owner = detached.unwrap();
-        if children.is_empty() {
-            owner.payloads.insert(index, Payload::Build(payload));
-        } else {
-            restore_descendant(&mut owner.payloads[index], &children, payload);
-        }
-        result
+        with_unit_payload(detached.unwrap(), index, &children, |mut payload, unit| {
+            let result = action(BuildingRefTarget::Payload(&mut payload), world, units, Some(unit));
+            (payload, result)
+        })
     } else {
         with_building_ref(world, units, reference, |target, world, units| {
             action(target, world, units, detached)

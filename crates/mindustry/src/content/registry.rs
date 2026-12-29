@@ -58,7 +58,9 @@ pub struct ContentRegistry {
     /// `UnitWorld`.  Keep those concrete objects beside the name registry so
     /// declaration and deferred field reads retain one canonical object.
     weather_definitions: RefCell<HashMap<ContentId, Weather>>,
-    team_entries: RefCell<HashMap<ContentId, TeamEntry>>,
+    // Loader snapshots copy membership, not the entry whose research, unlocks
+    // and patched fields are observed by the world and the database.
+    team_entries: HashMap<ContentId, Rc<RefCell<TeamEntry>>>,
     /// Attribute names are content-parser state as well.  Keep this behind a
     /// shared cell so the short-lived registry clones used while resolving a
     /// dotted patch path still observe attributes registered by an earlier
@@ -84,7 +86,7 @@ impl ContentRegistry {
             block_membership: Vec::new(),
             internal_units: Rc::new(RefCell::new(HashSet::new())),
             weather_definitions: RefCell::new(HashMap::new()),
-            team_entries: RefCell::new(HashMap::new()),
+            team_entries: HashMap::new(),
             attributes: Rc::new(RefCell::new(AttributeRegistry::default())),
         }
     }
@@ -210,7 +212,7 @@ impl ContentRegistry {
                     self.weather_definitions.get_mut().remove(&key.id);
                 }
                 if key.content_type == ContentType::Team {
-                    self.team_entries.get_mut().remove(&key.id);
+                    self.team_entries.remove(&key.id);
                 }
                 if key.content_type == ContentType::Block
                     && self.block_membership.len() == key.id as usize + 1
@@ -252,8 +254,8 @@ impl ContentRegistry {
         values
     }
 
-    pub fn bind_team_entry(&self, entry: TeamEntry) {
-        self.team_entries.borrow_mut().insert(entry.id, entry);
+    pub fn bind_team_entry(&mut self, entry: TeamEntry) {
+        self.team_entries.insert(entry.id, Rc::new(RefCell::new(entry)));
     }
 
     pub fn with_team_entry_mut<R>(
@@ -261,20 +263,30 @@ impl ContentRegistry {
         id: ContentId,
         callback: impl FnOnce(&mut TeamEntry) -> R,
     ) -> Option<R> {
-        self.team_entries.borrow_mut().get_mut(&id).map(callback)
+        self.team_entries
+            .get(&id)
+            .map(|entry| callback(&mut entry.borrow_mut()))
     }
 
     pub fn team_entry(&self, id: ContentId) -> Option<TeamEntry> {
-        self.team_entries.borrow().get(&id).cloned()
+        self.team_entries.get(&id).map(|entry| entry.borrow().clone())
     }
 
     /// A live catalog entry, including its current unlock state and loaded regions.
     pub fn team_entry_ref(&self, id: ContentId) -> std::cell::Ref<'_, TeamEntry> {
-        std::cell::Ref::map(self.team_entries.borrow(), |entries| &entries[&id])
+        self.team_entries[&id].borrow()
+    }
+
+    pub(crate) fn team_entry_mut(&self, id: ContentId) -> std::cell::RefMut<'_, TeamEntry> {
+        self.team_entries[&id].borrow_mut()
     }
 
     pub fn team_entries(&self) -> Vec<TeamEntry> {
-        let mut values: Vec<_> = self.team_entries.borrow().values().cloned().collect();
+        let mut values: Vec<_> = self
+            .team_entries
+            .values()
+            .map(|entry| entry.borrow().clone())
+            .collect();
         values.sort_by_key(|entry| entry.id);
         values
     }

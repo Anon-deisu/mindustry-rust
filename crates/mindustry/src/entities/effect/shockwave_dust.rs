@@ -3,10 +3,7 @@
 // Source: core/src/mindustry/world/Block.java (getColor)
 
 use crate::{
-    arc::{
-        graphics::Color,
-        math::{Angles, Mathf},
-    },
+    arc::math::{Angles, Mathf},
     core::{World, runtime_context::UnitFrameContext},
     entities::simulation_timers::SimulationTask,
 };
@@ -41,19 +38,16 @@ impl ShockwaveDustTask {
         let radius = 1.0 + 12.0 * self.ring as f32;
         let rays = Mathf::ceil(radius * Mathf::PI * 2.0 / 6.0 * self.density);
         for ray in 0..rays {
-            if world.rng.chance((0.7 - self.ring as f32 * 0.02) as f64) {
+            if Mathf::random_range(0.0, 1.0) < 0.7 - self.ring as f32 * 0.02 {
                 let angle = ray as f32 * 360.0 / rays as f32;
                 let ox = Angles::trnsx(angle, radius);
                 let oy = Angles::trnsy(angle, radius);
                 if let Some(tile) = world.tile_world(self.x + ox, self.y + oy) {
                     let (x, y) = (tile.worldx(), tile.worldy());
-                    let minimap_color = world.environment.minimap_color(tile, &tile.floor);
-                    let mut color = match minimap_color {
-                        Some(value) if value != 0 => Color::rgba8888(value as u32),
-                        _ => world.resolve_block(&tile.floor).map_color,
-                    };
-                    let rotation = angle + world.rng.range(30.0);
-                    color.mul(1.7 + world.rng.range(0.15));
+                    let rotation = angle + Mathf::random_range(-30.0, 30.0);
+                    let mut color =
+                        crate::graphics::minimap_renderer::block_color(world, tile, &tile.floor);
+                    color.mul(1.7 + Mathf::random_range(-0.15, 0.15));
                     frame.emit_plain_effect(&world.timers, "podLandDust", x, y, rotation, color);
                 }
             }

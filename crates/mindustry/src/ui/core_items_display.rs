@@ -163,21 +163,22 @@ impl CoreItemsDisplay {
                 .ui_icon
                 .as_ref()
                 .expect("UI item icons are loaded before drawing");
-            let fit = (24.0 * scale / icon.width).min(24.0 * scale / icon.height);
             list.sprite(
                 &icon.name,
                 x + 12.0 * scale,
                 y,
-                icon.width * fit,
-                icon.height * fit,
+                24.0 * scale,
+                24.0 * scale,
                 0.0,
             );
             let amount = core.map_or(0, |items| items.get(*id));
-            let column = columns[index % 4];
+            let label = format_amount(amount as i64, bundle);
+            // minWidth(52).left() sizes this label, not the widest one in its column.
+            let width = (52.0 * scale).max(metrics.width(&label, FontKind::Default, scale));
             let icon_bounds = Bounds::new(x, y - 12.0 * scale, 24.0 * scale, 24.0 * scale);
-            let text_height = metrics.line_height(FontKind::Default, scale);
+            let text_height = metrics.wrapped_height(&label, FontKind::Default, scale, 0.0);
             let count_bounds =
-                Bounds::new(x + 27.0 * scale, y - text_height / 2.0, column, text_height);
+                Bounds::new(x + 27.0 * scale, y - text_height / 2.0, width, text_height);
             let count = amount.to_string();
             if index * 2 == self.targets.len() {
                 self.targets.push(TooltipTarget {
@@ -195,7 +196,7 @@ impl CoreItemsDisplay {
                 target.tooltip.set_text(count);
             }
             list.text(
-                format_amount(amount as i64, bundle),
+                label,
                 [x + 27.0 * scale, y],
                 scale,
                 0.0,

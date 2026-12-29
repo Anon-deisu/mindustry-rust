@@ -1,18 +1,18 @@
 // Source: core/src/mindustry/entities/abilities/EnergyFieldAbility.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/Fill.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/Lines.java
-use super::{AbilityData, AbilityUnit, AbilityWorld, ShieldEffectData, StatusFieldWorld};
+use super::{AbilityData, AbilityUnit, ShieldEffectData, StatusFieldWorld};
 use crate::{
     ContentId, TeamId,
     arc::{
         graphics::Color,
-        math::{Angles, Mathf},
+        math::{Angles, Mathf, Vec2},
     },
     content::StatusEffects,
     entities::UnitRef,
     graphics::{
         draw::{DrawList, Primitive},
-        drawf::Drawf,
+        drawf::{Drawf, line_poly},
         layer::Layer,
         pal::Pal,
     },
@@ -257,7 +257,7 @@ impl EnergyFieldAbility {
                     self.any_nearby = true;
                     world.energy_damage(unit, &reference, damage)?;
                     if let AbilityHealthRef::Unit(ref target) = reference {
-                        world.apply_status(unit, target, self.status, self.status_duration);
+                        world.apply_status(unit, target, self.status, self.status_duration)?;
                     }
                     let hit = world.energy_target(unit, &reference);
                     let (owner_x, owner_y) = unit.position();
@@ -357,20 +357,7 @@ pub(super) fn circle(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
     draw.sprite("circle", x, y, radius * 2.0, radius * 2.0, 0.0);
 }
 pub(super) fn circle_outline(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
-    let sides = 11 + (radius * 0.4) as i32;
-    draw.push(Primitive::Polyline {
-        points: (0..sides)
-            .map(|i| {
-                let angle = 360.0 / sides as f32 * i as f32;
-                [
-                    x + Angles::trnsx(angle, radius),
-                    y + Angles::trnsy(angle, radius),
-                ]
-            })
-            .collect(),
-        stroke: draw.stroke,
-        closed: true,
-    });
+    line_poly(draw, x, y, 11 + (radius * 0.4) as i32, radius, 0.0);
 }
 pub(super) fn arc(draw: &mut DrawList, x: f32, y: f32, radius: f32, fraction: f32, rotation: f32) {
     let sides = 50;
@@ -378,11 +365,9 @@ pub(super) fn arc(draw: &mut DrawList, x: f32, y: f32, radius: f32, fraction: f3
     draw.push(Primitive::Polyline {
         points: (0..=points)
             .map(|i| {
-                let angle = rotation + (i as f32 / points as f32) * fraction * 360.0;
-                [
-                    x + Angles::trnsx(angle, radius),
-                    y + Angles::trnsy(angle, radius),
-                ]
+                let mut point = Vec2::ZERO;
+                point.trns(i as f32 / points as f32 * fraction * 360.0 + rotation, radius);
+                [x + point.x, y + point.y]
             })
             .collect(),
         stroke: draw.stroke,

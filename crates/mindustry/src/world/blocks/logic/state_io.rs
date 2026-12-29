@@ -131,6 +131,7 @@ impl LogicState {
         block: &Block,
         input: &mut Reads<R>,
         revision: u8,
+        resolve: &impl Fn(crate::io::type_io::WireObject) -> crate::io::type_io::Object,
     ) -> io::Result<()> {
         match (self, definition) {
             (Self::Canvas(state), LogicDefinition::Canvas(_)) => state.read_saved(input),
@@ -141,7 +142,9 @@ impl LogicState {
             (Self::Processor(state), LogicDefinition::Processor(definition)) => {
                 state.read_saved(input, revision, definition, block.privileged)
             }
-            (Self::Memory(state), LogicDefinition::Memory(_)) => state.read_saved(input, revision),
+            (Self::Memory(state), LogicDefinition::Memory(_)) => {
+                state.read_saved(input, revision, resolve)
+            }
             (Self::Message(state), LogicDefinition::Message(_)) => state.read_saved(input),
             (Self::Display(state), LogicDefinition::Display(_)) => state.read(input, revision),
             _ => unreachable!("logic state belongs to its block definition"),
@@ -194,12 +197,7 @@ impl LogicState {
                 unit_exists,
             ),
             (Self::Memory(state), LogicDefinition::Memory(_)) => {
-                state.finish_read(
-                    content,
-                    &|id| content(ContentType::Block, id).map(|id| world.block_ref(id)),
-                    &|position| world.build_at(position).map(Building::object_ref),
-                    unit_exists,
-                );
+                state.finish_read(&|position| world.current_build_ref(position), unit_exists);
                 Ok(())
             }
             (Self::Message(_), LogicDefinition::Message(_))

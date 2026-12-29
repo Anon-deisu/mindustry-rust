@@ -24,7 +24,7 @@ use crate::{
     io::json_reader::Jval,
     world::{
         Block,
-        draw::{DrawInterp, Drawer, DrawerKind},
+        draw::{DrawInterp, Drawer, DrawerKind, DrawerOwner},
     },
 };
 use std::collections::HashMap;
@@ -32,9 +32,9 @@ use std::collections::HashMap;
 type AmmoParts = HashMap<ContentValue, Vec<DrawPart>>;
 
 pub(crate) enum DrawField<'a> {
-    Drawer(&'a mut Drawer, &'a mut Block),
+    Drawer(&'a mut Drawer, &'a mut Block, DrawerOwner),
     OptionalDrawer(&'a mut Option<Drawer>, &'a mut Block),
-    Drawers(&'a mut Vec<Drawer>, &'a mut Block),
+    Drawers(&'a mut Vec<Drawer>, &'a mut Block, DrawerOwner),
     AmmoParts(&'a mut AmmoParts, &'a str),
     AmmoEntry(&'a mut AmmoParts, ContentValue, &'a str),
     Interp(&'a mut DrawInterp),
@@ -67,19 +67,20 @@ pub(crate) enum DrawSnapshot {
 
 impl<'a> Field<'a> {
     pub(super) fn drawer(drawer: &'a mut Drawer, block: &'a mut Block) -> Self {
-        Self::Draw(DrawField::Drawer(drawer, block))
+        Self::Draw(DrawField::Drawer(drawer, block, DrawerOwner::Block))
     }
 }
 
 fn create_drawer(
     value: &Jval,
     block: &mut Block,
+    owner: DrawerOwner,
     registry: &ContentRegistry,
     warnings: &mut Vec<String>,
 ) -> Result<Drawer, String> {
     let mut drawer = read_drawer(value, registry, warnings)?;
     if matches!(registry.patch_audio(), Some((false, _))) {
-        drawer.load_block(block)?;
+        drawer.load_block(block, owner)?;
     }
     Ok(drawer)
 }
@@ -89,12 +90,13 @@ fn create_drawer(
 fn drawer_child<'a>(
     drawer: &'a mut Drawer,
     block: &'a mut Block,
+    owner: DrawerOwner,
     name: &str,
 ) -> Result<Field<'a>, String> {
     use DrawerKind::*;
     let draw = match (&mut drawer.kind, name) {
         (_, "iconOverride") => DrawField::IconOverride(&mut drawer.icon_override),
-        (Multi(d), "drawers") => DrawField::Drawers(&mut d.drawers, block),
+        (Multi(d), "drawers") => DrawField::Drawers(&mut d.drawers, block, owner),
         (BlockParts(d), "parts") => DrawField::Parts(&mut d.parts, Some(&block.name)),
         (Turret(d), "parts") => DrawField::Parts(&mut d.parts, Some(&block.name)),
         (Turret(d), "ammoParts") => DrawField::AmmoParts(&mut d.ammo_parts, &block.name),
@@ -145,12 +147,15 @@ impl<'a> DrawField<'a> {
 
     pub(super) fn child(self, name: &str, registry: &ContentRegistry) -> Result<Field<'a>, String> {
         Ok(match self {
-            Self::Drawer(drawer, block) | Self::OptionalDrawer(Some(drawer), block) => {
-                return drawer_child(drawer, block, name);
+            Self::Drawer(drawer, block, owner) => {
+                return drawer_child(drawer, block, owner, name);
             }
-            Self::Drawers(drawers, block) => {
+            Self::OptionalDrawer(Some(drawer), block) => {
+                return drawer_child(drawer, block, DrawerOwner::Block, name);
+            }
+            Self::Drawers(drawers, block, owner) => {
                 let i = index(name, drawers.len())?;
-                Field::drawer(&mut drawers[i], block)
+                Field::Draw(Self::Drawer(&mut drawers[i], block, owner))
             }
             Self::AmmoParts(parts, parent) => Field::Draw(Self::AmmoEntry(
                 parts,
@@ -188,9 +193,9 @@ impl<'a> DrawField<'a> {
 
     pub(super) fn snapshot(&self) -> DrawSnapshot {
         match self {
-            Self::Drawer(v, _) => DrawSnapshot::Drawer(Box::new((**v).clone())),
+            Self::Drawer(v, ..) => DrawSnapshot::Drawer(Box::new((**v).clone())),
             Self::OptionalDrawer(v, _) => DrawSnapshot::OptionalDrawer((**v).clone().map(Box::new)),
-            Self::Drawers(v, _) => DrawSnapshot::Drawers((**v).clone()),
+            Self::Drawers(v, ..) => DrawSnapshot::Drawers((**v).clone()),
             Self::AmmoParts(v, _) | Self::AmmoEntry(v, _, _) => {
                 DrawSnapshot::AmmoParts((**v).clone())
             }
@@ -208,9 +213,9 @@ impl<'a> DrawField<'a> {
 
     pub(super) fn restore(self, previous: DrawSnapshot) -> Result<(), String> {
         match (self, previous) {
-            (Self::Drawer(v, _), DrawSnapshot::Drawer(p)) => *v = *p,
+            (Self::Drawer(v, ..), DrawSnapshot::Drawer(p)) => *v = *p,
             (Self::OptionalDrawer(v, _), DrawSnapshot::OptionalDrawer(p)) => *v = p.map(|p| *p),
-            (Self::Drawers(v, _), DrawSnapshot::Drawers(p)) => *v = p,
+            (Self::Drawers(v, ..), DrawSnapshot::Drawers(p)) => *v = p,
             (Self::AmmoParts(v, _) | Self::AmmoEntry(v, _, _), DrawSnapshot::AmmoParts(p)) => {
                 *v = p
             }
@@ -235,19 +240,19 @@ impl<'a> DrawField<'a> {
         warnings: &mut Vec<String>,
     ) -> Result<(), String> {
         match self {
-            Self::Drawer(target, block) => {
-                *target = create_drawer(value, block, registry, warnings)?
+            Self::Drawer(target, block, owner) => {
+                *target = create_drawer(value, block, owner, registry, warnings)?
             }
             Self::OptionalDrawer(target, block) => {
                 *target = match value {
                     Jval::Null => None,
-                    _ => Some(create_drawer(value, block, registry, warnings)?),
+                    _ => Some(create_drawer(value, block, DrawerOwner::Block, registry, warnings)?),
                 };
             }
-            Self::Drawers(target, block) => {
+            Self::Drawers(target, block, owner) => {
                 *target = array(value)?
                     .iter()
-                    .map(|value| create_drawer(value, block, registry, warnings))
+                    .map(|value| create_drawer(value, block, owner, registry, warnings))
                     .collect::<Result<_, _>>()?;
             }
             Self::AmmoParts(target, parent) => {
@@ -311,10 +316,10 @@ impl<'a> DrawField<'a> {
         warnings: &mut Vec<String>,
     ) -> Result<(), String> {
         match self {
-            Self::Drawers(target, block) => target.extend(
+            Self::Drawers(target, block, owner) => target.extend(
                 values
                     .iter()
-                    .map(|value| create_drawer(value, block, registry, warnings))
+                    .map(|value| create_drawer(value, block, owner, registry, warnings))
                     .collect::<Result<Vec<_>, _>>()?,
             ),
             Self::AmmoEntry(target, key, parent) => {

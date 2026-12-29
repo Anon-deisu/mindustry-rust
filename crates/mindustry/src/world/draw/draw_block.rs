@@ -5,7 +5,7 @@ use super::{
     DrawGlowRegion, DrawHeatInput, DrawHeatOutput, DrawHeatRegion, DrawLiquidOutputs,
     DrawLiquidRegion, DrawLiquidTile, DrawMulti, DrawMultiWeave, DrawParticles, DrawPistons,
     DrawPlasma, DrawPower, DrawPulseShape, DrawPumpLiquid, DrawRegion, DrawShape, DrawSideRegion,
-    DrawSoftParticles, DrawSpikes, DrawTurret, DrawWarmupRegion, DrawWeave,
+    DrawSoftParticles, DrawSpikes, DrawTurret, DrawWarmupRegion, DrawWeave, DrawerOwner,
 };
 use crate::{
     ContentId,
@@ -29,25 +29,45 @@ pub struct DrawContext<'a> {
     pub warmup: f32,
     pub total_progress: f32,
     pub progress: f32,
-    pub heat: f32,
-    pub heat_fraction: f32,
-    pub heat_requirement: f32,
+    pub draw_rotation: f32,
     pub lod: crate::graphics::lod::Lod,
-    pub side_heat: [f32; 4],
+    /// HeatConsumer.sideHeat and heatRequirement, independent of HeatBlock.
+    pub heat_input: Option<([f32; 4], f32)>,
+    /// HeatBlock.heatFrac when heat() > 0.
+    pub heat_output: Option<f32>,
+    /// Only HeatCrafterBuild exposes a heat region.
+    pub crafter_heat: Option<f32>,
     pub liquid_drop: Option<ContentId>,
     pub output_liquids: &'a [LiquidStack],
     pub liquid_output_directions: &'a [i32],
 }
-impl DrawContext<'_> {
+impl<'a> DrawContext<'a> {
+    /// BuildingComp defaults, before applying an individual build's overrides.
+    pub fn new(world: &'a World, building: &'a Building, lod: crate::graphics::lod::Lod) -> Self {
+        let block = world.resolve_block(&building.block);
+        Self {
+            world,
+            building,
+            block,
+            warmup: 0.0,
+            total_progress: world.time,
+            progress: 0.0,
+            draw_rotation: if block.rotate && block.rotate_draw {
+                building.rotation as f32 * 90.0
+            } else {
+                0.0
+            },
+            lod,
+            heat_input: None,
+            heat_output: None,
+            crafter_heat: None,
+            liquid_drop: None,
+            output_liquids: &[],
+            liquid_output_directions: &[],
+        }
+    }
     pub fn rotation(&self) -> f32 {
         self.building.rotation as f32 * 90.0
-    }
-    pub fn draw_rotation(&self) -> f32 {
-        if self.block.rotate && self.block.rotate_draw {
-            self.rotation()
-        } else {
-            0.0
-        }
     }
 }
 pub struct PlanContext<'a> {
@@ -237,11 +257,33 @@ impl Drawer {
     ) {
         self.behavior().spawn_effects(context, effects);
     }
-    pub fn load(&mut self, block: &mut Block, regions: &dyn RegionSource) {
-        self.behavior_mut().load(block, regions);
+    /// Run the Block.load override for this exact content object, whether the
+    /// atlas is being initialized, packed for a mod or updated by DataPatcher.
+    pub fn load_for(
+        world: &mut World,
+        reference: &crate::ctype::ContentRef,
+        regions: &dyn RegionSource,
+    ) -> Result<(), String> {
+        let block = world.blocks.resolve_mut(reference);
+        let id = reference.object_id();
+        if let Some(definition) = world.production.blocks.get(&id) {
+            definition.borrow_mut().load_drawer(block)
+        } else if let Some(definition) = world.defense.turrets.blocks.get(&id) {
+            definition.borrow_mut().drawer.load_block(block, DrawerOwner::Turret)
+        } else if let Some(definition) = world.defense.blocks.get(&id) {
+            definition.borrow_mut().load_regions(block, regions)
+        } else if let Some(definition) = world.logistics.definitions.get(&id) {
+            definition.borrow_mut().load_power_drawer(block)
+        } else {
+            Ok(())
+        }
     }
-    pub(crate) fn load_block(&mut self, block: &mut Block) -> Result<(), String> {
-        self.behavior_mut().load_block(block)
+    pub(crate) fn load_block(
+        &mut self,
+        block: &mut Block,
+        owner: DrawerOwner,
+    ) -> Result<(), String> {
+        self.behavior_mut().load_block(block, owner)
     }
     pub fn draw(
         &self,

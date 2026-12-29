@@ -79,6 +79,10 @@ pub enum PlanetMeshSpec {
     Sphere {
         divisions: i32,
     },
+    /// ContentParser uses Shaders.unlit, unlike the default unlitWhite sphere.
+    UnlitSphere {
+        divisions: i32,
+    },
     Hex {
         divisions: i32,
     },

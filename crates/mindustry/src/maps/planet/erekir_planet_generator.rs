@@ -11,7 +11,11 @@ use crate::{
     entities::{CombatWorld, UnitCombatAccess},
     maps::generators::{BasicGenerator, PlanetGenerator},
     type_::SectorId,
-    world::{Tile, TileGen, WorldParams, blocks::environment::SteamVent, meta::Attribute},
+    world::{
+        Tile, TileGen, WorldParams,
+        blocks::environment::{EnvironmentBlock, SteamVent},
+        meta::Attribute,
+    },
 };
 use std::{
     io,
@@ -641,9 +645,24 @@ impl ErekirPlanetGenerator {
                     || world.resolve_block(&tile.block).item_drop.is_some()
                     || (tile.block == air && tile.overlay != air)
                 {
-                    BasicGenerator::remove_wall(world, combat, access, frame, x, y, 3, |block| {
-                        block.subclass.as_deref() == Some("TallBlock")
-                    })?;
+                    BasicGenerator::remove_wall(
+                        world,
+                        combat,
+                        access,
+                        frame,
+                        x,
+                        y,
+                        3,
+                        |world, block| {
+                            world
+                                .environment
+                                .definitions
+                                .get(&block.object_id())
+                                .is_some_and(|definition| {
+                                    matches!(&*definition.borrow(), EnvironmentBlock::TallBlock(_))
+                                })
+                        },
+                    )?;
                 }
                 Ok(())
             },
@@ -690,7 +709,7 @@ impl ErekirPlanetGenerator {
                 if self.base.rand.chance(0.00018 * (1 + iterations) as f64)
                     && !Mathf::within(x as f32, y as f32, spawn_x as f32, spawn_y as f32, 5.0)
                 {
-                    if (tile.floor == crystalline_stone || tile.floor == crystal_floor) {
+                    if tile.floor == crystalline_stone || tile.floor == crystal_floor {
                         continue;
                     }
                     for dx in -1..=1 {

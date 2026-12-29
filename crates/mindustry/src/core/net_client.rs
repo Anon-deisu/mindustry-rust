@@ -4,7 +4,7 @@ use crate::{
     arc::{
         math::Rand,
         settings::{SettingValue, Settings},
-        util::{Timekeeper, log, strings::format_byte_count},
+        util::{Timekeeper, log, strings::format_byte_count, threads},
     },
     content::ContentRegistry,
     core::{Logic, Version},
@@ -12,7 +12,7 @@ use crate::{
     io::{data::Reads, type_io},
     modding::data_asset_cache::DataAssetCache,
     net::{
-        Net, NetEvent,
+        Net,
         net::now_millis,
         network_io,
         packets::ConnectPacket,
@@ -28,8 +28,7 @@ use std::{
     collections::{HashMap, HashSet},
     io::{self, Read},
     rc::Rc,
-    sync::mpsc::{self, Receiver, TryRecvError},
-    thread,
+    thread::JoinHandle,
 };
 
 pub const ENTITY_SNAPSHOT_TIMEOUT: i64 = 20_000;
@@ -53,7 +52,7 @@ pub struct NetClient {
     last_snapshot_timestamp: i64,
     pub last_sent: i32,
     removed: HashSet<EntityId>,
-    asset_results: Option<Receiver<io::Result<Option<Vec<u8>>>>>,
+    asset_results: Option<JoinHandle<io::Result<()>>>,
     player_sync_time: Timekeeper,
     ping_time: Timekeeper,
     plan_sync_time: Timekeeper,
@@ -276,8 +275,8 @@ impl NetClient {
         };
         net.send_connect(&packet, version.build)
     }
-    /// The application posts the returned connectConfirm after setClientLoaded
-    /// has synchronously delivered every queued RPC.
+    /// Finish the world read and state assignment. The application must release
+    /// this borrow before replaying packets: each may synchronously invoke UI calls.
     pub fn receive_world<C>(
         &mut self,
         net: &mut Net,
@@ -292,14 +291,7 @@ impl NetClient {
             &mut C,
         ) -> io::Result<()>,
         set_playing: impl FnOnce(&mut NetClient, &mut Logic, &mut Net, &mut C) -> io::Result<()>,
-        mut deliver_queued: impl FnMut(
-            &mut NetClient,
-            &mut Logic,
-            &mut Net,
-            RpcPacket,
-            &mut C,
-        ) -> io::Result<()>,
-    ) -> io::Result<RpcPacket> {
+    ) -> io::Result<()> {
         log::info!(
             "Received world data: {}",
             format_byte_count(stream.stream.get_ref().len() as i64 - stream.stream.position() as i64)
@@ -314,14 +306,7 @@ impl NetClient {
         }
         set_playing(self, logic, net, context)?;
         self.connecting = false;
-        for event in net.set_client_loaded(true) {
-            match event {
-                NetEvent::Rpc { packet, .. } => deliver_queued(self, logic, net, packet, context)?,
-                _ => unreachable!("Client loading queue only holds generated RPCs"),
-            }
-        }
-        self.last_snapshot_timestamp = now_millis();
-        RpcPacket::new(RpcId::ConnectConfirm, |_| Ok(()))
+        Ok(())
     }
     pub fn receive_asset_requirements(
         &mut self,
@@ -342,53 +327,32 @@ impl NetClient {
             type_io::write_shorts(out, &missing)
         })?)
     }
-    /// The worker only decodes the blocking stream. Main-thread poll_assets writes
-    /// into the one canonical asset cache, then returns requestWorld for Core.app.post.
-    pub fn begin_asset_stream(&mut self, stream: IncrementalStream) -> io::Result<()> {
-        let (sender, receiver) = mpsc::channel();
-        thread::Builder::new()
-            .name("Receive Mindustry assets".into())
-            .spawn(move || {
-                let result = network_io::load_assets(&mut Reads::new(stream), |bytes| {
-                    sender.send(Ok(Some(bytes))).map_err(|error| {
-                        io::Error::new(io::ErrorKind::BrokenPipe, error.to_string())
-                    })
-                });
-                let result = match result {
-                    Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-                    result => result,
-                };
-                let _ = sender.send(result.map(|_| None));
-            })?;
-        self.asset_results = Some(receiver);
+    /// NetworkIO.loadAssets blocks on the incremental stream and writes directly
+    /// into Vars.assetCache. Only completion and errors return to Core.app.
+    pub fn begin_asset_stream(
+        &mut self,
+        stream: IncrementalStream,
+        cache: &DataAssetCache,
+    ) -> io::Result<()> {
+        let cache = cache.clone();
+        self.asset_results = Some(threads::daemon("Receive Mindustry assets", move || {
+            let result = network_io::load_assets(&mut Reads::new(stream), |bytes| {
+                cache.add(&bytes).map(|_| ())
+            });
+            match result {
+                // NetworkIO.loadAssets ignores ClosedChannelException on disconnect.
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+                result => result,
+            }
+        })?);
         Ok(())
     }
-    pub fn poll_assets(&mut self, cache: &mut DataAssetCache) -> io::Result<Option<RpcPacket>> {
-        let Some(receiver) = &self.asset_results else {
+    pub fn poll_assets(&mut self) -> io::Result<Option<RpcPacket>> {
+        if !self.asset_results.as_ref().is_some_and(JoinHandle::is_finished) {
             return Ok(None);
-        };
-        loop {
-            match receiver.try_recv() {
-                Ok(Ok(Some(bytes))) => {
-                    cache.add(&bytes)?;
-                }
-                Ok(Ok(None)) => {
-                    self.asset_results = None;
-                    return RpcPacket::new(RpcId::RequestWorld, |_| Ok(())).map(Some);
-                }
-                Ok(Err(error)) => {
-                    self.asset_results = None;
-                    return Err(error);
-                }
-                Err(TryRecvError::Empty) => return Ok(None),
-                Err(TryRecvError::Disconnected) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "Asset decoder ended without completing its stream",
-                    ));
-                }
-            }
         }
+        self.asset_results.take().unwrap().join().unwrap()?;
+        RpcPacket::new(RpcId::RequestWorld, |_| Ok(())).map(Some)
     }
     pub fn apply_rules(
         &mut self,

@@ -19,14 +19,14 @@ use mindustry::{
         draw::{FontKind, align},
         minimap_renderer::{MinimapDrawContext, MinimapRegion},
     },
-    input::{Binding, Key},
+    input::{Binding, Key, TouchEvent, TouchPhase},
     ui::{
         UiInput,
         fragments::minimap_fragment::{MinimapAction as FullAction, MinimapFragment},
         minimap::{Minimap, MinimapAction},
     },
 };
-use std::{cell::RefCell, collections::BTreeMap, error::Error, io, rc::Rc, time::Instant};
+use std::{cell::RefCell, collections::BTreeMap, error::Error, io, rc::Rc};
 
 struct TouchPoint {
     current: [f32; 2],
@@ -37,13 +37,21 @@ struct TouchPoint {
 #[derive(Default)]
 pub(super) struct NativeMinimapState {
     indicators: Rc<RefCell<AttackIndicators>>,
-    touches: BTreeMap<u64, TouchPoint>,
+    touches: BTreeMap<usize, TouchPoint>,
     pinch_distance: Option<f32>,
-    mini_touch: Option<u64>,
-    last_tap: Option<(Instant, [f32; 2], u8)>,
+    mini_touch: Option<usize>,
+    last_tap: Option<(u64, [f32; 2], u8)>,
     tap_count: usize,
 }
 impl NativeMinimapState {
+    pub(super) fn cancel_touch(&mut self) {
+        self.touches.clear();
+        self.pinch_distance = None;
+        self.mini_touch = None;
+        self.last_tap = None;
+        self.tap_count = 0;
+    }
+
     pub(super) fn update_indicators(&self, delta: f32) {
         self.indicators.borrow_mut().update(delta);
     }
@@ -281,32 +289,31 @@ impl Application {
         }
         Ok(consumed)
     }
-    pub(super) fn touch_native_minimap(&mut self, touch: &winit::event::Touch) -> io::Result<bool> {
-        use winit::event::TouchPhase;
-        let owned = self.native_minimap.touches.contains_key(&touch.id);
-        let existing_focus = owned || self.native_minimap.mini_touch == Some(touch.id);
+    pub(super) fn touch_native_minimap(&mut self, touch: TouchEvent) -> io::Result<bool> {
+        let owned = self.native_minimap.touches.contains_key(&touch.pointer);
+        let existing_focus = owned || self.native_minimap.mini_touch == Some(touch.pointer);
         if !existing_focus && (!self.logic.state.is_game() || self.ui.has_dialog()) {
             return Ok(false);
         }
         let (screen, scale, world, margins) = self.minimap_screen();
-        let point = [touch.location.x as f32, screen[1] - touch.location.y as f32];
-        let mini_owned = self.native_minimap.mini_touch == Some(touch.id);
+        let point = touch.position;
+        let mini_owned = self.native_minimap.mini_touch == Some(touch.pointer);
         if mini_owned || (!self.ui.minimapfrag.shown() && !owned) {
             if !mini_owned
                 && (!self.mini_visible()
-                    || touch.phase != TouchPhase::Started
+                    || touch.phase != TouchPhase::Down
                     || self.native_minimap.mini_touch.is_some())
             {
                 return Ok(false);
             }
             let event = match touch.phase {
-                TouchPhase::Started => UiInput::PointerDown,
-                TouchPhase::Ended => UiInput::PointerUp,
-                TouchPhase::Moved => UiInput::PointerMoved {
+                TouchPhase::Down => UiInput::PointerDown,
+                TouchPhase::Up => UiInput::PointerUp,
+                TouchPhase::Drag => UiInput::PointerMoved {
                     x: point[0],
                     y: point[1],
                 },
-                TouchPhase::Cancelled => {
+                TouchPhase::Cancel => {
                     self.ui.minimap.cancel_pointer();
                     self.native_minimap.mini_touch = None;
                     return Ok(true);
@@ -321,17 +328,17 @@ impl Application {
                 .minimap
                 .get_region(&self.logic.world, [self.camera.x, self.camera.y])
                 .map(|r| r.uv);
-            if touch.phase != TouchPhase::Moved {
+            if touch.phase != TouchPhase::Drag {
                 self.ui.minimap.pointer_position(point);
             }
             let (consumed, action) =
                 self.ui
                     .minimap
                     .input(&event, screen, scale, world, uv, self.ui.hud.mobile);
-            if touch.phase == TouchPhase::Started && consumed {
-                self.native_minimap.mini_touch = Some(touch.id);
+            if touch.phase == TouchPhase::Down && consumed {
+                self.native_minimap.mini_touch = Some(touch.pointer);
             }
-            if touch.phase == TouchPhase::Ended {
+            if touch.phase == TouchPhase::Up {
                 self.native_minimap.mini_touch = None;
             }
             match action {
@@ -355,21 +362,21 @@ impl Application {
             }
             return Ok(consumed);
         }
-        if touch.phase == TouchPhase::Started && self.native_minimap.touches.len() == 2 {
+        if touch.phase == TouchPhase::Down && self.native_minimap.touches.len() == 2 {
             return Ok(false);
         }
-        if touch.phase != TouchPhase::Started && !owned {
+        if touch.phase != TouchPhase::Down && !owned {
             return Ok(false);
         }
         match touch.phase {
-            TouchPhase::Started => {
+            TouchPhase::Down => {
                 let slot = if self.native_minimap.touches.values().any(|p| p.slot == 0) {
                     1
                 } else {
                     0
                 };
                 self.native_minimap.touches.insert(
-                    touch.id,
+                    touch.pointer,
                     TouchPoint {
                         current: point,
                         initial: point,
@@ -403,8 +410,8 @@ impl Application {
                         .input(&UiInput::PointerDown, screen, scale, world, margins);
                 }
             }
-            TouchPhase::Moved => {
-                let p = self.native_minimap.touches.get_mut(&touch.id).unwrap();
+            TouchPhase::Drag => {
+                let p = self.native_minimap.touches.get_mut(&touch.pointer).unwrap();
                 p.current = point;
                 if (point[0] - p.initial[0]).abs() >= 20.0
                     || (point[1] - p.initial[1]).abs() >= 20.0
@@ -431,10 +438,10 @@ impl Application {
                     );
                 }
             }
-            TouchPhase::Ended | TouchPhase::Cancelled => {
-                let p = self.native_minimap.touches.remove(&touch.id).unwrap();
+            TouchPhase::Up | TouchPhase::Cancel => {
+                let p = self.native_minimap.touches.remove(&touch.pointer).unwrap();
                 self.native_minimap.pinch_distance = None;
-                if touch.phase == TouchPhase::Cancelled {
+                if touch.phase == TouchPhase::Cancel {
                     self.ui.minimapfrag.cancel_pointer();
                 } else {
                     self.ui.minimapfrag.pointer_position(point);
@@ -445,18 +452,18 @@ impl Application {
                 if let Some(remaining) = self.native_minimap.touches.values().next() {
                     self.ui.minimapfrag.resume_pan(remaining.current);
                 }
-                if touch.phase == TouchPhase::Ended
+                if touch.phase == TouchPhase::Up
                     && p.tap
                     && (point[0] - p.initial[0]).abs() < 20.0
                     && (point[1] - p.initial[1]).abs() < 20.0
                 {
-                    let now = Instant::now();
+                    let now = touch.time_ns;
                     let repeated =
                         self.native_minimap
                             .last_tap
                             .is_some_and(|(time, previous, id)| {
                                 id == p.slot
-                                    && now.duration_since(time).as_secs_f32() <= 0.4
+                                    && now - time <= 400_000_000
                                     && (previous[0] - point[0]).abs() < 20.0
                                     && (previous[1] - point[1]).abs() < 20.0
                             });
@@ -536,6 +543,8 @@ impl Application {
                 &self.native.as_ref().unwrap().renderer,
                 &self.ui,
                 MarkerChannel::Minimap,
+                &self.planets.all,
+                &self.sector_presets.all,
             );
             let planets = &self.planets.all;
             let presets = &self.sector_presets.all;

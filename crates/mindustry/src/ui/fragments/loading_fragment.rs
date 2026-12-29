@@ -3,13 +3,15 @@ use crate::ui::{
     Bundle, Styles, UiInput,
     bar::Bar,
     element::{Bounds, TextMetrics, WHITE, alpha},
+    fonts::Cursor,
+    menu_builder::MenuAssetSource,
     warning_bar::WarningBar,
 };
 use crate::{
     arc::{graphics::Color, util::Time},
     graphics::{
         Pal,
-        draw::{DrawList, FontKind, RegionSource, align},
+        draw::{DrawList, FontKind, align},
     },
     input::Key,
 };
@@ -25,13 +27,14 @@ pub struct LoadingFragment {
     progress: Option<Box<dyn FnMut() -> f32>>,
     showing_progress: bool,
     cancel: Option<Box<dyn FnMut()>>,
-    button_visible: bool,
     bar: Bar,
     warning: WarningBar,
-    width: f32,
-    height: f32,
+    stage: Bounds,
     scale: f32,
     delta_ticks: f32,
+    warnings: [Bounds; 2],
+    label_bounds: Bounds,
+    progress_bounds: Bounds,
     button_bounds: Bounds,
     pointer: [f32; 2],
     pressed: bool,
@@ -50,13 +53,14 @@ impl Default for LoadingFragment {
             progress: None,
             showing_progress: false,
             cancel: None,
-            button_visible: false,
             bar: Bar::new("", Pal::ACCENT, 0.0),
             warning: WarningBar::default(),
-            width: 0.0,
-            height: 0.0,
+            stage: Bounds::default(),
             scale: 1.0,
             delta_ticks: 0.0,
+            warnings: [Bounds::default(); 2],
+            label_bounds: Bounds::default(),
+            progress_bounds: Bounds::default(),
             button_bounds: Bounds::default(),
             pointer: [0.0; 2],
             pressed: false,
@@ -66,8 +70,7 @@ impl Default for LoadingFragment {
 }
 impl LoadingFragment {
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
-        self.width = width;
-        self.height = height;
+        self.stage = Bounds::new(0.0, 0.0, width, height);
         self.scale = scale;
     }
     pub fn shown(&self) -> bool {
@@ -123,13 +126,15 @@ impl LoadingFragment {
         self.bar.snap(value);
     }
     pub fn set_button(&mut self, listener: impl FnMut() + 'static) {
-        self.button_visible = true;
         self.cancel = Some(Box::new(listener));
+    }
+    /// LoadingFragment.setButton requests the keyboard until hide or a new show.
+    pub fn cancel_focused(&self) -> bool {
+        self.captures_input() && self.cancel.is_some()
     }
     pub fn show(&mut self, text: impl Into<String>) {
         self.pressed = false;
         self.visual_pressed_until = 0;
-        self.button_visible = false;
         self.cancel = None;
         self.showing_progress = false;
         self.fading = None;
@@ -142,7 +147,7 @@ impl LoadingFragment {
     pub fn hide(&mut self) {
         self.fading = Some((0.0, self.alpha));
         self.pressed = false;
-        self.button_visible = false;
+        self.cancel = None;
         self.touchable = false;
     }
     pub fn update(&mut self, delta_seconds: f32) {
@@ -164,7 +169,7 @@ impl LoadingFragment {
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::PointerDown => {
-                self.pressed = self.button_visible
+                self.pressed = self.cancel.is_some()
                     && self
                         .button_bounds
                         .contains(self.pointer[0], self.pointer[1]);
@@ -184,9 +189,7 @@ impl LoadingFragment {
                     }
                 }
             }
-            UiInput::KeyEscape | UiInput::KeyBindingEvent(Key::Back | Key::Escape)
-                if self.button_visible =>
-            {
+            UiInput::KeyEscape | UiInput::KeyBindingEvent(Key::Back | Key::Escape) => {
                 if let Some(cancel) = &mut self.cancel {
                     cancel();
                 }
@@ -194,49 +197,52 @@ impl LoadingFragment {
             _ => {}
         }
     }
-    pub fn draw(
-        &mut self,
-        list: &mut DrawList,
-        bundle: &Bundle,
-        styles: &Styles,
-        atlas: &impl RegionSource,
-        metrics: &impl TextMetrics,
-    ) {
-        if !self.visible {
-            return;
-        }
-        list.z = crate::graphics::Layer::MAX + 1.0;
-        styles.drawables["black8"].draw(
-            list,
-            Bounds::new(0.0, 0.0, self.width, self.height),
-            self.scale,
-            self.alpha,
-        );
+    pub fn prepare(&mut self, scene: Bounds, bundle: &Bundle, metrics: &impl TextMetrics) {
         let label = super::hud_fragment::label_text(bundle, &self.label);
         let scale = self.scale;
         let label_height = metrics.wrapped_height(label, FontKind::Outline, scale, 0.0);
         // Table retains invisible rows and adds both cells' padding: 3 below
         // the progress bar, then 20 above the button. Round from the top.
-        let width = self.width;
-        let height = self.height;
+        let width = scene.width;
+        let height = scene.height;
         let top = (height - 360.0 * scale - label_height) / 2.0;
         let row = |offset: f32, row_width: f32, row_height: f32| {
             Bounds::new(
-                ((width - row_width) / 2.0).round(),
-                height - (top + offset).round() - row_height.round(),
+                scene.x + ((width - row_width) / 2.0).round(),
+                scene.y + height - (top + offset).round() - row_height.round(),
                 row_width.round(),
                 row_height.round(),
             )
         };
         let label_width = metrics.width(label, FontKind::Outline, scale);
         let table_width = width.max(506.0 * scale).max(label_width + 20.0 * scale);
-        self.warning.draw(
-            list,
+        self.warnings = [
             row(133.0 * scale, table_width, 24.0 * scale),
-            self.alpha,
-            scale,
-        );
-        let label_bounds = row(167.0 * scale, label_width, label_height);
+            row(177.0 * scale + label_height, table_width, 24.0 * scale),
+        ];
+        self.label_bounds = row(167.0 * scale, label_width, label_height);
+        self.progress_bounds = row(207.0 * scale + label_height, 500.0 * scale, 40.0 * scale);
+        self.button_bounds = row(270.0 * scale + label_height, 250.0 * scale, 70.0 * scale);
+    }
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        atlas: &impl MenuAssetSource,
+    ) {
+        if !self.visible {
+            return;
+        }
+        list.z = crate::graphics::Layer::MAX + 1.0;
+        styles.drawables["black8"].draw(list, self.stage, self.scale, self.alpha);
+        if self.touchable {
+            list.cursor_hit(self.stage.rect(), Cursor::Arrow);
+        }
+        let label = super::hud_fragment::label_text(bundle, &self.label);
+        self.warning
+            .draw(list, self.warnings[0], self.alpha, self.scale);
+        let label_bounds = self.label_bounds;
         list.color = alpha(self.label_color, self.label_color.a * self.alpha);
         list.text(
             label,
@@ -246,20 +252,14 @@ impl LoadingFragment {
             align::LEFT,
             FontKind::Outline,
         );
-        self.warning.draw(
-            list,
-            row(177.0 * scale + label_height, table_width, 24.0 * scale),
-            self.alpha,
-            scale,
-        );
-        let progress_bounds = row(207.0 * scale + label_height, 500.0 * scale, 40.0 * scale);
-        self.button_bounds = row(270.0 * scale + label_height, 250.0 * scale, 70.0 * scale);
+        self.warning
+            .draw(list, self.warnings[1], self.alpha, self.scale);
         if self.showing_progress {
             let progress = self.sample_progress();
             self.bar.name = format!("{}%", (progress * 100.0) as i32);
             self.bar.draw(
                 list,
-                progress_bounds,
+                self.progress_bounds,
                 progress,
                 self.delta_ticks,
                 self.alpha,
@@ -267,8 +267,10 @@ impl LoadingFragment {
                 atlas.region("bar-top").width,
             );
         }
-        if self.button_visible {
-            let over = self.button_bounds.contains(self.pointer[0], self.pointer[1]);
+        if self.cancel.is_some() {
+            let over = self
+                .button_bounds
+                .contains(self.pointer[0], self.pointer[1]);
             let background = if (self.pressed && over) || self.visual_pressed_until > Time::millis()
             {
                 "down"
@@ -277,17 +279,20 @@ impl LoadingFragment {
             } else {
                 "up"
             };
-            styles
-                .get("defaultt")
-                .drawable(background)
-                .unwrap()
-                .draw(list, self.button_bounds, self.scale, self.alpha);
+            styles.get("defaultt").drawable(background).unwrap().draw(
+                list,
+                self.button_bounds,
+                self.scale,
+                self.alpha,
+            );
             list.color = alpha(WHITE, self.alpha);
+            let [left, right, top, bottom] =
+                atlas.drawable_padding("button").map(|pad| pad * self.scale);
             list.text(
                 bundle.resolve("@cancel"),
                 [
-                    self.button_bounds.x + self.button_bounds.width / 2.0,
-                    self.button_bounds.y + self.button_bounds.height / 2.0,
+                    self.button_bounds.x + (self.button_bounds.width + left - right) / 2.0,
+                    self.button_bounds.y + (self.button_bounds.height + bottom - top) / 2.0,
                 ],
                 self.scale,
                 0.0,

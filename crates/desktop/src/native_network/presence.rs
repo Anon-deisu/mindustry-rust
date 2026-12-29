@@ -67,13 +67,6 @@ impl Application {
         self.run_native_after(10.0, Self::refresh_presence);
     }
 
-    pub(crate) fn hide_editor_dialog(&mut self) {
-        if self.ui.editor.shown {
-            self.ui.editor.hide_completed();
-            self.update_platform_presence();
-        }
-    }
-
     pub(super) fn refresh_presence(&mut self) -> io::Result<()> {
         self.update_platform_presence();
         Ok(())

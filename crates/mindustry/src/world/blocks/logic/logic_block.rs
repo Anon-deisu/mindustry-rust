@@ -46,7 +46,10 @@ impl LogicBlock {
         block.env_enabled = env::ANY;
     }
     pub fn accessible(block: &Block, rules: &Rules) -> bool {
-        !block.privileged || rules.editor || rules.playtesting || rules.allow_edit_world_processors
+        !block.privileged || Self::can_edit_privileged(rules)
+    }
+    pub(crate) fn can_edit_privileged(rules: &Rules) -> bool {
+        rules.editor || rules.playtesting || rules.allow_edit_world_processors
     }
     /// LogicBlock.checkForceDark. Privileged processors are darkened while
     /// their editing/configuration path is inaccessible.

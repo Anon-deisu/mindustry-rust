@@ -1,5 +1,7 @@
-// Source: reference/Mindustry/core/src/mindustry/ui/dialogs/GameOverDialog.java
-// Source: reference/Mindustry/core/src/mindustry/core/UI.java (ui.restart)
+// Source: core/src/mindustry/ui/dialogs/GameOverDialog.java
+// Source: core/src/mindustry/core/UI.java (ui.restart)
+// Source: Arc/arc-core/src/arc/scene/actions/SequenceAction.java
+// Source: Arc/extensions/flabel/src/arc/flabel/FLabel.java
 use super::{network_widgets::DialogFrame, settings_menu_dialog::SettingsScroll as ScrollPane};
 use crate::{
     ContentId, TeamId,
@@ -15,12 +17,13 @@ use crate::{
         Bundle, Styles, UiAction, UiInput,
         element::{Bounds, TextMetrics, WHITE, lerp_color, rgba},
         fonts::icon_code,
+        menu_builder::MenuAssetSource,
     },
 };
 
-/// The live application-owned state used by the source game-over screen.
+/// The source builds its labels, values and button listeners once, at shown().
 pub struct RestartView<'a> {
-    pub state: &'a GameState,
+    pub state: &'a mut GameState,
     pub saves: &'a Saves,
     pub planets: &'a Planets,
     pub presets: &'a SectorPresets,
@@ -30,16 +33,128 @@ pub struct RestartView<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RestartCommand {
-    /// Fire the source WinEvent, after showing the dialog.
     Won,
-    /// Fire the source LoseEvent, after showing the dialog.
     Lost,
-    /// Show the planet dialog; the owner performs the source difficulty-guide check/10-tick task.
     ContinueCampaign(SectorId),
-    /// Source ordering: logic.reset(), net.reset(), hide(), state.set(menu).
     Disconnect,
-    /// Source ordering: hide(), paused.checkPlaytest(), otherwise logic.reset().
     Menu,
+}
+
+#[derive(Default)]
+struct LabelTime {
+    elapsed: f32,
+    started: bool,
+}
+
+impl LabelTime {
+    fn act(&mut self, delta: f32) {
+        self.elapsed += delta;
+        // FLabel starts at rawCharIndex -2. Its first progression resets the
+        // cooldown and stops, even when the frame had more time available.
+        if !self.started && self.elapsed > 0.035 {
+            self.elapsed = 0.0;
+            self.started = true;
+        }
+    }
+}
+
+enum StatPhase {
+    Start,
+    Delay,
+    Reveal,
+    Count,
+}
+
+struct StatLabel {
+    label: String,
+    value: i32,
+    delay: f32,
+    phase: StatPhase,
+    time: f32,
+    progress: f32,
+    typing: LabelTime,
+}
+
+impl StatLabel {
+    fn new(label: &str, value: i32, delay: f32) -> Self {
+        Self {
+            label: label.to_owned(),
+            value,
+            delay,
+            phase: StatPhase::Start,
+            time: 0.0,
+            progress: 0.0,
+            typing: LabelTime::default(),
+        }
+    }
+
+    fn act(&mut self, delta: f32, ticks: f32) {
+        // Each SequenceAction advances at most one action per Scene.act.
+        // The child value label uses Time.delta, not the Scene's raw seconds.
+        match self.phase {
+            StatPhase::Start => self.phase = StatPhase::Delay,
+            StatPhase::Delay => {
+                self.time += delta;
+                if self.time >= self.delay {
+                    self.time = 0.0;
+                    self.phase = StatPhase::Reveal;
+                }
+            }
+            StatPhase::Reveal => {
+                self.time += delta;
+                if self.time >= 0.3 {
+                    self.phase = StatPhase::Count;
+                }
+            }
+            StatPhase::Count => {
+                self.progress = (self.progress + ticks / 60.0).min(1.0);
+                self.typing.act(delta);
+            }
+        }
+    }
+
+    fn draw(&self, list: &mut DrawList, bounds: Bounds, scale: f32) {
+        let tween = match self.phase {
+            StatPhase::Start | StatPhase::Delay => return,
+            StatPhase::Reveal => Interp::POW3_OUT.apply(self.time / 0.3),
+            StatPhase::Count => 1.0,
+        };
+        let mut transform = Mat::new();
+        transform
+            .translate(bounds.x, bounds.y)
+            .scale(tween, 1.0)
+            .translate(-bounds.x, -bounds.y);
+        list.push_transform(transform);
+        list.push_clip(bounds.rect());
+        list.color = lerp_color(Pal::ACCENT, Pal::DARKEST_GRAY, tween);
+        list.rect(bounds.x, bounds.y, bounds.width, bounds.height);
+        if self.progress > 0.0 {
+            let fraction = if self.value < 10 {
+                self.progress
+            } else {
+                Interp::SLOW_FAST.apply(self.progress)
+            };
+            list.color = WHITE;
+            list.text_wrapped(
+                typed_label(&self.label, self.typing.elapsed),
+                [bounds.x + 7.0 * scale, bounds.y + bounds.height / 2.0],
+                (bounds.width - 14.0 * scale) / 2.0,
+                scale,
+                align::LEFT | align::CENTER,
+                FontKind::Outline,
+            );
+            list.text(
+                ((self.value as f32 * fraction) as i32).to_string(),
+                [bounds.x + bounds.width - 7.0 * scale, bounds.y + bounds.height / 2.0],
+                scale,
+                0.0,
+                align::RIGHT | align::CENTER,
+                FontKind::Outline,
+            );
+        }
+        list.pop_clip();
+        list.pop_transform();
+    }
 }
 
 #[derive(Default)]
@@ -47,30 +162,70 @@ pub struct RestartDialog {
     pub shown: bool,
     pub winner: Option<TeamId>,
     frame: DialogFrame,
+    padding: [f32; 4],
     hud_before_show: Option<bool>,
-    elapsed_seconds: f32,
+    title: String,
+    high_score: bool,
+    sector: Option<SectorId>,
+    waiting: bool,
+    rows: Vec<StatLabel>,
+    playtime: Option<(String, String)>,
+    playtime_clock: LabelTime,
     scroll: ScrollPane,
 }
 
 impl RestartDialog {
     pub const SHOULD_PAUSE: bool = false;
 
-    /// Called by the real UI time queue after Logic.gameOver's 180-tick delay.
     pub fn show(
         &mut self,
         winner: TeamId,
-        state: &mut GameState,
         player_team: TeamId,
+        view: RestartView<'_>,
+        bundle: &Bundle,
         hud_shown: &mut bool,
     ) -> RestartCommand {
         self.winner = Some(winner);
-        state.after_game_over = true;
+        view.state.after_game_over = true;
         self.hud_before_show = Some(*hud_shown);
         *hud_shown = false;
-        self.elapsed_seconds = 0.0;
         self.scroll = ScrollPane::default();
         self.frame.pressed = None;
         self.shown = true;
+        self.sector = view.state.rules.sector;
+        self.high_score = view.high_score;
+        self.waiting = view.state.is_campaign() && view.network_client;
+        self.title = if view.state.rules.pvp {
+            let winner = Team::get(i32::from(winner));
+            bundle.format("gameover.pvp", &[&winner.colored_name(winner.localized(bundle))])
+        } else if let Some(key) = self.sector {
+            let planet = &view.planets.all[key.planet as usize];
+            let sector = &planet.sectors[key.id as usize];
+            let preset = sector.preset.map(|id| &view.presets.all[id as usize]);
+            bundle.format("sector.lost", &[&sector.name(planet, preset)])
+        } else {
+            bundle.resolve("@gameover").to_owned()
+        };
+        let stats = &view.state.stats;
+        self.rows.clear();
+        let mut add = |key, value, delay| {
+            self.rows.push(StatLabel::new(bundle.resolve(key), value, delay));
+        };
+        if view.state.rules.waves {
+            add("@stats.wave", stats.waves_lasted, 0.0);
+        }
+        add("@stats.unitsCreated", stats.units_created, 0.05);
+        add("@stats.enemiesDestroyed", stats.enemy_units_destroyed, 0.1);
+        add("@stats.built", stats.buildings_built, 0.15);
+        add("@stats.destroyed", stats.buildings_destroyed, 0.2);
+        add("@stats.deconstructed", stats.buildings_deconstructed, 0.25);
+        self.playtime_clock = LabelTime::default();
+        self.playtime = view.saves.get_current().map(|slot| {
+            (
+                bundle.resolve("@stats.playtime").to_owned(),
+                slot.play_time(Some(slot.id), view.saves.get_total_playtime()),
+            )
+        });
         if winner == player_team {
             RestartCommand::Won
         } else {
@@ -78,18 +233,13 @@ impl RestartDialog {
         }
     }
 
-    /// The owning Ui invokes this after a hide action and on ResetEvent.
-    pub fn restore_hud(&mut self, hud_shown: &mut bool) {
-        if let Some(shown) = self.hud_before_show.take() {
-            *hud_shown = shown;
-        }
-    }
-
     pub fn hide(&mut self, hud_shown: &mut bool) {
         self.shown = false;
         self.frame.pressed = None;
         self.scroll.release();
-        self.restore_hud(hud_shown);
+        if let Some(shown) = self.hud_before_show.take() {
+            *hud_shown = shown;
+        }
     }
 
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
@@ -97,142 +247,108 @@ impl RestartDialog {
         self.scroll.release();
     }
 
-    /// Arc Scene animation time continues during game over and while game logic is paused.
-    pub fn update(&mut self, delta_seconds: f32) {
-        self.elapsed_seconds += delta_seconds;
+    pub fn prepare(&mut self, assets: &impl MenuAssetSource) {
+        self.padding = assets.drawable_padding("window-empty");
     }
 
-    fn title(&self, view: &RestartView<'_>, bundle: &Bundle) -> String {
-        if view.state.rules.pvp && self.winner.is_some() {
-            let winner = Team::get(i32::from(self.winner.unwrap()));
-            bundle.format(
-                "gameover.pvp",
-                &[&winner.colored_name(winner.localized(bundle))],
-            )
-        } else if let Some(key) = view.state.rules.sector {
-            let planet = &view.planets.all[key.planet as usize];
-            let sector = &planet.sectors[key.id as usize];
-            let preset = sector.preset.map(|id| &view.presets.all[id as usize]);
-            bundle.format("sector.lost", &[&sector.name(planet, preset)])
-        } else {
-            bundle.resolve("@gameover").to_owned()
+    pub fn update(&mut self, seconds: f32, ticks: f32) {
+        if self.shown {
+            for row in &mut self.rows {
+                row.act(seconds, ticks);
+            }
+            if self.playtime.is_some() {
+                self.playtime_clock.act(seconds);
+            }
         }
     }
 
-    fn stats(&self, state: &GameState) -> Vec<(&'static str, i32, f32)> {
-        let mut rows = Vec::with_capacity(6);
-        if state.rules.waves {
-            rows.push(("@stats.wave", state.stats.waves_lasted, 0.0));
-        }
-        rows.extend([
-            ("@stats.unitsCreated", state.stats.units_created, 0.05),
-            (
-                "@stats.enemiesDestroyed",
-                state.stats.enemy_units_destroyed,
-                0.1,
-            ),
-            ("@stats.built", state.stats.buildings_built, 0.15),
-            ("@stats.destroyed", state.stats.buildings_destroyed, 0.2),
-            (
-                "@stats.deconstructed",
-                state.stats.buildings_deconstructed,
-                0.25,
-            ),
-        ]);
-        rows
+    fn body(&self) -> Bounds {
+        let [left, right, top, bottom] = self.padding.map(|p| p * self.frame.scale);
+        Bounds::new(left, bottom, self.frame.width - left - right, self.frame.height - top - bottom)
     }
 
-    fn panel(&self) -> Bounds {
-        let mut panel = self.frame.center(600.0, 550.0);
-        panel.y += 30.0 * self.frame.scale;
-        panel
-    }
-
-    fn pane(&self, view: &RestartView<'_>, bundle: &Bundle, metrics: &impl TextMetrics) -> Bounds {
-        let panel = self.panel();
+    fn panel(&self, metrics: &impl TextMetrics) -> Bounds {
+        // Dialog gives cont and buttons 3px cell padding. The button itself
+        // has another 3px and its table a 10px margin, occupying 92px in all.
         let s = self.frame.scale;
-        let title_height = metrics.wrapped_height(
-            &self.title(view, bundle),
-            FontKind::Default,
-            s,
-            panel.width - 12.0 * s,
-        ) + 12.0 * s;
-        let score_height = if view.high_score {
-            metrics.line_height(FontKind::Default, s) + 12.0 * s
+        let body = self.body();
+        let waiting = if self.waiting {
+            metrics.line_height(FontKind::Default, s) + 23.0 * s
         } else {
             0.0
         };
-        let waiting_height = if view.state.is_campaign() && view.network_client {
-            metrics.line_height(FontKind::Default, s) + 20.0 * s
-        } else {
-            0.0
-        };
+        let w = (body.width - 12.0 * s).clamp(370.0 * s, 600.0 * s);
+        let available = body.height - 104.0 * s - waiting;
+        let h = available.min(550.0 * s);
         Bounds::new(
-            panel.x + 12.0 * s,
-            panel.y + 12.0 * s + waiting_height,
-            panel.width - 24.0 * s,
-            panel.height - title_height - score_height - 24.0 * s - waiting_height,
+            body.x + (body.width - w) / 2.0,
+            body.y + 98.0 * s + waiting + (available - h) / 2.0,
+            w,
+            h,
         )
     }
 
-    fn content_height(&self, view: &RestartView<'_>, metrics: &impl TextMetrics) -> f32 {
+    fn pane(&self, metrics: &impl TextMetrics) -> Bounds {
+        let panel = self.panel(metrics);
         let s = self.frame.scale;
-        let playtime_height = if view.saves.get_current().is_some() {
+        let row = metrics.line_height(FontKind::Default, s) + 12.0 * s;
+        let header = if self.high_score { row * 2.0 } else { row };
+        Bounds::new(
+            panel.x + 12.0 * s,
+            panel.y + 12.0 * s,
+            panel.width - 24.0 * s,
+            panel.height - header - 24.0 * s,
+        )
+    }
+
+    fn content_height(&self, metrics: &impl TextMetrics) -> f32 {
+        let s = self.frame.scale;
+        let playtime_height = if self.playtime.is_some() {
             metrics.line_height(FontKind::Default, s) + 10.0 * s
         } else {
             0.0
         };
-        self.stats(view.state).len() as f32 * 60.0 * s + playtime_height + 26.0 * s
+        self.rows.len() as f32 * 60.0 * s + playtime_height + 26.0 * s
     }
 
-    fn button(&self, view: &RestartView<'_>) -> Bounds {
+    fn button(&self) -> Bounds {
         let s = self.frame.scale;
-        let width = if view.state.is_campaign() {
-            170.0
-        } else {
-            140.0
-        } * s;
-        Bounds::new((self.frame.width - width) / 2.0, 10.0 * s, width, 60.0 * s)
+        let body = self.body();
+        let width = if self.sector.is_some() { 170.0 } else { 140.0 } * s;
+        Bounds::new(
+            body.x + (body.width - width) / 2.0,
+            body.y + 16.0 * s,
+            width,
+            60.0 * s,
+        )
     }
 
-    pub fn input(
-        &mut self,
-        event: UiInput,
-        view: &RestartView<'_>,
-        bundle: &Bundle,
-        metrics: &impl TextMetrics,
-    ) -> Vec<RestartCommand> {
-        let pane = self.pane(view, bundle, metrics);
-        let content = self.content_height(view, metrics);
+    pub fn input(&mut self, event: UiInput, metrics: &impl TextMetrics) -> Vec<RestartCommand> {
+        let pane = self.pane(metrics);
+        let content = self.content_height(metrics);
         match event {
             UiInput::PointerMoved { x, y } => {
-                self.scroll
-                    .drag(self.frame.pointer, [x, y], pane, content, self.frame.scale);
+                self.scroll.drag(self.frame.pointer, [x, y], pane, content, self.frame.scale);
                 self.frame.pointer = [x, y];
             }
             UiInput::PointerDown => {
-                self.frame.pressed = self.frame.hits([(0, self.button(view), true)]);
-                self.scroll
-                    .press(self.frame.pointer, pane, content, self.frame.scale);
+                self.frame.pressed = self.frame.hits([(0, self.button(), true)]);
+                self.scroll.press(self.frame.pointer, pane, content, self.frame.scale);
             }
             UiInput::PointerUp => {
                 self.scroll.release();
-                let pressed = self.frame.pressed.take();
-                if pressed == Some(0) && self.frame.hits([(0, self.button(view), true)]) == Some(0)
+                if self.frame.pressed.take() == Some(0)
+                    && self.frame.hits([(0, self.button(), true)]) == Some(0)
                 {
-                    let command = match view.state.rules.sector {
-                        Some(_) if view.network_client => RestartCommand::Disconnect,
+                    return vec![match self.sector {
+                        Some(_) if self.waiting => RestartCommand::Disconnect,
                         Some(sector) => RestartCommand::ContinueCampaign(sector),
                         None => RestartCommand::Menu,
-                    };
-                    if command != RestartCommand::Disconnect {
-                        self.shown = false;
-                    }
-                    return vec![command];
+                    }];
                 }
             }
             UiInput::Scroll { amount } => self.scroll.wheel(amount, pane, content),
-            // GameOverDialog does not install BaseDialog's close-on-back listener.
+            // Only the difficulty guide installs Escape/Back listeners.
             _ => {}
         }
         Vec::new()
@@ -244,110 +360,46 @@ impl RestartDialog {
         bundle: &Bundle,
         styles: &Styles,
         metrics: &impl TextMetrics,
-        view: &RestartView<'_>,
     ) {
         let s = self.frame.scale;
-        styles
-            .get("defaultDialog")
-            .drawable("stageBackground")
-            .unwrap()
-            .draw(
-                list,
-                Bounds::new(0.0, 0.0, self.frame.width, self.frame.height),
-                s,
-                1.0,
-            );
-        // GameOverDialog removes titleTable: no BaseDialog heading or accent rule.
-        let panel = self.panel();
-        let title = self.title(view, bundle);
+        let screen = Bounds::new(0.0, 0.0, self.frame.width, self.frame.height);
+        let style = styles.get("defaultDialog");
+        style.drawable("stageBackground").unwrap().draw(list, screen, s, 1.0);
+        style.drawable("background").unwrap().draw(list, screen, s, 1.0);
+        let panel = self.panel(metrics);
+        let center = panel.x + panel.width / 2.0;
+        let title_y = panel.y + panel.height - 6.0 * s;
         list.color = WHITE;
-        list.text_wrapped(
-            &title,
-            [self.frame.width / 2.0, panel.y + panel.height - 6.0 * s],
-            panel.width - 12.0 * s,
-            s,
-            align::TOP | align::CENTER,
-            FontKind::Default,
-        );
-        if view.high_score {
-            let title_height =
-                metrics.wrapped_height(&title, FontKind::Default, s, panel.width - 12.0 * s);
+        list.text(&self.title, [center, title_y], s, 0.0, align::TOP | align::CENTER, FontKind::Default);
+        if self.high_score {
             list.text(
                 bundle.resolve("@highscore"),
-                [
-                    self.frame.width / 2.0,
-                    panel.y + panel.height - title_height - 18.0 * s,
-                ],
+                [center, title_y - metrics.line_height(FontKind::Default, s) - 12.0 * s],
                 s,
                 0.0,
                 align::TOP | align::CENTER,
                 FontKind::Default,
             );
         }
-        let pane = self.pane(view, bundle, metrics);
-        let content = self.content_height(view, metrics);
+        let pane = self.pane(metrics);
+        let content = self.content_height(metrics);
         let width = ScrollPane::content_width(pane, content, s);
         list.push_clip([pane.x, pane.y, width, pane.height]);
-        list.color = rgba(0x0000004d); // Styles.black3
+        list.color = rgba(0x0000004d);
         list.rect(pane.x, pane.y, width, pane.height);
         let scroll = self.scroll.offset(pane, content);
-        let rows = self.stats(view.state);
         let mut y = pane.y + pane.height + scroll - 18.0 * s;
-        for (key, value, delay) in rows {
+        for row in &self.rows {
             let bounds = Bounds::new(pane.x + 18.0 * s, y - 50.0 * s, width - 36.0 * s, 50.0 * s);
-            let tween =
-                Interp::POW3_OUT.apply(((self.elapsed_seconds - delay) / 0.3).clamp(0.0, 1.0));
-            if tween > 0.0 {
-                let mut transform = Mat::new();
-                transform
-                    .translate(bounds.x, bounds.y)
-                    .scale(tween, 1.0)
-                    .translate(-bounds.x, -bounds.y);
-                list.push_transform(transform);
-                list.push_clip(bounds.rect());
-                list.color = lerp_color(Pal::ACCENT, Pal::DARKEST_GRAY, tween);
-                list.rect(bounds.x, bounds.y, bounds.width, bounds.height);
-                if self.elapsed_seconds >= delay + 0.3 {
-                    let progress = (self.elapsed_seconds - delay - 0.3).min(1.0);
-                    let value_progress = if value < 10 {
-                        progress
-                    } else {
-                        Interp::SLOW_FAST.apply(progress)
-                    };
-                    list.color = WHITE;
-                    list.text_wrapped(
-                        typed_label(bundle.resolve(key), self.elapsed_seconds - delay - 0.3),
-                        [bounds.x + 7.0 * s, bounds.y + bounds.height / 2.0],
-                        (bounds.width - 14.0 * s) / 2.0,
-                        s,
-                        align::LEFT | align::CENTER,
-                        FontKind::Outline,
-                    );
-                    list.text(
-                        ((value as f32 * value_progress) as i32).to_string(),
-                        [
-                            bounds.x + bounds.width - 7.0 * s,
-                            bounds.y + bounds.height / 2.0,
-                        ],
-                        s,
-                        0.0,
-                        align::RIGHT | align::CENTER,
-                        FontKind::Outline,
-                    );
-                }
-                list.pop_clip();
-                list.pop_transform();
-            }
+            row.draw(list, bounds, s);
             y -= 60.0 * s;
         }
-        if let Some(slot) = view.saves.get_current() {
-            let playtime = slot.play_time(Some(slot.id), view.saves.get_total_playtime());
+        if let Some((label, time)) = &self.playtime {
             let line_height = metrics.line_height(FontKind::Default, s);
-            let y =
-                pane.y + scroll - (content - pane.height).max(0.0) + 18.0 * s + line_height / 2.0;
+            let y = pane.y + scroll - (content - pane.height).max(0.0) + 18.0 * s + line_height / 2.0;
             list.color = WHITE;
             list.text(
-                typed_label(bundle.resolve("@stats.playtime"), self.elapsed_seconds),
+                typed_label(label, self.playtime_clock.elapsed),
                 [pane.x + 18.0 * s, y],
                 s,
                 0.0,
@@ -356,7 +408,7 @@ impl RestartDialog {
             );
             list.color = Pal::ACCENT;
             list.text(
-                typed_label(&playtime, self.elapsed_seconds),
+                typed_label(time, self.playtime_clock.elapsed),
                 [pane.x + width - 18.0 * s, y],
                 s,
                 0.0,
@@ -366,24 +418,23 @@ impl RestartDialog {
         }
         list.pop_clip();
         self.scroll.draw(list, styles, pane, content, s);
-        if view.state.is_campaign() && view.network_client {
+        if self.waiting {
             list.color = WHITE;
             list.text(
                 bundle.resolve("@gameover.waiting"),
-                [self.frame.width / 2.0, panel.y],
+                [center, self.body().y + 98.0 * s],
                 s,
                 0.0,
                 align::BOTTOM | align::CENTER,
                 FontKind::Default,
             );
         }
-        let text = match view.state.rules.sector {
-            Some(_) if view.network_client => "@gameover.disconnect",
+        let text = match self.sector {
+            Some(_) if self.waiting => "@gameover.disconnect",
             Some(_) => "@continue",
             None => "@menu",
         };
-        self.frame
-            .button(list, bundle, styles, 0, self.button(view), text, true);
+        self.frame.button(list, bundle, styles, 0, self.button(), text, true);
         list.reset();
     }
 }
@@ -559,7 +610,7 @@ impl DifficultyGuideDialog {
 /// and right alignment, while the visible glyph range advances.
 fn typed_label(text: &str, elapsed_seconds: f32) -> String {
     use crate::arc::graphics::Colors;
-    let mut remaining = elapsed_seconds - 0.07;
+    let mut remaining = elapsed_seconds - 0.035;
     let mut index = 0;
     let mut hidden = false;
     let mut output = String::with_capacity(text.len() + 16);

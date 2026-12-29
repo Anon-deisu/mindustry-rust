@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/io/TypeIO.java
 // Source: core/src/mindustry/world/blocks/logic/LogicBlock.java
 // Source: core/src/mindustry/world/blocks/logic/MemoryBlock.java
-use super::{LAccess, LVar, LogicObject, l_var::LogicData};
+use super::{LVar, LogicObject, l_var::LogicData};
 use crate::{
     ContentId, EntityId, TilePosition,
     ctype::{ContentRef, ContentType},
@@ -57,19 +57,23 @@ impl SavedValue {
         })
     }
     pub fn resolve(
-        &self,
+        self,
         content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
         block: &impl Fn(ContentId) -> Option<ContentRef>,
         building: &impl Fn(TilePosition) -> Option<BuildingRef>,
         unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> ResolvedValue {
         match self {
-            Self::Number(value) => ResolvedValue::Number(*value),
-            Self::String(value) => {
-                ResolvedValue::Object(Some(LogicObject::String(value.clone().into())))
-            }
-            Self::Object(object) => {
-                ResolvedValue::Object(resolve_object(object, content, block, building, unit))
+            Self::Number(value) => ResolvedValue::Number(value),
+            Self::String(value) => ResolvedValue::Object(Some(LogicObject::String(value.into()))),
+            Self::Object(mut object) => {
+                // The Block closure already applies the save's content dictionary.
+                type_io::map_wire_content(&mut object, &|kind, id| {
+                    if kind == ContentType::Block { Some(id) } else { content(kind, id) }
+                });
+                let mut object = object.map_blocks(&mut |id| block(id));
+                type_io::unbox_entity(&mut object, building, unit);
+                ResolvedValue::Object(logic_object(object))
             }
         }
     }
@@ -79,6 +83,16 @@ pub enum ResolvedValue {
     Object(Option<LogicObject>),
 }
 impl ResolvedValue {
+    /// LExecutor.syncVariable converts only the top-level Number to a double.
+    pub fn from_runtime(object: Object) -> Self {
+        match object {
+            Object::Integer(n) => Self::Number(n as f64),
+            Object::Long(n) => Self::Number(n as f64),
+            Object::Float(n) => Self::Number(n as f64),
+            Object::Double(n) => Self::Number(n),
+            object => Self::Object(logic_object(object)),
+        }
+    }
     pub fn apply(self, variable: &mut LVar) {
         match self {
             Self::Number(value) => {
@@ -92,49 +106,23 @@ impl ResolvedValue {
         }
     }
 }
-fn resolve_object(
-    object: &WireObject,
-    content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
-    block: &impl Fn(ContentId) -> Option<ContentRef>,
-    building: &impl Fn(TilePosition) -> Option<BuildingRef>,
-    unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
-) -> Option<LogicObject> {
+pub(crate) fn logic_object(object: Object) -> Option<LogicObject> {
     Some(match object {
         Object::Null => return None,
-        Object::String(s) => LogicObject::string(s),
-        Object::StringUtf16(units) => LogicObject::String(units.clone().into()),
-        Object::Boolean(value) => LogicObject::Boolean(*value),
-        Object::Building(position) => return building(*position).map(LogicObject::Building),
-        Object::Unit(id) => return unit(*id).map(LogicObject::Unit),
-        Object::Team(id) => LogicObject::Team(*id),
-        Object::Block(id) => return block(*id).map(LogicObject::Block),
-        Object::Content(kind, id) => {
-            return content(*kind, *id).map(|id| LogicObject::Content {
-                kind: *kind as u8,
-                id,
-            });
-        }
-        Object::UnitCommand(id) => {
-            return content(ContentType::UnitCommand, *id as ContentId).map(|id| {
-                LogicObject::Content {
-                    kind: ContentType::UnitCommand as u8,
-                    id,
-                }
-            });
-        }
-        Object::LAccess(id) => LogicObject::Access(LAccess::ALL[*id as usize]),
-        Object::BlockTechNode(id) => {
-            return block(*id).map(|reference| {
-                LogicObject::Data(Rc::new(LogicData(Object::BlockTechNode(reference))))
-            });
-        }
-        Object::TechNode(kind, id) => {
-            return content(*kind, *id)
-                .map(|id| LogicObject::Data(Rc::new(LogicData(Object::TechNode(*kind, id)))));
-        }
-        object => LogicObject::Data(Rc::new(LogicData(
-            object.clone().map_blocks(&mut |id| block(id)),
-        ))),
+        Object::String(s) => LogicObject::string(&s),
+        Object::StringUtf16(units) => LogicObject::String(units.into()),
+        Object::Boolean(value) => LogicObject::Boolean(value),
+        Object::Building(reference) => LogicObject::Building(reference),
+        Object::Unit(reference) => LogicObject::Unit(reference),
+        Object::Team(id) => LogicObject::Team(id),
+        Object::Block(reference) => LogicObject::Block(reference),
+        Object::Content(kind, id) => LogicObject::Content { kind: kind as u8, id },
+        Object::UnitCommand(id) => LogicObject::Content {
+            kind: ContentType::UnitCommand as u8,
+            id: id as ContentId,
+        },
+        Object::LAccess(access) => LogicObject::Access(access),
+        object => LogicObject::Data(Rc::new(LogicData(object))),
     })
 }
 pub fn write_var<W: Write>(
@@ -193,9 +181,7 @@ pub fn write_object<W: Write>(
             output.write_u8(10)?;
             output.write_bool(*value)
         }
-        Some(LogicObject::Data(data)) => {
-            type_io::write_object_with_buildings(output, &data.0, &|position| *position)
-        }
+        Some(LogicObject::Data(data)) => type_io::write_object(output, &data.0, position),
         Some(LogicObject::Object(id)) => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("Unknown object type: logic object {id}"),
@@ -212,34 +198,6 @@ pub fn capture_value(value: &LVar) -> ResolvedValue {
     } else {
         ResolvedValue::Number(value.numval)
     }
-}
-
-/// Reads a runtime TypeIO value and resolves its entity/content references at
-/// the packet delivery boundary. Top level primitive numbers become logic
-/// numbers, while all other values retain their object identity.
-pub fn read_runtime<R: Read>(
-    input: &mut Reads<R>,
-    world: &crate::core::World,
-    units: &crate::entities::UnitWorld,
-    registry: &crate::content::ContentRegistry,
-) -> io::Result<ResolvedValue> {
-    let value = SavedValue::read(input)?;
-    Ok(value.resolve(
-        &|kind, id| {
-            let valid = match kind {
-                ContentType::Block => world.blocks.get(id as usize).is_some(),
-                ContentType::Item => world.items.get(id as usize).is_some(),
-                ContentType::Liquid => world.liquids.get(id as usize).is_some(),
-                ContentType::Unit => units.unit_types.contains_key(&id),
-                ContentType::Status => units.status_effects.get(id as usize).is_some(),
-                _ => registry.name(kind, id).is_some(),
-            };
-            valid.then_some(id)
-        },
-        &|id| world.blocks.get(id as usize).map(|_| world.block_ref(id)),
-        &|position| world.build_at(position).map(crate::world::Building::object_ref),
-        &|id| units.unit_ref(id),
-    ))
 }
 
 /// Serializes a captured runtime value using the TypeIO object layout.

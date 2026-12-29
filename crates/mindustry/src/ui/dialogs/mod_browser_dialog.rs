@@ -1374,41 +1374,22 @@ impl ModBrowserDialog {
                 Some(icon) => icon.clone(),
                 None => assets.region("nomap"),
             };
-            let fit = (64.0 * s / region.width).min(64.0 * s / region.height);
-            let icon_width = region.width * fit;
-            let icon_height = region.height * fit;
-            let center = [card.x + 40.0 * s, card.y + card.height / 2.0];
-            list.color = WHITE;
-            list.sprite(
-                &region.name,
-                center[0],
-                center[1],
-                icon_width,
-                icon_height,
-                0.0,
-            );
-            list.color = if self.installed.contains(repo) {
-                Pal::ACCENT
-            } else {
-                rgba(0xbfbfbfff)
+            let border = crate::ui::border_image::BorderImage {
+                pad: 4.0 * s,
+                border_color: if self.installed.contains(repo) {
+                    Pal::ACCENT
+                } else {
+                    crate::arc::graphics::Color::LIGHT_GRAY
+                },
+                ..Default::default()
             };
-            list.stroke = 4.0 * s;
-            let border = Bounds::new(
-                center[0] - icon_width / 2.0 - 4.0 * s,
-                center[1] - icon_height / 2.0 - 4.0 * s,
-                icon_width + 8.0 * s,
-                icon_height + 8.0 * s,
+            border.draw_stretched(
+                list,
+                &region.name,
+                Bounds::new(card.x + 8.0 * s, card.y + card.height / 2.0 - 32.0 * s, 64.0 * s, 64.0 * s),
+                s,
+                1.0,
             );
-            list.line([border.x, border.y], [border.x + border.width, border.y]);
-            list.line(
-                [border.x + border.width, border.y],
-                [border.x + border.width, border.y + border.height],
-            );
-            list.line(
-                [border.x + border.width, border.y + border.height],
-                [border.x, border.y + border.height],
-            );
-            list.line([border.x, border.y + border.height], [border.x, border.y]);
             let mut text = format!(
                 "[accent]{}",
                 listing.name.as_deref().unwrap().replace('\n', "")

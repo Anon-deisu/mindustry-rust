@@ -1,8 +1,8 @@
 // Source: core/src/mindustry/logic/LStatements.java (PlaySoundStatement)
-use super::{MapAudioSource, NativeAudio, SoundAssetData, SoundBackend, SoundId};
+use super::{MapAudioSource, NativeMixer, SoundAssetData, SoundBackend, SoundId};
 use mindustry::ui::logic::l_canvas::SoundChoice;
 
-impl NativeAudio {
+impl NativeMixer {
     pub(crate) fn logic_sound_choices(&self) -> Vec<SoundChoice> {
         self.sounds
             .iter()

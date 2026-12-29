@@ -14,23 +14,16 @@ use super::{
 };
 use crate::{
     EntityId,
+    arc::util::floating_decimal::float_to_java_string,
     content::ContentRegistry,
-    core::{
-        Logic,
-        runtime_context::{RuntimeServices, UnitFrameContext},
-    },
+    core::{Logic, runtime_context::RuntimeServices},
     ctype::ContentType,
-    entities::{comp::unit_comp::Unit, entity_group},
-    game::team::SHARDED,
+    entities::{Unit, UnitRef, entity_group, unit_creation::UnitCreateContext},
 };
 use std::{
     collections::{BTreeMap, HashSet},
-    io::{self, Write},
+    io::{self, Read, Write},
 };
-
-fn invalid(error: impl std::fmt::Display) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
-}
 
 pub fn write_entities(
     output: &mut dyn Write,
@@ -41,37 +34,7 @@ pub fn write_entities(
 ) -> io::Result<()> {
     let mut out = Writes::new(output);
     save_version::write_entity_mapping(&mut out, mapping)?;
-    let state = &mut logic.state;
-    let mut teams = state.teams.get_active(&state.rules).to_vec();
-    if !teams.contains(&SHARDED) {
-        teams.push(SHARDED);
-    }
-    out.write_i32(teams.len() as i32)?;
-    for team in teams {
-        let data = state.teams.get_mut(team);
-        out.write_i32(team as i32)?;
-        let plans = data.plans.borrow();
-        out.write_i32(plans.len() as i32)?;
-        for plan in plans.iter() {
-            let plan = plan.borrow();
-            out.write_i16(plan.x)?;
-            out.write_i16(plan.y)?;
-            out.write_i16(plan.rotation)?;
-            out.write_i16(plan.block.id())?;
-            super::type_io::write_object(
-                &mut out,
-                plan.config
-                    .as_deref()
-                    .unwrap_or(&super::type_io::Object::Null),
-                &|reference| {
-                    logic
-                        .world
-                        .resolve_building_ref(&logic.units, reference, None)
-                        .pos()
-                },
-            )?;
-        }
-    }
+    save_version::write_team_blocks(&mut out, logic)?;
     let world_entities = world_entity_save::world_entities(&logic.world);
     let group = logic.units.unit_group.clone();
     let unit_count = match unit_filter {
@@ -101,8 +64,7 @@ pub fn write_entities(
     let writer = EntityWriter {
         world: &logic.world,
         units: &logic.units,
-        registry: registry,
-
+        registry,
         fog: logic.state.rules.fog,
     };
     // SaveVersion traverses the original Seq a second time after counting;
@@ -125,86 +87,48 @@ pub fn write_entities(
     Ok(())
 }
 
-pub fn install_entities(
+pub(super) fn read_world_entities<R: Read>(
+    input: &mut Reads<R>,
+    version: i32,
+    mapping: &BTreeMap<i16, String>,
     logic: &mut Logic,
     registry: &ContentRegistry,
     header: &ContentHeader,
-    decoded: super::save_legacy::EntityRegion,
-    read_buildings: &[crate::world::building_ref::BuildingRef],
+    read_buildings: &[crate::world::BuildingRef],
     services: &mut RuntimeServices<'_>,
 ) -> io::Result<()> {
-    let mapping = decoded.mapping;
-    for row in decoded.teams {
-        let data = logic.state.teams.get_mut(row.team as u8);
-        let mut target = data.plans.borrow_mut();
-        if row.clear {
-            target.clear();
-        }
-        for mut plan in row.plans {
-            let block = header
-                .map_id(registry, ContentType::Block, plan.block)
-                .unwrap_or(0);
-            header.map_object(registry, &mut plan.config);
-            let config = plan.config.resolve_blocks(&logic.world.blocks, Some);
-            let config = super::type_io::resolve_object_entities(
-                config,
-                &|position| {
-                    logic
-                        .world
-                        .build_at(position)
-                        .map(crate::world::Building::object_ref)
-                },
-                &|id| logic.units.unit_ref(id).is_some(),
-            );
-            target.push_back(
-                crate::game::BlockPlan::new(
-                    plan.x as i32,
-                    plan.y as i32,
-                    plan.rotation,
-                    logic.world.block_ref(block),
-                    config,
-                )
-                .into(),
-            );
-        }
-    }
-
     let mut used = HashSet::new();
     let mut reassign = Vec::new();
     let mut tile_registrations = BTreeMap::new();
-    for record in decoded.records {
-        let bytes = record.data;
-        let saved_class = record.class;
-        let class = if let Some(name) = mapping.get(&(saved_class as i16)) {
-            match class_named(logic, registry, name) {
-                Some(id) => id,
-                None => continue,
-            }
+    for _ in 0..input.read_i32()? {
+        let len = if version <= 9 {
+            input.read_u16()? as i32
         } else {
-            saved_class
+            input.read_i32()?
         };
-        // EntityMapping.idMap is sparse. SaveVersion.readWorldEntities skips a
-        // record when the current runtime has no provider for its class instead
-        // of rejecting the whole save. This is required for historical records
-        // of entities that became serialize=false (Building, Bullet, Decal,
-        // EffectState, LaunchCore, Player, PosTeamDef, WorldLabel and
-        // PowerGraphUpdater) as well as removed mod classes.
-        let unsupported_class =
-            !matches!(class, 10 | 13 | 14 | 15) && super::entity_schema::latest(class).is_err();
-        if skipped_legacy_class(class) || unsupported_class {
+        let saved_class = input.read_u8()?;
+        let class = match mapping.get(&(saved_class as i16)) {
+            Some(name) => class_named(logic, registry, name),
+            None => Some(saved_class),
+        };
+        let Some(class) = class.filter(|&class| {
+            matches!(class, 10 | 13 | 14 | 15) || super::entity_schema::latest(class).is_ok()
+        }) else {
+            // Only a missing provider uses the chunk length. Its body, even
+            // the network ID in versions 6+, belongs to the removed class.
+            if len > 1 {
+                input.skip_bytes((len - 1) as usize)?;
+            }
             continue;
-        }
-        // The source skips len - 1 bytes for a missing provider; in particular,
-        // it never reads a network ID out of a removed class's opaque payload.
-        let mut chunk = Reads::new(bytes.as_slice());
-        let saved_id = if decoded.version >= 6 {
-            Some(chunk.read_i32()?)
+        };
+        let saved_id = if version >= 6 {
+            Some(input.read_i32()?)
         } else {
             None
         };
         let entity = if matches!(class, 10 | 13 | 14 | 15) {
             DecodedEntity::World(world_entity_save::read_entity_with_id(
-                &mut chunk,
+                input,
                 class,
                 saved_id,
                 &mut logic.world,
@@ -212,42 +136,30 @@ pub fn install_entities(
                 &mut |kind, id| header.map_id(registry, kind, id),
             )?)
         } else {
-            let fresh_id = entity_group::next_id();
-            let id = if let Some(id) = saved_id {
-                entity_group::check_next_id(id);
-                id
-            } else {
-                fresh_id
-            };
-            let (unit, controller) =
-                with_entity_reader(logic, registry, header, services, |reader| {
-                    reader.read_unit(&mut chunk, class, id)
-                })?;
-            DecodedEntity::Unit(unit, controller)
+            let reference = with_entity_reader(logic, registry, header, services, |reader| {
+                reader.read_unit(input, class, saved_id)
+            })?;
+            DecodedEntity::Unit(reference)
         };
-        if chunk.position() as usize != bytes.len() {
-            return Err(invalid(format!(
-                "entity class {class} read length {} / {}",
-                chunk.position(),
-                bytes.len()
-            )));
-        }
         if let DecodedEntity::World(entity) = &entity {
             if let Some((class, tile, identity)) = entity.tile_registration() {
                 tile_registrations.insert((class, tile), identity);
             }
         }
-        let id = entity.id();
         // ShortChunkSaveVersion adds immediately, even for repeated IDs.
-        // Only the 32-bit chunk format defers duplicates for reassignment.
-        if decoded.version >= 10 && !used.insert(id) {
+        // The later format compares the stream ID, not an ID changed by a listener.
+        if let Some(id) = saved_id.filter(|id| version >= 10 && !used.insert(*id)) {
+            crate::arc::util::log::warn!(
+                "Duplicate entity ID in save: {id} ({})",
+                entity.description(logic)
+            );
             reassign.push(entity);
         } else {
             install_entity(logic, entity, services)?;
         }
     }
     for mut entity in reassign {
-        entity.set_id(entity_group::next_id());
+        entity.set_id(logic, entity_group::next_id());
         install_entity(logic, entity, services)?;
     }
     // add() occurs later for duplicate IDs; the tile index follows read order,
@@ -263,7 +175,7 @@ pub fn install_entities(
             _ => unreachable!(),
         }
     }
-    if decoded.version >= 6 {
+    if version >= 6 {
         let group = logic.units.unit_group.clone();
         group.begin_update();
         while let Some(reference) = group.next_update() {
@@ -282,7 +194,7 @@ pub fn install_entities(
         // Versions 6–9 traverse Groups.build. From version 10 the original
         // save context holds the exact objects created while reading the map.
         let group_buildings: Vec<_>;
-        let read_buildings = if decoded.version < 10 {
+        let read_buildings = if version < 10 {
             group_buildings = logic
                 .world
                 .building_group
@@ -315,28 +227,10 @@ fn install_entity(
 ) -> io::Result<()> {
     match entity {
         DecodedEntity::World(entity) => entity.install(&mut logic.world, &mut logic.weather),
-        DecodedEntity::Unit(unit, mut controller) => {
-            if let Some(state) = &mut controller {
-                state.set_unit(unit.id);
-            }
-            let mut frame = UnitFrameContext {
-                state: &mut logic.state,
-                paths: &mut logic.pathfinder,
-                fog: &mut logic.fog,
-                players: &mut logic.players,
-                effects: &mut logic.effects,
-                spawner: &mut logic.spawner,
-                unit_physics: &mut logic.physics,
-                services,
-            };
-            logic.units.add(
-                unit,
-                controller.map(Box::new),
-                &mut crate::entities::unit_creation::UnitCreateContext {
-                    world: &mut logic.world,
-                    frame: &mut frame,
-                },
-            )?;
+        DecodedEntity::Unit(reference) => {
+            logic.with_frame(services, |world, units, _, frame| {
+                units.add_retained(&reference, &mut UnitCreateContext { world, frame })
+            })?;
         }
     }
     Ok(())
@@ -393,28 +287,47 @@ fn class_named(logic: &Logic, registry: &ContentRegistry, name: &str) -> Option<
     }
 }
 
-/// Entity IDs retained in the Java class-id table after their entities stopped
-/// participating in `Groups.all`. They can still occur in old saves; their
-/// chunk has already been isolated by `save_legacy::read_entities`, so the
-/// compatible action is to discard it and continue with the next record.
-fn skipped_legacy_class(class: u8) -> bool {
-    matches!(class, 6 | 7 | 8 | 9 | 11 | 12 | 28 | 34 | 35 | 42)
-}
-
 enum DecodedEntity {
-    Unit(Unit, Option<crate::ai::types::ControllerState>),
+    Unit(UnitRef),
     World(DecodedWorldEntity),
 }
 impl DecodedEntity {
-    fn id(&self) -> EntityId {
+    fn description(&self, logic: &Logic) -> String {
         match self {
-            Self::Unit(unit, _) => unit.id,
-            Self::World(entity) => entity.id(),
+            Self::Unit(reference) => {
+                let unit = logic.units.resolve_ref(&logic.world, reference, None);
+                format!(
+                    "Unit#{}:{} ({}, {})",
+                    unit.id,
+                    logic.units.unit_type(unit.type_id).name,
+                    float_to_java_string(unit.x),
+                    float_to_java_string(unit.y),
+                )
+            }
+            Self::World(entity) => {
+                let name = match entity {
+                    DecodedWorldEntity::Fire(_) => "Fire",
+                    DecodedWorldEntity::Puddle(_) => "Puddle",
+                    DecodedWorldEntity::Weather(_) => "WeatherState",
+                    DecodedWorldEntity::LaunchPayload(_) => "LaunchPayload",
+                };
+                format!("{name}#{}", entity.id())
+            }
         }
     }
-    fn set_id(&mut self, id: EntityId) {
+    fn set_id(&mut self, logic: &mut Logic, id: EntityId) {
         match self {
-            Self::Unit(unit, _) => unit.set_id(id),
+            Self::Unit(reference) => {
+                logic
+                    .units
+                    .resolve_ref_mut(&mut logic.world, reference, None)
+                    .set_id(id);
+                if let Some(controller) =
+                    logic.units.controller_ref_mut(&mut logic.world, reference, None)
+                {
+                    controller.set_unit(id);
+                }
+            }
             Self::World(entity) => entity.set_id(id),
         }
     }

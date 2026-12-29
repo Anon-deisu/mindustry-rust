@@ -1,0 +1,411 @@
+// Source: core/src/mindustry/mod/Mod.java
+// Source: core/src/mindustry/mod/Plugin.java
+// Source: core/src/mindustry/mod/Mods.java
+//! The JNI host owns Java class loaders and global references. Mods owns their
+//! game lifetime and the ordered callbacks into the Rust command registries.
+mod content;
+
+use super::{LoadedMod, Mods};
+use crate::{
+    arc::{settings::Settings, util::log},
+    core::Version,
+};
+use mindustry_jvm_host::JavaHost;
+pub use mindustry_jvm_host::{CallbackId, CommandInfo, HostAction, PlayerRef};
+use std::{cell::RefCell, io, path::Path, rc::Rc};
+
+pub fn java_log(level: &str, text: &str) {
+    let level = match level {
+        "debug" => log::Level::Debug,
+        "info" => log::Level::Info,
+        "warn" => log::Level::Warn,
+        "err" => log::Level::Error,
+        _ => log::Level::None,
+    };
+    log::log(level, format_args!("{text}"));
+}
+
+// Before the network module exists, Call.sendMessage has only the local log
+// as its recipient. Command registration runs later with a live handler.
+fn before_network(actions: Vec<HostAction>) -> io::Result<()> {
+    for action in actions {
+        match action {
+            HostAction::Log { level, text } => java_log(&level, &text),
+            HostAction::SendMessage { player: None, text } => log::info!("{text}"),
+            other => {
+                return Err(io::Error::other(format!(
+                    "No command or player owner for {other:?}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+struct Binding {
+    owner: u64,
+    client: bool,
+    text: String,
+    callback: CallbackId,
+}
+
+struct Provider {
+    host: JavaHost,
+    bindings: RefCell<Vec<Binding>>,
+}
+
+/// A command runner may keep this handle after registration. It does not
+/// keep an individual mod loaded: removal closes that mod's loader.
+#[derive(Clone)]
+pub struct JavaModProvider(Rc<Provider>);
+
+impl JavaModProvider {
+    fn new() -> io::Result<Self> {
+        Ok(Self(Rc::new(Provider {
+            host: JavaHost::new()?,
+            bindings: RefCell::new(Vec::new()),
+        })))
+    }
+
+    fn remember(&self, owner: u64, actions: &[HostAction]) {
+        for action in actions {
+            match action {
+                HostAction::Register {
+                    client,
+                    command,
+                    callback,
+                } => {
+                    let mut bindings = self.0.bindings.borrow_mut();
+                    bindings.retain(|b| b.client != *client || b.text != command.text);
+                    bindings.push(Binding {
+                        owner,
+                        client: *client,
+                        text: command.text.clone(),
+                        callback: *callback,
+                    });
+                }
+                HostAction::Remove { client, text } => {
+                    self.0
+                        .bindings
+                        .borrow_mut()
+                        .retain(|b| b.client != *client || b.text != *text);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn run_command(
+        &self,
+        callback: CallbackId,
+        args: &[&str],
+        player: Option<&PlayerRef>,
+    ) -> Result<Vec<HostAction>, String> {
+        let actions = self
+            .0
+            .host
+            .run_command(callback, args, player)
+            .map_err(|e| e.to_string())?;
+        let owner = self
+            .0
+            .bindings
+            .borrow()
+            .iter()
+            .find(|binding| binding.callback == callback)
+            .map(|binding| binding.owner);
+        if let Some(owner) = owner {
+            self.remember(owner, &actions);
+        }
+        Ok(actions)
+    }
+
+    pub fn java_version(&self) -> io::Result<String> {
+        self.0.host.java_version()
+    }
+
+    pub fn run_client_command(
+        &self,
+        callback: CallbackId,
+        args: &[&str],
+        player: &PlayerRef,
+    ) -> Result<Vec<HostAction>, String> {
+        self.run_command(callback, args, Some(player))
+    }
+
+    pub fn fire_event(
+        &self,
+        name: &str,
+        player: Option<&PlayerRef>,
+    ) -> Result<Vec<HostAction>, String> {
+        self.0
+            .host
+            .fire_event(name, player)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn release_player(&self, identity: usize) -> Result<(), String> {
+        self.0
+            .host
+            .release_player(identity)
+            .map_err(|e| e.to_string())
+    }
+}
+
+struct Mod {
+    name: String,
+    instance: u64,
+}
+
+pub(super) struct JavaMods {
+    version: Version,
+    failed_to_launch: bool,
+    provider: Option<JavaModProvider>,
+    loaded: Vec<Mod>,
+    unloaded: Vec<HostAction>,
+}
+
+impl JavaMods {
+    pub(super) fn new() -> Self {
+        Self {
+            version: Version::custom(),
+            failed_to_launch: false,
+            provider: None,
+            loaded: Vec::new(),
+            unloaded: Vec::new(),
+        }
+    }
+
+    pub(super) fn begin_load(
+        &mut self,
+        version: &Version,
+        failed_to_launch: bool,
+    ) -> io::Result<()> {
+        while let Some(last) = self.loaded.last() {
+            self.unload(&last.name.clone())?;
+        }
+        self.version = version.clone();
+        self.failed_to_launch = failed_to_launch;
+        Ok(())
+    }
+
+    pub(super) fn load(
+        &mut self,
+        loaded: &mut LoadedMod,
+        directory: &Path,
+        settings: &Settings,
+        headless: bool,
+        skip_mod_code: bool,
+    ) -> io::Result<()> {
+        let Some(main) = loaded.java_entrypoint.take() else {
+            return Ok(());
+        };
+        // loadMod's code gate is intentionally stricter than isSupported:
+        // headless bypasses only the minimum Java API major.
+        if skip_mod_code
+            || (self.failed_to_launch && settings.get_bool_or("modcrashdisable", true))
+            || !loaded.should_be_enabled(settings)
+            || !self
+                .version
+                .is_at_least(loaded.meta.min_game_version.as_deref())
+            || (!headless && loaded.meta.min_major() < 154 && !loaded.meta.legacy_compatible)
+            || loaded.meta.is_blacklisted()
+            || !loaded.enabled()
+        {
+            return Ok(());
+        }
+        if cfg!(target_os = "ios") {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Java class mods are not supported on iOS.",
+            ));
+        }
+        if self.provider.is_none() {
+            self.provider = Some(JavaModProvider::new()?);
+        }
+        let provider = self.provider.as_ref().unwrap();
+        let folder = std::path::absolute(directory.join(loaded.meta.name.as_ref().unwrap()))?;
+        let class = provider
+            .0
+            .host
+            .load(&loaded.name, &loaded.file, &main, &folder)?;
+        if let Err(error) = before_network(class.actions) {
+            provider.0.host.unload(class.instance)?;
+            return Err(error);
+        }
+        // Plugin extends Mod and is always hidden, irrespective of metadata.
+        loaded.meta.hidden |= class.plugin;
+        loaded.java_entrypoint = Some(main);
+        self.loaded.push(Mod {
+            name: loaded.name.clone(),
+            instance: class.instance,
+        });
+        Ok(())
+    }
+
+    pub(super) fn unload(&mut self, name: &str) -> io::Result<()> {
+        let Some(index) = self.loaded.iter().position(|class| class.name == name) else {
+            return Ok(());
+        };
+        let instance = self.loaded[index].instance;
+        let provider = self.provider.as_ref().unwrap();
+        provider.0.host.unload(instance)?;
+        self.loaded.remove(index);
+        provider.0.bindings.borrow_mut().retain(|binding| {
+            if binding.owner == instance {
+                self.unloaded.push(HostAction::Remove {
+                    client: binding.client,
+                    text: binding.text.clone(),
+                });
+                false
+            } else {
+                true
+            }
+        });
+        Ok(())
+    }
+}
+
+impl Drop for JavaMods {
+    fn drop(&mut self) {
+        if let Some(provider) = &self.provider {
+            for class in self.loaded.iter().rev() {
+                if let Err(error) = provider.0.host.unload(class.instance) {
+                    log::error!("Error closing mod {}: {error}", class.name);
+                }
+            }
+        }
+    }
+}
+
+impl Mods {
+    pub fn java_provider(&self) -> Option<JavaModProvider> {
+        self.java.provider.clone()
+    }
+
+    pub fn take_unloaded_java_actions(&mut self) -> Vec<HostAction> {
+        std::mem::take(&mut self.java.unloaded)
+    }
+
+    fn each_class(
+        &self,
+        mut invoke: impl FnMut(&JavaHost, u64, &LoadedMod) -> io::Result<Vec<HostAction>>,
+    ) -> Result<Vec<HostAction>, String> {
+        let Some(provider) = &self.java.provider else {
+            return Ok(Vec::new());
+        };
+        let mut actions = Vec::new();
+        for loaded in self.ordered_mods() {
+            let Some(class) = self
+                .java
+                .loaded
+                .iter()
+                .find(|class| class.name == loaded.name)
+            else {
+                continue;
+            };
+            let result = invoke(&provider.0.host, class.instance, loaded).map_err(|error| {
+                format!(
+                    "Error loading mod {}: {error}",
+                    loaded.meta.name.as_deref().unwrap()
+                )
+            })?;
+            provider.remember(class.instance, &result);
+            actions.extend(result);
+        }
+        Ok(actions)
+    }
+
+    pub fn init(&self) -> Result<Vec<HostAction>, String> {
+        self.each_class(|host, instance, _| host.init(instance))
+    }
+
+    pub fn pack_java_sprites(&self, loaded: &LoadedMod) -> io::Result<()> {
+        if let Some(class) = self
+            .java
+            .loaded
+            .iter()
+            .find(|class| class.name == loaded.name)
+        {
+            let host = &self.java.provider.as_ref().unwrap().0.host;
+            before_network(host.pack_sprites(class.instance)?)?;
+        }
+        Ok(())
+    }
+
+    fn register_java_commands(
+        &self,
+        client: bool,
+        commands: &[CommandInfo],
+    ) -> Result<Vec<HostAction>, String> {
+        let mut commands = commands.to_vec();
+        self.each_class(|host, instance, _| {
+            let actions = if client {
+                host.register_client_commands(instance, &commands)?
+            } else {
+                host.register_server_commands(instance, &commands)?
+            };
+            // Each next mod sees the changes made to the same CommandHandler.
+            for action in &actions {
+                match action {
+                    HostAction::Register {
+                        client: target,
+                        command,
+                        ..
+                    } if *target == client => {
+                        commands.retain(|entry| entry.text != command.text);
+                        commands.push(command.clone());
+                    }
+                    HostAction::Remove {
+                        client: target,
+                        text,
+                    } if *target == client => {
+                        commands.retain(|entry| entry.text != *text);
+                    }
+                    _ => {}
+                }
+            }
+            Ok(actions)
+        })
+    }
+
+    pub fn register_server_commands(
+        &self,
+        commands: &[CommandInfo],
+    ) -> Result<Vec<HostAction>, String> {
+        self.register_java_commands(false, commands)
+    }
+
+    pub fn register_client_commands(
+        &self,
+        commands: &[CommandInfo],
+    ) -> Result<Vec<HostAction>, String> {
+        self.register_java_commands(true, commands)
+    }
+
+    pub fn run_server_command(
+        &self,
+        callback: CallbackId,
+        args: &[&str],
+    ) -> Result<Vec<HostAction>, String> {
+        self.java
+            .provider
+            .as_ref()
+            .unwrap()
+            .run_command(callback, args, None)
+    }
+
+    pub fn fire_java_event(
+        &self,
+        name: &str,
+        player: Option<&PlayerRef>,
+    ) -> Result<Vec<HostAction>, String> {
+        match &self.java.provider {
+            Some(provider) => provider.fire_event(name, player),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    pub fn fire_java_load_event(&self, name: &str) -> io::Result<()> {
+        before_network(self.fire_java_event(name, None).map_err(io::Error::other)?)
+    }
+}

@@ -4,6 +4,7 @@ use super::{
     map_objectives_canvas::{CanvasCommand, MapObjectivesCanvas},
 };
 use crate::{
+    arc::scene::ui::scroll_pane::ScrollPane,
     arc::scene::ui::text_field::{TextFieldCommand, TextFieldInput, TextFieldKey},
     content::ContentRegistry,
     game::map_objectives::{MapObjective, MapObjectives, ObjectiveMembership, ObjectiveRef},
@@ -76,8 +77,8 @@ pub struct MapObjectivesDialog {
     commit_target: Option<ObjectiveMembership>,
     clipboard_available: bool,
     mobile: bool,
-    add_scroll: f32,
-    add_scroll_drag: Option<(f32, f32)>,
+    add_scroll: ScrollPane,
+    add_table: Bounds,
 }
 impl Default for MapObjectivesDialog {
     fn default() -> Self {
@@ -93,8 +94,8 @@ impl Default for MapObjectivesDialog {
             commit_target: None,
             clipboard_available: false,
             mobile: false,
-            add_scroll: 0.0,
-            add_scroll_drag: None,
+            add_scroll: ScrollPane::default(),
+            add_table: Bounds::default(),
         }
     }
 }
@@ -105,8 +106,7 @@ impl MapObjectivesDialog {
 
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
-        self.add_scroll_drag = None;
-        self.add_scroll = self.add_scroll.clamp(0.0, self.max_add_scroll());
+        self.add_scroll.cancel();
         self.canvas.resize(width, height, scale);
         self.fields.resize(width, height, scale);
     }
@@ -189,44 +189,22 @@ impl MapObjectivesDialog {
         }
         Ok(())
     }
-    fn add_pane(&self) -> Bounds {
+    fn layout_add_pane(&mut self, styles: &Styles, assets: &impl MenuAssetSource, delta: f32) {
         let s = self.frame.scale;
-        let width = (599.0 * s).min((self.frame.width - 40.0 * s).max(0.0));
-        let height = (TYPES.len().div_ceil(3) as f32 * 56.0 * s)
-            .min((self.frame.height - 150.0 * s).max(0.0));
-        Bounds::new(
+        let content = [599.0 * s, TYPES.len().div_ceil(3) as f32 * 56.0 * s];
+        self.add_scroll
+            .set_style(styles.get("defaultPane"), assets, s);
+        self.add_scroll.set_scrolling_disabled(true, false);
+        self.add_scroll.act(delta / 60.0);
+        let width = self.add_scroll.preferred_size(content)[0].min(self.frame.width - 40.0 * s);
+        let height = content[1].min(self.frame.height - 150.0 * s);
+        let bounds = Bounds::new(
             (self.frame.width - width) / 2.0,
             80.0 * s + (self.frame.height - 150.0 * s - height) / 2.0,
             width,
             height,
-        )
-    }
-    fn max_add_scroll(&self) -> f32 {
-        (TYPES.len().div_ceil(3) as f32 * 56.0 * self.frame.scale - self.add_pane().height).max(0.0)
-    }
-    fn add_scrollbar(&self) -> Option<(Bounds, Bounds)> {
-        let pane = self.add_pane();
-        let content = TYPES.len().div_ceil(3) as f32 * 56.0 * self.frame.scale;
-        if content <= pane.height {
-            return None;
-        }
-        let track = Bounds::new(
-            pane.x + pane.width - 8.0 * self.frame.scale,
-            pane.y,
-            8.0 * self.frame.scale,
-            pane.height,
         );
-        let length = pane.height * pane.height / content;
-        let offset = self.add_scroll / content * pane.height;
-        Some((
-            track,
-            Bounds::new(
-                track.x,
-                pane.y + pane.height - length - offset,
-                track.width,
-                length,
-            ),
-        ))
+        self.add_table = self.add_scroll.layout(bounds, content);
     }
     fn menu_bounds(&self) -> Bounds {
         self.frame.center(312.0, 354.0)
@@ -305,13 +283,13 @@ impl MapObjectivesDialog {
                 }
             }
             Page::Add => {
-                let pane = self.add_pane();
+                let pane = self.add_table;
                 for i in 0..TYPES.len() {
                     buttons.push((
                         Hit::Type(i),
                         Bounds::new(
                             pane.x + (i % 3) as f32 * 195.0 * s,
-                            pane.y + pane.height + self.add_scroll - (i / 3 + 1) as f32 * 56.0 * s,
+                            pane.y + pane.height - (i / 3 + 1) as f32 * 56.0 * s,
                             195.0 * s,
                             56.0 * s,
                         ),
@@ -398,6 +376,9 @@ impl MapObjectivesDialog {
         active: bool,
     ) {
         use crate::ui::fonts::{icon_code, icon_font};
+        if enabled && active && !self.fields.shown {
+            list.cursor_hit(bounds.rect(), crate::ui::fonts::Cursor::Hand);
+        }
         let style_name = match hit {
             Hit::Type(_) => "flatt",
             Hit::Copy | Hit::Paste | Hit::Clear => "cleart",
@@ -531,7 +512,9 @@ impl MapObjectivesDialog {
         }
         list.color = rgba(0x00000080);
         list.rect(0.0, 0.0, self.frame.width, self.frame.height);
-        self.canvas.draw(list, bundle, styles, metrics, delta, time);
+        let active = self.accepts_shortcuts();
+        self.canvas
+            .draw(list, bundle, styles, metrics, active, time);
         let s = self.frame.scale;
         list.color = styles.get("defaultDialog").color("titleFontColor").unwrap();
         list.text(
@@ -557,7 +540,7 @@ impl MapObjectivesDialog {
                 }
             }
             Page::Add => {
-                self.add_scroll = self.add_scroll.clamp(0.0, self.max_add_scroll());
+                self.layout_add_pane(styles, assets, delta);
                 self.draw_panel(
                     list,
                     bundle,
@@ -565,10 +548,10 @@ impl MapObjectivesDialog {
                     Bounds::new(0.0, 0.0, self.frame.width, self.frame.height),
                     "@add",
                 );
-                let pane = self.add_pane();
+                let pane = self.add_scroll.area;
                 list.color = WHITE;
-                list.nine_patch("button", pane.rect(), s);
                 list.push_clip(pane.rect());
+                list.nine_patch("button", self.add_table.rect(), s);
                 for (hit, bounds, text, enabled) in self
                     .buttons()
                     .into_iter()
@@ -588,18 +571,8 @@ impl MapObjectivesDialog {
                     );
                 }
                 list.pop_clip();
-                if let Some((track, knob)) = self.add_scrollbar() {
-                    styles
-                        .get("defaultPane")
-                        .drawable("vScroll")
-                        .unwrap()
-                        .draw(list, track, s, 1.0);
-                    styles
-                        .get("defaultPane")
-                        .drawable("vScrollKnob")
-                        .unwrap()
-                        .draw(list, knob, s, 1.0);
-                }
+                self.add_scroll
+                    .draw_bars(list, styles.get("defaultPane"), s, WHITE);
                 let (hit, bounds, text, enabled) = self.buttons().pop().unwrap();
                 self.draw_button(
                     list, bundle, styles, metrics, assets, hit, bounds, text, enabled, true,
@@ -667,52 +640,20 @@ impl MapObjectivesDialog {
         if let UiInput::PointerMoved { x, y } = event {
             self.frame.pointer = [x, y];
         }
-        if self.page != Page::Add {
-            self.add_scroll_drag = None;
-        }
-        if let Some((start_y, start_scroll)) = self.add_scroll_drag {
-            match event {
-                UiInput::PointerMoved { y, .. } => {
-                    let (track, knob) = self.add_scrollbar().unwrap();
-                    self.add_scroll = (start_scroll
-                        + (start_y - y) / (track.height - knob.height) * self.max_add_scroll())
-                    .clamp(0.0, self.max_add_scroll());
+        if self.page == Page::Add {
+            let pointer = self.frame.pointer;
+            let captured = match event {
+                UiInput::PointerMoved { .. } => self.add_scroll.drag(pointer),
+                UiInput::PointerDown => self.add_scroll.press(pointer, true),
+                UiInput::PointerUp => self.add_scroll.release(pointer),
+                UiInput::Scroll { amount } => {
+                    self.add_scroll.wheel(0.0, amount);
                     return Ok(Vec::new());
                 }
-                UiInput::PointerUp => {
-                    self.add_scroll_drag = None;
-                    return Ok(Vec::new());
-                }
-                _ => {}
-            }
-        }
-        if self.page == Page::Add && event == UiInput::PointerDown {
-            if let Some((track, knob)) = self.add_scrollbar() {
-                if track.contains(self.frame.pointer[0], self.frame.pointer[1]) {
-                    if knob.contains(self.frame.pointer[0], self.frame.pointer[1]) {
-                        self.add_scroll_drag = Some((self.frame.pointer[1], self.add_scroll));
-                    } else {
-                        let step = if self.frame.pointer[1] < knob.y {
-                            track.height
-                        } else {
-                            -track.height
-                        };
-                        self.add_scroll =
-                            (self.add_scroll + step).clamp(0.0, self.max_add_scroll());
-                    }
-                    self.pressed = None;
-                    return Ok(Vec::new());
-                }
-            }
-        }
-        if let UiInput::Scroll { amount } = &event {
-            if self.page == Page::Add
-                && self
-                    .add_pane()
-                    .contains(self.frame.pointer[0], self.frame.pointer[1])
-            {
-                self.add_scroll = (self.add_scroll + amount * 40.0 * self.frame.scale)
-                    .clamp(0.0, self.max_add_scroll());
+                _ => false,
+            };
+            if captured {
+                self.pressed = None;
                 return Ok(Vec::new());
             }
         }
@@ -757,7 +698,8 @@ impl MapObjectivesDialog {
                     && r.contains(self.frame.pointer[0], self.frame.pointer[1])
                     && (!matches!(hit, Hit::Type(_))
                         || self
-                            .add_pane()
+                            .add_scroll
+                            .area
                             .contains(self.frame.pointer[0], self.frame.pointer[1]))
             })
             .map(|(hit, _, _, _)| hit);
@@ -805,7 +747,7 @@ impl MapObjectivesDialog {
                 vec![MapObjectivesCommand::Closed]
             }
             Hit::Add => {
-                self.add_scroll = 0.;
+                self.add_scroll = ScrollPane::default();
                 self.page = Page::Add;
                 Vec::new()
             }

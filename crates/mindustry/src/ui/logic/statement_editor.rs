@@ -308,13 +308,18 @@ pub fn fields(statement: &LStatement) -> Vec<StatementField> {
         "jump" if f[1] == "always" => vec![(1, "if")],
         "jump" => vec![(2, "if"), (1, "op"), (3, "compare")],
         "op" => {
-            let mut fields = vec![(1, "result"), (2, "a"), (0, "op")];
-            if !LogicOp::from_name(&f[0]).unwrap().unary() {
-                fields.push((3, "b"));
+            let op = LogicOp::from_name(&f[0]).unwrap();
+            if op.unary() {
+                vec![(1, "result"), (0, "op"), (2, "a")]
+            } else if op.func() {
+                vec![(1, "result"), (0, "op"), (2, "a"), (3, "b")]
+            } else {
+                vec![(1, "result"), (2, "a"), (0, "op"), (3, "b")]
             }
-            fields
         }
-        "select" if f[1] == "always" => vec![(0, "result"), (1, "if"), (4, "a"), (5, "b")],
+        "select" if f[1] == "always" => vec![(0, "result"), (1, "if"), (4, "then"), (5, "else")],
+        "select" => vec![(0, "result"), (2, "if"), (1, "op"), (3, "compare"), (4, "then"), (5, "else")],
+        "lookup" => vec![(1, "result"), (0, "type"), (2, "id")],
         "printchar" => vec![(0, "char")],
         "sensor" => vec![(0, "to"), (2, "type"), (1, "in")],
         "control" => {
@@ -407,14 +412,14 @@ pub fn fields(statement: &LStatement) -> Vec<StatementField> {
             }
             fields
         }
-        "uradar" => vec![
-            (0, "target1"),
-            (1, "target2"),
-            (2, "target3"),
-            (3, "sort"),
-            (5, "order"),
-            (6, "result"),
-        ],
+        "radar" | "uradar" => {
+            let mut fields = vec![(6, "result")];
+            if statement.opcode == "radar" {
+                fields.push((4, "from"));
+            }
+            fields.extend([(0, "target1"), (1, "target2"), (2, "target3"), (5, "order"), (3, "sort")]);
+            fields
+        }
         "query" if f[0] == "circle" => vec![
             (0, "shape"),
             (1, "type"),
@@ -423,7 +428,19 @@ pub fn fields(statement: &LStatement) -> Vec<StatementField> {
             (4, "y"),
             (5, "radius"),
         ],
-        "setblock" if f[0] != "block" => vec![(0, "layer"), (1, "block"), (2, "x"), (3, "y")],
+        "query" => vec![(0, "shape"), (1, "type"), (2, "team"), (3, "x"), (4, "y"), (5, "width"), (6, "height")],
+        "getblock" => vec![(1, " ="), (0, "layer"), (2, "x"), (3, "y")],
+        "setblock" => {
+            let mut fields = vec![(0, "layer"), (2, "x"), (3, "y"), (1, "block")];
+            if f[0] == "block" {
+                fields.extend([(4, "team"), (5, "rotation")]);
+            }
+            fields
+        }
+        "spawn" => vec![(5, "-spawn"), (0, "type"), (1, "x"), (2, "y"), (4, "team"), (3, "angle"), (6, "effect")],
+        "spawnwave" => vec![(2, "natural"), (0, "x"), (1, "y")],
+        "clientdata" => vec![(1, "value"), (0, "channel"), (2, "reliable")],
+        "setrate" => vec![(0, "ipt = ")],
         "status" if f[0] == "true" => vec![(0, "clear"), (1, "effect"), (2, "target")],
         "status" => vec![(0, "clear"), (1, "effect"), (2, "target"), (3, "seconds")],
         "playsound" if f[0] == "true" => vec![
@@ -444,6 +461,7 @@ pub fn fields(statement: &LStatement) -> Vec<StatementField> {
             (7, "limit"),
         ],
         "message" if f[0] == "notify" || f[0] == "mission" => vec![(0, "type"), (2, "success")],
+        "message" => vec![(0, "type"), (1, "duration"), (2, "success")],
         "cutscene" => {
             let labels: &[&str] = match f[0].as_str() {
                 "active" | "getHud" => &["result"],

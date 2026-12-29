@@ -1,29 +1,31 @@
 // Source: core/src/mindustry/type/StatusEffect.java
 use crate::world::meta::{Stat, StatUnit, StatValue, Stats};
 use crate::{
-    ContentId, TeamId,
+    ContentId,
     arc::{
         graphics::Color,
         math::{Mathf, Rand},
     },
     ctype::{ContentType, UnlockableContent},
-    entities::units::StatusEntry,
+    entities::units::StatusEntryRef,
     game::event_type::Trigger,
 };
-use std::collections::{HashMap, HashSet};
+use std::{collections::{HashMap, HashSet}, io};
 
 pub trait StatusTarget {
-    fn damage_continuous_pierce(&mut self, amount: f32, delta: f32);
-    fn damage_pierce(&mut self, amount: f32);
-    fn damage(&mut self, amount: f32);
+    fn definition(&self, id: ContentId) -> &StatusEffect;
+    fn random(&mut self) -> &mut Rand;
+    fn damage_continuous_pierce(&mut self, amount: f32, delta: f32) -> io::Result<()>;
+    fn damage_pierce(&mut self, amount: f32) -> io::Result<()>;
+    fn damage(&mut self, amount: f32) -> io::Result<()>;
     fn heal(&mut self, amount: f32);
     fn position(&self) -> (f32, f32);
     fn hit_size(&self) -> f32;
     fn bounds(&self) -> f32;
-    fn team(&self) -> TeamId;
+    fn on_wave_team(&self) -> bool;
     fn in_fog_to_player(&self) -> bool;
     fn emit_effect(&mut self, effect: &str, x: f32, y: f32, color: Color, parentize: bool);
-    fn trigger(&mut self, trigger: Trigger);
+    fn trigger(&mut self, trigger: Trigger) -> io::Result<()>;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -235,66 +237,82 @@ impl StatusEffect {
         self.trans(other.id, StatusTransition::Opposite);
         other.trans(self.id, StatusTransition::Opposite);
     }
+    /// Keep the selected entry, not a borrow of the unit's status list, across
+    /// damage. UnitDeath and its listeners run before the next interval/effect.
     pub fn update(
-        &self,
         unit: &mut impl StatusTarget,
-        entry: &mut StatusEntry,
+        entry: &StatusEntryRef,
         delta: f32,
         headless: bool,
-        random: &mut Rand,
-    ) {
-        if self.damage > 0.0 {
-            unit.damage_continuous_pierce(self.damage, delta);
-        } else if self.damage < 0.0 {
-            unit.heal(-self.damage * delta);
+    ) -> io::Result<()> {
+        let id = entry.borrow().effect;
+        let damage = unit.definition(id).damage;
+        if damage > 0.0 {
+            unit.damage_continuous_pierce(damage, delta)?;
+        } else if damage < 0.0 {
+            unit.heal(-damage * delta);
         }
-        if self.interval_damage_time > 0.0 {
+        let interval = unit.definition(id).interval_damage_time;
+        if interval > 0.0 {
+            let mut entry = entry.borrow_mut();
             entry.damage_time += delta;
-            if entry.damage_time >= self.interval_damage_time {
-                entry.damage_time %= self.interval_damage_time;
-                if self.interval_damage_pierce {
-                    unit.damage_pierce(self.interval_damage);
+            if entry.damage_time >= interval {
+                entry.damage_time %= interval;
+                drop(entry);
+                let effect = unit.definition(id);
+                let amount = effect.interval_damage;
+                if effect.interval_damage_pierce {
+                    unit.damage_pierce(amount)?;
                 } else {
-                    unit.damage(self.interval_damage);
+                    unit.damage(amount)?;
                 }
             }
         }
+        let chance = unit.definition(id).effect_chance;
         if !headless
-            && self.effect != "none"
-            && Mathf::chance_delta(random, self.effect_chance as f64, delta)
+            && unit.definition(id).effect != "none"
+            && Mathf::chance_delta(unit.random(), chance as f64, delta)
             && !unit.in_fog_to_player()
         {
-            // Mathf.range(hitSize / 2) supplies Vec2.rnd with a signed, random radius.
-            let length = random.range(unit.hit_size() / 2.0);
-            let angle = random.random(0.0, Mathf::PI2);
+            let radius = unit.hit_size() / 2.0;
+            let length = unit.random().random(-radius, radius);
+            let angle = unit.random().random(0.0, Mathf::PI2);
             let (x, y) = unit.position();
+            let effect = unit.definition(id);
+            let (name, color, parentize) = (
+                effect.effect.clone(),
+                effect.color,
+                effect.parentize_effect,
+            );
             unit.emit_effect(
-                &self.effect,
+                &name,
                 x + Mathf::cos(angle) * length,
                 y + Mathf::sin(angle) * length,
-                self.color,
-                self.parentize_effect,
+                color,
+                parentize,
             );
         }
+        Ok(())
     }
+
     pub fn apply_transition(
-        &self,
         unit: &mut impl StatusTarget,
         to: ContentId,
-        entry: &mut StatusEntry,
+        entry: &StatusEntryRef,
         time: f32,
-        wave_team: TeamId,
-        random: &mut Rand,
-    ) -> bool {
-        let Some(transition) = self.transitions.get(&to) else {
-            return false;
+    ) -> io::Result<bool> {
+        let id = entry.borrow().effect;
+        let effect = unit.definition(id);
+        let Some(&transition) = effect.transitions.get(&to) else {
+            return Ok(false);
         };
-        match *transition {
+        let damage = effect.transition_damage;
+        match transition {
             StatusTransition::Opposite => {
+                let mut entry = entry.borrow_mut();
                 entry.time -= time * 0.5;
                 if entry.time <= 0.0 {
-                    entry.time = time;
-                    entry.effect = to;
+                    entry.set(to, time);
                 }
             }
             StatusTransition::Damage {
@@ -302,50 +320,44 @@ impl StatusEffect {
                 piercing,
                 wave_trigger,
             } => {
-                let amount = amount.value(self.transition_damage);
+                let amount = amount.value(damage);
                 if piercing {
-                    unit.damage_pierce(amount);
+                    unit.damage_pierce(amount)?;
                 } else {
-                    unit.damage(amount);
+                    unit.damage(amount)?;
                 }
-                if unit.team() == wave_team {
-                    if let Some(trigger) = wave_trigger {
-                        unit.trigger(trigger);
-                    }
+                if let Some(trigger) = wave_trigger
+                    && unit.on_wave_team()
+                {
+                    unit.trigger(trigger)?;
                 }
             }
             StatusTransition::Burning {
                 amount,
                 duration_cap,
             } => {
-                unit.damage_pierce(amount.value(self.transition_damage));
+                unit.damage_pierce(amount.value(damage))?;
                 let (x, y) = unit.position();
-                let half_bounds = unit.bounds() / 2.0;
-                unit.emit_effect(
-                    "burning",
-                    x + random.range(half_bounds),
-                    y + random.range(half_bounds),
-                    Color::WHITE,
-                    false,
-                );
-                entry.set(self.id, (time + entry.time).min(duration_cap));
+                let radius = unit.bounds() / 2.0;
+                let x = x + unit.random().random(-radius, radius);
+                let y = y + unit.random().random(-radius, radius);
+                unit.emit_effect("burning", x, y, Color::WHITE, false);
+                let mut entry = entry.borrow_mut();
+                let duration = Mathf::min(time + entry.time, duration_cap);
+                entry.set(id, duration);
             }
             StatusTransition::ChangeExtend => {
-                entry.set(to, entry.time + time);
+                let mut entry = entry.borrow_mut();
+                let duration = entry.time + time;
+                entry.set(to, duration);
             }
         }
-        true
+        Ok(true)
     }
-    pub fn applied(&self, unit: &mut impl StatusTarget, extend: bool) {
+
+    pub fn applied(&self, extend: bool, emit: impl FnOnce(&str, Color, bool)) {
         if !extend || self.apply_extend {
-            let (x, y) = unit.position();
-            unit.emit_effect(
-                &self.apply_effect,
-                x,
-                y,
-                self.apply_color,
-                self.parentize_apply_effect,
-            );
+            emit(&self.apply_effect, self.apply_color, self.parentize_apply_effect);
         }
     }
 }
@@ -399,12 +411,26 @@ mod tests {
     }
 
     struct Unit {
+        status: StatusEffect,
+        random: Rand,
         effects: Vec<(f32, f32)>,
     }
     impl StatusTarget for Unit {
-        fn damage_continuous_pierce(&mut self, _: f32, _: f32) {}
-        fn damage_pierce(&mut self, _: f32) {}
-        fn damage(&mut self, _: f32) {}
+        fn definition(&self, _: ContentId) -> &StatusEffect {
+            &self.status
+        }
+        fn random(&mut self) -> &mut Rand {
+            &mut self.random
+        }
+        fn damage_continuous_pierce(&mut self, _: f32, _: f32) -> io::Result<()> {
+            Ok(())
+        }
+        fn damage_pierce(&mut self, _: f32) -> io::Result<()> {
+            Ok(())
+        }
+        fn damage(&mut self, _: f32) -> io::Result<()> {
+            Ok(())
+        }
         fn heal(&mut self, _: f32) {}
         fn position(&self) -> (f32, f32) {
             (20.0, 40.0)
@@ -415,8 +441,8 @@ mod tests {
         fn bounds(&self) -> f32 {
             8.0
         }
-        fn team(&self) -> TeamId {
-            0
+        fn on_wave_team(&self) -> bool {
+            false
         }
         fn in_fog_to_player(&self) -> bool {
             false
@@ -424,7 +450,9 @@ mod tests {
         fn emit_effect(&mut self, _: &str, x: f32, y: f32, _: Color, _: bool) {
             self.effects.push((x, y));
         }
-        fn trigger(&mut self, _: Trigger) {}
+        fn trigger(&mut self, _: Trigger) -> io::Result<()> {
+            Ok(())
+        }
     }
 
     #[test]
@@ -432,7 +460,7 @@ mod tests {
         let mut effect = StatusEffect::new(0, "test");
         effect.effect = "particle".into();
         effect.effect_chance = 1.0;
-        let mut random = Rand::new(25);
+        let random = Rand::new(25);
         let mut expected_random = random.clone();
         expected_random.next_float();
         let radius = expected_random.range(4.0);
@@ -442,15 +470,13 @@ mod tests {
             40.0 + Mathf::sin(angle) * radius,
         );
         let mut unit = Unit {
+            status: effect,
+            random,
             effects: Vec::new(),
         };
-        effect.update(
-            &mut unit,
-            &mut StatusEntry::default(),
-            1.0,
-            false,
-            &mut random,
-        );
+        let entry = crate::entities::units::StatusEntry::default().into_ref();
+        entry.borrow_mut().set(0, 60.0);
+        StatusEffect::update(&mut unit, &entry, 1.0, false).unwrap();
 
         let actual = unit.effects[0];
         assert!((actual.0 - expected.0).abs() < 0.0001);

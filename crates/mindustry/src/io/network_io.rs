@@ -309,6 +309,7 @@ pub fn read_world(
             true,
             Some(MapReadState {
                 header: &header,
+                tile_kind: crate::world::tile::TileKind::Normal,
                 time,
                 read_buildings: &mut read_buildings,
             }),
@@ -365,16 +366,13 @@ pub fn read_world(
             )?,
         }
     }
-    let entities = save_legacy::read_entities(&mut input, 13)?;
-    let mut entities = Some(entities);
     let mut install_entities = |logic: &mut Logic, services: &mut RuntimeServices<'_>| {
-        world_entity_io::install_entities(
+        save_legacy::read_entities(
+            &mut input,
+            13,
             logic,
             registry,
             &header,
-            entities
-                .take()
-                .expect("Runtime services execute the entity installation phase once"),
             &read_buildings,
             services,
         )
@@ -415,6 +413,22 @@ fn read_patches(
         context.hooks.random_uuid()
     })?;
     context.hooks.data_patch_load_event(&mut assets)?;
+    let mut dispatch = |resources: save_runtime::MapRuntimeResources<'_>| {
+        context.hooks.with_runtime_services(
+            logic,
+            context.registry,
+            resources,
+            context.player_units,
+            *context.local_player,
+            &mut |logic, services| logic.dispatch_data_patch_load(services, &mut assets),
+        )
+    };
+    match context.asset_runtime.as_mut() {
+        Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, text| {
+            dispatch(Some((regions, minimap, text)))
+        }),
+        None => dispatch(None),
+    }?;
     let data = logic.state.data.clone();
     if let Some(runtime) = context.asset_runtime.as_mut() {
         runtime.bind_owner(data.clone());

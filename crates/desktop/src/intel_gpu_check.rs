@@ -2,8 +2,8 @@
 //! Persist the Intel GPU marker used by the desktop launcher.
 //!
 //! The marker is deliberately limited to Windows, matching Arc's
-//! `OS.isWindows` branch.  It lets the launcher report the OpenGL 3 fallback
-//! on the same launch where the vendor string was observed.
+//! `OS.isWindows` branch. DesktopLauncher reads the previous launch's result
+//! before ClientLauncher records the vendor of the current context.
 
 use std::{fs, path::Path, sync::OnceLock};
 

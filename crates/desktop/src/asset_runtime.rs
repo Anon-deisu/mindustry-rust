@@ -253,7 +253,7 @@ impl DataAssetRuntime for NativeAssetRuntime<'_> {
     ) -> Result<(), String> {
         self.state.manager(&self.owner).audio_loaded = true;
         match self.audio.as_deref_mut() {
-            Some(audio) => audio.load_patch_audio(
+            Some(audio) => audio.borrow_mut().load_patch_audio(
                 NativeAssetState::owner_key(&self.owner),
                 sounds,
                 music,
@@ -272,7 +272,7 @@ impl DataAssetRuntime for NativeAssetRuntime<'_> {
     fn unload_audio(&mut self, world: &mut World, headless: bool) -> Result<(), String> {
         match self.audio.as_deref_mut() {
             Some(audio) => {
-                audio.unload_patch_audio(NativeAssetState::owner_key(&self.owner), world, headless)
+                audio.borrow_mut().unload_patch_audio(NativeAssetState::owner_key(&self.owner), world, headless)
             }
             None => self.state.manager(&self.owner).outputless_audio.unload(),
         }
@@ -311,7 +311,7 @@ impl DataAssetRuntime for NativeAssetRuntime<'_> {
             if let Some(file) = asset.base.cache_file(cache) {
                 // DataImagePacker's sizing pass reads only the PNG IHDR and
                 // ignores invalid/missing headers; decoding below reports them.
-                if let Ok(Some((width, height))) = png_dimensions(file) {
+                if let Ok(Some((width, height))) = png_dimensions(&file) {
                     total_area = total_area.wrapping_add(width.wrapping_mul(height));
                     max_size = max_size.max(width).max(height);
                 }

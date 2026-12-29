@@ -5,9 +5,12 @@
 // Source: Arc/arc-core/src/arc/audio/AudioSource.java
 // Source: Arc/arc-core/src/arc/audio/AudioBus.java
 // Source: core/src/mindustry/mod/DataAudioLoader.java
+// Source: core/src/mindustry/ClientLauncher.java (lazy SoundLoader)
 // Source: annotations/src/main/java/mindustry/annotations/impl/AssetsProcess.java
 //! Native CPAL output and Rust Ogg/MP3 decoding for the core audio controllers.
+mod client_audio;
 pub(super) mod logic_sound;
+pub use mindustry::audio::AudioSource as MapAudioSource;
 
 use mindustry::{
     arc::math::{Mathf, Rand},
@@ -38,13 +41,6 @@ use std::{
 
 type AudioResult<T> = Result<T, Box<dyn Error>>;
 type MusicDecoder = Decoder<BufReader<fs::File>>;
-
-/// The editor retains the same source object across list rebuilds and reloads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MapAudioSource {
-    Sound(SoundId),
-    Music(MusicId),
-}
 
 pub(crate) struct MapAudioSourceView {
     pub valid: bool,
@@ -78,6 +74,7 @@ struct Clip {
 
 struct SoundAsset {
     entry_name: String,
+    file: Option<PathBuf>,
     data: SoundAssetData,
     inspected_duration: Option<f32>,
     ui: bool,
@@ -85,19 +82,92 @@ struct SoundAsset {
     max_concurrent: usize,
     concurrent_group: Option<i32>,
     min_interrupt: f32,
+    min_interrupt_fraction: f32,
+    min_interval_millis: i64,
+    single_instance: bool,
     falloff_offset: f32,
     last_played: Option<Instant>,
     last_voice: i32,
     last_volume: f32,
 }
 
+impl SoundAsset {
+    fn empty() -> Self {
+        Self {
+            entry_name: String::new(),
+            file: None,
+            data: SoundAssetData::Empty,
+            inspected_duration: None,
+            ui: false,
+            priority: 0.0,
+            max_concurrent: 0,
+            concurrent_group: None,
+            min_interrupt: 0.0,
+            min_interrupt_fraction: 0.0,
+            min_interval_millis: 16,
+            single_instance: false,
+            falloff_offset: 0.0,
+            last_played: None,
+            last_voice: -1,
+            last_volume: 0.0,
+        }
+    }
+
+    fn min_playtime(&self) -> f32 {
+        if self.min_interrupt_fraction == 0.0 {
+            return self.min_interrupt;
+        }
+        self.min_interrupt.min(self.inspected_duration.unwrap() * self.min_interrupt_fraction)
+    }
+
+    fn start_loading(&mut self, first_play: Option<PendingPlay>) {
+        let SoundAssetData::Lazy(path) = &self.data else {
+            return;
+        };
+        let path = path.clone();
+        let (sender, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            sender.send(decode_clip(&path).map_err(|error| format!("{}: {error}", path.display())))
+        });
+        self.data = SoundAssetData::Loading { result, first_play };
+    }
+}
+
 struct MusicAsset {
     file: Option<PathBuf>,
+    valid: bool,
     inspected_duration: Option<f32>,
     volume: f32,
+    pan: f32,
+    active_pan: Arc<PanControl>,
     looping: Arc<AtomicBool>,
     sink: Option<Sink>,
     previous_voices: Vec<Sink>,
+}
+
+impl MusicAsset {
+    fn new(file: Option<PathBuf>) -> Self {
+        // Music.create assigns file before streamLoadFile. An unreadable
+        // stream remains a named, registered Music, but has no playable handle.
+        let valid = file.as_ref().is_some_and(|path| match decode_music(path) {
+            Ok(_) => true,
+            Err(error) => {
+                crate::native_log::error!("Failed loading music from {}: {error}", path.display());
+                false
+            }
+        });
+        Self {
+            file,
+            valid,
+            inspected_duration: None,
+            volume: 1.0,
+            pan: 0.0,
+            active_pan: Arc::new(PanControl::new(0.0)),
+            looping: Arc::new(AtomicBool::new(false)),
+            sink: None,
+            previous_voices: Vec::new(),
+        }
+    }
 }
 
 enum SoundAssetData {
@@ -124,7 +194,7 @@ type StereoFileDecoder =
 struct StreamSoundSamples {
     path: PathBuf,
     decoder: StereoFileDecoder,
-    looping: bool,
+    looping: Arc<AtomicBool>,
 }
 fn decode_stream(path: &Path) -> AudioResult<StereoFileDecoder> {
     let decoder = Decoder::new(BufReader::new(fs::File::open(path)?))?;
@@ -141,7 +211,7 @@ impl Iterator for StreamSoundSamples {
         if let Some(sample) = self.decoder.next() {
             return Some(sample);
         }
-        if !self.looping {
+        if !self.looping.load(Ordering::Relaxed) {
             return None;
         }
         self.decoder = decode_stream(&self.path).expect("registered sound stream remains readable");
@@ -159,7 +229,7 @@ impl Source for StreamSoundSamples {
         self.decoder.sample_rate()
     }
     fn total_duration(&self) -> Option<Duration> {
-        if self.looping {
+        if self.looping.load(Ordering::Relaxed) {
             None
         } else {
             self.decoder.total_duration()
@@ -170,13 +240,13 @@ impl Source for StreamSoundSamples {
 struct ClipSamples {
     clip: Clip,
     cursor: usize,
-    looping: bool,
+    looping: Arc<AtomicBool>,
 }
 impl Iterator for ClipSamples {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
         if self.cursor == self.clip.samples.len() {
-            if !self.looping || self.clip.samples.is_empty() {
+            if !self.looping.load(Ordering::Relaxed) || self.clip.samples.is_empty() {
                 return None;
             }
             self.cursor = 0;
@@ -197,7 +267,7 @@ impl Source for ClipSamples {
         self.clip.sample_rate
     }
     fn total_duration(&self) -> Option<Duration> {
-        if self.looping {
+        if self.looping.load(Ordering::Relaxed) {
             None
         } else {
             Some(Duration::from_secs_f32(self.clip.duration))
@@ -235,27 +305,13 @@ fn patch_sound_data(file: Option<&Path>, headless: bool) -> AudioResult<SoundAss
     })
 }
 
-fn patch_music_file(file: Option<&Path>, headless: bool) -> Option<PathBuf> {
-    if headless || file.is_none() {
-        return None;
-    }
-    let path = file.unwrap();
-    match decode_music(path) {
-        Ok(_) => Some(path.to_path_buf()),
-        Err(error) => {
-            crate::native_log::error!("Failed loading music from {}: {error}", path.display());
-            None
-        }
-    }
-}
-
 /// DataAudioLoader still owns Sound/Music objects and protocol registrations
 /// when Core.audio.initialized is false. Only device playback and named asset /
 /// logic-variable registration are skipped; image and bundle loading is separate.
 pub struct OutputlessPatchAudio {
     sounds: BTreeMap<SoundId, SoundAssetData>,
     registry: BTreeMap<i32, SoundId>,
-    music: Vec<Option<PathBuf>>,
+    music: Vec<MusicAsset>,
     next_sound: SoundId,
 }
 
@@ -279,15 +335,16 @@ impl OutputlessPatchAudio {
         headless: bool,
     ) -> AudioResult<()> {
         for (index, asset) in sounds.iter().enumerate() {
-            let data = patch_sound_data(asset.base.cache_file(cache), headless)?;
+            let data = patch_sound_data(asset.base.cache_file(cache).as_deref(), headless)?;
             let object = self.next_sound;
             self.next_sound -= 1;
             self.sounds.insert(object, data);
             self.registry.insert(100_001 + index as i32, object);
         }
         for asset in music {
-            self.music
-                .push(patch_music_file(asset.base.cache_file(cache), headless));
+            self.music.push(MusicAsset::new(
+                asset.base.cache_file(cache).filter(|_| !headless),
+            ));
         }
         Ok(())
     }
@@ -458,30 +515,38 @@ struct MusicStream {
     file: PathBuf,
     decoder: MusicDecoder,
     looping: Arc<AtomicBool>,
+    pan: Arc<PanControl>,
+    channel: u16,
 }
 
 impl MusicStream {
-    fn new(file: PathBuf, looping: Arc<AtomicBool>) -> Self {
+    fn new(file: PathBuf, looping: Arc<AtomicBool>, pan: Arc<PanControl>) -> Self {
         let decoder = decode_music(&file).expect("music asset was validated when loaded");
         Self {
             file,
             decoder,
             looping,
+            pan,
+            channel: 0,
         }
     }
 }
 
 impl Iterator for MusicStream {
-    type Item = i16;
-    fn next(&mut self) -> Option<i16> {
-        if let Some(sample) = self.decoder.next() {
-            return Some(sample);
-        }
-        if !self.looping.load(Ordering::Relaxed) {
-            return None;
-        }
-        self.decoder = decode_music(&self.file).expect("unchanged validated music asset");
-        self.decoder.next()
+    type Item = f32;
+    fn next(&mut self) -> Option<f32> {
+        let sample = match self.decoder.next() {
+            Some(sample) => sample,
+            None if self.looping.load(Ordering::Relaxed) => {
+                self.decoder = decode_music(&self.file).expect("unchanged validated music asset");
+                self.channel = 0;
+                self.decoder.next()?
+            }
+            None => return None,
+        };
+        let gain = if self.channel == 0 { &self.pan.left } else { &self.pan.right };
+        self.channel = (self.channel + 1) % self.decoder.channels();
+        Some(sample as f32 / 32768.0 * f32::from_bits(gain.load(Ordering::Relaxed)))
     }
 }
 
@@ -518,6 +583,7 @@ impl Source for MusicStream {
             }
         }
         self.decoder = decoder;
+        self.channel = 0;
         Ok(())
     }
 }
@@ -527,6 +593,8 @@ struct Voice {
     ui_bus: bool,
     sink: Sink,
     pan: Arc<PanControl>,
+    looping: Arc<AtomicBool>,
+    paused: bool,
     started: Instant,
     protected: bool,
 }
@@ -612,32 +680,29 @@ impl AmbientEnvironment for AmbientCameraSnapshot {
     fn falloff(&self, sound: SoundId, x: f32, y: f32) -> f32 {
         let dx = x - f32::from_bits(self.x.load(Ordering::Relaxed));
         let dy = y - f32::from_bits(self.y.load(Ordering::Relaxed));
-        // Only generated Sounds receive SoundPriority's falloff offsets.
-        // Dynamic assets and RandomSound parents keep Sound's zero offset.
-        let offset = if sound < 0 {
-            0.0
-        } else {
-            self.offsets.read().unwrap()[&sound]
-        };
+        let offset = self.offsets.read().unwrap().get(&sound).copied().unwrap_or(0.0);
         let distance = (dx * dx + dy * dy - offset * offset).max(0.0);
         (1.0 / (distance / f32::from_bits(self.falloff.load(Ordering::Relaxed)))).clamp(0.0, 1.0)
     }
 }
 
-pub struct NativeAudio {
+pub type NativeAudio = Rc<std::cell::RefCell<NativeMixer>>;
+
+pub struct NativeMixer {
     // OutputStream owns the device callback and must outlive every sink.
-    _stream: OutputStream,
-    handle: OutputStreamHandle,
+    output: Option<(OutputStream, OutputStreamHandle)>,
     file_tree: Rc<FileTree>,
     has_ordered_mods: bool,
     sounds: BTreeMap<SoundId, SoundAsset>,
     patch_audio: HashMap<usize, PatchAudio>,
     sound_names: HashMap<String, SoundId>,
     registered_sound_ids: HashMap<SoundId, SoundId>,
+    sound_to_id: HashMap<SoundId, i32>,
     music: BTreeMap<MusicId, MusicAsset>,
     next_music: MusicId,
     music_names: HashMap<String, MusicId>,
     tree_music: HashMap<String, MusicId>,
+    tree_sounds: HashMap<String, SoundId>,
     voices: BTreeMap<i32, Voice>,
     next_voice: i32,
     filter: Arc<FilterControl>,
@@ -648,13 +713,11 @@ pub struct NativeAudio {
     random: Rand,
     pub sfx_volume: f32,
     pub global_pitch: f32,
+    default_sound_max_concurrent: i32,
     pub falloff: f32,
     pub camera_x: f32,
     pub camera_y: f32,
     pub camera_width: f32,
-    pub output_device: String,
-    pub output_sample_rate: u32,
-    pub output_channels: u16,
     ambient_environment: Arc<AmbientCameraSnapshot>,
     ambient_sources: BTreeMap<mindustry::EntityId, Arc<BuildingAmbientSnapshot>>,
     ambient_thread: Option<AmbientThread>,
@@ -662,7 +725,7 @@ pub struct NativeAudio {
     dialogs: mindustry::ui::dialogs::base_dialog::BaseDialogSounds,
 }
 
-impl NativeAudio {
+impl NativeMixer {
     pub(crate) fn editor_audio_name_exists(&self, name: &str) -> bool {
         self.sound_names.contains_key(name) || self.music_names.contains_key(name)
     }
@@ -687,20 +750,7 @@ impl NativeAudio {
             MapAudioSource::Sound(id) => {
                 let asset = self.sounds.get_mut(&id).unwrap();
                 match &asset.data {
-                    SoundAssetData::Lazy(path) => {
-                        let path = path.clone();
-                        let (sender, result) = std::sync::mpsc::channel();
-                        std::thread::spawn(move || {
-                            sender.send(
-                                decode_clip(&path)
-                                    .map_err(|error| format!("{}: {error}", path.display())),
-                            )
-                        });
-                        asset.data = SoundAssetData::Loading {
-                            result,
-                            first_play: None,
-                        };
-                    }
+                    SoundAssetData::Lazy(_) => asset.start_loading(None),
                     SoundAssetData::Stream(path) if asset.inspected_duration.is_none() => {
                         asset.inspected_duration = Some(inspect_audio_duration(path)?);
                     }
@@ -709,10 +759,8 @@ impl NativeAudio {
             }
             MapAudioSource::Music(id) => {
                 let asset = self.music.get_mut(&id).unwrap();
-                if let Some(file) = &asset.file {
-                    if asset.inspected_duration.is_none() {
-                        asset.inspected_duration = Some(inspect_audio_duration(file)?);
-                    }
+                if asset.valid && asset.inspected_duration.is_none() {
+                    asset.inspected_duration = Some(inspect_audio_duration(asset.file.as_ref().unwrap())?);
                 }
             }
         }
@@ -739,7 +787,7 @@ impl NativeAudio {
     pub(crate) fn editor_audio_playable(&self, source: MapAudioSource) -> bool {
         match source {
             MapAudioSource::Sound(id) => !matches!(self.sounds[&id].data, SoundAssetData::Empty),
-            MapAudioSource::Music(id) => self.music[&id].file.is_some(),
+            MapAudioSource::Music(id) => self.music[&id].valid,
         }
     }
 
@@ -768,11 +816,11 @@ impl NativeAudio {
             MapAudioSource::Music(id) => {
                 let asset = &self.music[&id];
                 MapAudioSourceView {
-                    valid: asset.file.is_some(),
+                    valid: asset.valid,
                     is_lazy: false,
                     active,
                     playing: self.music_is_playing(id),
-                    length: if asset.file.is_some() {
+                    length: if asset.valid {
                         asset.inspected_duration.unwrap()
                     } else {
                         0.0
@@ -833,7 +881,7 @@ impl NativeAudio {
                 continue;
             }
             let file = asset.base.cache_file(cache);
-            let data = patch_sound_data(file, headless)?;
+            let data = patch_sound_data(file.as_deref(), headless)?;
             let registered_id = next_sound;
             next_sound += 1;
             // Sound object identity is separate from its network registry ID;
@@ -841,7 +889,7 @@ impl NativeAudio {
             let id = self.file_tree.allocate_sound_object();
             // Sound.createStream bypasses Sound.load's default concurrency cap.
             let max_concurrent = if matches!(&data, SoundAssetData::Lazy(_)) {
-                6
+                self.default_sound_max_concurrent.max(0) as usize
             } else {
                 0
             };
@@ -849,22 +897,16 @@ impl NativeAudio {
                 id,
                 SoundAsset {
                     entry_name: name.clone(),
+                    file: file.clone().filter(|_| !headless),
                     data,
-                    inspected_duration: None,
-                    ui: false,
-                    priority: 0.0,
                     max_concurrent,
-                    concurrent_group: None,
-                    min_interrupt: 0.0,
-                    falloff_offset: 0.0,
-                    last_played: None,
-                    last_voice: -1,
-                    last_volume: 0.0,
+                    ..SoundAsset::empty()
                 },
             );
             patch.sounds.push(id);
             patch.sound_ids.push(registered_id);
             self.registered_sound_ids.insert(registered_id, id);
+            self.sound_to_id.insert(id, registered_id);
             if headless || file.is_none() {
                 continue;
             }
@@ -876,7 +918,7 @@ impl NativeAudio {
             let previous = self.sound_names.insert(name.clone(), id);
             patch.previous_sound_names.insert(name.clone(), previous);
             patch.names.insert(name.clone());
-            patch.files.insert(file.unwrap().to_path_buf(), name);
+            patch.files.insert(file.unwrap(), name);
         }
         for asset in music {
             let name = format!("dp-{}", asset.base.name.replace(' ', "_"));
@@ -885,19 +927,11 @@ impl NativeAudio {
                 continue;
             }
             let file = asset.base.cache_file(cache);
-            let music_file = patch_music_file(file, headless);
             let id = self.next_music;
             self.next_music += 1;
             self.music.insert(
                 id,
-                MusicAsset {
-                    file: music_file,
-                    inspected_duration: None,
-                    volume: 1.0,
-                    looping: Arc::new(AtomicBool::new(false)),
-                    sink: None,
-                    previous_voices: Vec::new(),
-                },
+                MusicAsset::new(file.clone().filter(|_| !headless)),
             );
             patch.music.push(id);
             if headless || file.is_none() {
@@ -906,7 +940,7 @@ impl NativeAudio {
             let previous = self.music_names.insert(name.clone(), id);
             patch.previous_music_names.insert(name.clone(), previous);
             patch.names.insert(name.clone());
-            patch.files.insert(file.unwrap().to_path_buf(), name);
+            patch.files.insert(file.unwrap(), name);
         }
         Ok(())
     }
@@ -922,6 +956,7 @@ impl NativeAudio {
         };
         self.file_tree.bind_random_sounds(&self.sound_names);
         for sound in patch.sounds {
+            self.sound_to_id.remove(&sound);
             let voices: Vec<_> = self
                 .voices
                 .iter()
@@ -943,15 +978,11 @@ impl NativeAudio {
             for sink in track.previous_voices.drain(..) {
                 sink.stop();
             }
-            track.file = None;
+            track.valid = false;
         }
         for name in patch.names {
             if !headless {
-                world
-                    .processors
-                    .globals
-                    .vars
-                    .remove(&format!("@sfx-{name}"));
+                world.processors.globals.remove(&format!("@sfx-{name}"));
             }
         }
         for (name, previous) in patch.previous_sound_names {
@@ -998,48 +1029,45 @@ impl NativeAudio {
         })
     }
 
-    pub fn new(assets: &Path) -> AudioResult<Self> {
-        Self::new_with_tree(
-            assets,
-            Rc::new(FileTree::new(Some(assets.to_path_buf()))),
-            false,
-        )
-    }
-
-    /// Generated requests retain their logical path and protocol ID; the same
-    /// canonical FileTree resolves enabled mod overrides.
-    pub fn new_with_tree(
+    /// ClientLauncher queues generated Sounds/Musics before loading scripts.
+    /// FileTree content requests and SoundPriority.init run after mod declarations.
+    pub fn new(
         assets: &Path,
         file_tree: Rc<FileTree>,
         has_ordered_mods: bool,
-    ) -> AudioResult<Self> {
-        let device = rodio::cpal::default_host()
-            .default_output_device()
-            .ok_or_else(|| {
-                std::io::Error::new(
+        enabled: bool,
+    ) -> AudioResult<NativeAudio> {
+        let output = if enabled {
+            let device = rodio::cpal::default_host()
+                .default_output_device()
+                .ok_or_else(|| std::io::Error::new(
                     std::io::ErrorKind::NotFound,
                     "No default audio output device",
-                )
-            })?;
-        let configuration = device.default_output_config()?;
-        let output_device = device.name()?;
-        let output_sample_rate = configuration.sample_rate().0;
-        let output_channels = configuration.channels();
-        let (stream, handle) = OutputStream::try_from_device_config(&device, configuration)?;
+                ))?;
+            let config = device.default_output_config()?;
+            eprintln!(
+                "[Audio] CPAL output: {} / {} Hz / {} channels",
+                device.name()?, config.sample_rate().0, config.channels()
+            );
+            Some(OutputStream::try_from_device_config(&device, config)?)
+        } else {
+            None
+        };
         let seed = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as i64;
         let mut audio = Self {
-            _stream: stream,
-            handle,
+            output,
             file_tree,
             has_ordered_mods,
             sounds: BTreeMap::new(),
             patch_audio: HashMap::new(),
             sound_names: HashMap::new(),
             registered_sound_ids: HashMap::new(),
+            sound_to_id: HashMap::new(),
             music: BTreeMap::new(),
             next_music: 0,
             music_names: HashMap::new(),
             tree_music: HashMap::new(),
+            tree_sounds: HashMap::new(),
             voices: BTreeMap::new(),
             next_voice: 1,
             filter: Arc::new(FilterControl::new()),
@@ -1050,13 +1078,11 @@ impl NativeAudio {
             random: Rand::new(seed),
             sfx_volume: 1.0,
             global_pitch: 1.0,
+            default_sound_max_concurrent: 6,
             falloff: 16_000.0,
             camera_x: 0.0,
             camera_y: 0.0,
             camera_width: 1.0,
-            output_device,
-            output_sample_rate,
-            output_channels,
             ambient_environment: Arc::new(AmbientCameraSnapshot::new()),
             ambient_sources: BTreeMap::new(),
             ambient_thread: None,
@@ -1066,12 +1092,14 @@ impl NativeAudio {
         // AssetsProcess leaves these two unloaded sentinel objects unregistered.
         audio.sound_names.insert("none".into(), -1);
         audio.sound_names.insert("unset".into(), -2);
+        audio.sounds.insert(-1, SoundAsset::empty());
+        audio.sounds.insert(-2, SoundAsset::empty());
         for path in audio_files(&assets.join("music"))? {
             let logical = path
                 .strip_prefix(assets)?
                 .to_string_lossy()
                 .replace(char::from(92), "/");
-            let id = audio.register_music(&audio.file_tree.resolve(&logical), &logical)?;
+            let id = audio.register_music(&logical);
             audio
                 .music_names
                 .insert(path.file_stem().unwrap().to_string_lossy().into_owned(), id);
@@ -1082,90 +1110,69 @@ impl NativeAudio {
                 .to_string_lossy()
                 .replace(char::from(92), "/");
             let id = index as SoundId;
-            let clip = decode_clip(&audio.file_tree.resolve(&logical))?;
-            audio.register_sound(id, &logical, SoundAssetData::Decoded(clip));
+            audio.register_sound(id, &logical);
             audio
                 .sound_names
                 .insert(path.file_stem().unwrap().to_string_lossy().into_owned(), id);
             audio.registered_sound_ids.insert(id, id);
+            audio.sound_to_id.insert(id, id);
         }
-        // FileTree.loadSound queues only names actually used by mod content.
-        // These are Sound objects, not generated Sounds protocol registrations.
-        for (name, logical) in audio.file_tree.requested_sounds() {
-            let id = if let Some(&id) = audio.sound_names.get(&logical) {
-                id
-            } else {
-                let id = audio.file_tree.allocate_sound_object();
-                let file = audio.file_tree.resolve(&logical);
-                let data = match decode_clip(&file) {
-                    Ok(clip) => SoundAssetData::Decoded(clip),
-                    Err(error) => {
-                        crate::native_log::error!("Failed loading sound from {}: {error}", file.display());
-                        SoundAssetData::Empty
-                    }
-                };
-                audio.register_sound(id, &logical, data);
-                id
-            };
-            let stem = Path::new(&logical).file_stem().unwrap().to_string_lossy();
-            audio.sound_names.entry(stem.into_owned()).or_insert(id);
-            audio.sound_names.insert(name, id);
-        }
-        audio.file_tree.bind_random_sounds(&audio.sound_names);
-        SoundPriority::default().init(&mut audio);
-        eprintln!(
-            "[Audio] CPAL output: {} / {} Hz / {} channels; {} music, {} sounds",
-            audio.output_device,
-            audio.output_sample_rate,
-            audio.output_channels,
-            audio.music.len(),
-            audio.sounds.len()
-        );
-        Ok(audio)
+        Ok(Rc::new(std::cell::RefCell::new(audio)))
     }
 
-    fn register_music(&mut self, path: &Path, logical: &str) -> AudioResult<MusicId> {
-        decode_music(path)?;
+    pub fn finish_loading(&mut self) {
+        for (name, logical) in self.file_tree.requested_sounds() {
+            self.request_sound(&name, Some(&logical));
+        }
+        self.file_tree.bind_random_sounds(&self.sound_names);
+        SoundPriority::default().init(self);
+    }
+
+    fn request_sound(&mut self, name: &str, logical: Option<&str>) -> SoundId {
+        if let Some(&sound) = self.tree_sounds.get(name) {
+            return sound;
+        }
+        let id = if let Some(logical) = logical {
+            let id = match self.sound_names.get(logical) {
+                Some(&id) => id,
+                None => {
+                    let id = self.file_tree.allocate_sound_object();
+                    self.register_sound(id, logical);
+                    id
+                }
+            };
+            let stem = Path::new(logical).file_stem().unwrap().to_string_lossy();
+            self.sound_names.entry(stem.into_owned()).or_insert(id);
+            self.sound_names.insert(name.to_owned(), id);
+            id
+        } else {
+            let id = self.file_tree.allocate_sound_object();
+            self.sounds.insert(id, SoundAsset::empty());
+            id
+        };
+        self.tree_sounds.insert(name.to_owned(), id);
+        id
+    }
+
+    fn register_music(&mut self, logical: &str) -> MusicId {
         let id = self.next_music;
         self.next_music += 1;
-        self.music.insert(
-            id,
-            MusicAsset {
-                file: Some(path.to_path_buf()),
-                inspected_duration: None,
-                volume: 1.0,
-                looping: Arc::new(AtomicBool::new(false)),
-                sink: None,
-                previous_voices: Vec::new(),
-            },
-        );
+        self.music.insert(id, MusicAsset::new(Some(self.file_tree.resolve(logical))));
         self.music_names.insert(logical.to_owned(), id);
-        Ok(id)
+        id
     }
 
-    fn register_sound(&mut self, id: SoundId, logical: &str, data: SoundAssetData) {
-        let inspected_duration = match &data {
-            SoundAssetData::Decoded(clip) => Some(clip.duration),
-            _ => None,
-        };
+    fn register_sound(&mut self, id: SoundId, logical: &str) {
+        let file = self.file_tree.resolve(logical);
         self.sounds.insert(
             id,
             SoundAsset {
                 entry_name: logical.to_owned(),
-                inspected_duration,
-                data,
-                ui: Path::new(logical)
-                    .parent()
-                    .and_then(Path::file_name)
-                    .is_some_and(|name| name == "ui"),
-                priority: 0.0,
-                max_concurrent: 6,
-                concurrent_group: None,
-                min_interrupt: 0.0,
-                falloff_offset: 0.0,
-                last_played: None,
-                last_voice: -1,
-                last_volume: 0.0,
+                file: Some(file.clone()),
+                inspected_duration: None,
+                data: SoundAssetData::Lazy(file),
+                max_concurrent: self.default_sound_max_concurrent.max(0) as usize,
+                ..SoundAsset::empty()
             },
         );
         self.sound_names.insert(logical.to_owned(), id);
@@ -1184,7 +1191,7 @@ impl NativeAudio {
     /// paths or the unloaded Sounds.none and Sounds.unset objects.
     pub(crate) fn register_logic_sounds(&self, globals: &mut mindustry::logic::GlobalVars) {
         for (name, &id) in &self.sound_names {
-            if !name.contains('/') && self.sounds.contains_key(&id) {
+            if !name.contains('/') && !matches!(id, -1 | -2) {
                 let registered = self.registered_sound_id(id);
                 globals.put_number(&format!("@sfx-{name}"), f64::from(registered), false);
             }
@@ -1197,17 +1204,14 @@ impl NativeAudio {
             return self.file_tree.random_sound_id(name);
         }
         let id = self.sound_names.get(name).copied()?;
-        self.sounds.contains_key(&id).then_some(id)
+        (!matches!(id, -1 | -2)).then_some(id)
     }
     /// Generated Sounds.getSound uses the registry, not native object identity.
     pub fn sound_from_registry(&self, id: i32) -> SoundId {
         self.registered_sound_ids.get(&id).copied().unwrap_or(-1)
     }
     pub fn registered_sound_id(&self, sound: SoundId) -> i32 {
-        self.registered_sound_ids
-            .iter()
-            .find_map(|(&id, &object)| (object == sound).then_some(id))
-            .unwrap_or(-1)
+        self.sound_to_id.get(&sound).copied().unwrap_or(-1)
     }
     pub fn music_count(&self) -> usize {
         self.music.len()
@@ -1331,7 +1335,6 @@ impl NativeAudio {
             *self.ambient_environment.offsets.write().unwrap() = self
                 .sounds
                 .iter()
-                .filter(|(id, _)| **id >= 0)
                 .map(|(&id, sound)| (id, sound.falloff_offset))
                 .collect();
             if let Some(thread) = &self.ambient_thread {
@@ -1365,6 +1368,7 @@ impl NativeAudio {
                 match result.try_recv() {
                     Ok(Ok(clip)) => {
                         let first = first_play.take();
+                        asset.inspected_duration = Some(clip.duration);
                         asset.data = SoundAssetData::Decoded(clip);
                         if let Some(first) = first {
                             completed.push((id, first));
@@ -1452,11 +1456,6 @@ impl NativeAudio {
         if volume < 0.005 {
             return -1;
         }
-        let sound = if sound >= 0 {
-            self.sound_from_registry(sound)
-        } else {
-            sound
-        };
         if sound == -1 || sound == -2 {
             return -1;
         }
@@ -1508,11 +1507,6 @@ impl NativeAudio {
         looping: bool,
         check_frame: bool,
     ) -> i32 {
-        let sound = if sound >= 0 {
-            self.sound_from_registry(sound)
-        } else {
-            sound
-        };
         if sound == -1 || sound == -2 {
             return -1;
         }
@@ -1530,6 +1524,9 @@ impl NativeAudio {
         check_frame: bool,
         ui_bus: bool,
     ) -> i32 {
+        if self.output.is_none() {
+            return -1;
+        }
         // Sound.at has already culled inaudible parents. RandomSound forwards
         // the parent's bus and checkFrame to the selected child, so calls
         // through different groups still share the child's last voice.
@@ -1539,24 +1536,14 @@ impl NativeAudio {
         }
         let now = Instant::now();
         let asset = self.sounds.get_mut(&sound).unwrap();
-        if let SoundAssetData::Lazy(path) = &asset.data {
-            let path = path.clone();
-            let (sender, result) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                sender.send(
-                    decode_clip(&path).map_err(|error| format!("{}: {error}", path.display())),
-                )
-            });
-            asset.data = SoundAssetData::Loading {
-                result,
-                first_play: (!looping).then_some(PendingPlay {
-                    volume,
-                    pitch,
-                    pan,
-                    check_frame,
-                    ui_bus,
-                }),
-            };
+        if matches!(&asset.data, SoundAssetData::Lazy(_)) {
+            asset.start_loading((!looping).then_some(PendingPlay {
+                volume,
+                pitch,
+                pan,
+                check_frame,
+                ui_bus,
+            }));
             return -1;
         }
         if matches!(
@@ -1569,7 +1556,7 @@ impl NativeAudio {
         if check_frame
             && asset
                 .last_played
-                .is_some_and(|time| now.duration_since(time) <= Duration::from_millis(16))
+                .is_some_and(|time| now.duration_since(time).as_millis() as i64 <= asset.min_interval_millis)
         {
             if volume > asset.last_volume {
                 asset.last_volume = asset
@@ -1589,6 +1576,9 @@ impl NativeAudio {
         let group = asset.concurrent_group;
         let max_concurrent = asset.max_concurrent;
         let priority = asset.priority;
+        if asset.single_instance {
+            self.stop_sound(sound);
+        }
         let matches: Vec<_> = self
             .voices
             .iter()
@@ -1609,7 +1599,7 @@ impl NativeAudio {
                     let source = &self.sounds[&voice.sound];
                     !voice.protected
                         && source.priority <= priority
-                        && voice.sink.get_pos().as_secs_f32() >= source.min_interrupt
+                        && voice.sink.get_pos().as_secs_f32() >= source.min_playtime()
                 })
                 .min_by_key(|id| self.voices[id].started);
             match oldest {
@@ -1618,20 +1608,21 @@ impl NativeAudio {
             }
         }
         let asset = &self.sounds[&sound];
-        let sink = Sink::try_new(&self.handle).expect("audio output mixer disconnected");
+        let sink = Sink::try_new(&self.output.as_ref().unwrap().1).expect("audio output mixer disconnected");
         sink.set_volume(volume);
         sink.set_speed((pitch * self.global_pitch).clamp(0.0001, 10.0));
         let pan_control = Arc::new(PanControl::new(pan));
+        let looping = Arc::new(AtomicBool::new(looping));
         let samples: Box<dyn Source<Item = f32> + Send> = match &asset.data {
             SoundAssetData::Decoded(clip) => Box::new(ClipSamples {
                 clip: clip.clone(),
                 cursor: 0,
-                looping,
+                looping: Arc::clone(&looping),
             }),
             SoundAssetData::Stream(path) => Box::new(StreamSoundSamples {
                 path: path.clone(),
                 decoder: decode_stream(path).expect("registered sound stream must decode"),
-                looping,
+                looping: Arc::clone(&looping),
             }),
             SoundAssetData::Empty | SoundAssetData::Lazy(_) | SoundAssetData::Loading { .. } => {
                 unreachable!(
@@ -1660,6 +1651,8 @@ impl NativeAudio {
                 ui_bus,
                 sink,
                 pan: pan_control,
+                looping,
+                paused: false,
                 started: now,
                 protected: false,
             },
@@ -1669,7 +1662,7 @@ impl NativeAudio {
     }
 }
 
-impl SoundBackend for NativeAudio {
+impl SoundBackend for NativeMixer {
     fn calc_volume(&self, sound: SoundId, x: f32, y: f32) -> f32 {
         self.calc_falloff(sound, x, y) * self.sfx_volume
     }
@@ -1677,12 +1670,7 @@ impl SoundBackend for NativeAudio {
         ((x - self.camera_x) / (self.camera_width / 2.0)).clamp(-0.9, 0.9)
     }
     fn calc_falloff(&self, sound: SoundId, x: f32, y: f32) -> f32 {
-        let sound = if sound >= 0 {
-            self.sound_from_registry(sound)
-        } else {
-            sound
-        };
-        let offset = if sound < 0 {
+        let offset = if self.file_tree.is_random_sound(sound) {
             0.0
         } else {
             self.sounds[&sound].falloff_offset
@@ -1701,11 +1689,6 @@ impl SoundBackend for NativeAudio {
         }
     }
     fn stop_sound(&mut self, sound: SoundId) {
-        let sound = if sound >= 0 {
-            self.sound_from_registry(sound)
-        } else {
-            sound
-        };
         self.voices.retain(|_, voice| {
             if voice.sound == sound {
                 voice.sink.stop();
@@ -1744,12 +1727,12 @@ impl SoundBackend for NativeAudio {
     }
 }
 
-impl MusicBackend for NativeAudio {
+impl MusicBackend for NativeMixer {
     fn music_play(&mut self, music: MusicId) {
         let track = self.music.get_mut(&music).unwrap();
-        let Some(file) = track.file.clone() else {
+        if !track.valid || self.output.is_none() {
             return;
-        };
+        }
         if let Some(sink) = &track.sink {
             if sink.is_paused() && !sink.empty() {
                 sink.play();
@@ -1762,13 +1745,18 @@ impl MusicBackend for NativeAudio {
         if let Some(previous) = track.sink.take() {
             track.previous_voices.push(previous);
         }
-        let sink = Sink::try_new(&self.handle).expect("audio output mixer disconnected");
+        let sink = Sink::try_new(&self.output.as_ref().unwrap().1).expect("audio output mixer disconnected");
         sink.set_volume(track.volume);
         // Each Soloud voice receives its own looping flag. Updating Music's
         // current voice must not change an older overlapping voice.
         let looping = Arc::new(AtomicBool::new(track.looping.load(Ordering::Relaxed)));
         track.looping = Arc::clone(&looping);
-        sink.append(MusicStream::new(file, looping));
+        track.active_pan = Arc::new(PanControl::new(track.pan));
+        sink.append(MusicStream::new(
+            track.file.clone().unwrap(),
+            looping,
+            Arc::clone(&track.active_pan),
+        ));
         if !self.music_bus_running {
             sink.pause();
         }
@@ -1803,7 +1791,7 @@ impl MusicBackend for NativeAudio {
         self.sound_bus_running = true;
         if !self.sound_bus_paused {
             for voice in self.voices.values() {
-                if !voice.ui_bus {
+                if !voice.ui_bus && !voice.paused {
                     voice.sink.play();
                 }
             }
@@ -1821,6 +1809,9 @@ impl MusicBackend for NativeAudio {
         });
     }
     fn music_bus_play(&mut self) {
+        if self.music_bus_running {
+            return;
+        }
         self.music_bus_running = true;
         for track in self.music.values() {
             if let Some(sink) = &track.sink {
@@ -1834,7 +1825,7 @@ impl MusicBackend for NativeAudio {
             if !voice.ui_bus {
                 if paused {
                     voice.sink.pause();
-                } else if self.sound_bus_running {
+                } else if self.sound_bus_running && !voice.paused {
                     voice.sink.play();
                 }
             }
@@ -1866,7 +1857,7 @@ impl MusicBackend for NativeAudio {
     }
 }
 
-impl MusicAssets for NativeAudio {
+impl MusicAssets for NativeMixer {
     fn loaded_music(&self, name: &str) -> Option<MusicId> {
         self.music_names.get(name).copied()
     }
@@ -1880,18 +1871,21 @@ impl MusicAssets for NativeAudio {
         if let Some(&music) = self.tree_music.get(name) {
             return music;
         }
-        let logical = self
-            .audio_path(&format!("music/{name}"))
-            .expect("music path was resolved before loading");
-        let music = self
-            .register_music(&self.file_tree.resolve(&logical), &logical)
-            .expect("could not decode requested music asset");
+        let music = match self.audio_path(&format!("music/{name}")) {
+            Some(logical) => self.register_music(&logical),
+            None => {
+                let id = self.next_music;
+                self.next_music += 1;
+                self.music.insert(id, MusicAsset::new(None));
+                id
+            }
+        };
         self.tree_music.insert(name.to_owned(), music);
         music
     }
 }
 
-impl SoundPriorityBackend for NativeAudio {
+impl SoundPriorityBackend for NativeMixer {
     fn set_ui_bus(&mut self, name: &str) {
         let id = self.sound_id(name);
         self.sounds.get_mut(&id).unwrap().ui = true;
@@ -1910,23 +1904,17 @@ impl SoundPriorityBackend for NativeAudio {
     }
     fn set_min_concurrent_interrupt_fraction_all(&mut self, min: f32, fraction: f32) {
         for sound in self.sounds.values_mut() {
-            let duration = match &sound.data {
-                SoundAssetData::Decoded(clip) => clip.duration,
-                SoundAssetData::Stream(path) => decode_stream(path)
-                    .expect("registered sound stream remains readable")
-                    .total_duration()
-                    .expect("registered Ogg/MP3 sound stream reports duration")
-                    .as_secs_f32(),
-                SoundAssetData::Empty
-                | SoundAssetData::Lazy(_)
-                | SoundAssetData::Loading { .. } => 0.0,
-            };
-            sound.min_interrupt = min.min(duration * fraction);
+            // Sound.checkLazyLoad applies AudioSource.setParamsAfterLoad once
+            // the real length is known, not while the source has no handle.
+            sound.min_interrupt = min;
+            sound.min_interrupt_fraction = fraction;
         }
     }
     fn set_min_concurrent_interrupt(&mut self, name: &str, value: f32) {
         let id = self.sound_id(name);
-        self.sounds.get_mut(&id).unwrap().min_interrupt = value;
+        let sound = self.sounds.get_mut(&id).unwrap();
+        sound.min_interrupt = value;
+        sound.min_interrupt_fraction = 0.0;
     }
     fn set_falloff_offset(&mut self, name: &str, value: f32) {
         let id = self.sound_id(name);

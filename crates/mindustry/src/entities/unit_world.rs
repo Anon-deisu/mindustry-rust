@@ -15,10 +15,7 @@ use crate::{
     core::World,
     entities::{
         CombatWorld,
-        comp::{
-            ShieldDamage,
-            unit_comp::{Unit, UnitEvent},
-        },
+        comp::unit_comp::{Unit, UnitEvent},
         units::{UnitControllerKind, weapon_mount::WeaponEvent},
     },
     game::Rules,
@@ -104,6 +101,7 @@ pub struct UnitWorld {
     pub unit_index: UnitSpatialIndex,
     pub unit_types: BTreeMap<ContentId, std::sync::Arc<UnitType>>,
     pub status_effects: Vec<StatusEffect>,
+    pub(crate) status_pool: super::units::StatusEntryPool,
     pub boss_status: ContentId,
     pub rules: Rules,
     pub headless: bool,
@@ -138,6 +136,7 @@ impl UnitWorld {
             unit_index: UnitSpatialIndex::default(),
             unit_types: BTreeMap::new(),
             status_effects: Vec::new(),
+            status_pool: super::units::StatusEntryPool::default(),
             boss_status: crate::content::StatusEffects::BOSS,
             rules: Rules::default(),
             headless: false,
@@ -217,76 +216,6 @@ impl UnitWorld {
             .find(|proxy| &proxy.unit.reference == reference)
             .and_then(|proxy| proxy.tile.clone())
     }
-    pub fn damage_ref(
-        &mut self,
-        world: &mut World,
-        reference: &super::unit_ref::UnitRef,
-        amount: f32,
-        rules: &Rules,
-        detached: Option<&mut Unit>,
-    ) -> ShieldDamage {
-        super::unit_combat_access::UnitCombatAccess::new(self)
-            .damage_ref(world, reference, amount, rules, detached)
-    }
-    pub fn apply_status_ref(
-        &mut self,
-        world: &mut World,
-        reference: &super::unit_ref::UnitRef,
-        effect: ContentId,
-        duration: f32,
-        wave_team: TeamId,
-        detached: Option<&mut Unit>,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) {
-        let unit = super::unit_ref::resolve_parts_mut(
-            &mut self.units,
-            &mut self.block_units,
-            &mut self.retired_units,
-            &mut world.payloads.states,
-            &mut world.retired_buildings,
-            reference,
-            detached,
-        );
-        unit.apply_status(
-            effect,
-            duration,
-            &self.unit_types[&unit.type_id],
-            &self.status_effects,
-            wave_team,
-            &mut world.rng,
-            &world.timers,
-            frame,
-        );
-    }
-    pub fn set_duration_ref(
-        &mut self,
-        world: &mut World,
-        reference: &super::unit_ref::UnitRef,
-        effect: ContentId,
-        duration: f32,
-        wave_team: TeamId,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) {
-        let unit = super::unit_ref::resolve_parts_mut(
-            &mut self.units,
-            &mut self.block_units,
-            &mut self.retired_units,
-            &mut world.payloads.states,
-            &mut world.retired_buildings,
-            reference,
-            None,
-        );
-        unit.set_duration(
-            effect,
-            duration,
-            &self.unit_types[&unit.type_id],
-            &self.status_effects,
-            wave_team,
-            &mut world.rng,
-            &world.timers,
-            frame,
-        );
-    }
     pub fn set_team_ref(
         &mut self,
         world: &mut World,
@@ -335,7 +264,9 @@ impl UnitWorld {
             reference,
             None,
         );
-        unit.status_speed(speed, &definition, &self.status_effects, &timers, frame);
+        unit.status_speed(
+            speed, &definition, &self.status_effects, &mut self.status_pool, &timers, frame,
+        );
     }
     pub fn status_armor_ref(
         &mut self,
@@ -344,8 +275,6 @@ impl UnitWorld {
         armor: f32,
         frame: &mut UnitFrameContext<'_, '_>,
     ) {
-        let type_id = self.resolve_ref(world, reference, None).type_id;
-        let definition = self.unit_types[&type_id].clone();
         let timers = world.timers.clone();
         let unit = super::unit_ref::resolve_parts_mut(
             &mut self.units,
@@ -356,7 +285,9 @@ impl UnitWorld {
             reference,
             None,
         );
-        unit.status_armor(armor, &definition, &self.status_effects, &timers, frame);
+        unit.status_armor(
+            armor, &self.status_effects, &mut self.status_pool, &timers, frame,
+        );
     }
     pub fn resolve_ref<'a>(
         &'a self,
@@ -607,11 +538,20 @@ impl UnitWorld {
         &mut self,
         id: ContentId,
     ) -> Result<&mut UnitType, String> {
+        self.canonical_unit_type_and_statuses_mut(id)
+            .map(|(unit, _)| unit)
+    }
+    pub(crate) fn canonical_unit_type_and_statuses_mut(
+        &mut self,
+        id: ContentId,
+    ) -> Result<(&mut UnitType, &mut Vec<StatusEffect>), String> {
         let unit = self
             .unit_types
             .get_mut(&id)
             .ok_or_else(|| format!("Missing UnitType {id}"))?;
-        std::sync::Arc::get_mut(unit).ok_or_else(|| format!("UnitType {id} has retained owners"))
+        let unit = std::sync::Arc::get_mut(unit)
+            .ok_or_else(|| format!("UnitType {id} has retained owners"))?;
+        Ok((unit, &mut self.status_effects))
     }
     pub fn unit_type_ref(&self, id: ContentId) -> std::sync::Arc<UnitType> {
         self.unit_types[&id].clone()
@@ -658,59 +598,6 @@ impl UnitWorld {
         let unit = self.units.get_mut(&id).unwrap();
         unit.unloaded(&self.unit_types[&unit.type_id], random);
     }
-    pub fn apply_status(
-        &mut self,
-        id: EntityId,
-        effect: ContentId,
-        duration: f32,
-        wave_team: TeamId,
-        random: &mut Rand,
-        timers: &crate::arc::util::time::DelayQueue<super::simulation_timers::SimulationTask>,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) {
-        let unit = self.units.get_mut(&id).unwrap();
-        unit.apply_status(
-            effect,
-            duration,
-            &self.unit_types[&unit.type_id],
-            &self.status_effects,
-            wave_team,
-            random,
-            timers,
-            frame,
-        );
-    }
-    pub fn damage_unit(&mut self, id: EntityId, amount: f32, rules: &Rules) -> ShieldDamage {
-        let unit = self.units.get_mut(&id).unwrap();
-        unit.damage(amount, &self.unit_types[&unit.type_id], rules)
-    }
-    pub fn damage_unit_pierce(
-        &mut self,
-        id: EntityId,
-        amount: f32,
-        with_effect: bool,
-        rules: &Rules,
-    ) -> ShieldDamage {
-        let unit = self.units.get_mut(&id).unwrap();
-        unit.damage_pierce(amount, with_effect, &self.unit_types[&unit.type_id], rules)
-    }
-    pub fn damage_unit_armor_mult(
-        &mut self,
-        id: EntityId,
-        amount: f32,
-        mult: f32,
-        with_effect: bool,
-        rules: &Rules,
-    ) -> ShieldDamage {
-        let unit = self.units.get_mut(&id).unwrap();
-        unit.damage_armor_mult(
-            amount,
-            mult,
-            with_effect,
-            &self.unit_types[&unit.type_id],
-            rules,
-        )
-    }
     pub fn remove(&mut self, id: EntityId) -> Option<Unit> {
         let reference = self.unit_ref(id)?;
         Some(self.remove_group_unit(&reference))
@@ -728,7 +615,6 @@ impl UnitWorld {
         unit.added = false;
         self.update_count(unit.team, unit.type_id, -1);
         self.events.append(&mut unit.events);
-        self.events.push(UnitEvent::Removed(unit.id));
         unit
     }
     fn remove_body(
@@ -798,7 +684,6 @@ impl UnitWorld {
             }
         }
         self.events.append(&mut unit.events);
-        self.events.push(UnitEvent::Removed(unit.id));
     }
     pub fn remove_ref(
         &mut self,
@@ -1135,7 +1020,6 @@ impl UnitWorld {
                 if frame.services.local_player_id.is_some_and(|id| {
                     frame.players.player(id).reference.ptr_eq(player)
                 }));
-            unit.rule_health_multiplier = frame.state.rules.unit_health(unit.team);
             if !self.network_client || unit.local {
                 unit.update_velocity(def, world, delta);
             }
@@ -1229,28 +1113,19 @@ impl UnitWorld {
                     let floor = world.floor(&status_floor).unwrap();
                     (floor.status, floor.status_duration)
                 };
-                if let Some(effect) = effect {
-                    unit.apply_status(
-                        effect,
-                        duration,
-                        def,
-                        &self.status_effects,
-                        frame.state.rules.wave_team,
-                        &mut world.rng,
-                        &world.timers,
-                        frame,
-                    );
+                if let Some(effect) = effect
+                    && let Err(error) = self.apply_status_ref(
+                        world, combat, frame, &reference, effect, duration, Some(&mut unit),
+                    )
+                {
+                    self.restore_updated_unit(unit, occupied_lookup);
+                    return Err(error);
                 }
             }
-            unit.update_statuses(
-                def,
-                &self.status_effects,
-                delta,
-                self.headless,
-                &mut world.rng,
-                &world.timers,
-                frame,
-            );
+            if let Err(error) = unit.update_statuses(self, world, combat, frame, delta) {
+                self.restore_updated_unit(unit, occupied_lookup);
+                return Err(error);
+            }
             if (frame.services.net.client() && !unit.local) || unit.is_remote() {
                 let class = match unit.generated_class {
                     Some(class) => Ok(class),
@@ -1648,6 +1523,10 @@ impl UnitWorld {
                     return Err(error);
                 }
             }
+            if let Err(error) = unit.update_unit_tether(world, self, combat, frame) {
+                self.restore_updated_unit(unit, occupied_lookup);
+                return Err(error);
+            }
             if let Some(mut water) = unit.water_move.take() {
                 water.update(&unit, def, world, delta);
                 unit.water_move = Some(water);
@@ -1914,7 +1793,6 @@ impl UnitWorld {
             None,
             None,
         )?;
-        self.events.push(UnitEvent::Destroyed(id));
         self.events.push(UnitEvent::StatisticsDestroyed {
             unit: unit.unit_ref(),
             team: unit.team,
@@ -2002,8 +1880,9 @@ impl UnitWorld {
             let regions = frame.services.regions.unwrap();
             for region in &def.wreck_regions {
                 if regions.is_found(region) {
-                    let mut offset = Vec2::ZERO;
-                    offset.rnd(&mut world.rng, def.hit_size / 4.0);
+                    let theta = Mathf::random_range(0.0, Mathf::PI2);
+                    let mut offset = Vec2::new(Mathf::cos(theta), Mathf::sin(theta));
+                    offset.scl(def.hit_size / 4.0);
                     super::effect::Effect::decal(
                         world,
                         regions,

@@ -7,7 +7,7 @@ use super::{
     MissileBulletType, MultiBulletType, PointBulletType, PointLaserBulletType, RailBulletType,
     SapBulletType, ShrapnelBulletType, SpaceLiquidBulletType,
 };
-use crate::graphics::DrawList;
+use crate::{arc::math::Mathf, graphics::DrawList};
 
 #[derive(Clone, Debug)]
 pub enum BulletDefinition {
@@ -48,7 +48,7 @@ impl BulletDefinition {
             Self::Multi(b) => b.calculate_range(|id| {
                 definitions[id as usize].range_with_units(definitions, unit_range)
             }),
-            Self::Laser(b) => b.length.max(b.max_range),
+            Self::Laser(b) => b.calculate_range(),
             Self::Lightning(b) => b.calculate_range(),
             Self::Shrapnel(b) => b.calculate_range(),
             Self::Rail(b) => b.calculate_range(),
@@ -56,9 +56,7 @@ impl BulletDefinition {
             Self::Continuous(b) => b.calculate_range(),
             Self::ContinuousLaser(b) => b.continuous_base.calculate_range(),
             Self::ContinuousFlame(b) => b.continuous_base.calculate_range(),
-            _ => self
-                .deref()
-                .calculate_range(self.spawn_unit.or(self.despawn_unit).and_then(unit_range)),
+            _ => self.deref().calculate_range(unit_range),
         }
     }
     pub fn continuous_type(&self) -> Option<&ContinuousBulletType> {
@@ -131,42 +129,36 @@ impl BulletDefinition {
         };
         match definition {
             Self::Laser(_) => base * 3.0,
-            Self::Lightning(_) => base * (definition.lightning_length as f32 / 10.0).max(1.0),
+            Self::Lightning(_) => base * Mathf::max(definition.lightning_length as f32 / 10.0, 1.0),
             _ => base,
         }
     }
-    pub fn initialize(&mut self) {
-        self.deref_mut().init();
+    pub fn initialize(&mut self, range: f32) {
+        self.deref_mut().init(range);
+        match self {
+            Self::Laser(b) => b.initialize(),
+            Self::Shrapnel(b) => b.initialize(),
+            Self::Continuous(b) => b.initialize(),
+            Self::ContinuousLaser(b) => b.continuous_base.initialize(),
+            Self::ContinuousFlame(b) => b.continuous_base.initialize(),
+            _ => {}
+        }
+    }
+    pub fn load(&mut self) {
         self.load_parts();
         match self {
-            Self::Base(_)
-            | Self::Fire(_)
-            | Self::SpaceLiquid(_)
-            | Self::Liquid(_)
-            | Self::Empty(_)
-            | Self::Explosion(_)
-            | Self::Point(_)
-            | Self::PointLaser(_)
-            | Self::Multi(_) => {}
-            Self::Lightning(b) => {
-                b.base.range = b.calculate_range();
-            }
-            Self::Laser(b) => b.initialize(),
             Self::Basic(b) => b.load(),
             Self::Bomb(b) => b.basic.load(),
             Self::Missile(b) => b.basic.load(),
             Self::LaserBolt(b) => b.basic.load(),
             Self::Artillery(b) => b.basic.load(),
             Self::Flak(b) => b.basic.load(),
-            Self::Shrapnel(b) => b.initialize(),
-            Self::Continuous(b) => b.initialize(),
-            Self::ContinuousLaser(b) => b.continuous_base.initialize(),
-            Self::ContinuousFlame(b) => b.continuous_base.initialize(),
-            Self::Rail(b) => b.base.range = b.calculate_range(),
-            Self::Sap(b) => b.base.range = b.calculate_range(),
+            Self::PointLaser(b) => b.load(),
+            Self::Sap(b) => b.load(),
             Self::Interceptor(b) => b.basic.load(),
             Self::Emp(b) => b.basic.load(),
             Self::MassDriver(b) => b.basic.load(),
+            _ => {}
         }
     }
     pub fn draw(
@@ -232,6 +224,23 @@ impl BulletDefinition {
                 }
             }
         }
+    }
+    pub fn draw_light(&self, bullet: &Bullet, draw: &mut DrawList) {
+        if matches!(
+            self,
+            Self::Laser(_) | Self::ContinuousLaser(_) | Self::ContinuousFlame(_) | Self::Sap(_)
+        ) || self.light_opacity <= 0.0 || self.light_radius <= 0.0
+        {
+            return;
+        }
+        crate::graphics::Drawf::light_circle(
+            draw,
+            bullet.x,
+            bullet.y,
+            self.light_radius,
+            self.light_color,
+            self.light_opacity,
+        );
     }
     pub fn update_subclass(
         &self,

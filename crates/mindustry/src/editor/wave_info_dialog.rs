@@ -1,23 +1,32 @@
 // Source: core/src/mindustry/editor/WaveInfoDialog.java
+mod draw;
+mod popup;
+
 use super::{WaveGraph, WaveGraphLayout, editor_gestures::EditorGestures};
 use crate::{
     ContentId, TilePosition,
     ai::WaveSpawner,
     arc::{
         math::{Mathf, Rand},
+        scene::ui::scroll_pane::ScrollPane,
         scene::ui::text_field::{TextField, TextFieldCommand, TextFieldFilter, TextFieldStyle},
+        scene::ui::tooltip::TooltipTarget,
+        util::strings::{parse_float, parse_int},
     },
     content::{Blocks, ContentRegistry, StatusEffects},
     core::World,
     entities::UnitWorld,
     game::{Rules, SpawnGroup, Team, Waves},
-    graphics::draw::{DrawList, FontKind, align},
+    graphics::{
+        Pal,
+        draw::{DrawList, FontKind, TextureRegion, align},
+    },
     input::{Gesture, TouchPhase},
     ui::{
         Bundle, Styles, UiInput,
-        dialogs::network_widgets::DialogFrame,
-        element::{Bounds, TextMetrics, WHITE, rgba},
-        fonts::{ContentIcons, icon_code, icon_font},
+        dialogs::network_widgets::{ContentTooltips, DialogFrame},
+        element::{Bounds, TextMetrics, WHITE, ellipsis},
+        fonts::{ContentIcons, Cursor, icon_code, icon_font},
         menu_builder::MenuAssetSource,
     },
 };
@@ -107,9 +116,13 @@ pub struct WaveInfoDialog {
     checked_spawns: bool,
     fields: Vec<Field>,
     visible: Vec<u64>,
-    scroll: f32,
+    scroll: ScrollPane,
+    table: Bounds,
+    text_gaps: [f32; 3],
     popup: Option<Popup>,
-    popup_scroll: f32,
+    popup_scroll: ScrollPane,
+    popup_table: Bounds,
+    tooltips: ContentTooltips,
     pressed: Option<Hit>,
     graph_down: Option<[f32; 2]>,
     graph_panning: bool,
@@ -132,9 +145,13 @@ impl Default for WaveInfoDialog {
             checked_spawns: false,
             fields: Vec::new(),
             visible: Vec::new(),
-            scroll: 0.0,
+            scroll: ScrollPane::default(),
+            table: Bounds::default(),
+            text_gaps: [0.0; 3],
             popup: None,
-            popup_scroll: 0.0,
+            popup_scroll: ScrollPane::default(),
+            popup_table: Bounds::default(),
+            tooltips: ContentTooltips::default(),
             pressed: None,
             graph_down: None,
             graph_panning: false,
@@ -145,6 +162,10 @@ impl Default for WaveInfoDialog {
 impl WaveInfoDialog {
     pub(crate) fn child_dialog_shown(&self) -> bool {
         self.popup.is_some()
+    }
+
+    pub fn tooltip_targets(&self) -> &[TooltipTarget] {
+        &self.tooltips.targets
     }
 
     pub fn set_clipboard_available(&mut self, text: Option<&str>) {
@@ -166,7 +187,8 @@ impl WaveInfoDialog {
         self.shown = true;
         self.checked_spawns = false;
         self.popup = None;
-        self.scroll = 0.0;
+        self.scroll = ScrollPane::default();
+        self.scroll.set_scrolling_disabled(true, false);
         // Original JsonIO.copy owns an editing copy; hidden transfers that very list to Rules.
         let original = if rules.spawns.is_empty() {
             waves.get(registry)?
@@ -204,6 +226,7 @@ impl WaveInfoDialog {
         self.popup = None;
         self.graph_down = None;
         self.graph_panning = false;
+        self.tooltips = ContentTooltips::default();
         self.gestures = EditorGestures::default();
         for f in &mut self.fields {
             f.field.set_focused(false);
@@ -277,6 +300,7 @@ impl WaveInfoDialog {
             self.graph.groups.push(g);
         }
         self.visible.clear();
+        self.tooltips = ContentTooltips::default();
         for (i, g) in self.graph.groups.iter_mut().enumerate() {
             if g.effect == Some(StatusEffects::NONE) {
                 g.effect = None;
@@ -344,7 +368,6 @@ impl WaveInfoDialog {
         }
         self.graph.rebuild(units);
         self.layout();
-        self.clamp_scroll();
     }
     fn panel(&self) -> Bounds {
         let s = self.frame.scale;
@@ -353,7 +376,7 @@ impl WaveInfoDialog {
     fn list_pane(&self) -> Bounds {
         let p = self.panel();
         let s = self.frame.scale;
-        Bounds::new(p.x, p.y + 78.0 * s, p.width, p.height - 132.0 * s)
+        Bounds::new(p.x, p.y + 78.0 * s, p.width - 8.0 * s, p.height - 132.0 * s)
     }
     fn row_height(&self, key: u64) -> f32 {
         if self.expanded == Some(key) {
@@ -363,13 +386,13 @@ impl WaveInfoDialog {
         }
     }
     fn row_bounds(&self, key: u64) -> Bounds {
-        let p = self.list_pane();
-        let mut top = p.y + p.height + self.scroll;
+        let p = self.table;
+        let mut top = p.y + p.height - 2.0 * self.frame.scale;
         for &k in &self.visible {
             let h = self.row_height(k);
             if k == key {
                 return Bounds::new(
-                    p.x + 16.0 * self.frame.scale,
+                    p.x + (p.width - 340.0 * self.frame.scale) / 2.0,
                     top - h,
                     340.0 * self.frame.scale,
                     h - 16.0 * self.frame.scale,
@@ -379,16 +402,21 @@ impl WaveInfoDialog {
         }
         unreachable!("rendered group belongs to the current visible group list")
     }
-    fn clamp_scroll(&mut self) {
-        let total: f32 = self.visible.iter().map(|&k| self.row_height(k)).sum();
-        self.scroll = self
-            .scroll
-            .clamp(0.0, (total - self.list_pane().height).max(0.0));
-    }
     fn layout(&mut self) {
         let s = self.frame.scale;
         let p = self.panel();
         let list = self.list_pane();
+        let height = self
+            .visible
+            .iter()
+            .map(|&k| self.row_height(k))
+            .sum::<f32>()
+            + 20.0 * s;
+        let max = self.scroll.max_y();
+        self.table = self.scroll.layout(list, [376.0 * s, height]);
+        if self.scroll.max_y() != max {
+            self.scroll.set_scroll_y(self.scroll.scroll_y());
+        }
         let gb = Bounds::new(
             p.x + p.width + 8.0 * s,
             p.y,
@@ -417,30 +445,31 @@ impl WaveInfoDialog {
             .iter()
             .map(|&k| (k, self.row_bounds(k)))
             .collect();
+        let [to, every, plus] = self.text_gaps;
         for f in &mut self.fields {
             f.field.scale = s;
             f.bounds = if f.kind == FieldKind::Search {
                 Bounds::new(
-                    p.x + 32.0 * s,
+                    p.x + 46.0 * s,
                     list.y + list.height + 8.0 * s,
-                    p.width - 92.0 * s,
+                    p.width - 98.0 * s,
                     40.0 * s,
                 )
             } else {
                 let b = rows.iter().find(|(k, _)| Some(*k) == f.group).unwrap().1;
-                let (col, row, w) = match f.kind {
-                    FieldKind::Begin => (0, 0, 100.0),
-                    FieldKind::End => (1, 0, 100.0),
-                    FieldKind::Spacing => (1, 1, 100.0),
-                    FieldKind::Amount => (0, 2, 80.0),
-                    FieldKind::Scaling => (1, 2, 80.0),
-                    FieldKind::Max => (0, 3, 80.0),
-                    FieldKind::Shields => (0, 4, 80.0),
-                    FieldKind::ShieldScaling => (1, 4, 80.0),
+                let (dx, row, w) = match f.kind {
+                    FieldKind::Begin => (0.0, 0, 100.0),
+                    FieldKind::End => (108.0 * s + to, 0, 100.0),
+                    FieldKind::Spacing => (every + 4.0 * s, 1, 100.0),
+                    FieldKind::Amount => (0.0, 2, 80.0),
+                    FieldKind::Scaling => (80.0 * s + plus, 2, 80.0),
+                    FieldKind::Max => (0.0, 3, 80.0),
+                    FieldKind::Shields => (0.0, 4, 80.0),
+                    FieldKind::ShieldScaling => (80.0 * s + plus, 4, 80.0),
                     FieldKind::Search => unreachable!(),
                 };
                 Bounds::new(
-                    b.x + (8.0 + col as f32 * 124.0) * s,
+                    b.x + 8.0 * s + dx,
                     b.y + b.height - (91.0 + row as f32 * 44.0) * s,
                     w * s,
                     36.0 * s,
@@ -452,10 +481,12 @@ impl WaveInfoDialog {
         let s = self.frame.scale;
         let p = self.panel();
         let lp = self.list_pane();
+        let left = (self.frame.width - 660.0 * s) / 2.0;
+        let footer = |x: f32, width: f32| Bounds::new(left + x * s, 8.0 * s, width * s, 64.0 * s);
         let mut v = vec![
-            (Hit::Close, self.frame.footer(0, 3), "@back".into()),
-            (Hit::Edit, self.frame.footer(1, 3), "@edit.menu".into()),
-            (Hit::Random, self.frame.footer(2, 3), "@waves.random".into()),
+            (Hit::Close, footer(0.0, 210.0), "@back".into()),
+            (Hit::Edit, footer(210.0, 250.0), "@edit.menu".into()),
+            (Hit::Random, footer(460.0, 200.0), "@waves.random".into()),
             (
                 Hit::Add,
                 Bounds::new(p.x + 4.0 * s, p.y + 4.0 * s, p.width - 78.0 * s, 70.0 * s),
@@ -497,14 +528,14 @@ impl WaveInfoDialog {
                 v.push((
                     h,
                     Bounds::new(
-                        b.x + b.width - (4 - i) as f32 * 38.0 * s,
+                        b.x + b.width - (4 - i) as f32 * 34.0 * s - 6.0 * s,
                         top - 46.0 * s,
-                        38.0 * s,
+                        34.0 * s,
                         46.0 * s,
                     ),
                     match i {
                         0 => "@editor.copy",
-                        1 => "@waves.guardian",
+                        1 => "@none",
                         2 => "@stat.unittype",
                         _ => "@waves.remove",
                     }
@@ -520,7 +551,7 @@ impl WaveInfoDialog {
                 ));
                 v.push((
                     Hit::Team(key),
-                    Bounds::new(b.x + 120.0 * s, top - 357.0 * s, 80.0 * s, 36.0 * s),
+                    Bounds::new(b.x + 120.0 * s, top - 357.0 * s, 38.0 * s, 38.0 * s),
                     g.team
                         .map(|t| Team::get(t as i32).name.clone())
                         .unwrap_or_else(|| "@none".into()),
@@ -559,7 +590,7 @@ impl WaveInfoDialog {
                             | Hit::Guardian(_)
                             | Hit::Team(_)
                             | Hit::Spawn(_)
-                    ) || self.list_pane().contains(x, y))
+                    ) || self.scroll.area.contains(x, y))
             })
             .map(|v| v.0)
     }
@@ -627,14 +658,6 @@ impl WaveInfoDialog {
             self.popup = None;
         }
     }
-    fn popup_columns(&self) -> usize {
-        match self.popup {
-            Some(Popup::Units(_) | Popup::Effects(_)) => 3,
-            Some(Popup::Spawn(..)) => 4,
-            Some(Popup::Team(_)) => 7,
-            _ => 1,
-        }
-    }
     fn popup_checked(&self, index: usize, _units: &UnitWorld) -> bool {
         match self.popup.as_ref().unwrap() {
             Popup::Sort => match index {
@@ -659,52 +682,10 @@ impl WaveInfoDialog {
             _ => false,
         }
     }
-    fn popup_bounds(&self) -> Bounds {
-        self.frame.center(720.0, 500.0)
-    }
-    fn choice_bounds(&self, index: usize) -> Bounds {
-        let b = self.popup_bounds();
-        let s = self.frame.scale;
-        let cols = match self.popup {
-            Some(Popup::Units(_) | Popup::Effects(_)) => 3,
-            Some(Popup::Spawn(..)) => 4,
-            Some(Popup::Team(_)) => 7,
-            _ => 1,
-        };
-        let w = (b.width - 20.0 * s) / cols as f32;
-        Bounds::new(
-            b.x + 10.0 * s + (index % cols) as f32 * w,
-            b.y + b.height - 64.0 * s - (index / cols) as f32 * 52.0 * s + self.popup_scroll,
-            w - 4.0 * s,
-            46.0 * s,
-        )
-    }
-    fn popup_hit(&self, units: &UnitWorld, world: &World) -> Option<Hit> {
-        let [x, y] = self.frame.pointer;
-        let b = self.popup_bounds();
-        let close = Bounds::new(b.x, b.y, b.width, 46.0 * self.frame.scale);
-        if close.contains(x, y) {
-            return Some(Hit::PopupClose);
-        }
-        if !Bounds::new(
-            b.x,
-            b.y + 46.0 * self.frame.scale,
-            b.width,
-            b.height - 46.0 * self.frame.scale,
-        )
-        .contains(x, y)
-        {
-            return None;
-        }
-        self.popup_choices(units, world)
-            .iter()
-            .enumerate()
-            .find(|(i, (_, enabled))| *enabled && self.choice_bounds(*i).contains(x, y))
-            .map(|(i, _)| Hit::Choice(i))
-    }
     fn open(&mut self, popup: Popup) {
         self.popup = Some(popup);
-        self.popup_scroll = 0.0;
+        self.popup_scroll = ScrollPane::default();
+        self.tooltips = ContentTooltips::default();
         for f in &mut self.fields {
             f.field.set_focused(false);
         }
@@ -738,14 +719,7 @@ impl WaveInfoDialog {
         units: &UnitWorld,
         metrics: &impl TextMetrics,
     ) -> Result<(), String> {
-        let value = crate::io::json_reader::parse(&text.replace("io.anuke.", ""))
-            .map_err(|e| e.to_string())?;
-        let groups = value
-            .as_array()
-            .ok_or("wave array expected")?
-            .iter()
-            .map(|v| SpawnGroup::from_json_runtime(v, registry, units))
-            .collect::<Result<Vec<_>, _>>()?;
+        let groups = crate::maps::maps::read_waves(text, registry, units)?;
         self.replace_groups(groups);
         self.rebuild(units, metrics);
         self.popup = None;
@@ -760,7 +734,10 @@ impl WaveInfoDialog {
         let accepts = self.popup.is_none() && self.graph.contains(point);
         for gesture in self.gestures.handle(id, phase, point, time_ns, accepts) {
             match gesture {
-                Gesture::Zoom { initial_distance, distance } => {
+                Gesture::Zoom {
+                    initial_distance,
+                    distance,
+                } => {
                     self.graph.cancel_touch_focus();
                     self.graph.pinch_zoom(initial_distance, distance);
                 }
@@ -805,18 +782,22 @@ impl WaveInfoDialog {
         if self.popup.is_some() {
             match event {
                 UiInput::KeyEscape => self.close_popup(),
-                UiInput::Scroll { amount } => {
-                    let count = self.popup_choices(units, world).len();
-                    let cols = self.popup_columns();
-                    let height = ((count + cols - 1) / cols) as f32 * 52.0 * self.frame.scale
-                        + 18.0 * self.frame.scale;
-                    let visible = self.popup_bounds().height - 46.0 * self.frame.scale;
-                    self.popup_scroll = (self.popup_scroll + amount * 40.0 * self.frame.scale)
-                        .clamp(0.0, (height - visible).max(0.0));
+                UiInput::Scroll { amount } => self.popup_scroll.wheel(0.0, amount),
+                UiInput::PointerMoved { .. } if self.popup_scroll.drag(self.frame.pointer) => {
+                    self.pressed = None;
                 }
-                UiInput::PointerDown => self.pressed = self.popup_hit(units, world),
+                UiInput::PointerDown => {
+                    self.pressed = if self.popup_scroll.press(self.frame.pointer, true) {
+                        None
+                    } else {
+                        self.popup_hit(units, world)
+                    };
+                }
                 UiInput::PointerUp => {
                     let p = self.pressed.take();
+                    if self.popup_scroll.release(self.frame.pointer) {
+                        return Ok(out);
+                    }
                     if p == self.popup_hit(units, world) {
                         if let Some(Hit::Choice(i)) = p {
                             self.choose(i, units, registry, world, waves, metrics, &mut out)?
@@ -829,9 +810,24 @@ impl WaveInfoDialog {
             }
             return Ok(out);
         }
-        let list_contains_pointer = self
-            .list_pane()
-            .contains(self.frame.pointer[0], self.frame.pointer[1]);
+        let [x, y] = self.frame.pointer;
+        let list_contains_pointer = self.scroll.area.contains(x, y);
+        let captured = match event {
+            UiInput::PointerDown => {
+                let field = self
+                    .fields
+                    .iter()
+                    .any(|f| f.group.is_some() && f.bounds.contains(x, y));
+                self.scroll.press(self.frame.pointer, !field)
+            }
+            UiInput::PointerMoved { .. } => self.scroll.drag(self.frame.pointer),
+            UiInput::PointerUp => self.scroll.release(self.frame.pointer),
+            _ => false,
+        };
+        if captured {
+            self.pressed = None;
+            return Ok(out);
+        }
         let mut changes = Vec::new();
         let mut traverse = None;
         for f in &mut self.fields {
@@ -892,13 +888,14 @@ impl WaveInfoDialog {
                 self.search = if self.graph.groups.is_empty() {
                     -1
                 } else {
-                    text.parse::<i32>().unwrap_or(0).wrapping_sub(1)
+                    parse_int(&text, 0).wrapping_sub(1)
                 };
                 self.rebuild(units, metrics);
             } else {
                 let i = self.index(key.unwrap());
                 let g = &mut self.graph.groups[i];
-                let number = text.parse::<i32>().ok().filter(|&n| n >= 0);
+                let value = parse_int(&text, i32::MIN);
+                let number = (value >= 0).then_some(value);
                 match kind {
                     FieldKind::Begin => {
                         if let Some(n) = number {
@@ -923,10 +920,9 @@ impl WaveInfoDialog {
                         }
                     }
                     FieldKind::Scaling => {
-                        if let Ok(n) = text.parse::<f32>() {
-                            if n >= 0.0 {
-                                g.unit_scaling = 1.0 / n
-                            }
+                        let n = parse_float(&text, f32::NEG_INFINITY);
+                        if n >= 0.0 {
+                            g.unit_scaling = 1.0 / n
                         }
                     }
                     FieldKind::Max => {
@@ -957,9 +953,7 @@ impl WaveInfoDialog {
                     .list_pane()
                     .contains(self.frame.pointer[0], self.frame.pointer[1]) =>
             {
-                self.scroll += amount * 40.0 * self.frame.scale;
-                self.clamp_scroll();
-                self.layout();
+                self.scroll.wheel(0.0, amount);
             }
             UiInput::PointerDown => {
                 self.pressed = self.hit();
@@ -1005,7 +999,10 @@ impl WaveInfoDialog {
                             self.replace_groups(groups);
                             self.rebuild(units, metrics);
                         }
-                        Some(Hit::Add) => self.open(Popup::Units(UnitChoice::Add)),
+                        Some(Hit::Add) => {
+                            self.open(Popup::Units(UnitChoice::Add));
+                            self.rebuild(units, metrics);
+                        }
                         Some(Hit::Filter) => self.open(Popup::Units(UnitChoice::Filter)),
                         Some(Hit::Sort) => self.open(Popup::Sort),
                         Some(Hit::Expand(k)) => {
@@ -1082,15 +1079,9 @@ impl WaveInfoDialog {
         match popup {
             Popup::Edit => match index {
                 0 => {
-                    let values = self
-                        .graph
-                        .groups
-                        .iter()
-                        .map(|g| g.to_json(registry))
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(invalid)?;
                     out.push(WaveInfoCommand::Copy(
-                        serde_json::to_string(&values).map_err(invalid)?,
+                        crate::maps::maps::write_waves(&self.graph.groups, registry)
+                            .map_err(invalid)?,
                     ));
                 }
                 1 => out.push(WaveInfoCommand::Paste),
@@ -1195,356 +1186,6 @@ impl WaveInfoDialog {
             }
         }
         Ok(())
-    }
-    fn draw_icon(&self, list: &mut DrawList, styles: &Styles, b: Bounds, name: &str) {
-        let state = if b.contains(self.frame.pointer[0], self.frame.pointer[1]) {
-            "over"
-        } else {
-            "up"
-        };
-        if let Some(drawable) = styles.get("emptyi").drawable(state) {
-            drawable.draw(list, b, self.frame.scale, 1.0);
-        }
-        list.color = WHITE;
-        crate::ui::icon_draw::centered_font(
-            list,
-            icon_code(name).unwrap(),
-            icon_font(name),
-            [b.x + b.width / 2.0, b.y + b.height / 2.0],
-        );
-    }
-    pub fn draw(
-        &mut self,
-        list: &mut DrawList,
-        units: &UnitWorld,
-        world: &World,
-        bundle: &Bundle,
-        styles: &Styles,
-        metrics: &impl TextMetrics,
-        icons: &ContentIcons,
-        assets: &impl MenuAssetSource,
-    ) {
-        if !self.shown {
-            return;
-        }
-        self.layout();
-        let s = self.frame.scale;
-        self.frame.background(list, bundle, styles, "@waves.title");
-        let controls = self.controls();
-        let pane = self.list_pane();
-        for (h, b, label) in &controls {
-            if matches!(
-                h,
-                Hit::Expand(_)
-                    | Hit::Copy(_)
-                    | Hit::Effect(_)
-                    | Hit::Unit(_)
-                    | Hit::Remove(_)
-                    | Hit::Guardian(_)
-                    | Hit::Team(_)
-                    | Hit::Spawn(_)
-            ) {
-                continue;
-            }
-            if *h == Hit::Filter {
-                self.frame.button(list, bundle, styles, 0, *b, "", true);
-                if let Some(unit) = self.filter_type {
-                    let icon = units.unit_type(unit).ui_icon.as_ref().unwrap();
-                    let factor = (32.0 * s / icon.width as f32).min(32.0 * s / icon.height as f32);
-                    list.color = WHITE;
-                    list.sprite(
-                        icon.name.clone(),
-                        b.x + b.width / 2.0,
-                        b.y + b.height / 2.0,
-                        icon.width as f32 * factor,
-                        icon.height as f32 * factor,
-                        0.0,
-                    );
-                } else {
-                    self.draw_icon(list, styles, *b, "filter");
-                }
-            } else {
-                self.frame.button(list, bundle, styles, 0, *b, label, true);
-            }
-        }
-        list.push_clip(pane.rect());
-        for &key in &self.visible {
-            let b = self.row_bounds(key);
-            list.color = rgba(0x242424ff);
-            list.rect(b.x, b.y, b.width, b.height);
-            let g = &self.graph.groups[self.index(key)];
-            let u = units.unit_type(g.unit_type);
-            list.color = WHITE;
-            let icon = u.ui_icon.as_ref().unwrap();
-            let ratio = icon.width as f32 / icon.height as f32;
-            let (iw, ih) = if ratio > 1.0 {
-                (32.0 * s, 32.0 * s / ratio)
-            } else {
-                (32.0 * s * ratio, 32.0 * s)
-            };
-            list.sprite(
-                icon.name.clone(),
-                b.x + 21.0 * s,
-                b.y + b.height - 22.0 * s,
-                iw,
-                ih,
-                0.0,
-            );
-            list.push_clip(
-                Bounds::new(
-                    b.x + 40.0 * s,
-                    b.y + b.height - 46.0 * s,
-                    110.0 * s,
-                    46.0 * s,
-                )
-                .rect(),
-            );
-            list.text(
-                &u.localized_name,
-                [b.x + 40.0 * s, b.y + b.height - 22.0 * s],
-                s,
-                0.0,
-                align::LEFT,
-                FontKind::Default,
-            );
-            list.pop_clip();
-            list.text(
-                &g.begin.wrapping_add(1).to_string(),
-                [b.x + 154.0 * s, b.y + b.height - 22.0 * s],
-                s,
-                0.0,
-                align::LEFT,
-                FontKind::Default,
-            );
-            if self.expanded == Some(key) {
-                for (text, dy) in [
-                    ("@waves.every", 137.0),
-                    ("@waves.perspawn", 181.0),
-                    ("@waves.max", 225.0),
-                    ("@waves.shields", 269.0),
-                    ("@waves.team", 339.0),
-                    ("@waves.spawn", 384.0),
-                ] {
-                    list.text(
-                        bundle.resolve(text),
-                        [b.x + 220.0 * s, b.y + b.height - dy * s],
-                        s * 0.8,
-                        0.0,
-                        align::LEFT,
-                        FontKind::Default,
-                    );
-                }
-            }
-        }
-        for (h, b, label) in &controls {
-            if matches!(
-                h,
-                Hit::Copy(_)
-                    | Hit::Effect(_)
-                    | Hit::Unit(_)
-                    | Hit::Remove(_)
-                    | Hit::Guardian(_)
-                    | Hit::Team(_)
-                    | Hit::Spawn(_)
-            ) {
-                match *h {
-                    Hit::Copy(_) => self.draw_icon(list, styles, *b, "copySmall"),
-                    Hit::Unit(_) => self.draw_icon(list, styles, *b, "unitsSmall"),
-                    Hit::Remove(_) => self.draw_icon(list, styles, *b, "cancel"),
-                    Hit::Effect(k) => {
-                        let g = &self.graph.groups[self.index(k)];
-                        if let Some(status) = g.effect {
-                            let icon = units.status_effects[status as usize]
-                                .ui_icon
-                                .as_ref()
-                                .unwrap();
-                            list.color = WHITE;
-                            list.sprite(
-                                icon.name.clone(),
-                                b.x + b.width / 2.0,
-                                b.y + b.height / 2.0,
-                                28.0 * s,
-                                28.0 * s,
-                                0.0,
-                            );
-                        } else {
-                            self.draw_icon(list, styles, *b, "logicSmall");
-                        }
-                    }
-                    Hit::Guardian(k) => self.frame.checkbox(
-                        list,
-                        bundle,
-                        styles,
-                        *b,
-                        label,
-                        self.graph.groups[self.index(k)].effect == Some(StatusEffects::BOSS),
-                        true,
-                    ),
-                    Hit::Team(k) => {
-                        self.frame.button(list, bundle, styles, 0, *b, "", true);
-                        list.color = self.graph.groups[self.index(k)]
-                            .team
-                            .map(|t| Team::get(t as i32).color)
-                            .unwrap_or(crate::arc::graphics::Color::CLEAR);
-                        list.rect(
-                            b.x + 8.0 * s,
-                            b.y + 5.0 * s,
-                            b.width - 16.0 * s,
-                            b.height - 10.0 * s,
-                        );
-                    }
-                    _ => self.frame.button(list, bundle, styles, 0, *b, label, true),
-                }
-            }
-        }
-        for f in &mut self.fields {
-            if f.kind == FieldKind::Search {
-                continue;
-            }
-            f.field.style = TextFieldStyle::from_style(styles.get("defaultField"), assets, s);
-            f.field.set_bounds(f.bounds, metrics);
-            f.field.draw(list, metrics, 1.0);
-        }
-        if self.visible.is_empty() {
-            list.color = WHITE;
-            list.text(
-                bundle.resolve(if self.graph.groups.is_empty() {
-                    "@waves.none"
-                } else {
-                    "@none.found"
-                }),
-                [pane.x + pane.width / 2.0, pane.y + pane.height / 2.0],
-                s,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
-            );
-        }
-        list.pop_clip();
-        let search = &mut self.fields[0];
-        search.field.style = TextFieldStyle::from_style(styles.get("defaultField"), assets, s);
-        search.field.message_text = Some(bundle.resolve("@waves.search").to_owned());
-        search.field.set_bounds(search.bounds, metrics);
-        search.field.draw(list, metrics, 1.0);
-        self.graph
-            .draw(list, units, icons, bundle, styles, metrics, 1.0);
-        if self.popup.is_some() {
-            list.color = rgba(0x000000aa);
-            list.rect(0.0, 0.0, self.frame.width, self.frame.height);
-            let b = self.popup_bounds();
-            list.color = rgba(0x202020ff);
-            list.rect(b.x, b.y, b.width, b.height);
-            list.push_clip(Bounds::new(b.x, b.y + 46.0 * s, b.width, b.height - 46.0 * s).rect());
-            for (i, (label, enabled)) in self.popup_choices(units, world).into_iter().enumerate() {
-                let bounds = self.choice_bounds(i);
-                self.frame
-                    .button(list, bundle, styles, i, bounds, &label, enabled);
-                if self.popup_checked(i, units) {
-                    list.color = crate::graphics::Pal::ACCENT;
-                    list.rect(bounds.x, bounds.y, bounds.width, 3.0 * s);
-                }
-                let icon = match self.popup.as_ref().unwrap() {
-                    Popup::Units(choice) => {
-                        let offset = usize::from(matches!(choice, UnitChoice::Filter));
-                        if i < offset {
-                            None
-                        } else {
-                            units
-                                .unit_types
-                                .values()
-                                .filter(|u| !u.is_hidden())
-                                .nth(i - offset)
-                                .unwrap()
-                                .ui_icon
-                                .as_ref()
-                        }
-                    }
-                    Popup::Effects(_) => {
-                        if i == 0 {
-                            None
-                        } else {
-                            units
-                                .status_effects
-                                .iter()
-                                .filter(|e| !e.is_hidden() && !e.reactive)
-                                .nth(i - 1)
-                                .unwrap()
-                                .ui_icon
-                                .as_ref()
-                        }
-                    }
-                    _ => None,
-                };
-                if let Some(icon) = icon {
-                    let factor = (32.0 * s / icon.width as f32).min(32.0 * s / icon.height as f32);
-                    list.color = WHITE;
-                    list.sprite(
-                        icon.name.clone(),
-                        bounds.x + 20.0 * s,
-                        bounds.y + bounds.height / 2.0,
-                        icon.width as f32 * factor,
-                        icon.height as f32 * factor,
-                        0.0,
-                    );
-                }
-                if let Some(Popup::Team(_)) = self.popup {
-                    if i > 0 {
-                        list.color = Team::base_teams()[i - 1].color;
-                        list.rect(
-                            bounds.x + 8.0 * s,
-                            bounds.y + 8.0 * s,
-                            bounds.width - 16.0 * s,
-                            bounds.height - 16.0 * s,
-                        );
-                    }
-                }
-            }
-            if let Some(Popup::Spawn(_, ref entries, total)) = self.popup {
-                if entries.is_empty() {
-                    list.color = WHITE;
-                    list.text(
-                        bundle.resolve("@waves.spawn.none"),
-                        [b.x + b.width / 2.0, b.y + b.height / 2.0],
-                        s,
-                        0.0,
-                        align::CENTER,
-                        FontKind::Default,
-                    );
-                } else if total >= 20 {
-                    list.color = WHITE;
-                    list.text(
-                        bundle.format("waves.spawn.first", &["20".into()]),
-                        [b.x + b.width / 2.0, b.y + b.height - 10.0 * s],
-                        s,
-                        0.0,
-                        align::CENTER,
-                        FontKind::Default,
-                    );
-                }
-            }
-            if matches!(self.popup, Some(Popup::Confirm(_))) {
-                list.color = WHITE;
-                list.text(
-                    bundle.resolve("@settings.clear.confirm"),
-                    [b.x + b.width / 2.0, b.y + b.height - 15.0 * s],
-                    s,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Default,
-                );
-            }
-            list.pop_clip();
-            self.frame.button(
-                list,
-                bundle,
-                styles,
-                usize::MAX,
-                Bounds::new(b.x, b.y, b.width, 46.0 * s),
-                "@back",
-                true,
-            );
-        }
-        list.reset();
     }
 }
 fn invalid(error: impl std::fmt::Display) -> io::Error {

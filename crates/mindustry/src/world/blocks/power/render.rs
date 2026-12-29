@@ -22,9 +22,23 @@ use crate::{
     },
     world::{
         Building,
-        draw::{DrawContext, Drawer},
+        draw::{DrawContext, Drawer, DrawerOwner},
     },
 };
+
+impl LogisticsBlock {
+    pub(crate) fn load_power_drawer(&mut self, block: &mut crate::world::Block) -> Result<(), String> {
+        let drawer = if let Self::Battery(battery) = self {
+            battery.init();
+            battery.drawer.as_mut().unwrap()
+        } else if let Some(generator) = self.power_generator_mut() {
+            &mut generator.drawer
+        } else {
+            return Ok(());
+        };
+        drawer.load_block(block, DrawerOwner::Block)
+    }
+}
 
 impl LogisticsRuntime {
     /// Reactor draw mutates the original visual fields only when it is drawn.
@@ -85,47 +99,15 @@ impl LogisticsRuntime {
         lod: &Lod,
     ) -> bool {
         let definition = world.logistics.definitions[&building.block.object_id()].borrow();
-        let (drawer, context) = match (&*definition, &*state) {
-            (LogisticsBlock::NuclearReactor(config), LogisticsState::NuclearReactor(state)) => (
-                &config.generator.drawer,
-                reactor_draw_context(
-                    world,
-                    building,
-                    *lod,
-                    state.generator.warmup(building.enabled),
-                    world.time,
-                    state.heat(),
-                    state.heat_frac(config),
-                ),
-            ),
-            (LogisticsBlock::ImpactReactor(config), LogisticsState::ImpactReactor(state)) => (
-                &config.generator.drawer,
-                reactor_draw_context(
-                    world,
-                    building,
-                    *lod,
-                    state.warmup(),
-                    state.total_progress(),
-                    0.0,
-                    0.0,
-                ),
-            ),
-            (LogisticsBlock::VariableReactor(config), LogisticsState::VariableReactor(state)) => {
-                let mut context = reactor_draw_context(
-                    world,
-                    building,
-                    *lod,
-                    state.warmup,
-                    state.total_progress,
-                    state.heat,
-                    state.heat / config.max_heat,
-                );
-                context.side_heat = state.side_heat;
-                context.heat_requirement = config.max_heat;
-                (&config.generator.drawer, context)
-            }
-            _ => return false,
-        };
+        if !matches!(
+            &*definition,
+            LogisticsBlock::NuclearReactor(_)
+                | LogisticsBlock::ImpactReactor(_)
+                | LogisticsBlock::VariableReactor(_)
+        ) {
+            return false;
+        }
+        let (drawer, context) = power_draw_context(world, building, &definition, state, *lod);
         draw.z = Layer::BLOCK;
         drawer.draw(&context, regions, draw, random);
 
@@ -234,7 +216,7 @@ impl LogisticsRuntime {
                 // ConsumeGenerator overrides the base liquid light. HeaterGenerator
                 // inherits the same drawer and orange pulse with its heat context.
                 let state = world.logistics.states.get_ref(&building.reference).unwrap();
-                let (drawer, context) = consume_draw_context(world, building, config, state, *lod);
+                let (drawer, context) = power_draw_context(world, building, config, state, *lod);
                 drawer.draw_light(&context, regions, lights, lighting);
                 Drawf::light_circle(
                     draw,
@@ -258,75 +240,13 @@ impl LogisticsRuntime {
                 let block = world.blocks.resolve(&building.block);
                 building.draw_liquid_light(block, &world.liquids, delta, lights, lighting);
                 let building = &world.buildings[&id];
-                let (drawer, context) = match (
+                let (drawer, context) = power_draw_context(
+                    world,
+                    building,
                     definition.as_deref().unwrap(),
                     world.logistics.states.get_ref(&building.reference).unwrap(),
-                ) {
-                    (LogisticsBlock::Battery(config), LogisticsState::Battery) => (
-                        config.drawer.as_ref().unwrap(),
-                        reactor_draw_context(
-                            world,
-                            building,
-                            *lod,
-                            building.power.as_ref().unwrap().status,
-                            world.time,
-                            0.0,
-                            0.0,
-                        ),
-                    ),
-                    (
-                        LogisticsBlock::PowerGenerator(config),
-                        LogisticsState::PowerGenerator(state),
-                    )
-                    | (
-                        LogisticsBlock::SolarGenerator(super::SolarGenerator { generator: config }),
-                        LogisticsState::SolarGenerator(state),
-                    ) => (
-                        &config.drawer,
-                        reactor_draw_context(
-                            world,
-                            building,
-                            *lod,
-                            state.warmup(building.enabled),
-                            world.time,
-                            0.0,
-                            0.0,
-                        ),
-                    ),
-                    (
-                        LogisticsBlock::ImpactReactor(config),
-                        LogisticsState::ImpactReactor(state),
-                    ) => (
-                        &config.generator.drawer,
-                        reactor_draw_context(
-                            world,
-                            building,
-                            *lod,
-                            state.warmup(),
-                            state.total_progress(),
-                            0.0,
-                            0.0,
-                        ),
-                    ),
-                    (
-                        LogisticsBlock::VariableReactor(config),
-                        LogisticsState::VariableReactor(state),
-                    ) => {
-                        let mut context = reactor_draw_context(
-                            world,
-                            building,
-                            *lod,
-                            state.warmup,
-                            state.total_progress,
-                            state.heat,
-                            state.heat / config.max_heat,
-                        );
-                        context.side_heat = state.side_heat;
-                        context.heat_requirement = config.max_heat;
-                        (&config.generator.drawer, context)
-                    }
-                    _ => unreachable!(),
-                };
+                    *lod,
+                );
                 drawer.draw_light(&context, regions, lights, lighting);
                 true
             }
@@ -495,15 +415,8 @@ impl LogisticsRuntime {
             {
                 let config = definition.power_node().unwrap();
                 if phase.cached() {
-                    draw.z = Layer::BLOCK;
-                    let region = regions.region(&block.name);
-                    draw.sprite(
-                        &region.name,
-                        building.x,
-                        building.y,
-                        region.width * region.scale,
-                        region.height * region.scale,
-                        0.0,
+                    crate::graphics::BlockRenderer::draw_building_default(
+                        building, block, regions, draw,
                     );
                 }
                 if phase.dynamic()
@@ -582,62 +495,17 @@ impl LogisticsRuntime {
                 }
                 true
             }
-            (LogisticsBlock::Battery(config), LogisticsState::Battery) => {
-                draw_generator(
-                    world,
-                    building,
-                    regions,
-                    draw,
-                    random,
-                    lod,
-                    config.drawer.as_ref().unwrap(),
-                    building.power.as_ref().unwrap().status,
-                    world.time,
-                    &[],
-                );
-                true
-            }
-            (LogisticsBlock::PowerGenerator(config), LogisticsState::PowerGenerator(state))
-            | (
-                LogisticsBlock::SolarGenerator(super::SolarGenerator { generator: config }),
-                LogisticsState::SolarGenerator(state),
+            (
+                LogisticsBlock::Battery(_)
+                | LogisticsBlock::PowerGenerator(_)
+                | LogisticsBlock::SolarGenerator(_)
+                | LogisticsBlock::ThermalGenerator(_)
+                | LogisticsBlock::ConsumeGenerator(_)
+                | LogisticsBlock::HeaterGenerator(_),
+                _,
             ) => {
-                draw_generator(
-                    world,
-                    building,
-                    regions,
-                    draw,
-                    random,
-                    lod,
-                    &config.drawer,
-                    state.warmup(building.enabled),
-                    world.time,
-                    &[],
-                );
-                true
-            }
-            (LogisticsBlock::ThermalGenerator(config), LogisticsState::ThermalGenerator(state)) => {
-                draw_generator(
-                    world,
-                    building,
-                    regions,
-                    draw,
-                    random,
-                    lod,
-                    &config.generator.drawer,
-                    state.generator.warmup(building.enabled),
-                    if building.enabled && state.sum > 0.0 {
-                        world.time
-                    } else {
-                        0.0
-                    },
-                    config.output_liquid.as_slice(),
-                );
-                true
-            }
-            (LogisticsBlock::ConsumeGenerator(_), _) | (LogisticsBlock::HeaterGenerator(_), _) => {
                 let (drawer, context) =
-                    consume_draw_context(world, building, definition, state, *lod);
+                    power_draw_context(world, building, definition, state, *lod);
                 draw.z = Layer::BLOCK;
                 drawer.draw(&context, regions, draw, random);
                 true
@@ -912,93 +780,70 @@ pub(crate) fn power_node_regions(
     (laser, end)
 }
 
-fn consume_draw_context<'a>(
+/// Each build supplies its own warmup, progress and heat interfaces to both
+/// drawing passes. A VariableReactor consumes heat; it is not a HeatBlock.
+fn power_draw_context<'a>(
     world: &'a World,
     building: &'a Building,
     definition: &'a LogisticsBlock,
     state: &LogisticsState,
     lod: Lod,
 ) -> (&'a Drawer, DrawContext<'a>) {
-    let (config, state, heat, heat_fraction) = match (definition, state) {
-        (LogisticsBlock::ConsumeGenerator(config), LogisticsState::ConsumeGenerator(state)) => {
-            (config, state, 0.0, 0.0)
+    let mut context = DrawContext::new(world, building, lod);
+    let drawer = match (definition, state) {
+        (LogisticsBlock::Battery(config), LogisticsState::Battery) => {
+            context.warmup = building.power.as_ref().unwrap().status;
+            config.drawer.as_ref().unwrap()
         }
-        (LogisticsBlock::HeaterGenerator(config), LogisticsState::HeaterGenerator(state)) => (
-            &config.consumer,
-            &state.consumer,
-            state.heat,
-            state.heat_frac(config),
-        ),
+        (LogisticsBlock::PowerGenerator(config), LogisticsState::PowerGenerator(state))
+        | (
+            LogisticsBlock::SolarGenerator(super::SolarGenerator { generator: config }),
+            LogisticsState::SolarGenerator(state),
+        ) => {
+            context.warmup = state.warmup(building.enabled);
+            &config.drawer
+        }
+        (LogisticsBlock::ThermalGenerator(config), LogisticsState::ThermalGenerator(state)) => {
+            context.warmup = state.generator.warmup(building.enabled);
+            context.total_progress = if building.enabled && state.sum > 0.0 {
+                world.time
+            } else {
+                0.0
+            };
+            &config.generator.drawer
+        }
+        (LogisticsBlock::ConsumeGenerator(config), LogisticsState::ConsumeGenerator(state)) => {
+            context.warmup = state.warmup;
+            context.total_progress = state.total_time;
+            &config.generator.drawer
+        }
+        (LogisticsBlock::HeaterGenerator(config), LogisticsState::HeaterGenerator(state)) => {
+            context.warmup = state.consumer.warmup;
+            context.total_progress = state.consumer.total_time;
+            if state.heat > 0.0 {
+                context.heat_output = Some(state.heat_frac(config));
+            }
+            &config.consumer.generator.drawer
+        }
+        (LogisticsBlock::NuclearReactor(config), LogisticsState::NuclearReactor(state)) => {
+            context.warmup = state.generator.warmup(building.enabled);
+            if state.heat() > 0.0 {
+                context.heat_output = Some(state.heat_frac(config));
+            }
+            &config.generator.drawer
+        }
+        (LogisticsBlock::ImpactReactor(config), LogisticsState::ImpactReactor(state)) => {
+            context.warmup = state.warmup();
+            context.total_progress = state.total_progress();
+            &config.generator.drawer
+        }
+        (LogisticsBlock::VariableReactor(config), LogisticsState::VariableReactor(state)) => {
+            context.warmup = state.warmup;
+            context.total_progress = state.total_progress;
+            context.heat_input = Some((state.side_heat, config.max_heat));
+            &config.generator.drawer
+        }
         _ => unreachable!(),
     };
-    let mut context = reactor_draw_context(
-        world,
-        building,
-        lod,
-        state.warmup,
-        state.total_time,
-        heat,
-        heat_fraction,
-    );
-    context.output_liquids = config.output_liquid.as_slice();
-    (&config.generator.drawer, context)
-}
-
-fn draw_generator(
-    world: &World,
-    building: &Building,
-    regions: &impl RegionSource,
-    draw: &mut DrawList,
-    random: &mut Rand,
-    lod: &Lod,
-    drawer: &Drawer,
-    warmup: f32,
-    total_progress: f32,
-    output_liquids: &[crate::type_::LiquidStack],
-) {
-    let context = DrawContext {
-        world,
-        building,
-        block: world.resolve_block(&building.block),
-        warmup,
-        total_progress,
-        progress: 0.0,
-        heat: 0.0,
-        heat_fraction: 0.0,
-        heat_requirement: 0.0,
-        lod: *lod,
-        side_heat: [0.0; 4],
-        liquid_drop: None,
-        output_liquids,
-        liquid_output_directions: &[],
-    };
-    draw.z = Layer::BLOCK;
-    drawer.draw(&context, regions, draw, random);
-}
-
-fn reactor_draw_context<'a>(
-    world: &'a World,
-    building: &'a Building,
-    lod: Lod,
-    warmup: f32,
-    total_progress: f32,
-    heat: f32,
-    heat_fraction: f32,
-) -> DrawContext<'a> {
-    DrawContext {
-        world,
-        building,
-        block: world.resolve_block(&building.block),
-        warmup,
-        total_progress,
-        progress: 0.0,
-        heat,
-        heat_fraction,
-        heat_requirement: 0.0,
-        lod,
-        side_heat: [0.0; 4],
-        liquid_drop: None,
-        output_liquids: &[],
-        liquid_output_directions: &[],
-    }
+    (drawer, context)
 }

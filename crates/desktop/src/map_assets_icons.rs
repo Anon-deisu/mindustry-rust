@@ -8,9 +8,7 @@ use crate::{
     asset_runtime::read_png,
     renderer::{
         Renderer,
-        mod_atlas::{
-            ContentIconPacker, IconPage, create_block_icons, create_item_icons, create_status_icons,
-        },
+        mod_atlas::{create_block_icons, create_item_icons, create_status_icons},
     },
 };
 use image::ImageEncoder;
@@ -18,6 +16,7 @@ use mindustry::{
     ctype::{ContentType, UnlockableContent},
     graphics::{
         draw::{RegionSource, TextureRegion},
+        multi_packer::{ContentIconPacker, IconPage},
         unit_icons::RgbaImage,
     },
     modding::{
@@ -26,7 +25,6 @@ use mindustry::{
         data_patcher::{MAX_IMAGE_SIZE, PatchTarget},
     },
     type_::WeatherKind,
-    world::blocks::distribution::runtime::LogisticsBlock,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -43,6 +41,7 @@ struct ContentSpriteSaver<'a> {
     cache: &'a mut DataAssetCache,
     inputs: HashMap<String, usize>,
     pixels: HashMap<String, RgbaImage>,
+    outlined: HashSet<String>,
     current_hash: String,
     packed: usize,
 }
@@ -70,6 +69,12 @@ fn blank_pixmap() -> RgbaImage {
 }
 
 impl ContentIconPacker for ContentSpriteSaver<'_> {
+    fn has_packed(&self, name: &str) -> bool {
+        self.inputs.contains_key(name)
+    }
+    fn outlined(&mut self) -> &mut HashSet<String> {
+        &mut self.outlined
+    }
     fn pixels(&mut self, name: &str) -> Result<RgbaImage, Box<dyn Error>> {
         if let Some(image) = self.pixels.get(name) {
             return Ok(image.clone());
@@ -154,21 +159,31 @@ impl Application {
         for target in keys {
             let key = target.key();
             let id = key.id as usize;
+            let asset = assets.as_deref_mut().and_then(|assets| {
+                assets.iter_mut().find_map(|asset| match asset {
+                    Asset::Content(asset) if asset.content.as_ref() == Some(target) => Some(asset),
+                    _ => None,
+                })
+            });
             let content: &UnlockableContent = match target {
                 PatchTarget::Block(reference) => {
                     let world = &mut self.logic.world;
                     world.blocks.resolve_mut(reference).load_icon(renderer);
-                    Renderer::load_block_regions(world, reference, renderer);
-                    let block = world.blocks.resolve_mut(reference);
-                    // Team/variant sprites resolve by name. HeaterGenerator
-                    // also inherits PowerGenerator.load for its own drawer.
-                    if let Some(handle) = world.logistics.definitions.get(&reference.object_id()) {
-                        let mut definition = handle.borrow_mut();
-                        if let LogisticsBlock::HeaterGenerator(heater) = &mut *definition {
-                            heater.consumer.generator.drawer.load(block, renderer);
+                    if let Err(error) = Renderer::load_block_regions(world, reference, renderer) {
+                        let block = world.blocks.resolve_mut(reference);
+                        if let Some(asset) = asset {
+                            // DataPatcher marks a client-side load error but
+                            // keeps the content registered for network parity.
+                            asset.errored = true;
+                            asset.warnings.push(error.clone());
+                            block.minfo.error = Some(format!("{}: {error}", asset.base.name));
+                            block.minfo.base_error = Some(error);
+                        } else {
+                            crate::native_log::error!("Failed to load icons for {}: {error}", block.name);
                         }
+                        continue;
                     }
-                    &block.content
+                    &world.blocks.resolve(reference).content
                 }
                 PatchTarget::Other(_) => match key.content_type {
                     ContentType::Item => {
@@ -212,16 +227,10 @@ impl Application {
                     _ => continue,
                 },
             };
-            let Some(assets) = assets.as_deref_mut() else {
+            let Some(asset) = asset else {
                 continue;
             };
-            if renderer.is_found(content.ui_icon.as_ref().unwrap()) {
-                continue;
-            }
-            if let Some(asset) = assets.iter_mut().find_map(|asset| match asset {
-                Asset::Content(asset) if asset.content.as_ref() == Some(target) => Some(asset),
-                _ => None,
-            }) {
+            if !renderer.is_found(content.ui_icon.as_ref().unwrap()) {
                 asset.warnings.push(format!(
                     "[{}] Could not find an icon. Ensure that you have an image named '{}' loaded. Remember that imported images always have the 'dp-' prefix automatically applied.",
                     asset.base.name, content.name
@@ -310,10 +319,10 @@ impl Application {
                 cache: &mut self.asset_cache,
                 inputs,
                 pixels: HashMap::new(),
+                outlined: HashSet::new(),
                 current_hash: String::new(),
                 packed: 0,
             };
-            let mut outlined = HashSet::new();
             for (target, hash) in &content_to_pack {
                 let key = target.key();
                 saver.current_hash.clone_from(hash);
@@ -325,40 +334,17 @@ impl Application {
                             create_item_icons(&self.logic.world.items[key.id as usize], &mut saver)
                         }
                         ContentType::Liquid => Ok(()), // Liquid inherits empty UnlockableContent.createIcons.
-                        ContentType::Status => {
-                            let status = &self.logic.units.status_effects[key.id as usize];
-                            if status.outline {
-                                let icon = status.ui_icon.as_ref().unwrap();
-                                if renderer.is_found(icon) && outlined.insert(icon.name.clone()) {
-                                    create_status_icons(status, &mut saver, linear)
-                                } else {
-                                    Ok(())
-                                }
-                            } else {
-                                Ok(())
-                            }
-                        }
-                        ContentType::Unit => {
-                            // UnitType.createIcons emits the runtime outlines and tank tread
-                            // frames. DataManager invokes it regardless of generateIcons.
-                            let mut unit = self.logic.units.unit_types[&key.id].as_ref().clone();
-                            unit.generate_icons = true;
-                            let parts =
-                                mindustry::graphics::unit_icons::IconParts::from_unit(&unit);
-                            let unit_saver = std::cell::RefCell::new(&mut saver);
-                            let icons = mindustry::graphics::unit_icons::create_icons(
-                                &unit,
-                                |name| unit_saver.borrow_mut().pixels(name).unwrap(),
-                                |name| unit_saver.borrow().inputs.contains_key(name),
-                                &parts,
-                                linear,
-                                Some("dp"),
-                            );
-                            drop(unit_saver);
-                            icons.into_iter().try_for_each(|(name, image)| {
-                                saver.add(IconPage::Main, name, image)
-                            })
-                        }
+                        ContentType::Status => create_status_icons(
+                            &self.logic.units.status_effects[key.id as usize],
+                            &mut saver,
+                            linear,
+                        ),
+                        // DataManager invokes createIcons regardless of generateIcons.
+                        ContentType::Unit => mindustry::graphics::unit_icons::create_icons(
+                            &self.logic.units.unit_types[&key.id],
+                            &mut saver,
+                            linear,
+                        ),
                         ContentType::Weather => Ok(()), // Weather inherits empty UnlockableContent.createIcons.
                         _ => unreachable!("content_to_pack contains declared supported content"),
                     }

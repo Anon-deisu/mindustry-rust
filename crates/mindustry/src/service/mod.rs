@@ -1,4 +1,5 @@
 pub mod achievement;
+pub mod building_achievements;
 pub mod date_format;
 pub mod event_registration;
 pub mod game_service;

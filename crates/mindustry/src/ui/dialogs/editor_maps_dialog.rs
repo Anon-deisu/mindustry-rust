@@ -9,7 +9,7 @@ use crate::{
     },
     graphics::{
         Pal,
-        draw::{DrawList, FontKind, Primitive, align},
+        draw::{DrawList, FontKind, align},
     },
     maps::{Map, map::MapRef},
     ui::{
@@ -25,6 +25,7 @@ pub enum EditorMapsCommand {
     Import,
     Open(PathBuf),
     Delete(MapRef),
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     ViewWorkshop(PathBuf),
     ConfirmImport {
         source: PathBuf,
@@ -373,6 +374,7 @@ impl EditorMapsDialog {
                             }
                             Some(11) => {
                                 let map = self.selected.as_ref().unwrap();
+                                #[cfg(not(any(target_os = "android", target_os = "ios")))]
                                 if map.workshop && self.steam {
                                     return Ok(vec![EditorMapsCommand::ViewWorkshop(
                                         map.file.clone(),
@@ -581,37 +583,13 @@ impl EditorMapsDialog {
         if let Some(map) = &self.selected {
             self.frame
                 .background(list, bundle, styles, "@editor.mapinfo");
-            let preview = self.preview_bounds();
-            // Map.safeTexture uses the content error texture until its preview has loaded.
-            let (name, width, height) = match self.list.previews.get(&map.reference()) {
-                Some(region) => (region.name.as_str(), region.width, region.height),
-                None => ("error", 1.0, 1.0),
-            };
-            let fit = (preview.width / width).min(preview.height / height);
-            list.color = WHITE;
-            list.sprite(
-                name,
-                preview.x + preview.width / 2.0,
-                preview.y + preview.height / 2.0,
-                width * fit,
-                height * fit,
-                0.0,
+            crate::ui::border_image::BorderImage::default().draw_map(
+                list,
+                self.list.previews.get(&map.reference()),
+                self.preview_bounds(),
+                self.frame.scale,
+                true,
             );
-            list.color = rgba(0x454545ff);
-            let [x, y] = [
-                preview.x + (preview.width - width * fit) / 2.0,
-                preview.y + (preview.height - height * fit) / 2.0,
-            ];
-            list.push(Primitive::Polyline {
-                points: vec![
-                    [x, y],
-                    [x + width * fit, y],
-                    [x + width * fit, y + height * fit],
-                    [x, y + height * fit],
-                ],
-                stroke: 4.0 * self.frame.scale,
-                closed: true,
-            });
             let desc = self.description_bounds();
             list.color = rgba(0x000000ff);
             list.rect(desc.x, desc.y, desc.width, desc.height);

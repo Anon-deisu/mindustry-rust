@@ -4,7 +4,7 @@
 // Source: core/assets/shaders/screenspace.vert
 //! Original standalone environment textures and screen-space caustics.
 use super::{Renderer, Texture};
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use mindustry::{
     graphics::{
         DrawList,

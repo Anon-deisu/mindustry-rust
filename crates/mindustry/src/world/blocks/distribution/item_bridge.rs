@@ -165,6 +165,25 @@ impl ItemBridge {
             check_double,
         )
     }
+    pub(crate) fn link_valid_buildings(
+        &self,
+        world: &World,
+        units: &crate::entities::UnitWorld,
+        source: &Building,
+        other: &Building,
+    ) -> bool {
+        let (Some(a), Some(b)) = (source.tile_ref_opt(), other.tile_ref_opt()) else {
+            return false;
+        };
+        let view = super::transfer_refs::TransferView::new(world, units, None, None);
+        self.link_valid_tiles(
+            &view,
+            &source.block,
+            world.resolve_tile(a),
+            world.resolve_tile(b),
+            true,
+        )
+    }
     /// The link names the original Tile, not the center of its building.
     pub(crate) fn link_valid_tiles<K: Copy + Eq>(
         &self,

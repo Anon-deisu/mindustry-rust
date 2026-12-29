@@ -6,7 +6,7 @@ use crate::{
     core::{World, runtime_context::UnitFrameContext},
     ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess},
-    world::{Block, Tile, TileGen},
+    world::{Tile, TileGen},
 };
 
 /// In-place generation passes over the canonical world's tile grid. Noise is
@@ -720,14 +720,14 @@ impl BasicGenerator {
         cx: i32,
         cy: i32,
         radius: i32,
-        predicate: impl Fn(&Block) -> bool,
+        predicate: impl Fn(&World, &ContentRef) -> bool,
     ) -> io::Result<()> {
         for x in -radius..=radius {
             for y in -radius..=radius {
                 let (wx, wy) = (cx + x, cy + y);
                 if world.tiles.in_bounds(wx, wy)
                     && Mathf::within(x as f32, y as f32, 0.0, 0.0, radius as f32)
-                    && predicate(world.resolve_block(&world.tiles.getn(wx, wy).block))
+                    && predicate(world, &world.tiles.getn(wx, wy).block)
                 {
                     world.set_block_static(
                         wx,
@@ -854,8 +854,7 @@ impl BasicGenerator {
         cy: i32,
         radius: i32,
     ) -> io::Result<()> {
-        Self::remove_wall(world, combat, access, frame, cx, cy, radius, |_| true)?;
-        Ok(())
+        Self::remove_wall(world, combat, access, frame, cx, cy, radius, |_, _| true)
     }
     pub fn pathfind(
         world: &World,

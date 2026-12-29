@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/net/Administration.java
 // Source: core/src/mindustry/entities/comp/PlayerComp.java:uuid,sendMessage
 // Source: core/src/mindustry/net/NetConnection.java:kick
-use super::{Net, call::send_player_message};
+use super::{Net, call::send_player_message, net_connection::Kick, steam_admin::SteamAdmin};
 use crate::{
     EntityId,
     arc::{
@@ -131,6 +131,7 @@ struct TaggedLong {
 }
 
 pub struct Administration {
+    pub steam_admin: SteamAdmin,
     pub player_info: BTreeMap<String, PlayerInfo>,
     pub banned_ips: Vec<String>,
     pub whitelist_ids: Vec<String>,
@@ -147,6 +148,7 @@ pub struct Administration {
 impl Administration {
     pub fn load(settings: &Settings) -> io::Result<Self> {
         let mut result = Self {
+            steam_admin: SteamAdmin::default(),
             player_info: settings.get_json("player-data", BTreeMap::new),
             banned_ips: settings.get_json("ip-bans", Vec::new),
             whitelist_ids: settings.get_json("whitelist-ids", Vec::new),
@@ -263,15 +265,9 @@ impl Administration {
                     send_player_message(net, connection.unwrap(), &message)?;
                 }
                 if let Some((reason, duration)) = kick {
-                    let id = connection.unwrap();
-                    let session = net.connections.reference(id);
-                    if !session.borrow().kicked {
-                        if duration > 0 {
-                            self.handle_kicked(&uuid, &session.borrow().address, duration, now);
-                        }
-                        net.kick_message(id, &reason)?;
-                        self.save();
-                    }
+                    net.connections.reference(connection.unwrap()).kick(
+                        net, self, Kick::Message(&reason), Some(duration),
+                    )?;
                 }
                 Ok(false)
             }
@@ -520,6 +516,7 @@ impl Administration {
     pub fn is_ip_banned(&self, ip: &str) -> bool {
         self.banned_ips.iter().any(|value| value == ip)
             || self.find_by_ip(ip).is_some_and(|info| info.banned)
+            || self.steam_admin.is_banned(ip)
     }
     pub fn is_id_banned(&mut self, id: &str) -> bool {
         self.get_info(id).banned

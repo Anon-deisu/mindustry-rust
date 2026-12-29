@@ -5,7 +5,6 @@ use crate::{
     arc::math::Vec2,
     graphics::Viewport,
     input::{Binding, BindingValue},
-    type_::unit_type::UnitEntityKind,
     world::TILE_SIZE,
 };
 
@@ -146,7 +145,7 @@ impl MobileInput {
                     || !self.is_placing(ctx.handler)
                     || !ctx
                         .world
-                        .resolve_block(ctx.handler.block.as_ref().unwrap())
+                        .resolve_block(ctx.handler.block().as_ref().unwrap())
                         .rotate)
                     && ctx.handler.select_plans.is_empty()))
         {
@@ -178,21 +177,10 @@ impl MobileInput {
             if released {
                 player.shooting = false;
             }
-            if player.shooting {
-                let can_shoot = ctx.handler.block.is_none()
-                    && !ctx.handler.dropping_item
-                    && !ctx.handler.command_mode
-                    && player.unit(ctx.world, ctx.units).is_some_and(|unit| {
-                        let def = ctx.units.unit_type(unit.type_id);
-                        let rules = &ctx.frame.state.rules;
-                        let editor = ctx.frame.state.is_editor();
-                        !unit.actively_building(def, ctx.world, rules, editor)
-                            && !(def.constructor == UnitEntityKind::Mech && unit.is_flying())
-                            && !unit.mining(def, ctx.world, rules, editor)
-                    });
-                if !can_shoot {
-                    player.shooting = false;
-                }
+            if player.shooting
+                && !ctx.handler.can_shoot(player, ctx.world, ctx.units, ctx.frame.state)
+            {
+                player.shooting = false;
             }
         }
     }

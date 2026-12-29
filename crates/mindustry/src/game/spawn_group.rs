@@ -80,6 +80,7 @@ impl SpawnGroup {
     pub fn create_unit(
         &self,
         units: &mut crate::entities::unit_world::UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
         team: TeamId,
         x: f32,
         y: f32,
@@ -88,6 +89,7 @@ impl SpawnGroup {
         context: &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
         customize: &mut dyn FnMut(
             &mut crate::entities::unit_world::UnitWorld,
+            &mut crate::entities::CombatWorld,
             &crate::entities::UnitRef,
             &mut crate::entities::unit_creation::UnitCreateContext<'_, '_, '_>,
         ) -> std::io::Result<()>,
@@ -112,21 +114,20 @@ impl SpawnGroup {
                 if reference.is_none() {
                     reference = Some(unit.clone());
                 }
-                customize(units, unit, context)
+                customize(units, combat, unit, context)
             },
         )?;
         let reference = reference.unwrap();
         if let Some(effect) = self.effect {
-            let wave_team = context.frame.state.rules.wave_team;
             units.apply_status_ref(
                 context.world,
+                combat,
+                context.frame,
                 &reference,
                 effect,
                 999999.0,
-                wave_team,
                 None,
-                context.frame,
-            );
+            )?;
         }
         if let Some(items) = self.items {
             let def = units.unit_type_ref(units.resolve_ref(context.world, &reference, None).type_id);
@@ -205,8 +206,6 @@ impl SpawnGroup {
             ("end", self.end, Self::NEVER),
             ("spacing", self.spacing, 1),
             ("max", self.max, 40),
-            ("amount", self.unit_amount, 1),
-            ("spawn", self.spawn, -1),
         ] {
             if value != default {
                 out.insert(name.into(), value.into());
@@ -221,11 +220,17 @@ impl SpawnGroup {
                 out.insert(name.into(), float_json(value));
             }
         }
+        if self.unit_amount != 1 {
+            out.insert("amount".into(), self.unit_amount.into());
+        }
         if let Some(effect) = self.effect {
             out.insert(
                 "effect".into(),
                 content_name(registry, ContentType::Status, effect)?.into(),
             );
+        }
+        if self.spawn != -1 {
+            out.insert("spawn".into(), self.spawn.into());
         }
         if let Some(payloads) = &self.payloads {
             if !payloads.is_empty() {

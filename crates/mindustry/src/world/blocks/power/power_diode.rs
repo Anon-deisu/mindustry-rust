@@ -5,7 +5,8 @@ use crate::{
     TilePosition,
     arc::math::geom::Geometry,
     core::World,
-    world::{Block, Building, meta::BlockGroup},
+    entities::{Unit, UnitCombatAccess},
+    world::{Block, Building, BuildingRef, meta::BlockGroup},
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -40,9 +41,23 @@ impl PowerDiode {
         }
     }
 
+    pub(crate) fn update_ref(
+        world: &mut World,
+        access: &UnitCombatAccess<'_>,
+        receiver: &BuildingRef,
+        detached_unit: Option<&Unit>,
+    ) {
+        let building = crate::world::blocks::defense::block_unit_world::resolve_building(
+            world, access, receiver, detached_unit, None,
+        );
+        if let Some((back, front)) = Self::endpoints(world, building) {
+            Self::update_graphs(world, back, front);
+        }
+    }
+
     /// Building.front/back use the original receiver's tile, including
     /// Vars.emptyTile on a payload. It need not occupy that tile in World.
-    pub(super) fn endpoints(world: &World, building: &Building) -> Option<(i32, i32)> {
+    fn endpoints(world: &World, building: &Building) -> Option<(i32, i32)> {
         let distance = world.resolve_block(&building.block).size / 2 + 1;
         let direction = Geometry::d4(building.rotation);
         let dx = direction.x * distance;
@@ -61,7 +76,7 @@ impl PowerDiode {
         (back_id != front_id).then_some((back_id, front_id))
     }
 
-    pub(super) fn update_graphs(world: &mut World, back_id: i32, front_id: i32) {
+    fn update_graphs(world: &mut World, back_id: i32, front_id: i32) {
         let mut back = world.logistics.graphs.remove(&back_id).unwrap();
         let mut front = world.logistics.graphs.remove(&front_id).unwrap();
         Self::transfer(&mut back, &mut front, world);

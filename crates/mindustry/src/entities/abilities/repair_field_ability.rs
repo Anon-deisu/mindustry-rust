@@ -103,7 +103,7 @@ impl RepairFieldAbility {
             let percent = self.heal_percent / 100.0;
             let (x, y) = unit.position();
             for other in world.nearby_allied(unit, unit.team(), x, y, self.range) {
-                if limit && targets.len() as i32 >= self.max_targets + 2 {
+                if limit && targets.len() as i32 >= self.max_targets.wrapping_add(2) {
                     continue;
                 }
                 if other.health < other.max_health - 0.001 {

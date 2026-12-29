@@ -32,16 +32,15 @@ impl Default for DrawHeatRegion {
 impl DrawBehavior for DrawHeatRegion {
     fn draw(&self, c: &DrawContext<'_>, r: &dyn RegionSource, d: &mut DrawList, _: &mut Rand) {
         d.z = Layer::BLOCK_ADDITIVE;
-        if c.heat > 0.0 {
+        if let Some(heat_fraction) = c.crafter_heat {
             let z = d.z;
             if self.layer > 0.0 {
                 d.z = self.layer;
             }
             d.blend = BlendMode::Additive;
             d.color = self.color;
-            d.color.a = (c.heat / c.heat_requirement).clamp(0.0, 1.0)
-                * (self.color.a
-                    * (1.0 - self.pulse + Mathf::absin(c.world.time, self.pulse_scl, self.pulse)));
+            let pulse = 1.0 - self.pulse + Mathf::absin(c.world.time, self.pulse_scl, self.pulse);
+            d.alpha(heat_fraction * (self.color.a * pulse));
             sprite(
                 d,
                 &r.region(&format!("{}{}", c.block.name, self.suffix)),

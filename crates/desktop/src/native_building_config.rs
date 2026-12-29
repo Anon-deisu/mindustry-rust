@@ -4,7 +4,7 @@
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/MessageBlock.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/CanvasBlock.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/power/LightBlock.java
-// Source: reference/Mindustry/core/src/mindustry/ui/dialogs/CanvasEditDialog.java
+// Source: core/src/mindustry/ui/dialogs/CanvasEditDialog.java
 // Source: reference/Mindustry/core/src/mindustry/ui/dialogs/PausedDialog.java
 // Source: reference/Mindustry/core/src/mindustry/ui/dialogs/ContentInfoDialog.java
 // Source: reference/Arc/arc-core/src/arc/scene/ui/TextField.java
@@ -58,6 +58,7 @@ impl super::Application {
                             .world
                             .resolve_building_ref(&self.logic.units, &building, None);
                     if let Some(audio) = &mut self.audio {
+                        let audio = &mut *audio.borrow_mut();
                         audio.play_at(audio.sound_id(&sound), building.x, building.y, 1.0, 1.0);
                     }
                 }
@@ -82,9 +83,13 @@ impl super::Application {
                     self.refresh_logic_clipboard()?;
                 }
                 BuildingConfigCommand::OpenCanvas { building } => {
-                    self.ui
-                        .canvas
-                        .show_world(building, &self.logic.world, &self.logic.units);
+                    self.ui.canvas.show_world(
+                        building,
+                        &self.logic.world,
+                        &self.logic.units,
+                        &self.native.as_ref().unwrap().renderer,
+                        self.ui.menu.platform,
+                    );
                 }
                 BuildingConfigCommand::EditMessage { building } => {
                     self.ui.message_config.show(
@@ -100,12 +105,14 @@ impl super::Application {
                 BuildingConfigCommand::PlaySound { building, sound } => {
                     let building = &self.logic.world.buildings[&building];
                     if let Some(audio) = &mut self.audio {
+                        let audio = &mut *audio.borrow_mut();
                         audio.play_at(audio.sound_id(&sound), building.x, building.y, 1.0, 1.0);
                     }
                 }
                 BuildingConfigCommand::PlayUiSound { building, sound } => {
                     let building = &self.logic.world.buildings[&building];
                     if let Some(audio) = &mut self.audio {
+                        let audio = &mut *audio.borrow_mut();
                         audio.play_at_ui(audio.sound_id(&sound), building.x, building.y, 1.0, 1.0);
                     }
                 }
@@ -222,6 +229,7 @@ impl super::Application {
             LogicDialogAction::Sound(action) => {
                 use mindustry::ui::logic::l_canvas::SoundAction;
                 if let Some(audio) = &mut self.audio {
+                    let audio = &mut *audio.borrow_mut();
                     let canvas = &mut self.ui.logic_dialog.canvas;
                     match action {
                         SoundAction::Open(id) => canvas.show_sounds(id, audio.logic_sound_choices()),

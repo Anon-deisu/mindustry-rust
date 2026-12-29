@@ -320,62 +320,6 @@ impl MobileInput {
         }
     }
 
-    /// InputHandler.update runs before the mobile-specific mode, zoom and
-    /// movement phases. Native hosts pass the same handler to UI and network.
-    fn update_handler(
-        &mut self,
-        ctx: &mut MobileContext<'_, '_, '_>,
-        delta: f32,
-    ) -> io::Result<()> {
-        let player = ctx.frame.players.resolve_handle_mut(ctx.player);
-        let handler = &mut *ctx.handler;
-        if let Some(reference) = &handler.spectating {
-            let unit = ctx.units.resolve_ref(ctx.world, reference, None);
-            if !unit.is_valid() || unit.team != player.team {
-                handler.spectating = None;
-            }
-        }
-        if handler.logic_cutscene && !ctx.scene.renderer_is_cutscene {
-            let mut pos = ctx.camera.position();
-            pos.lerp_delta(handler.logic_cam_pan, handler.logic_cam_speed, delta);
-            ctx.camera.view.x = pos.x;
-            ctx.camera.view.y = pos.y;
-        } else {
-            handler.logic_cutscene_zoom = -1.0;
-        }
-        handler.item_deposit_cooldown -= delta / 60.0;
-        handler.validate_command_buildings(
-            player.team,
-            ctx.world,
-            ctx.units,
-            &ctx.frame.state.rules,
-        );
-        if !handler.command_mode {
-            handler.command_rect = false;
-        }
-        handler.sync_plans(player, ctx.world, ctx.units);
-        player.typing = ctx.scene.chat_shown;
-        let dead = player.dead(ctx.world, ctx.units);
-        if dead {
-            handler.dropping_item = false;
-        }
-        if player.is_builder(ctx.world, ctx.units) {
-            player
-                .unit_mut(ctx.world, ctx.units)
-                .unwrap()
-                .update_building = handler.is_building;
-        }
-        if handler.locked(ctx.scene.renderer_is_cutscene) {
-            handler.block = None;
-        }
-        player.selected_block = handler.block.clone();
-        player.selected_rotation = handler.rotation;
-        handler.was_shooting = player.shooting;
-        handler.update_controlled_unit(
-            ctx.player, ctx.world, ctx.units, ctx.combat, ctx.frame, delta,
-        )
-    }
-
     pub fn update(
         &mut self,
         now_ns: u64,
@@ -392,7 +336,20 @@ impl MobileInput {
         if let Some(gesture) = self.detector.advance(now_ns) {
             self.gesture(gesture, ctx, &mut events)?;
         }
-        self.update_handler(ctx, delta)?;
+        let mut camera = ctx.camera.position();
+        ctx.handler.update(
+            ctx.player,
+            ctx.world,
+            ctx.units,
+            ctx.combat,
+            ctx.frame,
+            &mut camera,
+            ctx.scene.chat_shown,
+            ctx.scene.renderer_is_cutscene,
+            delta,
+        )?;
+        ctx.camera.view.x = camera.x;
+        ctx.camera.view.y = camera.y;
         let locked = ctx.locked();
         if ctx.handler.command_mode {
             self.mode = PlaceMode::None;
@@ -400,7 +357,7 @@ impl MobileInput {
         } else {
             self.queue_command_mode = false;
         }
-        if ctx.handler.block.is_some() {
+        if ctx.handler.is_placing() {
             self.rebuild_mode = false;
         }
         let dead = ctx.dead();
@@ -410,7 +367,7 @@ impl MobileInput {
             self.payload_target = None;
         }
         if locked
-            || ctx.handler.block.is_some()
+            || ctx.handler.is_placing()
             || ctx.scene.has_field
             || self.has_schematic(ctx.handler)
         {
@@ -453,7 +410,7 @@ impl MobileInput {
     }
 
     fn update_modes(&mut self, ctx: &mut MobileContext<'_, '_, '_>, pointer: [f32; 2], delta: f32) {
-        let block = &ctx.handler.block;
+        let block = ctx.handler.block();
         if self.mode == PlaceMode::None || (self.mode == PlaceMode::Placing && block.is_none()) {
             self.line_mode = false;
         }
@@ -484,9 +441,9 @@ impl MobileInput {
             ctx.camera.auto_pan(pointer);
             self.cursor_world = ctx.camera.world_point(pointer);
         }
-        if self.last_block != *block && self.mode == PlaceMode::Breaking && block.is_some() {
+        if self.last_block != block && self.mode == PlaceMode::Breaking && block.is_some() {
             self.mode = PlaceMode::Placing;
-            self.last_block = block.clone();
+            self.last_block = block;
         }
         if self.line_mode {
             self.line_scale = Mathf::lerp_delta(self.line_scale, 1.0, 0.1, delta);

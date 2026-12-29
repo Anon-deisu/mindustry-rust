@@ -6,7 +6,7 @@ use mindustry::{
     EntityId,
     arc::{math::Mathf, settings::Settings},
     content::{
-        Blocks, ContentRegistry, Planets, SectorPresets, TechTree,
+        ContentRegistry, Planets, SectorPresets, TechTree,
         runtime_context::{self, RuntimeTechContext},
     },
     core::{
@@ -47,8 +47,8 @@ macro_rules! borrow_services {
             announcements: Some($hooks.world_ui.announcements.clone()),
             announcement_text,
             events: $hooks.runtime_events.clone(),
-            script_runtime: None,
-            script_bundle: None,
+            script_runtime: $hooks.script_runtime.as_deref_mut(),
+            script_bundle: announcement_text.map(|text| text.bundle).or($hooks.script_bundle),
             net: &mut *$hooks.net,
             net_server: &mut *$hooks.net_server,
             net_client: Some(&mut *$hooks.net_client),
@@ -99,6 +99,7 @@ pub(super) fn save_write_in_frame(
     // SaveIO fires SaveWriteEvent immediately before serializing the live
     // world. This helper is shared by SaveRuntime and sector capture saves,
     // so dispatching here keeps both write paths on the same event bus.
+    logic.dispatch_save_write(services)?;
     {
         let mut frame = UnitFrameContext {
             state: &mut logic.state,
@@ -210,6 +211,8 @@ pub fn world_loaded(
 
 /// SaveRuntime owns Logic and ContentRegistry; the remaining authoritative owners are borrowed here.
 pub struct DesktopCampaignHooks<'a> {
+    pub script_runtime: Option<&'a mut mindustry::modding::scripts::Scripts>,
+    pub script_bundle: Option<&'a mindustry::ui::Bundle>,
     pub planets: &'a mut Planets,
     pub presets: &'a mut SectorPresets,
     pub tech_tree: &'a TechTree,
@@ -375,6 +378,15 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_> {
         client: Option<SaveClientState>,
         resources: MapRuntimeResources<'_>,
     ) -> io::Result<()> {
+        let mut resources = resources;
+        {
+            let mut services = borrow_services!(
+                self,
+                registry,
+                resources.as_mut().map(|(regions, minimap, text)| (*regions, &mut **minimap, *text))
+            );
+            logic.dispatch_save_load(&mut services, is_map)?;
+        }
         runtime_context::restore_campaign(
             logic,
             registry,

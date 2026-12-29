@@ -180,7 +180,7 @@ fn editing_overlay_fields_updates_the_actual_definitions_and_obeys_arc_validatio
     assert!(scene.field().is_valid());
     scene.input(UiInput::KeyBackspace);
     scene.input(UiInput::Text("9".into()));
-    assert_eq!(scene.value(&rune), Some(109));
+    assert_eq!(scene.value(&rune), Some(10));
     assert!(!scene.field().is_valid());
     scene.input(UiInput::KeyEscape);
     assert!(!scene.dialog.has_keyboard_focus());

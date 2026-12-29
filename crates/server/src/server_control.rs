@@ -1,7 +1,10 @@
 // Source: server/src/mindustry/server/ServerControl.java
 // Source: Arc/backends/backend-headless/src/arc/backend/headless/HeadlessApplication.java (post, exit)
+#[path = "server_plugins.rs"]
+mod plugins;
+
 use crate::{
-    commands::{self, COMMANDS},
+    commands,
     config,
     maps::ShuffleMode,
     rule_file,
@@ -42,10 +45,17 @@ pub enum ServerTask {
     Exit,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Shutdown {
+    Running,
+    Posted,
+    Exited,
+}
+
 pub struct ServerControl {
     pub runtime: ServerRuntime,
-    pub handler: mindustry::arc::util::command_handler::CommandHandler<&'static str>,
-    pub exit: bool,
+    pub handler: mindustry::arc::util::command_handler::CommandHandler<commands::Runner>,
+    pub shutdown: Shutdown,
     pub last_mode: Gamemode,
     pub in_game_over_wait: bool,
     game_overs: Rc<RefCell<Vec<mindustry::TeamId>>>,
@@ -80,7 +90,7 @@ impl ServerControl {
         let mut control = Self {
             runtime,
             handler: commands::handler(),
-            exit: false,
+            shutdown: Shutdown::Running,
             last_mode,
             in_game_over_wait: false,
             game_overs,
@@ -88,8 +98,14 @@ impl ServerControl {
             next_game: None,
             current_task: Rc::new(Cell::new(None)),
             socket: None,
-            logger: ServerLog::new(debug),
+            logger: ServerLog::default(),
         };
+        control.register_plugin_commands()?;
+        ServerLog::install(debug);
+        if control.runtime.version.build == -1 {
+            control.log("[W] &lyYour server is running a custom build, which means that client checking is disabled.")?;
+            control.log("[W] &lyIt is highly advised to specify which version you're using by building with gradle args &lb&fb-Pbuildversion=&lr<build>")?;
+        }
         if let Some(previous) = control
             .runtime
             .settings
@@ -144,7 +160,10 @@ impl ServerControl {
         let current = self.current_task.clone();
         ApplicationTask::Runnable(Rc::new(move || current.set(Some(task.clone()))))
     }
-    pub fn post(&self, task: ServerTask) {
+    pub fn post(&mut self, task: ServerTask) {
+        if matches!(task, ServerTask::Exit) {
+            self.shutdown = Shutdown::Posted;
+        }
         self.runtime.logic.world.app_tasks.post(self.runnable(task));
     }
     pub fn run_app_tasks(&mut self) -> io::Result<()> {
@@ -174,7 +193,9 @@ impl ServerControl {
             if let Some(task) = self.current_task.take() {
                 self.run_task(task)?;
             }
-            Ok(())
+            // Save, load and map changes can register/remove commands from
+            // event listeners. The next Core.app runnable sees those changes.
+            self.take_java_server_commands()
         })
     }
     fn run_task(&mut self, task: ServerTask) -> io::Result<()> {
@@ -214,7 +235,7 @@ impl ServerControl {
                     .force_save(&mut self.runtime.settings)?;
                 self.runtime.settings.force_save()?;
             }
-            ServerTask::Exit => self.exit = true,
+            ServerTask::Exit => self.shutdown = Shutdown::Exited,
         }
         Ok(())
     }
@@ -232,6 +253,7 @@ impl ServerControl {
                     }
                     Err(error) => self.log(&format!("[E] {error}"))?,
                 }
+                self.take_java_server_commands()?;
             }
         }
 
@@ -246,13 +268,17 @@ impl ServerControl {
             .to_owned();
         let mut commands = Vec::new();
         for (text, is_argument) in [(command_line.as_str(), true), (startup.as_str(), false)] {
-            if text.is_empty() {
+            if (is_argument && args.is_empty()) || (!is_argument && text.is_empty()) {
                 continue;
             }
             let start = commands.len();
             commands.extend(text.split(','));
-            while commands.last() == Some(&"") {
-                commands.pop();
+            // For the single empty argument Java finds no delimiter, so split
+            // returns the original empty string rather than an empty array.
+            if !text.is_empty() {
+                while commands.len() > start && commands.last() == Some(&"") {
+                    commands.pop();
+                }
             }
             let count = commands.len() - start;
             if is_argument {
@@ -287,12 +313,9 @@ impl ServerControl {
             ResponseType::NoCommand => return Ok(()),
             ResponseType::UnknownCommand => {
                 let name = response.run_command.unwrap();
-                if let Some(command) = commands::closest(name) {
-                    self.suggested = Some(line.replace(name, command.name));
-                    self.log(&format!(
-                        "[E] Command not found. Did you mean \"{}\"?",
-                        command.name
-                    ))?;
+                if let Some(command) = commands::closest(&self.handler, name) {
+                    self.suggested = Some(line.replace(name, command));
+                    self.log(&format!("[E] Command not found. Did you mean \"{command}\"?"))?;
                 } else {
                     self.log("[E] Invalid command. Type 'help' for help.")?;
                 }
@@ -320,8 +343,14 @@ impl ServerControl {
         self.suggested = None;
         Ok(())
     }
-    fn run_command(&mut self, command: &str, arguments: &[&str]) -> io::Result<()> {
-        match self.execute(command, arguments) {
+    fn run_command(&mut self, command: commands::Runner, arguments: &[&str]) -> io::Result<()> {
+        let name = match command {
+            commands::Runner::Builtin(name) => name,
+            commands::Runner::Plugin(callback) => {
+                return self.run_plugin_command(callback, arguments);
+            }
+        };
+        match self.execute(name, arguments) {
             Ok(lines) => {
                 for line in lines {
                     self.log(&line)?;
@@ -329,7 +358,7 @@ impl ServerControl {
             }
             Err(error) => self.log(&format!("[E] {error}"))?,
         }
-        Ok(())
+        self.take_java_server_commands()
     }
     fn require_game(&self) -> io::Result<()> {
         if self.runtime.logic.state.is_menu() {
@@ -341,50 +370,26 @@ impl ServerControl {
     fn execute(&mut self, name: &str, args: &[&str]) -> io::Result<Vec<String>> {
         let mut output = Vec::new();
         match name {
-            "help" => {
-                if let Some(name) = args.first() {
-                    let command = COMMANDS
-                        .iter()
-                        .find(|command| command.name.eq_ignore_ascii_case(name))
-                        .ok_or_else(|| io::Error::other(format!("Command {name} not found!")))?;
-                    output.push(format!("{}:", command.name));
-                    output.push(format!(
-                        "  {}{} - {}",
-                        command.name,
-                        if command.parameters.is_empty() {
-                            "".to_owned()
-                        } else {
-                            format!(" {}", command.parameters)
-                        },
-                        command.description
-                    ));
+            "help" => return commands::help(&self.handler, args.first().copied()),
+            "version" => {
+                let version = &self.runtime.version;
+                let revision = if version.revision == 0 {
+                    String::new()
                 } else {
-                    output.push("Commands:".into());
-                    output.extend(COMMANDS.iter().map(|command| {
-                        format!(
-                            "  {}{} - {}",
-                            command.name,
-                            if command.parameters.is_empty() {
-                                "".to_owned()
-                            } else {
-                                format!(" {}", command.parameters)
-                            },
-                            command.description
-                        )
-                    }));
+                    format!(".{}", version.revision)
+                };
+                output.push(format!(
+                    "Version: Mindustry {}-{} {} / build {}{revision}",
+                    version.number, version.modifier, version.kind, version.build
+                ));
+                if let Some(provider) = self.runtime.mods.java_provider() {
+                    output.push(format!("Java Version: {}", provider.java_version()?));
                 }
             }
-            "version" => output.push(format!(
-                "Version: Mindustry {}-{} {} / build {}",
-                self.runtime.version.number,
-                self.runtime.version.modifier,
-                self.runtime.version.kind,
-                self.runtime.version.build_string()
-            )),
             "exit" => {
+                self.log("Shutting down server.")?;
                 self.runtime.network.dispose()?;
                 self.post(ServerTask::Exit);
-                output.push("Shutting down server.".into());
             }
             "stop" => {
                 self.runtime.network.close_server()?;
@@ -417,7 +422,7 @@ impl ServerControl {
                     let next = self.runtime.maps.shuffled(
                         mode,
                         &self.runtime.logic.state.map,
-                        &mut self.runtime.map_random,
+                        &mut self.runtime.logic.world.rng,
                     );
                     if let Some(map) = &next {
                         self.log(&format!("Randomized next map to be {}.", map.plain_name()))?;
@@ -439,43 +444,31 @@ impl ServerControl {
             "maps" => {
                 let custom = args.is_empty() || matches!(args[0], "all" | "custom");
                 let builtin = !args.is_empty() && matches!(args[0], "all" | "default");
-                let selected: Vec<_> = self
-                    .runtime
-                    .maps
-                    .all
-                    .iter()
-                    .filter(|map| {
-                        if map.custom {
-                            custom
-                        } else {
-                            builtin && self.runtime.maps.is_builtin(map)
-                        }
-                    })
-                    .collect();
-                if self.runtime.maps.all.is_empty() {
+                let maps = &self.runtime.maps.all;
+                let mut selected = maps.iter().filter(|map| custom && map.custom)
+                    .chain(maps.iter().filter(|map| builtin && map.is_default()))
+                    .peekable();
+                if maps.is_empty() {
                     output.push("No maps found.".into());
-                } else if selected.is_empty() {
+                } else if selected.peek().is_none() {
                     output.push(
-                        "No custom maps loaded. To display built-in maps, use the \"all\" argument."
+                        "No custom maps loaded. &fiTo display built-in maps, use the \"all\" argument."
                             .into(),
                     );
                 } else {
                     output.push("Maps:".into());
-                    output.extend(selected.into_iter().map(|map| {
+                    output.extend(selected.map(|map| {
                         let name = map.plain_name().replace(' ', "_");
                         if map.custom {
-                            let file = map.file.file_name().map_or_else(
-                                || map.file.display().to_string(),
-                                |name| name.to_string_lossy().into_owned(),
-                            );
-                            format!("  {name} ({file}): Custom / {}x{}", map.width, map.height)
+                            let file = map.file.file_name().unwrap().to_string_lossy();
+                            format!("  {name} ({file}): &fiCustom / {}x{}", map.width, map.height)
                         } else {
-                            format!("  {name}: Default / {}x{}", map.width, map.height)
+                            format!("  {name}: &fiDefault / {}x{}", map.width, map.height)
                         }
                     }));
                 }
                 output.push(format!(
-                    "Map directory: {}",
+                    "Map directory: &fi{}",
                     std::path::absolute(&self.runtime.maps.custom_directory)?.display()
                 ));
             }
@@ -507,11 +500,11 @@ impl ServerControl {
             "status" => {
                 let state = &self.runtime.logic.state;
                 if state.is_menu() {
-                    output.push("Status: server closed".into());
+                    output.push("Status: &rserver closed".into());
                 } else {
                     output.push("Status:".into());
                     output.push(format!(
-                        "  Playing on map {} / Wave {}",
+                        "  Playing on map &fi{} / Wave {}",
                         commands::capitalize(&state.map.plain_name()),
                         state.wave
                     ));
@@ -548,7 +541,7 @@ impl ServerControl {
                                 })?;
                             output.push(format!(
                                 "    {} {} / {}",
-                                if player.admin { "[A]" } else { "[P]" },
+                                if player.admin { "&r[A]&c" } else { "&b[P]&c" },
                                 player.plain_name(),
                                 connection.uuid
                             ));
@@ -564,18 +557,18 @@ impl ServerControl {
                 }
                 for loaded in &self.runtime.mods.mods {
                     output.push(format!(
-                        "  {} {}{}",
+                        "  {} &fi{} {}",
                         loaded.meta.display_name.as_deref().unwrap_or("null"),
                         loaded.meta.version.as_deref().unwrap_or("null"),
                         if loaded.enabled() {
                             String::new()
                         } else {
-                            format!(" ({})", mod_state(loaded.state))
+                            format!(" &lr({})", mod_state(loaded.state))
                         }
                     ));
                 }
                 output.push(format!(
-                    "Mod directory: {}",
+                    "Mod directory: &fi{}",
                     std::path::absolute(&self.runtime.mods.directory)?.display()
                 ));
             }
@@ -612,14 +605,14 @@ impl ServerControl {
             }
             "js" => {
                 let result = self.runtime.run_script_console(args[0]);
-                self.flush_script_logs()?;
-                output.push(result);
+                self.flush_logs()?;
+                output.push(format!("&fi&lw&fb{result}"));
             }
             "say" => {
                 self.require_game()?;
                 self.runtime
                     .send_message(&format!("[scarlet][[Server]:[] {}", args[0]))?;
-                output.push(format!("Server: {}", args[0]));
+                output.push(format!("&fi&lcServer: &fr&lw{}", args[0]));
             }
             "pause" => {
                 if self.runtime.logic.state.is_menu() {
@@ -675,8 +668,11 @@ impl ServerControl {
                                 });
                             match value {
                                 Ok((value, display)) => {
-                                    self.runtime.logic.units.rules =
-                                        self.runtime.logic.state.rules.clone();
+                                    let logic = &mut self.runtime.logic;
+                                    if args[1] == "objectives" {
+                                        logic.state.rules.objectives.bind_texture_buildings(&logic.world);
+                                    }
+                                    logic.units.rules = logic.state.rules.clone();
                                     output.push(format!("Changed rule: {}: {display}", args[1]));
                                     rules.shift_remove(args[1]);
                                     rules.insert(args[1].into(), value);
@@ -786,7 +782,7 @@ impl ServerControl {
             "config" => self.configure(args, &mut output)?,
             "shuffle" => {
                 if let Some(value) = args.first() {
-                    self.runtime.maps.shuffle =
+                    self.runtime.maps.rotation.shuffle =
                         ShuffleMode::parse(value).map_err(io::Error::other)?;
                     self.runtime
                         .settings
@@ -795,7 +791,7 @@ impl ServerControl {
                 } else {
                     output.push(format!(
                         "Shuffle mode current set to '{}'.",
-                        self.runtime.maps.shuffle.name()
+                        self.runtime.maps.rotation.shuffle.name()
                     ));
                 }
             }
@@ -806,7 +802,7 @@ impl ServerControl {
                     .find(args[0])
                     .ok_or_else(|| io::Error::other(format!("No map '{}' found.", args[0])))?;
                 let map_name = map.plain_name();
-                self.runtime.maps.next_override = Some(map.clone());
+                self.runtime.maps.rotation.next_override = Some(map.clone());
                 output.push(format!("Next map set to '{}'.", map_name));
             }
             "runwave" => {
@@ -1451,16 +1447,9 @@ impl ServerControl {
         }
     }
 
-    pub fn flush_script_logs(&mut self) -> io::Result<()> {
-        for log in self.runtime.scripts.take_logs().map_err(io::Error::other)? {
-            server_log::script(log);
-        }
-        self.flush_logs()
-    }
-
     fn dispatch_logic_events(&mut self) -> io::Result<()> {
         self.runtime.pump_script_events()?;
-        self.flush_script_logs()?;
+        self.flush_logs()?;
         self.runtime.script_event_cursor = 0;
         self.runtime.logic.events.clear();
         let winners = std::mem::take(&mut *self.game_overs.borrow_mut());
@@ -1489,7 +1478,7 @@ impl ServerControl {
         if let Some(map) = self.runtime.maps.next(
             self.last_mode,
             &self.runtime.logic.state.map,
-            &mut self.runtime.map_random,
+            &mut self.runtime.logic.world.rng,
         ) {
             let header = if self.runtime.logic.state.rules.pvp {
                 format!(
@@ -1549,7 +1538,10 @@ impl ServerControl {
     }
     pub fn update(&mut self, delta: f32) -> io::Result<()> {
         self.runtime.update_network()?;
+        self.take_java_server_commands()?;
         self.flush_logs()?;
+        self.runtime.logic.begin_frame(delta, true, self.runtime.network.client());
+        self.runtime.with_runtime_services(|logic, services| logic.begin_update(services))?;
         if self.runtime.logic.state.is_playing()
             && self.runtime.settings.get_bool("autosave")
             && self.runtime.autosave_count.get_first(
@@ -1607,6 +1599,7 @@ impl ServerControl {
         self.runtime.update_logic(delta)?;
         self.dispatch_logic_events()?;
         self.runtime.update_snapshots()?;
+        self.take_java_server_commands()?;
         if let Some(error) = self.runtime.logic.logic_errors.first() {
             return Err(io::Error::other(format!(
                 "Logic processor error: {error:?}"
@@ -1621,6 +1614,7 @@ impl ServerControl {
                 .provider
                 .set_server_data(&self.runtime.host_descriptor())?;
         }
+        self.runtime.logic.end_frame();
         Ok(())
     }
     pub fn dispose(&mut self) -> io::Result<()> {

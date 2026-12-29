@@ -4,8 +4,13 @@
 use super::*;
 use crate::asset_runtime::PatchPacker;
 use mindustry::{
+    arc::util::log,
     ctype::ModOrigin,
-    graphics::{Pal, unit_icons::RgbaImage},
+    graphics::{
+        Pal,
+        multi_packer::{ContentIconPacker, IconPage},
+        unit_icons::RgbaImage,
+    },
     modding::mods::Mods,
     world::blocks::environment::{EnvironmentBlock, Floor, OreBlock},
 };
@@ -14,29 +19,48 @@ use std::{
     fs, io,
 };
 
-#[derive(Clone, Copy)]
-pub(crate) enum IconPage {
-    Main,
-    Environment,
-    Ui,
-    Rubble,
-}
-impl IconPage {
-    fn index(self) -> usize {
-        self as usize
+fn icon_page(path: &Path) -> IconPage {
+    let path = path.to_string_lossy().replace('\\', "/");
+    if path.contains("sprites/blocks/environment")
+        || path.contains("sprites-override/blocks/environment")
+    {
+        IconPage::Environment
+    } else if path.contains("sprites/rubble") || path.contains("sprites-override/rubble") {
+        IconPage::Rubble
+    } else if path.contains("sprites/ui") || path.contains("sprites-override/ui") {
+        IconPage::Ui
+    } else {
+        IconPage::Main
     }
-    fn from_path(path: &Path) -> Self {
-        let path = path.to_string_lossy().replace('\\', "/");
-        if path.contains("sprites/blocks/environment")
-            || path.contains("sprites-override/blocks/environment")
-        {
-            Self::Environment
-        } else if path.contains("sprites/rubble") || path.contains("sprites-override/rubble") {
-            Self::Rubble
-        } else if path.contains("sprites/ui") || path.contains("sprites-override/ui") {
-            Self::Ui
-        } else {
-            Self::Main
+}
+
+/// MultiPacker.printStats counts the final rect map, not the added-rect list
+/// (multiple replacements can leave duplicate names in that list).
+fn print_stats(pages: &[Vec<PatchAtlasPage>; 4]) {
+    if log::level() != log::Level::Debug {
+        return;
+    }
+    log::debug!(
+        "Total pages: {}",
+        pages.iter().flatten().filter(|p| !p.regions.is_empty()).count()
+    );
+    for (kind, pages) in IconPage::ALL.into_iter().zip(pages) {
+        let count = pages.len();
+        let color = if count > 1 { "&fb&lr" } else { "&lg" };
+        let suffix = if count > 1 { "s" } else { "" };
+        log::debug!("[Atlas] [&ly{}&fr]", kind.name());
+        log::debug!("[Atlas] - {color}{count} page{suffix}&r");
+        for (index, page) in pages.iter().enumerate() {
+            let (width, height) = (page.image.width, page.image.height);
+            let mut names = HashSet::new();
+            let area: f32 = page
+                .regions
+                .iter()
+                .filter(|r| names.insert(r.name.as_str()))
+                .map(|r| (r.width * r.height) as f32)
+                .sum();
+            let used = (area / (width * height) as f32 * 100.0) as i32;
+            log::debug!("[Atlas] - [{index}] {width}x{height} (&lk{used}% used&fr)");
         }
     }
 }
@@ -127,13 +151,14 @@ fn bleed(image: &mut RgbaImage, max_iterations: usize) {
     }
 }
 
-struct Shadow<'a> {
-    packers: &'a [PatchPacker; 4],
+struct ModIconPacker<'a> {
+    packers: &'a mut [PatchPacker; 4],
     atlas: &'a Renderer,
+    outlined: HashSet<String>,
 }
-impl RegionSource for Shadow<'_> {
+impl RegionSource for ModIconPacker<'_> {
     fn region(&self, name: &str) -> TextureRegion {
-        for packer in self.packers {
+        for packer in self.packers.iter() {
             if let Some((_, rect)) = packer.get_region(name) {
                 return TextureRegion::with_identity(
                     name,
@@ -153,39 +178,13 @@ impl RegionSource for Shadow<'_> {
     }
 }
 
-/// Runtime createIcons reads pixels and publishes generated images through the
-/// active MultiPacker owner. Mods packs into its original atlas pages; editor
-/// DataManager saves ImageAssets and later reloads its existing patch atlas.
-pub(crate) trait ContentIconPacker: RegionSource {
-    fn pixels(&mut self, name: &str) -> Result<RgbaImage, Box<dyn Error>>;
-    fn add(&mut self, page: IconPage, name: String, image: RgbaImage)
-    -> Result<(), Box<dyn Error>>;
-}
-
-struct ModIconPacker<'a> {
-    packers: &'a mut [PatchPacker; 4],
-    atlas: &'a Renderer,
-}
-impl RegionSource for ModIconPacker<'_> {
-    fn region(&self, name: &str) -> TextureRegion {
-        Shadow {
-            packers: self.packers,
-            atlas: self.atlas,
-        }
-        .region(name)
-    }
-    fn has_region(&self, name: &str) -> bool {
-        Shadow {
-            packers: self.packers,
-            atlas: self.atlas,
-        }
-        .has_region(name)
-    }
-    fn is_found(&self, region: &TextureRegion) -> bool {
-        self.atlas.is_found(region)
-    }
-}
 impl ContentIconPacker for ModIconPacker<'_> {
+    fn has_packed(&self, name: &str) -> bool {
+        self.packers.iter().any(|p| p.has(name))
+    }
+    fn outlined(&mut self) -> &mut HashSet<String> {
+        &mut self.outlined
+    }
     fn pixels(&mut self, name: &str) -> Result<RgbaImage, Box<dyn Error>> {
         // Original Mods' shadow atlas uses the packed error region when the
         // requested name has no packed pixmap. This belongs to the Mods owner,
@@ -401,8 +400,7 @@ pub(crate) fn create_item_icons(
     Ok(())
 }
 
-/// StatusEffect.createIcons; the owner maintains MultiPacker.registerOutlined's
-/// single-pass name set before invoking this for an already-found status icon.
+/// StatusEffect.createIcons shares MultiPacker.registerOutlined with UnitType.
 pub(crate) fn create_status_icons(
     status: &mindustry::type_::StatusEffect,
     packer: &mut impl ContentIconPacker,
@@ -410,7 +408,7 @@ pub(crate) fn create_status_icons(
 ) -> Result<(), Box<dyn Error>> {
     if status.outline {
         let icon = status.ui_icon.as_ref().unwrap();
-        if packer.is_found(icon) {
+        if packer.is_found(icon) && packer.register_outlined(&icon.name) {
             let mut image = packer.pixels(&icon.name)?.outline_region(Pal::GRAY, 3, 0);
             if linear {
                 image.bleed();
@@ -436,13 +434,16 @@ impl Renderer {
         if enabled.is_empty() {
             return Ok(());
         }
+        let start = std::time::Instant::now();
         let max = unsafe { self.gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE) } as u32;
-        let mut packers = std::array::from_fn(|i| {
-            PatchPacker::new(max.min(4096), max.min(if i == 3 { 2048 } else { 4096 }))
+        let mut packers = IconPage::ALL.map(|page| {
+            let (width, height) = page.dimensions(max);
+            PatchPacker::new(width, height)
         });
         let mut scales = HashMap::new();
         let mut tasks = 0;
         for loaded in &enabled {
+            let before = tasks;
             for (directory, prefix) in [("sprites", true), ("sprites-override", false)] {
                 let mut files = Vec::new();
                 png_files(&loaded.root.join(directory), &mut files)?;
@@ -472,7 +473,7 @@ impl Renderer {
                         } else {
                             base.to_owned()
                         };
-                        packers[IconPage::from_path(&path).index()]
+                        packers[icon_page(&path).index()]
                             .pack(full.clone(), image)
                             .map_err(io::Error::other)?;
                         if loaded.meta.texturescale != 1.0 {
@@ -491,14 +492,23 @@ impl Renderer {
                     }
                 }
             }
+            if tasks > before {
+                mods.pack_java_sprites(loaded)?;
+                log::debug!(
+                    "Packed {} images for mod '{}'.",
+                    tasks - before,
+                    loaded.meta.name.as_deref().unwrap()
+                );
+            }
         }
         if tasks == 0 {
             return Ok(());
         }
+        log::debug!("Total sprites: {tasks}");
         let mut base_environment = HashSet::new();
         if !self.packed_atlas && !self.base_generated {
             let before: HashSet<_> = self.regions.keys().cloned().collect();
-            self.prepare_units(&mut units.unit_types)?;
+            self.prepare_base_unit_images(&units.unit_types)?;
             self.prepare_content_icons(world, &units.status_effects)?;
             // This call is the standalone equivalent of the original build-time
             // base atlas generator; no mod sprite has been overlaid yet.
@@ -541,7 +551,10 @@ impl Renderer {
                     .map_or(IconPage::Main, |(_, p)| *p)
             } else if base_environment.contains(name) {
                 IconPage::Environment
-            } else if region.image.to_string_lossy().starts_with("generated://scorch-") {
+            } else if region.image.to_string_lossy().starts_with("generated:")
+                && (name.starts_with("scorch-")
+                    || matches!(name.rsplit_once("-wreck"), Some((_, "0" | "1" | "2"))))
+            {
                 IconPage::Rubble
             } else if region.image.to_string_lossy().starts_with("generated:")
                 && ((name.ends_with("-ui")
@@ -558,7 +571,7 @@ impl Renderer {
                     .to_string_lossy()
                     .replace('\\', "/")
                     .replace("sprites-raw/", "sprites/");
-                IconPage::from_path(Path::new(&path))
+                icon_page(Path::new(&path))
             };
             if packers[page.index()].has(name) {
                 continue;
@@ -605,7 +618,13 @@ impl Renderer {
                     .map_err(io::Error::other)?;
             }
         }
-        // Supported data constructors execute their actual createIcons overrides.
+        // ContentLoader's ordinal order is Item, Block, Liquid, Status, Unit.
+        // Every content sees regions added by previous createIcons calls.
+        let mut shadow = ModIconPacker {
+            packers: &mut packers,
+            atlas: self,
+            outlined: HashSet::new(),
+        };
         for item in &mut world.items {
             let Some(ModOrigin::Mod { name, .. }) = &item.minfo.origin else {
                 continue;
@@ -616,24 +635,11 @@ impl Renderer {
                 .unwrap()
                 .meta
                 .pregenerated;
-            item.load_icon(&Shadow {
-                packers: &packers,
-                atlas: self,
-            });
+            item.load_icon(&shadow);
             if item.generate_icons && !pregenerated {
-                create_item_icons(
-                    item,
-                    &mut ModIconPacker {
-                        packers: &mut packers,
-                        atlas: self,
-                    },
-                )?;
+                create_item_icons(item, &mut shadow)?;
             }
         }
-        // ContentLoader's ordinal order is Item, Block, Liquid, Status. The
-        // first Block family has name-based loaded regions; load_icon mutates
-        // the actual canonical content, while BlockRenderer resolves those
-        // same source layer requests against this temporary shadow atlas.
         for index in 0..world.blocks.len() {
             let Some(ModOrigin::Mod { name, .. }) = &world.blocks[index].minfo.origin else {
                 continue;
@@ -644,34 +650,18 @@ impl Renderer {
                 .unwrap()
                 .meta
                 .pregenerated;
-            let shadow = Shadow {
-                packers: &packers,
-                atlas: self,
-            };
             let reference = world.blocks.current_ref(index as mindustry::ContentId);
-            Self::load_block_regions(world, &reference, &shadow);
+            Self::load_block_regions(world, &reference, &shadow)?;
             world.blocks[index].load_icon(&shadow);
             if world.blocks[index].generate_icons && !pregenerated {
-                create_block_icons(
-                    world,
-                    &reference,
-                    &mut ModIconPacker {
-                        packers: &mut packers,
-                        atlas: self,
-                    },
-                    linear,
-                )?;
+                create_block_icons(world, &reference, &mut shadow, linear)?;
             }
         }
         for liquid in &mut world.liquids {
             if matches!(&liquid.minfo.origin, Some(ModOrigin::Mod { .. })) {
-                liquid.load_icon(&Shadow {
-                    packers: &packers,
-                    atlas: self,
-                });
+                liquid.load_icon(&shadow);
             }
         }
-        let mut outlined = HashSet::new();
         for status in &mut units.status_effects {
             let Some(ModOrigin::Mod { name, .. }) = &status.minfo.origin else {
                 continue;
@@ -682,32 +672,36 @@ impl Renderer {
                 .unwrap()
                 .meta
                 .pregenerated;
-            status.load_icon(&Shadow {
-                packers: &packers,
-                atlas: self,
-            });
-            if status.generate_icons && !pregenerated && status.outline {
-                let icon = status.ui_icon.as_ref().unwrap();
-                if self.is_found(icon) && outlined.insert(icon.name.clone()) {
-                    create_status_icons(
-                        status,
-                        &mut ModIconPacker {
-                            packers: &mut packers,
-                            atlas: self,
-                        },
-                        linear,
-                    )?;
-                }
+            status.load_icon(&shadow);
+            if status.generate_icons && !pregenerated {
+                create_status_icons(status, &mut shadow, linear)?;
             }
         }
-        self.publish_mod_pages(
-            packers
-                .into_iter()
-                .flat_map(PatchPacker::into_pages)
-                .collect(),
-            scales,
-            linear,
-        )?;
+        for unit in units.unit_types.values_mut() {
+            let Some(ModOrigin::Mod { name, .. }) = &unit.minfo.origin else {
+                continue;
+            };
+            let pregenerated = enabled
+                .iter()
+                .find(|m| m.name == *name)
+                .unwrap()
+                .meta
+                .pregenerated;
+            let unit = std::sync::Arc::get_mut(unit)
+                .expect("Content assets loaded before sharing unit definitions");
+            unit.load_regions(&shadow, linear);
+            unit.load_icon(&shadow);
+            if unit.generate_icons && !pregenerated {
+                mindustry::graphics::unit_icons::create_icons(unit, &mut shadow, linear)?;
+            }
+        }
+        let pages = packers.map(PatchPacker::into_pages);
+        print_stats(&pages);
+        self.publish_mod_pages(pages.into_iter().flatten().collect(), scales, linear)?;
+        log::debug!(
+            "Total time to pack and generate sprites: {}ms",
+            start.elapsed().as_millis()
+        );
         Ok(())
     }
 
@@ -734,7 +728,7 @@ impl Renderer {
             }
         }
         self.mod_region_scales.clear();
-        for (page_index, page) in pages.into_iter().enumerate() {
+        for (page_index, page) in pages.into_iter().filter(|p| !p.regions.is_empty()).enumerate() {
             let mut texture = unsafe {
                 upload(
                     &self.gl,

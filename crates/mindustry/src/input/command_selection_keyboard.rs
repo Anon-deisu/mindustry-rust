@@ -15,7 +15,6 @@ use crate::{
     entities::{Unit, UnitWorld},
     game::GameState,
     graphics::Viewport,
-    type_::UnitEntityKind,
     world::TILE_SIZE,
 };
 
@@ -31,13 +30,6 @@ const CONTROL_GROUP_BINDINGS: [Binding; 10] = [
     Binding::BlockSelect09,
     Binding::BlockSelect10,
 ];
-
-fn is_payload_unit(unit: &Unit) -> bool {
-    matches!(
-        unit.entity_kind,
-        UnitEntityKind::Payload | UnitEntityKind::BuildingTetherPayload
-    )
-}
 
 /// Called in the original commandMode / !hasField / !hasDialog branch.
 /// `camera` is the actual camera position written by DesktopInput's camera phase.
@@ -111,14 +103,14 @@ pub fn update_keyboard_selection(
                 bounds.y,
                 bounds.width,
                 bounds.height,
-                is_payload_unit,
+                Unit::is_payload_carrier,
             );
             desktop.handler.command_units.borrow_mut().extend(selected);
         } else if let Some(data) = state.teams.get(team) {
             let mut selected = desktop.handler.command_units.borrow_mut();
             for reference in &data.units {
                 let unit = units.resolve_ref(world, reference, None);
-                if is_commandable_unit(unit) && is_payload_unit(unit) {
+                if is_commandable_unit(unit) && unit.is_payload_carrier() {
                     selected.push(reference.clone());
                 }
             }
@@ -230,6 +222,8 @@ pub fn update_keyboard_selection(
                 }
                 desktop.panning = true;
                 *camera = Vec2::new(x / selected.len() as f32, y / selected.len() as f32);
+                // updateMovement reads the recentered camera in this same tick.
+                desktop.camera_target = *camera;
             }
             desktop.last_ctrl_group = index;
             desktop.last_ctrl_group_select_millis = now_millis;

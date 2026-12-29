@@ -7,6 +7,7 @@ use std::io;
 
 impl super::Application {
     pub(super) fn show_map_resize(&mut self) {
+        self.ui.editor.resize_dialog.mobile = self.ui.menu.platform.mobile;
         self.ui.editor.resize_dialog.show(
             self.logic.world.width(),
             self.logic.world.height(),

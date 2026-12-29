@@ -698,16 +698,15 @@ impl Weapon {
                 if self.always_continuous && mount.shoot {
                     active.time = active.lifetime * bullet.optimal_life_fract * mount.warmup;
                     active.keep_alive = true;
-                    unit.apply_status(
+                    units.apply_status_ref(
+                        world,
+                        combat,
+                        frame,
+                        &unit.unit_ref(),
                         self.shoot_status,
                         self.shoot_status_duration,
-                        unit_type,
-                        &units.world.status_effects,
-                        frame.state.rules.wave_team,
-                        &mut world.rng,
-                        &world.timers,
-                        frame,
-                    );
+                        Some(unit),
+                    )?;
                 }
             } else {
                 mount.bullet = None;
@@ -818,16 +817,15 @@ impl Weapon {
             }
             _ => {}
         }
-        unit.apply_status(
+        units.apply_status_ref(
+            world,
+            combat,
+            frame,
+            &unit.unit_ref(),
             self.shoot_status,
             self.shoot_status_duration,
-            unit_type,
-            &units.world.status_effects,
-            frame.state.rules.wave_team,
-            &mut world.rng,
-            &world.timers,
-            frame,
-        );
+            Some(unit),
+        )?;
         let bullet = &combat.bullet_types[self.bullet as usize];
         if self.shoot.base().first_shot_delay > 0.0 {
             mount.charging = true;

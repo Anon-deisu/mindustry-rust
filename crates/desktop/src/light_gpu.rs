@@ -1,8 +1,10 @@
 // Source: core/src/mindustry/graphics/LightRenderer.java
+// Source: core/src/mindustry/graphics/Shaders.java
+// Source: core/assets/shaders/screenspace.vert
 // Source: core/assets/shaders/light.frag
 //! Native quarter-resolution light accumulation with maximum alpha blending.
 //! The sprite renderer submits the original light DrawList between begin/finish.
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use mindustry::arc::graphics::Color;
 use std::error::Error;
 
@@ -12,38 +14,23 @@ pub struct LightGpu {
     width: u32,
     height: u32,
     program: glow::Program,
-    ambient: glow::UniformLocation,
+    ambient: Option<glow::UniformLocation>,
     vao: glow::VertexArray,
     vertices: glow::Buffer,
 }
 
 impl LightGpu {
-    pub fn new(gl: &glow::Context) -> Result<Self, Box<dyn Error>> {
+    pub fn new(
+        gl: &glow::Context,
+        files: &mindustry::core::FileTree,
+    ) -> Result<Self, Box<dyn Error>> {
+        let vertex = std::fs::read_to_string(files.get("shaders/screenspace.vert"))?;
+        let fragment = std::fs::read_to_string(files.get("shaders/light.frag"))?;
+        let program = crate::planet_gpu::program(gl, &vertex, &fragment, true)?;
         unsafe {
-            let program = program(
-                gl,
-                r#"#version 330 core
-layout(location=0) in vec2 position;
-layout(location=1) in vec2 texture_coordinates;
-out vec2 tex_coords;
-void main(){gl_Position=vec4(position,0.0,1.0);tex_coords=texture_coordinates;}
-"#,
-                r#"#version 330 core
-in vec2 tex_coords;
-uniform sampler2D image;
-uniform vec4 ambient;
-out vec4 out_color;
-void main(){
-    vec4 color=texture(image,tex_coords);
-    out_color=clamp(vec4(mix(ambient.rgb,color.rgb,color.a),ambient.a-color.a),0.0,1.0);
-}
-"#,
-            )?;
-            let ambient = gl
-                .get_uniform_location(program, "ambient")
-                .expect("light ambient shader uniform");
             gl.use_program(Some(program));
-            gl.uniform_1_i32(gl.get_uniform_location(program, "image").as_ref(), 0);
+            gl.uniform_1_i32(gl.get_uniform_location(program, "u_texture").as_ref(), 0);
+            let ambient = gl.get_uniform_location(program, "u_ambient");
             let vao = gl.create_vertex_array()?;
             gl.bind_vertex_array(Some(vao));
             let vertices = gl.create_buffer()?;
@@ -106,8 +93,9 @@ void main(){
         screen_height: u32,
     ) -> Result<[u32; 2], Box<dyn Error>> {
         unsafe {
-            let width = screen_width / 4;
-            let height = screen_height / 4;
+            // Arc FrameBuffer.resize clamps both dimensions to two pixels.
+            let width = (screen_width / 4).max(2);
+            let height = (screen_height / 4).max(2);
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.framebuffer));
             if width != self.width || height != self.height {
                 self.width = width;
@@ -143,7 +131,12 @@ void main(){
             gl.clear(glow::COLOR_BUFFER_BIT);
             gl.enable(glow::BLEND);
             gl.blend_equation_separate(glow::FUNC_ADD, glow::MAX);
-            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            gl.blend_func_separate(
+                glow::SRC_ALPHA,
+                glow::ONE_MINUS_SRC_ALPHA,
+                glow::ONE,
+                glow::ONE_MINUS_SRC_ALPHA,
+            );
             Ok([width, height])
         }
     }
@@ -169,11 +162,16 @@ void main(){
             gl.disable(glow::SCISSOR_TEST);
             gl.enable(glow::BLEND);
             gl.blend_equation(glow::FUNC_ADD);
-            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            gl.blend_func_separate(
+                glow::SRC_ALPHA,
+                glow::ONE_MINUS_SRC_ALPHA,
+                glow::ONE,
+                glow::ONE_MINUS_SRC_ALPHA,
+            );
             gl.use_program(Some(self.program));
             gl.bind_vertex_array(Some(self.vao));
             gl.uniform_4_f32(
-                Some(&self.ambient),
+                self.ambient.as_ref(),
                 ambient.r,
                 ambient.g,
                 ambient.b,
@@ -192,33 +190,5 @@ void main(){
             gl.delete_buffer(self.vertices);
             gl.delete_vertex_array(self.vao);
         }
-    }
-}
-
-unsafe fn program(
-    gl: &glow::Context,
-    vertex: &str,
-    fragment: &str,
-) -> Result<glow::Program, String> {
-    unsafe {
-        let program = gl.create_program()?;
-        for (kind, source) in [
-            (glow::VERTEX_SHADER, vertex),
-            (glow::FRAGMENT_SHADER, fragment),
-        ] {
-            let shader = gl.create_shader(kind)?;
-            gl.shader_source(shader, source);
-            gl.compile_shader(shader);
-            if !gl.get_shader_compile_status(shader) {
-                return Err(gl.get_shader_info_log(shader));
-            }
-            gl.attach_shader(program, shader);
-            gl.delete_shader(shader);
-        }
-        gl.link_program(program);
-        if !gl.get_program_link_status(program) {
-            return Err(gl.get_program_info_log(program));
-        }
-        Ok(program)
     }
 }

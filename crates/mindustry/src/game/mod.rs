@@ -8,7 +8,7 @@ pub mod fog_control;
 pub mod game_state;
 pub mod game_stats;
 pub mod gamemode;
-mod json_fields;
+pub(crate) mod json_fields;
 pub mod map_markers;
 pub mod map_objectives;
 mod map_objectives_json;

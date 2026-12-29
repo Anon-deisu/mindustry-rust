@@ -2,7 +2,7 @@
 // Source: core/src/mindustry/ClientLauncher.java:71
 //! Nvidia's adapter-wide VRAM counters, not current-process memory usage.
 
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use std::sync::OnceLock;
 
 const GL_GPU_MEM_INFO_TOTAL_AVAILABLE_MEM_NVX: u32 = 0x9048;

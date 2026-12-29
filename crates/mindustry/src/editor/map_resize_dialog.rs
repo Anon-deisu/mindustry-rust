@@ -30,6 +30,7 @@ pub enum MapResizeCommand {
 
 pub struct MapResizeDialog {
     pub shown: bool,
+    pub mobile: bool,
     frame: DialogFrame,
     fields: [TextField; 4],
     values: MapResizeValues,
@@ -40,6 +41,7 @@ impl Default for MapResizeDialog {
     fn default() -> Self {
         Self {
             shown: false,
+            mobile: false,
             frame: DialogFrame::default(),
             fields: std::array::from_fn(|_| TextField::default()),
             values: MapResizeValues {
@@ -65,6 +67,7 @@ impl MapResizeDialog {
         let values = [width, height, self.values.shift_x, self.values.shift_y];
         self.fields = std::array::from_fn(|i| {
             let mut field = TextField::new(&values[i].to_string(), metrics);
+            field.mobile = self.mobile;
             field.max_length = if i < 2 { 3 } else { 4 };
             if i < 2 {
                 field.filter = Some(TextFieldFilter::DigitsOnly);

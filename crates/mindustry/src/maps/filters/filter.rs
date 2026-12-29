@@ -7,8 +7,9 @@ use crate::{
     TeamId,
     content::{Blocks, ContentRegistry},
     core::{World, runtime_context::UnitFrameContext},
-    ctype::{ContentRef, ContentType},
     entities::{CombatWorld, UnitCombatAccess},
+    game::json_fields::{JsonField, read_block},
+    io::json_value::{as_string, field, float_json},
     world::BlockStore,
     world::blocks::distribution::runtime::LogisticsBlock,
 };
@@ -172,7 +173,7 @@ impl Filter {
         // Arc Json.writeFields compares each field with a no-argument
         // prototype. Keep the same omission behavior for map genfilters.
         let prototype = Self::default_type(self.class_tag(), registry);
-        macro_rules! floats { ($filter:ident, $default:ident, $($field:ident => $key:literal),* $(,)?) => { $(if $filter.$field.to_bits() != $default.$field.to_bits() { object.insert($key.into(), float_value($filter.$field)); })* }; }
+        macro_rules! floats { ($filter:ident, $default:ident, $($field:ident => $key:literal),* $(,)?) => { $(if $filter.$field.to_bits() != $default.$field.to_bits() { object.insert($key.into(), float_json($filter.$field)); })* }; }
         macro_rules! blocks { ($filter:ident, $default:ident, $($field:ident => $key:literal),* $(,)?) => { $(if $filter.$field != $default.$field { object.insert($key.into(), block_store.resolve(&$filter.$field).name.as_str().into()); })* }; }
         match (&self.kind, &prototype.kind) {
             (FilterKind::Noise(filter), FilterKind::Noise(default)) => {
@@ -209,34 +210,61 @@ impl Filter {
                 blocks!(filter, default, block=>"block", floor=>"floor", ignore=>"ignore");
             }
             (FilterKind::Mirror(filter), FilterKind::Mirror(default)) => {
+                if filter.angle != default.angle {
+                    object.insert("angle".into(), filter.angle.into());
+                }
+                if filter.rotate != default.rotate {
+                    object.insert("rotate".into(), filter.rotate.into());
+                }
                 floats!(filter, default, axis_x=>"axisX", axis_y=>"axisY");
-                if filter.angle != default.angle { object.insert("angle".into(), filter.angle.into()); }
-                if filter.rotate != default.rotate { object.insert("rotate".into(), filter.rotate.into()); }
             }
             (FilterKind::Clear(filter), FilterKind::Clear(default)) => {
                 blocks!(filter, default, target=>"target", replace=>"replace", ignore=>"ignore");
             }
             (FilterKind::CoreSpawn(filter), FilterKind::CoreSpawn(default)) => {
-                if filter.amount != default.amount { object.insert("amount".into(), filter.amount.into()); }
+                if filter.amount != default.amount {
+                    object.insert("amount".into(), filter.amount.into());
+                }
             }
             (FilterKind::EnemySpawn(filter), FilterKind::EnemySpawn(default)) => {
-                if filter.amount != default.amount { object.insert("amount".into(), filter.amount.into()); }
+                if filter.amount != default.amount {
+                    object.insert("amount".into(), filter.amount.into());
+                }
             }
             (FilterKind::SpawnPath(filter), FilterKind::SpawnPath(default)) => {
-                if filter.radius != default.radius { object.insert("radius".into(), filter.radius.into()); }
+                if filter.radius != default.radius {
+                    object.insert("radius".into(), filter.radius.into());
+                }
                 blocks!(filter, default, block=>"block");
             }
             (FilterKind::Logic(filter), FilterKind::Logic(default)) => {
                 if filter.code != default.code {
-                    object.insert("code".into(), filter.code.as_ref().map_or(Value::Null, |code| code.clone().into()));
+                    object.insert(
+                        "code".into(),
+                        filter
+                            .code
+                            .as_ref()
+                            .map_or(Value::Null, |code| code.clone().into()),
+                    );
                 }
-                if filter.looping != default.looping { object.insert("loop".into(), filter.looping.into()); }
+                if filter.looping != default.looping {
+                    object.insert("loop".into(), filter.looping.into());
+                }
             }
             (FilterKind::RandomItem(filter), FilterKind::RandomItem(default)) => {
-                floats!(filter, default, chance=>"chance");
                 if filter.drops != default.drops {
-                    object.insert("drops".into(), Value::Array(filter.drops.iter().map(|stack| stack.to_json(registry)).collect::<Result<_, _>>()?));
+                    object.insert(
+                        "drops".into(),
+                        Value::Array(
+                            filter
+                                .drops
+                                .iter()
+                                .map(|stack| stack.to_json(registry))
+                                .collect::<Result<_, _>>()?,
+                        ),
+                    );
                 }
+                floats!(filter, default, chance=>"chance");
             }
             _ => unreachable!("filter prototype kind mismatch"),
         }
@@ -247,160 +275,101 @@ impl Filter {
         let object = value
             .as_object()
             .ok_or("Generation filter must be an object")?;
-        let class = object
-            .get("class")
+        // Arc Json resolves the type through JsonValue.getString (ignoring
+        // case in the key); reflected field names below remain case-sensitive.
+        let class = field(object, "class")
             .and_then(Value::as_str)
             .ok_or("Generation filter requires a class tag")?;
-        let fully_qualified = class.starts_with("mindustry.maps.filters.");
         let normalized;
-        let class = if let Some(class) = class.strip_prefix("mindustry.maps.filters.") {
-            let class = class.strip_suffix("Filter").ok_or("Invalid filter class")?;
-            let first = class.chars().next().ok_or("Invalid filter class")?;
-            normalized = format!(
-                "{}{}",
-                first.to_ascii_lowercase(),
-                &class[first.len_utf8()..]
-            );
-            normalized.as_str()
-        } else {
+        let tag = if class == "mindustry.maps.filters.RandomItemFilter" {
             class
+        } else {
+            let tag = if let Some(name) = class.strip_prefix("mindustry.maps.filters.") {
+                let name = name.strip_suffix("Filter").ok_or("Invalid filter class")?;
+                if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    return Err(format!("Invalid filter class: {class}"));
+                }
+                normalized = format!("{}{}", name[..1].to_ascii_lowercase(), &name[1..]);
+                normalized.as_str()
+            } else {
+                class
+            };
+            if !Self::ALL_TYPES.contains(&tag) {
+                return Err(format!("Unknown generation filter class: {class}"));
+            }
+            tag
         };
-        macro_rules! floats { ($filter:ident, $($field:ident => $key:literal),* $(,)?) => { $(if let Some(value) = object.get($key) { $filter.$field = float(value, $key)?; })* }; }
-        macro_rules! blocks { ($filter:ident, $($field:ident => $key:literal),* $(,)?) => { $(if let Some(value) = object.get($key) { $filter.$field = block(value, registry)?; })* }; }
-        let kind = match class {
-            "noise" => {
-                let mut filter = NoiseFilter::new(
-                    registry.block_reference(Blocks::STONE),
-                    registry.block_reference(Blocks::STONE_WALL),
-                    registry.block_reference(Blocks::AIR),
-                );
-                floats!(filter, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", tilt=>"tilt");
+        let mut result = Self::default_type(tag, registry);
+        macro_rules! fields {
+            ($filter:ident, $($member:ident => $key:literal),* $(,)?) => {
+                $(if let Some(value) = object.get($key) {
+                    $filter.$member = JsonField::read(value, $key)?;
+                })*
+            };
+        }
+        macro_rules! blocks {
+            ($filter:ident, $($member:ident => $key:literal),* $(,)?) => {
+                $(if let Some(value) = object.get($key) {
+                    let name = as_string(value, $key)?;
+                    $filter.$member = read_block(registry, name.as_deref().unwrap_or(""));
+                })*
+            };
+        }
+        fields!(result, seed=>"seed");
+        match &mut result.kind {
+            FilterKind::Noise(filter) => {
+                fields!(filter, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", tilt=>"tilt");
                 blocks!(filter, floor=>"floor", block=>"block", target=>"target");
-                FilterKind::Noise(filter)
             }
-            "scatter" => {
-                let mut filter = ScatterFilter::new(registry.block_reference(Blocks::AIR));
-                floats!(filter, chance=>"chance");
+            FilterKind::Scatter(filter) => {
+                fields!(filter, chance=>"chance");
                 blocks!(filter, floor_onto=>"flooronto", floor=>"floor", block=>"block");
-                FilterKind::Scatter(filter)
             }
-            "terrain" => {
-                let mut filter = TerrainFilter::new(
-                    registry.block_reference(Blocks::AIR),
-                    registry.block_reference(Blocks::STONE_WALL),
-                );
-                floats!(filter, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", magnitude=>"magnitude", circle_scale=>"circleScl", tilt=>"tilt");
+            FilterKind::Terrain(filter) => {
+                fields!(filter, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", magnitude=>"magnitude", circle_scale=>"circleScl", tilt=>"tilt");
                 blocks!(filter, floor=>"floor", block=>"block");
-                FilterKind::Terrain(filter)
             }
-            "distort" => {
-                let mut filter = DistortFilter::default();
-                floats!(filter, scale=>"scl", magnitude=>"mag");
-                FilterKind::Distort(filter)
+            FilterKind::Distort(filter) => {
+                fields!(filter, scale=>"scl", magnitude=>"mag");
             }
-            "riverNoise" => {
-                let mut filter = RiverNoiseFilter::new(
-                    registry.block_reference(Blocks::WATER),
-                    registry.block_reference(Blocks::DEEPWATER),
-                    registry.block_reference(Blocks::SAND_WALL),
-                    registry.block_reference(Blocks::AIR),
-                );
-                floats!(filter, scale=>"scl", threshold=>"threshold", threshold2=>"threshold2", octaves=>"octaves", falloff=>"falloff");
+            FilterKind::RiverNoise(filter) => {
+                fields!(filter, scale=>"scl", threshold=>"threshold", threshold2=>"threshold2", octaves=>"octaves", falloff=>"falloff");
                 blocks!(filter, floor=>"floor", floor2=>"floor2", block=>"block", target=>"target");
-                FilterKind::RiverNoise(filter)
             }
-            "ore" => {
-                let mut filter = OreFilter::new(
-                    registry.block_reference(Blocks::ORE_COPPER),
-                    registry.block_reference(Blocks::AIR),
-                );
-                floats!(filter, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", tilt=>"tilt");
+            FilterKind::Ore(filter) => {
+                fields!(filter, scale=>"scl", threshold=>"threshold", octaves=>"octaves", falloff=>"falloff", tilt=>"tilt");
                 blocks!(filter, ore=>"ore", target=>"target");
-                FilterKind::Ore(filter)
             }
-            "oreMedian" => {
-                let mut filter = OreMedianFilter::default();
-                floats!(filter, radius=>"radius", percentile=>"percentile");
-                FilterKind::OreMedian(filter)
+            FilterKind::OreMedian(filter) => {
+                fields!(filter, radius=>"radius", percentile=>"percentile");
             }
-            "median" => {
-                let mut filter = MedianFilter::default();
-                floats!(filter, radius=>"radius", percentile=>"percentile");
-                FilterKind::Median(filter)
+            FilterKind::Median(filter) => {
+                fields!(filter, radius=>"radius", percentile=>"percentile");
             }
-            "blend" => {
-                let mut filter = BlendFilter::new(
-                    registry.block_reference(Blocks::SAND),
-                    registry.block_reference(Blocks::SAND_WATER),
-                    registry.block_reference(Blocks::AIR),
-                );
-                floats!(filter, radius=>"radius");
+            FilterKind::Blend(filter) => {
+                fields!(filter, radius=>"radius");
                 blocks!(filter, block=>"block", floor=>"floor", ignore=>"ignore");
-                FilterKind::Blend(filter)
             }
-            "mirror" => {
-                let mut filter = MirrorFilter::default();
-                floats!(filter, axis_x=>"axisX", axis_y=>"axisY");
-                if let Some(value) = object.get("angle") {
-                    filter.angle = integer(value, "angle")?;
-                }
-                if let Some(value) = object.get("rotate") {
-                    filter.rotate = boolean(value, "rotate")?;
-                }
-                FilterKind::Mirror(filter)
+            FilterKind::Mirror(filter) => {
+                fields!(filter, angle=>"angle", rotate=>"rotate", axis_x=>"axisX", axis_y=>"axisY");
             }
-            "clear" => {
-                let mut filter = ClearFilter::new(
-                    registry.block_reference(Blocks::STONE),
-                    registry.block_reference(Blocks::AIR),
-                );
+            FilterKind::Clear(filter) => {
                 blocks!(filter, target=>"target", replace=>"replace", ignore=>"ignore");
-                FilterKind::Clear(filter)
             }
-            "coreSpawn" => {
-                let mut filter = CoreSpawnFilter::default();
-                if let Some(value) = object.get("amount") {
-                    filter.amount = integer(value, "amount")?;
-                }
-                FilterKind::CoreSpawn(filter)
+            FilterKind::CoreSpawn(filter) => {
+                fields!(filter, amount=>"amount");
             }
-            "enemySpawn" => {
-                let mut filter = EnemySpawnFilter::default();
-                if let Some(value) = object.get("amount") {
-                    filter.amount = integer(value, "amount")?;
-                }
-                FilterKind::EnemySpawn(filter)
+            FilterKind::EnemySpawn(filter) => {
+                fields!(filter, amount=>"amount");
             }
-            "spawnPath" => {
-                let mut filter = SpawnPathFilter::new(registry.block_reference(Blocks::AIR));
-                if let Some(value) = object.get("radius") {
-                    filter.radius = integer(value, "radius")?;
-                }
+            FilterKind::SpawnPath(filter) => {
+                fields!(filter, radius=>"radius");
                 blocks!(filter, block=>"block");
-                FilterKind::SpawnPath(filter)
             }
-            "logic" => {
-                let mut filter = LogicFilter::default();
-                if let Some(value) = object.get("code") {
-                    filter.code = if value.is_null() {
-                        None
-                    } else {
-                        Some(
-                            value
-                                .as_str()
-                                .ok_or("Logic filter code must be a string")?
-                                .to_owned(),
-                        )
-                    };
-                }
-                if let Some(value) = object.get("loop") {
-                    filter.looping = boolean(value, "loop")?;
-                }
-                FilterKind::Logic(filter)
+            FilterKind::Logic(filter) => {
+                fields!(filter, code=>"code", looping=>"loop");
             }
-            "randomItem" if fully_qualified => {
-                let mut filter = RandomItemFilter::default();
-                floats!(filter, chance=>"chance");
+            FilterKind::RandomItem(filter) => {
                 if let Some(value) = object.get("drops") {
                     filter.drops = value
                         .as_array()
@@ -409,15 +378,10 @@ impl Filter {
                         .map(|value| crate::type_::ItemStack::from_json(value, registry))
                         .collect::<Result<_, _>>()?;
                 }
-                FilterKind::RandomItem(filter)
+                fields!(filter, chance=>"chance");
             }
-            _ => return Err(format!("Unknown generation filter class: {class}")),
-        };
-        let seed = match object.get("seed") {
-            Some(value) => integer(value, "seed")?,
-            None => 0,
-        };
-        Ok(Self { seed, kind })
+        }
+        Ok(result)
     }
 
     /// Editor generation always reads a complete tile buffer, including packed data.
@@ -582,7 +546,9 @@ impl Filter {
                 .map_err(|error| error.to_string())?,
             FilterKind::EnemySpawn(filter) => {
                 let spawn = world.block_ref(Blocks::SPAWN);
-                filter.apply(world, &spawn, access, frame).map_err(|error| error.to_string())?;
+                filter
+                    .apply(world, &spawn, access, frame)
+                    .map_err(|error| error.to_string())?;
             }
             FilterKind::SpawnPath(filter) => {
                 let spawn = world.block_ref(Blocks::SPAWN);
@@ -602,63 +568,4 @@ impl Filter {
         }
         Ok(())
     }
-}
-
-fn float_value(value: f32) -> Value {
-    if value.is_finite() {
-        Value::from(value)
-    } else if value.is_nan() {
-        "NaN".into()
-    } else if value.is_sign_positive() {
-        "Infinity".into()
-    } else {
-        "-Infinity".into()
-    }
-}
-
-fn float(value: &Value, field: &str) -> Result<f32, String> {
-    match value {
-        Value::Number(number) => Ok(number.as_f64().unwrap() as f32),
-        Value::String(value) => {
-            let value = value
-                .strip_suffix("f,")
-                .or_else(|| value.strip_suffix('f'))
-                .unwrap_or(value);
-            value
-                .parse()
-                .map_err(|_| format!("Invalid filter number: {field}"))
-        }
-        _ => Err(format!("Filter {field} must be a number")),
-    }
-}
-fn integer(value: &Value, field: &str) -> Result<i32, String> {
-    match value {
-        Value::Number(number) => Ok(number.as_f64().unwrap() as i32),
-        Value::String(value) => value
-            .parse()
-            .map_err(|_| format!("Invalid filter integer: {field}")),
-        _ => Err(format!("Filter {field} must be an integer")),
-    }
-}
-fn boolean(value: &Value, field: &str) -> Result<bool, String> {
-    match value {
-        Value::Bool(value) => Ok(*value),
-        Value::String(value) => Ok(value.eq_ignore_ascii_case("true")),
-        _ => Err(format!("Filter {field} must be a boolean")),
-    }
-}
-fn block(value: &Value, registry: &ContentRegistry) -> Result<ContentRef, String> {
-    let name = value
-        .as_str()
-        .ok_or("Filter block must be a content name")?;
-    let id = registry
-        .id(ContentType::Block, name)
-        .or_else(|| {
-            registry.id(
-                ContentType::Block,
-                crate::io::save_file_reader::map_fallback(name),
-            )
-        })
-        .unwrap_or(Blocks::AIR);
-    Ok(registry.block_reference(id))
 }

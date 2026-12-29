@@ -4,21 +4,18 @@
 // Source: Arc/arc-core/src/arc/scene/ui/layout/Collapser.java (missing asset list)
 //! Slot selection borrows the single Saves store. Runtime load/save and native file chooser commands
 //! must be executed by the application's real SaveBackend before operation completion is reported.
-use super::{
-    network_widgets::{DialogFields, DialogTooltips},
-    settings_menu_dialog::SettingsScroll,
-};
+use super::network_widgets::{DialogFields, DialogTooltips};
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
     element::{Bounds, TextMetrics, WHITE},
-    fonts::icon_code,
+    fonts::{Cursor, icon_code},
     fragments::menu_fragment::MenuPlatform,
     menu_builder::MenuAssetSource,
     menus::{MenuCommand, Menus},
     notifications::{MessageDialogs, MessageKind},
 };
 use crate::{
-    arc::scene::ui::tooltip::TooltipTarget,
+    arc::scene::ui::{scroll_pane::ScrollPane, tooltip::TooltipTarget},
     arc::settings::Settings,
     arc::util::strings::strip_colors,
     game::{Gamemode, SaveSlot, Saves},
@@ -36,13 +33,7 @@ pub(in crate::ui) struct MissingAssets {
     pub button: Bounds,
     pub expanded: bool,
     animation: f32,
-    pane: Bounds,
-    content_height: f32,
-    max_x: f32,
-    offset_x: f32,
-    pan_x: Option<f32>,
-    scale: f32,
-    scroll: SettingsScroll,
+    pane: Box<ScrollPane>,
 }
 
 impl MissingAssets {
@@ -61,34 +52,24 @@ impl MissingAssets {
         } else {
             (self.animation - step).max(0.0)
         };
+        self.pane.act(delta_seconds);
     }
 
-    pub fn input(&mut self, event: &UiInput, pointer: [f32; 2]) {
+    pub fn input(&mut self, event: &UiInput, pointer: [f32; 2], scroll_x: f32) {
         if !self.expanded {
             return;
         }
-        let pane = self.pane;
-        let height = self.content_height;
         match *event {
             UiInput::PointerDown => {
-                let bar = self.scroll.press(pointer, pane, height, self.scale);
-                self.pan_x = (!bar && pane.contains(pointer[0], pointer[1])).then_some(pointer[0]);
+                self.pane.press(pointer, true);
             }
             UiInput::PointerMoved { x, y } => {
-                let dragging = self.scroll.drag(pointer, [x, y], pane, height, self.scale);
-                if let Some(start) = self.pan_x {
-                    if dragging || (x - start).abs() >= 20.0 {
-                        self.offset_x = (self.offset_x + pointer[0] - x).clamp(0.0, self.max_x);
-                    }
-                }
+                self.pane.drag([x, y]);
             }
             UiInput::PointerUp => {
-                self.scroll.release();
-                self.pan_x = None;
+                self.pane.release(pointer);
             }
-            UiInput::Scroll { amount } if pane.contains(pointer[0], pointer[1]) => {
-                self.scroll.wheel(amount, pane, height);
-            }
+            UiInput::Scroll { amount } => self.pane.wheel(scroll_x, amount),
             _ => {}
         }
     }
@@ -102,8 +83,8 @@ impl MissingAssets {
         content: Bounds,
         s: f32,
         info: &str,
+        atlas: &impl MenuAssetSource,
     ) -> Bounds {
-        self.scale = s;
         let font = FontKind::Default;
         let line = metrics.line_height(font, s);
         let cx = content.x + content.width / 2.0;
@@ -127,27 +108,19 @@ impl MissingAssets {
         let info_height = metrics.wrapped_height(info, font, s, width);
         let body_height = content.height - line - 11.0 * s;
         let fixed = info_height + 66.0 * s;
-        let mut pane_width = 0.0;
-        let mut visible = 0.0;
-        if self.animation > 0.0 {
-            self.content_height = line * self.rows.len() as f32 + 28.0 * s;
-            visible = (self.content_height * self.animation).min((body_height - fixed).max(0.0));
-            let bar = if visible < self.content_height {
-                SettingsScroll::WIDTH * s
-            } else {
-                0.0
-            };
-            let preferred = self
-                .rows
+        let style = styles.get("defaultPane");
+        self.pane.set_style(style, atlas, s);
+        let pane_content = [
+            self.rows
                 .iter()
                 .map(|row| metrics.width(row, font, s))
                 .fold(0.0, f32::max)
-                + 28.0 * s
-                + bar;
-            pane_width = preferred.min(width);
-            self.max_x = preferred - pane_width;
-            self.offset_x = self.offset_x.min(self.max_x);
-        }
+                + 28.0 * s,
+            line * self.rows.len() as f32 + 28.0 * s,
+        ];
+        let preferred = self.pane.preferred_size(pane_content);
+        let pane_width = preferred[0].min(width);
+        let visible = (preferred[1] * self.animation).min((body_height - fixed).max(0.0));
         let bottom = content.y + (body_height - fixed - visible) / 2.0;
         let button_y = bottom + visible + 7.0 * s;
         list.color = WHITE;
@@ -160,19 +133,15 @@ impl MissingAssets {
             font,
         );
         self.button = Bounds::new(cx - 183.0 * s, button_y, 180.0 * s, 50.0 * s);
-        self.pane = Bounds::new(cx - pane_width / 2.0, bottom + 2.0 * s, pane_width, visible);
         if visible > 1.0 {
-            let pane = self.pane;
-            let viewport = Bounds {
-                width: SettingsScroll::content_width(pane, self.content_height, s),
-                ..pane
-            };
-            list.push_clip(viewport.rect());
-            let mut y = pane.y + visible - 14.0 * s + self.scroll.offset(pane, self.content_height);
+            let bounds = Bounds::new(cx - pane_width / 2.0, bottom + 2.0 * s, pane_width, visible);
+            let widget = self.pane.layout(bounds, pane_content);
+            list.push_clip(self.pane.area.rect());
+            let mut y = widget.y + widget.height - 14.0 * s;
             for row in &self.rows {
                 list.text(
                     row,
-                    [pane.x + 14.0 * s - self.offset_x, y],
+                    [widget.x + 14.0 * s, y],
                     s,
                     0.0,
                     align::LEFT | align::TOP,
@@ -181,7 +150,7 @@ impl MissingAssets {
                 y -= line;
             }
             list.pop_clip();
-            self.scroll.draw(list, styles, pane, self.content_height, s);
+            self.pane.draw_bars(list, style, s, WHITE);
         }
         Bounds::new(cx + 3.0 * s, button_y, 110.0 * s, 50.0 * s)
     }
@@ -234,10 +203,8 @@ pub struct LoadDialog {
     width: f32,
     height: f32,
     scale: f32,
-    scroll: SettingsScroll,
+    scroll: ScrollPane,
     content: Bounds,
-    pane: Bounds,
-    content_height: f32,
     cards: Vec<(i32, Bounds, f32)>,
     field: DialogFields<1>,
     tooltips: DialogTooltips,
@@ -260,10 +227,8 @@ impl LoadDialog {
             width: 0.0,
             height: 0.0,
             scale: 1.0,
-            scroll: SettingsScroll::default(),
+            scroll: ScrollPane::default(),
             content: Bounds::default(),
-            pane: Bounds::default(),
-            content_height: 0.0,
             cards: Vec::new(),
             field: DialogFields::new([50]),
             tooltips: DialogTooltips::default(),
@@ -280,7 +245,8 @@ impl LoadDialog {
     }
     pub fn setup(&mut self) {
         self.hidden.clear();
-        self.scroll = SettingsScroll::default();
+        self.scroll = ScrollPane::default();
+        self.scroll.set_scrolling_disabled(true, false);
         self.field = DialogFields::new([50]);
         self.cards.clear();
         self.pressed = None;
@@ -403,7 +369,7 @@ impl LoadDialog {
         if self.field.fields[0].bounds.contains(x, y) {
             return Some(Hit::Search);
         }
-        if self.viewport().contains(x, y) {
+        if self.scroll.area.contains(x, y) {
             for &(id, card, title_height) in &self.cards {
                 if !card.contains(x, y) {
                     continue;
@@ -424,11 +390,8 @@ impl LoadDialog {
         }
         None
     }
-    fn viewport(&self) -> Bounds {
-        Bounds {
-            width: SettingsScroll::content_width(self.pane, self.content_height, self.scale),
-            ..self.pane
-        }
+    pub fn act(&mut self, delta_seconds: f32) {
+        self.scroll.act(delta_seconds);
     }
     pub fn begin(&mut self, command: &SaveDialogCommand) {
         self.busy = Some(command.clone());
@@ -453,37 +416,26 @@ impl LoadDialog {
         let mut command = None;
         match event {
             UiInput::PointerMoved { x, y } => {
-                if self.scroll.drag(
-                    self.pointer,
-                    [x, y],
-                    self.pane,
-                    self.content_height,
-                    self.scale,
-                ) {
+                if self.scroll.drag([x, y]) {
                     self.pressed = None;
                 }
                 self.pointer = [x, y];
             }
             UiInput::KeyEscape => {
-                self.scroll.release();
+                self.scroll.cancel();
                 self.shown = false;
             }
-            UiInput::Scroll { amount } => self.scroll.wheel(amount, self.pane, self.content_height),
+            UiInput::Scroll { amount } => self.scroll.wheel(0.0, amount),
             UiInput::PointerDown => {
-                self.pressed =
-                    if self
-                        .scroll
-                        .press(self.pointer, self.pane, self.content_height, self.scale)
-                    {
-                        None
-                    } else {
-                        self.hit()
-                    };
+                self.pressed = if self.scroll.press(self.pointer, true) {
+                    None
+                } else {
+                    self.hit()
+                };
             }
             UiInput::PointerUp => {
-                self.scroll.release();
                 let pressed = self.pressed.take();
-                if pressed == self.hit() {
+                if !self.scroll.release(self.pointer) && pressed == self.hit() {
                     match pressed {
                         Some(Hit::Back) => self.shown = false,
                         Some(Hit::Extra) if self.kind == SaveDialogKind::Save => {
@@ -727,21 +679,20 @@ impl LoadDialog {
         let search_y = top - title_line - 47.0 * s;
         let bottom = content.y + 82.0 * s;
         let pane_height = (search_y - 36.0 * s - bottom).max(0.0);
-        self.content_height = heights.iter().sum::<f32>() + (heights.len() + 1) as f32 * 4.0 * s;
-        let bar = if self.content_height > pane_height {
-            SettingsScroll::WIDTH * s
-        } else {
-            0.0
-        };
+        let content_height = heights.iter().sum::<f32>() + (heights.len() + 1) as f32 * 4.0 * s;
+        let style = styles.get("defaultPane");
+        self.scroll.set_style(style, assets, s);
         // The slot table has 20 / 24 side margins; each 446-wide button has 4 / 8 cell padding.
         let table_width = if slots.is_empty() {
             metrics.width(bundle.resolve("@save.none"), font, s) + 44.0 * s
         } else {
             (occupied as f32 * 454.0 + 48.0) * s
         };
-        let pane_width = (table_width + bar).min(content.width - 12.0 * s);
-        self.pane = Bounds::new(cx - pane_width / 2.0, bottom, pane_width, pane_height);
-        let viewport = self.viewport();
+        let table_size = [table_width, content_height];
+        let pane_width = self.scroll.preferred_size(table_size)[0].min(content.width - 12.0 * s);
+        let pane = Bounds::new(cx - pane_width / 2.0, bottom, pane_width, pane_height);
+        let widget = self.scroll.layout(pane, table_size);
+        let viewport = self.scroll.area;
 
         let zoom = icon_code("zoom").unwrap();
         let zoom_width = assets.glyph_min_size(zoom, FontKind::Icon);
@@ -767,6 +718,7 @@ impl LoadDialog {
         self.field.draw(0, list, styles, metrics, assets);
         for (index, (mode, icon)) in Self::modes().enumerate() {
             let bounds = self.mode_button(index);
+            list.cursor_hit(bounds.rect(), Cursor::Hand);
             let property = if self.pressed == Some(Hit::Mode(mode)) {
                 "imageDownColor"
             } else if self.hidden.contains(&mode) {
@@ -783,10 +735,8 @@ impl LoadDialog {
         }
         self.cards.clear();
         list.push_clip(viewport.rect());
-        let mut row_top = viewport.y + viewport.height
-            - (viewport.height - self.content_height).max(0.0) / 2.0
-            + self.scroll.offset(self.pane, self.content_height)
-            - 4.0 * s;
+        let mut row_top =
+            widget.y + widget.height - (widget.height - content_height) / 2.0 - 4.0 * s;
         for (index, (id, title_height, body_height, lines, line_heights)) in
             cards.into_iter().enumerate()
         {
@@ -805,6 +755,7 @@ impl LoadDialog {
                 height,
             );
             self.cards.push((id, card, title_height));
+            list.cursor_hit(card.rect(), Cursor::Hand);
             let over = viewport.contains(self.pointer[0], self.pointer[1])
                 && card.contains(self.pointer[0], self.pointer[1]);
             let state = if over && self.pressed == Some(Hit::Slot(id)) {
@@ -858,21 +809,18 @@ impl LoadDialog {
             }
             // BorderImage.draw follows the scaled image rather than its square allocation.
             let region = preview(slot).unwrap_or_else(|| assets.region("nomap"));
-            let fit = 160.0 * s / region.width.max(region.height);
-            let center = [card.x + 90.0 * s, card.y + 10.0 * s + body_height / 2.0];
-            let w = region.width * fit;
-            let h = region.height * fit;
-            list.color = WHITE;
-            list.sprite(region.name, center[0], center[1], w, h, 0.0);
-            list.color = Pal::GRAY;
-            let x = center[0] - w / 2.0;
-            let y = center[1] - h / 2.0;
-            list.push(crate::graphics::draw::Primitive::Polyline {
-                points: vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]],
-                stroke: 4.0 * s,
-                closed: true,
-            });
-            list.color = WHITE;
+            crate::ui::border_image::BorderImage::default().draw_fitted(
+                list,
+                &region,
+                Bounds::new(
+                    card.x + 10.0 * s,
+                    card.y + 10.0 * s + (body_height - 160.0 * s) / 2.0,
+                    160.0 * s,
+                    160.0 * s,
+                ),
+                s,
+                1.0,
+            );
             let mut y = card.y + 10.0 * s + (body_height + line_heights.iter().sum::<f32>()) / 2.0;
             for (text, height) in lines.into_iter().zip(line_heights) {
                 list.text_wrapped(
@@ -898,8 +846,7 @@ impl LoadDialog {
             );
         }
         list.pop_clip();
-        self.scroll
-            .draw(list, styles, self.pane, self.content_height, s);
+        self.scroll.draw_bars(list, style, s, WHITE);
         self.draw_footer(list, styles, bundle, metrics, assets, false);
         self.draw_footer(list, styles, bundle, metrics, assets, true);
         list.reset();

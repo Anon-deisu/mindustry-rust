@@ -50,20 +50,21 @@ impl DrawBehavior for DrawSoftParticles {
             for _ in 0..self.particles {
                 let value = (rand.random_max(1.0) + base) % 1.0;
                 let fin = 1.0 - value;
-                let fout = value;
+                let fout = 1.0 - fin;
                 let angle = rand.random_max(360.0) + (c.world.time / self.rotate_scl) % 360.0;
                 let col = rand.random_max(1.0);
                 d.color = self.color;
                 d.color.lerp(self.color2, col);
                 let len = self.particle_rad * self.particle_interp.apply(fout);
-                d.color.a = a * (1.0 - Mathf::curve_from(fin, 1.0 - self.fade_margin));
+                d.alpha(a * (1.0 - Mathf::curve_from(fin, 1.0 - self.fade_margin)));
                 let radius = self.particle_size * fin * c.warmup * 2.0;
-                d.sprite(
+                d.sprite_sized(
                     "circle-shadow",
-                    c.building.x + self.x + Mathf::cos_deg(angle) * len,
-                    c.building.y + self.y + Mathf::sin_deg(angle) * len,
-                    radius,
-                    radius,
+                    [
+                        c.building.x + self.x + Mathf::cos_deg(angle) * len,
+                        c.building.y + self.y + Mathf::sin_deg(angle) * len,
+                    ],
+                    [radius; 2],
                     0.0,
                 );
             }

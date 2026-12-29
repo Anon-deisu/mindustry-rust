@@ -1,20 +1,27 @@
 // Source: core/src/mindustry/ui/dialogs/LaunchLoadoutDialog.java
 use super::{
     loadout_dialog::{LoadoutAction, LoadoutDialog},
+    network_widgets::DialogFrame,
     research_dialog::CampaignView,
     schematic_preview::SchematicImage,
 };
 use crate::{
-    ContentId,
-    arc::settings::{SettingValue, Settings},
+    arc::{
+        graphics::Color,
+        scene::ui::scroll_pane::ScrollPane,
+        settings::{SettingValue, Settings},
+    },
     content::{ContentRegistry, Loadouts},
     ctype::ContentRef,
-    game::{Schematic, SchematicHandle, SchematicsLibrary, Universe},
+    game::{SchematicHandle, SchematicsLibrary, Universe},
     graphics::draw::{DrawList, FontKind, align},
     type_::{ItemSeq, ItemStack, SectorId},
     ui::{
         Styles, UiInput,
-        element::{Bounds, TextMetrics, WHITE, rgba},
+        element::{Bounds, TextMetrics, WHITE},
+        fonts::{Cursor, icon_code},
+        icon_draw::centered,
+        menu_builder::MenuAssetSource,
     },
 };
 use std::{io, rc::Rc};
@@ -25,6 +32,7 @@ pub struct LaunchLoadoutServices<'a> {
     pub registry: &'a ContentRegistry,
     pub schematics: &'a SchematicsLibrary,
     pub loadouts: &'a Loadouts,
+    pub debug_select: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum LaunchLoadoutCommand {
@@ -64,14 +72,11 @@ pub struct LaunchLoadoutDialog {
     forced_resources: Option<ItemSeq>,
     editing: Vec<ItemStack>,
     editing_available: ItemSeq,
-    viewport: [f32; 2],
-    scale: f32,
-    pointer: [f32; 2],
+    frame: DialogFrame,
     pressed: Option<Hit>,
-    scroll: f32,
-    resources_scroll: f32,
-    description_scroll: f32,
-    description_height: f32,
+    cards: Vec<Bounds>,
+    media: ScrollPane,
+    supplies: ScrollPane,
 }
 impl Default for LaunchLoadoutDialog {
     fn default() -> Self {
@@ -93,23 +98,18 @@ impl Default for LaunchLoadoutDialog {
             forced_resources: None,
             editing: Vec::new(),
             editing_available: ItemSeq::new(0),
-            viewport: [0.0; 2],
-            scale: 1.0,
-            pointer: [0.0; 2],
+            frame: DialogFrame::default(),
             pressed: None,
-            scroll: 0.0,
-            resources_scroll: 0.0,
-            description_scroll: 0.0,
-            description_height: 0.0,
+            cards: Vec::new(),
+            media: ScrollPane::default(),
+            supplies: ScrollPane::default(),
         }
     }
 }
 impl LaunchLoadoutDialog {
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
-        self.viewport = [width, height];
-        self.scale = scale;
+        self.frame.resize(width, height, scale);
         self.loadout.resize(width, height, scale);
-        self.clamp_scroll();
     }
     fn allow_resources(&self, view: &CampaignView<'_>) -> bool {
         let sector = view.sector(self.destination.unwrap());
@@ -137,10 +137,9 @@ impl LaunchLoadoutDialog {
         self.from = Some(from);
         self.destination = Some(to);
         self.core = Some(core.clone());
-        self.scroll = 0.0;
-        self.resources_scroll = 0.0;
-        self.description_scroll = 0.0;
-        self.description_height = 0.0;
+        self.media = ScrollPane::default();
+        self.supplies = ScrollPane::default();
+        self.cards.clear();
         self.pressed = None;
         self.loadout.shown = false;
         let source = view.sector(from);
@@ -170,7 +169,15 @@ impl LaunchLoadoutDialog {
                 .get_loadout(
                     &block.name,
                     services.settings,
-                    services.schematics.loadouts().get(&core).map(Vec::as_slice),
+                    // An empty core list is not the tools-only "no Schematics" case.
+                    Some(
+                        services
+                            .schematics
+                            .loadouts()
+                            .get(&core)
+                            .map(Vec::as_slice)
+                            .unwrap_or_default(),
+                    ),
                     Rc::clone(&services.loadouts.basic_shard),
                 )
                 .unwrap_or_else(|| {
@@ -253,118 +260,91 @@ impl LaunchLoadoutDialog {
         )?;
         self.total = self.schematic_items.copy();
         self.total.add_seq(&self.resources);
-        self.valid = self.available.has_seq(&self.total);
-        self.clamp_scroll();
+        self.valid = self.available.has_seq(&self.total) || services.debug_select;
         Ok(())
     }
     pub fn launch_completed(&mut self) {
         self.shown = false;
     }
+    pub(super) fn act(&mut self, delta: f32) {
+        if self.shown {
+            self.media.act(delta);
+            self.supplies.act(delta);
+        }
+    }
     fn rows(&self) -> bool {
-        self.mobile && self.viewport[1] > self.viewport[0]
+        self.mobile && self.frame.height > self.frame.width
     }
     fn columns(&self) -> usize {
-        ((self.viewport[0] / (230.0 * self.scale)) as usize).max(1)
-    }
-    fn pane(&self) -> Bounds {
-        Bounds::new(
-            8.0 * self.scale,
-            245.0 * self.scale,
-            self.viewport[0] - 16.0 * self.scale,
-            self.viewport[1] - 355.0 * self.scale,
-        )
-    }
-    fn resources_pane(&self) -> Bounds {
-        let bottom = if self.rows() { 171.0 } else { 115.0 } * self.scale;
-        Bounds::new(
-            8.0 * self.scale,
-            bottom,
-            self.viewport[0] - 16.0 * self.scale,
-            213.0 * self.scale - bottom,
-        )
-    }
-    fn clamp_scroll(&mut self) {
-        let schematics_height =
-            self.choices.len().div_ceil(self.columns()) as f32 * 208.0 * self.scale;
-        self.scroll = self
-            .scroll
-            .clamp(0.0, (schematics_height - self.pane().height).max(0.0));
-        let resources_height = self.total.to_seq().len().div_ceil(4) as f32 * 30.0 * self.scale;
-        self.resources_scroll = self.resources_scroll.clamp(
-            0.0,
-            (resources_height - self.resources_pane().height).max(0.0),
-        );
-        self.description_scroll = self
-            .description_scroll
-            .clamp(0.0, (self.description_height - self.pane().height).max(0.0));
-    }
-    fn card(&self, index: usize) -> Bounds {
-        let p = self.pane();
-        let columns = self.columns();
-        let width = columns as f32 * 208.0 * self.scale;
-        Bounds::new(
-            (self.viewport[0] - width) / 2.0 + (index % columns) as f32 * 208.0 * self.scale,
-            p.y + p.height - (index / columns + 1) as f32 * 208.0 * self.scale + self.scroll,
-            200.0 * self.scale,
-            200.0 * self.scale,
-        )
+        ((self.frame.width / (230.0 * self.frame.scale)) as usize).max(1)
     }
     fn footer(&self, hit: Hit, allow_resources: bool) -> Bounds {
-        let count = if allow_resources { 4 } else { 2 };
+        let s = self.frame.scale;
+        let last = if allow_resources { 3 } else { 1 };
+        let columns = if !self.rows() {
+            last + 1
+        } else if allow_resources {
+            3
+        } else {
+            2
+        };
+        let left = (self.frame.width - (columns as f32 * 164.0 - 4.0) * s) / 2.0;
+        if self.rows() && hit == Hit::Launch {
+            return Bounds::new(left, 8.0 * s, 324.0 * s, 64.0 * s);
+        }
         let index = match hit {
             Hit::Back => 0,
             Hit::Max => 1,
             Hit::Resources => 2,
-            Hit::Launch => count - 1,
-            _ => unreachable!(),
+            Hit::Launch => last,
+            Hit::Schematic(_) => unreachable!(),
         };
-        if self.rows() && hit == Hit::Launch {
-            Bounds::new(
-                self.viewport[0] / 2.0 - 162.0 * self.scale,
-                8.0 * self.scale,
-                324.0 * self.scale,
-                64.0 * self.scale,
-            )
-        } else {
-            Bounds::new(
-                self.viewport[0] / 2.0 - count as f32 * 82.0 * self.scale
-                    + index as f32 * 164.0 * self.scale,
-                if self.rows() {
-                    76.0 * self.scale
-                } else {
-                    8.0 * self.scale
-                },
-                160.0 * self.scale,
-                64.0 * self.scale,
-            )
+        Bounds::new(
+            left + index as f32 * 164.0 * s,
+            if self.rows() { 76.0 } else { 8.0 } * s,
+            160.0 * s,
+            64.0 * s,
+        )
+    }
+    fn enabled(&self, hit: Hit, settings: &Settings) -> bool {
+        match hit {
+            Hit::Launch => self.valid,
+            Hit::Resources => !settings.get_bool_or("maxresources", true),
+            _ => true,
         }
     }
     fn hit(&self, view: &CampaignView<'_>, settings: &Settings) -> Option<Hit> {
-        let [x, y] = self.pointer;
+        let [x, y] = self.frame.pointer;
         let allow = self.allow_resources(view);
         for hit in [Hit::Back, Hit::Max, Hit::Resources, Hit::Launch] {
             if !allow && matches!(hit, Hit::Max | Hit::Resources) {
                 continue;
             }
-            if hit == Hit::Launch && !self.valid {
-                continue;
-            }
-            if hit == Hit::Resources && settings.get_bool_or("maxresources", true) {
-                continue;
-            }
-            if self.footer(hit, allow).contains(x, y) {
+            if self.enabled(hit, settings) && self.footer(hit, allow).contains(x, y) {
                 return Some(hit);
             }
         }
-        if self.allow_schematics(view) && self.pane().contains(x, y) {
+        if self.media.area.contains(x, y) {
             return self
-                .choices
+                .cards
                 .iter()
-                .enumerate()
-                .find(|(i, _)| self.card(*i).contains(x, y))
-                .map(|(i, _)| Hit::Schematic(i));
+                .position(|card| card.contains(x, y))
+                .map(Hit::Schematic);
         }
         None
+    }
+    fn scroll(&mut self, dx: f32, dy: f32) {
+        let [x, y] = self.frame.pointer;
+        if self.supplies.area.contains(x, y) {
+            self.supplies.wheel(dx, dy);
+        } else if self.media.area.contains(x, y) {
+            self.media.wheel(dx, dy);
+        }
+    }
+    pub fn scroll_horizontal(&mut self, amount: f32) {
+        if !self.loadout.shown {
+            self.scroll(amount, 0.0);
+        }
     }
     pub fn input(
         &mut self,
@@ -390,7 +370,7 @@ impl LaunchLoadoutDialog {
                     let planet = self.from.unwrap().planet;
                     self.loadout
                         .reseed(&self.editing, &view.logic.world.items, |item| {
-                            view.unlocked(&item.content_value())
+                            view.unlocked_local(&item.content_value())
                                 && item.is_on_planet(Some(planet), crate::content::Planets::SUN)
                         });
                 }
@@ -402,9 +382,26 @@ impl LaunchLoadoutDialog {
             return Ok(None);
         }
         match event {
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
-            UiInput::PointerDown => self.pressed = self.hit(view, services.settings),
+            UiInput::PointerMoved { x, y } => {
+                self.frame.pointer = [x, y];
+                if self.media.drag(self.frame.pointer) || self.supplies.drag(self.frame.pointer) {
+                    self.pressed = None;
+                }
+            }
+            UiInput::PointerDown => {
+                let point = self.frame.pointer;
+                if self.media.press(point, true) || self.supplies.press(point, true) {
+                    self.pressed = None;
+                } else {
+                    self.pressed = self.hit(view, services.settings);
+                }
+            }
             UiInput::PointerUp => {
+                if self.media.release(self.frame.pointer)
+                    | self.supplies.release(self.frame.pointer)
+                {
+                    self.pressed = None;
+                }
                 let hit = self.hit(view, services.settings);
                 if self.pressed.take() == hit {
                     match hit {
@@ -432,7 +429,7 @@ impl LaunchLoadoutDialog {
                                 &self.editing,
                                 &view.logic.world.items,
                                 |item| {
-                                    view.unlocked(&item.content_value())
+                                    view.unlocked_local(&item.content_value())
                                         && item.is_on_planet(
                                             Some(planet),
                                             crate::content::Planets::SUN,
@@ -465,17 +462,7 @@ impl LaunchLoadoutDialog {
                 self.shown = false;
                 return Ok(Some(LaunchLoadoutCommand::Closed));
             }
-            UiInput::Scroll { amount } => {
-                let [x, y] = self.pointer;
-                if self.resources_pane().contains(x, y) {
-                    self.resources_scroll += amount * 40.0 * self.scale;
-                } else if self.allow_schematics(view) && self.pane().contains(x, y) {
-                    self.scroll += amount * 40.0 * self.scale;
-                } else if self.pane().contains(x, y) {
-                    self.description_scroll += amount * 40.0 * self.scale;
-                }
-                self.clamp_scroll();
-            }
+            UiInput::Scroll { amount } => self.scroll(0.0, amount),
             _ => {}
         }
         Ok(None)
@@ -487,182 +474,290 @@ impl LaunchLoadoutDialog {
         settings: &Settings,
         styles: &Styles,
         metrics: &impl TextMetrics,
-        render_preview: &mut impl FnMut(&Schematic, &mut DrawList, Bounds),
+        atlas: &impl MenuAssetSource,
+        render_preview: &mut impl FnMut(&SchematicHandle, &mut DrawList, Bounds),
     ) {
         if !self.shown {
             return;
         }
-        let description = view
-            .sector(self.destination.unwrap())
-            .preset
-            .and_then(|id| view.presets.all[id as usize].description.as_deref());
-        self.description_height = description.map_or(0.0, |description| {
-            metrics.wrapped_height(
-                description,
-                FontKind::Default,
-                self.scale,
-                self.pane().width - 20.0 * self.scale,
-            )
-        });
-        self.clamp_scroll();
-        styles.drawables["black9"].draw(
-            list,
-            Bounds::new(0.0, 0.0, self.viewport[0], self.viewport[1]),
-            self.scale,
-            1.0,
-        );
-        list.color = WHITE;
-        list.text(
-            view.bundle.resolve("@configure"),
-            [self.viewport[0] / 2.0, self.viewport[1] - 32.0 * self.scale],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
-        );
+        self.frame
+            .background(list, view.bundle, styles, "@configure");
         let source = view.sector(self.from.unwrap());
         let name = source.name(
             &view.planets.all[source.planet as usize],
             source.preset.map(|id| &view.presets.all[id as usize]),
         );
+        let schematics = self.allow_schematics(view);
+        let description = view
+            .sector(self.destination.unwrap())
+            .preset
+            .and_then(|id| view.presets.all[id as usize].description.as_deref());
+        let allow = self.allow_resources(view);
+        let s = self.frame.scale;
+        let center = self.frame.width / 2.0;
+        let width = self.frame.width - 24.0 * s;
+        let line = metrics.line_height(FontKind::Default, s);
+        let top = self.frame.height - 68.0 * s;
+        let bottom = if self.rows() { 150.0 } else { 82.0 } * s;
+        let style = styles.get("defaultPane");
+        self.media.set_style(style, atlas, s);
+        self.media.set_scrolling_disabled(schematics, false);
+        self.supplies.set_style(style, atlas, s);
+        self.cards.clear();
+
+        // Arc's resource table has four icon/label pairs per row. Every label
+        // cell shares the preferred width of the longest value in its column.
+        let mut widths = [0.0_f32; 4];
+        let mut entries = Vec::new();
+        for stack in &self.total {
+            let payload = self.resources.get(stack.item);
+            let cost = self.schematic_items.get(stack.item);
+            let total = if allow {
+                format!("{}[gray] ({payload} + {cost})", stack.amount)
+            } else {
+                stack.amount.to_string()
+            };
+            let amount = self.available.get(stack.item);
+            let text = if amount >= stack.amount {
+                total
+            } else {
+                format!("[scarlet]{amount}[lightgray]/{total}")
+            };
+            let col = entries.len() % 4;
+            widths[col] = widths[col].max(30.0 * s + metrics.width(&text, FontKind::Default, s));
+            entries.push((stack.item, text));
+        }
+        let item_width = widths.iter().sum::<f32>();
+        let row_height = line.max(24.0 * s);
+        let item_height = entries.len().div_ceil(4) as f32 * row_height;
+        let item_bar = if item_width > width {
+            atlas.region("scroll-knob-horizontal-black").height * s
+        } else {
+            0.0
+        };
+        let cols = self.columns();
+        let grid_height = self.choices.len().div_ceil(cols) as f32 * 208.0 * s;
+        let available = (top - bottom - if schematics { 3.0 } else { 2.0 } * line).max(0.0);
+        let preferred = item_height + item_bar;
+        let item_space = if schematics && grid_height + preferred > available {
+            available * preferred / (grid_height + preferred)
+        } else {
+            preferred.min(available)
+        };
+        let media_space = if schematics {
+            grid_height.min(available - item_space)
+        } else if description.is_some() {
+            available - item_space
+        } else {
+            0.0
+        };
+        let mut y = top - (available - item_space - media_space) / 2.0;
+        list.color = WHITE;
         list.text(
             view.bundle.format("launch.from", &[&name]),
-            [self.viewport[0] / 2.0, self.viewport[1] - 82.0 * self.scale],
-            self.scale,
+            [center, y - line / 2.0],
+            s,
             0.0,
             align::CENTER,
             FontKind::Default,
         );
-        if self.allow_schematics(view) {
-            list.push_clip(self.pane().rect());
+        y -= line;
+        if schematics {
+            let pane = Bounds::new(center - width / 2.0, y - media_space, width, media_space);
+            let grid_width = cols.min(self.choices.len()) as f32 * 208.0 * s;
+            let grid = self.media.layout(pane, [grid_width, grid_height]);
+            let left = grid.x + (grid.width - grid_width) / 2.0;
+            let [x, py] = self.frame.pointer;
+            list.push_clip(self.media.area.rect());
+            let [l, r, t, b] = atlas.drawable_padding("button").map(|pad| pad * s);
             for (index, schematic) in self.choices.iter().enumerate() {
-                let b = self.card(index);
-                let selected = Rc::ptr_eq(self.selected.as_ref().unwrap(), schematic);
+                let card = Bounds::new(
+                    left + (index % cols) as f32 * 208.0 * s + 4.0 * s,
+                    grid.y + grid.height - (index / cols + 1) as f32 * 208.0 * s + 4.0 * s,
+                    200.0 * s,
+                    200.0 * s,
+                );
+                self.cards.push(card);
+                let hover = self.media.area.contains(x, py) && card.contains(x, py);
+                let state = if hover && self.pressed == Some(Hit::Schematic(index)) {
+                    "down"
+                } else if Rc::ptr_eq(self.selected.as_ref().unwrap(), schematic) {
+                    "checked"
+                } else if hover {
+                    "over"
+                } else {
+                    "up"
+                };
+                list.cursor_hit(card.rect(), Cursor::Hand);
                 styles
                     .get("togglet")
-                    .drawable(if selected { "checked" } else { "up" })
+                    .drawable(state)
                     .unwrap()
-                    .draw(list, b, self.scale, 1.0);
+                    .draw(list, card, s, 1.0);
+                let preview = Bounds::new(
+                    card.x + l,
+                    card.y + b,
+                    card.width - l - r,
+                    card.height - t - b,
+                );
                 SchematicImage::default().draw(
                     list,
-                    &schematic.borrow(),
-                    b,
-                    self.scale,
-                    b.contains(self.pointer[0], self.pointer[1]),
+                    schematic,
+                    preview,
+                    s,
+                    hover && preview.contains(x, py),
                     render_preview,
                 );
             }
             list.pop_clip();
+            self.media.draw_bars(list, style, s, WHITE);
+            y -= media_space;
             list.color = WHITE;
             list.text(
                 view.bundle
                     .format("launch.capacity", &[&self.last_capacity.to_string()]),
-                [self.viewport[0] / 2.0, 226.0 * self.scale],
-                self.scale,
+                [center, y - line / 2.0],
+                s,
                 0.0,
                 align::CENTER,
                 FontKind::Default,
             );
+            y -= line;
         } else if let Some(description) = description {
-            let p = self.pane();
-            list.push_clip(p.rect());
+            let pad = 10.0 * s;
+            let pane = Bounds::new(
+                center - width / 2.0 + pad,
+                y - media_space + pad,
+                width - 2.0 * pad,
+                media_space - 2.0 * pad,
+            );
+            let mut label_width = pane.width;
+            let mut height = metrics.wrapped_height(description, FontKind::Default, s, label_width);
+            if height > pane.height {
+                label_width -= atlas.region("scroll-knob-vertical-black").width * s;
+                height = metrics.wrapped_height(description, FontKind::Default, s, label_width);
+            }
+            let widget = self.media.layout(pane, [label_width, height]);
+            list.push_clip(self.media.area.rect());
             list.color = WHITE;
             list.text_wrapped(
                 description,
                 [
-                    self.viewport[0] / 2.0,
-                    p.y + p.height + self.description_scroll,
+                    widget.x + widget.width / 2.0,
+                    widget.y + widget.height / 2.0,
                 ],
-                p.width - 20.0 * self.scale,
-                self.scale,
-                align::TOP | align::CENTER,
+                widget.width,
+                s,
+                align::CENTER,
                 FontKind::Default,
             );
             list.pop_clip();
+            self.media.draw_bars(list, style, s, WHITE);
+            y -= media_space;
         }
-        let allow = self.allow_resources(view);
-        let values = self.total.to_seq();
-        list.push_clip(self.resources_pane().rect());
-        for (index, stack) in values.iter().enumerate() {
-            let x = self.viewport[0] / 2.0 - 310.0 * self.scale
-                + (index % 4) as f32 * 155.0 * self.scale;
-            let y =
-                198.0 * self.scale - (index / 4) as f32 * 30.0 * self.scale + self.resources_scroll;
-            let item = &view.logic.world.items[stack.item as usize];
-            if let Some(icon) = &item.ui_icon {
-                list.color = WHITE;
-                list.sprite(&icon.name, x, y, 24.0 * self.scale, 24.0 * self.scale, 0.0);
-            }
-            let total = if allow {
-                format!(
-                    "{}[gray] ({} + {})",
-                    stack.amount,
-                    self.resources.get(stack.item),
-                    self.schematic_items.get(stack.item)
-                )
-            } else {
-                stack.amount.to_string()
-            };
-            let text = if self.available.has_amount(stack.item, stack.amount) {
-                total
-            } else {
-                format!(
-                    "[scarlet]{}[lightgray]/{total}",
-                    self.available.get(stack.item).min(stack.amount)
-                )
-            };
+        let bar = if preferred > item_space {
+            atlas.region("scroll-knob-vertical-black").width * s
+        } else {
+            0.0
+        };
+        let pane_width = (item_width + bar).min(width);
+        let pane = Bounds::new(
+            center - pane_width / 2.0,
+            y - item_space,
+            pane_width,
+            item_space,
+        );
+        let widget = self.supplies.layout(pane, [item_width, item_height]);
+        list.push_clip(self.supplies.area.rect());
+        for (index, (id, text)) in entries.into_iter().enumerate() {
+            let x = widget.x + widths[..index % 4].iter().sum::<f32>();
+            let cy = widget.y + widget.height - ((index / 4) as f32 + 0.5) * row_height;
+            let icon = view.logic.world.items[id as usize]
+                .ui_icon
+                .as_ref()
+                .unwrap();
+            let fit = 24.0 * s / icon.width.max(icon.height);
             list.color = WHITE;
+            list.sprite(
+                &icon.name,
+                x + 12.0 * s,
+                cy,
+                icon.width * fit,
+                icon.height * fit,
+                0.0,
+            );
             list.text(
                 text,
-                [x + 17.0 * self.scale, y],
-                self.scale,
+                [x + 26.0 * s, cy],
+                s,
                 0.0,
                 align::LEFT,
                 FontKind::Default,
             );
         }
         list.pop_clip();
+        self.supplies.draw_bars(list, style, s, WHITE);
         if !self.valid {
-            list.color = rgba(0xff341cff);
+            list.color = WHITE;
             list.text(
                 view.bundle.resolve("@sector.missingresources"),
-                [
-                    self.viewport[0] / 2.0,
-                    if self.rows() { 154.0 } else { 98.0 } * self.scale,
-                ],
-                self.scale,
+                [center, y - item_space - line / 2.0],
+                s,
                 0.0,
                 align::CENTER,
                 FontKind::Default,
             );
         }
-        for (hit, key) in [
-            (Hit::Back, "@back"),
-            (Hit::Max, "@resources.max"),
-            (Hit::Resources, "@resources"),
-            (Hit::Launch, "@launch.text"),
+        for (hit, key, icon) in [
+            (Hit::Back, "@back", "left"),
+            (Hit::Max, "@resources.max", "add"),
+            (Hit::Resources, "@resources", "edit"),
+            (Hit::Launch, "@launch.text", "ok"),
         ] {
             if !allow && matches!(hit, Hit::Max | Hit::Resources) {
                 continue;
             }
             let b = self.footer(hit, allow);
-            let checked = hit == Hit::Max && settings.get_bool_or("maxresources", true);
-            styles
-                .get("togglet")
-                .drawable(if checked { "checked" } else { "up" })
-                .unwrap()
-                .draw(list, b, self.scale, 1.0);
-            list.color = if (hit == Hit::Launch && !self.valid)
-                || (hit == Hit::Resources && settings.get_bool_or("maxresources", true))
-            {
-                rgba(0x888888ff)
+            let enabled = self.enabled(hit, settings);
+            let over = b.contains(self.frame.pointer[0], self.frame.pointer[1]);
+            let state = if !enabled {
+                "disabled"
+            } else if over && self.pressed == Some(hit) {
+                "down"
+            } else if hit == Hit::Max && settings.get_bool_or("maxresources", true) {
+                "checked"
+            } else if over {
+                "over"
             } else {
-                WHITE
+                "up"
             };
+            let style = if hit == Hit::Max {
+                "togglet"
+            } else {
+                "defaultt"
+            };
+            styles
+                .get(style)
+                .drawable(state)
+                .unwrap()
+                .draw(list, b, s, 1.0);
+            if enabled {
+                list.cursor_hit(b.rect(), Cursor::Hand);
+            }
+            let text = view.bundle.resolve(key);
+            let width = metrics.width(text, FontKind::Default, s);
+            let cx = b.x + b.width / 2.0;
+            let cy = b.y + b.height / 2.0;
+            list.color = if enabled { WHITE } else { Color::GRAY };
+            centered(
+                list,
+                icon_code(icon).unwrap(),
+                [cx - width / 2.0 - 2.0 * s, cy],
+            );
             list.text(
-                view.bundle.resolve(key),
-                [b.x + b.width / 2.0, b.y + b.height / 2.0],
-                self.scale,
+                text,
+                [cx + 18.0 * s, cy],
+                s,
                 0.0,
                 align::CENTER,
                 FontKind::Default,

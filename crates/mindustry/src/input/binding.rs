@@ -1,5 +1,10 @@
 // Source: core/src/mindustry/input/Binding.java
-use std::collections::{HashMap, HashSet};
+use crate::arc::settings::{SettingValue, Settings};
+use std::{
+    cell::{Cell, Ref, RefCell},
+    collections::HashSet,
+    rc::Rc,
+};
 
 // Source: Arc/arc-core/src/arc/input/KeyCode.java
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -900,6 +905,11 @@ pub enum Binding {
     DebugHitboxes,
     PerformanceMetrics,
 }
+impl From<Binding> for usize {
+    fn from(binding: Binding) -> Self {
+        binding as usize
+    }
+}
 impl Binding {
     pub fn is_axis(self) -> bool {
         matches!(
@@ -1193,100 +1203,162 @@ impl Binding {
     }
 }
 
-pub struct KeyBindings {
-    values: HashMap<Binding, BindingValue>,
-    android: bool,
-    pending: HashMap<Binding, bool>,
+// Source: Arc/arc-core/src/arc/input/KeyBind.java
+pub struct KeyBind {
+    pub name: String,
+    pub category: Option<String>,
+    pub default_value: BindingValue,
+    // new Axis(scroll) and a bare KeyCode.scroll are different defaults.
+    pub axis: bool,
+    value: Cell<BindingValue>,
+    pending_reset: Cell<Option<bool>>,
 }
-impl KeyBindings {
-    pub fn new(android: bool) -> Self {
+
+impl KeyBind {
+    fn new(name: String, category: Option<String>, default_value: BindingValue, axis: bool) -> Self {
         Self {
-            values: Binding::ALL
-                .into_iter()
-                .map(|binding| (binding, binding.default_value(android)))
-                .collect(),
-            android,
-            pending: HashMap::new(),
+            name,
+            category,
+            default_value,
+            axis,
+            value: Cell::new(default_value),
+            pending_reset: Cell::new(None),
         }
     }
-    pub fn get(&self, binding: Binding) -> BindingValue {
-        self.values[&binding]
+    pub fn value(&self) -> BindingValue {
+        self.value.get()
     }
-    pub fn set(&mut self, binding: Binding, value: BindingValue) {
-        self.values.insert(binding, value);
-        self.pending.insert(binding, false);
+    pub fn is_default(&self) -> bool {
+        self.value() == self.default_value
     }
-    pub fn reset(&mut self, binding: Binding) {
-        self.values
-            .insert(binding, binding.default_value(self.android));
-        self.pending.insert(binding, true);
+    /// Assigning value or calling unset does not write Arc settings until save().
+    pub fn set_value(&self, value: BindingValue) {
+        self.value.set(value);
     }
-    pub fn reset_all(&mut self) {
-        for binding in Binding::ALL {
-            self.reset(binding);
-        }
-    }
-    /// Arc KeyBind.load: invalid ordinals fail, absent keys retain the source default.
-    pub fn load(&mut self, settings: &crate::arc::settings::Settings) -> std::io::Result<()> {
-        for binding in Binding::ALL {
-            let key = format!("keybind-default-keyboard-{}", binding.name());
-            let loaded = if settings.get_bool_or(&format!("{key}-single"), true) {
-                let ordinal = settings.get_int_or(&format!("{key}-key"), -1);
-                if ordinal < 0 {
-                    None
-                } else {
-                    Some(BindingValue::Key(Key::by_ordinal(ordinal)?))
-                }
-            } else {
-                let min = Key::by_ordinal(
-                    settings.get_int_or(&format!("{key}-min"), Key::Unset.ordinal()),
-                )?;
-                let max = Key::by_ordinal(
-                    settings.get_int_or(&format!("{key}-max"), Key::Unset.ordinal()),
-                )?;
-                if min == Key::Unset || max == Key::Unset {
-                    None
-                } else {
-                    Some(BindingValue::Axis(min, max))
-                }
-            };
-            if let Some(loaded) = loaded {
-                self.values.insert(binding, loaded);
+    pub fn load(&self, settings: &Settings) -> std::io::Result<()> {
+        let key = format!("keybind-default-keyboard-{}", self.name);
+        if settings.get_bool_or(&format!("{key}-single"), true) {
+            let ordinal = settings.get_int_or(&format!("{key}-key"), -1);
+            if ordinal >= 0 {
+                self.set_value(BindingValue::Key(Key::by_ordinal(ordinal)?));
+            }
+        } else {
+            let min = Key::by_ordinal(
+                settings.get_int_or(&format!("{key}-min"), Key::Unset.ordinal()),
+            )?;
+            let max = Key::by_ordinal(
+                settings.get_int_or(&format!("{key}-max"), Key::Unset.ordinal()),
+            )?;
+            if min != Key::Unset && max != Key::Unset {
+                self.set_value(BindingValue::Axis(min, max));
             }
         }
         Ok(())
     }
-    /// Commit only explicitly changed bindings. Reset removes the four source keys.
-    /// Persistence remains owned by Settings.autosave, as in Arc KeyBind.save.
-    pub fn save(&mut self, settings: &mut crate::arc::settings::Settings) -> std::io::Result<()> {
-        use crate::arc::settings::SettingValue;
-        for binding in Binding::ALL {
-            let Some(reset) = self.pending.remove(&binding) else {
-                continue;
-            };
-            let key = format!("keybind-default-keyboard-{}", binding.name());
-            if reset {
-                for suffix in ["-single", "-key", "-min", "-max"] {
-                    settings.remove(&format!("{key}{suffix}"));
-                }
-            } else {
-                match self.get(binding) {
-                    BindingValue::Key(value) => {
-                        settings.put(format!("{key}-single"), SettingValue::Bool(true));
-                        settings.put(format!("{key}-key"), SettingValue::Int(value.ordinal()));
-                    }
-                    BindingValue::Axis(min, max) => {
-                        settings.put(format!("{key}-single"), SettingValue::Bool(false));
-                        settings.put(format!("{key}-min"), SettingValue::Int(min.ordinal()));
-                        settings.put(format!("{key}-max"), SettingValue::Int(max.ordinal()));
-                    }
-                }
+    pub fn save(&self, settings: &mut Settings) {
+        let key = format!("keybind-default-keyboard-{}", self.name);
+        match self.value() {
+            BindingValue::Key(value) => {
+                settings.put(format!("{key}-single"), SettingValue::Bool(true));
+                settings.put(format!("{key}-key"), SettingValue::Int(value.ordinal()));
+            }
+            BindingValue::Axis(min, max) => {
+                settings.put(format!("{key}-single"), SettingValue::Bool(false));
+                settings.put(format!("{key}-min"), SettingValue::Int(min.ordinal()));
+                settings.put(format!("{key}-max"), SettingValue::Int(max.ordinal()));
+            }
+        }
+        self.pending_reset.set(None);
+    }
+    pub fn reset_to_default(&self, settings: &mut Settings) {
+        let key = format!("keybind-default-keyboard-{}", self.name);
+        for suffix in ["-single", "-key", "-min", "-max"] {
+            settings.remove(&format!("{key}{suffix}"));
+        }
+        self.set_value(self.default_value);
+        self.pending_reset.set(None);
+    }
+}
+
+/// One ordered KeyBind.all per client. The Binding constants form the initial
+/// prefix; scripts append to this same table before the controls menu is shown.
+#[derive(Clone)]
+pub struct KeyBindings {
+    entries: Rc<RefCell<Vec<KeyBind>>>,
+}
+impl KeyBindings {
+    pub fn new(android: bool) -> Self {
+        let entries = Binding::ALL
+            .into_iter()
+            .map(|binding| {
+                KeyBind::new(
+                    binding.name().to_owned(),
+                    binding.category().map(str::to_owned),
+                    binding.default_value(android),
+                    binding.is_axis(),
+                )
+            })
+            .collect();
+        Self { entries: Rc::new(RefCell::new(entries)) }
+    }
+    pub fn all(&self) -> Ref<'_, [KeyBind]> {
+        Ref::map(self.entries.borrow(), Vec::as_slice)
+    }
+    pub fn add(
+        &self,
+        name: String,
+        category: Option<String>,
+        default_value: BindingValue,
+        axis: bool,
+        settings: &Settings,
+    ) -> std::io::Result<usize> {
+        let binding = KeyBind::new(name, category, default_value, axis);
+        binding.load(settings)?;
+        let mut entries = self.entries.borrow_mut();
+        let id = entries.len();
+        entries.push(binding);
+        Ok(id)
+    }
+    pub fn get(&self, binding: Binding) -> BindingValue {
+        self.entries.borrow()[binding as usize].value()
+    }
+    pub fn set(&mut self, binding: impl Into<usize>, value: BindingValue) {
+        let entries = self.entries.borrow();
+        let entry = &entries[binding.into()];
+        entry.set_value(value);
+        entry.pending_reset.set(Some(false));
+    }
+    pub fn reset(&mut self, binding: impl Into<usize>) {
+        let entries = self.entries.borrow();
+        let entry = &entries[binding.into()];
+        entry.set_value(entry.default_value);
+        entry.pending_reset.set(Some(true));
+    }
+    pub fn reset_all(&mut self) {
+        for entry in self.all().iter() {
+            entry.set_value(entry.default_value);
+            entry.pending_reset.set(Some(true));
+        }
+    }
+    pub fn load(&mut self, settings: &Settings) -> std::io::Result<()> {
+        for entry in self.all().iter() {
+            entry.load(settings)?;
+        }
+        Ok(())
+    }
+    /// Commit explicitly changed bindings; disk persistence belongs to Settings.autosave.
+    pub fn save(&mut self, settings: &mut Settings) -> std::io::Result<()> {
+        for entry in self.all().iter() {
+            match entry.pending_reset.get() {
+                Some(true) => entry.reset_to_default(settings),
+                Some(false) => entry.save(settings),
+                None => {}
             }
         }
         Ok(())
     }
     pub fn is_default(&self, binding: Binding) -> bool {
-        self.get(binding) == binding.default_value(self.android)
+        self.entries.borrow()[binding as usize].is_default()
     }
 }
 impl Default for KeyBindings {
@@ -1295,7 +1367,7 @@ impl Default for KeyBindings {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct InputState {
     pub pointer: [f32; 2],
     pub scroll: f32,
@@ -1343,7 +1415,10 @@ impl InputState {
         }
     }
     pub fn axis(&self, bindings: &KeyBindings, binding: Binding) -> f32 {
-        match bindings.get(binding) {
+        self.axis_value(bindings.get(binding))
+    }
+    pub fn axis_value(&self, value: BindingValue) -> f32 {
+        match value {
             BindingValue::Key(key) => self.key_axis(key),
             BindingValue::Axis(min, max) => {
                 self.pressed(max) as i32 as f32 - self.pressed(min) as i32 as f32
@@ -1351,7 +1426,10 @@ impl InputState {
         }
     }
     pub fn axis_tap(&self, bindings: &KeyBindings, binding: Binding) -> f32 {
-        match bindings.get(binding) {
+        self.axis_tap_value(bindings.get(binding))
+    }
+    pub fn axis_tap_value(&self, value: BindingValue) -> f32 {
+        match value {
             BindingValue::Key(key) => self.key_axis(key),
             BindingValue::Axis(min, _) if self.tapped(min) => -1.0,
             BindingValue::Axis(_, max) if self.tapped(max) => 1.0,

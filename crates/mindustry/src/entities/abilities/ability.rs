@@ -275,7 +275,7 @@ impl Ability {
             Self::ShieldRegenField(a) => a.update(unit, world, delta),
             Self::ForceField(a) => a.update(unit, world, delta)?,
             Self::MoveEffect(a) => a.update(unit, world, delta),
-            Self::StatusField(a) => a.update(unit, world, delta),
+            Self::StatusField(a) => a.update(unit, world, delta)?,
             Self::EnergyField(a) => a.update(unit, world, delta)?,
             Self::SuppressionField(a) => a.update(unit, world, delta),
             Self::ShieldArc(a) => a.update(unit, world, delta)?,

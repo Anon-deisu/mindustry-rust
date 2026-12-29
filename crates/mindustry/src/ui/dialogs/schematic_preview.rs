@@ -1,7 +1,10 @@
 // Source: core/src/mindustry/ui/dialogs/SchematicsDialog.java (SchematicImage)
 use crate::{
-    game::Schematic,
-    graphics::{Pal, draw::DrawList},
+    game::SchematicHandle,
+    graphics::{
+        Pal,
+        draw::{DrawList, RawVertex, TextureBinding},
+    },
     ui::element::{Bounds, WHITE},
 };
 
@@ -24,51 +27,49 @@ impl Default for SchematicImage {
 }
 
 impl SchematicImage {
+    pub const BACKGROUND: &'static str = "sprites/schematic-background.png";
+
     pub fn draw(
         &self,
         list: &mut DrawList,
-        schematic: &Schematic,
+        schematic: &SchematicHandle,
         bounds: Bounds,
         scale: f32,
         hovered: bool,
-        render: &mut impl FnMut(&Schematic, &mut DrawList, Bounds),
+        render: &mut impl FnMut(&SchematicHandle, &mut DrawList, Bounds),
     ) {
-        list.push_clip(bounds.rect());
         list.color = WHITE;
-        let columns = (bounds.width / self.scaling).ceil() as usize;
-        let rows = (bounds.height / self.scaling).ceil() as usize;
-        for y in 0..rows {
-            for x in 0..columns {
-                list.sprite(
-                    "schematic-background",
-                    bounds.x + (x as f32 + 0.5) * self.scaling,
-                    bounds.y + (y as f32 + 0.5) * self.scaling,
-                    self.scaling,
-                    self.scaling,
-                    0.0,
-                );
-            }
-        }
-        let z = list.z;
+        let [x, y, width, height] = bounds.rect();
+        let u = width / self.scaling;
+        let v = height / self.scaling;
+        let vertex = |position, uv| RawVertex {
+            position,
+            color: WHITE,
+            uv,
+            mix: list.mix,
+        };
+        list.raw_texture_quad(
+            TextureBinding::Standalone(Self::BACKGROUND.into()),
+            [
+                vertex([x, y], [0.0, v]),
+                vertex([x + width, y], [u, v]),
+                vertex([x + width, y + height], [u, 0.0]),
+                vertex([x, y + height], [0.0, 0.0]),
+            ],
+            false,
+        );
         render(schematic, list, bounds);
-        list.z = z;
-        list.pop_clip();
         list.color = if hovered {
             Pal::ACCENT
         } else {
             self.border_color
         };
-        list.stroke = self.thickness * scale;
-        list.line([bounds.x, bounds.y], [bounds.x + bounds.width, bounds.y]);
-        list.line(
-            [bounds.x + bounds.width, bounds.y],
-            [bounds.x + bounds.width, bounds.y + bounds.height],
-        );
-        list.line(
-            [bounds.x + bounds.width, bounds.y + bounds.height],
-            [bounds.x, bounds.y + bounds.height],
-        );
-        list.line([bounds.x, bounds.y + bounds.height], [bounds.x, bounds.y]);
+        // Lines.rect uses four inward Fill.crect strips, not centered line caps.
+        let stroke = self.thickness * scale;
+        list.rect(x, y, width, stroke);
+        list.rect(x, y + height, width, -stroke);
+        list.rect(x + width, y, -stroke, height);
+        list.rect(x, y, stroke, height);
         list.color = WHITE;
     }
 }

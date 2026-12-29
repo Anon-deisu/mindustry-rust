@@ -207,7 +207,7 @@ impl DrillBuild {
     ) -> std::io::Result<()> {
         let dump_interval =
             context.block(definition.content_ref()).dump_time as f32 / self.base.time_scale;
-        if context.dump_timer(&self.base, dump_interval) {
+        if context.dump_timer(&mut self.base, dump_interval) {
             let item = self
                 .dominant_item
                 .filter(|&item| self.base.items.as_ref().unwrap().get(item) > 0);

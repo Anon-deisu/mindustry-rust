@@ -121,10 +121,7 @@ impl FogRenderer {
             for event in &self.events {
                 let mut offset = 0.0;
                 if let Some(tile) = world.tile(event.x(), event.y()) {
-                    let center = tile
-                        .build_id()
-                        .is_none_or(|id| world.buildings[&id].tile == tile.pos());
-                    if world.resolve_block(&tile.block).size % 2 == 0 && center {
+                    if world.resolve_block(&tile.block).size % 2 == 0 && tile.is_center() {
                         offset = 0.5;
                     }
                 }

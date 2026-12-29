@@ -72,8 +72,8 @@ impl RegenProjector {
     pub fn icons(&self, block: &Block, regions: &dyn RegionSource) -> Vec<TextureRegion> {
         self.drawer.final_icons(block, regions)
     }
-    pub fn load(&mut self, block: &mut Block, regions: &dyn RegionSource) {
-        self.drawer.load(block, regions);
+    pub fn load(&mut self, block: &mut Block) -> Result<(), String> {
+        self.drawer.load_block(block, crate::world::draw::DrawerOwner::Block)
     }
 }
 /// Source static mendMap/lastUpdateFrame. Keep one instance across all RegenProjectors.

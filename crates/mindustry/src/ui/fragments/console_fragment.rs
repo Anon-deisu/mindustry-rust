@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/ui/fragments/ConsoleFragment.java
-use std::string::FromUtf16Error;
+use std::{cell::RefCell, rc::Rc, string::FromUtf16Error};
 
 use crate::{
     arc::{
@@ -33,11 +33,17 @@ pub enum ConsoleAction {
     Submit(String),
 }
 
-/// Visibility is shared with MenuFragment; `open` controls just the desktop input row.
+/// Menu, host callbacks and the two input modes use the same fragment.
+pub type ConsoleRef = Rc<RefCell<ConsoleFragment>>;
+
 #[derive(Default)]
 pub struct ConsoleFragment {
     open: bool,
+    shown: bool,
     field: TextField,
+    // Script calls have no font atlas. Project their edits into the field
+    // before the next input or draw, using the current native font metrics.
+    pending_input: Option<Vec<u16>>,
     history: Vec<String>,
     draft: Vec<u16>,
     history_pos: usize,
@@ -46,6 +52,60 @@ pub struct ConsoleFragment {
 }
 
 impl ConsoleFragment {
+    pub fn open(&self) -> bool {
+        self.open
+    }
+
+    pub fn shown(&self) -> bool {
+        self.shown
+    }
+
+    pub fn inject_console_variables(&self) -> &'static str {
+        VARIABLES
+    }
+
+    pub fn clear_messages(&mut self) {
+        self.messages.clear();
+        self.history.clear();
+        self.draft.clear();
+        self.history_pos = 0;
+        self.scroll_pos = 0;
+    }
+
+    pub fn toggle_mobile(&mut self) {
+        self.shown = !self.shown;
+        self.open = false;
+        self.field.set_focused(false);
+    }
+
+    pub fn close(&mut self) {
+        self.shown = false;
+        self.open = false;
+        self.field.set_focused(false);
+    }
+
+    pub fn hide(&mut self) {
+        self.field.set_focused(false);
+        self.open = false;
+        self.clear_chat_input();
+    }
+
+    pub fn toggle(&mut self) -> Result<ConsoleAction, FromUtf16Error> {
+        self.open = !self.open;
+        self.field.set_focused(self.open);
+        if self.open {
+            Ok(ConsoleAction::Open)
+        } else {
+            self.scroll_pos = 0;
+            let text = match &self.pending_input {
+                Some(input) => String::from_utf16(input)?,
+                None => self.field.text()?,
+            };
+            self.clear_chat_input();
+            Ok(ConsoleAction::Submit(text))
+        }
+    }
+
     pub fn field_contains(&self, [x, y]: [f32; 2]) -> bool {
         self.open && self.field.bounds.contains(x, y)
     }
@@ -59,29 +119,37 @@ impl ConsoleFragment {
         self.field.set_focused(false);
     }
 
-    fn clear_input(&mut self, metrics: &impl TextMetrics) {
+    pub fn clear_chat_input(&mut self) {
         self.history_pos = 0;
         self.draft.clear();
-        self.field.clear_text(metrics);
+        self.pending_input = Some(Vec::new());
+    }
+
+    pub fn update_chat(&mut self) {
+        self.pending_input = Some(if self.history_pos == 0 {
+            self.draft.clone()
+        } else {
+            self.history[self.history_pos - 1].encode_utf16().collect()
+        });
+    }
+
+    fn apply_input(&mut self, metrics: &impl TextMetrics) {
+        if let Some(input) = self.pending_input.take() {
+            self.field.text_input(&TextFieldInput::ImeCancel, metrics);
+            self.field.set_text_utf16(&input, metrics);
+            self.field.set_cursor_position(self.field.text_utf16().len());
+        }
     }
 
     pub fn update_bindings(
         &mut self,
         input: &InputState,
         bindings: &KeyBindings,
-        shown: &mut bool,
         enabled: bool,
         has_other_focus: bool,
         metrics: &impl TextMetrics,
     ) -> Result<Option<ConsoleAction>, FromUtf16Error> {
-        if !enabled {
-            if *shown || self.open {
-                *shown = false;
-                self.open = false;
-                self.unfocus(metrics);
-            }
-            return Ok(None);
-        }
+        self.apply_input(metrics);
         if has_other_focus {
             if self.field.focused() {
                 self.unfocus(metrics);
@@ -90,32 +158,25 @@ impl ConsoleFragment {
         }
 
         let mut action = None;
-        if input.tap(bindings, Binding::Console) {
-            *shown = !*shown;
-            if *shown {
-                if !self.open {
-                    self.open = true;
-                    action = Some(ConsoleAction::Open);
+        if input.tap(bindings, Binding::Console) && (enabled || self.shown) {
+            self.shown = !self.shown;
+            if self.shown {
+                if !self.open && enabled {
+                    action = Some(self.toggle()?);
                 }
                 self.field.set_focused(true);
             } else {
                 self.unfocus(metrics);
             }
-            self.clear_input(metrics);
+            self.clear_chat_input();
+            self.apply_input(metrics);
         }
-        if !*shown {
+        if !self.shown {
             return Ok(None);
         }
-        if input.tap(bindings, Binding::Chat) && self.field.composition.is_none() {
-            self.open = !self.open;
-            self.field.set_focused(self.open);
-            if self.open {
-                action = Some(ConsoleAction::Open);
-            } else {
-                self.scroll_pos = 0;
-                action = Some(ConsoleAction::Submit(self.field.text()?));
-                self.clear_input(metrics);
-            }
+        if enabled && input.tap(bindings, Binding::Chat) && self.field.composition.is_none() {
+            action = Some(self.toggle()?);
+            self.apply_input(metrics);
         }
         if self.open && self.field.composition.is_none() {
             let old = self.history_pos;
@@ -129,14 +190,8 @@ impl ConsoleFragment {
                 self.history_pos -= 1;
             }
             if self.history_pos != old {
-                if self.history_pos == 0 {
-                    self.field.set_text_utf16(&self.draft, metrics);
-                } else {
-                    self.field
-                        .set_text(&self.history[self.history_pos - 1], metrics);
-                }
-                self.field
-                    .set_cursor_position(self.field.text_utf16().len());
+                self.update_chat();
+                self.apply_input(metrics);
             }
         }
         self.scroll(input.axis(bindings, Binding::ChatScroll));
@@ -149,6 +204,7 @@ impl ConsoleFragment {
         pointer: [f32; 2],
         metrics: &impl TextMetrics,
     ) -> Option<Vec<TextFieldCommand>> {
+        self.apply_input(metrics);
         if matches!(event, UiInput::Scroll { .. }) {
             return Some(Vec::new());
         }
@@ -202,16 +258,14 @@ impl ConsoleFragment {
             return None;
         }
         if message == "clear" {
-            self.messages.clear();
-            self.history.clear();
-            self.scroll_pos = 0;
+            self.clear_messages();
             return None;
         }
         if self.history.first().is_none_or(|last| last != message) {
             self.history.insert(0, message.to_owned());
         }
         self.add_message(format!("[lightgray]> {}", message.replace('[', "[[")));
-        Some(format!("{VARIABLES}{message}"))
+        Some(format!("{}{message}", self.inject_console_variables()))
     }
 
     pub fn draw(
@@ -224,6 +278,7 @@ impl ConsoleFragment {
         width: f32,
         scale: f32,
     ) {
+        self.apply_input(metrics);
         let offset = 4.0 * scale;
         // Table.margin and Cell.pad scale their arguments again in setup().
         let pad = offset * scale;

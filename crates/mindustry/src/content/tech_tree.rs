@@ -1,7 +1,8 @@
 // Source: core/src/mindustry/content/TechTree.java
+use super::runtime_context::{UnlockableMut, UnlockableRef};
 use crate::{
     ContentId,
-    ctype::{ContentKey, ContentType, ContentValue, UnlockableContent},
+    ctype::{ContentKey, ContentType, ContentValue},
     game::Objective,
     type_::ItemStack,
     ui::styles::Drawable,
@@ -19,8 +20,9 @@ pub type ResearchCostMultipliers = Rc<RefCell<HashMap<ContentId, f32>>>;
 pub trait TechTreeContext {
     /// Binds only a new current-loader declaration; retained nodes use their ContentValue directly.
     fn bind_content(&self, key: ContentKey) -> ContentValue;
-    fn content(&self, content: &ContentValue) -> &UnlockableContent;
-    fn content_mut(&mut self, content: &ContentValue) -> &mut UnlockableContent;
+    fn content_name(&self, content: &ContentValue) -> &str;
+    fn content(&self, content: &ContentValue) -> UnlockableRef<'_>;
+    fn content_mut(&mut self, content: &ContentValue) -> UnlockableMut<'_>;
     fn research_requirements(&mut self, content: &ContentValue) -> Vec<ItemStack>;
     fn dependencies(&mut self, content: &ContentValue) -> Vec<ContentValue>;
     fn item_name(&self, item: ContentId) -> &str;
@@ -39,7 +41,7 @@ pub trait TechNodeSaveContext {
 
 impl<T: TechTreeContext + ?Sized> TechNodeSaveContext for T {
     fn save_content_name(&self, content: &ContentValue) -> &str {
-        &self.content(content).name
+        self.content_name(content)
     }
     fn save_item_name(&self, item: ContentId) -> &str {
         self.item_name(item)
@@ -74,7 +76,7 @@ impl TechNode {
         requirements: Vec<ItemStack>,
         context: &dyn TechTreeContext,
     ) {
-        let name = &context.content(&self.content).name;
+        let name = context.content_name(&self.content);
         self.finished_requirements = requirements
             .iter()
             .map(|requirement| {
@@ -192,7 +194,7 @@ impl TechTree {
                 });
             }
         }
-        let source_content = context.content_mut(&content);
+        let mut source_content = context.content_mut(&content);
         source_content.tech_node = Some(id);
         source_content.tech_nodes.push(id);
         self.nodes.push(node);

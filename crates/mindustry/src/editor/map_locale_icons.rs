@@ -74,7 +74,7 @@ impl MapLocaleIcons {
                     .filter(|region| regions.is_found(region))
                 {
                     self.entries.push(Icon {
-                        value: glyphs.unicode(&content.name).unwrap_or('\0').to_string(),
+                        value: glyphs.unicode_str(&content.name).to_owned(),
                         region: Some(region.clone()),
                         tooltip: Tooltip::new(&content.localized_name),
                     });

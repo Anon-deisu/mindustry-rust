@@ -1,29 +1,27 @@
 // Source: core/src/mindustry/ui/fragments/BlockInventoryFragment.java
 //! The live building inventory; withdrawal uses the same request as network input.
-//! Arc table scale and pointer coordinates share the same transform; snapshot transport is external.
+//! Arc table scale and pointer coordinates share the same transform.
 use crate::ui::{
     Bundle, UiInput,
     element::{Bounds, WHITE},
 };
 use crate::{
-    ContentId, EntityId, TilePosition,
+    ContentId,
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, UnitWorld, comp::Player, entity_pool::EntityHandle},
     game::{GameState, event_type::WithdrawEvent},
     graphics::draw::{DrawList, FontKind, align},
-    net::payload_calls::call_request_item,
-    world::TILE_SIZE,
+    input::InputHandler,
+    net::{Net, payload_calls::call_request_item, rpc::RpcPacket, rpc_schema::RpcId},
+    world::{BuildingRef, TILE_SIZE},
 };
 use std::collections::BTreeSet;
 
 pub struct BlockInventoryFragment {
-    pub build: Option<EntityId>,
-    target_ref: Option<crate::world::BuildingRef>,
+    target_ref: Option<BuildingRef>,
     pub visible: bool,
     pub touchable: bool,
     pub scale_x: f32,
-    /// Call.requestBlockSnapshot positions to be sent by the actual networking owner when connected.
-    pub snapshot_requests: Vec<TilePosition>,
     items: Vec<ContentId>,
     container: BTreeSet<ContentId>,
     shrink_hold_times: Vec<f32>,
@@ -43,12 +41,10 @@ pub struct BlockInventoryFragment {
 impl Default for BlockInventoryFragment {
     fn default() -> Self {
         Self {
-            build: None,
             target_ref: None,
             visible: false,
             touchable: false,
             scale_x: 1.0,
-            snapshot_requests: Vec::new(),
             items: Vec::new(),
             container: BTreeSet::new(),
             shrink_hold_times: Vec::new(),
@@ -68,40 +64,45 @@ impl Default for BlockInventoryFragment {
     }
 }
 impl BlockInventoryFragment {
-    pub fn target(&self) -> Option<&crate::world::BuildingRef> {
+    pub fn target(&self) -> Option<&BuildingRef> {
         self.target_ref.as_ref()
     }
     pub const HOLD_WITHDRAW: f32 = 20.0;
     pub const HOLD_SHRINK: f32 = 120.0;
-    pub const ITEM_TRANSFER_RANGE: f32 = 220.0;
     pub fn show_for(
         &mut self,
         world: &World,
         units: &UnitWorld,
-        id: EntityId,
-        accessible: bool,
-    ) -> bool {
-        let reference = world.buildings[&id].object_ref();
+        net: &mut Net,
+        reference: BuildingRef,
+    ) -> std::io::Result<()> {
         if self.target_ref.as_ref() == Some(&reference) {
             self.hide();
-            return false;
+            return Ok(());
         }
-        self.build = Some(id);
         self.target_ref = Some(reference);
         let build = world.resolve_building_ref(units, self.target_ref.as_ref().unwrap(), None);
-        self.snapshot_requests.push(build.tile);
+        if net.transmits(RpcId::RequestBlockSnapshot) {
+            net.send_rpc(&RpcPacket::new(RpcId::RequestBlockSnapshot, |output| {
+                output.write_i32(build.pos())
+            })?)?;
+        }
+        let block = world.resolve_block(&build.block);
+        let accessible = world
+            .logistics
+            .is_accessible(block)
+            .unwrap_or_else(|| block.is_accessible());
         if !accessible || build.items.as_ref().is_none_or(|items| items.total() == 0) {
-            return false;
+            return Ok(());
         }
         self.rebuild(world, units, true);
-        true
+        Ok(())
     }
     pub fn hide(&mut self) {
         self.animation_start = self.scale_x;
         self.hiding = true;
         self.elapsed = 0.0;
         self.touchable = false;
-        self.build = None;
         self.target_ref = None;
         self.cancel_press();
     }
@@ -166,7 +167,7 @@ impl BlockInventoryFragment {
         let definition = units.unit_type(unit.type_id);
         unit.accepts_item(item, definition)
             && (player.x - build.x).powi(2) + (player.y - build.y).powi(2)
-                <= Self::ITEM_TRANSFER_RANGE.powi(2)
+                <= InputHandler::ITEM_TRANSFER_RANGE.powi(2)
     }
     fn valid_click(
         &self,
@@ -468,7 +469,15 @@ impl BlockInventoryFragment {
         }
         Ok(self.has_mouse(self.pointer))
     }
-    pub fn draw(&self, list: &mut DrawList, world: &World, units: &UnitWorld, bundle: &Bundle) {
+    pub fn draw(
+        &self,
+        list: &mut DrawList,
+        world: &World,
+        units: &UnitWorld,
+        player: &Player,
+        state: &GameState,
+        bundle: &Bundle,
+    ) {
         if !self.visible {
             return;
         }
@@ -493,6 +502,9 @@ impl BlockInventoryFragment {
                 .as_ref()
                 .expect("Inventory item icon is loaded");
             let bounds = self.cell(index);
+            if self.touchable && self.can_pick(*id, world, units, player, state) {
+                list.cursor_hit(bounds.rect(), crate::ui::fonts::Cursor::Hand);
+            }
             list.color = WHITE;
             list.sprite(
                 &icon.name,

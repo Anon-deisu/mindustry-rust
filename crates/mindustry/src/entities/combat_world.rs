@@ -4,10 +4,11 @@
 use super::simulation_timers::{CombatTask, SimulationTask};
 use super::{
     bullet::{
-        BasicBulletType, Bullet, BulletBuilding, BulletContext, BulletDefinition, BulletOwner,
-        BulletTarget, BulletTile, BulletType,
+        Bullet, BulletBuilding, BulletContext, BulletDefinition, BulletOwner,
+        BulletPositionData, BulletTarget, BulletTargetRef, BulletTile, BulletType,
     },
     damage,
+    lightning::Lightning,
     mover::Mover,
 };
 use crate::{
@@ -20,7 +21,8 @@ use std::collections::BTreeMap;
 use std::io;
 mod context;
 mod mass_driver;
-use context::{CombatContext, CombatDrawQuery, SchedulingContext};
+pub(super) use context::CombatContext;
+use context::{CombatDrawQuery, SchedulingContext};
 
 /// Single-frame audio and screen effects. Gameplay callbacks use UnitFrameContext.
 #[derive(Debug)]
@@ -65,6 +67,40 @@ pub enum CombatEvent {
         intensity: f32,
         duration: f32,
     },
+}
+
+/// Arguments shared by Call.createBullet and BulletType.createBullet.
+#[derive(Clone, Copy, Debug)]
+pub struct CreateBullet {
+    pub bullet_type: ContentId,
+    pub team: TeamId,
+    pub position: Vec2,
+    pub angle: f32,
+    pub damage: f32,
+    pub velocity_scale: f32,
+    pub lifetime_scale: f32,
+}
+impl CreateBullet {
+    pub fn new(
+        bullet_type: ContentId,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        angle: f32,
+        damage: f32,
+        velocity_scale: f32,
+        lifetime_scale: f32,
+    ) -> Self {
+        Self {
+            bullet_type,
+            team,
+            position: Vec2::new(x, y),
+            angle,
+            damage,
+            velocity_scale,
+            lifetime_scale,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -132,8 +168,30 @@ impl BulletSpawn {
     }
 }
 
+/// A callback can operate on the currently updating projectile, or capture
+/// the pooled object and see any subsequent reuse when Time.run executes.
+pub(super) enum BulletSource<'a> {
+    Immediate(&'a mut Bullet),
+    Captured(&'a super::entity_pool::EntityHandle),
+}
+impl BulletSource<'_> {
+    pub(super) fn get<'a>(&'a self, combat: &'a CombatWorld) -> &'a Bullet {
+        match self {
+            Self::Immediate(bullet) => bullet,
+            Self::Captured(handle) => combat.captured_bullet_ref(handle),
+        }
+    }
+    fn increment_frags(self, combat: &mut CombatWorld) {
+        let bullet = match self {
+            Self::Immediate(bullet) => bullet,
+            Self::Captured(handle) => combat.captured_bullet_mut(handle),
+        };
+        bullet.frags += 1;
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct BulletGroupRef(super::entity_pool::EntityHandle);
+pub(crate) struct BulletGroupRef(pub(crate) super::entity_pool::EntityHandle);
 
 impl super::sync_group::GroupEntity for BulletGroupRef {
     const MAPPING: bool = false;
@@ -150,7 +208,8 @@ pub struct CombatWorld {
     pub tile_damage_scratch: crate::arc::structs::IntFloatMap,
     pub special_bullets: Option<crate::content::bullets::Bullets>,
     pub environment: CombatEnvironment,
-    group: super::sync_group::EntityReferenceGroup<BulletGroupRef>,
+    pub(super) lightning: Lightning,
+    pub(crate) group: super::sync_group::EntityReferenceGroup<BulletGroupRef>,
     retired: Vec<Bullet>,
     free_bullets: Vec<Bullet>,
     overflow: Vec<Bullet>,
@@ -168,6 +227,7 @@ impl Default for CombatWorld {
             tile_damage_scratch: crate::arc::structs::IntFloatMap::new(),
             special_bullets: None,
             environment: CombatEnvironment::default(),
+            lightning: Lightning::default(),
             group: super::sync_group::EntityReferenceGroup::new(),
             retired: Vec::new(),
             free_bullets: Vec::new(),
@@ -277,20 +337,9 @@ impl CombatWorld {
             self.overflow.swap_remove(index)
         }
     }
-    pub fn initialize_unit_ranges(&mut self, mut lookup: impl FnMut(ContentId) -> (f32, f32)) {
-        let ranges: Vec<_> = self
-            .bullet_types
-            .iter()
-            .map(|definition| {
-                definition.range_with_units(&self.bullet_types, &mut |id| {
-                    let (lifetime, speed) = lookup(id);
-                    Some(lifetime * speed)
-                })
-            })
-            .collect();
-        for (definition, range) in self.bullet_types.iter_mut().zip(ranges) {
-            definition.range = range;
-        }
+    /// BulletType.copy() registers the copy at the next bullet ordinal.
+    pub fn copy_definition(&mut self, id: ContentId) -> ContentId {
+        self.allocate_definition(self.bullet_types[id as usize].clone())
     }
     pub fn update_physics(&mut self, bounds: crate::arc::math::geom::Rect) {
         if self.bullet_tree.bounds != bounds {
@@ -328,29 +377,7 @@ impl CombatWorld {
         self.overflow
             .retain(|bullet| bullet.identity.reference_count() > 1);
     }
-    pub fn bullet_ref(&self, id: EntityId) -> &Bullet {
-        self.bullets
-            .get(&id)
-            .or_else(|| self.retired.iter().rev().find(|bullet| bullet.id == id))
-            .unwrap()
-    }
-    pub fn bullet_ref_mut(&mut self, id: EntityId) -> &mut Bullet {
-        if self.bullets.contains_key(&id) {
-            self.bullets.get_mut(&id).unwrap()
-        } else {
-            self.retired
-                .iter_mut()
-                .rev()
-                .find(|bullet| bullet.id == id)
-                .unwrap()
-        }
-    }
-    pub fn intersect_bullets(&self, rect: crate::arc::math::geom::Rect) -> Vec<EntityId> {
-        self.intersect_bullet_refs(rect)
-            .into_iter()
-            .map(|handle| handle.id())
-            .collect()
-    }
+
     pub fn intersect_bullet_refs(
         &self,
         rect: crate::arc::math::geom::Rect,
@@ -383,67 +410,7 @@ impl CombatWorld {
             world, units, None, team, color, damage, x, y, rotation, length, frame,
         )
     }
-    pub fn create_lightning_type(
-        &mut self,
-        world: &mut World,
-        units: &mut super::UnitCombatAccess<'_>,
-        bullet_type: ContentId,
-        team: TeamId,
-        color: crate::arc::graphics::Color,
-        damage: f32,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        length: i32,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> io::Result<()> {
-        self.create_lightning_type_with_detached(
-            world,
-            units,
-            bullet_type,
-            team,
-            color,
-            damage,
-            x,
-            y,
-            rotation,
-            length,
-            None,
-            None,
-            frame,
-        )
-    }
-    pub fn create_lightning_type_with_owner(
-        &mut self,
-        world: &mut World,
-        units: &mut super::UnitCombatAccess<'_>,
-        bullet_type: ContentId,
-        team: TeamId,
-        color: crate::arc::graphics::Color,
-        damage: f32,
-        x: f32,
-        y: f32,
-        rotation: f32,
-        length: i32,
-        owner: &mut super::Unit,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> io::Result<()> {
-        self.create_lightning_type_with_detached(
-            world,
-            units,
-            bullet_type,
-            team,
-            color,
-            damage,
-            x,
-            y,
-            rotation,
-            length,
-            Some(owner),
-            None,
-            frame,
-        )
-    }
+
     pub fn create_lightning_type_with_detached(
         &mut self,
         world: &mut World,
@@ -460,26 +427,12 @@ impl CombatWorld {
         detached_building: Option<&mut Building>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
-        let definition = &self.bullet_types[bullet_type as usize];
-        let branch = super::lightning::LightningBranch {
-            bullet_type,
-            owner: None,
-            team,
-            color,
-            damage,
-            x,
-            y,
-            rotation,
-            length,
-            hitter: false,
-            collides_air: definition.collides_air,
-            collides_ground: definition.collides_ground,
-            pierce_cap: -1,
-        };
         let mut context = CombatContext::new(self, world, units.reborrow(), frame);
         context.detached = detached;
         context.detached_building = detached_building;
-        super::lightning::Lightning::create(&mut context, branch)
+        Lightning::create(
+            &mut context, None, bullet_type, team, color, damage, x, y, rotation, length,
+        )
     }
     pub(crate) fn create_lightning_internal(
         &mut self,
@@ -495,9 +448,10 @@ impl CombatWorld {
         length: i32,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
-        let branch = super::lightning::LightningBranch {
-            bullet_type: self.special_bullets.unwrap().damage_lightning,
-            owner: None,
+        self.create_lightning_type_with_detached(
+            world,
+            units,
+            self.special_bullets.unwrap().damage_lightning,
             team,
             color,
             damage,
@@ -505,134 +459,16 @@ impl CombatWorld {
             y,
             rotation,
             length,
-            hitter: false,
-            collides_air: true,
-            collides_ground: true,
-            pierce_cap: -1,
-        };
-        let access = units.reborrow();
-        let mut context = CombatContext::new(self, world, access, frame);
-        context.detached = detached;
-        super::lightning::Lightning::create(&mut context, branch)
+            detached,
+            None,
+            frame,
+        )
     }
     pub fn set_environment_state(&mut self, state: &crate::game::GameState, delta: f32) {
         self.environment.heat = state.env_attrs.get(crate::world::meta::Attribute::HEAT);
         self.environment.delta = delta;
     }
-    pub fn register_liquid(&mut self, definition: super::bullet::LiquidBulletType) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_shrapnel(
-        &mut self,
-        definition: super::bullet::ShrapnelBulletType,
-    ) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_continuous(
-        &mut self,
-        definition: super::bullet::ContinuousBulletType,
-    ) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_continuous_laser(
-        &mut self,
-        definition: super::bullet::ContinuousLaserBulletType,
-    ) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_continuous_flame(
-        &mut self,
-        definition: super::bullet::ContinuousFlameBulletType,
-    ) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_empty(&mut self, definition: super::bullet::EmptyBulletType) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_interceptor(
-        &mut self,
-        definition: super::bullet::InterceptorBulletType,
-    ) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_point(&mut self, definition: super::bullet::PointBulletType) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_point_laser(
-        &mut self,
-        definition: super::bullet::PointLaserBulletType,
-    ) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_multi(&mut self, definition: super::bullet::MultiBulletType) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_sap(&mut self, definition: super::bullet::SapBulletType) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_emp(&mut self, definition: super::bullet::EmpBulletType) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_mass_driver(&mut self, definition: super::bullet::MassDriverBolt) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_rail(&mut self, definition: super::bullet::RailBulletType) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_explosion(
-        &mut self,
-        definition: super::bullet::ExplosionBulletType,
-    ) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_flak(&mut self, definition: super::bullet::FlakBulletType) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_type(&mut self, definition: BulletType) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_basic(&mut self, definition: BasicBulletType) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_bomb(&mut self, definition: super::bullet::BombBulletType) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_missile(&mut self, definition: super::bullet::MissileBulletType) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_laser_bolt(
-        &mut self,
-        definition: super::bullet::LaserBoltBulletType,
-    ) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_artillery(
-        &mut self,
-        definition: super::bullet::ArtilleryBulletType,
-    ) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_fire(&mut self, definition: super::bullet::FireBulletType) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_space_liquid(
-        &mut self,
-        definition: super::bullet::SpaceLiquidBulletType,
-    ) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_lightning(
-        &mut self,
-        definition: super::bullet::LightningBulletType,
-    ) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_laser(&mut self, definition: super::bullet::LaserBulletType) -> ContentId {
-        self.register_definition(definition.into())
-    }
-    pub fn register_definition(&mut self, definition: BulletDefinition) -> ContentId {
-        self.register_definitions(vec![definition])[0]
-    }
+
     /// BulletType's constructor registers the actual subclass before an anonymous
     /// initializer constructs children. No placeholder definition is inserted.
     pub fn allocate_definition(&mut self, definition: BulletDefinition) -> ContentId {
@@ -667,41 +503,15 @@ impl CombatWorld {
                     special.lightning_for(definition.collides_air, definition.collides_ground)
                 });
             }
-            self.bullet_types[id].initialize();
             let range = self.bullet_types[id].range_with_units(&self.bullet_types, &mut unit_range);
-            self.bullet_types[id].range = range;
+            self.bullet_types[id].initialize(range);
         }
     }
-    pub fn register_definitions(&mut self, definitions: Vec<BulletDefinition>) -> Vec<ContentId> {
-        let start = self.bullet_types.len();
-        self.bullet_types.extend(definitions);
-        for id in start..self.bullet_types.len() {
-            self.bullet_types[id].initialize();
-            if self.bullet_types[id].lightning_type.is_none() {
-                if let Some(special) = self.special_bullets {
-                    self.bullet_types[id].lightning_type = Some(special.lightning_for(
-                        self.bullet_types[id].collides_air,
-                        self.bullet_types[id].collides_ground,
-                    ));
-                }
-            }
+    /// Content.load runs after init and postInit, on clients only.
+    pub fn load_definitions_from(&mut self, start: usize) {
+        for definition in &mut self.bullet_types[start..] {
+            definition.load();
         }
-        for id in start..self.bullet_types.len() {
-            if let Some(frag) = self.bullet_types[id].frag_bullet {
-                self.bullet_types[frag as usize].keep_velocity = false;
-                self.bullet_types[frag as usize].scale_keep_velocity = false;
-            }
-        }
-        for id in start..self.bullet_types.len() {
-            if matches!(self.bullet_types[id], BulletDefinition::Multi(_)) {
-                let range =
-                    self.bullet_types[id].range_with_units(&self.bullet_types, &mut |_| None);
-                self.bullet_types[id].range = range;
-            }
-        }
-        (start..self.bullet_types.len())
-            .map(|id| id as ContentId)
-            .collect()
     }
     pub fn create(
         &mut self,
@@ -712,94 +522,33 @@ impl CombatWorld {
     ) -> io::Result<Option<super::entity_pool::EntityHandle>> {
         self.create_internal(world, spawn, units.reborrow(), frame, None, None)
     }
-    pub fn create_with_units(
-        &mut self,
-        world: &mut World,
-        spawn: BulletSpawn,
-        units: &mut super::UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> io::Result<Option<super::entity_pool::EntityHandle>> {
-        let access = units.reborrow();
-        self.create_internal(world, spawn, access, frame, None, None)
-    }
+
     pub fn create_net(
         &mut self,
         world: &mut World,
-        spawn: BulletSpawn,
+        spawn: CreateBullet,
         units: &mut super::UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
-        self.create_net_internal(world, spawn, units, frame, None, None)
-    }
-    pub fn create_net_with_owner(
-        &mut self,
-        world: &mut World,
-        spawn: BulletSpawn,
-        units: &mut super::UnitCombatAccess<'_>,
-        owner: &mut super::Unit,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> io::Result<()> {
-        self.create_net_internal(world, spawn, units, frame, Some(owner), None)
+        crate::net::call::create_bullet(world, units, self, frame, spawn, None, None)
     }
     pub fn create_net_with_detached(
         &mut self,
         world: &mut World,
-        spawn: BulletSpawn,
+        spawn: CreateBullet,
         units: &mut super::UnitCombatAccess<'_>,
         detached: Option<&mut super::Unit>,
         detached_building: Option<&mut Building>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
-        self.create_net_internal(world, spawn, units, frame, detached, detached_building)
-    }
-    fn create_net_internal(
-        &mut self,
-        world: &mut World,
-        spawn: BulletSpawn,
-        units: &mut super::UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
-        mut detached: Option<&mut super::Unit>,
-        mut detached_building: Option<&mut Building>,
-    ) -> io::Result<()> {
-        use crate::net::{rpc::RpcPacket, rpc_schema::RpcId};
-        if frame.services.net.invokes_locally(RpcId::CreateBullet) {
-            self.execute_create_bullet_body_internal(
-                world,
-                spawn.clone(),
-                units,
-                frame,
-                detached.as_deref_mut(),
-                detached_building.as_deref_mut(),
-            )?;
-        }
-        if frame.services.net.transmits(RpcId::CreateBullet) {
-            let packet = RpcPacket::new(RpcId::CreateBullet, |output| {
-                output.write_i16(spawn.bullet_type)?;
-                output.write_u8(spawn.team)?;
-                output.write_f32(spawn.position.x)?;
-                output.write_f32(spawn.position.y)?;
-                output.write_f32(spawn.angle)?;
-                output.write_f32(spawn.damage)?;
-                output.write_f32(spawn.velocity_scale)?;
-                output.write_f32(spawn.lifetime_scale)
-            })?;
-            frame.services.net.send_rpc(&packet)?;
-        }
-        Ok(())
+        crate::net::call::create_bullet(
+            world, units, self, frame, spawn, detached, detached_building,
+        )
     }
     pub fn execute_create_bullet_body(
         &mut self,
         world: &mut World,
-        spawn: BulletSpawn,
-        units: &mut super::UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> io::Result<()> {
-        self.execute_create_bullet_body_internal(world, spawn, units, frame, None, None)
-    }
-    fn execute_create_bullet_body_internal(
-        &mut self,
-        world: &mut World,
-        spawn: BulletSpawn,
+        spawn: CreateBullet,
         units: &mut super::UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
         mut detached: Option<&mut super::Unit>,
@@ -807,10 +556,21 @@ impl CombatWorld {
     ) -> io::Result<()> {
         if spawn.bullet_type == -1 {
             return Ok(());
-        } // BulletType.createBullet's null type branch.
+        }
         let bullet = self.create_internal(
             world,
-            spawn,
+            BulletSpawn {
+                damage: spawn.damage,
+                velocity_scale: spawn.velocity_scale,
+                lifetime_scale: spawn.lifetime_scale,
+                ..BulletSpawn::new(
+                    spawn.bullet_type,
+                    spawn.team,
+                    spawn.position.x,
+                    spawn.position.y,
+                    spawn.angle,
+                )
+            },
             units.reborrow(),
             frame,
             detached.as_deref_mut(),
@@ -1010,7 +770,7 @@ impl CombatWorld {
             if definition.scale_keep_velocity {
                 let new_length = bullet.vel.len();
                 if new_length > 0.0 {
-                    bullet.lifetime *= (length / new_length).min(1.0);
+                    bullet.lifetime *= Mathf::min(1.0, length / new_length);
                 }
             }
         }
@@ -1095,7 +855,6 @@ impl CombatWorld {
                     && let BulletDefinition::Laser(definition) =
                         self.bullet_types[bullet_type as usize].clone()
                 {
-                    let mut bullet = self.take_captured_bullet(&handle);
                     let rotation = rotation + world.rng.range(definition.lightning_angle_rand);
                     let length = definition.lightning_length
                         + world.rng.random_int_max(definition.lightning_length_rand);
@@ -1106,10 +865,16 @@ impl CombatWorld {
                     };
                     let mut context =
                         CombatContext::new(self, world, super::UnitCombatAccess::new(units), frame);
-                    let result =
-                        context.lightning(&mut bullet, &definition, damage, x, y, rotation, length);
-                    self.store_bullet(bullet);
-                    result?;
+                    Lightning::from_bullet(
+                        &mut context,
+                        BulletSource::Captured(&handle),
+                        definition.lightning_color,
+                        damage,
+                        x,
+                        y,
+                        rotation,
+                        length,
+                    )?;
                 }
             }
             CombatTask::Fragments {
@@ -1119,64 +884,14 @@ impl CombatWorld {
                 y,
             } => {
                 let definition = self.bullet_types[bullet_type as usize].clone();
-                self.captured_frags(world, units, frame, &handle, &definition, x, y)?;
+                let mut context =
+                    CombatContext::new(self, world, super::UnitCombatAccess::new(units), frame);
+                context.create_frags(&definition, x, y, BulletSource::Captured(&handle))?;
             }
         }
         Ok(())
     }
-    fn captured_frags(
-        &mut self,
-        world: &mut World,
-        units: &mut super::UnitWorld,
-        frame: &mut UnitFrameContext<'_, '_>,
-        handle: &super::entity_pool::EntityHandle,
-        definition: &BulletType,
-        x: f32,
-        y: f32,
-    ) -> io::Result<()> {
-        if let Some(frag_type) = definition.frag_bullet {
-            let bullet = self.captured_bullet_ref(handle);
-            if (definition.frag_on_absorb || !bullet.absorbed)
-                && (definition.pierce_frag_cap < 0 || bullet.frags < definition.pierce_frag_cap)
-            {
-                for i in 0..definition.frag_bullets {
-                    let length = world
-                        .rng
-                        .random(definition.frag_offset_min, definition.frag_offset_max);
-                    let angle = self.captured_bullet_ref(handle).rotation()
-                        + world.rng.range(definition.frag_random_spread / 2.0)
-                        + definition.frag_angle
-                        + definition.frag_spread * i as f32
-                        - (definition.frag_bullets - 1) as f32 * definition.frag_spread / 2.0;
-                    let velocity_scale = world
-                        .rng
-                        .random(definition.frag_velocity_min, definition.frag_velocity_max);
-                    let lifetime_scale = world
-                        .rng
-                        .random(definition.frag_life_min, definition.frag_life_max);
-                    let mut spawn = BulletSpawn::child(
-                        self.captured_bullet_ref(handle),
-                        frag_type,
-                        x + Angles::trnsx(angle, length),
-                        y + Angles::trnsy(angle, length),
-                        angle,
-                    );
-                    spawn.velocity_scale = velocity_scale;
-                    spawn.lifetime_scale = lifetime_scale;
-                    // Do not detach the allocation: obtaining a fragment may reuse
-                    // this very pooled parent, visible to the next loop iteration.
-                    self.create_with_units(
-                        world,
-                        spawn,
-                        &mut super::UnitCombatAccess::new(units),
-                        frame,
-                    )?;
-                }
-                self.captured_bullet_mut(handle).frags += 1;
-            }
-        }
-        Ok(())
-    }
+
     fn store_bullet(&mut self, bullet: Bullet) {
         if self
             .group
@@ -1270,33 +985,34 @@ impl CombatWorld {
             } => {
                 let rotation = world.rng.random_max(360.0);
                 let length = length + world.rng.range_int(2);
-                let branch = super::lightning::LightningBranch {
-                    bullet_type: self.special_bullets.unwrap().damage_lightning,
-                    owner: None,
-                    team: crate::game::team::DERELICT,
-                    color: crate::graphics::Pal::POWER,
-                    damage: 3.0 + Mathf::pow(power, 0.35),
+                self.create_lightning(
+                    world,
+                    &mut super::UnitCombatAccess::new(units),
+                    crate::game::team::DERELICT,
+                    crate::graphics::Pal::POWER,
+                    3.0 + Mathf::pow(power, 0.35),
                     x,
                     y,
                     rotation,
                     length,
-                    hitter: false,
-                    collides_air: true,
-                    collides_ground: true,
-                    pierce_cap: -1,
-                };
-                let mut context =
-                    CombatContext::new(self, world, super::UnitCombatAccess::new(units), frame);
-                super::lightning::Lightning::create(&mut context, branch)?;
+                    frame,
+                )?;
             }
             ExplosionTask::Fireball { x, y } => {
                 // Call arguments consume RNG on clients too; generated Loc.server
                 // dispatch executes the local body only on the server/offline.
                 let angle = world.rng.random_max(360.0);
                 let fireball = self.special_bullets.unwrap().fireball;
-                let mut spawn =
-                    BulletSpawn::new(fireball, crate::game::team::DERELICT, x, y, angle);
-                spawn.damage = self.bullet_types[fireball as usize].damage;
+                let spawn = CreateBullet::new(
+                    fireball,
+                    crate::game::team::DERELICT,
+                    x,
+                    y,
+                    angle,
+                    self.bullet_types[fireball as usize].damage,
+                    1.0,
+                    1.0,
+                );
                 self.create_net(
                     world,
                     spawn,
@@ -1408,16 +1124,7 @@ impl CombatWorld {
         context.detached_building = detached_building.as_deref_mut();
         context.damage_area(team, x, y, radius, amount, complete, air, ground, false, None, 1.0)
     }
-    pub fn remove_bullet(
-        &mut self,
-        world: &mut World,
-        id: EntityId,
-        units: &mut super::UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> io::Result<()> {
-        let handle = self.bullet_ref(id).identity.clone();
-        self.remove_captured_bullet(world, &handle, units, frame)
-    }
+
     pub fn remove_captured_bullet(
         &mut self,
         world: &mut World,
@@ -1449,15 +1156,6 @@ impl CombatWorld {
         result
     }
     pub fn update_with_units(
-        &mut self,
-        world: &mut World,
-        units: &mut super::UnitWorld,
-        frame: &mut UnitFrameContext<'_, '_>,
-        delta: f32,
-    ) -> io::Result<()> {
-        self.update_internal(world, units, frame, delta)
-    }
-    fn update_internal(
         &mut self,
         world: &mut World,
         units: &mut super::UnitWorld,
@@ -1499,10 +1197,8 @@ impl CombatWorld {
         self.group.begin_update();
         while let Some(reference) = self.group.next_update() {
             let mut bullet = self.take_captured_bullet(&reference.0);
-            let id = bullet.id;
             let definition = self.bullet_types[bullet.type_id as usize].clone();
             let snapshot = CollisionSnapshot {
-                id,
                 position: Vec2::new(bullet.x, bullet.y),
                 last_position: Vec2::new(bullet.last_x, bullet.last_y),
                 hit_size: bullet.hit_size,
@@ -1512,9 +1208,7 @@ impl CombatWorld {
                 let candidates = units.enemy_units_in_rect(world, bullet.team, broadphase, None);
                 for reference in candidates {
                     let unit = units.resolve_ref(world, &reference, None);
-                    let target_id = unit.id;
                     let other = CollisionSnapshot {
-                        id: target_id,
                         position: Vec2::new(unit.x, unit.y),
                         last_position: Vec2::new(unit.hitbox.last_x, unit.hitbox.last_y),
                         hit_size: unit.hit_size,
@@ -1528,19 +1222,14 @@ impl CombatWorld {
                         continue;
                     }
                     let current = CollisionSnapshot {
-                        id: bullet.id,
                         position: Vec2::new(bullet.x, bullet.y),
                         last_position: Vec2::new(bullet.last_x, bullet.last_y),
                         hit_size: bullet.hit_size,
                     };
                     let point = world.collisions.check_collision_point(current, other);
-                    if !unit.hittable(units.unit_type(unit.type_id))
-                        || !unit.check_target(definition.collides_air, definition.collides_ground)
+                    if !bullet.collides(&definition, unit)
+                        || !unit.hittable(units.unit_type(unit.type_id))
                     {
-                        continue;
-                    }
-                    let target = CombatContext::unit_snapshot(unit);
-                    if !bullet.collides(&definition, target) {
                         continue;
                     }
                     if let Some(point) = point {
@@ -1570,24 +1259,7 @@ impl CombatWorld {
         }
         Ok(())
     }
-    pub fn absorb(
-        &mut self,
-        id: EntityId,
-        world: &mut World,
-        units: &mut super::UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> io::Result<()> {
-        self.absorb_with_units(id, world, units, frame)
-    }
-    pub fn absorb_with_units(
-        &mut self,
-        id: EntityId,
-        world: &mut World,
-        units: &mut super::UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> io::Result<()> {
-        self.absorb_internal(id, world, units.reborrow(), frame, None, None)
-    }
+
     pub fn absorb_with_owner(
         &mut self,
         handle: &super::entity_pool::EntityHandle,
@@ -1600,20 +1272,7 @@ impl CombatWorld {
             world, handle, units.reborrow(), frame, Some(owner), None,
         )
     }
-    pub(crate) fn absorb_internal<'u>(
-        &mut self,
-        id: EntityId,
-        world: &mut World,
-        units: super::UnitCombatAccess<'u>,
-        frame: &mut UnitFrameContext<'_, '_>,
-        detached: Option<&'u mut super::Unit>,
-        detached_building: Option<&'u mut Building>,
-    ) -> io::Result<()> {
-        let handle = self.bullet_ref(id).identity.clone();
-        self.absorb_captured_bullet_detached(
-            world, &handle, units, frame, detached, detached_building,
-        )
-    }
+
     pub(crate) fn absorb_captured_bullet_detached<'u>(
         &mut self,
         world: &mut World,
@@ -1661,18 +1320,7 @@ impl CombatWorld {
         self.bullet_tree.clear();
         self.clearing = false;
     }
-    pub fn draw(
-        &self,
-        draw: &mut crate::graphics::draw::DrawList,
-        regions: &impl crate::graphics::draw::RegionSource,
-        lod: &crate::graphics::Lod,
-        world: &World,
-        units: &super::UnitWorld,
-    ) {
-        self.group.each(|reference| {
-            self.draw_ref(&reference.0, draw, regions, lod, world, units);
-        });
-    }
+
     /// Draw the same allocation retained in Groups.draw; the caller performs
     /// EntityGroup.draw's camera clipping before dispatching this method.
     pub fn draw_ref(
@@ -1689,12 +1337,12 @@ impl CombatWorld {
         let definition = &self.bullet_types[bullet.type_id as usize];
         draw.z = definition.layer;
         let endpoint = bullet.data_position.as_ref().map(|data| match data {
-            super::comp::bullet_comp::BulletPositionData::Position(position) => *position,
-            super::comp::bullet_comp::BulletPositionData::Unit(reference) => {
+            BulletPositionData::Position(position) => *position,
+            BulletPositionData::Target(BulletTargetRef::Unit(reference)) => {
                 let unit = units.resolve_ref(world, reference, None);
                 Vec2::new(unit.x, unit.y)
             }
-            super::comp::bullet_comp::BulletPositionData::Building(reference) => {
+            BulletPositionData::Target(BulletTargetRef::Building(reference)) => {
                 let building = world.resolve_building_ref(units, reference, None);
                 Vec2::new(building.x, building.y)
             }
@@ -1703,21 +1351,7 @@ impl CombatWorld {
         // definition opts in.  The command marker is expanded by
         // FloorRenderer after every floor layer is known; drawLight stays in
         // the normal world pass exactly like the Java implementation.
-        if definition.underwater {
-            crate::graphics::Drawf::underwater(draw, |draw| {
-                definition.draw(
-                    bullet,
-                    draw,
-                    &world.liquids,
-                    self.environment.heat,
-                    world.time,
-                    &mut query,
-                    regions,
-                    lod,
-                    endpoint,
-                );
-            });
-        } else {
+        let mut draw_type = |draw: &mut crate::graphics::DrawList| {
             definition.draw(
                 bullet,
                 draw,
@@ -1729,62 +1363,13 @@ impl CombatWorld {
                 lod,
                 endpoint,
             );
+        };
+        if definition.underwater {
+            crate::graphics::Drawf::underwater(draw, draw_type);
+        } else {
+            draw_type(draw);
         }
-        if !matches!(
-            definition,
-            BulletDefinition::Laser(_)
-                | BulletDefinition::ContinuousLaser(_)
-                | BulletDefinition::ContinuousFlame(_)
-                | BulletDefinition::Sap(_)
-        ) && definition.light_opacity > 0.0
-            && definition.light_radius > 0.0
-        {
-            crate::graphics::Drawf::light_circle(
-                draw,
-                bullet.x,
-                bullet.y,
-                definition.light_radius,
-                definition.light_color,
-                definition.light_opacity,
-            );
-        }
+        definition.draw_light(bullet, draw);
         draw.reset();
-    }
-    pub fn draw_trails(&self, draw: &mut crate::graphics::draw::DrawList) {
-        for reference in self.group.copy() {
-            let bullet = self.captured_bullet_ref(&reference.0);
-            let definition = &self.bullet_types[bullet.type_id as usize];
-            draw.z = definition.layer;
-            definition.draw_trail(bullet, draw);
-        }
-        draw.reset();
-    }
-    pub fn draw_lights(
-        &self,
-        lights: &mut crate::graphics::light_renderer::LightRenderer,
-        settings: &crate::graphics::light_renderer::Lighting,
-    ) {
-        for bullet in self.bullets.values() {
-            let definition = &self.bullet_types[bullet.type_id as usize];
-            if matches!(
-                definition,
-                BulletDefinition::Laser(_)
-                    | BulletDefinition::ContinuousLaser(_)
-                    | BulletDefinition::ContinuousFlame(_)
-                    | BulletDefinition::Sap(_)
-            ) {
-                continue;
-            }
-            if definition.light_opacity > 0.0 && definition.light_radius > 0.0 {
-                lights.add(
-                    settings,
-                    bullet.x,
-                    bullet.y,
-                    definition.light_radius,
-                    definition.light_color,
-                    definition.light_opacity,
-                );
-            }
-        }
     }
 }

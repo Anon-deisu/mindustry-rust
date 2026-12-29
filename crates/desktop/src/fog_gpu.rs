@@ -1,9 +1,11 @@
 // Source: core/src/mindustry/graphics/FogRenderer.java
 // Source: core/src/mindustry/graphics/MinimapRenderer.java (shared fog texture pass)
+// Source: core/src/mindustry/graphics/Shaders.java
+// Source: core/assets/shaders/default.vert
 // Source: core/assets/shaders/fog.frag
 // Source: Arc/arc-core/src/arc/graphics/g2d/Draw.java
 //! Native framebuffer execution of FogRenderer's prepared original passes.
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use mindustry::{
     arc::graphics::Color,
     graphics::{
@@ -24,53 +26,37 @@ pub struct FogGpu {
     mask_program: glow::Program,
     mask_extent: glow::UniformLocation,
     fog_program: glow::Program,
-    fog_color: glow::UniformLocation,
     vao: glow::VertexArray,
     vertices: glow::Buffer,
 }
 
 impl FogGpu {
-    pub fn new(gl: &glow::Context) -> Result<Self, Box<dyn Error>> {
-        unsafe {
-            let mask_program = program(
-                gl,
-                r#"#version 330 core
-layout(location=0) in vec2 position;
+    pub fn new(
+        gl: &glow::Context,
+        files: &mindustry::core::FileTree,
+    ) -> Result<Self, Box<dyn Error>> {
+        let vertex = std::fs::read_to_string(files.get("shaders/default.vert"))?;
+        let fragment = std::fs::read_to_string(files.get("shaders/fog.frag"))?;
+        let fog_program = crate::planet_gpu::program(gl, &vertex, &fragment, true)?;
+        let mask_program = crate::planet_gpu::program(
+            gl,
+            r#"attribute vec2 a_position;
 uniform vec2 extent;
-void main(){ gl_Position=vec4(position/extent*2.0-1.0,0.0,1.0); }
-"#,
-                r#"#version 330 core
-out vec4 out_color;
-void main(){ out_color=vec4(1.0); }
-"#,
-            )?;
-            let fog_program = program(
-                gl,
-                r#"#version 330 core
-layout(location=0) in vec2 position;
-layout(location=1) in vec2 texture_coordinates;
-out vec2 tex_coords;
-void main(){ gl_Position=vec4(position,0.0,1.0);tex_coords=texture_coordinates; }
-"#,
-                r#"#version 330 core
-in vec2 tex_coords;
-uniform sampler2D image;
-uniform vec4 tint;
-out vec4 out_color;
-void main(){
-    vec4 color=texture(image,tex_coords);
-    out_color=vec4(1.0,1.0,1.0,(1.0-floor(color.r/0.3)*0.3)*step(color.r,0.99))*tint;
-}
-"#,
-            )?;
-            let mask_extent = gl
-                .get_uniform_location(mask_program, "extent")
-                .expect("mask extent uniform");
-            let fog_color = gl
-                .get_uniform_location(fog_program, "tint")
-                .expect("fog tint uniform");
+void main(){ gl_Position = vec4(a_position / extent * 2.0 - 1.0, 0.0, 1.0); }"#,
+            "void main(){ gl_FragColor = vec4(1.0); }",
+            true,
+        )?;
+        unsafe {
+            let mask_extent = gl.get_uniform_location(mask_program, "extent").unwrap();
             gl.use_program(Some(fog_program));
-            gl.uniform_1_i32(gl.get_uniform_location(fog_program, "image").as_ref(), 0);
+            gl.uniform_1_i32(gl.get_uniform_location(fog_program, "u_texture").as_ref(), 0);
+            gl.uniform_matrix_4_f32_slice(
+                gl.get_uniform_location(fog_program, "u_projTrans").as_ref(),
+                false,
+                &[
+                    1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+                ],
+            );
             let vao = gl.create_vertex_array()?;
             gl.bind_vertex_array(Some(vao));
             let vertices = gl.create_buffer()?;
@@ -89,7 +75,6 @@ void main(){
                 mask_program,
                 mask_extent,
                 fog_program,
-                fog_color,
                 vao,
                 vertices,
             })
@@ -193,7 +178,12 @@ void main(){
             gl.disable(glow::SCISSOR_TEST);
             gl.enable(glow::BLEND);
             gl.blend_equation(glow::FUNC_ADD);
-            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            gl.blend_func_separate(
+                glow::SRC_ALPHA,
+                glow::ONE_MINUS_SRC_ALPHA,
+                glow::ONE,
+                glow::ONE_MINUS_SRC_ALPHA,
+            );
             gl.use_program(Some(self.fog_program));
             gl.bind_vertex_array(Some(self.vao));
             gl.active_texture(glow::TEXTURE0);
@@ -270,7 +260,12 @@ void main(){
         unsafe {
             gl.enable(glow::BLEND);
             gl.blend_equation(glow::FUNC_ADD);
-            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            gl.blend_func_separate(
+                glow::SRC_ALPHA,
+                glow::ONE_MINUS_SRC_ALPHA,
+                glow::ONE,
+                glow::ONE_MINUS_SRC_ALPHA,
+            );
             gl.use_program(Some(self.fog_program));
             gl.bind_vertex_array(Some(self.vao));
             gl.active_texture(glow::TEXTURE0);
@@ -294,11 +289,18 @@ void main(){
                     glow::TEXTURE_MAG_FILTER,
                     glow::NEAREST as i32,
                 );
-                gl.uniform_4_f32(Some(&self.fog_color), color.r, color.g, color.b, color.a);
+                Self::tint(gl, color);
                 self.submit(gl, &vertices);
             }
         }
     }
+    // SpriteBatch sends its packed ABGR as a normalized byte attribute.
+    // The fog shader's default.vert leaves the packed alpha unexpanded.
+    fn tint(gl: &glow::Context, color: Color) {
+        let [r, g, b, a] = color.to_float_bits().to_le_bytes().map(|v| v as f32 / 255.0);
+        unsafe { gl.vertex_attrib_4_f32(2, r, g, b, a) };
+    }
+
     fn draw_mask(&self, gl: &glow::Context, list: &DrawList) {
         let mut vertices = Vec::new();
         for command in &list.commands {
@@ -338,7 +340,7 @@ void main(){
         ];
         unsafe {
             gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-            gl.uniform_4_f32(Some(&self.fog_color), color.r, color.g, color.b, color.a);
+            Self::tint(gl, color);
         }
         self.submit(gl, &vertices);
     }
@@ -392,32 +394,5 @@ unsafe fn texture(gl: &glow::Context) -> Result<glow::Texture, String> {
             glow::CLAMP_TO_EDGE as i32,
         );
         Ok(texture)
-    }
-}
-unsafe fn program(
-    gl: &glow::Context,
-    vertex: &str,
-    fragment: &str,
-) -> Result<glow::Program, String> {
-    unsafe {
-        let program = gl.create_program()?;
-        for (kind, source) in [
-            (glow::VERTEX_SHADER, vertex),
-            (glow::FRAGMENT_SHADER, fragment),
-        ] {
-            let shader = gl.create_shader(kind)?;
-            gl.shader_source(shader, source);
-            gl.compile_shader(shader);
-            if !gl.get_shader_compile_status(shader) {
-                return Err(gl.get_shader_info_log(shader));
-            }
-            gl.attach_shader(program, shader);
-            gl.delete_shader(shader);
-        }
-        gl.link_program(program);
-        if !gl.get_program_link_status(program) {
-            return Err(gl.get_program_info_log(program));
-        }
-        Ok(program)
     }
 }

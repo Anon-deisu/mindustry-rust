@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/world/blocks/power/PowerNode.java
 // Source: core/src/mindustry/world/blocks/power/ConsumeGenerator.java
 // Source: core/src/mindustry/world/blocks/power/ThermalGenerator.java
+// Source: core/src/mindustry/entities/comp/BuildingComp.java
 use super::{power_generator::GeneratorBuild, power_graph::PowerGraph, power_node::PowerNode};
 use crate::{
     TilePosition,
@@ -103,6 +104,9 @@ struct ReferencePowerWorld<'a, 'units> {
     detached_building: Option<&'a mut Building>,
 }
 impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
+    fn power_graph_group(&self) -> &crate::entities::entity_group::EntityIdGroup {
+        &self.world.logistics.power_graph_group
+    }
     fn building(&self, reference: &BuildingRef) -> &Building {
         crate::world::blocks::defense::block_unit_world::resolve_building(
             self.world,
@@ -605,15 +609,51 @@ impl World {
             context.world.logistics.graphs.insert(branch.id(), branch);
         }
         context.world.logistics.retired_graphs.insert(id, graph);
+        // powerGraphRemoved unlinks only this receiver's recorded peers.
+        // Each IntSeq.removeValue removes a single matching reverse link.
+        let position = context.building(receiver).pos();
+        let mut index = 0;
+        while let Some(&link) = context
+            .building(receiver)
+            .power
+            .as_ref()
+            .unwrap()
+            .links
+            .get(index)
+        {
+            if let Some(other) = context.world.current_build_ref(link)
+                && let Some(power) = &mut context.building_mut(&other).power
+                && let Some(reverse) = power.links.iter().position(|&pos| pos == position)
+            {
+                power.links.remove(reverse);
+            }
+            index += 1;
+        }
+        context
+            .building_mut(receiver)
+            .power
+            .as_mut()
+            .unwrap()
+            .links
+            .clear();
     }
 
+    /// The final Groups.clear entry removes the updater entities, not the
+    /// graphs referenced by existing buildings or by an isolated carrier.
+    pub(crate) fn clear_power_graph_group(&mut self) {
+        let group = &self.logistics.power_graph_group;
+        for id in group.copy() {
+            self.logistics.graphs.get_mut(&id).unwrap().remove_updater();
+        }
+    }
     pub fn update_power_graphs_ref(
         &mut self,
         delta: f32,
         access: &mut UnitCombatAccess<'_>,
         game: &GameState,
     ) {
-        let ids: Vec<_> = self.logistics.graphs.keys().copied().collect();
+        let group = self.logistics.power_graph_group.clone();
+        group.begin_update();
         let mut context = ReferencePowerWorld {
             world: self,
             access,
@@ -621,11 +661,9 @@ impl World {
             detached_unit: None,
             detached_building: None,
         };
-        for id in ids {
+        while let Some(id) = group.next_update() {
             let mut graph = context.world.logistics.graphs.remove(&id).unwrap();
-            if graph.updater_active {
-                graph.update(&mut context, delta);
-            }
+            graph.update(&mut context, delta);
             context.world.logistics.graphs.insert(id, graph);
         }
     }
@@ -637,22 +675,16 @@ impl World {
             None => &self.logistics.retired_graphs[&id],
         }
     }
-    pub(crate) fn power_graph_mut(&mut self, id: i32) -> &mut PowerGraph {
-        match self.logistics.graphs.get_mut(&id) {
-            Some(graph) => graph,
-            None => self.logistics.retired_graphs.get_mut(&id).unwrap(),
-        }
-    }
     fn retire_power_graph(&mut self, id: i32) {
         if let Some(mut graph) = self.logistics.graphs.remove(&id) {
-            graph.updater_active = false;
+            graph.remove_updater();
             self.logistics.retired_graphs.insert(id, graph);
         } else {
             self.logistics
                 .retired_graphs
                 .get_mut(&id)
                 .unwrap()
-                .updater_active = false;
+                .remove_updater();
         }
     }
     pub fn configure_power_link(&mut self, position: TilePosition, target: TilePosition) -> bool {

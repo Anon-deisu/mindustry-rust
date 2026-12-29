@@ -12,10 +12,10 @@ use mindustry::{
         Layer,
         draw::{DrawList, FontKind, align},
     },
+    input::{Key, TouchPhase},
     ui::element::TextMetrics,
 };
 use std::{collections::HashSet, time::Instant};
-use winit::event::{ElementState, MouseButton, TouchPhase};
 
 const SETTING: &str = "process-performance-stats";
 const POSITION_X: &str = "process-performance-stats-x";
@@ -78,8 +78,8 @@ pub struct PerformanceOverlay {
     position: [f32; 2],
     zoom: f32,
     layout: Option<Layout>,
-    buttons: HashSet<MouseButton>,
-    touch: Option<u64>,
+    buttons: HashSet<Key>,
+    touch: Option<usize>,
     drag: Option<[f32; 2]>,
 }
 
@@ -212,13 +212,13 @@ impl PerformanceOverlay {
     pub fn button(
         &mut self,
         point: [f32; 2],
-        button: MouseButton,
-        state: ElementState,
+        button: Key,
+        down: bool,
         settings: &mut Settings,
     ) -> bool {
-        if state == ElementState::Released {
+        if !down {
             let owned = self.buttons.remove(&button);
-            if owned && button == MouseButton::Left {
+            if owned && button == Key::MouseLeft {
                 self.finish_drag(settings);
             }
             return owned;
@@ -226,7 +226,7 @@ impl PerformanceOverlay {
         if !self.captures_pointer(point) {
             return false;
         }
-        if button == MouseButton::Left && self.touch.is_none() {
+        if button == Key::MouseLeft && self.touch.is_none() {
             self.press(point, settings);
         }
         self.buttons.insert(button);
@@ -234,7 +234,7 @@ impl PerformanceOverlay {
     }
 
     pub fn motion(&mut self, point: [f32; 2]) -> bool {
-        if self.buttons.contains(&MouseButton::Left) && self.touch.is_none() {
+        if self.buttons.contains(&Key::MouseLeft) && self.touch.is_none() {
             self.move_drag(point);
         }
         self.captures_pointer(point)
@@ -242,12 +242,12 @@ impl PerformanceOverlay {
 
     pub fn touch(
         &mut self,
-        id: u64,
+        id: usize,
         phase: TouchPhase,
         point: [f32; 2],
         settings: &mut Settings,
     ) -> bool {
-        if phase == TouchPhase::Started {
+        if phase == TouchPhase::Down {
             if self.touch.is_some() || !self.buttons.is_empty() || !self.captures_pointer(point) {
                 return false;
             }
@@ -258,7 +258,7 @@ impl PerformanceOverlay {
         if self.touch != Some(id) {
             return false;
         }
-        if phase == TouchPhase::Moved {
+        if phase == TouchPhase::Drag {
             self.move_drag(point);
         } else {
             self.finish_drag(settings);
@@ -534,16 +534,16 @@ mod tests {
         populate(&mut panel);
         assert!(panel.button(
             [255.0, 666.0],
-            MouseButton::Left,
-            ElementState::Pressed,
+            Key::MouseLeft,
+            true,
             &mut settings
         ));
         assert!(panel.frame_rate.stats.is_none());
         assert!(panel.metrics.is_enabled());
         assert!(panel.button(
             [890.0, 20.0],
-            MouseButton::Left,
-            ElementState::Released,
+            Key::MouseLeft,
+            false,
             &mut settings
         ));
         populate(&mut panel);
@@ -564,17 +564,17 @@ mod tests {
         let header = [75.0, 665.0];
         assert!(!panel.button(
             header,
-            MouseButton::Left,
-            ElementState::Released,
+            Key::MouseLeft,
+            false,
             &mut settings
         ));
         assert!(!panel.scroll([500.0, 650.0], 1.0, &mut settings));
-        assert!(panel.touch(7, TouchPhase::Started, header, &mut settings));
-        assert!(!panel.touch(6, TouchPhase::Moved, [310.0, 525.0], &mut settings));
-        assert!(panel.touch(7, TouchPhase::Moved, [250.0, 565.0], &mut settings));
-        assert!(panel.touch(7, TouchPhase::Moved, [340.0, 478.5], &mut settings));
+        assert!(panel.touch(7, TouchPhase::Down, header, &mut settings));
+        assert!(!panel.touch(6, TouchPhase::Drag, [310.0, 525.0], &mut settings));
+        assert!(panel.touch(7, TouchPhase::Drag, [250.0, 565.0], &mut settings));
+        assert!(panel.touch(7, TouchPhase::Drag, [340.0, 478.5], &mut settings));
         assert_eq!(panel.position, [0.5, 0.5]);
-        assert!(panel.touch(7, TouchPhase::Ended, [340.0, 478.5], &mut settings));
+        assert!(panel.touch(7, TouchPhase::Up, [340.0, 478.5], &mut settings));
         assert!(panel.scroll([340.0, 478.5], 2.0, &mut settings));
         let mut second = PerformanceOverlay::default();
         second.sync_settings(&settings);

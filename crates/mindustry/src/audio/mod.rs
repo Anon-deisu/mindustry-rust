@@ -1,15 +1,17 @@
 //! Sound and music state machines. Device playback is supplied by the client.
 pub mod ambient_source;
+pub mod client_audio;
 pub mod music_container;
 pub mod sound_control;
 pub mod sound_loop;
 pub mod sound_priority;
 
 pub use ambient_source::AmbientSource;
+pub use client_audio::{AudioDevice, AudioSettings, AudioSource, ClientAudio, SoundParameter};
 pub use music_container::MusicContainer;
 pub use sound_control::{
-    AmbientEnvironment, AmbientThread, MusicAssets, MusicBackend, MusicFrame, SoundControl,
-    SoundData,
+    AmbientEnvironment, AmbientThread, MusicAssets, MusicBackend, MusicFrame, MusicPlaylist,
+    MusicSelection, SoundControl, SoundData,
 };
 pub use sound_loop::{SoundBackend, SoundLoop};
 

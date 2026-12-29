@@ -1,12 +1,13 @@
 // Source: core/src/mindustry/world/blocks/ConstructBlock.java
 use crate::{
     ContentId, EntityId, TeamId, TilePosition,
+    arc::math::Mathf,
     core::{World, runtime_context::UnitFrameContext},
     ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess, unit_ref::UnitRef},
     game::Rules,
     io::type_io::Object,
-    world::{Block, BlockStore, Building, BuildingRef, modules::ItemModule},
+    world::{Block, BlockStore, Building, BuildingRef, consumers::ConsumeItems, modules::ItemModule},
 };
 use std::{
     collections::BTreeMap,
@@ -76,7 +77,7 @@ impl ConstructSounds {
             if self.pitch_sequence > 30 {
                 self.pitch_sequence = 0;
             }
-            1.0 + (self.pitch_sequence as f32 / 30.0).clamp(0.0, 1.0) * if up { 1.9 } else { -0.4 }
+            1.0 + Mathf::clamp(self.pitch_sequence as f32 / 30.0) * if up { 1.9 } else { -0.4 }
         } else {
             self.pitch_sequence = 0;
             self.last_time = now;
@@ -130,7 +131,7 @@ impl ConstructState {
             block
                 .requirements
                 .iter()
-                .map(|stack| round(stack.amount as f32 * rules.build_cost_multiplier))
+                .map(|stack| Mathf::round(stack.amount as f32 * rules.build_cost_multiplier))
                 .collect(),
         );
         self.accumulator = Some(vec![0.0; block.requirements.len()]);
@@ -151,15 +152,18 @@ impl ConstructState {
         blocks.resolve(&self.current).solid || blocks.resolve(&self.previous).solid
     }
     pub fn sensed_progress(&self) -> f64 {
-        self.progress.clamp(0.0, 1.0) as f64
+        Mathf::clamp(self.progress) as f64
     }
     pub fn sensed_breaking(&self) -> f64 {
         if self.active_deconstruct { 1.0 } else { 0.0 }
     }
     pub fn update_tile(&mut self, delta: f32) {
-        self.construct_color += (if self.active_deconstruct { 1.0 } else { 0.0 }
-            - self.construct_color)
-            * (0.2 * delta).clamp(0.0, 1.0);
+        self.construct_color = Mathf::lerp_delta(
+            self.construct_color,
+            if self.active_deconstruct { 1.0 } else { 0.0 },
+            0.2,
+            delta,
+        );
         self.active_deconstruct = false;
     }
 
@@ -180,24 +184,24 @@ impl ConstructState {
             if items_left[i] == 0 {
                 continue;
             }
-            let scaled = round(rules.build_cost_multiplier * stack.amount as f32);
+            let scaled = ConsumeItems::required_amount(stack.amount, rules.build_cost_multiplier);
             let required = accumulator[i] as i32;
             if inventory.get(stack.item) == 0 && scaled != 0 {
                 max_progress = 0.0;
             } else if required > 0 {
                 let max_use = required.min(inventory.get(stack.item));
                 let fraction = max_use as f32 / required as f32;
-                max_progress = max_progress.min(max_progress * fraction);
+                max_progress = Mathf::min(max_progress, max_progress * fraction);
                 accumulator[i] -= max_use as f32;
                 if remove && !infinite {
                     inventory.remove(stack.item, max_use);
-                    items_left[i] -= max_use;
+                    items_left[i] = items_left[i].wrapping_sub(max_use);
                 }
             }
         }
         max_progress
     }
-    pub fn construct(
+    fn construct(
         &mut self,
         block: &Block,
         actor: ConstructActor,
@@ -217,11 +221,6 @@ impl ConstructState {
             self.last_builder = Some(actor.unit.clone());
         }
         self.last_config = config;
-        if block.requirements.len() != self.accumulator.as_ref().unwrap().len()
-            || self.total_accumulator.as_ref().unwrap().len() != block.requirements.len()
-        {
-            self.set_construct(self.previous.clone(), block, rules);
-        }
         let infinite = rules.is_infinite_resources(team);
         let team_infinite = rules.teams.get(team).infinite_resources;
         let mut max_progress = if inventory.is_none() || team_infinite {
@@ -239,9 +238,10 @@ impl ConstructState {
         let accumulator = self.accumulator.as_mut().unwrap();
         let total = self.total_accumulator.as_mut().unwrap();
         for (i, stack) in block.requirements.iter().enumerate() {
-            let required = round(rules.build_cost_multiplier * stack.amount as f32) as f32;
-            accumulator[i] += (required * max_progress).min(required - total[i]);
-            total[i] = (total[i] + required * max_progress).min(required);
+            let required =
+                ConsumeItems::required_amount(stack.amount, rules.build_cost_multiplier) as f32;
+            accumulator[i] += Mathf::min(required * max_progress, required - total[i]);
+            total[i] = Mathf::min(total[i] + required * max_progress, required);
         }
         if inventory.is_some() && !team_infinite {
             max_progress = self.check_required(
@@ -253,7 +253,7 @@ impl ConstructState {
                 team,
             );
         }
-        self.progress = (self.progress + max_progress).clamp(0.0, 1.0);
+        self.progress = Mathf::clamp(self.progress + max_progress);
         if self.progress >= 1.0 || rules.infinite_resources {
             let mut can_finish = !over_placement_limit;
             if !infinite {
@@ -283,7 +283,7 @@ impl ConstructState {
         }
         false
     }
-    pub fn deconstruct(
+    fn deconstruct(
         &mut self,
         block: &Block,
         actor: ConstructActor,
@@ -306,53 +306,50 @@ impl ConstructState {
         if actor.is_player {
             self.last_builder = Some(actor.unit.clone());
         }
-        if block.requirements.len() != self.accumulator.as_ref().unwrap().len()
-            || self.total_accumulator.as_ref().unwrap().len() != block.requirements.len()
-        {
-            self.set_deconstruct(block, rules);
-        }
-        let clamped = amount.min(self.progress);
+        let clamped = Mathf::min(amount, self.progress);
         let accumulator = self.accumulator.as_mut().unwrap();
         let total = self.total_accumulator.as_mut().unwrap();
         let items_left = self.items_left.as_mut().unwrap();
         for (i, stack) in block.requirements.iter().enumerate() {
-            let required = round(rules.build_cost_multiplier * stack.amount as f32) as f32;
-            accumulator[i] += (clamped * refund * required).min(refund * required - total[i]);
-            total[i] = (total[i] + required * clamped * refund).min(required);
+            let required =
+                ConsumeItems::required_amount(stack.amount, rules.build_cost_multiplier) as f32;
+            accumulator[i] += Mathf::min(clamped * refund * required, refund * required - total[i]);
+            total[i] = Mathf::min(total[i] + required * clamped * refund, required);
             let accumulated = accumulator[i] as i32;
             if clamped > 0.0 && accumulated > 0 {
                 if let Some(inventory) = inventory
                     .as_deref_mut()
                     .filter(|_| unlocked_items[stack.item as usize])
                 {
-                    let accepting = accumulated.min(storage_capacity - inventory.get(stack.item));
+                    let room = storage_capacity.wrapping_sub(inventory.get(stack.item));
+                    let accepting = accumulated.min(room);
                     if !rules.infinite_resources {
                         inventory.add(stack.item, accepting);
                     }
-                    items_left[i] += accepting;
+                    items_left[i] = items_left[i].wrapping_add(accepting);
                     accumulator[i] -= accepting as f32;
                 } else {
                     accumulator[i] -= accumulated as f32;
                 }
             }
         }
-        self.progress = (self.progress - amount).clamp(0.0, 1.0);
+        self.progress = Mathf::clamp(self.progress - amount);
         if self.progress <= block.deconstruct_threshold || rules.infinite_resources {
             if let Some(inventory) = inventory.filter(|_| !rules.infinite_resources) {
                 for (i, stack) in block.requirements.iter().enumerate() {
-                    let target = round(
+                    let target = Mathf::round(
                         stack.amount as f32
                             * rules.build_cost_multiplier
                             * rules.deconstruct_refund_multiplier,
                     );
-                    let remaining = target - items_left[i];
+                    let remaining = target.wrapping_sub(items_left[i]);
                     if unlocked_items[stack.item as usize] {
                         inventory.add(
                             stack.item,
-                            java_clamp_int(
+                            Mathf::clamp_int(
                                 remaining,
                                 0,
-                                storage_capacity - inventory.get(stack.item),
+                                storage_capacity.wrapping_sub(inventory.get(stack.item)),
                             ),
                         );
                     }
@@ -587,8 +584,8 @@ impl ConstructRuntime {
 
     pub fn begin_construct(
         world: &mut World,
-        x: i32,
-        y: i32,
+        tile: &crate::world::TileRef,
+        construction: ContentRef,
         target: ContentRef,
         team: TeamId,
         rotation: i32,
@@ -599,37 +596,25 @@ impl ConstructRuntime {
         frame: &mut UnitFrameContext<'_, '_>,
         detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<EntityId> {
-        let size = world.resolve_block(&target).size;
-        let construction = ConstructBlock::get(world, size);
-        let id = world
-            .set_block_with_detached(
-                x,
-                y,
-                construction,
-                team,
-                rotation,
-                combat,
-                access,
-                frame,
-                detached,
-            )?
-            .unwrap();
-        let previous = if world.resolve_block(&previous).size == size {
+        world.set_block_on_tile(
+            tile, construction.clone(), team, rotation, combat, access, frame, detached,
+        )?;
+        let id = world.tile_build_ref(tile).unwrap().id();
+        let previous = if world.resolve_block(&previous).size == world.resolve_block(&construction).size {
             previous
         } else {
             world.block_ref(crate::content::Blocks::AIR)
         };
         let state = world.construction.states.get_mut(&id).unwrap();
         state.set_construct(previous, world.blocks.resolve(&target), &frame.state.rules);
-        state.prev_build = prev_build;
-        let tile = world.buildings[&id].tile_ref().clone();
-        Self::update_path(world, &tile, access, frame);
+        Self::update_path(world, world.buildings[&id].tile_ref(), access, frame);
+        world.construction.states.get_mut(&id).unwrap().prev_build = prev_build;
         Ok(id)
     }
     pub fn begin_deconstruct(
         world: &mut World,
-        x: i32,
-        y: i32,
+        tile: &crate::world::TileRef,
+        construction: ContentRef,
         previous: ContentRef,
         team: TeamId,
         rotation: i32,
@@ -640,27 +625,16 @@ impl ConstructRuntime {
         frame: &mut UnitFrameContext<'_, '_>,
         detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<EntityId> {
-        let construction = ConstructBlock::get(world, world.resolve_block(&previous).size);
-        let id = world
-            .set_block_with_detached(
-                x,
-                y,
-                construction,
-                team,
-                rotation,
-                combat,
-                access,
-                frame,
-                detached,
-            )?
-            .unwrap();
+        world.set_block_on_tile(
+            tile, construction, team, rotation, combat, access, frame, detached,
+        )?;
+        let id = world.tile_build_ref(tile).unwrap().id();
         let state = world.construction.states.get_mut(&id).unwrap();
         state.set_deconstruct(world.blocks.resolve(&previous), &frame.state.rules);
-        state.prev_build = prev_build;
+        Self::update_path(world, world.buildings[&id].tile_ref(), access, frame);
+        world.construction.states.get_mut(&id).unwrap().prev_build = prev_build;
         let build = world.buildings.get_mut(&id).unwrap();
         build.health = build.max_health * health_fraction;
-        let tile = build.tile_ref().clone();
-        Self::update_path(world, &tile, access, frame);
         Ok(id)
     }
     fn update_path(
@@ -689,17 +663,35 @@ impl ConstructRuntime {
             frame.services.net.client(),
         );
     }
-    pub fn update_one(
+    /// setConstruct/setDeconstruct must also refresh pathfinding when a live
+    /// patch changes the recipe length after placement.
+    fn refresh_requirements(
         world: &mut World,
         id: EntityId,
-        delta: f32,
-        combat: &mut CombatWorld,
+        deconstruct: bool,
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) -> std::io::Result<()> {
+    ) {
+        let state = world.construction.states.get_mut(&id).unwrap();
+        let (Some(accumulator), Some(total)) = (&state.accumulator, &state.total_accumulator) else {
+            return;
+        };
+        let block = world.blocks.resolve(&state.current);
+        let len = block.requirements.len();
+        if accumulator.len() == len && total.len() == len {
+            return;
+        }
+        if deconstruct {
+            state.set_deconstruct(block, &frame.state.rules);
+        } else {
+            state.set_construct(state.previous.clone(), block, &frame.state.rules);
+        }
+        Self::update_path(world, world.buildings[&id].tile_ref(), access, frame);
+    }
+    pub fn update_one(world: &mut World, id: EntityId, delta: f32) {
         if world.construction.states[&id].current == world.block_ref(crate::content::Blocks::AIR) {
-            world.remove_building_with_context(id, combat, access, frame, None)?;
-            return Ok(());
+            // Entity.remove drops update membership, not the tile's building.
+            world.remove_building(id);
         }
         world
             .construction
@@ -707,7 +699,6 @@ impl ConstructRuntime {
             .get_mut(&id)
             .unwrap()
             .update_tile(delta);
-        Ok(())
     }
     pub fn construct(
         world: &mut World,
@@ -723,8 +714,9 @@ impl ConstructRuntime {
         frame: &mut UnitFrameContext<'_, '_>,
         detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<bool> {
+        Self::refresh_requirements(world, id, false, access, frame);
         let team = world.buildings[&id].team;
-        let mut state = world.construction.states.remove(&id).unwrap();
+        let state = world.construction.states.get_mut(&id).unwrap();
         let block = world.blocks.resolve(&state.current);
         let inventory = core.map(|id| {
             world
@@ -745,7 +737,6 @@ impl ConstructRuntime {
             &frame.state.rules,
             over_placement_limit,
         );
-        world.construction.states.insert(id, state);
         if finished && !is_client {
             Self::finish_construct(
                 world,
@@ -775,7 +766,8 @@ impl ConstructRuntime {
         frame: &mut UnitFrameContext<'_, '_>,
         detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<bool> {
-        let mut state = world.construction.states.remove(&id).unwrap();
+        Self::refresh_requirements(world, id, true, access, frame);
+        let state = world.construction.states.get_mut(&id).unwrap();
         let block = world.blocks.resolve(&state.current);
         let inventory = core.map(|id| {
             world
@@ -795,7 +787,6 @@ impl ConstructRuntime {
             &frame.state.rules,
             unlocked_items,
         );
-        world.construction.states.insert(id, state);
         if finished {
             Self::finish_deconstruct(world, id, Some(actor.unit), combat, access, frame, detached)?;
         }
@@ -1172,12 +1163,6 @@ impl ConstructRuntime {
         )?;
         Ok(world.tile_build_ref(tile).map(|reference| reference.id()))
     }
-}
-fn round(value: f32) -> i32 {
-    (value + 0.5).floor() as i32
-}
-fn java_clamp_int(value: i32, min: i32, max: i32) -> i32 {
-    value.max(min).min(max)
 }
 fn read_f32(input: &mut impl Read) -> std::io::Result<f32> {
     let mut bytes = [0; 4];

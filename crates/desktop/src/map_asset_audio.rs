@@ -36,13 +36,13 @@ impl super::Application {
     pub(super) fn editor_audio_name_exists(&self, name: &str) -> bool {
         self.audio
             .as_ref()
-            .is_some_and(|audio| audio.editor_audio_name_exists(&format!("dp-{name}")))
+            .is_some_and(|audio| audio.borrow().editor_audio_name_exists(&format!("dp-{name}")))
     }
 
     pub(super) fn stop_editor_audio(&mut self) {
         if let Some(source) = self.ui_actions.editor_audio.current_source() {
             if let Some(audio) = &mut self.audio {
-                audio.stop_editor_audio_source(source);
+                audio.borrow_mut().stop_editor_audio_source(source);
             }
         }
     }
@@ -60,6 +60,7 @@ impl super::Application {
             .audio
             .as_mut()
             .ok_or_else(|| io::Error::other("@asset.audio.invalid"))?;
+        let mut audio = audio.borrow_mut();
         let source = audio
             .editor_audio_source(&name, key.kind == DataAssetType::Music)
             .ok_or_else(|| io::Error::other("@asset.audio.invalid"))?;
@@ -91,6 +92,7 @@ impl super::Application {
             format!("dp-{}", asset.base().name)
         };
         if let Some(audio) = &mut self.audio {
+            let mut audio = audio.borrow_mut();
             if let Some(source) = audio.editor_audio_source(&name, true) {
                 if Some(source) == self.ui_actions.editor_audio.last(DataAssetType::Music) {
                     audio.seek_editor_audio_source(source, seconds)?;
@@ -108,9 +110,9 @@ impl super::Application {
             if self
                 .audio
                 .as_ref()
-                .is_some_and(|audio| audio.editor_audio_active(source))
+                .is_some_and(|audio| audio.borrow().editor_audio_active(source))
             {
-                self.sound.keep_silent();
+                self.sound.control.borrow_mut().keep_silent();
             }
         }
     }
@@ -132,12 +134,12 @@ impl super::Application {
             let key = MapAssetKey::of(asset);
             let cache_present = base.cache_file(&self.asset_cache).is_some();
             let source = self.audio.as_ref().and_then(|audio| {
-                audio
+                audio.borrow()
                     .editor_audio_source(&format!("dp-{}", base.name), kind == DataAssetType::Music)
             });
             match source {
                 Some(source) => {
-                    let audio = self.audio.as_mut().unwrap();
+                    let mut audio = self.audio.as_ref().unwrap().borrow_mut();
                     audio.prepare_editor_audio(source)?;
                     let view = audio.editor_audio_view(source);
                     views.push(MapAudioView {

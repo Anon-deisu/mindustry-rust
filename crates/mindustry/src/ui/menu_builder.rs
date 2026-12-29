@@ -858,6 +858,7 @@ fn format_value(value: &EntryValue) -> String {
 use crate::{
     arc::{
         graphics::Color,
+        scene::ui::scroll_pane::ScrollPane,
         scene::ui::text_field::{
             TextField, TextFieldCommand, TextFieldFocusTarget, TextFieldInput, TextFieldKey,
             TextFieldStyle, next_focus,
@@ -867,7 +868,7 @@ use crate::{
     ui::{
         Bundle, Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE},
-        fonts::icon_code,
+        fonts::{icon_code, icon_font},
         styles::Drawable,
     },
 };
@@ -899,11 +900,11 @@ fn drawable_size(drawable: &Drawable, atlas: &impl MenuAssetSource, scale: f32) 
             pad: [0.0; 4],
         },
         Drawable::Icon(name) => DrawableSize {
-            min: [atlas.glyph_min_size(icon_code(name).unwrap(), FontKind::Icon) / scale; 2],
+            min: [atlas.glyph_min_size(icon_code(name).unwrap(), icon_font(name)) / scale; 2],
             pad: [0.0; 4],
         },
-        Drawable::Glyph(character) => DrawableSize {
-            min: [atlas.glyph_min_size(*character, FontKind::Icon) / scale; 2],
+        Drawable::Glyph(character, font) => DrawableSize {
+            min: [atlas.glyph_min_size(*character, *font) / scale; 2],
             pad: [0.0; 4],
         },
         Drawable::FlatDown => DrawableSize::default(),
@@ -963,10 +964,8 @@ fn resolve_image(name: &str, placeholder: Option<&str>, atlas: &impl MenuAssetSo
     if atlas.has_region(name) {
         return MenuImage::Region(atlas.region(name));
     }
-    let (icon_name, font) = name
-        .strip_suffix("Small")
-        .map_or((name, FontKind::Icon), |base| (base, FontKind::Default));
-    if let Some(character) = icon_code(icon_name) {
+    if let Some(character) = icon_code(name) {
+        let font = icon_font(name);
         return MenuImage::Icon {
             character,
             font,
@@ -1127,7 +1126,6 @@ fn slider_value(value: f32, min: f32, max: f32, step: f32) -> f32 {
     Mathf::clamp_range(steps as f32 * step, min, max)
 }
 
-#[derive(Clone, Debug)]
 struct TreeElement {
     kind: UiKey,
     properties: NodeBuilder,
@@ -1149,8 +1147,7 @@ struct TreeElement {
     background: Option<MenuImage>,
     color: Color,
     style_applied: bool,
-    scroll: [f32; 2],
-    content_size: [f32; 2],
+    pane: Option<Box<ScrollPane>>,
     checkable_style: bool,
     prepared: bool,
     style_sizes: BTreeMap<String, DrawableSize>,
@@ -1239,7 +1236,8 @@ pub struct UiTree {
     pointer: [f32; 2],
     pressed: Option<usize>,
     focused: Option<usize>,
-    scroll_drag: Option<(usize, usize, f32, f32)>,
+    pressed_pane: Option<usize>,
+    scroll_focus: Option<usize>,
     root: usize,
 }
 impl UiTree {
@@ -1254,11 +1252,14 @@ impl UiTree {
             pointer: [0.0; 2],
             pressed: None,
             focused: None,
-            scroll_drag: None,
+            pressed_pane: None,
+            scroll_focus: None,
             root: 0,
         };
         tree.root = tree.make_node(UiKey::Table, &NodeBuilder::table(), 0)?;
         tree.build_into(tree.root, &builder.entries, 0)?;
+        // Dialog.updateScrollFocus posts a request for the first pane on show.
+        tree.scroll_focus = tree.nodes.iter().position(|node| node.pane.is_some());
         Ok(tree)
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
@@ -1363,8 +1364,7 @@ impl UiTree {
             background: None,
             color,
             style_applied: false,
-            scroll: [0.0; 2],
-            content_size: [0.0; 2],
+            pane: (kind == UiKey::Pane).then(Box::default),
             checkable_style: false,
             prepared: false,
             style_sizes: BTreeMap::new(),
@@ -1383,8 +1383,13 @@ impl UiTree {
             self.wire_group(index, node);
         }
         match kind {
-            UiKey::Table | UiKey::Pane | UiKey::ButtonTable => {
+            UiKey::Table | UiKey::ButtonTable => {
                 self.build_into(index, &node.entries, context)?
+            }
+            UiKey::Pane => {
+                let inner = self.make_node(UiKey::Table, &NodeBuilder::table(), context)?;
+                self.build_into(inner, &node.entries, context)?;
+                self.nodes[index].children.push(inner);
             }
             UiKey::Stack => {
                 for entry in &node.entries {
@@ -1503,12 +1508,11 @@ impl UiTree {
         let Some(index) = self.contexts[0].ids.get(&table_id.to_owned()).copied() else {
             return Ok(false);
         };
-        if !matches!(
-            self.nodes[index].kind,
-            UiKey::Table | UiKey::Pane | UiKey::ButtonTable
-        ) {
-            return Ok(false);
-        }
+        let index = match self.nodes[index].kind {
+            UiKey::Table | UiKey::ButtonTable => index,
+            UiKey::Pane => self.nodes[index].children[0],
+            _ => return Ok(false),
+        };
         self.nodes[index].children.clear();
         // Table.clear detaches focused fields and cancels pointer focus on the old children.
         let attached = self.attached_order();
@@ -1516,7 +1520,8 @@ impl UiTree {
             self.focus_field(None);
         }
         self.pressed = self.pressed.filter(|id| attached.contains(id));
-        self.scroll_drag = self.scroll_drag.filter(|(id, ..)| attached.contains(id));
+        self.pressed_pane = self.pressed_pane.filter(|id| attached.contains(id));
+        self.scroll_focus = self.scroll_focus.filter(|id| attached.contains(id));
         let context = self.contexts.len();
         self.contexts.push(BuildContext::default());
         self.build_into(index, &builder.entries, context)?;
@@ -1570,6 +1575,9 @@ impl UiTree {
                     });
                 element.style_applied = applied_style.is_some();
                 element.style = applied_style.unwrap_or(default).into();
+                if let Some(pane) = &mut element.pane {
+                    pane.set_style(styles.get(&element.style), atlas, self.scale);
+                }
                 if element.kind == UiKey::Field {
                     let field = element
                         .field
@@ -1608,10 +1616,12 @@ impl UiTree {
                         atlas,
                     ));
                 }
-                element.background = element
-                    .properties
-                    .string(UiKey::Background)
-                    .map(|name| resolve_image(name, Some("error"), atlas));
+                if matches!(element.kind, UiKey::Table | UiKey::ButtonTable) {
+                    element.background = element
+                        .properties
+                        .string(UiKey::Background)
+                        .map(|name| resolve_image(name, Some("error"), atlas));
+                }
                 element.background_padding = match &element.background {
                     Some(MenuImage::Region(region)) => atlas.drawable_padding(&region.name),
                     _ => [0.0; 4],
@@ -1651,7 +1661,11 @@ impl UiTree {
                     rows.iter().map(|row| row.1).sum::<f32>() + margin[2] + margin[3],
                 ]
             }
-            UiKey::Table | UiKey::Pane | UiKey::ButtonTable => {
+            UiKey::Pane => {
+                let content = self.preferred(node.children[0], available, bundle, styles, metrics);
+                node.pane.as_ref().unwrap().preferred_size(content)
+            }
+            UiKey::Table | UiKey::ButtonTable => {
                 let layout = self.grid(index, available, bundle, styles, metrics);
                 let margin = node.margin().map(|value| value * s);
                 let mut size = [
@@ -1975,7 +1989,16 @@ impl UiTree {
             }
             return;
         }
-        if !matches!(kind, UiKey::Table | UiKey::Pane | UiKey::ButtonTable) {
+        if kind == UiKey::Pane {
+            let inner = self.nodes[index].children[0];
+            let content = self.preferred(inner, bounds.width, bundle, styles, metrics);
+            let pane = self.nodes[index].pane.as_mut().unwrap();
+            let widget = pane.layout(bounds, content);
+            let clip = Some(clip.map_or(pane.area, |parent| intersection(parent, pane.area)));
+            self.place(inner, widget, clip, bundle, styles, metrics);
+            return;
+        }
+        if !matches!(kind, UiKey::Table | UiKey::ButtonTable) {
             return;
         }
         let s = self.scale;
@@ -2025,32 +2048,6 @@ impl UiTree {
             return;
         }
         let mut grid = self.grid(index, area.width, bundle, styles, metrics);
-        let preferred = [
-            grid.columns.iter().sum::<f32>(),
-            grid.rows.iter().sum::<f32>(),
-        ];
-        self.nodes[index].content_size = preferred;
-        let mut area = area;
-        let mut child_clip = clip;
-        if kind == UiKey::Pane {
-            for axis in 0..2 {
-                self.nodes[index].scroll[axis] = self.nodes[index].scroll[axis].clamp(
-                    0.0,
-                    (preferred[axis] - if axis == 0 { area.width } else { area.height }).max(0.0),
-                );
-            }
-            let scroll = self.nodes[index].scroll;
-            child_clip = Some(match clip {
-                Some(clip) => intersection(clip, area),
-                None => area,
-            });
-            area = Bounds::new(
-                area.x - scroll[0],
-                area.y + area.height - preferred[1].max(area.height) + scroll[1],
-                preferred[0].max(area.width),
-                preferred[1].max(area.height),
-            );
-        }
         weight_dimensions(&mut grid.columns, &grid.column_min, area.width);
         weight_dimensions(&mut grid.rows, &grid.row_min, area.height);
         distribute(&mut grid.columns, &grid.column_expand, area.width);
@@ -2093,7 +2090,7 @@ impl UiTree {
                     align_bounds(inside, size, cell.align),
                     self.nodes[index].bounds,
                 ),
-                child_clip,
+                clip,
                 bundle,
                 styles,
                 metrics,
@@ -2250,58 +2247,50 @@ impl UiTree {
             false
         }
     }
+    pub fn act(&mut self, delta_seconds: f32) {
+        for pane in self.nodes.iter_mut().filter_map(|node| node.pane.as_mut()) {
+            pane.act(delta_seconds);
+        }
+    }
+    pub fn cancel_pointer(&mut self) {
+        self.pressed = None;
+        if let Some(index) = self.pressed_pane.take() {
+            self.nodes[index].pane.as_mut().unwrap().cancel();
+        }
+    }
     pub fn input(
         &mut self,
         event: UiInput,
         metrics: &impl TextMetrics,
         commands: &mut Vec<TextFieldCommand>,
+        scroll_x: f32,
     ) -> io::Result<Option<MenuResult>> {
         match event {
             UiInput::PointerMoved { x, y } => {
                 self.pointer = [x, y];
+                if let Some(index) = self.pressed_pane {
+                    if self.nodes[index].pane.as_mut().unwrap().drag(self.pointer) {
+                        self.pressed = None;
+                    }
+                } else if let Some(index) = self.pane_hit(self.root) {
+                    self.scroll_focus = Some(index);
+                }
                 if let Some(index) = self
                     .pressed
                     .filter(|&i| self.nodes[i].kind == UiKey::Slider)
                 {
                     self.slider_at_pointer(index);
                 }
-                if let Some((index, axis, start, offset)) = self.scroll_drag {
-                    let node = &mut self.nodes[index];
-                    let travel = if axis == 0 {
-                        node.bounds.width
-                    } else {
-                        node.bounds.height
-                    };
-                    node.scroll[axis] = (offset
-                        + (if axis == 0 { x - start } else { start - y })
-                            * node.content_size[axis]
-                            / travel)
-                        .clamp(0.0, (node.content_size[axis] - travel).max(0.0));
-                }
             }
             UiInput::PointerDown => {
                 self.pressed = self.hit(self.root);
-                if let Some(pane) = self.pane_hit(self.root) {
-                    let b = self.nodes[pane].bounds;
-                    let s = self.scale;
-                    let axis = if self.nodes[pane].content_size[1] > b.height
-                        && self.pointer[0] > b.x + b.width - 12.0 * s
-                    {
-                        Some(1)
-                    } else if self.nodes[pane].content_size[0] > b.width
-                        && self.pointer[1] < b.y + 12.0 * s
-                    {
-                        Some(0)
-                    } else {
-                        None
-                    };
-                    if let Some(axis) = axis {
-                        self.scroll_drag = Some((
-                            pane,
-                            axis,
-                            self.pointer[axis],
-                            self.nodes[pane].scroll[axis],
-                        ));
+                self.pressed_pane = self.pane_hit(self.root);
+                if let Some(index) = self.pressed_pane {
+                    self.scroll_focus = Some(index);
+                    let flick = !self.pressed.is_some_and(|id| {
+                        matches!(self.nodes[id].kind, UiKey::Field | UiKey::Slider)
+                    });
+                    if self.nodes[index].pane.as_mut().unwrap().press(self.pointer, flick) {
                         self.pressed = None;
                     }
                 }
@@ -2325,7 +2314,11 @@ impl UiTree {
                 }
             }
             UiInput::PointerUp => {
-                self.scroll_drag = None;
+                if let Some(index) = self.pressed_pane.take() {
+                    if self.nodes[index].pane.as_mut().unwrap().release(self.pointer) {
+                        self.pressed = None;
+                    }
+                }
                 let pressed = self.pressed.take();
                 if let Some(index) = pressed.filter(|&id| self.nodes[id].kind == UiKey::Slider) {
                     self.slider_at_pointer(index);
@@ -2347,10 +2340,8 @@ impl UiTree {
                 }
             }
             UiInput::Scroll { amount } => {
-                if let Some(index) = self.pane_hit(self.root) {
-                    let node = &mut self.nodes[index];
-                    node.scroll[1] = (node.scroll[1] + amount * 40.0 * self.scale)
-                        .clamp(0.0, (node.content_size[1] - node.bounds.height).max(0.0));
+                if let Some(index) = self.scroll_focus {
+                    self.nodes[index].pane.as_mut().unwrap().wheel(scroll_x, amount);
                 }
             }
             UiInput::KeyEnter
@@ -2663,33 +2654,8 @@ impl UiTree {
             self.draw_element(child, list, bundle, styles, metrics, color.a);
         }
         let node = &self.nodes[index];
-        if node.kind == UiKey::Pane {
-            for axis in 0..2 {
-                let visible = if axis == 0 { b.width } else { b.height };
-                if node.content_size[axis] <= visible {
-                    continue;
-                }
-                let key = if axis == 0 {
-                    "hScrollKnob"
-                } else {
-                    "vScrollKnob"
-                };
-                if let Some(knob) = style.drawable(key) {
-                    let length = visible * visible / node.content_size[axis];
-                    let offset = node.scroll[axis] / node.content_size[axis] * visible;
-                    let track = if axis == 0 {
-                        Bounds::new(b.x + offset, b.y, length, 8.0 * s)
-                    } else {
-                        Bounds::new(
-                            b.x + b.width - 8.0 * s,
-                            b.y + b.height - length - offset,
-                            8.0 * s,
-                            length,
-                        )
-                    };
-                    knob.draw(list, track, s, color.a);
-                }
-            }
+        if let Some(pane) = &node.pane {
+            pane.draw_bars(list, style, s, color);
         }
         if node.clip.is_some() {
             list.pop_clip();

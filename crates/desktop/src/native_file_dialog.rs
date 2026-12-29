@@ -1,6 +1,7 @@
 // Source: desktop/src/mindustry/desktop/DesktopLauncher.java (showFileChooser)
 //! Cross-platform native open/save dialogs. The application owns the worker and handles the result
 //! on its event-loop thread, as Core.app.post does in the original launcher.
+#![cfg(not(any(target_os = "android", target_os = "ios")))]
 use mindustry::ui::file_chooser::FileChooserRequest;
 use std::{
     path::{Path, PathBuf},
@@ -48,7 +49,6 @@ pub fn choose(request: &FileChooserRequest, last_directory: &Path) -> Option<Fil
         dialog = dialog.set_file_name(&request.file_name);
         vec![dialog.save_file()?]
     };
-    let files = request.native_result(files);
     let first = &files[0];
     let directory = if first.is_dir() {
         first.clone()
@@ -59,7 +59,7 @@ pub fn choose(request: &FileChooserRequest, last_directory: &Path) -> Option<Fil
             .to_owned()
     };
     Some(FileSelection {
-        files,
+        files: request.native_result(files),
         last_directory: directory,
     })
 }

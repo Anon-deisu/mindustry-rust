@@ -4,9 +4,12 @@ use super::{
     Binding, BindingValue, InputState, KeyBindings, PlaceMode, input_handler::InputHandler,
 };
 use crate::{
-    ContentId, EntityId, TilePosition,
-    arc::math::{Angles, Vec2},
-    core::{World, runtime_context::UnitFrameContext},
+    ContentId, TilePosition,
+    arc::math::{Angles, Mathf, Vec2},
+    core::{
+        Logic, World,
+        runtime_context::{RuntimeServices, UnitFrameContext},
+    },
     ctype::{ContentValue, RuntimeUnlockContext, UnlockContext},
     entities::{
         CombatWorld, UnitWorld, comp::Player, entity_pool::EntityHandle, units::BuildPlanRef,
@@ -24,7 +27,7 @@ use std::io;
 #[derive(Clone, Debug)]
 pub enum DesktopInputEvent {
     TappedBuilding(crate::world::BuildingRef),
-    ShowInventory(EntityId),
+    ShowInventory(crate::world::BuildingRef),
     HideInventory,
     LineConfirmed,
     BuildingPaused(bool),
@@ -140,40 +143,34 @@ impl DesktopInput {
         scene_has_dialog: bool,
         scene_has_mouse: bool,
         chat_shown: bool,
-        delta: f32,
         screen_size: [f32; 2],
         camera: &mut Vec2,
         cursor_world: Vec2,
-        player: &Player,
-        world: &mut World,
-        units: &mut UnitWorld,
-        state: &mut crate::game::GameState,
-        settings: &mut crate::arc::settings::Settings,
+        player_handle: &EntityHandle,
+        logic: &mut Logic,
+        services: &mut RuntimeServices<'_>,
         renderer_is_cutscene: bool,
-    ) -> bool {
-        self.validate_command_buildings(player.team, world, units, &state.rules);
-        if !self.handler.command_mode {
-            self.handler.command_rect = false;
-        }
-        if let Some(reference) = &self.handler.spectating {
-            let unit = units.resolve_ref(world, reference, None);
-            if !unit.is_valid() || unit.team != player.team {
-                self.handler.spectating = None;
-            }
-        }
-        if self.handler.logic_cutscene && !renderer_is_cutscene {
-            camera.lerp_delta(
-                self.handler.logic_cam_pan,
-                self.handler.logic_cam_speed,
+    ) -> io::Result<bool> {
+        let delta = logic.time.delta;
+        logic.with_frame(services, |world, units, combat, frame| {
+            self.handler.update(
+                player_handle,
+                world,
+                units,
+                combat,
+                frame,
+                camera,
+                chat_shown,
+                renderer_is_cutscene,
                 delta,
-            );
-        } else {
-            self.handler.logic_cutscene_zoom = -1.0;
-        }
+            )
+        })?;
+        let player = logic.players.resolve_handle(player_handle);
+        let world = &mut logic.world;
+        let units = &mut logic.units;
+        let state = &mut logic.state;
+        let settings = &mut *services.settings;
         // InputHandler.update and DesktopInput.update each query the predicates.
-        if self.handler.locked(renderer_is_cutscene) {
-            self.handler.block = None;
-        }
         let locked = self.handler.locked(renderer_is_cutscene);
         let mut pan_camera = false;
         let speed = if input.down(bindings, Binding::Boost) {
@@ -298,7 +295,7 @@ impl DesktopInput {
                 (Some(command), Some(boost)) if command == boost
             );
         if !locked
-            && self.handler.block.is_none()
+            && !self.handler.is_placing()
             && !scene_has_field
             && !scene_has_dialog
             && !boost_conflict
@@ -311,7 +308,7 @@ impl DesktopInput {
         } else {
             self.handler.command_mode = false;
         }
-        locked
+        Ok(locked)
     }
 
     fn release(input: &InputState, bindings: &KeyBindings, binding: Binding) -> bool {
@@ -374,23 +371,6 @@ impl DesktopInput {
         config: &mut BlockConfigFragment,
         mut unlocked_event: impl FnMut(ContentValue),
     ) -> io::Result<Vec<DesktopInputEvent>> {
-        if frame.state.is_menu() {
-            self.update_state(frame.state);
-        }
-        let player = frame.players.resolve_handle_mut(player_handle);
-        self.handler.item_deposit_cooldown -= delta / 60.0;
-        self.handler.sync_plans(player, world, units);
-        if player.dead(world, units) {
-            self.handler.dropping_item = false;
-        }
-        if player.is_builder(world, units) {
-            player.unit_mut(world, units).unwrap().update_building = self.handler.is_building;
-        }
-        player.selected_block = self.handler.block.clone();
-        player.selected_rotation = self.handler.rotation;
-        self.handler.was_shooting = player.shooting;
-        self.handler
-            .update_controlled_unit(player_handle, world, units, combat, frame, delta)?;
         if !mouse_captured
             && !locked
             && frame.state.rules.possession_allowed
@@ -462,10 +442,13 @@ impl DesktopInput {
                             self.camera_target.y - player.y,
                         )
                         .limit(speed);
-                    if (player.x - self.camera_target.x).powi(2)
-                        + (player.y - self.camera_target.y).powi(2)
-                        <= 225.0
-                    {
+                    if Mathf::within(
+                        player.x,
+                        player.y,
+                        self.camera_target.x,
+                        self.camera_target.y,
+                        15.0,
+                    ) {
                         movement.set(0.0, 0.0);
                         unit.vel.approach(
                             Vec2::new(0.0, 0.0),
@@ -473,16 +456,15 @@ impl DesktopInput {
                         );
                     }
                 } else if input.down(bindings, Binding::MouseMove) {
+                    let scale = 1.0 / 25.0 * speed;
                     movement
                         .add_xy(
-                            (cursor_world.x - player.x) / 25.0 * speed,
-                            (cursor_world.y - player.y) / 25.0 * speed,
+                            (cursor_world.x - player.x) * scale,
+                            (cursor_world.y - player.y) * scale,
                         )
                         .limit(speed);
                 }
-                let boosted = definition.constructor
-                    == crate::type_::unit_type::UnitEntityKind::Mech
-                    && unit.is_flying();
+                let boosted = unit.is_mech && unit.is_flying();
                 let angle = if definition.omni_movement
                     && player.shooting
                     && definition.has_weapons()
@@ -906,7 +888,7 @@ impl DesktopInput {
                 }
                 // DesktopInput captures the drag direction before adding this tick's
                 // manual rotation. The override remains active until leaving placement.
-                if self.mode == PlaceMode::Placing && self.handler.block.is_some() {
+                if self.mode == PlaceMode::Placing && self.handler.is_placing() {
                     if !self.handler.override_line_rotation
                         && !input.down(bindings, Binding::DiagonalPlacement)
                         && (self.select_x != self.cursor_x || self.select_y != self.cursor_y)
@@ -926,16 +908,6 @@ impl DesktopInput {
                 if Self::release(input, bindings, Binding::Select)
                     || Self::release(input, bindings, Binding::BreakBlock)
                 {
-                    // Keep the mode and drag bounds before the release phase
-                    // clears them below.  The desktop deconstruction path also
-                    // removes this team's pending rebuild plans; those plans
-                    // must be removed with the same rectangle as the local
-                    // queue, before any schematic is reapplied.
-                    let was_breaking = self.mode == PlaceMode::Breaking;
-                    let released_select_x = self.select_x;
-                    let released_select_y = self.select_y;
-                    let released_cursor_x = self.cursor_x;
-                    let released_cursor_y = self.cursor_y;
                     if Self::release(input, bindings, Binding::BreakBlock)
                         && input.down(bindings, Binding::SchematicSelect)
                         && self.mode == PlaceMode::Breaking
@@ -949,72 +921,59 @@ impl DesktopInput {
                         self.schem_x = -1;
                         self.schem_y = -1;
                     }
-                    match self.mode {
-                        PlaceMode::Placing => {
-                            self.handler.flush_plans(
-                                &self.handler.line_plans,
-                                input.down(bindings, Binding::Boost),
-                                player,
-                                world,
-                                units,
-                                environment,
-                            );
-                            self.handler.line_plans.clear();
-                            events.push(DesktopInputEvent::LineConfirmed);
-                        }
-                        PlaceMode::Breaking => {
-                            self.handler.remove_selection_with_max(
-                                self.select_x,
-                                self.select_y,
-                                self.cursor_x,
-                                self.cursor_y,
-                                player,
-                                world,
-                                units,
-                                environment,
-                                if input.down(bindings, Binding::SchematicSelect) {
-                                    Self::MAX_SCHEMATIC_SIZE
-                                } else {
-                                    InputHandler::MAX_LENGTH
-                                },
-                            );
-                            if let Some(schematic) = self.last_schematic.take() {
-                                self.use_schematic(
-                                    &schematic,
-                                    cursor_world,
-                                    world,
-                                    environment,
-                                    unlocks.is_client(),
-                                    true,
-                                );
-                            }
-                        }
-                        _ => {}
+                    if self.mode == PlaceMode::Placing && self.handler.is_placing() {
+                        self.handler.flush_plans(
+                            &self.handler.line_plans,
+                            input.down(bindings, Binding::Boost),
+                            player,
+                            world,
+                            units,
+                            environment,
+                        );
+                        self.handler.line_plans.clear();
+                        events.push(DesktopInputEvent::LineConfirmed);
                     }
-                    self.mode = PlaceMode::None;
-                    self.select_x = -1;
-                    self.select_y = -1;
-                    player.shooting = false;
-                    let building = world
-                        .build_world(cursor_world.x, cursor_world.y)
-                        .map(|building| building.id);
-                    let paused = environment.state.is_paused();
-                    let player_team = player.team;
-                    // No query view survives while transfer handlers synchronously
-                    // dispatch events that can mutate GameState or Settings.
+                    // deletePlans and item transfers can synchronously mutate
+                    // game state, so neither query may outlive this phase.
                     drop(unlock_context);
                     drop(build_environment);
-                    if was_breaking {
-                        self.handler.remove_team_plans(
-                            released_select_x,
-                            released_select_y,
-                            released_cursor_x,
-                            released_cursor_y,
-                            player_team,
-                            frame.state,
+                    if self.mode == PlaceMode::Breaking {
+                        self.handler.remove_selection(
+                            (self.select_x, self.select_y),
+                            (self.cursor_x, self.cursor_y),
+                            false,
+                            if input.down(bindings, Binding::SchematicSelect) {
+                                Self::MAX_SCHEMATIC_SIZE
+                            } else {
+                                InputHandler::MAX_LENGTH
+                            },
+                            player_handle,
                             world,
-                        );
+                            units,
+                            combat,
+                            frame,
+                        )?;
+                        if let Some(schematic) = self.last_schematic.take() {
+                            self.use_schematic(
+                                &schematic,
+                                cursor_world,
+                                world,
+                                &BuildEnvironment {
+                                    state: frame.state,
+                                    fog: frame.fog,
+                                    visibility,
+                                    advanced_launch_pad_unlocked,
+                                    sun_id,
+                                },
+                                units.network_client,
+                                true,
+                            );
+                        }
                     }
+                    self.select_x = -1;
+                    self.select_y = -1;
+                    let building = world.build(self.cursor_x, self.cursor_y).map(|build| build.id);
+                    let paused = frame.state.is_paused();
                     self.handler.try_drop_items(
                         building,
                         cursor_world.x,
@@ -1075,6 +1034,10 @@ impl DesktopInput {
                             config.plan_config.hide();
                         }
                     }
+                    self.mode = PlaceMode::None;
+                }
+                if !self.handler.is_placing() && self.mode == PlaceMode::Placing {
+                    self.mode = PlaceMode::None;
                 }
             }
         }
@@ -1090,20 +1053,8 @@ impl DesktopInput {
                 .dead(world, units)
         {
             let player = frame.players.resolve_handle_mut(player_handle);
-            if player.shooting {
-                let unit = player.unit(world, units).unwrap();
-                let definition = units.unit_type(unit.type_id);
-                if self.handler.block.is_some()
-                    || self.handler.dropping_item
-                    || unit.actively_building(
-                        definition, world, &frame.state.rules, frame.state.is_editor(),
-                    )
-                    || (unit.is_mech && unit.is_flying())
-                    || unit.mine_tile.is_some()
-                    || self.handler.command_mode
-                {
-                    player.shooting = false;
-                }
+            if player.shooting && !self.handler.can_shoot(player, world, units, frame.state) {
+                player.shooting = false;
             }
             let rotation = input.axis_tap(bindings, Binding::Rotate) as i32;
             if rotation != 0 && !input.down(bindings, Binding::DiagonalPlacement) {
@@ -1138,7 +1089,6 @@ impl DesktopInput {
         if !locked
             && !scene_has_dialog
             && !scene_has_field
-            && !mouse_captured
             && !frame
                 .players
                 .resolve_handle(player_handle)
@@ -1199,7 +1149,7 @@ impl DesktopInput {
             }
         }
         let player = frame.players.resolve_handle_mut(player_handle);
-        if self.handler.block.is_none() {
+        if !self.handler.is_placing() {
             self.handler.line_plans.clear();
         }
         if scene_has_dialog {
@@ -1253,22 +1203,16 @@ impl DesktopInput {
         Ok(())
     }
 
-    /// Mirrors DesktopInput.updateState's menu transition.  Hosts that do not
-    /// route a full UI reset still get the same placement state cleanup.
+    /// Control.update invokes this even when the game-only update is skipped.
     pub fn update_state(&mut self, state: &crate::game::GameState) {
         self.handler.update_state(state);
         if state.is_menu() {
             self.last_schematic = None;
             self.handler.dropping_item = false;
             self.mode = PlaceMode::None;
-            self.handler.block = None;
+            *self.handler.block_mut() = None;
             self.selected_plan = None;
             self.handler.select_plans.clear();
-            self.handler.line_plans.clear();
-            self.select_x = -1;
-            self.select_y = -1;
-            self.schem_x = -1;
-            self.schem_y = -1;
         }
     }
     fn shoot_or_mine(

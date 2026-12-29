@@ -58,7 +58,7 @@ impl DrawBehavior for DrawCells {
                 if fin > 0.0 {
                     d.color = self.particle_color_from;
                     d.color.lerp(self.particle_color_to, ca);
-                    d.color.a = c.warmup;
+                    d.alpha(c.warmup);
                     fill_circle(d, c.building.x + x, c.building.y + y, fslope * self.radius);
                 }
             }

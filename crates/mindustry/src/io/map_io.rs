@@ -2,6 +2,8 @@
 // Source: core/src/mindustry/io/SaveVersion.java (readMap)
 // Source: core/src/mindustry/io/versions/LegacySaveVersion.java
 // Source: core/src/mindustry/io/versions/ShortChunkSaveVersion.java
+// Source: core/src/mindustry/editor/MapEditor.java (Context.create)
+// Source: core/src/mindustry/mod/DataPatcher.java (warn)
 use super::{
     data::Reads,
     save_io,
@@ -9,6 +11,7 @@ use super::{
 };
 use crate::{
     ContentId,
+    arc::util::strings::parse_int,
     content::{Blocks, ContentRegistry},
     core::{World, runtime_context::UnitFrameContext},
     ctype::ContentType,
@@ -34,8 +37,8 @@ pub fn is_image(file: &Path) -> bool {
 pub fn create_map(file: &Path, custom: bool, current_build: i32) -> io::Result<Map> {
     let (version, tags) = save_io::read_metadata(&mut save_io::get_stream(file)?)?;
     // Arc StringMap.getInt returns zero when absent or malformed.
-    let width = tags.get("width").and_then(|s| s.parse().ok()).unwrap_or(0);
-    let height = tags.get("height").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let width = parse_int(tags.get("width").map_or("", String::as_str), 0);
+    let height = parse_int(tags.get("height").map_or("", String::as_str), 0);
     Ok(Map::new(
         file.to_owned(),
         width,
@@ -147,7 +150,7 @@ fn info(
     registry: &ContentRegistry,
 ) -> io::Result<Map> {
     let tags = document.metadata()?;
-    let build = tags.get("build").and_then(|s| s.parse().ok()).unwrap_or(0);
+    let build = parse_int(tags.get("build").map_or("", String::as_str), 0);
     let mut map = Map::new(
         file.to_owned(),
         stored.tiles.width,
@@ -377,7 +380,7 @@ pub fn load_map(
 ) -> io::Result<Map> {
     load_map_with(file, world, registry, None, combat, access, frame)
 }
-/// FilterContext supplies its post-load work here; editor loads pass no hook.
+/// Standalone tile reader. Full game and editor loads run through SaveRuntime.
 pub fn load_map_with(
     file: &Path,
     world: &mut World,
@@ -575,6 +578,9 @@ pub(super) fn apply_loaded_patches(
         None => state.load(assets, &mut patch_context, cache, None),
     }
     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    for warning in &report.warnings {
+        crate::arc::util::log::warn!("[ContentPatcher] {warning}");
+    }
     if !report.unimplemented.is_empty() {
         match runtime.as_mut() {
             Some(backend) => state.unload(&mut patch_context, Some(&mut **backend)),
@@ -589,10 +595,10 @@ pub(super) fn apply_loaded_patches(
     Ok(())
 }
 
-/// SaveReadState's map-to-entities phase retains only mapper, clock and object
-/// identities. Rules and unit content are borrowed after each synchronous created().
+/// WorldContext.create selects the tile class before any setBlock/created callback.
 pub struct MapReadState<'a> {
     pub header: &'a ContentHeader,
+    pub tile_kind: crate::world::tile::TileKind,
     pub time: f32,
     pub read_buildings: &'a mut Vec<crate::world::building_ref::BuildingRef>,
 }
@@ -733,12 +739,14 @@ pub fn install_stored_map(
     }
     world.resize(stored.tiles.width, stored.tiles.height);
     let result = (|| -> io::Result<()> {
+        let tile_kind = entities.as_ref().map_or(crate::world::tile::TileKind::Normal, |c| c.tile_kind);
         for (index, tile) in stored.tiles.iter().enumerate() {
             world.create_map_tile(
                 index,
                 resolve_floor(header, registry, tile.floor),
                 resolve_block(header, registry, tile.overlay),
             );
+            world.tiles.geti_mut(index).kind = tile_kind;
         }
         for (index, tile) in stored.tiles.iter().enumerate() {
             let block = resolve_block(header, registry, tile.block);

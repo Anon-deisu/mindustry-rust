@@ -27,13 +27,14 @@ pub mod sap_bullet_type;
 pub mod shrapnel_bullet_type;
 pub mod space_liquid_bullet_type;
 pub use crate::entities::comp::bullet_comp::{
-    Bullet, BulletBuilding, BulletContext, BulletOwner, BulletTarget, BulletTile, StickyTarget,
+    Bullet, BulletBuilding, BulletContext, BulletOwner, BulletPositionData, BulletTarget,
+    BulletTargetRef, BulletTile, StickyTarget,
 };
 pub use artillery_bullet_type::ArtilleryBulletType;
 pub use basic_bullet_type::BasicBulletType;
 pub use bomb_bullet_type::BombBulletType;
 pub use bullet_definition::BulletDefinition;
-pub use bullet_type::{BulletType, Fragment};
+pub use bullet_type::BulletType;
 pub use continuous_bullet_type::ContinuousBulletType;
 pub use continuous_flame_bullet_type::ContinuousFlameBulletType;
 pub use continuous_laser_bullet_type::ContinuousLaserBulletType;

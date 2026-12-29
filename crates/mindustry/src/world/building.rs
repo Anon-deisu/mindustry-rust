@@ -166,7 +166,7 @@ impl Building {
     }
     pub fn bind_tile_ref(&mut self, tile: super::TileRef) {
         self.tile = tile.pos();
-        self.reference.set_pos(self.tile);
+        self.reference.bind_tile(&tile);
         self.tile_reference = Some(tile);
     }
     pub fn pos(&self) -> TilePosition {

@@ -1,7 +1,8 @@
 // Source: core/src/mindustry/ui/dialogs/AdminsDialog.java
-use super::network_widgets::DialogFrame;
+use super::{network_widgets::DialogFrame, settings_menu_dialog::SettingsScroll};
 use crate::{
-    graphics::draw::DrawList,
+    graphics::draw::{DrawList, FontKind, align},
+    graphics::Pal,
     net::administration::{Administration, PlayerInfo},
     ui::{
         Bundle, Styles, UiInput,
@@ -32,7 +33,7 @@ pub struct AdminsDialog {
     pub(crate) banned: bool,
     frame: DialogFrame,
     rows: Vec<PlayerInfo>,
-    scroll: f32,
+    scroll: SettingsScroll,
     confirm: Option<(String, String)>,
     pending: bool,
     error: Option<String>,
@@ -44,7 +45,7 @@ impl Default for AdminsDialog {
             banned: false,
             frame: DialogFrame::default(),
             rows: Vec::new(),
-            scroll: 0.0,
+            scroll: SettingsScroll::default(),
             confirm: None,
             pending: false,
             error: None,
@@ -54,7 +55,8 @@ impl Default for AdminsDialog {
 impl AdminsDialog {
     pub fn show(&mut self) {
         self.shown = true;
-        self.scroll = 0.0;
+        self.scroll = SettingsScroll::default();
+        self.frame.pressed = None;
         self.confirm = None;
         self.error = None;
     }
@@ -72,7 +74,7 @@ impl AdminsDialog {
         self.pending = false;
         self.confirm = None;
         self.error = None;
-        self.scroll = 0.0;
+        self.scroll = SettingsScroll::default();
         self.sync(admins);
     }
     pub fn operation_failed(&mut self, message: String) {
@@ -81,31 +83,54 @@ impl AdminsDialog {
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
+        self.scroll.resize(self.pane(), self.content_height());
+    }
+    fn content_height(&self) -> f32 {
+        self.rows.len() as f32 * 80.0 * self.frame.scale
     }
     fn pane(&self) -> Bounds {
-        self.frame.center(
-            400.0,
-            (self.frame.height / self.frame.scale - 180.0).min(640.0),
-        )
+        let s = self.frame.scale;
+        let available = self.frame.height - 154.0 * s;
+        let content = self.content_height();
+        let width = if content > available { 400.0 + SettingsScroll::WIDTH } else { 400.0 };
+        let mut pane = self.frame.center(width, content.max(40.0 * s).min(available) / s);
+        pane.y += 5.0 * s;
+        pane
     }
     fn row(&self, index: usize) -> Bounds {
         let pane = self.pane();
+        let height = self.content_height();
         Bounds::new(
             pane.x,
-            pane.y + pane.height + self.scroll - (index + 1) as f32 * 80.0 * self.frame.scale,
-            pane.width,
+            pane.y + pane.height + self.scroll.offset(pane, height)
+                - (index + 1) as f32 * 80.0 * self.frame.scale,
+            SettingsScroll::content_width(pane, height, self.frame.scale),
             80.0 * self.frame.scale,
+        )
+    }
+    fn confirmation(&self) -> Bounds {
+        self.frame.center(536.0, 230.0)
+    }
+    fn confirm_button(&self, index: usize) -> Bounds {
+        let p = self.confirmation();
+        let s = self.frame.scale;
+        let cell = (204.0 * s).min((p.width - 16.0 * s) / 2.0);
+        Bounds::new(
+            p.x + p.width / 2.0 + (index as f32 - 1.0) * cell + 2.0 * s,
+            p.y + 10.0 * s,
+            cell - 4.0 * s,
+            54.0 * s,
         )
     }
     fn buttons(&self) -> Vec<(usize, Bounds, bool)> {
         if self.confirm.is_some() {
             return vec![
-                (1, self.frame.footer(0, 2), !self.pending),
-                (2, self.frame.footer(1, 2), !self.pending),
+                (1, self.confirm_button(0), !self.pending),
+                (2, self.confirm_button(1), !self.pending),
             ];
         }
         let pane = self.pane();
-        let mut values = vec![(0, self.frame.footer(0, 1), true)];
+        let mut values = vec![(0, self.frame.close_button(), true)];
         for index in 0..self.rows.len() {
             let row = self.row(index);
             if row.y < pane.y + pane.height && row.y + row.height > pane.y {
@@ -133,10 +158,25 @@ impl AdminsDialog {
         }]
     }
     pub fn input(&mut self, event: UiInput, _bundle: &Bundle) -> Vec<AdministrationCommand> {
+        let pane = self.pane();
+        let content = self.content_height();
         match event {
-            UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
-            UiInput::PointerDown => self.frame.pressed = self.frame.hits(self.buttons()),
+            UiInput::PointerMoved { x, y } => {
+                if self.scroll.drag(self.frame.pointer, [x, y], pane, content, self.frame.scale) {
+                    self.frame.pressed = None;
+                }
+                self.frame.pointer = [x, y];
+            }
+            UiInput::PointerDown => {
+                self.frame.pressed = self.frame.hits(self.buttons());
+                if self.confirm.is_none()
+                    && self.scroll.press(self.frame.pointer, pane, content, self.frame.scale)
+                {
+                    self.frame.pressed = None;
+                }
+            }
             UiInput::PointerUp => {
+                self.scroll.release();
                 let pressed = self.frame.pressed.take();
                 if let Some(hit) = self
                     .frame
@@ -161,11 +201,7 @@ impl AdminsDialog {
             }
             UiInput::KeyEnter if self.confirm.is_some() && !self.pending => return self.accept(),
             UiInput::Scroll { amount } if self.confirm.is_none() => {
-                self.scroll = (self.scroll + amount * 40.0 * self.frame.scale).clamp(
-                    0.0,
-                    (self.rows.len() as f32 * 80.0 * self.frame.scale - self.pane().height)
-                        .max(0.0),
-                );
+                self.scroll.wheel(amount, pane, content);
             }
             _ => {}
         }
@@ -176,42 +212,15 @@ impl AdminsDialog {
             list,
             bundle,
             styles,
-            if self.confirm.is_some() {
-                "@confirm"
-            } else if self.banned {
+            if self.banned {
                 "@server.bans"
             } else {
                 "@server.admins"
             },
         );
         let pane = self.pane();
-        if let Some((_, name)) = &self.confirm {
-            let message = if self.banned {
-                bundle.resolve("@confirmunban").into()
-            } else {
-                bundle.format("confirmunadmin", &[name])
-            };
-            self.frame
-                .message(list, &message, self.frame.center(500.0, 100.0));
-            self.frame.button(
-                list,
-                bundle,
-                styles,
-                1,
-                self.frame.footer(0, 2),
-                "@cancel",
-                !self.pending,
-            );
-            self.frame.button(
-                list,
-                bundle,
-                styles,
-                2,
-                self.frame.footer(1, 2),
-                "@ok",
-                !self.pending,
-            );
-        } else {
+        let s = self.frame.scale;
+        {
             list.push_clip(pane.rect());
             if self.rows.is_empty() {
                 self.frame.message(
@@ -236,16 +245,13 @@ impl AdminsDialog {
                 } else {
                     format!("[lightgray]{}", info.last_name)
                 };
-                self.frame.label(
-                    list,
-                    bundle,
-                    &label,
-                    Bounds::new(
-                        row.x + 14.0 * self.frame.scale,
-                        row.y + 14.0 * self.frame.scale,
-                        row.width - row.height - 24.0 * self.frame.scale,
-                        row.height - 28.0 * self.frame.scale,
-                    ),
+                list.text_wrapped(
+                    label,
+                    [row.x + 14.0 * s, row.y + row.height / 2.0],
+                    row.width - row.height - 24.0 * s,
+                    s,
+                    align::LEFT,
+                    FontKind::Default,
                 );
                 self.frame.icon_button(
                     list,
@@ -264,15 +270,54 @@ impl AdminsDialog {
                 );
             }
             list.pop_clip();
-            self.frame.button(
+            self.scroll.draw(list, styles, pane, self.content_height(), s);
+            self.frame.text_button(
                 list,
                 bundle,
                 styles,
                 0,
-                self.frame.footer(0, 1),
+                self.frame.close_button(),
                 "@back",
+                Some("left"),
                 true,
             );
+        }
+        if let Some((_, name)) = &self.confirm {
+            let message = if self.banned {
+                bundle.resolve("@confirmunban").into()
+            } else {
+                bundle.format("confirmunadmin", &[name])
+            };
+            let p = self.confirmation();
+            let dialog = styles.get("defaultDialog");
+            dialog.drawable("stageBackground").unwrap().draw(
+                list,
+                Bounds::new(0.0, 0.0, self.frame.width, self.frame.height),
+                s,
+                1.0,
+            );
+            dialog.drawable("background").unwrap().draw(list, p, s, 1.0);
+            list.color = Pal::ACCENT;
+            list.text(
+                bundle.resolve("@confirm"),
+                [p.x + p.width / 2.0, p.y + p.height - 26.0 * s],
+                s,
+                0.0,
+                align::CENTER,
+                FontKind::Default,
+            );
+            list.rect(p.x + 10.0 * s, p.y + p.height - 50.0 * s, p.width - 20.0 * s, 3.0 * s);
+            self.frame.message(
+                list,
+                &message,
+                Bounds::new(p.x + 18.0 * s, p.y + 68.0 * s, p.width - 36.0 * s, p.height - 122.0 * s),
+            );
+            for (index, (text, icon)) in [("@cancel", "cancel"), ("@ok", "ok")].into_iter().enumerate() {
+                self.frame.text_button(
+                    list, bundle, styles, index + 1, self.confirm_button(index), text,
+                    Some(icon), !self.pending,
+                );
+            }
         }
         if let Some(error) = &self.error {
             self.frame.label(

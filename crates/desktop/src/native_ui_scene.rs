@@ -12,14 +12,14 @@
 
 use super::Application;
 use mindustry::{
-    arc::{graphics::Color, math::Mat},
+    arc::math::Mat,
     core::Logic,
     ctype::{ContentType, UnlockableContent},
     entities::abilities::Ability,
-    game::{Schematic, SchematicHandle, event_type::Trigger},
+    game::{SchematicHandle, event_type::Trigger},
     graphics::{
         Layer, Pal,
-        draw::{BlendMode, DrawCommand, DrawList, Primitive, TextureRegion},
+        draw::{BlendMode, DrawList, TextureRegion},
         g3d::{PlanetRenderer, PlanetScene},
         schematic_renderer::PlanRenderOptions,
     },
@@ -29,7 +29,6 @@ use mindustry::{
         dialogs::{
             load_dialog::{SaveDialogCommand, SaveDialogKind},
             research_dialog::CampaignView,
-            restart_dialog::RestartView,
             schematic_tags::SchematicIconTag,
             schematics_dialog::{SchematicCatalog, SchematicContext, SchematicDetails},
         },
@@ -41,21 +40,6 @@ use mindustry::{
 use std::{collections::HashMap, error::Error, io, rc::Rc};
 
 type ContextInput = (Vec<UiAction>, Vec<(SaveDialogKind, SaveDialogCommand)>);
-
-/// SchematicImage calls this inside its clip. Resolve its canonical handle and GPU
-/// texture after text layout releases the renderer's font borrow, then insert at
-/// the original submission position. Only previews actually drawn are requested.
-struct PreviewSubmission {
-    index: usize,
-    schematic: SchematicHandle,
-    bounds: Bounds,
-    z: f32,
-    color: Color,
-    mix: Color,
-    blend: BlendMode,
-    transform: Mat,
-    scale: [f32; 2],
-}
 
 impl Application {
     /// Refreshes the native player list from the canonical logic player group.
@@ -101,12 +85,52 @@ impl Application {
         }
     }
 
+    fn resume_content_pointer(&mut self) {
+        // Removing the covering dialog re-enters the underlying image at the
+        // current pointer, not the image hovered when the dialog opened.
+        if self.ui.mod_content.shown {
+            self.ui.mod_content.resume_pointer(self.input.pointer);
+        } else if self.ui.database.shown {
+            self.ui.database.resume_pointer(self.input.pointer);
+        }
+    }
+
     pub(super) fn input_context_ui(&mut self, event: UiInput) -> io::Result<Option<ContextInput>> {
         if let Some(actions) = self.ui.input_overlays(
             &event,
             self.native.as_ref().unwrap().renderer.font_metrics(),
+            self.input.scroll_event_x,
         )? {
             return Ok(Some((actions, Vec::new())));
+        }
+        if let Some(chooser) = &mut self.ui.file_chooser {
+            let (actions, selected) = chooser.input(
+                event,
+                &mut self.ui.settings.settings,
+                self.native.as_ref().unwrap().renderer.font_metrics(),
+                self.input.scroll_event_x,
+            )?;
+            if !chooser.shown {
+                self.ui.file_chooser = None;
+                self.platform_file_result(Ok(selected.into_iter().collect()))?;
+            }
+            return Ok(Some((actions, Vec::new())));
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if self.workshop.dialog.is_some() {
+            return Ok(Some((self.input_workshop(event), Vec::new())));
+        }
+        if self.ui.chat.shown && !self.ui.menu.visible && !self.ui.has_dialog() {
+            let renderer = &self.native.as_ref().unwrap().renderer;
+            if let Some(commands) = self.ui.chat.input(
+                &event,
+                self.input.pointer,
+                renderer.font_metrics(),
+                renderer.content_icons(),
+            ) {
+                let actions = commands.into_iter().map(UiAction::TextFieldCommand).collect();
+                return Ok(Some((actions, Vec::new())));
+            }
         }
         if self.ui.controls.shown {
             let renderer = &self.native.as_ref().unwrap().renderer;
@@ -189,7 +213,7 @@ impl Application {
         // editor settings, building message/color editors), not a second scene.
         if self.ui.content_info.shown
             || self.ui.campaign_complete.shown
-            || self.ui.full_text.shown
+            || self.ui.full_text.visible()
             || self.ui.player_palette.shown
             || self.ui.building_color.shown
             || self.ui.canvas.shown
@@ -200,23 +224,29 @@ impl Application {
             || self.ui.save_dialog.shown
         {
             let content_was_shown = self.ui.content_info.shown;
+            if content_was_shown {
+                if matches!(&event, UiInput::KeyBindingEvent(_)) {
+                    // ContentInfoDialog posts hide after this frame's placement
+                    // shortcuts have seen the covering dialog.
+                    self.post_native(|app| {
+                        app.ui.content_info.shown = false;
+                        app.resume_content_pointer();
+                        Ok(())
+                    });
+                    return Ok(Some((Vec::new(), Vec::new())));
+                }
+                if matches!(&event, UiInput::Scroll { .. }) {
+                    self.ui.content_info.scroll_horizontal(self.input.scroll_event_x);
+                }
+            }
             let result = self.ui.input_game_with_saves(
                 event,
                 &mut self.logic,
                 &self.saves,
                 self.native.as_ref().unwrap().renderer.font_metrics(),
             )?;
-            if content_was_shown
-                && !self.ui.content_info.shown
-                && (self.ui.database.shown || self.ui.mod_content.shown)
-            {
-                // The covering dialog was removed: Arc's scene hit test re-enters
-                // the underlying image at the current pointer, not its old hover.
-                if self.ui.mod_content.shown {
-                    self.ui.mod_content.resume_pointer(self.input.pointer);
-                } else {
-                    self.ui.database.resume_pointer(self.input.pointer);
-                }
+            if content_was_shown && !self.ui.content_info.shown {
+                self.resume_content_pointer();
             }
             return Ok(Some(result));
         }
@@ -294,25 +324,18 @@ impl Application {
             return Ok(Some((actions, Vec::new())));
         }
         if self.ui.restart.shown {
-            let high_score = self.campaign_high_score();
-            let view = RestartView {
-                state: &self.logic.state,
-                saves: &self.saves,
-                planets: &self.planets,
-                presets: &self.sector_presets,
-                network_client: self.net.client(),
-                high_score,
-            };
             return Ok(Some((
                 self.ui.input_restart(
                     event,
-                    &view,
                     self.native.as_ref().unwrap().renderer.font_metrics(),
                 ),
                 Vec::new(),
             )));
         }
         if self.ui.planet_dialog.loadouts.shown {
+            if matches!(&event, UiInput::Scroll { .. }) {
+                self.ui.planet_dialog.loadouts.scroll_horizontal(self.input.scroll_event_x);
+            }
             let context = LaunchUiContext {
                 logic: &self.logic,
                 planets: &self.planets,
@@ -340,15 +363,21 @@ impl Application {
                     &self.sector_presets,
                     &self.tech_tree,
                     self.native.as_ref().unwrap().renderer.font_metrics(),
+                    self.input.pressed(mindustry::input::Key::ShiftLeft)
+                        || self.input.pressed(mindustry::input::Key::ShiftRight),
                 )?,
                 Vec::new(),
             )));
         }
         if self.ui.schematics.shown {
-            let clipboard_available = self
-                .clipboard_text()
-                .map_err(|error| io::Error::other(error.to_string()))?
-                .is_some_and(|text| text.starts_with("bXNjaA"));
+            if matches!(&event, UiInput::Scroll { .. }) {
+                self.ui.schematics.scroll_horizontal(self.input.scroll_event_x);
+            }
+            let clipboard_available = self.ui.schematics.importing()
+                && self
+                    .clipboard_text()
+                    .map_err(|error| io::Error::other(error.to_string()))?
+                    .is_some_and(|text| text.starts_with("bXNjaA"));
             let icons = self.schematic_content_tags();
             let context = self.schematic_ui_context(clipboard_available);
             let catalog = SchematicCatalog {
@@ -362,7 +391,7 @@ impl Application {
                     &catalog,
                     context,
                     self.native.as_ref().unwrap().renderer.font_metrics(),
-                ),
+                )?,
                 Vec::new(),
             )));
         }
@@ -476,8 +505,8 @@ impl Application {
                 return Ok(Some((actions, Vec::new())));
             }
             if self.ui.editor.info_rules.shown {
-                self.input_editor_info_rules(event)?;
-                return Ok(Some((Vec::new(), Vec::new())));
+                let actions = self.input_editor_info_rules(event)?;
+                return Ok(Some((actions, Vec::new())));
             }
             if self.ui.editor.info_generate.shown {
                 self.input_editor_info_generate(event)?;
@@ -595,7 +624,11 @@ impl Application {
             }
             if self.ui.custom.play.shown {
                 return Ok(Some((
-                    self.ui.input_game(event, &mut self.logic),
+                    self.ui.input_game(
+                        event,
+                        &mut self.logic,
+                        self.native.as_ref().unwrap().renderer.font_metrics(),
+                    )?,
                     Vec::new(),
                 )));
             }
@@ -642,6 +675,7 @@ impl Application {
     /// Returns true only when the planet scene has already been presented. The
     /// caller then swaps without running the world renderer's clearing pass.
     pub(super) fn draw_context_ui(&mut self, delta_ticks: f32) -> Result<bool, Box<dyn Error>> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.draw_list.cursor.begin(self.ui.tooltips.mouse_over_scene().then_some(self.input.pointer));
         // UI.draw establishes the screen-space batch after world/effect rendering.
         // Already submitted world commands retain their own transform and blend.
@@ -664,7 +698,7 @@ impl Application {
             height: size.height as f32,
         };
         self.fire_render_trigger(Trigger::UiDrawBegin, screen)?;
-        let clipboard = if self.ui.schematics.shown
+        let clipboard = if self.ui.schematics.importing()
             || self.ui.logic_dialog.shown
             || self.ui.editor.locales.active()
             || self.ui.editor.assets.shown
@@ -679,7 +713,7 @@ impl Application {
             self.ui.logic_dialog.clipboard_available = clipboard.is_some();
             if let Some(audio) = &self.audio {
                 self.ui.logic_dialog.canvas.update_sound_preview(|id| {
-                    audio.logic_preview_active(id)
+                    audio.borrow().logic_preview_active(id)
                 });
             }
         }
@@ -691,18 +725,22 @@ impl Application {
             let views = self.editor_audio_views()?;
             self.ui.editor.assets.set_audio_views(views);
         }
-        self.ui.editor.generate.clipboard_available = clipboard.is_some();
-        self.ui.editor.info_generate.clipboard_available = clipboard.is_some();
+        for dialog in [&mut self.ui.editor.generate, &mut self.ui.editor.info_generate] {
+            if dialog.shown {
+                dialog.clipboard_available = clipboard.is_some();
+                dialog.prepare(
+                    &self.ui.styles,
+                    &self.native.as_ref().unwrap().renderer,
+                    delta_ticks / 60.0,
+                );
+            }
+        }
         let schematic_context = self.schematic_ui_context(
             clipboard
                 .as_ref()
                 .is_some_and(|text| text.starts_with("bXNjaA")),
         );
-        let icons = if self.ui.schematics.shown {
-            self.schematic_content_tags()
-        } else {
-            Vec::new()
-        };
+        let icons = self.schematic_content_tags();
         let mut dates = HashMap::new();
         let previews = if self.ui.load_dialog.shown || self.ui.save_dialog.shown {
             for slot in self
@@ -721,49 +759,14 @@ impl Application {
         } else {
             HashMap::new()
         };
+        self.update_campaign_editor(delta_ticks)?;
         let scene = self.prepare_campaign_scene(delta_ticks);
         if scene.is_none() {
-            self.draw_game_ui(delta_ticks);
+            self.draw_game_ui(delta_ticks)?;
             self.draw_native_minimap()?;
         }
         self.sync_native_tooltips();
 
-        let mut handles = HashMap::new();
-        if self.ui.schematics.shown || self.ui.planet_dialog.loadouts.shown {
-            for handle in self
-                .schematics
-                .all()
-                .iter()
-                .cloned()
-                .chain(self.schematics.loadouts().values().flatten().cloned())
-                .chain(self.loadouts.all())
-            {
-                let address = {
-                    let schematic = handle.borrow();
-                    (&*schematic) as *const Schematic
-                };
-                handles.insert(address, handle);
-            }
-            // Universe's selected loadout is the same source object even when it
-            // is not a member of the editable library (built-in core loadouts).
-            if let Some(handle) = &self.ui.planet_dialog.loadouts.selected {
-                handles.insert((&*handle.borrow()) as *const Schematic, Rc::clone(handle));
-            }
-        }
-        let mut preview_submissions = Vec::new();
-        let mut preview = |schematic: &Schematic, list: &mut DrawList, bounds: Bounds| {
-            preview_submissions.push(PreviewSubmission {
-                index: list.commands.len(),
-                schematic: Rc::clone(&handles[&(schematic as *const Schematic)]),
-                bounds,
-                z: list.z,
-                color: list.color,
-                mix: list.mix,
-                blend: list.blend,
-                transform: list.transform,
-                scale: list.scale,
-            });
-        };
         let core_items = self
             .logic
             .players
@@ -775,7 +778,6 @@ impl Application {
                 result.add_module(items);
                 result
             });
-        let high_score = self.campaign_high_score();
         let renderer = &self.native.as_ref().unwrap().renderer;
         self.ui.prepare(renderer.font_metrics(), renderer);
         self.draw_list.z = Layer::MAX + 1.0;
@@ -805,7 +807,7 @@ impl Application {
             &native.renderer,
         );
         if self.ui.editor.shown {
-            let active = self.ui.editor_selection_active() && !self.ui.menu.console_shown;
+            let active = self.ui.editor_selection_active() && !self.ui.menu.console_shown();
             self.ui.editor.act_map_view(&self.input, &self.bindings, delta_ticks, active);
             self.ui.editor.renderer.frame_id = self.frames;
             self.ui.editor.renderer.fog = self.logic.state.rules.fog;
@@ -841,6 +843,8 @@ impl Application {
                 native.renderer.font_metrics(),
                 native.renderer.content_icons(),
                 &native.renderer,
+                delta_ticks / 60.0,
+                self.ui.menu.platform.mobile,
             );
         }
         if self.ui.editor.locales.active() {
@@ -879,6 +883,9 @@ impl Application {
                 &self.logic,
                 &self.ui.bundle,
                 &self.ui.styles,
+                native.renderer.font_metrics(),
+                &native.renderer,
+                self.ui.menu.platform.mobile,
             );
         }
         if self.ui.editor.info_generate.shown {
@@ -949,6 +956,30 @@ impl Application {
             infinite_resources: self.logic.state.rules.infinite_resources,
             power_production: &power,
         };
+        let mut pending_previews = Vec::new();
+        let mut preview = |schematic: &SchematicHandle, list: &mut DrawList, bounds: Bounds| {
+            if let Some(region) = native.renderer.cached_schematic_preview(schematic) {
+                let [x, y, width, height] = mindustry::graphics::draw::glyph_drawable_rect(
+                    bounds.rect(),
+                    [region.width, region.height],
+                    true,
+                );
+                list.sprite_sized(
+                    region.name,
+                    [x + width / 2.0, y + height / 2.0],
+                    [width, height],
+                    0.0,
+                );
+            } else {
+                pending_previews.push(Rc::clone(schematic));
+                list.sprite_sized(
+                    native.renderer.icon_region("refresh").name,
+                    [bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0],
+                    [bounds.width / 4.0, bounds.height / 4.0],
+                    0.0,
+                );
+            }
+        };
         self.ui.draw_schematics(
             &mut self.draw_list,
             &SchematicCatalog {
@@ -959,6 +990,7 @@ impl Application {
             schematic_context,
             &details,
             native.renderer.font_metrics(),
+            &native.renderer,
             &mut preview,
         );
         if let Some(scene) = &scene {
@@ -1004,6 +1036,7 @@ impl Application {
                 loadouts: &self.loadouts,
             },
             native.renderer.font_metrics(),
+            &native.renderer,
             &mut preview,
         );
         self.ui.draw_dialogs(
@@ -1018,6 +1051,7 @@ impl Application {
                 &self.ui.styles,
                 native.renderer.font_metrics(),
                 &native.renderer,
+                delta_ticks / 60.0,
             );
         }
         if self.ui_actions.map_processors.icon_select.shown {
@@ -1081,7 +1115,12 @@ impl Application {
             native.renderer.font_metrics(),
             &native.renderer,
         );
-        self.ui.draw_rules_content(&mut self.draw_list, &self.logic);
+        self.ui.draw_rules_content(
+            &mut self.draw_list,
+            &self.logic,
+            native.renderer.font_metrics(),
+            &native.renderer,
+        );
         if self.ui.database.shown {
             let visibility = super::visibility(&self.logic);
             self.ui.database.draw(
@@ -1138,14 +1177,6 @@ impl Application {
         );
         self.ui.draw_restart(
             &mut self.draw_list,
-            &RestartView {
-                state: &self.logic.state,
-                saves: &self.saves,
-                planets: &self.planets,
-                presets: &self.sector_presets,
-                network_client: self.net.client(),
-                high_score,
-            },
             native.renderer.font_metrics(),
         );
         self.ui.draw_message(
@@ -1154,7 +1185,7 @@ impl Application {
             &native.renderer,
         );
         self.ui
-            .draw_text_dialogs(&mut self.draw_list, native.renderer.font_metrics());
+            .draw_text_dialogs(&mut self.draw_list, native.renderer.font_metrics(), &native.renderer);
         if self.ui.hud.editor_blocks.color_picker.shown {
             self.ui.hud.editor_blocks.color_picker.draw(
                 &mut self.draw_list, &self.ui.bundle, &self.ui.styles,
@@ -1162,6 +1193,20 @@ impl Application {
         }
         self.ui
             .draw_chat(&mut self.draw_list, native.renderer.font_metrics());
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some((_, dialog)) = &mut self.workshop.dialog {
+            let size = native.window.inner_size();
+            dialog.draw(
+                &mut self.draw_list,
+                &self.ui.bundle,
+                &self.ui.styles,
+                native.renderer.font_metrics(),
+                &native.renderer,
+                [size.width as f32, size.height as f32],
+                native.window.scale_factor() as f32 * self.ui_scale,
+                delta_ticks / 60.0,
+            );
+        }
         self.ui.draw_menus(
             &mut self.draw_list,
             &native.renderer,
@@ -1198,7 +1243,7 @@ impl Application {
         );
         for _ in 0..self.ui.announcements.take_toast_sounds() {
             if let Some(audio) = &mut self.audio {
-                audio.play_ui("uiNotify");
+                audio.borrow_mut().play_ui("uiNotify");
             }
         }
         // CoreBlock/Accelerator move the transition image in front of the HUD,
@@ -1213,8 +1258,8 @@ impl Application {
             &native.renderer,
             native.renderer.font_metrics(),
         );
-        if self.ui.menu.console_shown && !self.ui.menu.platform.mobile {
-            self.console.draw(
+        if self.ui.menu.console_shown() && !self.ui.menu.platform.mobile {
+            self.ui.menu.console.borrow_mut().draw(
                 &mut self.draw_list,
                 self.ui.menu.platform,
                 &self.ui.styles,
@@ -1235,39 +1280,6 @@ impl Application {
                 laser_opacity: self.ui.settings.settings.get_int("lasersopacity") as f32 / 100.0,
                 lod: self.blocks.lod,
             });
-        for request in preview_submissions.into_iter().rev() {
-            let region = native
-                .renderer
-                .schematic_preview(&request.schematic, &self.logic.world, &self.logic.units);
-            let fit =
-                (request.bounds.width / region.width).min(request.bounds.height / region.height);
-            let size = [
-                region.width * fit * request.scale[0],
-                region.height * fit * request.scale[1],
-            ];
-            self.draw_list.commands.insert(
-                request.index,
-                DrawCommand {
-                    z: request.z,
-                    color: request.color,
-                    mix: request.mix,
-                    blend: request.blend,
-                    cache_layer: None,
-                    underwater: false,
-                    transform: request.transform,
-                    primitive: Primitive::Sprite {
-                        region: region.name,
-                        center: [
-                            request.bounds.x + request.bounds.width / 2.0,
-                            request.bounds.y + request.bounds.height / 2.0,
-                        ],
-                        size,
-                        origin: [size[0] / 2.0, size[1] / 2.0],
-                        rotation: 0.0,
-                    },
-                },
-            );
-        }
         mindustry::ui::fragments::performance_fragment::PerformanceFragment::draw(
             &mut self.draw_list,
             &mut self.logic.perf,
@@ -1290,9 +1302,25 @@ impl Application {
             native.window.scale_factor() as f32 * self.ui_scale,
             self.ui.bundle.locale(),
         );
+        // SchematicImage posts setPreview: on a cache miss the current frame
+        // contains only the refresh glyph, never an in-progress framebuffer.
+        for schematic in pending_previews {
+            self.post_native(move |app| {
+                app.native.as_mut().unwrap().renderer.schematic_preview(
+                    &schematic,
+                    &app.logic.world,
+                    &app.logic.units,
+                );
+                Ok(())
+            });
+        }
         if let Some(scene) = &scene {
             self.render_universe(scene, None)?;
-            self.native.as_mut().unwrap().renderer.render_planet_projections(scene)?;
+            self.native
+                .as_mut()
+                .unwrap()
+                .renderer
+                .render_planet_projections(scene)?;
         }
         self.fire_render_trigger(Trigger::UiDrawEnd, screen)?;
         if scene.is_some() {
@@ -1354,21 +1382,7 @@ impl Application {
         self.planet_renderer.update_mouse(&mut scene, planet, x, y);
         self.ui.planet_dialog.set_camera(&scene.camera);
         if planet.has_grid() {
-            let covered = self.ui.research_dialog.shown
-                || self.ui.planet_dialog.popup_shown()
-                || self.ui.planet_dialog.loadouts.shown
-                || self.ui.planet_dialog.campaign_rules.shown
-                || self.ui.content_info.shown
-                || self.ui.database.shown
-                || self.ui.wave_info.shown
-                || self.ui.settings.shown
-                || self.ui.controls.shown
-                || self.ui.difficulty_guide.shown
-                || self.ui.campaign_complete.shown
-                || self.ui.full_text.shown
-                || self.ui.loading.captures_input()
-                || self.ui.error_message.shown()
-                || self.ui.menus.shown();
+            let covered = self.ui.research_dialog.shown || self.campaign_dialog_covered();
             self.ui.planet_dialog.set_hovered(if covered {
                 None
             } else {
@@ -1399,11 +1413,15 @@ impl Application {
             menu: self.logic.state.is_menu(),
             schematics_allowed: self.logic.state.rules.schematics_allowed,
             clipboard_available,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             workshop: self.ui.menu.platform.steam,
         }
     }
 
     fn schematic_content_tags(&self) -> Vec<SchematicIconTag> {
+        if !self.ui.schematics.tags.choosing_icon() {
+            return Vec::new();
+        }
         let content_icons = self.native.as_ref().unwrap().renderer.content_icons();
         let mut result = Vec::new();
         let mut add = |content: &UnlockableContent, hidden: bool| {
@@ -1447,10 +1465,10 @@ impl Application {
         result
     }
 
-    fn draw_game_ui(&mut self, delta_ticks: f32) {
+    fn draw_game_ui(&mut self, delta_ticks: f32) -> Result<(), Box<dyn Error>> {
         if !self.logic.state.is_game() {
             self.desktop_controls = Default::default();
-            return;
+            return Ok(());
         }
         self.draw_desktop_controls(delta_ticks);
         let native_size = self.native.as_ref().unwrap().window.inner_size();
@@ -1463,7 +1481,7 @@ impl Application {
             self.local_player_id,
             cursor,
             scene_has_mouse,
-            self.desktop_input.handler.block.as_ref(),
+            self.desktop_input.handler.block().as_ref(),
         );
         let objectives = mindustry::game::objective_text::hud_objective_texts(
             &mut self.logic,
@@ -1483,11 +1501,28 @@ impl Application {
             },
         );
         let player = hud_player_display(&self.logic, self.local_player_id);
-        self.ui
-            .draw_hud(&mut self.draw_list, &self.logic, &objectives, Some(&player));
+        let renderer = &self.native.as_ref().unwrap().renderer;
+        self.ui.draw_hud(
+            &mut self.draw_list,
+            &self.logic,
+            &objectives,
+            &player,
+            renderer.font_metrics(),
+            renderer,
+        );
         self.draw_native_hints();
         self.draw_editor_blocks();
         let renderer = &self.native.as_ref().unwrap().renderer;
+        if self.ui.hud.shown() && self.ui.settings.settings.get_bool("fps") {
+            self.ui.hud.draw_fps(
+                &mut self.draw_list,
+                &self.ui.bundle,
+                renderer.font_metrics(),
+                self.network_state.fps,
+                crate::startup_launcher::hud_heaps()?,
+                self.net.client().then(|| (self.net_client.get_ping(), self.logic.state.server_tps)),
+            );
+        }
         self.ui.hud.draw_core_info(
             &mut self.draw_list,
             &self.logic,
@@ -1530,7 +1565,7 @@ impl Application {
         };
         self.ui.placement.draw(
             &mut self.draw_list,
-            self.desktop_input.handler.block.as_ref(),
+            self.desktop_input.handler.block().as_ref(),
             &context,
             &self.ui.bundle,
             &self.ui.styles,
@@ -1539,7 +1574,7 @@ impl Application {
         );
         self.ui.placement.draw_building_hover(
             &mut self.draw_list,
-            self.desktop_input.handler.block.as_ref(),
+            self.desktop_input.handler.block().as_ref(),
             &CampaignView {
                 logic: &self.logic,
                 planets: &self.planets,
@@ -1580,11 +1615,14 @@ impl Application {
             &mut self.draw_list,
             &self.logic.world,
             &self.logic.units,
+            self.logic.players.player(self.local_player_id),
+            &self.logic.state,
             &self.ui.bundle,
         );
         if self.ui.menu.platform.mobile {
             self.draw_native_mobile_ui();
         }
+        Ok(())
     }
 }
 
@@ -1625,14 +1663,15 @@ fn hud_player_display(logic: &Logic, player_id: mindustry::EntityId) -> HudPlaye
         unit.abilities
             .iter()
             .find_map(|ability| match ability {
-                Ability::ForceField(ability) => Some((unit.shield_comp.shield, ability.max)),
-                Ability::ShieldArc(ability) => Some((
-                    ability.base.data,
-                    ability.max * logic.state.rules.unit_health(unit.team),
-                )),
+                Ability::ForceField(ability) => Some(
+                    (ability.max > 0.0).then(|| unit.shield_comp.shield / ability.max),
+                ),
+                Ability::ShieldArc(ability) => Some((ability.max > 0.0).then(|| {
+                    ability.base.data / (ability.max * logic.state.rules.unit_health(unit.team))
+                })),
                 _ => None,
             })
-            .and_then(|(amount, maximum)| (maximum > 0.0).then_some(amount / maximum))
+            .flatten()
     });
     let right_fraction = if dead {
         0.0
@@ -1646,6 +1685,7 @@ fn hud_player_display(logic: &Logic, player_id: mindustry::EntityId) -> HudPlaye
         health_fraction
     };
     HudPlayerDisplay {
+        player_id,
         icon,
         health_fraction,
         shield_fraction,

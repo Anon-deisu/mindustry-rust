@@ -559,6 +559,11 @@ impl UnitWorld {
                 .insert(reference.object_id(), controller);
         } else if let Some(slot) = self.carried_controller_slot_mut(world, reference) {
             *slot = Some(controller);
+        } else if controller.bound_unit_object().is_none() {
+            // readController assigns the new AI before afterSync calls ai.unit.
+            // Until then it belongs to this allocation, not to an ID lookup.
+            self.retired_controllers
+                .insert(reference.object_id(), controller);
         } else {
             self.ai.controllers.insert(id, *controller);
         }
@@ -607,6 +612,18 @@ impl UnitWorld {
         reference: &UnitRef,
         rules: &crate::game::Rules,
     ) -> Result<(), crate::ai::types::command_ai::CommandError> {
+        let time = world.time;
+        self.reset_controller_ref_at(world, reference, rules, time)
+    }
+    /// Entity.read and readSync can run between world updates. Their controller
+    /// constructors use the current Time.time, not the last update's timestamp.
+    pub(crate) fn reset_controller_ref_at(
+        &mut self,
+        world: &mut World,
+        reference: &UnitRef,
+        rules: &crate::game::Rules,
+        time: f32,
+    ) -> Result<(), crate::ai::types::command_ai::CommandError> {
         let definition = self.unit_type_ref(self.resolve_ref(world, reference, None).type_id);
         let unit = resolve_parts_mut(
             &mut self.units,
@@ -622,7 +639,7 @@ impl UnitWorld {
             unit,
             &definition,
             rules,
-            world.time,
+            time,
             &mut world.rng,
         ) {
             Ok(controller) => controller,

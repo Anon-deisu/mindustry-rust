@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/entities/abilities/MoveLightningAbility.java
-use super::{AbilityData, AbilityUnit, AbilityWorld, MoveEffectUnit, StatusFieldWorld};
+use super::{AbilityData, AbilityUnit, MoveEffectUnit, StatusFieldWorld};
 use crate::{
     ContentId, TeamId,
     arc::{

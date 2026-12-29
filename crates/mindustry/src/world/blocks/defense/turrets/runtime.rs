@@ -556,14 +556,6 @@ impl TurretRuntime {
             _ => None,
         }
     }
-    pub fn load_drawers(world: &mut World, regions: &dyn crate::graphics::draw::RegionSource) {
-        for definition in world.defense.turrets.blocks.values() {
-            let mut config = definition.borrow_mut();
-            config
-                .drawer
-                .load(world.blocks.resolve_mut(definition.content_ref()), regions);
-        }
-    }
     pub fn draw_building(
         world: &World,
         building: &Building,
@@ -638,20 +630,10 @@ impl TurretRuntime {
     ) {
         config.drawer.draw_with_turret(
             &crate::world::draw::DrawContext {
-                world,
-                building,
-                block: world.resolve_block(&building.block),
                 warmup: state.shoot_warmup,
-                total_progress: world.time,
                 progress: state.progress(config),
-                heat: state.heat,
-                heat_fraction: state.heat_req / config.heat_requirement,
-                heat_requirement: config.heat_requirement,
-                lod,
-                side_heat: state.side_heat,
-                liquid_drop: None,
-                output_liquids: &[],
-                liquid_output_directions: &[],
+                draw_rotation: state.rotation - 90.0,
+                ..crate::world::draw::DrawContext::new(world, building, lod)
             },
             config,
             state,
@@ -1193,10 +1175,35 @@ impl TurretRuntime {
                 Some(building),
             )?;
         }
-        if state.standalone.is_some() || (!building.enabled && world.resolve_block(&building.block).no_update_disabled) {
+        if !building.enabled && world.resolve_block(&building.block).no_update_disabled {
             return Ok(());
         }
+        Self::update_tile_detached(
+            world, combat, units, frame, building, state, delta, detached_unit,
+        )
+    }
 
+    pub(crate) fn update_tile_detached(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut UnitWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        building: &mut Building,
+        state: &mut super::super::runtime::DefensePayloadState,
+        delta: f32,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<()> {
+        if let Some(turret) = &mut state.turret {
+            let definition = world.defense.turrets.blocks[&building.block.object_id()].clone();
+            let cheating = frame.state.rules.teams.get(building.team).cheat;
+            return Self::run_turret_tile(
+                world, combat, units, frame, building, turret, &definition, delta, cheating,
+                detached_unit,
+            );
+        }
+        if state.standalone.is_some() {
+            return Ok(());
+        }
         let mut events = Vec::new();
         let key = building.block.object_id();
         let result = if let Some(point) = &mut state.point {
@@ -1278,7 +1285,28 @@ impl TurretRuntime {
                 Some(building),
             )?;
         }
-        let enabled = building.enabled || !world.resolve_block(&building.block).no_update_disabled;
+        if !building.enabled && world.resolve_block(&building.block).no_update_disabled {
+            world.defense.turrets.events.append(&mut state.events);
+            return Ok(());
+        }
+        Self::run_turret_tile(
+            world, combat, units, frame, building, state, &definition, delta, cheating,
+            detached_unit,
+        )
+    }
+
+    fn run_turret_tile(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut UnitWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        building: &mut Building,
+        state: &mut TurretBuild,
+        definition: &Definition<TurretDefinition>,
+        delta: f32,
+        cheating: bool,
+        detached_unit: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<()> {
         let mut context = TurretContext {
             detached_unit,
             world,
@@ -1289,13 +1317,9 @@ impl TurretRuntime {
             cheating,
         };
 
-        let result = if enabled {
-            state
-                .update_tile(&definition, building, &mut context)
-                .map(|()| state.update_special(&definition, building, &mut context))
-        } else {
-            Ok(())
-        };
+        let result = state
+            .update_tile(definition, building, &mut context)
+            .map(|()| state.update_special(definition, building, &mut context));
         context
             .world
             .defense

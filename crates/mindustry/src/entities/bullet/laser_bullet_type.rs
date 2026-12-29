@@ -71,8 +71,10 @@ impl LaserBulletType {
         }
     }
     pub fn initialize(&mut self) {
-        self.base.draw_size = self.base.draw_size.max(self.length * 2.0);
-        self.base.range = self.length.max(self.base.max_range);
+        self.base.draw_size = Mathf::max(self.base.draw_size, self.length * 2.0);
+    }
+    pub fn calculate_range(&self) -> f32 {
+        Mathf::max(self.length, self.base.max_range)
     }
     pub fn draw(&self, bullet: &Bullet, draw: &mut DrawList) {
         let length = bullet.fdata * Mathf::curve(bullet.fin(), 0.0, 0.2);

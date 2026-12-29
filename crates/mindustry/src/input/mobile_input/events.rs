@@ -81,7 +81,7 @@ impl MobileInput {
         }
         self.selecting = self.has_plan((tile_x, tile_y), ctx) && !ctx.handler.command_mode;
         if pointer == 0 && !self.selecting {
-            if self.schematic_mode && ctx.handler.block.is_none() {
+            if self.schematic_mode && !ctx.handler.is_placing() {
                 self.mode = if self.rebuild_mode {
                     PlaceMode::RebuildSelect
                 } else {
@@ -124,12 +124,16 @@ impl MobileInput {
                 self.flush_select_plans(ctx);
                 events.push(DesktopInputEvent::LineConfirmed);
             } else if self.mode == PlaceMode::Breaking {
-                self.remove_selection(
+                ctx.handler.remove_selection(
                     (self.line_start_x, self.line_start_y),
                     (x, y),
                     true,
                     InputHandler::MAX_LENGTH,
-                    ctx,
+                    ctx.player,
+                    ctx.world,
+                    ctx.units,
+                    ctx.combat,
+                    ctx.frame,
                 )?;
             }
             self.line_mode = false;
@@ -206,7 +210,7 @@ impl MobileInput {
                         crate::arc::graphics::Color::WHITE,
                     );
                 }
-            } else if let Some(reference) = ctx.handler.block.as_ref() {
+            } else if let Some(reference) = ctx.handler.block().as_ref() {
                 let block = ctx.world.resolve_block(reference);
                 let (offset, size) = (block.offset, block.size as f32);
                 self.update_line(ctx, x, y);
@@ -267,7 +271,7 @@ impl MobileInput {
         {
             self.remove_plan(&plan, ctx.handler);
         } else if self.is_placing(ctx.handler)
-            && let Some(block_id) = ctx.handler.block.as_ref()
+            && let Some(block_id) = ctx.handler.block().as_ref()
             && ctx.handler.valid_place(
                 &ctx.environment().context(ctx.world, ctx.units),
                 ctx.frame.players.resolve_handle(ctx.player),

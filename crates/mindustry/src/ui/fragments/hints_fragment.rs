@@ -294,7 +294,7 @@ impl Hint for DefaultHint {
                 .content
                 .unlocked_rules(logic.network_client, &state.rules.researched)
         };
-        let selected = |block| ctx.handler.block.as_ref() == Some(&world.block_ref(block));
+        let selected = |block| ctx.handler.block().as_ref() == Some(&world.block_ref(block));
         let core = || {
             team.and_then(|team| team.core()).map(|reference| {
                 (

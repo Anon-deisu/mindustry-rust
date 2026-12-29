@@ -1,12 +1,14 @@
 // Source: core/src/mindustry/core/Renderer.java
 // Source: core/src/mindustry/graphics/Layer.java
+// Source: core/src/mindustry/graphics/CubemapMesh.java
+// Source: Arc/arc-core/src/arc/graphics/Cubemap.java
 // Source: core/src/mindustry/mod/Scripts.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/Draw.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/Fill.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/Lines.java
 // Source: Arc/arc-core/src/arc/graphics/Color.java
 //! Script drawing borrows the caller's real layer and atlas only for the
-//! duration of the callback. The realm retains callback IDs, not GPU handles.
+//! duration of the callback. Cubemaps are owned independently of a draw batch.
 use super::{
     GameHost, HostError, HostEventHub, HostHandle, HostReference, HostValue, number_arg,
     number_value, string_arg, string_value,
@@ -14,7 +16,8 @@ use super::{
 use crate::{
     arc::{graphics::Color, math::Mathf},
     graphics::{
-        BlendMode, DrawList, Layer, Primitive, TextureRegion, Viewport, draw::RegionSource,
+        BlendMode, DrawList, Layer, Primitive, TextureRegion, Viewport,
+        cubemap_mesh::Cubemap, draw::RegionSource,
     },
 };
 use std::{
@@ -27,13 +30,18 @@ use std::{
 pub(super) enum DrawObject {
     Color(Rc<Cell<Color>>),
     Region(TextureRegion),
+    Cubemap(Rc<dyn Cubemap>),
 }
+
+type CubemapLoader = Box<dyn Fn(&str) -> Result<Rc<dyn Cubemap>, String>>;
 
 #[derive(Clone, Default)]
 pub(super) struct Graphics {
     backgrounds: Rc<RefCell<HashMap<String, u64>>>,
     colors: Rc<RefCell<HashMap<String, Rc<Cell<Color>>>>>,
     last_view: Rc<Cell<Option<(Viewport, [u32; 2])>>>,
+    cubemap_loader: Rc<RefCell<Option<CubemapLoader>>>,
+    pending_cubemap: Rc<RefCell<Option<Rc<dyn Cubemap>>>>,
 }
 
 pub(super) struct Frame<'a> {
@@ -43,8 +51,23 @@ pub(super) struct Frame<'a> {
 }
 
 impl HostEventHub {
+    pub fn set_graphics_view(&self, camera: Viewport, screen: [u32; 2]) {
+        self.graphics.last_view.set(Some((camera, screen)));
+    }
+
     pub(crate) fn background_callback(&self, name: &str) -> Option<u64> {
         self.graphics.backgrounds.borrow().get(name).copied()
+    }
+
+    pub fn set_cubemap_loader(
+        &self,
+        loader: impl Fn(&str) -> Result<Rc<dyn Cubemap>, String> + 'static,
+    ) {
+        self.graphics.cubemap_loader.replace(Some(Box::new(loader)));
+    }
+
+    pub fn take_skybox_change(&self) -> Option<Rc<dyn Cubemap>> {
+        self.graphics.pending_cubemap.take()
     }
 }
 
@@ -60,6 +83,7 @@ pub(super) fn root(name: &str) -> HostValue {
         "Layer" => "mindustry.graphics.Layer".to_owned(),
         "Time" => "arc.util.Time".to_owned(),
         "Color" => "arc.graphics.Color".to_owned(),
+        "Cubemap" => "arc.graphics.Cubemap".to_owned(),
         _ => format!("arc.graphics.g2d.{name}"),
     };
     HostValue::Object(HostHandle::new(class, format!("graphics:{name}")))
@@ -102,7 +126,10 @@ fn rgba(args: &[HostValue]) -> Result<Color, HostError> {
         [N(r), N(g), N(b)] => Color::rgb(*r as f32, *g as f32, *b as f32),
         [N(r), N(g), N(b), N(a)] => Color::new(*r as f32, *g as f32, *b as f32, *a as f32),
         [a, b, N(t)] => *color(a)?.lerp(color(b)?, *t as f32),
-        [a, b, c, N(t)] => *Color::WHITE.lerp_colors(&[color(a)?, color(b)?, color(c)?], *t as f32),
+        [a, b, c, N(t)] => {
+            let mut out = Color::WHITE;
+            *out.lerp_colors(&[color(a)?, color(b)?, color(c)?], *t as f32)
+        }
         _ => return Err(HostError::new("Expected Color or RGB(A) components")),
     })
 }
@@ -197,10 +224,7 @@ impl<'a> GameHost<'a> {
         atlas: &'a dyn RegionSource,
         draw: &'a mut DrawList,
     ) {
-        self.event_hub
-            .graphics
-            .last_view
-            .set(Some((camera, screen)));
+        self.event_hub.set_graphics_view(camera, screen);
         self.render_frame = Some(Frame {
             camera,
             atlas,
@@ -208,7 +232,7 @@ impl<'a> GameHost<'a> {
         });
     }
 
-    fn graphics_view(&self) -> Result<(Viewport, [u32; 2]), HostError> {
+    pub(super) fn graphics_view(&self) -> Result<(Viewport, [u32; 2]), HostError> {
         self.event_hub
             .graphics
             .last_view
@@ -229,6 +253,14 @@ impl<'a> GameHost<'a> {
     ) -> Result<HostValue, HostError> {
         if let Some(HostReference::Drawing(resource)) = &object.reference {
             match resource {
+                DrawObject::Cubemap(map) => {
+                    return Ok(match name {
+                        "width" => HostValue::Number(map.size()[0] as f64),
+                        "height" => HostValue::Number(map.size()[1] as f64),
+                        "glTarget" => HostValue::Number(0x8513 as f64),
+                        _ => return Err(HostError::new(format!("Unknown Cubemap field '{name}'"))),
+                    });
+                }
                 DrawObject::Color(c) => {
                     return Ok(num(match name {
                         "r" => c.get().r,
@@ -253,6 +285,12 @@ impl<'a> GameHost<'a> {
             }
         }
         Ok(match object.key() {
+            "graphics:Renderer" if name == "planets" => {
+                Self::handle("mindustry.graphics.g3d.PlanetRenderer", "graphics:Planets")
+            }
+            "graphics:Planets" if name == "skybox" => {
+                Self::handle("mindustry.graphics.CubemapMesh", "graphics:Skybox")
+            }
             "graphics:Layer" => num(layer(name)?),
             "graphics:Color" => {
                 let mut colors = self.event_hub.graphics.colors.borrow_mut();
@@ -333,6 +371,25 @@ impl<'a> GameHost<'a> {
         let n = |index| number_arg(args, index).map(|n| n as f32);
         if let Some(HostReference::Drawing(resource)) = &object.reference {
             match resource {
+                DrawObject::Cubemap(map) => {
+                    let parameter = |index| number_arg(args, index).map(|v| v as u32);
+                    match name {
+                        "bind" => map.bind(if args.is_empty() { None } else { Some(parameter(0)?) }),
+                        "getDepth" => return Ok(HostValue::Number(0.0)),
+                        "getTextureObjectHandle" => return Ok(HostValue::Number(map.texture_handle() as f64)),
+                        "getMinFilter" | "getMagFilter" => {
+                            return Ok(HostValue::Number(map.filter()[usize::from(name == "getMagFilter")] as f64));
+                        }
+                        "getUWrap" | "getVWrap" => {
+                            return Ok(HostValue::Number(map.wrap()[usize::from(name == "getVWrap")] as f64));
+                        }
+                        "setFilter" => map.set_filter(parameter(0)?, parameter(1)?),
+                        "setWrap" => map.set_wrap(parameter(0)?, parameter(1)?),
+                        "dispose" => map.dispose(),
+                        _ => return Err(HostError::new(format!("Unknown Cubemap method '{name}'"))),
+                    }
+                    return Ok(HostValue::Undefined);
+                }
                 DrawObject::Color(c) => {
                     let mut value = c.get();
                     match name {
@@ -383,6 +440,26 @@ impl<'a> GameHost<'a> {
         }
 
         match (object.key(), name) {
+            ("graphics:Cubemap", "new") => {
+                let loader = self.event_hub.graphics.cubemap_loader.borrow();
+                let load = loader.as_ref()
+                    .ok_or_else(|| HostError::new("Cubemap requires a graphics context"))?;
+                let map = load(string_arg(args, 0)?).map_err(HostError::new)?;
+                Ok(HostHandle::new(
+                    "arc.graphics.Cubemap",
+                    format!("graphics:cubemap:{:p}", Rc::as_ptr(&map)),
+                ).retaining(HostReference::Drawing(DrawObject::Cubemap(map))))
+            }
+            ("graphics:Skybox", "setCubemap") => {
+                let [HostValue::Object(HostHandle {
+                    reference: Some(HostReference::Drawing(DrawObject::Cubemap(map))),
+                    ..
+                })] = args else {
+                    return Err(HostError::new("Expected Cubemap"));
+                };
+                self.event_hub.graphics.pending_cubemap.replace(Some(map.clone()));
+                Ok(HostValue::Undefined)
+            }
             ("graphics:Renderer", "addCustomBackground") => {
                 let [HostValue::String(key), HostValue::Callback(id)] = args else {
                     return Err(HostError::new(

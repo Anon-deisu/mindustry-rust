@@ -1,42 +1,26 @@
 // Source: core/src/mindustry/ui/fragments/ConsoleFragment.java
 // Source: core/src/mindustry/Vars.java (loadLogger)
 // Source: core/src/mindustry/mod/Scripts.java
-use super::{
-    Application,
-    native_log::{self, Level},
-};
+use super::{Application, native_log};
 use mindustry::{
     core::logic::LogicEvent,
     game::event_type::Trigger,
     input::{Binding, BindingValue, Key},
     modding::{
         script_host::{GameHost, HostEventHub},
-        scripts::{ScriptError, ScriptLog, Scripts},
+        scripts::{ScriptError, Scripts},
     },
     ui::{
         UiAction, UiInput,
-        fragments::console_fragment::{ConsoleAction, ConsoleFragment},
+        fragments::console_fragment::ConsoleAction,
     },
 };
 use std::{error::Error, io};
 
-pub(super) fn append_script_logs(console: &mut ConsoleFragment, logs: Vec<ScriptLog>) {
-    for log in logs {
-        let level = match log.level.as_str() {
-            "debug" => Level::Debug,
-            "info" => Level::Info,
-            "warn" => Level::Warn,
-            "err" => Level::Error,
-            _ => Level::None,
-        };
-        native_log::log(level, format_args!("[{}]: {}", log.source, log.message));
-    }
-    native_log::flush_console(console);
-}
-
 impl Application {
     pub(super) fn console_field_contains(&self, point: [f32; 2]) -> bool {
-        self.ui.menu.console_shown && self.console.field_contains(point)
+        let console = self.ui.menu.console.borrow();
+        console.shown() && console.field_contains(point)
     }
 
     fn console_has_other_focus(&self) -> bool {
@@ -44,12 +28,11 @@ impl Application {
             || self.ui.config.has_keyboard_focus()
             || self.native_dialog_text_field_id().is_some()
             || self.ui.loading.captures_input()
-            || self.ui.schematics.shown
     }
 
     /// Rebound printable action keys must not also type into the JS source.
     pub(super) fn console_action_key(&self, key: Key) -> bool {
-        self.ui.menu.console_shown
+        self.ui.menu.console_shown()
             && !self.ui.menu.platform.mobile
             && !self.console_has_other_focus()
             && [
@@ -63,14 +46,14 @@ impl Application {
     }
 
     pub(super) fn input_console(&mut self, event: &UiInput) -> Option<Vec<UiAction>> {
-        if !self.ui.menu.console_shown
+        if !self.ui.menu.console_shown()
             || self.ui.menu.platform.mobile
             || self.console_has_other_focus()
         {
             return None;
         }
         let metrics = self.native.as_ref().unwrap().renderer.font_metrics();
-        self.console
+        self.ui.menu.console.borrow_mut()
             .input(event, self.input.pointer, metrics)
             .map(|commands| {
                 commands
@@ -85,10 +68,9 @@ impl Application {
             return Ok(());
         }
         let other_focus = self.console_has_other_focus();
-        let action = self.console.update_bindings(
+        let action = self.ui.menu.console.borrow_mut().update_bindings(
             &self.input,
             &self.bindings,
-            &mut self.ui.menu.console_shown,
             self.ui.settings.settings.get_bool("console"),
             other_focus,
             self.native.as_ref().unwrap().renderer.font_metrics(),
@@ -111,13 +93,15 @@ impl Application {
     }
 
     pub(super) fn submit_console(&mut self, text: &str) {
-        native_log::flush_console(&mut self.console);
-        if let Some(code) = self.console.submit(text) {
+        native_log::flush_console(&self.ui.menu.console);
+        // A command can call back into Vars.ui.consolefrag, including toggle().
+        let code = self.ui.menu.console.borrow_mut().submit(text);
+        if let Some(code) = code {
             let output = match self.run_console_script(&code) {
                 Ok(output) => output,
                 Err(error) => error.to_string(),
             };
-            self.console.add_message(output.replace('[', "[["));
+            self.ui.menu.console.borrow_mut().add_message(output.replace('[', "[["));
         }
     }
 
@@ -127,7 +111,12 @@ impl Application {
         let mut scripts = match self.scripts.take() {
             Some(scripts) => scripts,
             None => {
-                let mut scripts = Scripts::new()?;
+                let mut scripts = Scripts::with_arc_logger()?;
+                scripts.event_hub().bind_console(&self.ui.menu.console, native_log::flush_console);
+                scripts.event_hub().bind_audio(&self.sound);
+                scripts.event_hub().set_key_bindings(&self.bindings);
+                scripts.event_hub().set_settings_menu(&self.ui.settings);
+                self.install_console_cubemap_loader(&scripts.event_hub());
                 let assets = self.config.assets.clone();
                 scripts.load_global(&assets, &mut self.script_host(scripts.event_hub()))?;
                 mindustry::modding::script_host::register_simulation_events(
@@ -139,15 +128,14 @@ impl Application {
         };
         let output =
             scripts.run_console_with_runtime(code, &mut self.script_host(scripts.event_hub()));
-        let logs = scripts.take_logs();
         self.scripts = Some(scripts);
-        append_script_logs(&mut self.console, logs?);
+        native_log::flush_console(&self.ui.menu.console);
         Ok(output)
     }
 
     pub(super) fn pump_script_events(&mut self) -> io::Result<()> {
         let Some(mut scripts) = self.scripts.take() else {
-            native_log::flush_console(&mut self.console);
+            native_log::flush_console(&self.ui.menu.console);
             // A console created later must not receive events from before it existed.
             self.logic.clear_script_events();
             return Ok(());
@@ -157,13 +145,13 @@ impl Application {
         // the prefix that GameHost.drain_events supplied to this pump.
         self.logic.events.drain(..self.script_event_cursor);
         self.script_event_cursor = 0;
-        let logs = scripts.take_logs();
         self.scripts = Some(scripts);
-        append_script_logs(&mut self.console, logs.map_err(io::Error::other)?);
+        native_log::flush_console(&self.ui.menu.console);
         result.map_err(io::Error::other)
     }
 
     pub(super) fn script_host(&mut self, hub: HostEventHub) -> GameHost<'_> {
+        hub.set_input_state(&self.input);
         let mut host = GameHost::new(
             &mut self.logic,
             &self.content,
@@ -176,6 +164,10 @@ impl Application {
             &mut self.script_event_cursor,
         );
         let size = self.native.as_ref().unwrap().window.inner_size();
+        host.event_hub.set_graphics_view(
+            self.camera.view(size.width, size.height),
+            [size.width, size.height],
+        );
         let mouse = self
             .camera
             .world_point(self.input.pointer, size.width, size.height);

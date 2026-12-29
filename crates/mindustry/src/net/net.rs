@@ -1,6 +1,9 @@
 // Source: core/src/mindustry/net/Net.java
+// Source: core/src/mindustry/net/ArcNetProvider.java (server listener)
 use super::{
-    arc_net_provider::{ArcNetProvider, ConnectionId, DisconnectReason, Frame, TransportEvent},
+    arc_net_provider::{
+        ArcNetProvider, ConnectionId, DisconnectReason, Frame, PeerAddress, TransportEvent,
+    },
     host::Host,
     net_connection::{ConnectionStore, NetConnection},
     packet::{PRIORITY_HIGH, PRIORITY_LOW, PacketCodec},
@@ -8,6 +11,7 @@ use super::{
     rpc::RpcPacket,
     rpc_schema::{RpcId, RpcLocation},
     streamable::{IncrementalStream, StreamBuilder, Streamable},
+    validate_exception::ValidateException,
 };
 use crate::io::{
     data::{Reads, Writes},
@@ -51,7 +55,7 @@ pub enum NetEvent {
     },
     Connected {
         connection: ConnectionId,
-        address: SocketAddr,
+        address: PeerAddress,
         server: bool,
     },
     Disconnected {
@@ -78,7 +82,7 @@ pub enum NetEvent {
     Stream(Streamable),
     ProtocolError {
         connection: Option<ConnectionId>,
-        address: SocketAddr,
+        address: PeerAddress,
         error: io::Error,
         server: bool,
     },
@@ -146,16 +150,24 @@ impl Net {
         self.event_pending.retain(|event| !matches!(event, NetEvent::Disconnected { connection, server: true, .. } if *connection == id));
         self.connections.remove(&id);
     }
-    /// Validation failures are rejected actions; other handler failures close the
-    /// transport after the second error within two seconds, as ArcConnection does.
-    pub fn is_validation_error(error: &io::Error) -> bool {
+    fn validation_error(error: &io::Error) -> Option<&ValidateException> {
         error
             .get_ref()
-            .is_some_and(|error| error.is::<super::validate_exception::ValidateException>())
+            .and_then(|cause| cause.downcast_ref::<ValidateException>())
     }
-    pub fn handle_server_error(&mut self, id: ConnectionId, error: &io::Error) -> io::Result<bool> {
-        if Self::is_validation_error(error) {
-            return Ok(false);
+    pub fn is_validation_error(error: &io::Error) -> bool {
+        Self::validation_error(error).is_some()
+    }
+    /// Net rejects invalid actions without counting them as packet errors.
+    /// ArcNetProvider applies the same two-second rule to ConnectPacket and RPCs.
+    pub fn handle_server_error(&mut self, id: ConnectionId, error: &io::Error) -> io::Result<()> {
+        if let Some(validation) = Self::validation_error(error) {
+            let player = match validation.player {
+                Some(id) => format!("Player#{id}"),
+                None => "null".to_owned(),
+            };
+            crate::arc::util::log::debug!("Validation failed for '{player}': {validation}");
+            return Ok(());
         }
         let mut connection = self.connections.get_mut(&id).ok_or_else(|| {
             io::Error::new(
@@ -164,12 +176,19 @@ impl Net {
             )
         })?;
         let now = now_millis();
-        if now - connection.last_error_time < 2000 {
+        let action = if now - connection.last_error_time < 2000 {
             self.provider.disconnect(id, DisconnectReason::Error)?;
-            return Ok(true);
-        }
-        connection.last_error_time = now;
-        Ok(false)
+            "Closing connection due to error"
+        } else {
+            connection.last_error_time = now;
+            "Error reading packet from connection"
+        };
+        crate::arc::util::log::error!(
+            "{action}: {} / {}: {error}",
+            connection.address,
+            connection.uuid
+        );
+        Ok(())
     }
     pub fn current_stream(&self) -> Option<&StreamBuilder> {
         match self.current_stream.as_ref()? {
@@ -321,7 +340,7 @@ impl Net {
         let packet = RpcPacket::new(RpcId::Kick2, |output| output.write_u8(reason as u8))?;
         self.send_rpc_to(id, &packet)?;
         self.connections.get_mut(&id).unwrap().kicked = true;
-        self.provider.disconnect(id, DisconnectReason::Closed)
+        self.provider.kick_disconnect(id)
     }
     pub fn kick_message(&mut self, id: ConnectionId, reason: &str) -> io::Result<()> {
         let packet = RpcPacket::new(RpcId::Kick, |output| {
@@ -329,7 +348,7 @@ impl Net {
         })?;
         self.send_rpc_to(id, &packet)?;
         self.connections.get_mut(&id).unwrap().kicked = true;
-        self.provider.disconnect(id, DisconnectReason::Closed)
+        self.provider.kick_disconnect(id)
     }
     pub fn close_server(&mut self) -> io::Result<()> {
         let ids = self
@@ -395,7 +414,7 @@ impl Net {
                     if server {
                         self.connections.insert(
                             id,
-                            NetConnection::new(id, address.ip().to_string(), now_millis()),
+                            NetConnection::new(id, address.session_address(), now_millis()),
                         );
                     }
                     events.push(NetEvent::Connected {
@@ -428,7 +447,9 @@ impl Net {
                     error,
                     server,
                 } => {
-                    self.handle_decode_error(id, address, error, false, server, &mut events)?;
+                    self.handle_decode_error(
+                        id, PeerAddress::Socket(address), error, false, server, &mut events,
+                    )?;
                 }
                 TransportEvent::Received {
                     id,
@@ -484,7 +505,7 @@ impl Net {
     fn handle_decode_error(
         &mut self,
         id: Option<ConnectionId>,
-        address: SocketAddr,
+        address: PeerAddress,
         error: io::Error,
         reliable: bool,
         server: bool,

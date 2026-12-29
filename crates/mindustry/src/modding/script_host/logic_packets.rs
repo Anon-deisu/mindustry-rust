@@ -9,7 +9,6 @@ use crate::{
     arc::math::{Vec2, geom::Point2},
     ctype::ContentType,
     io::type_io::Object,
-    logic::LAccess,
     net::logic_media_calls::send_client_logic_data,
 };
 
@@ -39,20 +38,7 @@ fn vector(vector: Vec2) -> HostValue {
 }
 
 impl GameHost<'_> {
-    pub(in crate::modding) fn packet_value(&self, object: &Object) -> HostValue {
-        Self::packet_value_with(object, &|id| {
-            self.logic
-                .units
-                .units
-                .get(&id)
-                .map_or(HostValue::Null, |unit| Self::unit_value(&unit.reference))
-        })
-    }
-
-    pub(super) fn packet_value_with(
-        object: &Object,
-        unit: &impl Fn(crate::EntityId) -> HostValue,
-    ) -> HostValue {
+    pub(in crate::modding) fn packet_value(object: &Object) -> HostValue {
         match object {
             Object::Null => HostValue::Null,
             Object::Integer(value) => HostValue::Number((*value).into()),
@@ -63,15 +49,14 @@ impl GameHost<'_> {
             Object::String(text) => HostValue::String(text.clone()),
             Object::StringUtf16(units) => HostValue::Utf16(units.clone()),
             Object::Building(building) => Self::building_value(building),
-            Object::Unit(id) => unit(*id),
+            Object::BuildingBox(pos) => container("BuildingBox", [HostValue::Number((*pos).into())]),
+            Object::Unit(unit) => Self::unit_value(unit),
+            Object::UnitBox(id) => container("UnitBox", [HostValue::Number((*id).into())]),
             Object::Team(id) => Self::team_value(*id),
             Object::Block(block) => Self::block_value(block),
             Object::Content(kind, id) => Self::content(*kind, *id),
             Object::UnitCommand(id) => Self::content(ContentType::UnitCommand, *id as i16),
-            Object::LAccess(id) => LAccess::ALL
-                .get(*id as usize)
-                .copied()
-                .map_or(HostValue::Null, global_vars::access),
+            Object::LAccess(access) => global_vars::access(*access),
             Object::BlockTechNode(block) => container("TechNode", [Self::block_value(block)]),
             Object::TechNode(kind, id) => container("TechNode", [Self::content(*kind, *id)]),
             Object::Point2(value) => point(*value),
@@ -92,10 +77,7 @@ impl GameHost<'_> {
             Object::Booleans(values) => {
                 container("boolean[]", values.iter().copied().map(HostValue::Bool))
             }
-            Object::Objects(values) => container(
-                "Object[]",
-                values.iter().map(|v| Self::packet_value_with(v, unit)),
-            ),
+            Object::Objects(values) => container("Object[]", values.iter().map(Self::packet_value)),
         }
     }
 
@@ -109,9 +91,9 @@ impl GameHost<'_> {
             Number(value) => Object::Double(*value),
             HostValue::Object(handle) => match handle.class() {
                 "mindustry.game.Team" => Object::Team(handle.team()?.id),
-                "mindustry.gen.Unit" => Object::Unit(handle.unit()?.id()),
+                "mindustry.gen.Unit" => Object::Unit(handle.unit()?.clone()),
                 "mindustry.world.Building" => Object::Building(handle.building()?.clone()),
-                "mindustry.logic.LAccess" => Object::LAccess(handle.access()? as i16),
+                "mindustry.logic.LAccess" => Object::LAccess(handle.access()?),
                 "mindustry.world.Block" => Object::Block(handle.block()?.clone()),
                 "arc.struct.Seq" | "mindustry.gen.Bullet" => Object::Null,
                 _ => {
@@ -130,6 +112,8 @@ impl GameHost<'_> {
                         .collect::<Result<Vec<_>, _>>()
                 };
                 match kind.as_str() {
+                    "BuildingBox" => Object::BuildingBox(number_arg(values, 0)? as i32),
+                    "UnitBox" => Object::UnitBox(number_arg(values, 0)? as i32),
                     "TechNode" => match values.as_slice() {
                         [HostValue::Object(content)]
                             if content.class() == "mindustry.world.Block" =>

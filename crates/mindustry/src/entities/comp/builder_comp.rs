@@ -316,7 +316,7 @@ impl Unit {
                         network_client,
                         &frame.state.rules.researched,
                     ) && block.environment_buildable(
-                        Some(frame.state.rules.planet),
+                        Some(frame.state.get_planet()),
                         crate::content::Planets::SUN,
                     ) && block.is_placeable(
                         &frame.state.rules,

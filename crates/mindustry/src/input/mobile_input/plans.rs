@@ -11,7 +11,7 @@ use crate::{
         units::{BuildPlan, BuildPlanRef},
     },
     game::Schematic,
-    input::{Binding, InputHandler, PlaceMode, placement::Placement},
+    input::{Binding, InputHandler, PlaceMode},
     world::{
         TILE_SIZE,
         build::{Build, BuildEnvironment},
@@ -36,7 +36,7 @@ impl MobileInput {
             && (player
                 .unit(world, units)
                 .is_some_and(|unit| unit.is_building())
-                || handler.block.is_some()
+                || handler.is_placing()
                 || self.mode == PlaceMode::Breaking
                 || !handler.select_plans.is_empty())
             && !self.has_schematic(handler)
@@ -155,98 +155,6 @@ impl MobileInput {
             position.0,
             position.1,
         )
-    }
-
-    fn try_break(&self, position: (i32, i32), ctx: &mut MobileContext<'_, '_, '_>) -> bool {
-        ctx.with_build(|handler, player, world, units, environment| {
-            handler.break_block(position.0, position.1, player, world, units, environment)
-        })
-    }
-
-    pub(super) fn remove_selection(
-        &mut self,
-        start: (i32, i32),
-        end: (i32, i32),
-        flush: bool,
-        max: i32,
-        ctx: &mut MobileContext<'_, '_, '_>,
-    ) -> io::Result<()> {
-        let area = Placement::normalize_area(
-            start.0,
-            start.1,
-            end.0,
-            end.1,
-            ctx.handler.rotation,
-            false,
-            max,
-        );
-        for dx in 0..=(area.x2 - area.x).abs() {
-            for dy in 0..=(area.y2 - area.y).abs() {
-                let x = start.0 + dx * (end.0 - start.0).signum();
-                let y = start.1 + dy * (end.1 - start.1).signum();
-                let Some(tile) = ctx.world.tile_building(x, y) else {
-                    continue;
-                };
-                if flush {
-                    let position = (tile.x as i32, tile.y as i32);
-                    if self.valid_break(position, ctx)
-                        && !ctx.handler.select_plans.iter().any(|entry| {
-                            let plan = entry.borrow();
-                            (plan.x, plan.y) == position
-                        })
-                    {
-                        ctx.handler
-                            .select_plans
-                            .push(BuildPlan::breaking(position.0, position.1, ctx.world).into());
-                    }
-                } else {
-                    self.try_break((x, y), ctx);
-                }
-            }
-        }
-        let bounds = Rect::new(
-            area.x as f32 * TILE_SIZE,
-            area.y as f32 * TILE_SIZE,
-            (area.x2 - area.x) as f32 * TILE_SIZE,
-            (area.y2 - area.y) as f32 * TILE_SIZE,
-        );
-        let player = ctx.frame.players.resolve_handle(ctx.player);
-        if !player.dead(ctx.world, ctx.units) {
-            let reference = player.unit.as_ref().unwrap();
-            ctx.units
-                .with_unit_ref_mut(ctx.world, reference, |unit, world| {
-                    unit.plans.retain(|plan| {
-                        let plan = plan.borrow();
-                        plan.breaking || !plan.bounds(world).overlaps(bounds)
-                    });
-                });
-            if flush {
-                ctx.handler.select_plans.retain(|reference| {
-                    let plan = reference.borrow();
-                    plan.breaking || !plan.bounds(ctx.world).overlaps(bounds)
-                });
-            }
-        }
-        let positions = ctx.handler.remove_team_plan_positions(
-            start.0,
-            start.1,
-            end.0,
-            end.1,
-            player.team,
-            ctx.frame.state,
-            ctx.world,
-        );
-        if !positions.is_empty() && ctx.frame.services.net.active() {
-            crate::net::input_calls::call_input(
-                ctx.frame,
-                ctx.world,
-                ctx.units,
-                ctx.combat,
-                Some(ctx.player.id()),
-                crate::net::input_calls::InputCall::DeletePlans { positions },
-            )?;
-        }
-        Ok(())
     }
 
     pub(super) fn flush_select_plans(&mut self, ctx: &mut MobileContext<'_, '_, '_>) {
@@ -401,7 +309,7 @@ impl MobileInput {
                     continue;
                 }
                 if plan.breaking {
-                    handler.break_block(plan.x, plan.y, player, world, units, environment);
+                    handler.break_block(plan.x, plan.y, player, world, units, environment.state);
                     continue;
                 }
                 handler.rotation = plan.rotation;

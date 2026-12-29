@@ -160,7 +160,7 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
         )
     }
     fn valid_break(&self, team: TeamId, x: i32, y: i32) -> bool {
-        Build::valid_break_with_rules(self.core.world, &self.core.frame.state.rules, team, x, y)
+        Build::valid_break_with_state(self.core.world, self.core.frame.state, team, x, y)
     }
     fn can_afford(&self, team: TeamId, block: &ContentRef) -> bool {
         let rules = &self.core.frame.state.rules;

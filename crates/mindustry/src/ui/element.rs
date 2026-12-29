@@ -25,6 +25,52 @@ pub trait TextMetrics {
     fn text_field_layout(&self, text: &[u16], font: FontKind, scale: f32) -> TextFieldLayout;
 }
 
+/// Arc GlyphLayout.truncate reserves the suffix advances without its initial
+/// bearing, then keeps the original run up to the last fitting glyph position.
+pub fn ellipsis(
+    text: &str,
+    width: f32,
+    font: FontKind,
+    metrics: &impl TextMetrics,
+    scale: f32,
+) -> String {
+    if metrics.width(text, font, scale) <= width {
+        return text.to_owned();
+    }
+    let suffix = metrics.text_field_layout(&[46; 3], font, scale);
+    let target = width - suffix.positions[3];
+    let markup = matches!(font, FontKind::Default | FontKind::Outline);
+    let mut units = Vec::new();
+    let mut boundaries = Vec::new();
+    let mut index = 0;
+    while index < text.len() {
+        let start = index;
+        let ch = text[index..].chars().next().unwrap();
+        if ch == '[' && markup {
+            if text[index..].starts_with("[[") {
+                index += 1;
+            } else if let Some(len) =
+                crate::arc::util::strings::parse_color_markup(text, index + 1, &|name| {
+                    crate::arc::graphics::Colors::get(name).is_some()
+                })
+            {
+                index += len + 2;
+                continue;
+            }
+        }
+        boundaries.push((units.len(), start));
+        units.extend_from_slice(ch.encode_utf16(&mut [0; 2]));
+        index += ch.len_utf8();
+    }
+    let layout = metrics.text_field_layout(&units, font, scale);
+    let end = boundaries
+        .into_iter()
+        .take_while(|(unit, _)| layout.font_offset + layout.positions[*unit] <= target)
+        .last()
+        .map_or(0, |(_, start)| start);
+    format!("{}...", &text[..end])
+}
+
 pub const WHITE: Color = Color {
     r: 1.0,
     g: 1.0,

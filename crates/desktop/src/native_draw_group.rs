@@ -209,6 +209,7 @@ pub fn draw_entities(
                     .draw(&logic.world, draw);
             }
             DrawEntity::Decal(reference) => logic.world.decals.resolve(&reference).draw(draw),
+            DrawEntity::LaunchCore(core) => core.draw(&logic.world, draw),
             DrawEntity::LaunchPayload(reference) => {
                 logic.world.draw_launch_payload(&reference, renderer, draw);
             }
@@ -245,8 +246,11 @@ pub(super) fn prepare_markers(
     renderer: &Renderer,
     ui: &Ui,
     channel: MarkerChannel,
+    planets: &[mindustry::type_::Planet],
+    presets: &[mindustry::type_::SectorPreset],
 ) -> Vec<usize> {
     let state = &mut logic.state;
+    let assets = renderer.marker_assets();
     let locale = mindustry::type_::MapLocales::current_locale(
         ui.settings.settings.get_string_or("locale", "default"),
         ui.bundle.locale().split('_').next().unwrap(),
@@ -259,6 +263,13 @@ pub(super) fn prepare_markers(
             &ui.bundle,
             renderer.content_icons(),
         );
+        if let mindustry::game::MarkerKind::Quad(quad) = &mut marker.kind {
+            let (binding, _) = marker_texture(
+                &assets, &logic.world, &logic.units, &logic.weather,
+                planets, presets, &quad.texture.value,
+            );
+            quad.prepare_region(renderer.marker_region_uv(&binding));
+        }
     };
     let running = state.rules.objectives.running();
     for &index in &running {
@@ -295,7 +306,12 @@ impl MarkerScene<'_> {
                 pixelate: self.pixelate,
             },
             measure: &|font, text, scale| fonts.glyph_layout_metrics(font, text, scale),
-            resolve_texture: &|texture| self.texture(texture),
+            resolve_texture: &|texture| {
+                marker_texture(
+                    self.assets, &self.logic.world, &self.logic.units, &self.logic.weather,
+                    self.planets, self.presets, texture,
+                )
+            },
         };
         let scale = if marker.common.autoscale && !matches!(channel, MarkerChannel::Minimap) {
             4.0 / self.camera_scale
@@ -324,35 +340,42 @@ impl MarkerScene<'_> {
         draw.reset();
     }
 
-    fn texture(&self, texture: &TextureReference) -> (TextureBinding, [f32; 2]) {
-        let logic = self.logic;
-        let name = match texture {
-            TextureReference::String(name) => return self.assets.texture(name),
-            TextureReference::Content(content) => {
-                marker_content_icon_name(logic, self.planets, self.presets, content)
-            }
-            TextureReference::Building(reference) => {
-                use mindustry::world::blocks::logic::runtime::LogicState;
-                logic
-                    .world
-                    .buildings
-                    .get(&reference.id())
-                    .filter(|build| build.added && build.reference == *reference)
-                    .and_then(|build| {
-                        match logic.world.processors.states.get(&build.id) {
-                            Some(LogicState::Canvas(_)) => Some(format!("canvas-{}", build.id)),
-                            Some(LogicState::Display(state)) => marker_display_texture(logic, &state.root),
-                            Some(LogicState::TileableDisplay(state)) => {
-                                marker_display_texture(logic, &state.root)
-                            }
-                            _ => None,
+}
+
+fn marker_texture(
+    assets: &MarkerAssets<'_>,
+    world: &mindustry::core::World,
+    units: &mindustry::entities::UnitWorld,
+    weather: &mindustry::entities::WeatherWorld,
+    planets: &[mindustry::type_::Planet],
+    presets: &[mindustry::type_::SectorPreset],
+    texture: &TextureReference,
+) -> (TextureBinding, [f32; 2]) {
+    let name = match texture {
+        TextureReference::String(name) => return assets.texture(name),
+        TextureReference::Content(content) => {
+            marker_content_icon_name(world, units, weather, planets, presets, content)
+        }
+        TextureReference::Building(reference) => {
+            use mindustry::world::blocks::logic::runtime::LogicState;
+            world
+                .buildings
+                .get(&reference.id())
+                .filter(|build| build.added && build.reference == *reference)
+                .and_then(|build| {
+                    match world.processors.states.get(&build.id) {
+                        Some(LogicState::Canvas(_)) => Some(format!("canvas-{}", build.id)),
+                        Some(LogicState::Display(state)) => marker_display_texture(world, &state.root),
+                        Some(LogicState::TileableDisplay(state)) => {
+                            marker_display_texture(world, &state.root)
                         }
-                    })
-            }
-            TextureReference::None | TextureReference::PendingBuilding(_) => None,
-        };
-        self.assets.texture(name.as_deref().unwrap_or("error"))
-    }
+                        _ => None,
+                    }
+                })
+        }
+        TextureReference::None | TextureReference::PendingBuilding(_) => None,
+    };
+    assets.texture(name.as_deref().unwrap_or("error"))
 }
 
 pub fn draw_objective_markers(
@@ -364,7 +387,7 @@ pub fn draw_objective_markers(
     draw: &mut DrawList,
     camera_scale: f32,
 ) {
-    let running = prepare_markers(logic, renderer, ui, MarkerChannel::World);
+    let running = prepare_markers(logic, renderer, ui, MarkerChannel::World, planets, presets);
     MarkerScene {
         logic,
         assets: &renderer.marker_assets(),
@@ -386,7 +409,7 @@ pub fn draw_objective_lights(
     lighting: &Lighting,
     camera_scale: f32,
 ) {
-    let running = prepare_markers(logic, renderer, ui, MarkerChannel::Light);
+    let running = prepare_markers(logic, renderer, ui, MarkerChannel::Light, planets, presets);
     // Geometry is still in world space: LightRenderer applies its own projection.
     let mut marker_draw = DrawList::new();
     MarkerScene {
@@ -404,43 +427,43 @@ pub fn draw_objective_lights(
     lights.add_commands(lighting, marker_draw);
 }
 fn marker_content_icon_name(
-    logic: &Logic,
+    world: &mindustry::core::World,
+    units: &mindustry::entities::UnitWorld,
+    weather: &mindustry::entities::WeatherWorld,
     planets: &[mindustry::type_::Planet],
     presets: &[mindustry::type_::SectorPreset],
     content: &mindustry::ctype::ContentValue,
 ) -> Option<String> {
     match content {
-        mindustry::ctype::ContentValue::Block(reference) => logic
-            .world
+        mindustry::ctype::ContentValue::Block(reference) => world
             .resolve_block(reference)
             .content
             .full_icon
             .as_ref()
             .map(|icon| icon.name.clone()),
         mindustry::ctype::ContentValue::Other(key) => match key.content_type {
-            mindustry::ctype::ContentType::Item => logic.world.items[key.id as usize]
+            mindustry::ctype::ContentType::Item => world.items[key.id as usize]
                 .unlockable
                 .full_icon
                 .as_ref()
                 .map(|icon| icon.name.clone()),
-            mindustry::ctype::ContentType::Liquid => logic.world.liquids[key.id as usize]
+            mindustry::ctype::ContentType::Liquid => world.liquids[key.id as usize]
                 .unlockable
                 .full_icon
                 .as_ref()
                 .map(|icon| icon.name.clone()),
-            mindustry::ctype::ContentType::Unit => logic
-                .units
+            mindustry::ctype::ContentType::Unit => units
                 .unit_type(key.id)
                 .unlockable
                 .full_icon
                 .as_ref()
                 .map(|icon| icon.name.clone()),
-            mindustry::ctype::ContentType::Status => logic.units.status_effects[key.id as usize]
+            mindustry::ctype::ContentType::Status => units.status_effects[key.id as usize]
                 .unlockable
                 .full_icon
                 .as_ref()
                 .map(|icon| icon.name.clone()),
-            mindustry::ctype::ContentType::Weather => logic.weather.definitions[key.id as usize]
+            mindustry::ctype::ContentType::Weather => weather.definitions[key.id as usize]
                 .unlockable
                 .full_icon
                 .as_ref()
@@ -453,8 +476,7 @@ fn marker_content_icon_name(
                 .get(key.id as usize)
                 .and_then(|planet| planet.unlockable.full_icon.as_ref())
                 .map(|icon| icon.name.clone()),
-            mindustry::ctype::ContentType::Team => logic
-                .world
+            mindustry::ctype::ContentType::Team => world
                 .processors
                 .registry
                 .team_entry(key.id)
@@ -464,9 +486,8 @@ fn marker_content_icon_name(
     }
 }
 
-fn marker_display_texture(logic: &Logic, root: &mindustry::world::BuildingRef) -> Option<String> {
-    logic
-        .world
+fn marker_display_texture(world: &mindustry::core::World, root: &mindustry::world::BuildingRef) -> Option<String> {
+    world
         .processors
         .states
         .get(&root.id())
@@ -530,6 +551,10 @@ fn entity_clip(logic: &Logic, entity: &DrawEntity, editor: bool) -> (f32, f32, f
             let decal = logic.world.decals.resolve(reference);
             (decal.x, decal.y, decal.clip_size())
         }
+        DrawEntity::LaunchCore(core) => {
+            let core = core.borrow();
+            (core.x, core.y, f32::MAX)
+        }
         DrawEntity::LaunchPayload(reference) => {
             let payload = logic.world.launch_payload_ref(reference);
             // LaunchPayload inherits DrawComp.clipSize unchanged.
@@ -587,6 +612,10 @@ fn label_parent_position(logic: &Logic, parent: &WorldLabelParent) -> [f32; 2] {
         WorldLabelParent::Decal(reference) => {
             let decal = logic.world.decals.resolve(reference);
             [decal.x, decal.y]
+        }
+        WorldLabelParent::LaunchCore(core) => {
+            let core = core.borrow();
+            [core.x, core.y]
         }
         WorldLabelParent::LaunchPayload(reference) => {
             let payload = logic.world.launch_payload_ref(reference);

@@ -28,6 +28,8 @@ const CATALOG_URLS: [&str; 2] = [
 ];
 const GH_API: &str = "https://api.github.com";
 
+type WorkerError = Box<dyn Error + Send + Sync>;
+
 #[derive(Default)]
 struct DownloadControl {
     cancelled: AtomicBool,
@@ -39,8 +41,12 @@ enum DownloadResult {
     Cancelled,
 }
 enum DownloadFailure {
-    Request(String),
-    HandleMod(String),
+    Request(WorkerError),
+    HandleMod(WorkerError),
+}
+enum CatalogFailure {
+    Request(ureq::Error),
+    Parse(String),
 }
 struct DownloadRequest {
     repo: String,
@@ -49,12 +55,12 @@ struct DownloadRequest {
     force_enable: bool,
 }
 enum CatalogEvent {
-    Catalog(Result<Vec<ModListing>, (bool, String)>),
+    Catalog(Result<Vec<ModListing>, CatalogFailure>),
     Releases {
         repo: String,
         is_java: bool,
         reinstall: bool,
-        result: Result<Vec<BrowserRelease>, String>,
+        result: Result<Vec<BrowserRelease>, WorkerError>,
     },
     Download {
         request: DownloadRequest,
@@ -75,7 +81,6 @@ pub(super) struct NativeModCatalog {
     import_control: Arc<DownloadControl>,
     pending_dependencies: Vec<Vec<String>>,
     update_queue: VecDeque<DownloadRequest>,
-    active_update_repo: Option<String>,
 }
 impl Default for NativeModCatalog {
     fn default() -> Self {
@@ -88,7 +93,6 @@ impl Default for NativeModCatalog {
             import_control: Arc::new(DownloadControl::default()),
             pending_dependencies: Vec::new(),
             update_queue: VecDeque::new(),
-            active_update_repo: None,
         }
     }
 }
@@ -99,9 +103,11 @@ impl super::Application {
         file: &Path,
         force_enable: bool,
     ) -> Result<String, Box<dyn Error>> {
-        let name = self
+        let imported = self
             .mods
-            .import_mod(file, force_enable, &mut self.ui.settings.settings)?;
+            .import_mod(file, force_enable, &mut self.ui.settings.settings);
+        self.release_java_commands()?;
+        let name = imported?;
         self.fire_native_trigger(Trigger::ImportMod)?;
         if self.scripts.is_some() {
             self.logic
@@ -119,6 +125,14 @@ impl super::Application {
                 .set_icon(name.clone(), RegionSource::region(renderer, &region));
         }
         Ok(name)
+    }
+
+    pub(super) fn release_java_commands(&mut self) -> std::io::Result<()> {
+        self.net_server.apply_java_actions(
+            &mut self.net,
+            &self.logic,
+            self.mods.take_unloaded_java_actions(),
+        )
     }
 
     pub(super) fn dispose_mod_icon(&mut self, name: &str) {
@@ -166,7 +180,6 @@ impl super::Application {
             return Ok(());
         }
         if let Some(update) = self.mod_catalog.update_queue.pop_front() {
-            self.mod_catalog.active_update_repo = Some(update.repo.clone());
             self.mod_browser_command(ModBrowserCommand::Install {
                 repo: update.repo,
                 is_java: update.is_java,
@@ -249,7 +262,7 @@ impl super::Application {
                 thread::Builder::new()
                     .name("Mindustry mod releases".into())
                     .spawn(move || {
-                        let result = fetch_releases(&repo).map_err(|error| error.to_string());
+                        let result = fetch_releases(&repo);
                         sender
                             .send(CatalogEvent::Releases {
                                 repo,
@@ -260,7 +273,7 @@ impl super::Application {
                             .unwrap();
                     })?;
             }
-            ModBrowserCommand::OpenUri(uri) => super::open_url(&uri)?,
+            ModBrowserCommand::OpenUri(uri) => self.open_url(&uri)?,
             ModBrowserCommand::DownloadDependencies(names) => {
                 if self.ui.mod_browser.cached_catalog().is_some() {
                     self.schedule_mod_dependencies(names)?;
@@ -370,6 +383,40 @@ impl super::Application {
         self.mod_browser_command(command)
     }
 
+    /// ModsDialog.showModError distinguishes transport failures from exceptions
+    /// that carry expandable details, including Android's writable-dex error.
+    fn show_mod_error(&mut self, error: &(dyn Error + 'static)) {
+        use mindustry::arc::util::{http, strings};
+
+        self.ui.loading.hide();
+        self.ui.mods.busy = false;
+        let mut cause = Some(error);
+        while let Some(current) = cause {
+            let message = current.to_string();
+            if matches!(
+                current.downcast_ref::<ureq::Error>(),
+                Some(ureq::Error::Tls(_) | ureq::Error::Rustls(_))
+            ) || message.contains("trust anchor")
+                || message.contains("SSL")
+                || message.contains("protocol")
+                || message.contains("NoSuchMethodError")
+            {
+                self.ui.show_error_message("@feature.unsupported");
+                return;
+            }
+            cause = current.source();
+        }
+        if let Some(ureq::Error::StatusCode(code)) = error.downcast_ref::<ureq::Error>() {
+            let status = strings::capitalize(&http::status_name(*code).to_ascii_lowercase());
+            self.ui
+                .show_error_message(self.ui.bundle.format("connectfail", &[&status]));
+        } else if error.to_string().to_ascii_lowercase().contains("writable dex") {
+            self.ui.show_exception("@error.moddex", error);
+        } else {
+            self.ui.show_exception("", error);
+        }
+    }
+
     pub(super) fn poll_mod_catalog(&mut self) {
         if self
             .mod_catalog
@@ -381,27 +428,27 @@ impl super::Application {
             self.ui.loading.hide();
             self.ui.mods.busy = false;
             self.mod_catalog.update_queue.clear();
-            self.mod_catalog.active_update_repo = None;
         }
         while let Ok(event) = self.mod_catalog.incoming.try_recv() {
             let result = self.accept_mod_catalog_event(event);
             if let Err(error) = result {
                 self.mod_catalog.update_queue.clear();
-                self.mod_catalog.active_update_repo = None;
-                self.ui.loading.hide();
-                self.ui.mods.operation_failed(error.to_string());
-                self.ui.show_error_message(error.to_string());
+                self.show_mod_error(error.as_ref());
             }
         }
         // The UI enqueues only icons whose clipped card was actually drawn.
         for listing in self.ui.mod_browser.take_icon_requests() {
             let repo = listing.repo.as_ref().unwrap().clone();
-            let directory = self
-                .ui
-                .settings
-                .settings
-                .get_data_directory()
-                .join("modIconCache");
+            // Core.files.cache uses the platform cache, not persistent user data.
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            let directory = self.platform.cache.join("modIconCache");
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            let directory = if self.ui.mod_browser.mobile {
+                PathBuf::from("cache")
+            } else {
+                self.ui.settings.settings.get_data_directory()
+            }
+            .join("modIconCache");
             let sender = self.mod_catalog.sender.clone();
             let spawn = thread::Builder::new()
                 .name("Mindustry mod icon".into())
@@ -429,13 +476,19 @@ impl super::Application {
                             self.schedule_mod_dependencies(names)?;
                         }
                     }
-                    Err((hide, message)) => {
+                    Err(failure) => {
                         self.mod_catalog.pending_dependencies.clear();
                         self.ui.mod_browser.fetch_failed();
-                        if hide {
-                            self.ui.mod_browser.shown = false;
+                        match failure {
+                            CatalogFailure::Request(error) => {
+                                self.ui.mod_browser.shown = false;
+                                return Err(error.into());
+                            }
+                            CatalogFailure::Parse(message) => {
+                                crate::native_log::error!("{message}");
+                                self.ui.show_exception("", &std::io::Error::other(message));
+                            }
                         }
-                        return Err(message.into());
                     }
                 }
             }
@@ -446,7 +499,10 @@ impl super::Application {
                 result,
             } => {
                 self.ui.loading.hide();
-                let releases = result?;
+                let releases = match result {
+                    Ok(releases) => releases,
+                    Err(error) => return Err(error),
+                };
                 if releases.is_empty() {
                     if reinstall && !is_java {
                         self.mod_browser_command(ModBrowserCommand::Install {
@@ -480,12 +536,12 @@ impl super::Application {
                     self.ui.mods.busy = false;
                 }
                 let outcome = match result {
-                    Err(DownloadFailure::Request(message)) => return Err(message.into()),
-                    Err(DownloadFailure::HandleMod(message)) => {
+                    Err(DownloadFailure::Request(error)) => return Err(error),
+                    Err(DownloadFailure::HandleMod(error)) => {
                         if control.cancelled.load(Ordering::Relaxed) {
                             return Ok(());
                         }
-                        return Err(message.into());
+                        return Err(error);
                     }
                     Ok(outcome) => outcome,
                 };
@@ -498,23 +554,17 @@ impl super::Application {
                         self.mods
                             .get_mod(&name)
                             .unwrap()
-                            .set_repo(&mut self.ui.settings.settings, request.repo);
+                            .set_repo(&mut self.ui.settings.settings, request.repo.clone());
                         fs::remove_file(path)?;
                         self.ui.settings.settings.force_save()?;
-                        if let Some(repo) = self.mod_catalog.active_update_repo.take() {
-                            self.ui.mods.update_completed(
-                                &repo,
-                                &self.mods,
-                                &self.ui.settings.settings,
-                                &self.version,
-                            );
-                        } else {
-                            self.ui.mods.operation_completed(
-                                &self.mods,
-                                &self.ui.settings.settings,
-                                &self.version,
-                            );
-                        }
+                        // handleMod removes a matching update even for a manual
+                        // GitHub import or a reinstall from the releases list.
+                        self.ui.mods.update_completed(
+                            &request.repo,
+                            &self.mods,
+                            &self.ui.settings.settings,
+                            &self.version,
+                        );
                         self.ui
                             .mod_browser
                             .sync_installed(&self.mods, &self.ui.settings.settings);
@@ -539,7 +589,7 @@ impl super::Application {
     }
 }
 
-fn get_text(url: &str) -> Result<String, ureq::Error> {
+pub(crate) fn get_text(url: &str) -> Result<String, ureq::Error> {
     ureq::get(url)
         .header("User-Agent", "Mindustry")
         .call()?
@@ -549,22 +599,22 @@ fn get_text(url: &str) -> Result<String, ureq::Error> {
         .read_to_string()
 }
 
-fn fetch_catalog() -> Result<Vec<ModListing>, (bool, String)> {
+fn fetch_catalog() -> Result<Vec<ModListing>, CatalogFailure> {
     // These are the two explicitly ordered upstream catalog hosts, not invented mirrors.
     for (index, url) in CATALOG_URLS.iter().enumerate() {
         match get_text(url) {
             Ok(text) => {
                 return ModListing::parse_catalog(&text)
-                    .map_err(|error| (false, error.to_string()));
+                    .map_err(|error| CatalogFailure::Parse(error.to_string()));
             }
-            Err(error) if index + 1 == CATALOG_URLS.len() => return Err((true, error.to_string())),
+            Err(error) if index + 1 == CATALOG_URLS.len() => return Err(CatalogFailure::Request(error)),
             Err(error) => crate::native_log::error!("[Mod catalog] {url}: {error}"),
         }
     }
     unreachable!()
 }
 
-fn fetch_releases(repo: &str) -> Result<Vec<BrowserRelease>, Box<dyn Error>> {
+fn fetch_releases(repo: &str) -> Result<Vec<BrowserRelease>, WorkerError> {
     let json =
         mindustry::io::json_reader::parse(&get_text(&format!("{GH_API}/repos/{repo}/releases"))?)?;
     json.as_array()
@@ -593,19 +643,18 @@ fn download_mod(
     directory: &Path,
     control: &DownloadControl,
 ) -> Result<DownloadResult, DownloadFailure> {
-    let response = fetch_mod_response(request, control)
-        .map_err(|error| DownloadFailure::Request(error.to_string()))?;
+    let response = fetch_mod_response(request, control).map_err(DownloadFailure::Request)?;
     let Some(response) = response else {
         return Ok(DownloadResult::Cancelled);
     };
     stream_mod_download(&request.repo, directory, control, response)
-        .map_err(|error| DownloadFailure::HandleMod(error.to_string()))
+        .map_err(DownloadFailure::HandleMod)
 }
 
 fn fetch_mod_response(
     request: &DownloadRequest,
     control: &DownloadControl,
-) -> Result<Option<ureq::http::Response<ureq::Body>>, Box<dyn Error>> {
+) -> Result<Option<ureq::http::Response<ureq::Body>>, WorkerError> {
     let repo = &request.repo;
     let mut is_java = request.is_java;
     let mut branch = None;
@@ -671,7 +720,7 @@ fn stream_mod_download(
     directory: &Path,
     control: &DownloadControl,
     mut response: ureq::http::Response<ureq::Body>,
-) -> Result<DownloadResult, Box<dyn Error>> {
+) -> Result<DownloadResult, WorkerError> {
     let length = match response.headers().get("Content-Length") {
         Some(value) => Some(value.to_str()?.parse::<u64>()?),
         None => None,

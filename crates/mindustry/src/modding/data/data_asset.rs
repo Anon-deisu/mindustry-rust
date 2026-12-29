@@ -59,12 +59,12 @@ impl DataAsset {
                 .as_deref()
                 .is_some_and(|hash| cache.has(hash))
     }
-    pub fn cache_file<'a>(&'a self, cache: &'a DataAssetCache) -> Option<&'a Path> {
+    pub fn cache_file(&self, cache: &DataAssetCache) -> Option<PathBuf> {
         self.override_cache_file
-            .as_deref()
+            .clone()
             .or_else(|| self.string_hash.as_deref().and_then(|hash| cache.get(hash)))
     }
-    pub fn cache_file_required<'a>(&'a self, cache: &'a DataAssetCache) -> io::Result<&'a Path> {
+    pub fn cache_file_required(&self, cache: &DataAssetCache) -> io::Result<PathBuf> {
         self.cache_file(cache).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,

@@ -25,8 +25,10 @@ impl Default for DrawWarmupRegion {
 impl DrawBehavior for DrawWarmupRegion {
     fn draw(&self, c: &DrawContext<'_>, r: &dyn RegionSource, d: &mut DrawList, _: &mut Rand) {
         d.color = self.color;
-        d.color.a = c.warmup * (1.0 - self.sin_mag)
-            + Mathf::absin(c.world.time, self.sin_scl, self.sin_mag) * c.warmup;
+        d.alpha(
+            c.warmup * (1.0 - self.sin_mag)
+                + Mathf::absin(c.world.time, self.sin_scl, self.sin_mag) * c.warmup,
+        );
         sprite(
             d,
             &r.region(&format!("{}-top", c.block.name)),

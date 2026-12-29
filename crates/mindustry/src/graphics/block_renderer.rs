@@ -5,6 +5,9 @@
 // Source: core/src/mindustry/world/blocks/environment/StaticWall.java
 // Source: core/src/mindustry/world/blocks/power/LightBlock.java
 //! World terrain, building visibility and block draw dispatch.
+mod index;
+mod passes;
+
 use super::{
     Drawf, Layer, Lod, Pal,
     cache_layer::CacheLayer,
@@ -44,6 +47,30 @@ pub struct DarknessFrame {
     pub uv: [f32; 4],
 }
 
+impl DarknessFrame {
+    /// Both masks use Draw.fbo's half-tile offset and inverted frame-buffer V.
+    fn new(
+        world: &World,
+        view: Viewport,
+        clear: Option<DarknessBase>,
+        points: Vec<[f32; 3]>,
+    ) -> Self {
+        let x = view.x + TILE_SIZE / 2.0;
+        let y = view.y + TILE_SIZE / 2.0;
+        Self {
+            size: [world.width(), world.height()],
+            clear,
+            points,
+            uv: [
+                (x - view.width / 2.0) / world.unit_width(),
+                (y + view.height / 2.0) / world.unit_height(),
+                (x + view.width / 2.0) / world.unit_width(),
+                (y - view.height / 2.0) / world.unit_height(),
+            ],
+        }
+    }
+}
+
 struct UpdateRenderState {
     tile: crate::TilePosition,
     floor: crate::ctype::ContentRef,
@@ -52,12 +79,13 @@ struct UpdateRenderState {
 pub struct BlockRenderer {
     update_floors: Vec<UpdateRenderState>,
     broken_fade: f32,
-    event_cursor: usize,
     static_tiles: Vec<bool>,
     darkness_base: Option<(DarknessBase, bool)>,
+    reload_shadows: bool,
+    shadow_events: Vec<(i32, i32)>,
+    discovered_tiles: Vec<crate::TilePosition>,
     dark_events: BTreeSet<(i32, i32)>,
-    environment_lights: BTreeSet<usize>,
-    tile_with_consumer_view: Vec<crate::EntityId>,
+    index: Option<index::BlockIndex>,
     restore_visibility: bool,
     pub floor: FloorRenderer,
     pub lod: Lod,
@@ -72,12 +100,13 @@ impl Default for BlockRenderer {
         Self {
             update_floors: Vec::new(),
             broken_fade: 0.0,
-            event_cursor: 0,
             static_tiles: Vec::new(),
             darkness_base: None,
+            reload_shadows: true,
+            shadow_events: Vec::new(),
+            discovered_tiles: Vec::new(),
             dark_events: BTreeSet::new(),
-            environment_lights: BTreeSet::new(),
-            tile_with_consumer_view: Vec::new(),
+            index: None,
             restore_visibility: false,
             floor: FloorRenderer::new(),
             lod: Lod::default(),
@@ -109,18 +138,21 @@ impl BlockRenderer {
     pub fn new() -> Self {
         Self::default()
     }
-    pub fn reload(&mut self, world: &World, regions: &impl RegionSource) {
+    pub fn reload(&mut self, world: &mut World, rules: &Rules, regions: &impl RegionSource) {
         self.floor.reload(world, regions, false);
         self.update_darkness();
-        self.event_cursor = world.events.len();
+        self.reload_shadows = true;
+        self.shadow_events.clear();
+        self.discovered_tiles.clear();
+        // The fresh tile indices already represent all changes during loading.
+        world.events.clear();
         self.restore_visibility = true;
+        self.index = Some(index::BlockIndex::new(world, rules));
         self.static_tiles.clear();
-        self.environment_lights.clear();
         self.update_floors.clear();
         for tile in &world.tiles {
             self.static_tiles
                 .push(world.resolve_block(&tile.block).is_static());
-            self.index_environment_light(world, tile);
             for floor in [&tile.floor, &tile.overlay] {
                 if world.environment.update_render(world, tile, floor) {
                     self.update_floors.push(UpdateRenderState {
@@ -147,6 +179,9 @@ impl BlockRenderer {
     ) -> DarknessFrame {
         let world = context.world;
         let rules = context.rules;
+        for position in self.discovered_tiles.drain(..) {
+            minimap.update_tile(world, world.tile_at(position).unwrap(), true);
+        }
         let base = if rules.limit_map_area {
             DarknessBase::Limited([
                 rules.limit_x,
@@ -198,19 +233,50 @@ impl BlockRenderer {
         }
         self.dark_events.clear();
 
-        let x = view.x + TILE_SIZE / 2.0;
-        let y = view.y + TILE_SIZE / 2.0;
-        DarknessFrame {
-            size: [world.width(), world.height()],
-            clear,
-            points,
-            uv: [
-                (x - view.width / 2.0) / world.unit_width(),
-                (y + view.height / 2.0) / world.unit_height(),
-                (x + view.width / 2.0) / world.unit_width(),
-                (y - view.height / 2.0) / world.unit_height(),
-            ],
+        DarknessFrame::new(world, view, clear, points)
+    }
+
+    pub fn update_shadow(&mut self, building: &Building, block: &Block) {
+        let x = building.tile_x() + block.size_offset;
+        let y = building.tile_y() + block.size_offset;
+        for dx in 0..block.size {
+            for dy in 0..block.size {
+                self.shadow_events.push((x + dx, y + dy));
+            }
         }
+    }
+
+    /// A building hidden by fog keeps its previous shadow until discovery.
+    /// Terrain and newly visible tiles repaint the same persistent mask.
+    pub fn draw_shadows(&mut self, world: &World, rules: &Rules, view: Viewport) -> DarknessFrame {
+        let mut points = Vec::new();
+        let clear = std::mem::take(&mut self.reload_shadows).then_some(DarknessBase::White);
+        let mut paint = |tile: &Tile| {
+            let shadow = world.resolve_block(&tile.block).has_shadow
+                && tile.build_id().is_none_or(|id| {
+                    (clear.is_none() && !rules.fog) || world.buildings[&id].was_visible
+                });
+            if shadow || clear.is_none() {
+                points.push([
+                    tile.x as f32 + 0.5,
+                    tile.y as f32 + 0.5,
+                    if shadow { Self::BLEND_SHADOW_COLOR.r } else { 1.0 },
+                ]);
+            }
+        };
+        if clear.is_some() {
+            for tile in &world.tiles {
+                paint(tile);
+            }
+        } else {
+            for &(x, y) in &self.shadow_events {
+                if let Some(tile) = world.tile(x, y) {
+                    paint(tile);
+                }
+            }
+        }
+        self.shadow_events.clear();
+        DarknessFrame::new(world, view, clear, points)
     }
 
     /// Tile.recache and BlockRenderer.checkChanges run before the floor draw.
@@ -232,7 +298,7 @@ impl BlockRenderer {
             self.restore_visibility = false;
         }
 
-        for event in &world.events[self.event_cursor..] {
+        for event in &world.events {
             let pos = match event {
                 WorldEvent::FloorChanged { tile, .. }
                 | WorldEvent::OverlayChanged { tile, .. }
@@ -241,16 +307,24 @@ impl BlockRenderer {
             };
             let tile = world.tile_at(pos).unwrap();
             let (x, y) = (i32::from(tile.x), i32::from(tile.y));
-            self.index_environment_light(world, tile);
+            if let Some(index) = &mut self.index {
+                index.change(world, tile, rules, event);
+            }
             let radius = match event {
                 WorldEvent::TileChanged(_) => {
                     let index = tile.array(world.width());
                     let was_static = self.static_tiles[index];
                     let is_static = world.resolve_block(&tile.block).is_static();
                     self.static_tiles[index] = is_static;
-                    if let Some(id) = tile.build_id() {
+                    let visible = if let Some(id) = tile.build_id() {
                         let now_visible = visible(world, &world.buildings[&id]);
                         world.buildings.get_mut(&id).unwrap().was_visible = now_visible;
+                        now_visible
+                    } else {
+                        true
+                    };
+                    if visible {
+                        self.shadow_events.push((x, y));
                     }
                     if !was_static && !is_static {
                         continue;
@@ -273,7 +347,7 @@ impl BlockRenderer {
                 }
             }
         }
-        self.event_cursor = world.events.len();
+        world.events.clear();
         for &(x, y) in &self.dark_events {
             let tile = world.raw_tile(x, y);
             if world.resolve_block(&tile.block).fills_tile {
@@ -536,33 +610,27 @@ impl BlockRenderer {
         status: Option<(&GameState, &CombatWorld)>,
         visible: impl Fn(&World, &Building) -> bool,
     ) -> Result<(), String> {
-        use crate::world::blocks::distribution::runtime::LogisticsRuntime;
+        use crate::world::blocks::{
+            defense::runtime::DefenseState,
+            distribution::{payload_render::PayloadDrawPhase, runtime::LogisticsRuntime},
+        };
         self.logic_draw_requests.clear();
-        self.tile_with_consumer_view.clear();
+        self.process_blocks(world, rules, view, player_team);
         let status = status.filter(|_| self.lod.l2);
-        let mut bounds = view.bounds();
-        bounds.grow(TILE_SIZE * 2.0);
-        let mut hitbox = Rect::default();
-        let player_mask = 1i64.wrapping_shl(u32::from(player_team));
-        for tile_index in 0..world.tiles.array.len() {
+        let cached_at = draw.commands.len();
+        for i in 0..self.index.as_ref().unwrap().tiles.len() {
+            let tile_index = self.index.as_ref().unwrap().tiles[i];
             // Retain only addresses/coordinates across a mutable subclass draw;
             // the Building and runtime state remain their canonical objects.
             let (block_id, build_id, x, y, now_visible) = {
                 let tile = world.tiles.geti(tile_index);
                 let block = world.resolve_block(&tile.block);
-                if block.is_air() || block.cache_layer != CacheLayer::NORMAL {
+                if block.is_air() {
                     continue;
                 }
                 let (x, y) = (tile.drawx(block), tile.drawy(block));
-                hitbox.set_centered_square(x, y, block.clip_size);
-                if !bounds.overlaps(hitbox) {
-                    continue;
-                }
                 if let Some(id) = tile.build_id() {
                     let building = &world.buildings[&id];
-                    if building.tile != tile.pos() {
-                        continue;
-                    }
                     let now_visible = visible(world, building);
                     if !now_visible && !building.was_visible {
                         continue;
@@ -576,6 +644,18 @@ impl BlockRenderer {
             let mut payload_result = Ok(());
             let handled =
                 build_id.is_some_and(|id| {
+                    // These classes draw their base exclusively in drawCached;
+                    // draw_visible_overlay below owns the dynamic animation.
+                    if matches!(
+                        world.defense.states.get(&id),
+                        Some(
+                            DefenseState::Wall { .. }
+                                | DefenseState::ShieldWall { .. }
+                                | DefenseState::Mend { .. }
+                        )
+                    ) {
+                        return true;
+                    }
                     if let Some(state) = world.construction.states.get(&id) {
                         let icons = Self::generated_icons(world, &state.current, regions);
                         return world.construction.draw(
@@ -648,14 +728,7 @@ impl BlockRenderer {
                     draw,
                     &mut self.random,
                     &self.lod,
-                ) || LogisticsRuntime::draw_item_bridge(
-                    world,
-                    &world.buildings[&id],
-                    regions,
-                    draw,
-                    &self.lod,
-                    self.bridge_opacity,
-                ) || LogisticsRuntime::draw(
+                ) || Self::draw_logistics(
                     world,
                     units,
                     &world.buildings[&id],
@@ -664,6 +737,8 @@ impl BlockRenderer {
                     &mut self.random,
                     &self.lod,
                     self.laser_opacity,
+                    self.bridge_opacity,
+                    PayloadDrawPhase::Dynamic,
                 )
                 });
             payload_result?;
@@ -700,49 +775,31 @@ impl BlockRenderer {
                 draw.reset();
             }
             if let Some(id) = build_id {
-                if now_visible {
-                    let building = world.buildings.get_mut(&id).unwrap();
-                    building.visible_flags |= player_mask;
-                    building.was_visible = true;
-                }
-                let building = &world.buildings[&id];
-                if status.is_some() && building.team == player_team && block.has_consumers {
-                    self.tile_with_consumer_view.push(id);
-                }
-                if building.health < building.max_health
-                    && world
-                        .defense
-                        .draws_cracks(building)
-                        .unwrap_or(block.draw_cracks)
-                    && !world.production.draws_own_cracks(&building.block)
-                {
-                    use crate::world::blocks::distribution::runtime::LogisticsState;
-                    draw.z = match world.logistics.states.get_ref(&building.reference) {
-                        Some(LogisticsState::Conveyor(_) | LogisticsState::StackConveyor(_)) => {
-                            Layer::BLOCK - 0.15
-                        }
-                        _ => Layer::BLOCK_CRACKS,
-                    };
-                    Self::draw_cracks(building, block, regions, draw);
-                }
-                if building.team != player_team
-                    && block.draw_team_overlay
-                    && world.defense.draws_team(building) != Some(false)
-                {
-                    draw.z = if block.draw_dynamic {
-                        Layer::BLOCK
-                    } else {
-                        block.building_cache_layer.layer()
-                    };
-                    Self::draw_team(building, block, regions, draw);
-                }
+                let reference = world.buildings[&id].object_ref();
+                self.draw_building_overlays(
+                    world, units, &reference, regions, draw, player_team, now_visible, true,
+                );
             }
             draw.reset();
             draw.z = Layer::BLOCK;
         }
+        for i in 0..self.index.as_ref().unwrap().extra.len() {
+            let reference = self.index.as_ref().unwrap().extra[i].clone();
+            let building = world.resolve_building_ref(units, &reference, None);
+            let now_visible = visible(world, building);
+            if now_visible || building.was_visible {
+                self.draw_building_overlays(
+                    world, units, &reference, regions, draw, player_team, now_visible, false,
+                );
+            }
+        }
+        let cached = self.draw_cached(
+            world, units, regions, rules, editor, animate_shields, player_team, &visible,
+        );
+        draw.insert_submission(cached_at, cached);
         if let Some((game, combat)) = status {
-            for &id in &self.tile_with_consumer_view {
-                let building = &world.buildings[&id];
+            for reference in &self.index.as_ref().unwrap().consumers {
+                let building = world.resolve_building_ref(units, reference, None);
                 let block = world.resolve_block(&building.block);
                 if building.was_visible && block.enable_draw_status && !block.consumers.is_empty() {
                     let status = crate::world::meta::block_status::building_status(
@@ -753,10 +810,18 @@ impl BlockRenderer {
             }
             draw.z = Layer::BLOCK;
         }
-        if rules.lighting && rules.ambient_light.a > 0.0001 {
-            self.draw_environment_lights(world, rules, bounds, draw);
-        }
         Ok(())
+    }
+    fn process_blocks(
+        &mut self,
+        world: &World,
+        rules: &Rules,
+        view: Viewport,
+        team: crate::TeamId,
+    ) {
+        self.index
+            .get_or_insert_with(|| index::BlockIndex::new(world, rules))
+            .process(world, view, team);
     }
     /// BuildingComp.drawStatus: Fill.square uses a rotated white atlas region.
     fn draw_status(
@@ -782,12 +847,59 @@ impl BlockRenderer {
         }
         draw.color = Color::WHITE;
     }
-    /// BlockRenderer.lightview contains each emitting building once. Its light
-    /// clip size can extend beyond the regular sprite bounds.
-    pub fn draw_building_lights(
+    /// Lightview is built together with the camera's tileview. A floor or an
+    /// overlay hit still runs the building light callback on that tile.
+    pub fn draw_lights(
         &self,
         world: &mut World,
-        view: Viewport,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+        lights: &mut LightRenderer,
+        lighting: &Lighting,
+        delta: f32,
+    ) {
+        if !lighting.enabled() {
+            return;
+        }
+        for &index in &self.index.as_ref().unwrap().lights {
+            let build = world.tiles.geti(index).build_id();
+            if let Some(id) = build {
+                self.draw_building_light(world, id, regions, draw, lights, lighting, delta);
+            }
+            let tile = world.tiles.geti(index);
+            let block = world.resolve_block(&tile.block);
+            let mut emit = |source: &Block| {
+                Drawf::light_circle(
+                    draw,
+                    tile.worldx(),
+                    tile.worldy(),
+                    source.light_radius,
+                    source.light_color,
+                    source.light_color.a,
+                );
+            };
+            if build.is_none() && block.emit_light {
+                emit(block);
+            }
+            if !block.obstructs_light {
+                let floor = world.resolve_block(&tile.floor);
+                let overlay = world.resolve_block(&tile.overlay);
+                if !floor.obstructs_light && overlay.emit_light {
+                    emit(overlay);
+                }
+                if world.floor(&tile.floor).unwrap().force_draw_light
+                    || (!overlay.obstructs_light && floor.emit_light)
+                {
+                    emit(floor);
+                }
+            }
+        }
+    }
+
+    fn draw_building_light(
+        &self,
+        world: &mut World,
+        id: crate::EntityId,
         regions: &impl RegionSource,
         draw: &mut DrawList,
         lights: &mut LightRenderer,
@@ -799,138 +911,47 @@ impl BlockRenderer {
             distribution::runtime::LogisticsRuntime,
             logic::runtime::{LogicDefinition, LogicState},
         };
-        if !lighting.enabled() {
+        if let Some(LogicState::Light(state)) = world.processors.states.get(&id) {
+            let building = &world.buildings[&id];
+            let config = world.processors.definitions[&building.block.object_id()].borrow();
+            let LogicDefinition::Light(definition) = &*config else {
+                unreachable!("LightBlock owns LightBuild");
+            };
+            state.draw_light(
+                definition,
+                building,
+                world.resolve_block(&building.block),
+                draw,
+            );
             return;
         }
-        let mut bounds = view.bounds();
-        bounds.grow(TILE_SIZE * 2.0);
-        let ids: Vec<_> = world
-            .buildings
-            .values()
-            .filter_map(|building| {
-                let block = world.resolve_block(&building.block);
-                if !block.emit_light || block.cache_layer != CacheLayer::NORMAL || block.is_air() {
-                    return None;
-                }
-                let mut hitbox = Rect::default();
-                hitbox.set_centered_square(building.x, building.y, block.light_clip_size);
-                bounds.overlaps(hitbox).then_some(building.id)
-            })
-            .collect();
-        for id in ids {
-            if let Some(LogicState::Light(state)) = world.processors.states.get(&id) {
-                let building = &world.buildings[&id];
-                let config = world.processors.definitions[&building.block.object_id()].borrow();
-                let LogicDefinition::Light(definition) = &*config else {
-                    unreachable!("LightBlock owns LightBuild");
-                };
-                state.draw_light(
-                    definition,
-                    building,
-                    world.resolve_block(&building.block),
-                    draw,
-                );
-                continue;
-            }
-            if LogisticsRuntime::draw_reactor_light(
-                world, id, delta, regions, draw, lights, lighting, &self.lod,
-            ) || LogisticsRuntime::draw_campaign_light(world, &world.buildings[&id], draw)
-            {
-                continue;
-            }
-            // Built-in projectors are anonymous classes. Their actual state
-            // determines whether drawLight calls the base liquid pass.
-            if !matches!(
-                world.defense.states.get(&id),
-                Some(DefenseState::Mend { .. } | DefenseState::Overdrive { .. })
-            ) {
-                let building = world.buildings.get_mut(&id).unwrap();
-                let block = world.blocks.resolve(&building.block);
-                building.draw_liquid_light(block, &world.liquids, delta, lights, lighting);
-            }
-            let building = &world.buildings[&id];
-            if !world
-                .defense
-                .draw_light(world, building, regions, lights, lighting, self.lod)
-            {
-                world
-                    .production
-                    .draw_light(world, building, regions, lights, lighting, &self.lod);
-            }
+        if LogisticsRuntime::draw_reactor_light(
+            world, id, delta, regions, draw, lights, lighting, &self.lod,
+        ) || LogisticsRuntime::draw_campaign_light(world, &world.buildings[&id], draw)
+        {
+            return;
+        }
+        // Built-in projectors are anonymous classes. Their actual state
+        // determines whether drawLight calls the base liquid pass.
+        if !matches!(
+            world.defense.states.get(&id),
+            Some(DefenseState::Mend { .. } | DefenseState::Overdrive { .. })
+        ) {
+            let building = world.buildings.get_mut(&id).unwrap();
+            let block = world.blocks.resolve(&building.block);
+            building.draw_liquid_light(block, &world.liquids, delta, lights, lighting);
+        }
+        let building = &world.buildings[&id];
+        if !world
+            .defense
+            .draw_light(world, building, regions, lights, lighting, self.lod)
+        {
+            world
+                .production
+                .draw_light(world, building, regions, lights, lighting, &self.lod);
         }
     }
 
-    fn index_environment_light(&mut self, world: &World, tile: &Tile) {
-        let index = tile.array(world.width());
-        let block = world.resolve_block(&tile.block);
-        let lit = !block.obstructs_light
-            && (world.resolve_block(&tile.floor).emit_light
-                || world.resolve_block(&tile.overlay).emit_light);
-        if lit
-            || (tile.build.is_none() && block.cache_layer == CacheLayer::NORMAL && block.emit_light)
-        {
-            self.environment_lights.insert(index);
-        } else {
-            self.environment_lights.remove(&index);
-        }
-    }
-    /// Building lights are submitted by the individual building renderers.
-    /// Environment lights use the floor/overlay clip sizes, not the wall's.
-    fn draw_environment_lights(
-        &self,
-        world: &World,
-        rules: &Rules,
-        bounds: Rect,
-        draw: &mut DrawList,
-    ) {
-        for &index in &self.environment_lights {
-            let tile = world.tiles.geti(index);
-            let (x, y) = (tile.worldx(), tile.worldy());
-            let mut emit = |source: &Block| {
-                Drawf::light_circle(
-                    draw,
-                    x,
-                    y,
-                    source.light_radius,
-                    source.light_color,
-                    source.light_color.a,
-                );
-            };
-            let block = world.resolve_block(&tile.block);
-            let mut hitbox = Rect::default();
-            if tile.build.is_none() && block.cache_layer == CacheLayer::NORMAL && block.emit_light {
-                hitbox.set_centered_square(
-                    tile.drawx(block),
-                    tile.drawy(block),
-                    block.light_clip_size,
-                );
-                if bounds.overlaps(hitbox) {
-                    emit(block);
-                }
-            }
-            if block.obstructs_light
-                || world.get_darkness(tile.x.into(), tile.y.into(), rules) >= 3.0
-            {
-                continue;
-            }
-            let floor = world.resolve_block(&tile.floor);
-            let overlay = world.resolve_block(&tile.overlay);
-            if !floor.obstructs_light && overlay.emit_light {
-                hitbox.set_centered_square(x, y, overlay.light_clip_size);
-                if bounds.overlaps(hitbox) {
-                    emit(overlay);
-                }
-            }
-            if floor.emit_light
-                && (!overlay.obstructs_light || world.floor(&tile.floor).unwrap().force_draw_light)
-            {
-                hitbox.set_centered_square(x, y, floor.light_clip_size);
-                if bounds.overlaps(hitbox) {
-                    emit(floor);
-                }
-            }
-        }
-    }
     /// Source Block.getGeneratedIcons dispatch, preserving subclass layer order.
     pub fn generated_icons(
         world: &World,
@@ -1367,9 +1388,10 @@ mod status_tests {
     ) -> Vec<crate::graphics::DrawCommand> {
         let mut draw = DrawList::new();
         let mut lights = LightRenderer::new();
-        BlockRenderer::new().draw_building_lights(
+        let mut renderer = BlockRenderer::new();
+        renderer.process_blocks(world, &Rules::default(), LIGHT_VIEW, 1);
+        renderer.draw_lights(
             world,
-            LIGHT_VIEW,
             &Regions,
             &mut draw,
             &mut lights,
@@ -1685,10 +1707,15 @@ mod status_tests {
         let mut glow = Liquid::new(1, "glow", Color::WHITE);
         glow.light_color = Color::new(0.8, 0.5, 0.1, 0.75);
         world.liquids = vec![Liquid::new(0, "clear", Color::WHITE), glow];
-        for (id, x, reference) in [(1, 56.0, &current), (2, 0.0, &fixed), (3, 200.0, &current)] {
-            let mut building = Building::new(world.resolve_block(reference), 1, (0, 2), 0);
+        world.resize(26, 2);
+        for (id, x, y, reference) in [(1, 7, 0, &current), (2, 0, 1, &fixed), (3, 25, 0, &current)] {
+            let block = world.blocks.resolve(reference);
+            let mut building = Building::new(block, 1, (0, 2), 0);
             building.set_id(id);
-            building.x = x;
+            let tile = world.tiles.getn_mut(x, y);
+            building.set_tile(tile, block, 0);
+            tile.block = reference.clone();
+            tile.build = Some(building.object_ref());
             let liquids = building.liquids.as_mut().unwrap();
             liquids.add(1, 0.01);
             if id == 2 {

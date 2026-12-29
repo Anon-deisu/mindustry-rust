@@ -3,7 +3,7 @@
 // Source: Arc/arc-core/src/arc/graphics/Pixmaps.java (drawPixel)
 //! Native texture adapter; the minimap's sole CPU image remains in MinimapRenderer.
 use super::{Renderer, rect};
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use mindustry::{
     arc::{graphics::Color, math::Mat},
     graphics::{

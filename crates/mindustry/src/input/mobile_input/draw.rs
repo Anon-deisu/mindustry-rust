@@ -132,8 +132,8 @@ impl PlanPass<'_, '_> {
             );
             return;
         }
-        let Some(block) = handler
-            .block
+        let selected_block = handler.block();
+        let Some(block) = selected_block
             .as_ref()
             .filter(|_| input.mode == PlaceMode::Placing)
         else {
@@ -308,7 +308,7 @@ mod tests {
         };
         let mut handler = InputHandler::default();
         let block = world.resolve_block(&reference);
-        handler.block = Some(reference);
+        *handler.block_mut() = Some(reference);
         let last = BuildPlanRef::new(BuildPlan::new(4, 2, 1, block));
         handler.select_plans.push(last.clone());
         handler

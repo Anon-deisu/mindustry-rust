@@ -72,7 +72,7 @@ impl FileTree {
 
     /// FileTree.loadSound: look up only the requested sound, using OGG before
     /// MP3. The name is relative to sounds/, including any subdirectories.
-    pub(crate) fn load_sound(&self, name: &str) -> Option<String> {
+    pub fn load_sound(&self, name: &str) -> Option<String> {
         if let Some(path) = self.sounds.borrow().paths.get(name) {
             return Some(path.clone());
         }

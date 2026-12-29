@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     ContentId, TeamId,
+    arc::math::Mathf,
     graphics::cache_layer::CacheLayer,
     type_::{Category, ItemStack},
 };
@@ -504,9 +505,12 @@ impl Block {
         }
     }
     pub fn remove_consumer_ref(&mut self, target: &ConsumerRef) {
-        self.consume_builder.retain(|consumer| !consumer.ptr_eq(target));
-        if !self.consume_builder.iter().any(ConsumerRef::is_power) {
-            self.cons_power = None;
+        assert!(
+            self.consumers.is_empty(),
+            "You can only remove consumers before init(). After init(), all consumers have already been initialized."
+        );
+        if let Some(index) = self.consume_builder.iter().position(|c| c.ptr_eq(target)) {
+            self.consume_builder.remove(index);
         }
     }
     fn initialize_consumer_arrays(&mut self) {
@@ -544,30 +548,26 @@ impl Block {
             let mut amount: f32 = 1.0;
             for consumer in &self.consume_builder {
                 match &*consumer.borrow() {
-                    super::consumers::Consumer::Liquid(c) => amount = amount.max(c.amount * 60.0),
-                    super::consumers::Consumer::LandingPadLiquid(c) => {
-                        amount = amount.max(c.liquid.amount * 60.0)
+                    Consumer::Liquid(c) => amount = Mathf::max(amount, c.amount * 60.0),
+                    Consumer::LandingPadLiquid(c) => {
+                        amount = Mathf::max(amount, c.liquid.amount * 60.0)
                     }
-                    super::consumers::Consumer::LiquidFilter(c) => {
-                        amount = amount.max(c.amount * 60.0)
+                    Consumer::LiquidFilter(c) => amount = Mathf::max(amount, c.amount * 60.0),
+                    Consumer::TurretLiquidAmmo(c) => {
+                        amount = Mathf::max(amount, c.amount * 60.0)
                     }
-                    super::consumers::Consumer::TurretLiquidAmmo(c) => {
-                        amount = amount.max(c.amount * 60.0)
-                    }
-                    super::consumers::Consumer::LiquidFlammable(c) => {
-                        amount = amount.max(c.amount * 60.0)
-                    }
-                    super::consumers::Consumer::Coolant(c) => amount = amount.max(c.amount * 60.0),
-                    super::consumers::Consumer::Liquids(c) => {
+                    Consumer::LiquidFlammable(c) => amount = Mathf::max(amount, c.amount * 60.0),
+                    Consumer::Coolant(c) => amount = Mathf::max(amount, c.amount * 60.0),
+                    Consumer::Liquids(c) => {
                         for stack in c.liquids.borrow().iter() {
                             let stack = stack.borrow();
-                            amount = amount.max(stack.amount * 60.0);
+                            amount = Mathf::max(amount, stack.amount * 60.0);
                         }
                     }
                     _ => {}
                 }
             }
-            self.liquid_capacity = (10.0 * amount + 0.5).floor();
+            self.liquid_capacity = Mathf::round(10.0 * amount) as f32;
         }
     }
     /// Original Block.init, invoked after all declarations and deferred fields.
@@ -586,6 +586,7 @@ impl Block {
         self.apply_consumers(items, liquids);
         // Bars in the current runtime are computed from the canonical block
         // and its consumer fields by building_flow_view, not stored callbacks.
+        self.set_bar_stats();
         if !self.logic_configurable && unlockable_configuration {
             self.logic_configurable = true;
         }
@@ -606,6 +607,18 @@ impl Block {
             super::meta::BuildVisibility::SandboxOnly
         ) {
             self.hide_details = false;
+        }
+    }
+    /// setBars writes to the current stats, not to the fresh computeStats table.
+    pub(crate) fn set_bar_stats(&mut self) {
+        use super::meta::{Stat, StatValue};
+        let cap = self.unit_cap_modifier;
+        if cap != 0 {
+            let sign = if cap < 0 { "-" } else { "+" };
+            self.stats.add(
+                Stat::MAX_UNITS,
+                StatValue::Text(format!("{sign}{}", cap.wrapping_abs())),
+            );
         }
     }
     /// Original checkContentArrayCapacity is only an array resize, not init.
@@ -865,22 +878,22 @@ impl Block {
                 }
                 self.scaled_health = 40.0 * scaling;
             }
-            let health = (self.size * self.size) as f32 * self.scaled_health;
+            let health = self.size.wrapping_mul(self.size) as f32 * self.scaled_health;
             self.health = if round {
-                ((health / 5.0 + 0.5).floor() * 5.0) as i32
+                Mathf::round_int_step(health, 5)
             } else {
                 health as i32
             };
         }
-        self.clip_size = self.clip_size.max(self.size as f32 * super::TILE_SIZE);
-        self.light_clip_size = self.light_clip_size.max(self.clip_size);
+        self.clip_size = Mathf::max(self.clip_size, self.size as f32 * super::TILE_SIZE);
+        self.light_clip_size = Mathf::max(self.light_clip_size, self.clip_size);
         if self.has_liquids && self.draw_liquid_light {
             self.emit_light = true;
-            self.light_clip_size = self.light_clip_size.max(self.size as f32 * 60.0);
+            self.light_clip_size = Mathf::max(self.light_clip_size, self.size as f32 * 30.0 * 2.0);
         }
         self.initialize_liquid_capacity();
         if self.emit_light {
-            self.light_clip_size = self.light_clip_size.max(self.light_radius * 2.0);
+            self.light_clip_size = Mathf::max(self.light_clip_size, self.light_radius * 2.0);
         }
         if self.group == BlockGroup::Transportation || self.category == Category::Distribution {
             self.accepts_items = true;

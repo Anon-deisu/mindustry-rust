@@ -3,10 +3,9 @@
 // Source: core/src/mindustry/entities/comp/StatusComp.java
 //! Split mutable access to the canonical store, including during a detached owner's update.
 use crate::{
-    ContentId, EntityId, TeamId,
-    arc::math::{Angles, Rand, Vec2},
-    entities::{Unit, UnitWorld, comp::ShieldDamage, units::unit_controller::UnitControllerKind},
-    game::Rules,
+    ContentId, TeamId,
+    arc::math::{Angles, Vec2},
+    entities::{Unit, UnitWorld, units::unit_controller::UnitControllerKind},
     type_::UnitType,
 };
 pub struct UnitCombatAccess<'a> {
@@ -73,25 +72,6 @@ impl<'a> UnitCombatAccess<'a> {
             reference,
             detached,
         )
-    }
-    pub fn damage_ref(
-        &mut self,
-        world: &mut crate::core::World,
-        reference: &super::unit_ref::UnitRef,
-        amount: f32,
-        rules: &Rules,
-        detached: Option<&mut Unit>,
-    ) -> ShieldDamage {
-        let unit = super::unit_ref::resolve_parts_mut(
-            &mut self.world.units,
-            &mut self.world.block_units,
-            &mut self.world.retired_units,
-            &mut world.payloads.states,
-            &mut world.retired_buildings,
-            reference,
-            detached,
-        );
-        unit.damage(amount, &self.world.unit_types[&unit.type_id], rules)
     }
     /// ShieldComp damage -> virtual rawDamage -> synchronous kill RPC. None
     /// armor multiplier is damagePierce; Some(multiplier) applies the source armor path.
@@ -275,88 +255,6 @@ impl<'a> UnitCombatAccess<'a> {
             time,
         );
     }
-    pub fn damage_ref_pierce(
-        &mut self,
-        world: &mut crate::core::World,
-        reference: &super::unit_ref::UnitRef,
-        amount: f32,
-        with_effect: bool,
-        rules: &Rules,
-        detached: Option<&mut Unit>,
-    ) -> ShieldDamage {
-        let unit = super::unit_ref::resolve_parts_mut(
-            &mut self.world.units,
-            &mut self.world.block_units,
-            &mut self.world.retired_units,
-            &mut world.payloads.states,
-            &mut world.retired_buildings,
-            reference,
-            detached,
-        );
-        unit.damage_pierce(
-            amount,
-            with_effect,
-            &self.world.unit_types[&unit.type_id],
-            rules,
-        )
-    }
-    pub fn damage_ref_armor_mult(
-        &mut self,
-        world: &mut crate::core::World,
-        reference: &super::unit_ref::UnitRef,
-        amount: f32,
-        mult: f32,
-        with_effect: bool,
-        rules: &Rules,
-        detached: Option<&mut Unit>,
-    ) -> ShieldDamage {
-        let unit = super::unit_ref::resolve_parts_mut(
-            &mut self.world.units,
-            &mut self.world.block_units,
-            &mut self.world.retired_units,
-            &mut world.payloads.states,
-            &mut world.retired_buildings,
-            reference,
-            detached,
-        );
-        unit.damage_armor_mult(
-            amount,
-            mult,
-            with_effect,
-            &self.world.unit_types[&unit.type_id],
-            rules,
-        )
-    }
-    pub fn apply_status_ref(
-        &mut self,
-        world: &mut crate::core::World,
-        reference: &super::unit_ref::UnitRef,
-        effect: ContentId,
-        duration: f32,
-        wave_team: TeamId,
-        detached: Option<&mut Unit>,
-        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    ) {
-        let unit = super::unit_ref::resolve_parts_mut(
-            &mut self.world.units,
-            &mut self.world.block_units,
-            &mut self.world.retired_units,
-            &mut world.payloads.states,
-            &mut world.retired_buildings,
-            reference,
-            detached,
-        );
-        unit.apply_status(
-            effect,
-            duration,
-            &self.world.unit_types[&unit.type_id],
-            &self.world.status_effects,
-            wave_team,
-            &mut world.rng,
-            &world.timers,
-            frame,
-        );
-    }
     pub fn enemy_units_in_rect(
         &self,
         world: &crate::core::World,
@@ -449,67 +347,5 @@ impl<'a> UnitCombatAccess<'a> {
             .values()
             .find(|proxy| &proxy.unit.reference == reference)
             .and_then(|proxy| proxy.tile.clone())
-    }
-    pub fn damage_unit(&mut self, id: EntityId, amount: f32, rules: &Rules) -> ShieldDamage {
-        let unit = self.world.units.get_mut(&id).unwrap();
-        unit.damage(amount, &self.world.unit_types[&unit.type_id], rules)
-    }
-    pub fn damage_unit_pierce(
-        &mut self,
-        id: EntityId,
-        amount: f32,
-        with_effect: bool,
-        rules: &Rules,
-    ) -> ShieldDamage {
-        let unit = self.world.units.get_mut(&id).unwrap();
-        unit.damage_pierce(
-            amount,
-            with_effect,
-            &self.world.unit_types[&unit.type_id],
-            rules,
-        )
-    }
-    pub fn damage_unit_armor_mult(
-        &mut self,
-        id: EntityId,
-        amount: f32,
-        mult: f32,
-        with_effect: bool,
-        rules: &Rules,
-    ) -> ShieldDamage {
-        let unit = self.world.units.get_mut(&id).unwrap();
-        unit.damage_armor_mult(
-            amount,
-            mult,
-            with_effect,
-            &self.world.unit_types[&unit.type_id],
-            rules,
-        )
-    }
-    pub fn apply_status(
-        &mut self,
-        id: EntityId,
-        effect: ContentId,
-        duration: f32,
-        wave_team: TeamId,
-        random: &mut Rand,
-        timers: &crate::arc::util::time::DelayQueue<super::simulation_timers::SimulationTask>,
-        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    ) {
-        let unit = self.world.units.get_mut(&id).unwrap();
-        unit.apply_status(
-            effect,
-            duration,
-            &self.world.unit_types[&unit.type_id],
-            &self.world.status_effects,
-            wave_team,
-            random,
-            timers,
-            frame,
-        );
-    }
-    pub fn kill_unit(&mut self, id: EntityId) {
-        let unit = self.world.units.get_mut(&id).unwrap();
-        unit.kill(&self.world.unit_types[&unit.type_id]);
     }
 }

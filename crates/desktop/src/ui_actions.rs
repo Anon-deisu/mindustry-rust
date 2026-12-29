@@ -13,6 +13,9 @@
 // Source: core/src/mindustry/ui/dialogs/CampaignCompleteDialog.java
 // Source: desktop/src/mindustry/desktop/DesktopLauncher.java
 //! Application-thread consumers of UI commands. Mutable game state remains in Application.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod workshop_map;
+
 use mindustry::{
     arc::settings::SettingValue,
     game::{Schematic, SchematicBlockKind, SchematicHandle, SchematicLibraryContext, Schematics},
@@ -124,20 +127,17 @@ pub struct NativeUiState {
 
 impl super::Application {
     /// Called once after the canonical mod/content startup sequence.
-    pub(super) fn initialize_native_ui(
-        &mut self,
-        workshop_schematics: &[PathBuf],
-    ) -> io::Result<()> {
-        self.bindings.load(&self.ui.settings.settings)?;
+    pub(super) fn initialize_native_ui(&mut self) -> io::Result<()> {
         self.ui
             .join
             .load(&mut self.ui.settings.settings, &self.version)?;
+        self.ui.join.steam = self.ui.menu.platform.steam;
         self.fetch_community_catalog()?;
         self.ui.host.load(&self.ui.settings.settings);
-        self.ui.mods.capabilities.github = true;
-        self.ui.mods.capabilities.browser = true;
-        self.ui.mods.capabilities.reload = true;
-        self.ui.mods.capabilities.view_content = true;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            self.ui.mods.steam = self.steam.active();
+        }
         self.ui.set_rule_planets(&self.planets);
         self.ui.game_data.set_planets(&self.planets);
         let mut mod_files = Vec::new();
@@ -147,7 +147,7 @@ impl super::Application {
                 for entry in std::fs::read_dir(directory)? {
                     let entry = entry?;
                     if !entry.file_type()?.is_dir() {
-                        mod_files.push((loaded.name.clone(), entry.path()));
+                        mod_files.push((loaded.meta.display_name.as_ref().unwrap().clone(), entry.path()));
                     }
                 }
             }
@@ -161,6 +161,10 @@ impl super::Application {
             network_client: self.logic.network_client,
             researched: &self.logic.state.rules.researched,
         };
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let workshop_schematics = self.workshop.schematics();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let workshop_schematics: &[PathBuf] = &[];
         let report = self.schematics.load(
             &self.loadouts,
             workshop_schematics,
@@ -232,20 +236,20 @@ impl super::Application {
                 self.ui
                     .join
                     .load(&mut self.ui.settings.settings, &self.version)?;
+                self.ui.join.steam = self.ui.menu.platform.steam;
                 self.ui.join.network_active = self.net.active();
                 self.ui.join.show();
-                self.ui.join.show_info_once(&mut self.ui.settings.settings);
                 for command in self.ui.join.refresh() {
                     if let Err(error) = self.join_command(command) {
                         self.ui.show_error_message(error.to_string());
                     }
                 }
+                self.post_network_info_once("joininfo", "@join.info");
             }
             UiAction::ModContentError => self.ui.show_info("@mod.noerrorplay"),
             UiAction::PauseCommand(PauseCommand::HostServer) => {
-                self.ui.host.load(&self.ui.settings.settings);
                 self.ui.host.show();
-                self.ui.host.show_info_once(&mut self.ui.settings.settings);
+                self.post_network_info_once("hostinfo", "@host.info");
             }
             UiAction::PauseCommand(PauseCommand::SavePlanetStats) => {
                 let sector = self.logic.state.get_sector().unwrap();
@@ -280,11 +284,17 @@ impl super::Application {
                     None,
                 );
             }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            UiAction::PauseCommand(PauseCommand::InviteFriends) => {
+                self.steam_net.as_ref().unwrap().invite_friends();
+            }
             UiAction::PauseCommand(PauseCommand::SetFriendsOnly(value)) => {
                 self.ui
                     .settings
                     .settings
                     .put("steampublichost2", SettingValue::Bool(!value));
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                self.update_steam_lobby();
                 self.ui.settings.settings.autosave()?;
             }
             UiAction::Mods => {
@@ -308,6 +318,8 @@ impl super::Application {
                 self.ui.mods.show();
                 self.refresh_installed_mod_updates()?;
             }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            UiAction::Workshop => self.workshop.open_workshop()?,
             UiAction::Schematics => self.ui.schematics.show(),
             UiAction::Editor => {
                 self.show_editor_maps()?;
@@ -388,7 +400,6 @@ impl super::Application {
                     .settings
                     .settings
                     .put("color-0", SettingValue::Int(color.rgba() as i32));
-                self.ui.settings.settings.force_save()?;
             }
             UiAction::RequestAdminWave => self.submit_admin_request(
                 self.local_player_id,
@@ -473,6 +484,8 @@ impl super::Application {
             EditorCommand::Save => {
                 self.save_editor_map()?;
             }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            EditorCommand::PublishWorkshop => self.publish_editor_map()?,
             EditorCommand::Import => self.ui.editor.map_load.show_import(),
             EditorCommand::ImportMap => {
                 self.prepare_editor_map_previews()?;
@@ -514,7 +527,9 @@ impl super::Application {
             EditorCommand::Playtest => {
                 use mindustry::{game::Gamemode, input::Key};
                 self.ui.editor.menu_shown = false;
-                let map = self.save_editor_map()?;
+                let Some(map) = self.save_editor_map()? else {
+                    return Ok(());
+                };
                 self.ui_actions.editor_playtest = Some(map.file.clone());
                 if self.input.pressed(Key::ShiftLeft) || self.input.pressed(Key::ShiftRight) {
                     let mode = if Gamemode::Survival.valid(map.spawns, map.teams.len()) {
@@ -546,10 +561,9 @@ impl super::Application {
         Ok(())
     }
 
-    fn save_editor_map(&mut self) -> Result<mindustry::maps::Map, Box<dyn Error>> {
+    fn save_editor_map(&mut self) -> Result<Option<mindustry::maps::Map>, Box<dyn Error>> {
         let is_editor = self.logic.state.rules.editor;
-        let mut validation_failed = false;
-        let result = (|| -> Result<mindustry::maps::Map, Box<dyn Error>> {
+        let result = (|| -> Result<Option<mindustry::maps::Map>, Box<dyn Error>> {
             let rules = &mut self.logic.state.rules;
             rules.editor = false;
             rules.allow_edit_rules = false;
@@ -603,60 +617,51 @@ impl super::Application {
                     None,
                 );
             }
-            if let Err(message) = self.ui.editor.validate_save(&self.ui.custom.list.maps) {
-                if message == "@editor.save.noname" {
-                    self.show_editor_map_info()?;
+            let workshop = match self.ui.editor.validate_save(&self.ui.custom.list.maps) {
+                Ok(Some(id)) => {
+                    self.ui.editor.editor.tags.insert("steamid".into(), id.to_owned());
+                    true
                 }
-                validation_failed = true;
-                self.ui.editor.menu_shown = false;
-                self.ui.editor.saved = true;
-                return Err(message.into());
-            }
-            let name = self.ui.editor.editor.tags["name"].trim();
-            let workshop = self
-                .ui
-                .custom
-                .list
-                .maps
-                .iter()
-                .find(|map| map.name().eq_ignore_ascii_case(name))
-                .and_then(|map| map.tags.get("steamid"))
-                .cloned();
-            if let Some(id) = &workshop {
-                self.ui
-                    .editor
-                    .editor
-                    .tags
-                    .insert("steamid".into(), id.clone());
-            }
-            let mut map = mindustry::maps::maps::prepare_save(
-                &self.ui.custom.list.maps,
+                Ok(None) => false,
+                Err("@editor.save.noname") => {
+                    self.show_editor_map_info()?;
+                    self.post_native(|app| {
+                        app.ui.show_error_message("@editor.save.noname");
+                        Ok(())
+                    });
+                    return Ok(None);
+                }
+                Err(message) => {
+                    self.ui.show_error_message(message);
+                    return Ok(None);
+                }
+            };
+            let (mut map, previous) = mindustry::maps::maps::prepare_save(
+                &mut self.ui.custom.list.maps,
                 &self.ui.editor.editor.tags,
                 &self.logic.world,
                 &self.ui.settings.settings.get_data_directory().join("maps"),
             )?;
-            self.with_save_runtime(|runtime| {
-                mindustry::maps::maps::write_map(runtime, &mut map, false)
-            })?;
-            map.workshop = workshop.is_some();
-            let previous = self
-                .ui
-                .custom
-                .list
-                .maps
-                .iter()
-                .find(|previous| previous.name() == map.name())
-                .map(|map| map.reference());
             if let Some(previous) = &previous {
                 self.dispose_editor_map_preview(previous);
             }
+            self.with_save_runtime(|runtime| {
+                mindustry::maps::maps::write_map(runtime, &mut map, false)
+            })?;
             self.publish_editor_saved_map_preview(&map, previous.as_ref())?;
-            mindustry::maps::maps::finish_save(&mut self.ui.custom.list.maps, map.clone());
+            let list = &mut self.ui.custom.list;
+            let saved = mindustry::maps::maps::finish_save(&mut list.maps, map);
+            saved.workshop = workshop;
+            let map = saved.clone();
+            let maps = std::mem::take(&mut list.maps);
+            list.set_maps(maps);
             self.ui.editor.saved_map(&map);
             self.ui.show_info_fade("@editor.saved");
-            Ok(map)
+            Ok(Some(map))
         })();
-        if result.is_ok() || validation_failed {
+        if result.is_ok() {
+            self.ui.editor.menu_shown = false;
+            self.ui.editor.saved = true;
             self.logic.state.rules.editor = is_editor;
         }
         result
@@ -667,7 +672,7 @@ impl super::Application {
             return Ok(false);
         };
         self.reset_logic()?;
-        self.import_editor_map(&map.file)?;
+        self.schedule_editor_load(EditorLoadTask::OpenMap(map.file));
         self.ui_actions.editor_playtest = None;
         Ok(true)
     }
@@ -680,33 +685,8 @@ impl super::Application {
     }
 
     fn load_editor_catalog_map(&mut self, index: usize) -> io::Result<()> {
-        self.with_ui_maps_simulation(|editor, _, maps, logic, services| {
-            let map = &maps[index];
-            let registry = services.registry;
-            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
-                state: &mut logic.state,
-                paths: &mut logic.pathfinder,
-                fog: &mut logic.fog,
-                players: &mut logic.players,
-                effects: &mut logic.effects,
-                spawner: &mut logic.spawner,
-                unit_physics: &mut logic.physics,
-                services,
-            };
-            let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
-            let stone = logic.world.block_ref(mindustry::content::Blocks::STONE);
-            editor.editor.begin_edit_map(
-                &mut logic.world,
-                registry,
-                map,
-                stone,
-                &mut logic.combat,
-                &mut access,
-                &mut frame,
-            )
-        })?;
-        self.map_render_dirty = true;
-        Ok(())
+        let map = self.ui.custom.list.maps[index].clone();
+        self.load_editor_map_document(&map)
     }
 
     fn import_editor_file_source(&mut self, path: &Path) -> Result<(), Box<dyn Error>> {
@@ -715,64 +695,7 @@ impl super::Application {
             return Ok(());
         }
         let map = mindustry::io::map_io::create_map(path, true, self.version.build)?;
-        self.with_editor_simulation(|editor, logic, services| {
-            let registry = services.registry;
-            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
-                state: &mut logic.state,
-                paths: &mut logic.pathfinder,
-                fog: &mut logic.fog,
-                players: &mut logic.players,
-                effects: &mut logic.effects,
-                spawner: &mut logic.spawner,
-                unit_physics: &mut logic.physics,
-                services,
-            };
-            let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
-            let stone = logic.world.block_ref(mindustry::content::Blocks::STONE);
-            editor.editor.begin_edit_map(
-                &mut logic.world,
-                registry,
-                &map,
-                stone,
-                &mut logic.combat,
-                &mut access,
-                &mut frame,
-            )
-        })?;
-        self.map_render_dirty = true;
-        Ok(())
-    }
-
-    fn import_editor_map(&mut self, path: &Path) -> Result<(), Box<dyn Error>> {
-        if mindustry::io::map_io::is_image(path) {
-            return Err("@editor.errorimage".into());
-        }
-        let map = mindustry::io::map_io::read_map_info(path, &self.logic.world, &self.content)?;
-        self.logic.state.rules = map.rules(&self.content, &mut self.waves)?;
-        self.with_editor_simulation(|editor, logic, services| {
-            let registry = services.registry;
-            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
-                state: &mut logic.state,
-                paths: &mut logic.pathfinder,
-                fog: &mut logic.fog,
-                players: &mut logic.players,
-                effects: &mut logic.effects,
-                spawner: &mut logic.spawner,
-                unit_physics: &mut logic.physics,
-                services,
-            };
-            let mut access = mindustry::entities::UnitCombatAccess::new(&mut logic.units);
-            editor.begin_edit_map(
-                &mut logic.world,
-                registry,
-                &map,
-                &mut logic.combat,
-                &mut access,
-                &mut frame,
-            )
-        })?;
-        self.editor_presence_shown();
-        self.map_render_dirty = true;
+        self.load_editor_map_document(&map)?;
         Ok(())
     }
 
@@ -788,6 +711,15 @@ impl super::Application {
                 Ok(())
             });
         }
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub fn platform_import_file(&mut self, path: &Path) -> io::Result<()> {
+        if let Err(error) = self.handle_file_import(path.to_owned()) {
+            crate::native_log::error!("Failed to import file: {error}");
+            self.ui.show_exception("@save.import.invalid", error.as_ref());
+        }
+        Ok(())
     }
 
     fn handle_file_import(&mut self, file: PathBuf) -> Result<(), Box<dyn Error>> {
@@ -828,6 +760,8 @@ impl super::Application {
     }
 
     fn schematic_command(&mut self, command: SchematicCommand) -> Result<(), Box<dyn Error>> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        use crate::steam_workshop::WorkshopItem;
         match &command {
             SchematicCommand::Use(index) => {
                 let visibility = super::visibility(&self.logic);
@@ -868,12 +802,8 @@ impl super::Application {
                     &self.content,
                     blocks,
                     |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
-                    &|position| {
-                        self.logic
-                            .world
-                            .build_at(position)
-                            .map(mindustry::world::Building::object_ref)
-                    },
+                    &|position| self.logic.world.current_build_ref(position),
+                    &|id| self.logic.units.unit_ref(id),
                 );
                 match schematic {
                     Ok(schematic) => {
@@ -963,23 +893,29 @@ impl super::Application {
                 self.save_schematic_changes(&schematic);
                 self.save_schematic_tags()?;
             }
+            SchematicCommand::Tags(SchematicTagCommand::Rename { from, to }) if from == to => {
+                return Ok(());
+            }
+            SchematicCommand::Tags(
+                SchematicTagCommand::Create { tag, .. } | SchematicTagCommand::Rename { to: tag, .. },
+            ) if self.schematic_tags.contains(tag) => {
+                self.ui.show_info("@schematic.tagexists");
+                return Ok(());
+            }
             SchematicCommand::Tags(command) => self.schematic_tag_command(command)?,
             SchematicCommand::Info(text) => self.ui.show_info(text),
             SchematicCommand::Hidden => return Ok(()),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             SchematicCommand::ViewListing(index) => {
-                let schematic = self.schematics.all()[*index].borrow();
-                let id = &schematic.tags["steamid"];
-                super::open_url(&format!(
-                    "https://steamcommunity.com/sharedfiles/filedetails/?id={id}"
-                ))?;
+                let schematic = Rc::clone(&self.schematics.all()[*index]);
+                self.view_workshop_listing(WorkshopItem::Schematic(schematic))?;
             }
-            SchematicCommand::OpenWorkshop => {
-                super::open_url("https://steamcommunity.com/app/1127400/workshop/")?;
-            }
-            SchematicCommand::Publish(_) => {
-                return Err(
-                    "Steam Workshop publishing requires the Steam platform provider".into(),
-                );
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            SchematicCommand::OpenWorkshop => self.workshop.open_workshop()?,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            SchematicCommand::Publish(index) => {
+                let schematic = Rc::clone(&self.schematics.all()[*index]);
+                self.publish_workshop(WorkshopItem::Schematic(schematic))?;
             }
         }
         self.ui.schematics.command_succeeded(&command);
@@ -991,6 +927,49 @@ impl super::Application {
             .settings
             .settings
             .put_json("schematic-tags", &self.schematic_tags)
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(super) fn workshop_schematic_data(
+        &mut self,
+        schematic: &SchematicHandle,
+        id: &str,
+    ) -> Result<crate::steam_workshop::WorkshopData, Box<dyn Error>> {
+        let tmp = std::path::absolute(self.ui.settings.settings.get_data_directory().join("tmp"))?;
+        let value = schematic.borrow();
+        std::fs::create_dir_all(&tmp)?;
+        let renderer = &mut self.native.as_mut().unwrap().renderer;
+        let preview = value.create_steam_preview(id, &tmp, |_, path| {
+            renderer
+                .save_schematic_preview(schematic, &self.logic.world, &self.logic.units, path)
+                .map_err(|error| io::Error::other(error.to_string()))
+        })?;
+        let folder = value.create_steam_folder(id, &tmp)?;
+        Ok(crate::steam_workshop::WorkshopData {
+            title: value.steam_title().to_owned(),
+            description: Some(value.steam_description().to_owned()),
+            tags: vec![value.steam_tag().to_owned()],
+            preview,
+            folder,
+        })
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(super) fn workshop_schematic_set_id(
+        &mut self,
+        schematic: &SchematicHandle,
+        id: Option<&str>,
+    ) -> Result<(), Box<dyn Error>> {
+        match id {
+            Some(id) => {
+                schematic.borrow_mut().tags.insert("steamid".into(), id.into());
+            }
+            None => {
+                schematic.borrow_mut().tags.remove("steamid");
+            }
+        }
+        self.save_schematic_changes(schematic);
+        Ok(())
     }
 
     fn save_schematic_changes(&mut self, schematic: &SchematicHandle) {
@@ -1051,12 +1030,8 @@ impl super::Application {
                 &self.content,
                 blocks,
                 |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
-                &|position| {
-                    self.logic
-                        .world
-                        .build_at(position)
-                        .map(mindustry::world::Building::object_ref)
-                },
+                &|position| self.logic.world.current_build_ref(position),
+                &|id| self.logic.units.unit_ref(id),
             );
             match schematic {
                 Ok(schematic) => last = Some(self.add_imported_schematic(schematic)),
@@ -1236,6 +1211,18 @@ impl super::Application {
         result
     }
 
+    fn post_network_info_once(&self, key: &'static str, message: &'static str) {
+        if !self.ui.menu.platform.steam {
+            self.post_native(move |app| {
+                if !app.ui.settings.settings.get_bool_or(key, false) {
+                    app.ui.show_info(message);
+                    app.ui.settings.settings.put(key, SettingValue::Bool(true));
+                }
+                Ok(())
+            });
+        }
+    }
+
     fn set_player_name(&mut self, name: String) -> io::Result<()> {
         self.logic.players.player_mut(self.local_player_id).name = Some(name.clone());
         self.ui.join.name = name.clone();
@@ -1247,9 +1234,23 @@ impl super::Application {
         self.ui.settings.settings.autosave()
     }
 
+    pub(crate) fn discover_lan(&mut self, generation: u64) -> io::Result<()> {
+        match arc_net_provider::discover_servers(6567, Duration::from_secs(3)) {
+            Ok(receiver) => {
+                self.ui_actions.discovery = Some((generation, receiver));
+                Ok(())
+            }
+            Err(error) => {
+                self.ui.join.finish_discovery(generation, Err(error.to_string()));
+                Err(error)
+            }
+        }
+    }
+
     fn join_command(&mut self, command: JoinCommand) -> Result<(), Box<dyn Error>> {
         match command {
             JoinCommand::Name(name) => self.set_player_name(name)?,
+            JoinCommand::Info(message) => self.ui.show_info(message),
             JoinCommand::ChooseColor => self
                 .ui
                 .show_player_color(self.logic.players.player(self.local_player_id).color),
@@ -1267,15 +1268,14 @@ impl super::Application {
                 .settings
                 .put(key, SettingValue::Bool(value)),
             JoinCommand::Discover { generation } => {
-                match arc_net_provider::discover_servers(6567, Duration::from_secs(3)) {
-                    Ok(receiver) => self.ui_actions.discovery = Some((generation, receiver)),
-                    Err(error) => {
-                        self.ui
-                            .join
-                            .finish_discovery(generation, Err(error.to_string()));
-                        return Err(error.into());
-                    }
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                if let Some(provider) = &self.steam_net {
+                    provider.discover(generation);
+                } else {
+                    self.discover_lan(generation)?;
                 }
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                self.discover_lan(generation)?;
             }
             JoinCommand::Ping {
                 generation,
@@ -1327,6 +1327,7 @@ impl super::Application {
 
     fn host_command(&mut self, command: HostCommand) -> Result<(), Box<dyn Error>> {
         match command {
+            HostCommand::Info(message) => self.ui.show_info(message),
             HostCommand::Name(name) => {
                 self.set_player_name(name)?;
                 self.sync_native_player_list();
@@ -1572,7 +1573,7 @@ impl super::Application {
                     return Ok(false);
                 }
                 GameDataCommand::OpenFolder => {
-                    super::open_url(
+                    self.open_url(
                         &self
                             .ui
                             .settings
@@ -1619,6 +1620,9 @@ impl super::Application {
     fn controls_command(&mut self, command: ControlsCommand) -> io::Result<()> {
         match command {
             ControlsCommand::SetBinding { binding, value } => self.bindings.set(binding, value),
+            ControlsCommand::SaveBinding(binding) => {
+                self.bindings.all()[binding].save(&mut self.ui.settings.settings);
+            }
             ControlsCommand::ResetBinding(binding) => self.bindings.reset(binding),
             ControlsCommand::ResetBindings => self.bindings.reset_all(),
         }
@@ -1718,7 +1722,9 @@ impl super::Application {
                         .set_enabled(&name, enabled, &mut self.ui.settings.settings)?;
                 }
                 ModsCommand::Remove { name } => {
-                    self.mods.remove_mod(&name)?;
+                    let removed = self.mods.remove_mod(&name);
+                    self.release_java_commands()?;
+                    removed?;
                     self.dispose_mod_icon(&name);
                 }
                 ModsCommand::RestoreFailed => {
@@ -1734,12 +1740,12 @@ impl super::Application {
                             .set_enabled(&name, true, &mut self.ui.settings.settings)?;
                     }
                 }
-                ModsCommand::OpenFolder(path) => super::open_url(&path.to_string_lossy())?,
-                ModsCommand::OpenUri(uri) => super::open_url(&uri)?,
-                ModsCommand::ViewWorkshop(id) => {
-                    super::open_url(&format!(
-                        "https://steamcommunity.com/sharedfiles/filedetails/?id={id}"
-                    ))?;
+                ModsCommand::OpenFolder(path) => self.open_url(&path.to_string_lossy())?,
+                ModsCommand::OpenUri(uri) => self.open_url(&uri)?,
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                ModsCommand::ViewWorkshop(name) => {
+                    self.view_workshop_listing(crate::steam_workshop::WorkshopItem::Mod(name))?;
+                    return Ok(false);
                 }
                 ModsCommand::Browse => {
                     let commands = self.ui.mod_browser.show(
@@ -1794,10 +1800,14 @@ impl super::Application {
                     self.update_installed_mods(updates)?;
                     return Ok(false);
                 }
-                ModsCommand::Publish(_) => {
-                    return Err(
-                        "Steam Workshop publishing requires the Steam platform provider".into(),
-                    );
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                ModsCommand::Publish(name) => {
+                    self.publish_workshop(crate::steam_workshop::WorkshopItem::Mod(name))?;
+                    return Ok(false);
+                }
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                ModsCommand::Publish(_) | ModsCommand::ViewWorkshop(_) => {
+                    unreachable!("The workshop controls are unavailable on mobile")
                 }
             }
             self.ui.settings.settings.force_save()?;
@@ -1887,9 +1897,19 @@ impl super::Application {
 
     fn chat_command(&mut self, command: ChatCommand) -> Result<(), Box<dyn Error>> {
         let result = match command {
+            ChatCommand::OpenMobile => {
+                self.ui.menus.chat_text_input();
+                self.sync_native_text_focus();
+                Ok(())
+            }
             ChatCommand::ScheduleSend => {
                 self.run_native_after(2.0, |app| {
-                    for command in app.ui.chat.finish_send() {
+                    let renderer = &app.native.as_ref().unwrap().renderer;
+                    let commands = app.ui.chat
+                        .finish_send(renderer.font_metrics(), renderer.content_icons())
+                        .map_err(io::Error::other)?;
+                    app.sync_native_text_focus();
+                    for command in commands {
                         if let Err(error) = app.chat_command(command) {
                             app.ui.show_error_message(error.to_string());
                         }
@@ -1909,6 +1929,22 @@ impl super::Application {
 
     fn menu_command(&mut self, command: MenuCommand) -> Result<(), Box<dyn Error>> {
         match command {
+            MenuCommand::CheckBeUpdate => self.check_be_update(true)?,
+            MenuCommand::DownloadBeBuild(build) => self.download_be_build(build)?,
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            MenuCommand::ConnectServer { host, port } => {
+                let player = self.logic.players.player(self.local_player_id);
+                let name = player.name.as_deref().unwrap();
+                if name.trim().is_empty() {
+                    self.ui.show_info("@noname");
+                } else {
+                    self.ui.join.name = name.to_owned();
+                    self.ui.join.color = player.color;
+                    for command in self.ui.join.connect_to(host, port, &self.ui.bundle) {
+                        self.join_command(command)?;
+                    }
+                }
+            }
             MenuCommand::SaveDialog(kind, command) => self.handle_save_command(kind, command)?,
             MenuCommand::MenuChoose { menu_id, option } => {
                 self.submit_menu_choice(menu_id, option)?
@@ -1922,12 +1958,25 @@ impl super::Application {
             MenuCommand::SaveSchematic { name, confirmed } => {
                 self.save_selected_schematic(name, confirmed)?;
             }
+            MenuCommand::Schematic(command) => self.schematic_command(command)?,
             MenuCommand::PingLocation { map_position, text } => {
                 let icons = self.native.as_ref().unwrap().renderer.content_icons();
                 let text = mindustry::ui::format::format_icons(&text, icons);
                 self.send_pointer_ping(map_position, Some(&text))?;
             }
             MenuCommand::RunConsole(text) => self.submit_console(&text),
+            MenuCommand::Chat(text) => {
+                let renderer = &self.native.as_ref().unwrap().renderer;
+                let commands = self.ui.chat.finish_mobile(
+                    text,
+                    renderer.font_metrics(),
+                    renderer.content_icons(),
+                )?;
+                self.sync_native_text_focus();
+                for command in commands {
+                    self.chat_command(command)?;
+                }
+            }
             MenuCommand::Pause(confirmation) => {
                 use mindustry::ui::dialogs::{
                     paused_dialog::PauseConfirmation, planet_dialog::PlanetCommand,
@@ -1955,7 +2004,7 @@ impl super::Application {
             } => {
                 self.submit_menu_builder_choice(menu_id, &mut result)?;
             }
-            MenuCommand::OpenUri(uri) => super::open_url(&uri)?,
+            MenuCommand::OpenUri(uri) => self.open_url(&uri)?,
             MenuCommand::CopyToClipboard(text) => self.copy_text(&text)?,
         }
         Ok(())
@@ -2059,15 +2108,17 @@ impl super::Application {
             EditorLoadTask::Catalog(index) => {
                 self.load_editor_catalog_map(index).map_err(Into::into)
             }
-            EditorLoadTask::File(path) => self.import_editor_file_source(&path),
+            EditorLoadTask::File(path) => {
+                if let Err(error) = self.import_editor_file_source(&path) {
+                    self.show_editor_map_error(error.as_ref());
+                }
+                Ok(())
+            }
             EditorLoadTask::Image(path) => self.import_editor_image(&path),
         };
         if let Err(error) = result {
             crate::native_log::error!("[Editor] {error}");
-            self.ui.show_error_message(format!(
-                "{}\n{error}",
-                self.ui.bundle.resolve("@editor.errorload")
-            ));
+            self.ui.show_exception("@editor.errorload", error.as_ref());
         }
     }
 
@@ -2085,6 +2136,13 @@ impl super::Application {
 
     fn handle_script_ui_request(&mut self, request: ScriptUiRequest) -> io::Result<()> {
         match request {
+            ScriptUiRequest::ConsoleOpened => {
+                self.fire_native_trigger(mindustry::game::event_type::Trigger::OpenConsole)
+            }
+            ScriptUiRequest::ChatMessage(message) => {
+                crate::native_network::present_command(&mut self.ui.chat, self.audio.as_mut(), message);
+                Ok(())
+            }
             ScriptUiRequest::Settings(request) => {
                 request.apply(&mut self.ui.settings);
                 Ok(())
@@ -2111,7 +2169,9 @@ impl super::Application {
 
     pub(super) fn update_native_ui(&mut self) {
         if let Some(scripts) = &self.scripts {
-            let requests = scripts.event_hub().take_ui_requests();
+            let hub = scripts.event_hub();
+            hub.set_input_state(&self.input);
+            let requests = hub.take_ui_requests();
             for request in requests {
                 if let Err(error) = self.handle_script_ui_request(request) {
                     self.ui.show_exception("", &error);
@@ -2119,6 +2179,7 @@ impl super::Application {
             }
         }
         self.poll_mod_catalog();
+        self.poll_be_control();
         self.poll_community_catalog();
         if let Some((generation, receiver)) = &self.ui_actions.discovery {
             loop {

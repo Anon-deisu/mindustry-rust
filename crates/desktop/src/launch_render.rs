@@ -14,7 +14,7 @@ use mindustry::{
     entities::UnitCombatAccess,
     graphics::{
         DrawList, Layer,
-        draw::{Primitive, RegionSource},
+        draw::RegionSource,
         launch_renderer::{self, CoreRegions, LaunchRenderer},
     },
     world::{
@@ -132,6 +132,7 @@ impl NativeLaunchState {
         launch_renderer::core_begin_launch(world, units, frame, source, false);
         let config = launch_renderer::core_definition(world, units, source);
         if let Some(audio) = audio {
+            let audio = &mut *audio.borrow_mut();
             audio.play_at(
                 audio.sound_id(&config.land_sound),
                 camera.x,
@@ -242,6 +243,7 @@ impl super::Application {
                 (&config.land_sound, config.land_sound_volume)
             };
             if let Some(audio) = &mut self.audio {
+                let audio = &mut *audio.borrow_mut();
                 audio.play_at(
                     audio.sound_id(name),
                     self.camera.x,
@@ -368,6 +370,7 @@ impl super::Application {
                             delta_ticks,
                             |random, names, x, y, pitch, volume| {
                                 if let Some(audio) = &mut audio {
+                                    let audio = &mut *audio.borrow_mut();
                                     audio.play_random_at(random, names, x, y, pitch, volume);
                                 }
                             },
@@ -566,16 +569,16 @@ fn draw_cloud(draw: &mut DrawList, cloud: AcceleratorCloud, regions: &impl Regio
     // TextureRegion.scroll wraps its first UV, preserving the old extent.
     let u = (cloud.uv[0] + cloud.scroll[0]) % 1.0;
     let v = (cloud.uv[1] + cloud.scroll[1]) % 1.0;
-    draw.push(Primitive::SpriteSlice {
-        region: cloud.texture_path.into(),
-        crop: [
+    draw.sprite_slice(
+        cloud.texture_path,
+        [
             u * region.width,
             v * region.height,
             (cloud.uv[2] - cloud.uv[0]) * region.width,
             (cloud.uv[3] - cloud.uv[1]) * region.height,
         ],
-        center: cloud.center,
-        size: cloud.size,
-        rotation: 0.,
-    });
+        cloud.center,
+        cloud.size,
+        0.0,
+    );
 }

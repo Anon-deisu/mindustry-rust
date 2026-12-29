@@ -16,12 +16,12 @@ use super::{
 use crate::{
     ContentId,
     arc::settings::{SettingValue, Settings},
-    core::{Logic, World, logic::CampaignSimulation},
+    core::{Logic, World},
     ctype::{ContentKey, ContentRef, ContentType, ContentValue, UnlockableContent},
     entities::UnitWorld,
     type_::{
-        ItemStack, Planet, SectorPreset, UnitProductionRecipe, UnitRequirementSource, UnitType,
-        Weather,
+        ItemStack, Planet, SectorPreset, TeamEntry, UnitProductionRecipe, UnitRequirementSource,
+        UnitType, Weather,
     },
     ui::Bundle,
     world::blocks::{
@@ -29,6 +29,46 @@ use crate::{
     },
 };
 use std::{collections::HashSet, io, sync::Arc};
+
+/// Team lore lives in the mutable content registry, not in the world or campaign tables.
+pub enum UnlockableRef<'a> {
+    Direct(&'a UnlockableContent),
+    Team(std::cell::Ref<'a, TeamEntry>),
+}
+impl std::ops::Deref for UnlockableRef<'_> {
+    type Target = UnlockableContent;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Direct(content) => content,
+            Self::Team(entry) => &entry.unlockable,
+        }
+    }
+}
+
+/// A technology-tree mutation writes to the same definition read by the UI.
+pub enum UnlockableMut<'a> {
+    Direct(&'a mut UnlockableContent),
+    Team(std::cell::RefMut<'a, TeamEntry>),
+}
+impl std::ops::Deref for UnlockableMut<'_> {
+    type Target = UnlockableContent;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Direct(content) => content,
+            Self::Team(entry) => &entry.unlockable,
+        }
+    }
+}
+impl std::ops::DerefMut for UnlockableMut<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match self {
+            Self::Direct(content) => content,
+            Self::Team(entry) => &mut entry.unlockable,
+        }
+    }
+}
 
 /// Borrowed access to the content objects owned by the running application.
 /// Mutable unit-content access is used during content initialization, before units retain their types.
@@ -54,7 +94,7 @@ pub struct RuntimeTechSaveContext<'a> {
 
 impl TechNodeSaveContext for RuntimeTechSaveContext<'_> {
     fn save_content_name(&self, content: &ContentValue) -> &str {
-        &unlockable_content_value_slices(
+        unlockable_content_name(
             self.world,
             self.units,
             self.weathers,
@@ -62,7 +102,6 @@ impl TechNodeSaveContext for RuntimeTechSaveContext<'_> {
             self.presets,
             content,
         )
-        .name
     }
     fn save_item_name(&self, item: ContentId) -> &str {
         &self.world.items[item as usize].name
@@ -94,7 +133,7 @@ pub fn unlockable_content<'a>(
     unlockable_content_slices(world, units, weathers, &planets.all, &presets.all, key)
 }
 
-fn unlockable_content_slices<'a>(
+pub(crate) fn unlockable_content_slices<'a>(
     world: &'a World,
     units: &'a UnitWorld,
     weathers: &'a [Weather],
@@ -123,8 +162,31 @@ pub fn unlockable_content_value<'a>(
     planets: &'a Planets,
     presets: &'a SectorPresets,
     content: &ContentValue,
-) -> &'a UnlockableContent {
-    unlockable_content_value_slices(world, units, weathers, &planets.all, &presets.all, content)
+) -> UnlockableRef<'a> {
+    let key = content.key();
+    if key.content_type == ContentType::Team {
+        return UnlockableRef::Team(world.processors.registry.team_entry_ref(key.id));
+    }
+    UnlockableRef::Direct(unlockable_content_value_slices(
+        world, units, weathers, &planets.all, &presets.all, content,
+    ))
+}
+
+/// Team names live in the registry independent of a temporary entry borrow.
+/// A retained block instead owns its name even after its ordinal has been reused.
+pub fn unlockable_content_name<'a>(
+    world: &'a World,
+    units: &'a UnitWorld,
+    weathers: &'a [Weather],
+    planets: &'a [Planet],
+    presets: &'a [SectorPreset],
+    content: &ContentValue,
+) -> &'a str {
+    let key = content.key();
+    if key.content_type == ContentType::Team {
+        return world.processors.registry.name(ContentType::Team, key.id).unwrap();
+    }
+    &unlockable_content_value_slices(world, units, weathers, planets, presets, content).name
 }
 
 fn unlockable_content_value_slices<'a>(
@@ -150,13 +212,23 @@ pub fn unlocked_with_tech_node(
     presets: &SectorPresets,
     key: ContentKey,
 ) -> bool {
-    if key.content_type == ContentType::Team {
-        // TeamEntry definitions are owned by ContentRegistry.  Callers that
-        // have the registry use `unlocked_with_tech_node_registry`; retaining
-        // the old helper keeps non-network contexts from fabricating an owner.
-        return false;
-    }
+    unlocked_with_tech_node_registry(logic, planets, presets, &logic.world.processors.registry, key)
+}
+
+/// NetworkIO's writer supplies its active registry even while the world is being loaded.
+pub fn unlocked_with_tech_node_registry(
+    logic: &Logic,
+    planets: &Planets,
+    presets: &SectorPresets,
+    registry: &ContentRegistry,
+    key: ContentKey,
+) -> bool {
     match key.content_type {
+        ContentType::Team => {
+            let entry = registry.team_entry_ref(key.id);
+            entry.unlocked_rules(logic.network_client, &logic.state.rules.researched)
+                && entry.tech_node.is_some()
+        }
         ContentType::Bullet
         | ContentType::UnitCommand
         | ContentType::UnitStance
@@ -179,27 +251,6 @@ pub fn unlocked_with_tech_node(
                 && content.tech_node.is_some()
         }
     }
-}
-
-/// NetworkIO's world writer retains the registry alongside Logic, so TeamEntry
-/// tech-node checks can use the same concrete definition that content parsing
-/// registered.  No TeamEntry is synthesized when the registry has no entry.
-pub fn unlocked_with_tech_node_registry(
-    logic: &Logic,
-    planets: &Planets,
-    presets: &SectorPresets,
-    registry: &ContentRegistry,
-    key: ContentKey,
-) -> bool {
-    if key.content_type == ContentType::Team {
-        return registry.team_entry(key.id).is_some_and(|entry| {
-            entry
-                .unlockable
-                .unlocked_rules(logic.network_client, &logic.state.rules.researched)
-                && entry.unlockable.tech_node.is_some()
-        });
-    }
-    unlocked_with_tech_node(logic, planets, presets, key)
 }
 
 impl UnitRequirementSource for RuntimeUnitRequirements<'_> {
@@ -260,7 +311,17 @@ impl TechTreeContext for RuntimeTechContext<'_> {
             ContentValue::Other(key)
         }
     }
-    fn content(&self, content: &ContentValue) -> &UnlockableContent {
+    fn content_name(&self, content: &ContentValue) -> &str {
+        unlockable_content_name(
+            self.world,
+            self.units,
+            self.weathers,
+            &self.planets.all,
+            &self.presets.all,
+            content,
+        )
+    }
+    fn content(&self, content: &ContentValue) -> UnlockableRef<'_> {
         unlockable_content_value(
             self.world,
             self.units,
@@ -270,14 +331,17 @@ impl TechTreeContext for RuntimeTechContext<'_> {
             content,
         )
     }
-    fn content_mut(&mut self, content: &ContentValue) -> &mut UnlockableContent {
+    fn content_mut(&mut self, content: &ContentValue) -> UnlockableMut<'_> {
         let key = match content {
             ContentValue::Block(reference) => {
-                return &mut self.world.resolve_block_mut(reference).content;
+                return UnlockableMut::Direct(&mut self.world.resolve_block_mut(reference).content);
             }
             ContentValue::Other(key) => key,
         };
-        match key.content_type {
+        UnlockableMut::Direct(match key.content_type {
+            ContentType::Team => {
+                return UnlockableMut::Team(self.world.processors.registry.team_entry_mut(key.id));
+            }
             ContentType::Item => &mut self.world.items[key.id as usize].unlockable,
             ContentType::Liquid => &mut self.world.liquids[key.id as usize].unlockable,
             ContentType::Unit => {
@@ -290,7 +354,7 @@ impl TechTreeContext for RuntimeTechContext<'_> {
             ContentType::Planet => &mut self.planets.all[key.id as usize].unlockable,
             ContentType::Sector => &mut self.presets.all[key.id as usize].unlockable,
             kind => panic!("{kind} is not technology-tree content"),
-        }
+        })
     }
     fn research_requirements(&mut self, content: &ContentValue) -> Vec<ItemStack> {
         let key = match content {
@@ -310,6 +374,7 @@ impl TechTreeContext for RuntimeTechContext<'_> {
             | ContentType::Planet
             | ContentType::Sector
             | ContentType::Status
+            | ContentType::Team
             | ContentType::Weather => Vec::new(),
             kind => panic!("{kind} is not technology-tree content"),
         }
@@ -332,6 +397,7 @@ impl TechTreeContext for RuntimeTechContext<'_> {
             | ContentType::Planet
             | ContentType::Sector
             | ContentType::Status
+            | ContentType::Team
             | ContentType::Weather => Vec::new(),
             kind => panic!("{kind} is not technology-tree content"),
         }
@@ -639,7 +705,7 @@ pub fn prepare_campaign_slices(
     )
 }
 
-/// Source: Logic's SaveLoadEvent listener and the campaign values read by Logic.update/play.
+/// Source: Logic's SaveLoadEvent listener.
 pub fn restore_campaign(
     logic: &mut Logic,
     registry: &ContentRegistry,
@@ -649,7 +715,6 @@ pub fn restore_campaign(
     is_map: bool,
 ) -> io::Result<()> {
     let Some(key) = logic.state.rules.sector else {
-        logic.campaign = None;
         return Ok(());
     };
     logic.state.rules.core_incinerates = true;
@@ -659,14 +724,6 @@ pub fn restore_campaign(
     let preset = planet.sectors[key.id as usize]
         .preset
         .map(|id| &presets.all[id as usize]);
-    logic.campaign = Some(CampaignSimulation {
-        wave_time_multiplier: planet.campaign_rules.difficulty.wave_time_multiplier(),
-        enemy_spawn_multiplier: planet.campaign_rules.difficulty.enemy_spawn_multiplier(),
-        allow_launch_loadout: planet.allow_launch_loadout,
-        preset_add_starting_items: preset.is_some_and(|preset| preset.add_starting_items),
-        attack_after_waves: preset.is_some_and(|preset| preset.attack_after_waves),
-        legacy_launch_pads: planet.campaign_rules.legacy_launch_pads,
-    });
     if !is_map {
         planet.sectors[key.id as usize].info.write_to_state(
             &mut logic.state,

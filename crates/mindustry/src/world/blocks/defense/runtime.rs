@@ -62,6 +62,19 @@ pub enum DefenseBlock {
     Force(ForceProjector),
 }
 impl DefenseBlock {
+    pub(crate) fn load_regions(
+        &mut self,
+        block: &mut Block,
+        regions: &dyn crate::graphics::draw::RegionSource,
+    ) -> Result<(), String> {
+        match self {
+            Self::Regen(config) => config.load(block)?,
+            Self::RepairTurret(config) => config.load_regions(block, regions),
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&ContentRef)) {
         if let Self::Regen(config) = self {
             config.drawer.visit_block_refs(visitor);
@@ -400,18 +413,6 @@ impl DefenseRuntime {
         } else {
             0.0
         })
-    }
-
-    pub fn load_drawers(world: &mut World, regions: &dyn crate::graphics::draw::RegionSource) {
-        TurretRuntime::load_drawers(world, regions);
-        for definition in world.defense.blocks.values() {
-            let block = world.blocks.resolve_mut(definition.content_ref());
-            match &mut *definition.borrow_mut() {
-                DefenseBlock::Regen(config) => config.drawer.load(block, regions),
-                DefenseBlock::RepairTurret(config) => config.load_regions(block, regions),
-                _ => {}
-            }
-        }
     }
 
     pub fn door_proximity_added(

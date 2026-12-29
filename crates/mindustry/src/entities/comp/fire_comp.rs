@@ -9,7 +9,8 @@ use crate::{
     content::StatusEffects,
     core::World,
     entities::{
-        BulletSpawn, CombatWorld, UnitWorld,
+        CombatWorld, UnitWorld,
+        combat_world::CreateBullet,
         fires::{FireContext, FireEvent, Fires},
         puddles::Puddles,
     },
@@ -201,7 +202,9 @@ impl Fire {
                         let fireball = combat.special_bullets.as_ref().unwrap().fireball;
                         combat.create_net(
                             world,
-                            BulletSpawn::new(fireball, crate::game::team::DERELICT, x, y, rotation),
+                            CreateBullet::new(
+                                fireball, crate::game::team::DERELICT, x, y, rotation, -1.0, 1.0, 1.0,
+                            ),
                             &mut crate::entities::UnitCombatAccess::new(units),
                             frame,
                         )?;
@@ -253,13 +256,13 @@ impl Fire {
                         )?;
                         units.apply_status_ref(
                             world,
+                            combat,
+                            frame,
                             &unit,
                             StatusEffects::BURNING,
                             60.0 * 5.0,
-                            frame.state.rules.wave_team,
                             None,
-                            frame,
-                        );
+                        )?;
                     }
                 }
             }
@@ -274,12 +277,7 @@ impl Fire {
         // TimedComp.update has priority 100 and runs after FireComp.update,
         // including on clients. Fire's own speed increment does not replace it.
         let fire = world.fires.resolve_mut(&identity);
-        let next = fire.time + context.delta;
-        fire.time = if next.is_nan() || fire.lifetime.is_nan() {
-            f32::NAN
-        } else {
-            next.min(fire.lifetime)
-        };
+        fire.time = Mathf::min(fire.time + context.delta, fire.lifetime);
         if fire.time >= fire.lifetime {
             Fires::remove_ref(world, &identity, frame);
         }

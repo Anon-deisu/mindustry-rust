@@ -1,14 +1,19 @@
 // Source: core/src/mindustry/world/blocks/power/PowerGraph.java
+// Source: core/src/mindustry/entities/comp/PowerGraphUpdaterComp.java
+// Source: core/src/mindustry/entities/GroupDefs.java
 
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::sync::atomic::{AtomicI32, Ordering};
 
+use crate::arc::math::Mathf;
 use crate::ctype::ContentRef;
+use crate::entities::entity_group::{EntityIdGroup, next_id};
 use crate::world::{Block, Building, BuildingRef};
 
 /// Resolves the original buildings retained by each graph, including retired
 /// and carried owners. Coordinates are not graph member identities.
 pub trait PowerWorld {
+    fn power_graph_group(&self) -> &EntityIdGroup;
     fn building(&self, reference: &BuildingRef) -> &Building;
     fn building_mut(&mut self, reference: &BuildingRef) -> &mut Building;
     fn block(&self, reference: &ContentRef) -> &Block;
@@ -19,14 +24,6 @@ pub trait PowerWorld {
 }
 
 static NEXT_GRAPH_ID: AtomicI32 = AtomicI32::new(0);
-const FLOAT_TOLERANCE: f32 = 0.000001;
-
-fn zero(value: f32) -> bool {
-    value.abs() <= FLOAT_TOLERANCE
-}
-fn equal(a: f32, b: f32) -> bool {
-    (a - b).abs() <= FLOAT_TOLERANCE
-}
 
 #[derive(Debug)]
 pub struct PowerGraph {
@@ -35,7 +32,8 @@ pub struct PowerGraph {
     pub batteries: Vec<BuildingRef>,
     pub all: Vec<BuildingRef>,
     pub updater_active: bool,
-    has_updater: bool,
+    updater_id: Option<crate::EntityId>,
+    updater_group: Option<EntityIdGroup>,
     power_balance: [f32; 60],
     balance_index: usize,
     balance_samples: usize,
@@ -71,7 +69,8 @@ impl PowerGraph {
             batteries: Vec::new(),
             all: Vec::new(),
             updater_active: false,
-            has_updater,
+            updater_id: has_updater.then(next_id),
+            updater_group: None,
             power_balance: [0.0; 60],
             balance_index: 0,
             balance_samples: 0,
@@ -88,6 +87,11 @@ impl PowerGraph {
 
     pub fn id(&self) -> i32 {
         self.graph_id
+    }
+    /// PowerGraphUpdater.id is a generated entity ID, distinct from graphID.
+    /// The isolated graph created by PayloadComp has no updater entity.
+    pub fn updater_id(&self) -> crate::EntityId {
+        self.updater_id.unwrap()
     }
     pub fn last_scaled_power_in(&self) -> f32 {
         self.last_scaled_power_in
@@ -123,12 +127,12 @@ impl PowerGraph {
     }
 
     pub fn satisfaction(&self) -> f32 {
-        if zero(self.last_power_produced) {
+        if Mathf::zero(self.last_power_produced) {
             0.0
-        } else if zero(self.last_power_needed) {
+        } else if Mathf::zero(self.last_power_needed) {
             1.0
         } else {
-            (self.last_power_produced / self.last_power_needed).clamp(0.0, 1.0)
+            Mathf::clamp(self.last_power_produced / self.last_power_needed)
         }
     }
 
@@ -218,11 +222,11 @@ impl PowerGraph {
 
     pub fn use_batteries(&mut self, world: &mut impl PowerWorld, needed: f32) -> f32 {
         let stored = self.battery_stored(world);
-        if equal(stored, 0.0) {
+        if Mathf::equal(stored, 0.0) {
             return 0.0;
         }
-        let used = stored.min(needed);
-        let fraction = (needed / stored).min(1.0);
+        let used = Mathf::min(stored, needed);
+        let fraction = Mathf::min(1.0, needed / stored);
         for id in &self.batteries {
             let b = world.building_mut(id);
             if b.enabled {
@@ -234,8 +238,8 @@ impl PowerGraph {
 
     pub fn charge_batteries(&mut self, world: &mut impl PowerWorld, excess: f32) -> f32 {
         let capacity = self.battery_capacity(world);
-        let charged_fraction = (excess / capacity).min(1.0);
-        if equal(capacity, 0.0) {
+        let charged_fraction = Mathf::min(excess / capacity, 1.0);
+        if Mathf::equal(capacity, 0.0) {
             return 0.0;
         }
         for id in &self.batteries {
@@ -254,7 +258,7 @@ impl PowerGraph {
                 *status += (1.0 - *status) * charged_fraction;
             }
         }
-        excess.min(capacity)
+        Mathf::min(excess, capacity)
     }
 
     pub fn transfer_power(&mut self, world: &mut impl PowerWorld, amount: f32) {
@@ -274,31 +278,37 @@ impl PowerGraph {
         charged: bool,
         delta: f32,
     ) {
-        let coverage = if zero(needed) && zero(produced) && !charged && zero(self.last_power_stored)
+        let coverage = if Mathf::zero(needed)
+            && Mathf::zero(produced)
+            && !charged
+            && Mathf::zero(self.last_power_stored)
         {
             0.0
-        } else if zero(needed) {
+        } else if Mathf::zero(needed) {
             1.0
         } else {
-            (produced / needed).min(1.0)
+            Mathf::min(1.0, produced / needed)
         };
         for id in &self.consumers {
             let b = world.building(id);
             let cons = world.block(&b.block).cons_power.as_ref().unwrap().clone();
             let status = if cons.power().buffered {
-                if zero(cons.power().capacity) {
+                if Mathf::zero(cons.power().capacity) {
                     continue;
                 }
                 let rate = world.requested_power(id) * coverage * b.delta(delta);
-                (b.power.as_ref().unwrap().status + rate / cons.power().capacity).clamp(0.0, 1.0)
+                Mathf::clamp(b.power.as_ref().unwrap().status + rate / cons.power().capacity)
             } else if b.should_consume_power {
                 coverage
             } else {
-                let estimate = produced / (needed + cons.power().usage * b.delta(delta));
+                let estimate = Mathf::min(
+                    1.0,
+                    produced / (needed + cons.power().usage * b.delta(delta)),
+                );
                 if estimate.is_nan() {
                     0.0
                 } else {
-                    estimate.min(1.0)
+                    estimate
                 }
             };
             world.building_mut(id).power.as_mut().unwrap().status = status;
@@ -328,7 +338,7 @@ impl PowerGraph {
         self.energy_delta = 0.0;
         if !(self.consumers.is_empty() && self.producers.is_empty() && self.batteries.is_empty()) {
             let mut charged = false;
-            if !equal(needed, produced) {
+            if !Mathf::equal(needed, produced) {
                 if needed > produced {
                     let used = self.use_batteries(world, needed - produced);
                     produced += used;
@@ -413,17 +423,26 @@ impl PowerGraph {
         if other.all.len() > self.all.len() {
             return other.merge(self, world);
         }
-        other.updater_active = false;
+        other.remove_updater();
         for id in &other.all {
             self.add(world, id);
         }
-        self.check_add();
+        self.check_add(world.power_graph_group());
         self.graph_id
     }
 
-    pub fn check_add(&mut self) {
-        if self.has_updater {
+    pub fn check_add(&mut self, group: &EntityIdGroup) {
+        if self.updater_id.is_some() && !self.updater_active {
+            group.add(self.graph_id);
+            self.updater_group = Some(group.clone());
             self.updater_active = true;
+        }
+    }
+
+    pub(crate) fn remove_updater(&mut self) {
+        if let Some(group) = self.updater_group.take() {
+            group.remove(self.graph_id);
+            self.updater_active = false;
         }
     }
 
@@ -432,7 +451,7 @@ impl PowerGraph {
         self.producers.clear();
         self.consumers.clear();
         self.batteries.clear();
-        self.updater_active = false;
+        self.remove_updater();
     }
 
     pub fn remove_list(&mut self, tile: &BuildingRef) {
@@ -455,11 +474,13 @@ impl PowerGraph {
         let mut replaced = BTreeSet::new();
         while let Some(child) = queue.pop_front() {
             let old_graph = world.building(&child).power.as_ref().unwrap().graph;
-            if old_graph != self.graph_id {
-                replaced.insert(old_graph);
+            if old_graph != self.graph_id && replaced.insert(old_graph) {
+                // add(child) removes the previous updater before checkAdd().
+                // EntityGroup's unordered removal affects the next update order.
+                world.power_graph_group().remove(old_graph);
             }
             self.add(world, &child);
-            self.check_add();
+            self.check_add(world.power_graph_group());
             for next in world.power_connections(&child) {
                 if closed.insert(world.building(&next).pos()) {
                     queue.push_back(next);
@@ -482,7 +503,8 @@ impl PowerGraph {
                 continue;
             }
             let mut graph = Self::new();
-            graph.check_add();
+            graph.check_add(world.power_graph_group());
+            self.remove_updater();
             graph.add(world, &other);
             let mut queue = VecDeque::from([other]);
             while let Some(child) = queue.pop_front() {
@@ -499,7 +521,7 @@ impl PowerGraph {
             graph.update(world, delta);
             graphs.push(graph);
         }
-        self.updater_active = false;
+        self.remove_updater();
         graphs
     }
 }

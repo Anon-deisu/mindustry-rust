@@ -1,4 +1,5 @@
 // Source: Arc/arc-core/src/arc/scene/ui/TextField.java
+// Source: Arc/arc-core/src/arc/scene/event/ClickListener.java (tap count)
 // Source: Arc/arc-core/src/arc/scene/ui/TextArea.java (subclass hooks)
 // Source: Arc/backends/backend-sdl/src/arc/backend/sdl/SdlInput.java (handleFieldCandidate)
 //! Arc's shared UTF-16 text editor. Offsets are Java char offsets, not UTF-8 bytes.
@@ -12,12 +13,12 @@ use std::{
 
 use super::text_area::AreaState;
 use crate::{
-    arc::graphics::Color,
+    arc::{graphics::Color, util::Time},
     graphics::draw::{DrawList, FontKind, align},
     ui::{
         UiInput,
         element::{Bounds, TextFieldLayout, TextMetrics, WHITE},
-        fonts::icon_code,
+        fonts::{icon_code, icon_font},
         menu_builder::MenuAssetSource,
         styles::{Drawable, Style},
     },
@@ -264,7 +265,7 @@ impl TextFieldStyle {
     }
 }
 
-fn drawable_metrics(
+pub(super) fn drawable_metrics(
     drawable: &Drawable,
     assets: &impl MenuAssetSource,
     scale: f32,
@@ -283,12 +284,12 @@ fn drawable_metrics(
             [0.0; 4],
             [assets.glyph_min_size(
                 icon_code(name).expect("Styles icon is registered"),
-                FontKind::Icon,
+                icon_font(name),
             ); 2],
         ),
-        Drawable::Glyph(character) => (
+        Drawable::Glyph(character, font) => (
             [0.0; 4],
-            [assets.glyph_min_size(*character, FontKind::Icon); 2],
+            [assets.glyph_min_size(*character, *font); 2],
         ),
         Drawable::FlatDown => ([0.0; 4], [0.0; 2]),
     }
@@ -359,6 +360,8 @@ pub struct TextField {
     focused: bool,
     pointer: [f32; 2],
     dragging: bool,
+    last_tap_nanos: i64,
+    tap_count: u32,
     undo_text: Vec<u16>,
     last_change_time: u64,
     now_millis: u64,
@@ -430,6 +433,8 @@ impl Default for TextField {
             focused: false,
             pointer: [0.0; 2],
             dragging: false,
+            last_tap_nanos: 0,
+            tap_count: 0,
             undo_text: Vec::new(),
             last_change_time: 0,
             now_millis: 0,
@@ -939,6 +944,20 @@ impl TextField {
                 self.dragging = false;
                 if self.selection_start == self.cursor {
                     self.has_selection = false;
+                }
+                // ClickListener counts completed clicks on this actor, not
+                // arbitrary scene touches or drags ending outside the field.
+                if self.bounds.contains(self.pointer[0], self.pointer[1]) {
+                    let now = Time::nanos();
+                    if now - self.last_tap_nanos > 400_000_000 {
+                        self.tap_count = 0;
+                    }
+                    self.tap_count = self.tap_count.wrapping_add(1);
+                    self.last_tap_nanos = now;
+                    return self.text_input(
+                        &TextFieldInput::PointerClick { count: self.tap_count },
+                        metrics,
+                    );
                 }
                 TextFieldResponse {
                     handled: true,

@@ -5,6 +5,7 @@
 //! Groups.all is the one mixed update sequence. It has no ID mapping: two
 //! allocations with the same network ID occupy distinct insertion-order slots.
 use super::{
+    comp::LaunchCore,
     entity_pool::EntityHandle,
     sync_group::{EntityReferenceGroup, GroupEntity},
 };
@@ -16,6 +17,7 @@ pub enum AllEntity {
     Puddle(EntityHandle),
     Weather(EntityHandle),
     Decal(EntityHandle),
+    LaunchCore(LaunchCore),
     LaunchPayload(EntityHandle),
     WorldLabel(EntityHandle),
 }
@@ -23,6 +25,7 @@ pub enum AllEntity {
 impl AllEntity {
     pub fn id(&self) -> EntityId {
         match self {
+            Self::LaunchCore(core) => core.id(),
             Self::Fire(reference)
             | Self::Puddle(reference)
             | Self::Weather(reference)

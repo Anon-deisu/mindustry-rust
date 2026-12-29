@@ -10,7 +10,7 @@
 //! The data archive methods preserve the original layout; their file chooser and campaign reset UI
 //! use the shared Arc TextField/TextArea and native command routing.
 
-use super::network_widgets::DialogFrame;
+use super::network_widgets::{DialogFrame, DialogTooltips};
 use crate::{
     arc::{
         scene::ui::{
@@ -18,6 +18,7 @@ use crate::{
             text_field::{
                 TextField, TextFieldCommand, TextFieldFocusTarget, TextFieldStyle, next_focus,
             },
+            tooltip::TooltipTarget,
         },
         settings::{SettingValue, Settings},
         util::floating_decimal::float_to_java_string,
@@ -99,6 +100,28 @@ pub(crate) fn slider_value(value: f32, min: i32, max: i32, step: i32) -> i32 {
     (rounded as f32 * step).clamp(min as f32, max as f32) as i32
 }
 
+pub(crate) fn slider_derived(
+    name: &str,
+    value: i32,
+    last_ui_scale: i32,
+    ui_ready: bool,
+) -> Option<(&'static str, SettingValue)> {
+    match name {
+        "uiscale" => Some(("uiscalechanged", SettingValue::Bool(value != last_ui_scale))),
+        // These three callbacks run only once ui.settings is installed.
+        "lasersopacity" if ui_ready => Some(("preferredlaseropacity", SettingValue::Int(value))),
+        "maxmagnificationmultiplierpercent" if ui_ready => Some((
+            "maxzoomingamemultiplier",
+            SettingValue::Float(value as f32 / 100.0),
+        )),
+        "minmagnificationmultiplierpercent" if ui_ready => Some((
+            "minzoomingamemultiplier",
+            SettingValue::Float(value as f32 / 100.0),
+        )),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum SettingKind {
     Check,
@@ -122,6 +145,8 @@ pub struct Setting {
     pub default: SettingValue,
     pub kind: SettingKind,
     pub changed: Option<SettingCallback>,
+    /// Script Setting.title and Setting.description are public, mutable fields.
+    pub(crate) display: Option<(String, Option<String>)>,
 }
 
 impl std::fmt::Debug for Setting {
@@ -138,33 +163,43 @@ impl std::fmt::Debug for Setting {
 
 impl Setting {
     pub fn title<'a>(&'a self, bundle: &'a Bundle) -> &'a str {
+        if let Some((title, _)) = &self.display {
+            return title;
+        }
+        Self::title_for(&self.name, bundle)
+    }
+    pub(crate) fn title_for<'a>(name: &'a str, bundle: &'a Bundle) -> &'a str {
         // User-requested developer feature; not part of the upstream bundle.
-        if self.name == "process-performance-stats" {
+        if name == "process-performance-stats" {
             return if bundle.locale().starts_with("zh") {
                 "进程性能统计"
             } else {
                 "Process performance statistics"
             };
         }
-        let windows = format!("setting.{}.name.windows", self.name);
+        let windows = format!("setting.{name}.name.windows");
         if cfg!(target_os = "windows") {
             if let Some(title) = bundle.get(&windows) {
                 return title;
             }
         }
-        bundle
-            .get(&format!("setting.{}.name", self.name))
-            .unwrap_or(&self.name)
+        bundle.get(&format!("setting.{name}.name")).unwrap_or(name)
     }
-    pub fn description<'a>(&self, bundle: &'a Bundle) -> Option<&'a str> {
-        if self.name == "process-performance-stats" {
+    pub fn description<'a>(&'a self, bundle: &'a Bundle) -> Option<&'a str> {
+        if let Some((_, description)) = &self.display {
+            return description.as_deref();
+        }
+        Self::description_for(&self.name, bundle)
+    }
+    pub(crate) fn description_for<'a>(name: &str, bundle: &'a Bundle) -> Option<&'a str> {
+        if name == "process-performance-stats" {
             return Some(if bundle.locale().starts_with("zh") {
                 "每秒独立采样进程，暂停时仍统计渲染 FPS。最近 10 秒内满 100 帧后，按最慢 1% 帧的平均耗时计算 1% Low。拖动标题移动，滚轮或 − / + 缩放。关闭后停止采样。"
             } else {
                 "Samples the process at 1 Hz and tracks render FPS even while paused. After 100 frames, 1% Low uses the mean time of the slowest 1% in the last 10 s. Drag the title to move; scroll or use − / + to resize. Disabling stops sampling."
             });
         }
-        bundle.get(&format!("setting.{}.description", self.name))
+        bundle.get(&format!("setting.{name}.description"))
     }
 }
 
@@ -183,6 +218,7 @@ impl SettingsTable {
             default: SettingValue::Bool(default),
             kind: SettingKind::Check,
             changed: None,
+            display: None,
         });
     }
     pub fn slider_pref(
@@ -204,6 +240,7 @@ impl SettingsTable {
                 format,
             },
             changed: None,
+            display: None,
         });
     }
     pub fn text_pref(&mut self, name: &str, default: &str) {
@@ -218,6 +255,7 @@ impl SettingsTable {
             default: SettingValue::String(default.into()),
             kind: SettingKind::Text { multiline },
             changed: None,
+            display: None,
         });
     }
     fn install_defaults(&self, settings: &mut Settings) {
@@ -494,7 +532,9 @@ pub struct SettingsMenuDialog {
     dragging: Option<usize>,
     focused_text: Option<usize>,
     text_widgets: BTreeMap<usize, SettingTextWidget>,
-    last_ui_scale: i32,
+    descriptions: DialogTooltips,
+    tooltip_targets: Vec<TooltipTarget>,
+    pub(crate) last_ui_scale: i32,
     scale_confirmation: Option<ScaleConfirmation>,
 }
 
@@ -526,6 +566,8 @@ impl SettingsMenuDialog {
             dragging: None,
             focused_text: None,
             text_widgets: BTreeMap::new(),
+            descriptions: DialogTooltips::default(),
+            tooltip_targets: Vec::new(),
             last_ui_scale: 100,
             scale_confirmation: None,
         };
@@ -685,7 +727,7 @@ impl SettingsMenuDialog {
                     panic!("SliderSetting requires an integer")
                 };
                 let value = slider_value(value as f32, min, max, step);
-                changes.extend(self.apply_change(&item.name, SettingValue::Int(value), false));
+                changes.extend(self.apply_change(&item.name, SettingValue::Int(value), false, item.changed));
             } else {
                 changes.push(SettingsChange {
                     name: item.name,
@@ -713,6 +755,26 @@ impl SettingsMenuDialog {
             table,
             builder: Rc::new(RefCell::new(builder)),
         });
+    }
+    pub(crate) fn rebuild_table(&mut self, id: i32, rows: Vec<Setting>) {
+        let table = match id {
+            -1 => &mut self.main,
+            0 => &mut self.game,
+            1 => &mut self.graphics,
+            2 => &mut self.sound,
+            3 => &mut self.dev,
+            _ => &mut self.categories[id as usize - 4].table,
+        };
+        table.settings = rows;
+        if matches!(self.page, Page::Category(index) if index as i32 == id) {
+            self.descriptions = DialogTooltips::default();
+            self.tooltip_targets.clear();
+            self.pressed = None;
+            self.dragging = None;
+            self.focused_text = None;
+            self.text_widgets.clear();
+            self.scroll.resize(self.pane(), self.content_height());
+        }
     }
     pub fn show(&mut self) {
         self.shown = true;
@@ -799,6 +861,8 @@ impl SettingsMenuDialog {
     }
     fn back_to_menu(&mut self) {
         self.page = Page::Menu;
+        self.descriptions = DialogTooltips::default();
+        self.tooltip_targets.clear();
         self.scroll = SettingsScroll::default();
         self.pressed = None;
         self.dragging = None;
@@ -899,7 +963,7 @@ impl SettingsMenuDialog {
         (match setting.kind {
             SettingKind::Check => 52.0,
             SettingKind::Slider { .. } => 46.0,
-            SettingKind::Text { multiline: false } => 76.0,
+            SettingKind::Text { multiline: false } => 48.0,
             SettingKind::Text { multiline: true } => 160.0,
         }) * self.scale
     }
@@ -986,47 +1050,32 @@ impl SettingsMenuDialog {
         }
     }
     pub fn change(&mut self, name: &str, value: SettingValue) -> Vec<SettingsChange> {
-        self.apply_change(name, value, true)
-    }
-    fn apply_change(
-        &mut self,
-        name: &str,
-        value: SettingValue,
-        ui_ready: bool,
-    ) -> Vec<SettingsChange> {
-        let changed_value = value.clone();
-        let mut changes = vec![self.put(name, value.clone())];
-        if let SettingValue::Int(value) = value {
-            let derived = match name {
-                "uiscale" => Some((
-                    "uiscalechanged",
-                    SettingValue::Bool(value != self.last_ui_scale),
-                )),
-                // Java guards these three slider callbacks with ui.settings != null.
-                // In particular, loading hidden power lines must not erase the F5 restore value.
-                "lasersopacity" if ui_ready => {
-                    Some(("preferredlaseropacity", SettingValue::Int(value)))
-                }
-                "maxmagnificationmultiplierpercent" if ui_ready => Some((
-                    "maxzoomingamemultiplier",
-                    SettingValue::Float(value as f32 / 100.0),
-                )),
-                "minmagnificationmultiplierpercent" if ui_ready => Some((
-                    "minzoomingamemultiplier",
-                    SettingValue::Float(value as f32 / 100.0),
-                )),
-                _ => None,
-            };
-            if let Some((name, value)) = derived {
-                changes.push(self.put(name, value));
-            }
-        }
         let callback = [&self.game, &self.graphics, &self.sound, &self.dev]
             .into_iter()
             .chain(self.categories.iter().map(|category| &category.table))
             .flat_map(|table| &table.settings)
             .find(|setting| setting.name == name)
             .and_then(|setting| setting.changed.clone());
+        self.apply_change(name, value, true, callback)
+    }
+    fn change_row(&mut self, setting: &Setting, value: SettingValue) -> Vec<SettingsChange> {
+        self.apply_change(&setting.name, value, true, setting.changed.clone())
+    }
+    fn apply_change(
+        &mut self,
+        name: &str,
+        value: SettingValue,
+        ui_ready: bool,
+        callback: Option<SettingCallback>,
+    ) -> Vec<SettingsChange> {
+        let changed_value = value.clone();
+        let mut changes = vec![self.put(name, value.clone())];
+        if let SettingValue::Int(value) = value {
+            let derived = slider_derived(name, value, self.last_ui_scale, ui_ready);
+            if let Some((name, value)) = derived {
+                changes.push(self.put(name, value));
+            }
+        }
         if let Some(callback) = callback {
             callback.borrow_mut()(changed_value);
         }
@@ -1054,7 +1103,7 @@ impl SettingsMenuDialog {
         if !fire_unchanged && value == self.settings.get_int(&setting.name) {
             return Vec::new();
         }
-        Self::actions(self.change(&setting.name, SettingValue::Int(value)))
+        Self::actions(self.change_row(&setting, SettingValue::Int(value)))
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
         if !matches!(self.page, Page::Category(_)) {
@@ -1069,6 +1118,11 @@ impl SettingsMenuDialog {
     }
     fn text_bounds(&self, index: usize) -> Bounds {
         let row = self.row_bounds(index);
+        if let Page::Category(category) = self.page {
+            if matches!(self.table(category).settings[index].kind, SettingKind::Text { multiline: false }) {
+                return Bounds::new(row.x, row.y, 150.0_f32.min(row.width), row.height);
+            }
+        }
         Bounds::new(
             row.x,
             row.y + 5.0 * self.scale,
@@ -1107,6 +1161,7 @@ impl SettingsMenuDialog {
             });
             let field = widget.field_mut();
             field.scale = self.scale;
+            field.mobile = self.platform.mobile;
             // Both original setting widgets read the preference in their update callback.
             if field.composition.is_none() {
                 field.set_text(&value, metrics);
@@ -1167,9 +1222,9 @@ impl SettingsMenuDialog {
         };
         let mut actions = Vec::new();
         if let Some(value) = value {
-            let name = self.table(category).settings[index].name.clone();
+            let setting = self.table(category).settings[index].clone();
             actions.extend(Self::actions(
-                self.change(&name, SettingValue::String(value)),
+                self.change_row(&setting, SettingValue::String(value)),
             ));
         }
         for command in response.commands {
@@ -1306,7 +1361,7 @@ impl SettingsMenuDialog {
                             if matches!(setting.kind, SettingKind::Check) {
                                 let checked = !self.settings.get_bool(&setting.name);
                                 let mut actions = Self::actions(
-                                    self.change(&setting.name, SettingValue::Bool(checked)),
+                                    self.change_row(&setting, SettingValue::Bool(checked)),
                                 );
                                 if setting.name == "pixelate" && checked {
                                     actions.push(UiAction::Trigger(
@@ -1338,7 +1393,7 @@ impl SettingsMenuDialog {
                                         step,
                                     );
                                     changes
-                                        .extend(self.change(&item.name, SettingValue::Int(value)));
+                                        .extend(self.change_row(&item, SettingValue::Int(value)));
                                 }
                             }
                             return Ok(Self::actions(changes));
@@ -1350,6 +1405,9 @@ impl SettingsMenuDialog {
         }
         Ok(Vec::new())
     }
+    pub fn tooltip_targets(&self) -> &[TooltipTarget] {
+        &self.tooltip_targets
+    }
     pub fn draw(
         &mut self,
         list: &mut DrawList,
@@ -1359,6 +1417,7 @@ impl SettingsMenuDialog {
         assets: &impl MenuAssetSource,
     ) {
         self.prepare_text(metrics);
+        self.tooltip_targets.clear();
         styles
             .get("defaultDialog")
             .drawable("stageBackground")
@@ -1419,6 +1478,27 @@ impl SettingsMenuDialog {
                 let settings = self.table(category).settings.clone();
                 for (index, setting) in settings.iter().enumerate() {
                     let bounds = self.row_bounds(index);
+                    if let Some(description) = setting.description(bundle) {
+                        let mut actor = bounds;
+                        if let SettingKind::Text { multiline } = setting.kind {
+                            let label_width = metrics.width(setting.title(bundle), FontKind::Default, self.scale);
+                            if multiline {
+                                actor.height = metrics.line_height(FontKind::Default, self.scale);
+                                actor.y = bounds.y + bounds.height - actor.height;
+                                actor.width = label_width;
+                            } else {
+                                actor.width = self.text_widgets[&index].field().bounds.width + label_width;
+                            }
+                        }
+                        let bottom = actor.y.max(pane.y);
+                        let top = (actor.y + actor.height).min(pane.y + pane.height);
+                        if top > bottom {
+                            let mut target = self.descriptions.description(index, actor, description);
+                            target.bounds.y = bottom;
+                            target.bounds.height = top - bottom;
+                            self.tooltip_targets.push(target);
+                        }
+                    }
                     let hover = pane.contains(self.pointer[0], self.pointer[1])
                         && bounds.contains(self.pointer[0], self.pointer[1]);
                     match setting.kind {
@@ -1511,23 +1591,18 @@ impl SettingsMenuDialog {
                                 FontKind::Outline,
                             );
                         }
-                        SettingKind::Text { .. } => {
+                        SettingKind::Text { multiline } => {
                             list.color = WHITE;
-                            list.text(
-                                setting.title(bundle),
-                                [bounds.x, bounds.y + bounds.height - 15.0 * self.scale],
-                                self.scale,
-                                0.0,
-                                align::LEFT,
-                                FontKind::Default,
-                            );
                             let field = self.text_widgets.get_mut(&index).unwrap().field_mut();
-                            let style =
-                                if matches!(setting.kind, SettingKind::Text { multiline: true }) {
-                                    "areaField"
-                                } else {
-                                    "defaultField"
-                                };
+                            let label = if multiline {
+                                [bounds.x, bounds.y + bounds.height - 15.0 * self.scale]
+                            } else {
+                                [field.bounds.x + field.bounds.width, bounds.y + bounds.height / 2.0]
+                            };
+                            list.text(
+                                setting.title(bundle), label, self.scale, 0.0, align::LEFT, FontKind::Default,
+                            );
+                            let style = if multiline { "areaField" } else { "defaultField" };
                             field.style =
                                 TextFieldStyle::from_style(styles.get(style), assets, self.scale);
                             field.prepare(metrics);
@@ -1561,34 +1636,6 @@ impl SettingsMenuDialog {
             Hit::Back,
             "defaultt",
         );
-        if let (Page::Category(category), Some(Hit::Setting(index))) = (self.page, self.hit()) {
-            if self.dragging.is_none() {
-                if let Some(description) = self.table(category).settings[index].description(bundle)
-                {
-                    let row = self.row_bounds(index);
-                    let pad = 4.0 * self.scale;
-                    let width = metrics.width(description, FontKind::Default, self.scale)
-                        .min(self.width - row.x - 2.0 * pad);
-                    let height = metrics.wrapped_height(description, FontKind::Default, self.scale, width);
-                    let tooltip = Bounds::new(
-                        row.x,
-                        row.y - height - 2.0 * pad,
-                        width + 2.0 * pad,
-                        height + 2.0 * pad,
-                    );
-                    styles.drawables["black8"].draw(list, tooltip, self.scale, 1.0);
-                    list.color = rgba(0xbfbfbfff);
-                    list.text_wrapped(
-                        description,
-                        [row.x + pad, row.y - pad],
-                        width,
-                        self.scale,
-                        align::LEFT | align::TOP,
-                        FontKind::Default,
-                    );
-                }
-            }
-        }
         list.reset();
     }
     fn button(

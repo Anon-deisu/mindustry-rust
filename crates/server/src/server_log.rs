@@ -2,9 +2,9 @@
 // Source: server/src/mindustry/server/ServerControl.java (logger, logToFile)
 // Source: core/src/mindustry/mod/Scripts.java (log)
 use crate::{socket_input::SocketInput, terminal};
-use mindustry::{
-    arc::{settings::Settings, util::log::{self, Level}},
-    modding::scripts::ScriptLog,
+use mindustry::arc::{
+    settings::Settings,
+    util::log::{self, Level},
 };
 use std::{
     fs::{self, OpenOptions},
@@ -27,15 +27,17 @@ impl Record {
             text: text.into(),
         }
     }
-    fn line(&self) -> String {
-        let tag = match self.level {
+    fn tag(&self) -> &'static str {
+        match self.level {
             Level::Debug => "&lc&fb[D]&fr",
             Level::Info => "&lb&fb[I]&fr",
             Level::Warn => "&ly&fb[W]&fr",
             Level::Error => "&lr&fb[E]",
             Level::None => "",
-        };
-        log::format(&format!("&fb&lk[{}] &fr{tag} {}&fr", self.date, self.text))
+        }
+    }
+    fn line(&self) -> String {
+        log::format(&format!("&fb&lk[{}] &fr{} {}&fr", self.date, self.tag(), self.text))
     }
 }
 
@@ -45,22 +47,14 @@ static PENDING: Mutex<Vec<Record>> = Mutex::new(Vec::new());
 
 pub fn launcher() {
     log::set_use_colors(terminal::interactive());
-    log::set_logger(|level, text| println!("{}", Record::new(level, text).line()));
+    log::set_logger(|level, text| {
+        let record = Record::new(level, text);
+        println!("[{}] {}", record.date, log::format(&format!("{} {text}&fr", record.tag())));
+    });
 }
 
 pub fn set_debug(enabled: bool) {
     log::set_level(if enabled { Level::Debug } else { Level::Info });
-}
-
-pub fn script(entry: ScriptLog) {
-    let level = match entry.level.as_str() {
-        "debug" => Level::Debug,
-        "warn" => Level::Warn,
-        "err" => Level::Error,
-        "none" => Level::None,
-        _ => Level::Info,
-    };
-    log::log(level, format_args!("[{}]: {}", entry.source, entry.message));
 }
 
 pub fn message(text: &str) {
@@ -73,18 +67,22 @@ pub fn message(text: &str) {
     }
 }
 
+#[derive(Default)]
 pub struct ServerLog {
     pub printer: Option<terminal::Printer>,
     current_file: Option<PathBuf>,
 }
 
 impl ServerLog {
-    pub fn new(debug: bool) -> Self {
+    pub fn install(debug: bool) {
         set_debug(debug);
         log::set_logger(|level, text| {
-            PENDING.lock().unwrap().push(Record::new(level, text));
+            let mut record = Record::new(level, text);
+            if level == Level::Error && text.contains("\x1b[0m") {
+                record.text = text.replace("\x1b[0m", "\x1b[91m\x1b[1m");
+            }
+            PENDING.lock().unwrap().push(record);
         });
-        Self { printer: None, current_file: None }
     }
 
     pub fn flush(&mut self, settings: &Settings, socket: &mut Option<SocketInput>) -> io::Result<()> {

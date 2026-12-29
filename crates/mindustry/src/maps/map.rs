@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/maps/Map.java
 use crate::{
-    arc::util::strings::strip_colors,
+    arc::util::strings::{equals_ignore_case, strip_colors},
     content::{ContentRegistry, Planets},
     game::{Gamemode, Rules, Waves},
     world::meta::env,
@@ -47,6 +47,13 @@ impl Hash for MapRef {
     }
 }
 
+/// The enabled mod that supplied a map, separate from the map author's tags.
+#[derive(Clone, Debug)]
+pub struct MapMod {
+    pub name: String,
+    pub display_name: String,
+}
+
 /// Map metadata retained independently of the decoded world tiles.
 #[derive(Clone, Debug)]
 pub struct Map {
@@ -55,6 +62,7 @@ pub struct Map {
     pub file: PathBuf,
     pub version: i32,
     pub workshop: bool,
+    pub source_mod: Option<MapMod>,
     pub width: i32,
     pub height: i32,
     pub build: i32,
@@ -80,6 +88,7 @@ impl Map {
             file,
             version,
             workshop: false,
+            source_mod: None,
             width,
             height,
             build,
@@ -124,6 +133,9 @@ impl Map {
     pub fn name(&self) -> &str {
         self.tag("name", "unknown")
     }
+    pub fn name_equals_ignore_case(&self, name: &str) -> bool {
+        equals_ignore_case(self.name(), name)
+    }
     pub fn author(&self) -> &str {
         self.tag("author", "unknown")
     }
@@ -142,6 +154,9 @@ impl Map {
     pub fn steam_id(&self) -> Option<&str> {
         self.tags.get("steamid").map(String::as_str)
     }
+    pub fn is_default(&self) -> bool {
+        !self.custom && self.source_mod.is_none()
+    }
     pub fn steam_title(&self) -> &str {
         self.name()
     }
@@ -151,15 +166,31 @@ impl Map {
     pub fn steam_tag(&self) -> &'static str {
         "map"
     }
+    pub fn create_steam_folder(
+        &self,
+        id: &str,
+        temporary_directory: &Path,
+    ) -> std::io::Result<PathBuf> {
+        let folder = temporary_directory.join(format!("map_{id}"));
+        std::fs::create_dir_all(&folder)?;
+        std::fs::copy(&self.file, folder.join("map.msav"))?;
+        Ok(folder)
+    }
+    pub fn create_steam_preview(&self, preview_directory: &Path) -> PathBuf {
+        // Map.createSteamPreview tests Fi.extEquals(".png"); Fi.extension()
+        // omits the dot, so even a workshop upload uses the map filename.
+        let name = self.file.file_stem().unwrap().to_string_lossy();
+        preview_directory.join(format!("{name}_v2.png"))
+    }
 
     pub fn apply_rules(
         &self,
         mode: Gamemode,
         registry: &ContentRegistry,
         waves: &mut Waves,
+        live_teams: &mut crate::game::TeamRules,
     ) -> Result<Rules, String> {
-        let mut base = Rules::default();
-        mode.apply(&mut base);
+        let base = mode.map_defaults(live_teams);
         self.rules_with_base(base, registry, waves)
     }
 

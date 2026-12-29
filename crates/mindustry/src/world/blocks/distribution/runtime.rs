@@ -236,6 +236,8 @@ pub struct LogisticsRuntime {
     pub landing_queue: LandingPadQueue,
     pub launch_events: Vec<super::launch_runtime::LaunchEvent>,
     pub graphs: BTreeMap<i32, PowerGraph>,
+    /// Groups.powerGraph stores graph handles in EntityGroup insertion order.
+    pub power_graph_group: crate::entities::entity_group::EntityIdGroup,
     /// Removed updater membership does not destroy the PowerGraph object still
     /// referenced by an old/captured Building's power module.
     pub retired_graphs: BTreeMap<i32, PowerGraph>,
@@ -819,13 +821,19 @@ impl World {
         self.initialize_logistics_power_for(self.build_at(position).unwrap().id);
     }
     pub fn initialize_logistics_power_for(&mut self, building_id: crate::EntityId) {
+        let added = self.buildings[&building_id].added;
+        self.init_building_power(building_id, added);
+    }
+    pub(crate) fn init_building_power(&mut self, building_id: crate::EntityId, add: bool) {
         if self.buildings[&building_id].power.is_some() {
             let mut graph = PowerGraph::new();
             let building = self.buildings.get_mut(&building_id).unwrap();
             let position = building.tile;
             let block = self.blocks.resolve(&building.block);
             graph.add_building(building, block);
-            graph.check_add();
+            if add {
+                graph.check_add(&self.logistics.power_graph_group);
+            }
             self.logistics.graphs.insert(graph.id(), graph);
             self.logistics.power_production.insert(position, 0.0);
             if !self.is_generating() {
@@ -1073,7 +1081,6 @@ impl World {
     ) -> io::Result<()> {
         let b = self.resolve_building_ref(access.world, &receiver, None);
         let id = b.block.clone();
-        let position = b.tile;
         let definition = self.logistics.definitions[&id.object_id()].clone();
         let kind = definition.borrow().kind();
         match kind {
@@ -1093,7 +1100,7 @@ impl World {
             | LogisticsBlockKind::PowerVoid => return Ok(()),
             LogisticsBlockKind::LiquidSource => {
                 let LogisticsState::LiquidSource(state) =
-                    self.logistics.states.get_ref(&receiver).unwrap()
+                    super::state_refs::state(self, access, &receiver, None, None).unwrap()
                 else {
                     unreachable!()
                 };
@@ -1105,7 +1112,7 @@ impl World {
             LogisticsBlockKind::LongPowerNode => {
                 let linked = !b.power.as_ref().unwrap().links.is_empty();
                 let LogisticsState::LongPowerNode(state) =
-                    self.logistics.states.get_ref_mut(&receiver).unwrap()
+                    super::state_refs::state_mut(self, access, &receiver, None, None).unwrap()
                 else {
                     unreachable!()
                 };
@@ -1282,8 +1289,8 @@ impl World {
                 );
             }
             LogisticsBlockKind::ConsumeGenerator | LogisticsBlockKind::HeaterGenerator => {
-                return crate::world::blocks::power::consume_runtime::update(
-                    self, combat, access, frame, position, delta,
+                return crate::world::blocks::power::consume_runtime::update_ref(
+                    self, combat, access, frame, &receiver, delta, None,
                 );
             }
             LogisticsBlockKind::MassDriver => {
@@ -1292,8 +1299,8 @@ impl World {
                 );
             }
             LogisticsBlockKind::NuclearReactor => {
-                return crate::world::blocks::power::reactor_runtime::update_nuclear(
-                    self, combat, access, frame, position, delta,
+                return crate::world::blocks::power::reactor_runtime::update_nuclear_ref(
+                    self, combat, access, frame, &receiver, delta, None,
                 );
             }
             LogisticsBlockKind::VariableReactor => {
@@ -1302,8 +1309,8 @@ impl World {
                 );
             }
             LogisticsBlockKind::ImpactReactor => {
-                return crate::world::blocks::power::reactor_runtime::update_impact(
-                    self, combat, access, frame, position, delta,
+                return crate::world::blocks::power::reactor_runtime::update_impact_ref(
+                    self, access, frame, &receiver, delta, None,
                 );
             }
             LogisticsBlockKind::LaunchPad => {
@@ -1335,7 +1342,7 @@ impl World {
             }
             LogisticsBlockKind::Core => {
                 let LogisticsState::Core(state) =
-                    self.logistics.states.get_ref_mut(&receiver).unwrap()
+                    super::state_refs::state_mut(self, access, &receiver, None, None).unwrap()
                 else {
                     unreachable!()
                 };
@@ -1348,14 +1355,15 @@ impl World {
                 let LogisticsBlock::SolarGenerator(config) = &*config else {
                     unreachable!()
                 };
+                let environment = self.logistics.power_environment.clone();
                 let LogisticsState::SolarGenerator(state) =
-                    self.logistics.states.get_ref_mut(&receiver).unwrap()
+                    super::state_refs::state_mut(self, access, &receiver, None, None).unwrap()
                 else {
                     unreachable!()
                 };
-                config.update(state, enabled, &self.logistics.power_environment);
+                config.update(state, enabled, &environment);
             }
-            LogisticsBlockKind::PowerDiode => PowerDiode::update(self, position),
+            LogisticsBlockKind::PowerDiode => PowerDiode::update_ref(self, access, &receiver, None),
             _ => {}
         }
         Ok(())
@@ -1765,6 +1773,9 @@ fn world_power_payload_state<'a>(
 }
 
 impl PowerWorld for World {
+    fn power_graph_group(&self) -> &crate::entities::entity_group::EntityIdGroup {
+        &self.logistics.power_graph_group
+    }
     fn building(&self, reference: &crate::world::BuildingRef) -> &Building {
         world_power_building(self, reference)
     }

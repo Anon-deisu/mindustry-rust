@@ -56,7 +56,7 @@ impl Hash for TileRef {
         self.object_id().hash(state);
     }
 }
-use crate::{EntityId, TilePosition, ctype::ContentRef};
+use crate::{ContentId, EntityId, TilePosition, arc::math::Mathf, core::World, ctype::ContentRef};
 
 /// The actual Tile/EditorTile runtime class, independent of current game rules.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -81,6 +81,40 @@ pub struct Tile {
     pub floor_data: i8,
     pub overlay_data: i8,
     pub extra_data: i32,
+}
+
+/// getLinkedTilesAs captures the footprint, but each callback sees the live
+/// grid and current center coordinates after the preceding tile mutation.
+pub(crate) struct LinkedTiles {
+    center: TileRef,
+    size: i32,
+    offset: i32,
+    dx: i32,
+    dy: i32,
+}
+impl LinkedTiles {
+    pub(crate) fn next<'a>(&mut self, world: &'a World) -> Option<&'a Tile> {
+        if self.size <= 1 {
+            if self.dx != 0 {
+                return None;
+            }
+            self.dx = 1;
+            return Some(world.resolve_tile(&self.center));
+        }
+        while self.dx < self.size {
+            let x = self.center.x().wrapping_add(self.dx).wrapping_add(self.offset);
+            let y = self.center.y().wrapping_add(self.dy).wrapping_add(self.offset);
+            self.dy += 1;
+            if self.dy == self.size {
+                self.dy = 0;
+                self.dx += 1;
+            }
+            if let Some(tile) = world.tile(x, y) {
+                return Some(tile);
+            }
+        }
+        None
+    }
 }
 
 impl crate::core::World {
@@ -113,8 +147,8 @@ impl crate::core::World {
             result +=
                 building.liquids.as_ref().unwrap().sum(|liquid, amount| {
                     self.liquids[liquid as usize].flammability * amount / 1.6
-                }) / block.liquid_capacity.max(1.0)
-                    * (block.liquid_capacity / 30.0).clamp(1.0, 2.0);
+                }) / Mathf::max(block.liquid_capacity, 1.0)
+                    * Mathf::clamp_range(block.liquid_capacity / 30.0, 1.0, 2.0);
         }
         result
     }
@@ -138,6 +172,23 @@ impl Tile {
     }
     pub fn build_id(&self) -> Option<EntityId> {
         self.build.as_ref().map(BuildingRef::current_id)
+    }
+    pub fn is_center(&self) -> bool {
+        self.build
+            .as_ref()
+            .is_none_or(|build| build.tile_object_id() == Some(self.object_id()))
+    }
+    pub(crate) fn linked_tiles(&self, world: &World) -> LinkedTiles {
+        self.linked_tiles_as(world.resolve_block(&self.block))
+    }
+    pub(crate) fn linked_tiles_as(&self, block: &Block) -> LinkedTiles {
+        LinkedTiles {
+            center: self.object_ref(),
+            size: block.size,
+            offset: block.size_offset,
+            dx: 0,
+            dy: 0,
+        }
     }
 
     /// DataPatcher's original Tile.updateBlockReference: only the Tile's block
@@ -209,13 +260,13 @@ impl Tile {
         Self::relative(self.x as i32, self.y as i32, x, y)
     }
     pub fn relative(x: i32, y: i32, cx: i32, cy: i32) -> i8 {
-        if x == cx && y == cy - 1 {
+        if x == cx && y == cy.wrapping_sub(1) {
             1
-        } else if x == cx && y == cy + 1 {
+        } else if x == cx && y == cy.wrapping_add(1) {
             3
-        } else if x == cx - 1 && y == cy {
+        } else if x == cx.wrapping_sub(1) && y == cy {
             0
-        } else if x == cx + 1 && y == cy {
+        } else if x == cx.wrapping_add(1) && y == cy {
             2
         } else {
             -1
@@ -240,13 +291,61 @@ impl Tile {
         -1
     }
     pub fn absolute_relative_to(&self, cx: i32, cy: i32, size: i32) -> i8 {
-        let offset = if size % 2 == 1 { 0.0 } else { 0.5 };
-        Self::relative_float(
-            self.x as f32 + offset,
-            self.y as f32 + offset,
-            cx as f32,
-            cy as f32,
-        )
+        let (x, y) = (self.x as i32, self.y as i32);
+        let (dx, dy) = (x.wrapping_sub(cx), y.wrapping_sub(cy));
+        if size % 2 == 1 {
+            if dx.wrapping_abs() > dy.wrapping_abs() {
+                if x <= cx.wrapping_sub(1) {
+                    return 0;
+                }
+                if x >= cx.wrapping_add(1) {
+                    return 2;
+                }
+            } else {
+                if y <= cy.wrapping_sub(1) {
+                    return 1;
+                }
+                if y >= cy.wrapping_add(1) {
+                    return 3;
+                }
+            }
+        } else if (dx as f32 + 0.5).abs() > (dy as f32 + 0.5).abs() {
+            if x as f32 + 0.5 <= cx.wrapping_sub(1) as f32 {
+                return 0;
+            }
+            if x as f32 + 0.5 >= cx.wrapping_add(1) as f32 {
+                return 2;
+            }
+        } else {
+            if y as f32 + 0.5 <= cy.wrapping_sub(1) as f32 {
+                return 1;
+            }
+            if y as f32 + 0.5 >= cy.wrapping_add(1) as f32 {
+                return 3;
+            }
+        }
+        -1
+    }
+    pub fn item_drop(&self, world: &World) -> Option<ContentId> {
+        if self.overlay != world.block_ref(crate::content::Blocks::AIR) {
+            if let Some(item) = world.resolve_block(&self.overlay).item_drop {
+                return Some(item);
+            }
+        }
+        world.resolve_block(&self.floor).item_drop
+    }
+    pub fn wall_drop(&self, world: &World) -> Option<ContentId> {
+        let block = world.resolve_block(&self.block);
+        if !block.solid {
+            return None;
+        }
+        if let Some(item) = block.item_drop {
+            return Some(item);
+        }
+        if world.floor(&self.overlay).unwrap().wall_ore && !block.synthetic() {
+            return world.resolve_block(&self.overlay).item_drop;
+        }
+        None
     }
     pub fn adjacent_to(&self, other: &Self) -> bool {
         self.relative_to(other.x as i32, other.y as i32) != -1

@@ -60,7 +60,7 @@ impl DrawBehavior for DrawBlockParts {
             );
         }
     }
-    fn load_block(&mut self, b: &mut Block) -> Result<(), String> {
+    fn load_block(&mut self, b: &mut Block, _: super::DrawerOwner) -> Result<(), String> {
         for part in &mut self.parts {
             part.load(&b.name);
         }

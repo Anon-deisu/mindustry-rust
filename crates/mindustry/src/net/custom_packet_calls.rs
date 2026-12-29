@@ -3,7 +3,6 @@
 // Source: annotations/src/main/java/mindustry/annotations/remote/CallGenerator.java
 use crate::{
     core::{Logic, net_server::NetServer, runtime_context::RuntimeServices},
-    ctype::ContentType,
     entities::entity_pool::EntityHandle,
     io::type_io,
     modding::{
@@ -204,43 +203,7 @@ pub fn read_server_packet(
         RpcId::ClientLogicDataReliable | RpcId::ClientLogicDataUnreliable => {
             let (channel, value) = packet.read(|input| {
                 let channel = type_io::read_string(input)?;
-                let value = type_io::read_object_net(
-                    input,
-                    &logic.world,
-                    &logic.units,
-                    services.registry,
-                    &|key| {
-                        let content = match key.content_type {
-                            ContentType::Block => &logic.world.block(key.id).content,
-                            ContentType::Item => &logic.world.items[key.id as usize].unlockable,
-                            ContentType::Liquid => &logic.world.liquids[key.id as usize].unlockable,
-                            ContentType::Unit => &logic.units.unit_type(key.id).unlockable,
-                            ContentType::Status => {
-                                &logic.units.status_effects[key.id as usize].unlockable
-                            }
-                            ContentType::Weather => {
-                                &logic.weather.definitions[key.id as usize].unlockable
-                            }
-                            ContentType::Planet => &services.planets[key.id as usize].unlockable,
-                            ContentType::Sector => &services.presets[key.id as usize].unlockable,
-                            ContentType::Team => {
-                                return Ok(services
-                                    .registry
-                                    .team_entry(key.id)
-                                    .ok_or_else(|| {
-                                        io::Error::new(
-                                            io::ErrorKind::InvalidData,
-                                            "Missing TeamEntry owner",
-                                        )
-                                    })?
-                                    .tech_node
-                                    .is_some());
-                            }
-                            kind => unreachable!("{kind} is not registered unlockable content"),
-                        };
-                        Ok(content.tech_node.is_some())
-                    },
-                )?;
+                let value = super::logic_media_calls::read_object(input, logic, services)?;
                 Ok((channel, value))
             })?;
             ServerPacket::LogicData(channel, value)

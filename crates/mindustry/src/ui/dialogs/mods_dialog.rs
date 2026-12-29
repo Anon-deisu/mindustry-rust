@@ -49,14 +49,6 @@ pub struct ModUpdate {
     pub release: Option<String>,
     pub version: String,
 }
-#[derive(Default)]
-pub struct ModsCapabilities {
-    pub github: bool,
-    pub browser: bool,
-    pub workshop: bool,
-    pub reload: bool,
-    pub view_content: bool,
-}
 /// Presentation of a LoadedMod. All changes run against the application's Mods.
 struct ModRow {
     loaded: LoadedMod,
@@ -69,17 +61,14 @@ enum Popup {
     Github(String),
     Details(String),
     Remove(String),
-    Reload,
 }
 pub struct ModsDialog {
     pub shown: bool,
     pub mobile: bool,
     pub steam: bool,
-    pub capabilities: ModsCapabilities,
     pub requires_reload: bool,
     pub busy: bool,
     pub error: Option<String>,
-    pub progress: Option<f32>,
     frame: DialogFrame,
     directory: PathBuf,
     rows: Vec<ModRow>,
@@ -101,11 +90,9 @@ impl Default for ModsDialog {
             shown: false,
             mobile: false,
             steam: false,
-            capabilities: ModsCapabilities::default(),
             requires_reload: false,
             busy: false,
             error: None,
-            progress: None,
             frame: DialogFrame::default(),
             directory: PathBuf::new(),
             rows: Vec::new(),
@@ -143,8 +130,11 @@ impl ModsDialog {
                 failed: loaded.failed(settings),
             })
             .collect();
-        self.updates
-            .retain(|name, _| self.rows.iter().any(|row| &row.loaded.name == name));
+        self.updates.retain(|name, _| {
+            self.rows
+                .iter()
+                .any(|row| &row.loaded.name == name && row.loaded.workshop_id.is_none())
+        });
     }
     /// ModsDialog.refreshModUpdates compares the compatible catalog release (if
     /// any), otherwise the listing version, against each installed mod version.
@@ -173,10 +163,10 @@ impl ModsDialog {
                     ModUpdate {
                         repo: repo.to_owned(),
                         is_java: row.loaded.is_java(),
-                        // ModsDialog's update callback passes null to githubImportMod;
-                        // the catalog release chooses the displayed version only.
+                        // The matching release selects eligibility, not the label
+                        // or download. The update button requests the latest build.
                         release: None,
-                        version: update_version.unwrap().to_owned(),
+                        version: listing.version.as_deref().unwrap_or("null").to_owned(),
                     },
                 );
             }
@@ -187,6 +177,7 @@ impl ModsDialog {
     }
     pub fn show(&mut self) {
         self.shown = true;
+        self.updates.clear();
         self.search.clear();
         self.fields = DialogFields::new([0, 64]);
         self.error = None;
@@ -216,7 +207,6 @@ impl ModsDialog {
     }
     pub fn operation_completed(&mut self, mods: &Mods, settings: &Settings, version: &Version) {
         self.busy = false;
-        self.progress = None;
         self.popup = None;
         self.error = None;
         self.sync(mods, settings, version);
@@ -233,7 +223,6 @@ impl ModsDialog {
     }
     pub fn operation_failed(&mut self, message: String) {
         self.busy = false;
-        self.progress = None;
         self.error = Some(message);
     }
     pub fn reload_completed(&mut self, mods: &Mods, settings: &Settings, version: &Version) {
@@ -332,7 +321,27 @@ impl ModsDialog {
         )
     }
     fn detail_pane(&self) -> Bounds {
-        self.frame.center(600.0, self.frame.height / self.frame.scale - 180.0)
+        let Some(Popup::Details(name)) = &self.popup else {
+            unreachable!()
+        };
+        let row = self.row_by_name(name);
+        let s = self.frame.scale;
+        let width = self.frame.width.min(600.0 * s);
+        let footer = if self.mobile && row.repo.is_some() && row.loaded.workshop_id.is_none() {
+            144.0
+        } else {
+            72.0
+        };
+        let bottom = (footer + if self.has_content(name) { 58.0 } else { 0.0 }) * s;
+        Bounds::new(
+            (self.frame.width - width) / 2.0,
+            bottom,
+            width,
+            (self.frame.height - bottom - 66.0 * s).max(0.0),
+        )
+    }
+    fn has_content(&self, name: &str) -> bool {
+        self.content_counts.get(name).is_some_and(|count| *count > 0)
     }
     fn search_visible(&self) -> bool {
         !self.rows.is_empty() && (!self.mobile || self.frame.height > self.frame.width)
@@ -404,23 +413,43 @@ impl ModsDialog {
             70.0 * s,
         )
     }
-    fn detail_buttons(&self, row: &ModRow) -> Vec<(usize, &'static str, bool)> {
-        let mut buttons = vec![(20, "@back", true)];
+    fn detail_buttons(&self, row: &ModRow) -> Vec<(usize, Bounds, &'static str, &'static str)> {
+        let mut bottom = vec![(20, "@back", "left")];
         if !self.mobile {
-            buttons.push((30, "@mods.openfolder", true));
+            bottom.push((30, "@mods.openfolder", "link"));
         }
         if row.repo.is_some() {
-            buttons.push((31, "@mods.github.open", true));
+            bottom.push((31, "@mods.github.open", "link"));
             if row.loaded.workshop_id.is_none() {
-                buttons.push((32, "@mods.browser.reinstall", self.capabilities.github));
+                bottom.push((32, "@mods.browser.reinstall", "download"));
             }
         }
-        if self
-            .content_counts
-            .get(&row.loaded.name)
-            .is_some_and(|count| *count > 0)
-        {
-            buttons.push((33, "@mods.viewcontent", self.capabilities.view_content));
+        let count = bottom.len();
+        let s = self.frame.scale;
+        let mut buttons = Vec::new();
+        for (index, (id, label, icon)) in bottom.into_iter().enumerate() {
+            let bounds = if self.mobile && count == 3 {
+                if id == 32 {
+                    self.frame.footer(0, 1)
+                } else {
+                    let mut b = self.frame.footer(index, 2);
+                    b.y += 72.0 * s;
+                    b
+                }
+            } else {
+                self.frame.footer(index, count)
+            };
+            buttons.push((id, bounds, label, icon));
+        }
+        if self.has_content(&row.loaded.name) {
+            let w = (300.0 * s).min(self.frame.width - 8.0 * s);
+            let b = Bounds::new(
+                (self.frame.width - w) / 2.0,
+                self.detail_pane().y - 54.0 * s,
+                w,
+                50.0 * s,
+            );
+            buttons.push((33, b, "@mods.viewcontent", "book"));
         }
         buttons
     }
@@ -430,11 +459,7 @@ impl ModsDialog {
                 Popup::Import => vec![
                     (20, self.frame.footer(0, 1), true),
                     (21, self.import_button(0), !self.busy),
-                    (
-                        22,
-                        self.import_button(1),
-                        self.capabilities.github && !self.busy,
-                    ),
+                    (22, self.import_button(1), !self.busy),
                 ],
                 Popup::Github(repo) => vec![
                     (20, self.frame.footer(0, 2), true),
@@ -445,23 +470,10 @@ impl ModsDialog {
                     (20, self.frame.footer(0, 2), !self.busy),
                     (25, self.frame.footer(1, 2), !self.busy),
                 ],
-                Popup::Reload => vec![
-                    (20, self.frame.footer(0, 2), !self.busy),
-                    (
-                        26,
-                        self.frame.footer(1, 2),
-                        self.capabilities.reload && !self.busy,
-                    ),
-                ],
                 Popup::Details(name) => {
-                    let values = self.detail_buttons(self.row_by_name(name));
-                    let count = values.len();
-                    values
+                    self.detail_buttons(self.row_by_name(name))
                         .into_iter()
-                        .enumerate()
-                        .map(|(index, (id, _, enabled))| {
-                            (id, self.frame.footer(index, count), enabled && !self.busy)
-                        })
+                        .map(|(id, bounds, _, _)| (id, bounds, !self.busy))
                         .collect()
                 }
             };
@@ -470,11 +482,7 @@ impl ModsDialog {
         let mut buttons = vec![
             (0, self.frame.footer(0, count), !self.busy),
             (1, self.top_button(0), !self.busy),
-            (
-                2,
-                self.top_button(1),
-                self.capabilities.browser && !self.busy,
-            ),
+            (2, self.top_button(1), !self.busy),
             (3, self.search_bounds(), self.search_visible() && !self.busy),
             (4, self.frame.footer(1, count), !self.busy),
         ];
@@ -523,7 +531,7 @@ impl ModsDialog {
                     50.0 * s,
                     50.0 * s,
                 )),
-                !self.busy && (row.loaded.workshop_id.is_none() || self.capabilities.workshop),
+                !self.busy,
             ));
             if self.has_update(&row.loaded.name) {
                 buttons.push((2000 + index, clip(self.update_bounds(b)), !self.busy));
@@ -537,7 +545,7 @@ impl ModsDialog {
                         50.0 * s,
                         50.0 * s,
                     )),
-                    self.capabilities.workshop && !self.busy,
+                    !self.busy,
                 ));
             }
         }
@@ -548,15 +556,10 @@ impl ModsDialog {
         buttons
     }
     fn close(&mut self) -> Vec<ModsCommand> {
+        self.shown = false;
         if self.requires_reload {
-            if self.capabilities.reload {
-                self.shown = false;
-                self.busy = true;
-                return vec![ModsCommand::Reload];
-            }
-            self.popup = Some(Popup::Reload);
-        } else {
-            self.shown = false;
+            self.busy = true;
+            return vec![ModsCommand::Reload];
         }
         Vec::new()
     }
@@ -617,10 +620,6 @@ impl ModsDialog {
                 self.busy = true;
                 return vec![ModsCommand::Remove { name }];
             }
-            26 => {
-                self.busy = true;
-                return vec![ModsCommand::Reload];
-            }
             30..=33 => {
                 let Some(Popup::Details(name)) = &self.popup else {
                     unreachable!()
@@ -656,8 +655,8 @@ impl ModsDialog {
                         return vec![command];
                     }
                     2 => {
-                        if let Some(workshop) = &row.loaded.workshop_id {
-                            return vec![ModsCommand::ViewWorkshop(workshop.clone())];
+                        if row.loaded.workshop_id.is_some() {
+                            return vec![ModsCommand::ViewWorkshop(row.loaded.name.clone())];
                         }
                         self.popup = Some(Popup::Remove(row.loaded.name.clone()));
                     }
@@ -833,14 +832,10 @@ impl ModsDialog {
         } else if loaded.meta.is_blacklisted() {
             bundle.resolve("@mod.blacklisted.details").into()
         } else if !row.supported {
-            if loaded.state == ModState::Unsupported && loaded.is_java() {
-                "Java bytecode mod: JVM mod provider is not connected.".into()
-            } else {
-                bundle.format(
-                    "mod.requiresversion.details",
-                    &[loaded.meta.min_game_version.as_deref().unwrap_or("0")],
-                )
-            }
+            bundle.format(
+                "mod.requiresversion.details",
+                &[loaded.meta.min_game_version.as_deref().unwrap_or("0")],
+            )
         } else if loaded.state == ModState::CircularDependencies {
             bundle.resolve("@mod.circulardependencies.details").into()
         } else if loaded.state == ModState::IncompleteDependencies {
@@ -854,16 +849,7 @@ impl ModsDialog {
                 &[&loaded.missing_dependencies.join(", ")],
             )
         } else if loaded.has_content_errors() {
-            format!(
-                "{}\n{}",
-                bundle.resolve("@mod.erroredcontent.details"),
-                loaded
-                    .errored_content
-                    .iter()
-                    .map(|error| format!("{}: {}", error.file.display(), error.message))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            )
+            bundle.resolve("@mod.erroredcontent.details").into()
         } else {
             String::new()
         }
@@ -879,45 +865,34 @@ impl ModsDialog {
         let mut detail_height = 0.0;
         match popup {
             Popup::Import => {
-                self.frame.button(
+                self.frame.text_button(
                     list,
                     bundle,
                     styles,
                     21,
                     self.import_button(0),
                     "@mod.import.file",
+                    Some("file"),
                     !self.busy,
                 );
-                self.frame.button(
+                self.frame.text_button(
                     list,
                     bundle,
                     styles,
                     22,
                     self.import_button(1),
                     "@mod.import.github",
-                    self.capabilities.github && !self.busy,
+                    Some("github"),
+                    !self.busy,
                 );
-                if !self.capabilities.github {
-                    let b = self.import_button(1);
-                    self.frame.label(
-                        list,
-                        bundle,
-                        "GitHub import: awaiting backend connection",
-                        Bounds::new(
-                            b.x,
-                            b.y - 44.0 * self.frame.scale,
-                            b.width,
-                            40.0 * self.frame.scale,
-                        ),
-                    );
-                }
-                self.frame.button(
+                self.frame.text_button(
                     list,
                     bundle,
                     styles,
                     20,
                     self.frame.footer(0, 1),
                     "@back",
+                    Some("left"),
                     true,
                 );
             }
@@ -941,16 +916,11 @@ impl ModsDialog {
                     !repo.is_empty() && !self.busy,
                 );
             }
-            Popup::Remove(_) | Popup::Reload => {
-                let reload = matches!(popup, Popup::Reload);
+            Popup::Remove(_) => {
                 self.frame.label(
                     list,
                     bundle,
-                    if reload {
-                        "Mod reload: awaiting runtime connection; changes remain pending."
-                    } else {
-                        "@mod.remove.confirm"
-                    },
+                    "@mod.remove.confirm",
                     self.frame.center(440.0, 140.0),
                 );
                 self.frame.button(
@@ -966,10 +936,10 @@ impl ModsDialog {
                     list,
                     bundle,
                     styles,
-                    if reload { 26 } else { 25 },
+                    25,
                     self.frame.footer(1, 2),
                     "@ok",
-                    !self.busy && (!reload || self.capabilities.reload),
+                    !self.busy,
                 );
             }
             Popup::Details(name) => {
@@ -996,9 +966,6 @@ impl ModsDialog {
                         bundle.resolve("@mod.disabled")
                     ));
                 }
-                if row.repo.is_some() && !self.capabilities.github {
-                    text.push_str("\n\nReinstall: awaiting GitHub download backend connection.");
-                }
                 let p = self.detail_pane();
                 let scale = self.frame.scale;
                 detail_height = metrics.wrapped_height(&text, FontKind::Default, scale, p.width);
@@ -1015,17 +982,16 @@ impl ModsDialog {
                 );
                 list.pop_clip();
                 self.detail_scroll.draw(list, styles, p, detail_height, scale);
-                let buttons = self.detail_buttons(row);
-                let count = buttons.len();
-                for (index, (id, label, enabled)) in buttons.into_iter().enumerate() {
-                    self.frame.button(
+                for (id, bounds, label, icon) in self.detail_buttons(row) {
+                    self.frame.text_button(
                         list,
                         bundle,
                         styles,
                         id,
-                        self.frame.footer(index, count),
+                        bounds,
                         label,
-                        enabled && !self.busy,
+                        Some(icon),
+                        !self.busy,
                     );
                 }
             }
@@ -1045,9 +1011,11 @@ impl ModsDialog {
             return;
         }
         self.prepare_fields(metrics);
-        let title = match self.popup {
+        let title = match &self.popup {
             Some(Popup::Github(_)) => "@mod.import.github",
             Some(Popup::Import) => "@mod.import",
+            Some(Popup::Details(name)) => self.row_by_name(name).loaded.meta.display_name.as_deref().unwrap(),
+            Some(Popup::Remove(_)) => "@confirm",
             _ => "@mods",
         };
         self.frame.background(list, bundle, styles, title);
@@ -1067,23 +1035,25 @@ impl ModsDialog {
                     Bounds::new(p.x, self.frame.height - 86.0 * s, p.width, 28.0 * s),
                 );
             }
-            self.frame.button(
+            self.frame.text_button(
                 list,
                 bundle,
                 styles,
                 1,
                 self.top_button(0),
                 "@mod.import",
+                Some("add"),
                 !self.busy,
             );
-            self.frame.button(
+            self.frame.text_button(
                 list,
                 bundle,
                 styles,
                 2,
                 self.top_button(1),
                 "@mods.browser",
-                self.capabilities.browser && !self.busy,
+                Some("menu"),
+                !self.busy,
             );
             if self.search_visible() {
                 let search = self.search_bounds();
@@ -1122,22 +1092,23 @@ impl ModsDialog {
                 }
                 list.color = rgba(0x454545ff);
                 list.nine_patch("button", b.rect(), s);
-                list.color = rgba(0xffd37fff);
-                list.rect(b.x + 4.0 * s, b.y + 10.0 * s, 94.0 * s, 94.0 * s);
-                list.color = WHITE;
                 let icon = self
                     .icons
                     .get(&loaded.name)
                     .map(|icon| icon.name.as_str())
                     .unwrap_or("nomap");
-                list.sprite(
-                    icon,
-                    b.x + 51.0 * s,
-                    b.y + 57.0 * s,
-                    90.0 * s,
-                    90.0 * s,
-                    0.0,
-                );
+                // The title's 12px margin and -8px top/left pads leave 4px
+                // around the h - 8px icon. Lines.rect stays within the image.
+                let side = b.height - 8.0 * s;
+                crate::ui::border_image::BorderImage::default()
+                    .border(crate::graphics::Pal::ACCENT)
+                    .draw_stretched(
+                        list,
+                        icon,
+                        Bounds::new(b.x + 4.0 * s, b.y + 4.0 * s, side, side),
+                        s,
+                        1.0,
+                    );
                 let hide_disabled = !row.supported
                     || loaded.has_unmet_dependencies()
                     || loaded.has_content_errors();
@@ -1209,7 +1180,7 @@ impl ModsDialog {
                         "trash"
                     },
                     "clearNonei",
-                    !self.busy && (loaded.workshop_id.is_none() || self.capabilities.workshop),
+                    !self.busy,
                     false,
                 );
                 if self.steam && loaded.workshop_id.is_none() {
@@ -1220,7 +1191,7 @@ impl ModsDialog {
                         Bounds::new(b.x + b.width - 54.0 * s, b.y + 8.0 * s, 50.0 * s, 50.0 * s),
                         "export",
                         "clearNonei",
-                        self.capabilities.workshop && !self.busy,
+                        !self.busy,
                         false,
                     );
                 }
@@ -1272,65 +1243,40 @@ impl ModsDialog {
                     !self.busy,
                 );
             }
-            if !self.capabilities.browser {
-                self.frame.label(
-                    list,
-                    bundle,
-                    "Mod browser: awaiting catalog backend connection",
-                    Bounds::new(p.x, 80.0 * s, p.width, 22.0 * s),
-                );
-            }
             let count = if self.mobile { 2 } else { 3 };
-            self.frame.button(
+            self.frame.text_button(
                 list,
                 bundle,
                 styles,
                 0,
                 self.frame.footer(0, count),
                 "@back",
+                Some("left"),
                 !self.busy,
             );
-            self.frame.button(
+            let restore = self.rows.iter().any(|row| row.failed);
+            self.frame.text_button(
                 list,
                 bundle,
                 styles,
                 4,
                 self.frame.footer(1, count),
-                if self.rows.iter().any(|row| row.failed) {
-                    "@mods.restore"
-                } else {
-                    "@mods.guide"
-                },
+                if restore { "@mods.restore" } else { "@mods.guide" },
+                Some(if restore { "power" } else { "link" }),
                 !self.busy,
             );
             if !self.mobile {
-                self.frame.button(
+                self.frame.text_button(
                     list,
                     bundle,
                     styles,
                     5,
                     self.frame.footer(2, count),
                     "@mods.openfolder",
+                    Some("link"),
                     true,
                 );
             }
-        }
-        if self.busy {
-            list.color = WHITE;
-            let text = match self.progress {
-                Some(progress) => {
-                    format!("{} {:.0}%", bundle.resolve("@loading"), progress * 100.0)
-                }
-                None => bundle.resolve("@loading").into(),
-            };
-            list.text(
-                text,
-                [self.frame.width / 2.0, 84.0 * self.frame.scale],
-                self.frame.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
-            );
         }
         if let Some(error) = &self.error {
             self.frame

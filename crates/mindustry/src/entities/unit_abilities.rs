@@ -508,29 +508,16 @@ impl crate::entities::abilities::status_field_ability::StatusFieldWorld
         target: &super::unit_ref::UnitRef,
         effect: ContentId,
         duration: f32,
-    ) {
-        if &owner.unit_ref() == target {
-            owner.apply_status(
-                effect,
-                duration,
-                self.units.unit_type(owner.type_id),
-                &self.units.status_effects,
-                self.frame.state.rules.wave_team,
-                &mut self.world.rng,
-                &self.world.timers,
-                self.frame,
-            );
-        } else {
-            self.units.apply_status_ref(
-                self.world,
-                target,
-                effect,
-                duration,
-                self.frame.state.rules.wave_team,
-                None,
-                self.frame,
-            );
-        }
+    ) -> std::io::Result<()> {
+        self.units.apply_status_ref(
+            self.world,
+            self.combat,
+            self.frame,
+            target,
+            effect,
+            duration,
+            Some(owner),
+        )
     }
 }
 

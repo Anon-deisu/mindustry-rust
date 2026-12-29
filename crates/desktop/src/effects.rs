@@ -5,7 +5,7 @@
 // Source: core/src/mindustry/core/Control.java
 //! Synchronous environment effects and deferred audio/camera-shake delivery.
 //! Gameplay and network events remain in their original simulation queues.
-use crate::audio_backend::NativeAudio;
+use crate::audio_backend::{NativeAudio, NativeMixer};
 use mindustry::{
     EntityId,
     arc::{
@@ -133,6 +133,7 @@ impl VisualEffects {
     }
     pub fn reset(&mut self, audio: &mut Option<NativeAudio>) {
         if let Some(audio) = audio {
+            let audio = &mut *audio.borrow_mut();
             for sound in self.loops.values_mut() {
                 sound.stop(audio);
             }
@@ -256,8 +257,10 @@ impl VisualEffects {
         delta: f32,
     ) {
         let camera = Vec2::new(camera_x, camera_y);
+        let mut mixer = audio.as_ref().map(|audio| audio.borrow_mut());
+        let audio = &mut mixer.as_deref_mut();
         for event in logic.effects.take_sound_events() {
-            if let Some(audio) = audio {
+            if let Some(audio) = audio.as_deref_mut() {
                 if let Some(id) = audio.loaded_sound_id(&event.sound) {
                     audio.play_at(id, event.x, event.y, event.pitch, event.volume);
                 }
@@ -356,7 +359,7 @@ impl VisualEffects {
                     volume,
                     pan,
                 } => {
-                    if let Some(audio) = audio {
+                    if let Some(audio) = audio.as_deref_mut() {
                         let id = audio.sound_id(&name);
                         audio.play_sound(id, volume * audio.sfx_volume, pitch, pan, false, true);
                     }
@@ -369,7 +372,7 @@ impl VisualEffects {
                     volume,
                     check_frame,
                 } => {
-                    if let Some(audio) = audio {
+                    if let Some(audio) = audio.as_deref_mut() {
                         let sound = audio.sound_from_registry(id);
                         audio.play_at_checked(sound, x, y, pitch, volume, check_frame);
                     }
@@ -381,7 +384,7 @@ impl VisualEffects {
                     pan,
                     check_frame,
                 } => {
-                    if let Some(audio) = audio {
+                    if let Some(audio) = audio.as_deref_mut() {
                         let sound = audio.sound_from_registry(id);
                         audio.play_sound(
                             sound,
@@ -473,14 +476,14 @@ impl VisualEffects {
                     volume,
                     pitch,
                 } => {
-                    if let Some(audio) = audio {
+                    if let Some(audio) = audio.as_deref_mut() {
                         let id = audio.sound_id(&name);
                         sound.add_loop(audio, id, x, y, volume, pitch);
                     }
                 }
                 UnitEvent::WeaponSoundStop { unit, mount } => {
                     if let Some(mut sound) = self.loops.remove(&(0, unit, mount)) {
-                        if let Some(audio) = audio {
+                        if let Some(audio) = audio.as_deref_mut() {
                             sound.stop(audio);
                         }
                     }
@@ -570,7 +573,7 @@ impl VisualEffects {
                 } => self.shake.borrow_mut().at(camera, x, y, amount, duration),
             }
         }
-        if let Some(audio) = audio {
+        if let Some(audio) = audio.as_deref_mut() {
             self.loops.retain(|(kind, id, _), loop_| {
                 let present = if *kind == 0 {
                     logic.units.units.contains_key(id)
@@ -586,7 +589,7 @@ impl VisualEffects {
     }
     fn loop_sound(
         &mut self,
-        audio: &mut Option<NativeAudio>,
+        audio: &mut Option<&mut NativeMixer>,
         key: (u8, EntityId, usize),
         name: &str,
         x: f32,
@@ -598,7 +601,7 @@ impl VisualEffects {
         if name == "none" {
             return;
         }
-        if let Some(audio) = audio {
+        if let Some(audio) = audio.as_deref_mut() {
             let id = audio.sound_id(name);
             let sound = self
                 .loops
@@ -632,17 +635,17 @@ impl VisualEffects {
         );
     }
 }
-fn play(audio: &mut Option<NativeAudio>, name: &str, x: f32, y: f32, pitch: f32, volume: f32) {
+fn play(audio: &mut Option<&mut NativeMixer>, name: &str, x: f32, y: f32, pitch: f32, volume: f32) {
     if name == "none" {
         return;
     }
-    if let Some(audio) = audio {
+    if let Some(audio) = audio.as_deref_mut() {
         let id = audio.sound_id(name);
         audio.play_at(id, x, y, pitch, volume);
     }
 }
 fn add_loop(
-    audio: &mut Option<NativeAudio>,
+    audio: &mut Option<&mut NativeMixer>,
     sound: &mut SoundControl,
     name: &str,
     x: f32,
@@ -652,14 +655,14 @@ fn add_loop(
     if name == "none" {
         return;
     }
-    if let Some(audio) = audio {
+    if let Some(audio) = audio.as_deref_mut() {
         let id = audio.sound_id(name);
         sound.add_loop(audio, id, x, y, volume, 1.0);
     }
 }
 
 fn add_loop_at(
-    audio: &mut Option<NativeAudio>,
+    audio: &mut Option<&mut NativeMixer>,
     sound: &mut SoundControl,
     name: &str,
     x: f32,
@@ -669,7 +672,7 @@ fn add_loop_at(
     if name == "none" {
         return;
     }
-    if let Some(audio) = audio {
+    if let Some(audio) = audio.as_deref_mut() {
         let id = audio.sound_id(name);
         sound.add_loop(audio, id, x, y, volume, 1.0);
     }

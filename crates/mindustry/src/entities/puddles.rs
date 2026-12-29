@@ -2,6 +2,7 @@
 use super::{
     BulletSpawn, CombatWorld, UnitWorld,
     all_group::AllEntity,
+    combat_world::CreateBullet,
     comp::puddle_comp::Puddle,
     draw_group::DrawEntity,
     entity_group,
@@ -20,7 +21,7 @@ use crate::{
     game::{GameState, event_type::Trigger, team::DERELICT},
     type_::CellLiquidWorld,
     world::{
-        Building,
+        Building, TileRef,
         blocks::defense::block_unit_world::resolve_building,
         meta::{Attribute, env},
     },
@@ -178,8 +179,12 @@ impl Puddles {
     }
 
     pub fn get(world: &World, tile: TilePosition) -> Option<&Puddle> {
-        let tile = world.tile_at(tile)?;
-        let identity = world.tiles.get_puddle(tile.array(world.width()))?;
+        Self::get_on_tile(world, &world.tile_ref_at(tile)?)
+    }
+
+    pub(crate) fn get_on_tile<'a>(world: &'a World, tile: &TileRef) -> Option<&'a Puddle> {
+        let index = world.resolve_tile(tile).array(world.width());
+        let identity = world.tiles.get_puddle(index)?;
         Some(world.puddles.resolve(&identity))
     }
 
@@ -329,18 +334,41 @@ impl Puddles {
         initial: bool,
         cap: bool,
         context: PuddleContext,
+        owner: Option<&mut Unit>,
+        owner_building: Option<&mut Building>,
+    ) -> io::Result<()> {
+        let Some(target) = world.tile_ref_at(target) else {
+            return Ok(());
+        };
+        let source = world
+            .tile_ref_at(source)
+            .expect("A liquid deposit source is an existing tile");
+        Self::deposit_ref(
+            world, combat, access, frame, &target, &source, liquid_id, amount, initial, cap, context,
+            owner, owner_building,
+        )
+    }
+
+    /// A Tile supplied by getLinkedTiles or a retained building need not be
+    /// the current grid occupant. Puddles.get still uses that Tile's array().
+    pub(crate) fn deposit_ref(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        target: &TileRef,
+        source: &TileRef,
+        liquid_id: ContentId,
+        amount: f32,
+        initial: bool,
+        cap: bool,
+        context: PuddleContext,
         mut owner: Option<&mut Unit>,
         mut owner_building: Option<&mut Building>,
     ) -> io::Result<()> {
-        let Some(tile) = world.tile_at(target) else {
-            return Ok(());
-        };
-        let tile_reference = tile.object_ref();
+        let tile = world.tiles.resolve(target);
         let (tile_x, tile_y, tile_floor) = (tile.worldx(), tile.worldy(), tile.floor.clone());
-        let source_tile = world
-            .tiles
-            .getp(source)
-            .expect("A liquid deposit source is an existing tile");
+        let source_tile = world.tiles.resolve(source);
         let (source_x, source_y) = (source_tile.worldx(), source_tile.worldy());
         let (x, y) = ((tile_x + source_x) / 2.0, (tile_y + source_y) / 2.0);
         let liquid = &world.liquids[liquid_id as usize];
@@ -407,17 +435,17 @@ impl Puddles {
                     floor_liquid,
                     liquid_id,
                     amount,
-                    tile_reference.clone(),
+                    target.clone(),
                     x,
                     y,
                     owner.as_deref_mut(),
                     owner_building.as_deref_mut(),
                 )?;
                 if initial {
-                    if let Some(puddle) = Self::get(world, target) {
+                    if let Some(puddle) = Self::get_on_tile(world, target) {
                         if puddle.last_ripple <= world.time - 40.0 {
                             let identity = puddle.identity.clone();
-                            let current_floor = &world.resolve_tile(&tile_reference).floor;
+                            let current_floor = &world.resolve_tile(target).floor;
                             let current_floor_liquid =
                                 world.floor(current_floor).unwrap().liquid_drop.unwrap();
                             let color = world.liquids[current_floor_liquid as usize].color;
@@ -432,14 +460,14 @@ impl Puddles {
         if world.resolve_block(&tile_floor).solid {
             return Ok(());
         }
-        let existing = Self::get(world, target)
+        let existing = Self::get_on_tile(world, target)
             .filter(|puddle| puddle.liquid >= 0)
             .map(|puddle| (puddle.identity.clone(), puddle.liquid, puddle.x, puddle.y));
         match existing {
             None => {
                 if !context.network_client {
                     let mut puddle = Self::obtain(world);
-                    puddle.tile = Some(tile_reference);
+                    puddle.tile = Some(target.clone());
                     puddle.liquid = liquid_id;
                     puddle.amount = Mathf::min(amount, Self::MAX_LIQUID);
                     puddle.x = x;
@@ -527,7 +555,16 @@ impl Puddles {
                     .expect("Base bullet content is loaded before liquid reactions");
                 combat.create_net_with_detached(
                     world,
-                    BulletSpawn::new(special.fireball, 0, x, y, rotation),
+                    CreateBullet::new(
+                        special.fireball,
+                        crate::game::team::DERELICT,
+                        x,
+                        y,
+                        rotation,
+                        -1.0,
+                        1.0,
+                        1.0,
+                    ),
                     access,
                     owner,
                     owner_building,

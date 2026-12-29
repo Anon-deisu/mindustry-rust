@@ -28,15 +28,16 @@ impl Indicator {
 #[derive(Clone, Debug, Default)]
 pub struct AttackIndicators {
     indicators: Vec<Indicator>,
+    size: usize,
     pos_to_index: HashMap<TilePosition, usize>,
 }
 impl AttackIndicators {
     pub const DURATION: f32 = 15.0 * 60.0;
     pub fn list(&self) -> &[Indicator] {
-        &self.indicators
+        &self.indicators[..self.size]
     }
     pub fn clear(&mut self) {
-        self.indicators.clear();
+        self.size = 0;
         self.pos_to_index.clear();
     }
     pub fn add(&mut self, x: i32, y: i32) {
@@ -44,21 +45,31 @@ impl AttackIndicators {
         match self.pos_to_index.get(&position).copied() {
             Some(index) => self.indicators[index] = self.indicators[index].with_time(0.0),
             None => {
-                self.pos_to_index.insert(position, self.indicators.len());
-                self.indicators.push(Indicator::new(position, 0.0));
+                self.pos_to_index.insert(position, self.size);
+                let indicator = Indicator::new(position, 0.0);
+                if self.size == self.indicators.len() {
+                    self.indicators.push(indicator);
+                } else {
+                    self.indicators[self.size] = indicator;
+                }
+                self.size += 1;
             }
         }
     }
     pub fn update(&mut self, delta: f32) {
         let mut index = 0;
-        while index < self.indicators.len() {
+        while index < self.size {
             let indicator = self.indicators[index];
             let next = indicator.with_time(indicator.time() + delta);
             self.indicators[index] = next;
             if next.time() >= Self::DURATION {
-                self.indicators.swap_remove(index);
+                // LongSeq.removeIndex leaves the old last slot in its backing
+                // array. AttackIndicators reads that slot even for a tail
+                // removal, as long as another indicator is still active.
+                self.size -= 1;
+                self.indicators[index] = self.indicators[self.size];
                 self.pos_to_index.remove(&next.position());
-                if index < self.indicators.len() {
+                if self.size > 0 {
                     self.pos_to_index
                         .insert(self.indicators[index].position(), index);
                 }

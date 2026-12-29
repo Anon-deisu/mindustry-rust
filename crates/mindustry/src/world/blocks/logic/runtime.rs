@@ -329,6 +329,7 @@ impl LogicRuntime {
         block: &Block,
         input: &mut crate::io::data::Reads<R>,
         revision: i8,
+        resolve: &impl Fn(crate::io::type_io::WireObject) -> crate::io::type_io::Object,
     ) -> std::io::Result<bool> {
         if block.subclass.as_deref() == Some("SwitchBlock") {
             super::SwitchBlock::read_saved(building, input, revision as u8)?;
@@ -348,6 +349,7 @@ impl LogicRuntime {
             block,
             input,
             revision as u8,
+            resolve,
         )?;
         Ok(true)
     }
@@ -362,12 +364,9 @@ impl LogicRuntime {
         for (&id, state) in &mut self.states {
             let base = &world.buildings[&id];
             match state {
-                LogicState::Memory(memory) => memory.finish_read(
-                    content,
-                    &|id| content(ContentType::Block, id).map(|id| world.block_ref(id)),
-                    &|pos| world.build_at(pos).map(crate::world::Building::object_ref),
-                    unit_exists,
-                ),
+                LogicState::Memory(memory) => {
+                    memory.finish_read(&|pos| world.current_build_ref(pos), unit_exists)
+                }
                 LogicState::Processor(processor) => {
                     let definition_guard = self.definitions[&base.block.object_id()].borrow();
                     let LogicDefinition::Processor(def) = &*definition_guard else {
@@ -667,14 +666,6 @@ impl LogicRuntime {
             Some(LogicState::Light(light)) => {
                 let building = &world.buildings[&id];
                 light.update(building, delta);
-                if light.minimap_dirty && let Some(minimap) = frame.services.minimap.as_deref_mut() {
-                    minimap.update_tile(
-                        world,
-                        world.resolve_tile(building.tile_ref()),
-                        frame.state.is_game(),
-                    );
-                    light.minimap_dirty = false;
-                }
                 return Ok(());
             }
             Some(LogicState::TileableDisplay(_)) => {
@@ -1296,25 +1287,24 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             .spawn_ref(id, team, x, y, rotation, &mut context)?;
         let show_effect = effect.borrow().bool();
         if show_effect {
-            let wave_team = context.frame.state.rules.wave_team;
             self.units.apply_status_ref(
                 context.world,
+                self.combat,
+                context.frame,
                 &reference,
                 crate::content::StatusEffects::UNMOVING,
                 30.0,
-                wave_team,
                 None,
-                context.frame,
-            );
+            )?;
             self.units.apply_status_ref(
                 context.world,
+                self.combat,
+                context.frame,
                 &reference,
                 crate::content::StatusEffects::INVINCIBLE,
                 60.0,
-                wave_team,
                 None,
-                context.frame,
-            );
+            )?;
         }
         let definition = self.units.unit_type_ref(id);
         self.units
@@ -1878,12 +1868,12 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     if *kind == crate::ctype::ContentType::Status as u8 {
                         self.units.set_duration_ref(
                             self.world,
+                            self.combat,
+                            self.frame,
                             reference,
                             *id,
                             number as f32 * 60.0,
-                            self.frame.state.rules.wave_team,
-                            self.frame,
-                        );
+                        )?;
                     } else if *kind == crate::ctype::ContentType::Item as u8 {
                         let type_id = self.units.resolve_ref(self.world, reference, None).type_id;
                         let item_capacity = self.units.unit_type(type_id).item_capacity;
@@ -2432,29 +2422,39 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             }
         }
     }
-    fn status(&mut self, clear: bool, effect: &VarRef, unit: &VarRef, duration: &VarRef) {
+    fn status(
+        &mut self,
+        clear: bool,
+        effect: &VarRef,
+        unit: &VarRef,
+        duration: &VarRef,
+    ) -> Result<(), LogicExecutionError> {
         if self.frame.services.net.client() {
-            return;
+            return Ok(());
         }
         let reference = match unit.borrow().obj() {
             Some(LogicObject::Unit(reference)) => reference.clone(),
-            _ => return,
+            _ => return Ok(()),
         };
         let effect = match effect.borrow().obj() {
             Some(LogicObject::Content { kind, id }) if *kind == ContentType::Status as u8 => *id,
-            _ => return,
+            _ => return Ok(()),
         };
         if clear {
-            self.units
-                .resolve_ref_mut(self.world, &reference, None)
-                .unapply(effect);
+            self.units.unapply_status_ref(self.world, &reference, effect, None);
         } else {
             let duration = duration.borrow().numf() * 60.0;
-            let wave_team = self.frame.state.rules.wave_team;
             self.units.apply_status_ref(
-                self.world, &reference, effect, duration, wave_team, None, self.frame,
-            );
+                self.world,
+                self.combat,
+                self.frame,
+                &reference,
+                effect,
+                duration,
+                None,
+            )?;
         }
+        Ok(())
     }
     fn effect(
         &mut self,
@@ -2677,7 +2677,6 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             ) {
                 light.control_color(params[0].num());
                 if let Some(minimap) = self.frame.services.minimap.as_deref_mut() {
-                    light.minimap_dirty = false;
                     let building = self.world.resolve_building_ref(self.units, reference, None);
                     minimap.update_tile(
                         self.world,
@@ -2822,14 +2821,12 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     Object::Content(ContentType::ALL[*kind as usize], *id)
                 }
                 Some(LogicObject::Building(build)) => Object::Building(build.clone()),
-                Some(LogicObject::Unit(unit)) => Object::Unit(unit.current_id()),
+                Some(LogicObject::Unit(unit)) => Object::Unit(unit.clone()),
                 Some(LogicObject::String(text)) => Object::StringUtf16(text.to_vec()),
                 Some(LogicObject::Boolean(value)) => Object::Boolean(*value),
                 Some(LogicObject::Team(team)) => Object::Team(*team),
-                Some(LogicObject::Access(access)) => Object::LAccess(*access as i16),
-                Some(LogicObject::Data(data)) => data.0.clone().map_buildings(&mut |pos| {
-                    self.world.build_at(pos).map(|building| building.object_ref())
-                }),
+                Some(LogicObject::Access(access)) => Object::LAccess(*access),
+                Some(LogicObject::Data(data)) => data.0.clone(),
                 Some(LogicObject::Bullet(_) | LogicObject::Sequence(_) | LogicObject::Object(_)) => {
                     return Ok(());
                 }

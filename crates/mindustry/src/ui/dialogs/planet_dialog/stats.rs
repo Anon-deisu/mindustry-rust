@@ -206,6 +206,7 @@ impl PlanetDialog {
         styles: &Styles,
         metrics: &impl TextMetrics,
         icons: &ContentIcons,
+        atlas: &impl crate::ui::menu_builder::MenuAssetSource,
     ) {
         let sector = view.sector(key);
         let s = self.scale;
@@ -248,10 +249,22 @@ impl PlanetDialog {
             .map(|row| row.height(metrics, width, s))
             .collect();
         let height = heights.iter().sum::<f32>();
-        self.stats_scroll = self.stats_scroll.min((height - pane.height).max(0.0));
-        let mut y =
-            pane.y + pane.height - (pane.height - height).max(0.0) / 2.0 + self.stats_scroll;
-        list.push_clip(pane.rect());
+        let style = styles.get("defaultPane");
+        self.stats_scroll.set_style(style, atlas, s);
+        self.stats_scroll.set_scrolling_disabled(true, false);
+        let pane = if height > pane.height {
+            let bar = atlas.region("scroll-knob-vertical-black").width * s;
+            Bounds {
+                x: pane.x - bar / 2.0,
+                width: pane.width + bar,
+                ..pane
+            }
+        } else {
+            pane
+        };
+        let pane = self.stats_scroll.layout(pane, [width, height]);
+        let mut y = pane.y + (pane.height + height) / 2.0;
+        list.push_clip(self.stats_scroll.area.rect());
         for (row, height) in rows.into_iter().zip(heights) {
             list.color = WHITE;
             match row {
@@ -294,6 +307,7 @@ impl PlanetDialog {
             y -= height;
         }
         list.pop_clip();
+        self.stats_scroll.draw_bars(list, style, s, WHITE);
 
         let has_base = sector.has_base(&view.logic.state);
         self.action_button(

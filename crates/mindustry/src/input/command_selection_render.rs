@@ -19,7 +19,6 @@ use crate::{
         draw::{DrawList, TextureRegion},
         drawf::line_poly,
     },
-    type_::UnitEntityKind,
     world::{
         Building, BuildingRef, TILE_SIZE,
         blocks::{distribution::runtime::LogisticsState, payloads::PayloadState},
@@ -205,11 +204,7 @@ fn draw_commanded_layer(
                     }
                 }
                 if let Some(target) = ai.target_pos {
-                    if ai.current_command() == UnitCommand::LOOP_PAYLOAD
-                        && matches!(
-                            unit.entity_kind,
-                            UnitEntityKind::Payload | UnitEntityKind::BuildingTetherPayload
-                        )
+                    if ai.current_command() == UnitCommand::LOOP_PAYLOAD && unit.is_payload_carrier()
                     {
                         draw.color = alpha(color, 0.4 + Mathf::absin(time, 5.0, 0.5));
                         let has_payload = !unit.payloads.is_empty();

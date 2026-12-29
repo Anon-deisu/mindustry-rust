@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/entities/comp/UnitComp.java (per-unit controller update ordering)
 // Source: core/src/mindustry/entities/units/AIController.java
+// Source: core/src/mindustry/async/AvoidanceProcess.java
 use super::*;
 
 fn implemented(kind: &UnitControllerKind) -> bool {
@@ -579,10 +580,6 @@ impl AiRuntime {
         Ok(AiUpdate::Active)
     }
     pub fn begin_avoidance(&mut self, world: &World, units: &UnitWorld, state: &GameState) {
-        if self.avoidance.width != world.width() || self.avoidance.height != world.height() {
-            self.avoidance.reset();
-            self.avoidance.init(world.width(), world.height());
-        }
         let avoidance_requests = state
             .teams
             .present
@@ -600,7 +597,8 @@ impl AiRuntime {
             .map(|unit| AvoidanceRequest {
                 tile_x: unit.tile_x() as i16,
                 tile_y: unit.tile_y() as i16,
-                radius: unit.hit_size * 0.6 / 8.0 * 2.0,
+                radius: unit.hit_size * crate::asyncs::unit_physics::UNIT_COLLISION_RADIUS_SCALE
+                    / crate::world::TILE_SIZE * 2.0,
                 entity_id: unit.id as i32,
             });
         self.avoidance.begin(avoidance_requests);

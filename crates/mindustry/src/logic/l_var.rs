@@ -26,10 +26,10 @@ pub enum LogicObject {
     Data(Rc<LogicData>),
     Object(u64),
 }
-/// Non-top-level values from TypeIO.readObjectBoxed retain their BuildingBox
-/// positions. Memory/processor afterRead unboxes the top-level value only.
+/// Arrays from TypeIO.readObjectBoxed keep their BuildingBox/UnitBox values,
+/// while RPC arrays hold the live references resolved at packet delivery.
 #[derive(Clone, Debug)]
-pub struct LogicData(pub crate::io::type_io::Object<crate::ctype::ContentRef, crate::TilePosition>);
+pub struct LogicData(pub crate::io::type_io::Object);
 impl PartialEq for LogicData {
     fn eq(&self, other: &Self) -> bool {
         use crate::io::type_io::Object;

@@ -157,7 +157,18 @@ impl DefenseRuntime {
         if !building.enabled && world.resolve_block(&building.block).no_update_disabled {
             return Ok(());
         }
+        Self::update_build_turret_tile(world, combat, units, frame, reference, definition, delta)
+    }
 
+    pub(super) fn update_build_turret_tile(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        units: &mut UnitWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: crate::world::BuildingRef,
+        definition: crate::world::Definition<super::runtime::DefenseBlock>,
+        delta: f32,
+    ) -> std::io::Result<()> {
         // Build/BuilderComp validation must see the actual building in World.
         let mut state = crate::world::building_ref::with_building_ref(
             world,

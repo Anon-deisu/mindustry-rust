@@ -142,6 +142,7 @@ root_fields!(MassDriver,
     "shake" => F32(shake),
 );
 inherited_fields!(NuclearReactor, generator,
+    "timerFuel" => Usize(timer_fuel),
     "lightColor" => Color(light_color),
     "coolColor" => Color(cool_color),
     "hotColor" => Color(hot_color),
@@ -157,10 +158,12 @@ inherited_fields!(NuclearReactor, generator,
     "fuelItem" => Content(fuel_item, ContentType::Item),
 );
 inherited_fields!(ImpactReactor, generator,
+    "timerUse" => Usize(timer_use),
     "warmupSpeed" => F32(warmup_speed),
     "itemDuration" => F32(item_duration),
 );
 inherited_fields!(VariableReactor, generator,
+    "lightsRegion" => Text(lights_region),
     "maxHeat" => F32(max_heat),
     "unstableSpeed" => F32(unstable_speed),
     "warmupSpeed" => F32(warmup_speed),
@@ -288,6 +291,8 @@ inherited_fields!(crate::world::blocks::power::long_power_node::LongPowerNode, n
     "glowMag" => F32(glow_mag),
 );
 root_fields!(crate::world::blocks::power::BeamNode,
+    "laser" => Text(laser),
+    "laserEnd" => Text(laser_end),
     "range" => I32(range),
     "laserColor1" => Color(laser_color1),
     "laserColor2" => Color(laser_color2),
@@ -353,6 +358,36 @@ impl BlockPatch for LogisticsBlock {
         canonical: &'a mut Block,
         name: &str,
     ) -> Result<Field<'a>, String> {
+        if super::block_content::logistics::is_render_field(self.kind(), name)
+            || matches!(
+                (&*self, name),
+                (Self::Accelerator(_), "arrowRegion" | "selectArrowRegion")
+                    | (Self::LandingPad(_), "podRegion")
+                    | (Self::LaunchPad(_), "lightRegion" | "podRegion" | "previewRegion")
+                    | (Self::Core(_), "thruster1" | "thruster2")
+                    | (Self::Unloader(_), "centerRegion")
+                    | (Self::PowerNode(_) | Self::LongPowerNode(_) | Self::PowerSource(_), "laser" | "laserEnd")
+                    | (Self::LongPowerNode(_), "glow")
+                    | (Self::PowerDiode(_), "arrow")
+                    | (Self::NuclearReactor(_), "topRegion" | "lightsRegion")
+            )
+        {
+            return Err(format!("Unmapped {:?} texture field '{name}'", self.kind()));
+        }
+        if name == "generationType" && self.power_generator_mut().is_some() {
+            return Err("Unmapped PowerGenerator field 'generationType'".into());
+        }
+        if name == "lastBuild" {
+            let bridge = match self {
+                Self::ItemBridge(bridge) => bridge,
+                Self::BufferedItemBridge(config) => &mut config.bridge,
+                Self::LiquidBridge(config) => &mut config.bridge,
+                _ => return canonical.field(name),
+            };
+            return Ok(Field::Meta(super::patch_meta::MetaField::LastBridge(
+                &mut bridge.last_build,
+            )));
+        }
         if name == "drawer" {
             if let Self::Battery(battery) = self {
                 return Ok(Field::Draw(super::patch_draw::DrawField::OptionalDrawer(

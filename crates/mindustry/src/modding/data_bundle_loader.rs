@@ -33,7 +33,7 @@ impl DataBundleLoader {
                 self.originals
                     .entry(depth)
                     .or_insert_with(|| bundle.entries().clone());
-                let result = fs::read(path)
+                let result = fs::read(&path)
                     .map_err(|error| error.to_string())
                     .and_then(|bytes| bundle.overlay(&String::from_utf8_lossy(&bytes)));
                 if let Err(error) = result {

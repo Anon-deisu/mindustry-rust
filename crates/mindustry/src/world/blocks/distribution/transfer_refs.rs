@@ -12,7 +12,7 @@ use super::{
 use crate::{
     ContentId, TilePosition,
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, Unit, UnitCombatAccess},
+    entities::{CombatWorld, Unit, UnitCombatAccess, UnitWorld},
     world::{
         Block, Building, BuildingRef, ItemContext,
         blocks::{
@@ -36,23 +36,23 @@ use std::{cell::RefCell, collections::BTreeMap, io};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RefKey(u64);
 
-pub(crate) struct TransferView<'a, 'units> {
+pub(crate) struct TransferView<'a> {
     pub world: &'a World,
-    pub access: &'a UnitCombatAccess<'units>,
+    units: &'a UnitWorld,
     pub detached_unit: Option<&'a Unit>,
     pub detached_building: Option<&'a Building>,
     references: RefCell<BTreeMap<u64, BuildingRef>>,
 }
-impl<'a, 'units> TransferView<'a, 'units> {
+impl<'a> TransferView<'a> {
     pub fn new(
         world: &'a World,
-        access: &'a UnitCombatAccess<'units>,
+        units: &'a UnitWorld,
         detached_unit: Option<&'a Unit>,
         detached_building: Option<&'a Building>,
     ) -> Self {
         Self {
             world,
-            access,
+            units,
             detached_unit,
             detached_building,
             references: RefCell::new(BTreeMap::new()),
@@ -71,15 +71,12 @@ impl<'a, 'units> TransferView<'a, 'units> {
         let reference = self.reference(key);
         self.detached_unit
             .and_then(|unit| find_in_unit(unit, &reference))
-            .or_else(|| {
-                block_unit_world::building_ref_parts(self.world, self.access)
-                    .find_payload(&reference)
-            })
+            .or_else(|| self.world.building_ref_parts(self.units).find_payload(&reference))
     }
     pub fn state(&self, key: RefKey) -> Option<&'a LogisticsState> {
         super::state_refs::state(
             self.world,
-            self.access,
+            self.units,
             &self.reference(key),
             self.detached_unit,
             self.detached_building,
@@ -130,14 +127,14 @@ impl<'a, 'units> TransferView<'a, 'units> {
     }
 }
 
-impl ItemWorldView<RefKey> for TransferView<'_, '_> {
+impl ItemWorldView<RefKey> for TransferView<'_> {
     fn building(&self, key: RefKey) -> &Building {
-        resolve_building(
-            self.world,
-            self.access,
+        self.world.resolve_building_ref_with_detached(
+            self.units,
             &self.reference(key),
-            self.detached_unit,
-            self.detached_building,
+            self.detached_building.as_slice(),
+            self.detached_unit.as_slice(),
+            &[],
         )
     }
     fn block(&self, reference: &crate::ctype::ContentRef) -> &Block {
@@ -766,7 +763,7 @@ pub(crate) fn increment_dump(
 }
 
 pub(crate) fn can_dump(
-    view: &TransferView<'_, '_>,
+    view: &TransferView<'_>,
     source: RefKey,
     destination: RefKey,
     item: ContentId,
@@ -962,7 +959,7 @@ pub fn dump_accumulate_ref(
     Ok(result)
 }
 
-impl BridgeWorldView<RefKey> for TransferView<'_, '_> {
+impl BridgeWorldView<RefKey> for TransferView<'_> {
     fn bridge_world(&self) -> &World {
         self.world
     }

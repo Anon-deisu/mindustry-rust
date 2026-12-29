@@ -5,6 +5,9 @@ mod audio_backend;
 mod camera;
 mod campaign_context;
 mod capture_save;
+mod client_window;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+mod platform;
 mod construct_gpu;
 mod data_patch_editor;
 mod desktop_launcher;
@@ -12,10 +15,13 @@ mod editor_image_import;
 mod editor_in_game;
 mod editor_maps;
 mod effects;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod error_dialog;
 mod fog_gpu;
 mod font;
 mod frame_rate;
+pub mod gl_profiler;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod inspection;
 mod intel_gpu_check;
 mod launch_render;
@@ -31,6 +37,7 @@ mod map_preview_gpu;
 mod map_processors_editor;
 mod map_resize_editor;
 mod mod_catalog;
+mod be_control;
 mod native_app_tasks;
 mod native_builder_plan;
 mod native_building_config;
@@ -39,6 +46,7 @@ mod native_campaign;
 mod native_command_selection;
 mod native_console;
 mod native_control;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod native_cursor;
 mod native_draw_group;
 mod native_file_dialog;
@@ -54,6 +62,7 @@ mod native_placement;
 mod native_text;
 mod native_tooltips;
 mod native_ui_scene;
+pub mod particle_gpu;
 mod performance_overlay;
 mod planet_gpu;
 mod process_metrics;
@@ -61,20 +70,38 @@ mod renderer;
 mod save_controller;
 mod sector_generate;
 mod startup_launcher;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod steam_stats;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod steam_workshop;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod steam;
 mod ui_actions;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod workshop_mod;
 
 use audio_backend::NativeAudio;
 use camera::Camera;
+use client_window::ApplicationEventLoop;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use client_window::{MobileWindow as Window, PhysicalSize};
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub use platform::{Clipboard, MobileClientHost, MobileConfig, PlatformRequest};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use winit::dpi::PhysicalSize;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::num::NonZeroU32;
 use desktop_launcher::DesktopConfig;
-use glow::HasContext;
+use crate::gl_profiler as glow;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use glutin::{
     context::PossiblyCurrentContext,
     prelude::*,
     surface::{Surface, SwapInterval, WindowSurface},
 };
 use mindustry::{
-    audio::{MusicFrame, SoundControl},
+    arc::scene::ui::text_field::TextModifiers,
+    audio::{ClientAudio, MusicFrame, MusicSelection, SoundControl},
     content::ContentRegistry,
     core::{ContentLoader, Logic, State, Version},
     game::{Gamemode, Waves},
@@ -89,10 +116,10 @@ use renderer::Renderer;
 use std::{
     error::Error,
     fs,
-    num::NonZeroU32,
     path::{Path, PathBuf},
     time::Instant,
 };
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
@@ -113,9 +140,12 @@ fn mod_load_messages(report: mindustry::modding::mods::ModLoadReport) -> Vec<Str
 }
 
 struct NativeWindow {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     cursors: std::rc::Rc<native_cursor::NativeCursors>,
     renderer: Renderer,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     context: std::rc::Rc<PossiblyCurrentContext>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     surface: std::rc::Rc<Surface<WindowSurface>>,
     window: std::rc::Rc<Window>,
 }
@@ -124,15 +154,17 @@ struct Application {
     version: Version,
     ui: Ui,
     native: Option<NativeWindow>,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    platform: platform::PlatformServices,
     background_pause: native_control::BackgroundPause,
     input: InputState,
     last_frame: Instant,
-    native_text_modifiers: winit::keyboard::ModifiersState,
+    native_text_modifiers: TextModifiers,
     native_text_focused_field: Option<u64>,
     frames: u64,
     draw_list: DrawList,
     screenshot_writes: Vec<renderer::map_screenshot::ScreenshotWrite>,
-    error: Option<String>,
+    error: Option<mindustry::net::crash_handler::Crash>,
     pending_actions: Vec<UiAction>,
     logic: Logic,
     content: ContentRegistry,
@@ -152,7 +184,9 @@ struct Application {
     native_app_tasks: native_app_tasks::NativeAppTasks,
     ui_actions: ui_actions::NativeUiState,
     mod_catalog: mod_catalog::NativeModCatalog,
+    be_control: Option<mindustry::net::be_control::BeControl>,
     network_state: native_network::NativeNetworkState,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     platform_presence: native_network::presence::PlatformPresence,
     native_campaign: native_campaign::NativeCampaignState,
     net: mindustry::net::Net,
@@ -161,7 +195,6 @@ struct Application {
     mods: mindustry::modding::Mods,
     file_tree: std::rc::Rc<mindustry::core::FileTree>,
     scripts: Option<mindustry::modding::scripts::Scripts>,
-    console: mindustry::ui::fragments::console_fragment::ConsoleFragment,
     script_event_cursor: usize,
     mod_messages: Vec<String>,
     launch_id_file: PathBuf,
@@ -171,6 +204,11 @@ struct Application {
     player_units: mindustry::core::runtime_context::RuntimePlayerUnitResolver,
     simulation_events: mindustry::core::simulation_events::SimulationEventBus,
     service: Option<mindustry::core::simulation_events::ActiveGameService>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    workshop: steam_workshop::SWorkshop,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    steam_net: Option<std::rc::Rc<steam::SNet>>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     steam: steam_stats::Steam,
     os_username: String,
     serpulo_items: Vec<mindustry::ContentId>,
@@ -183,11 +221,14 @@ struct Application {
     map_render_dirty: bool,
     audio: Option<NativeAudio>,
     native_assets: asset_runtime::NativeAssetState,
-    sound: SoundControl,
+    sound: std::rc::Rc<ClientAudio>,
     audio_reset_pending: std::rc::Rc<std::cell::Cell<bool>>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     clipboard: Option<arboard::Clipboard>,
     ui_scale: f32,
     fps_cap: i32,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    last_target_fps: i32,
     next_frame: Instant,
     menu_renderer: MenuRenderer,
     fog_renderer: mindustry::graphics::fog_renderer::FogRenderer,
@@ -203,9 +244,12 @@ struct Application {
     /// In desktop mode the first touch is forwarded through the left-button
     /// path.  Additional contacts remain available to the tooltip dispatcher
     /// without releasing the primary game pointer.
-    touch_pointer: Option<u64>,
-    touch_pointer_position: [f32; 2],
+    touch_pointer: Option<usize>,
+    touch_focus: mindustry::input::mobile_input::TouchFocus,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    desktop_touches: native_mobile_input::DesktopTouches,
     unlock_events: Vec<mindustry::ctype::ContentValue>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     inspection: inspection::Inspection,
     visual_effects: effects::VisualEffects,
     native_launch: launch_render::NativeLaunchState,
@@ -216,13 +260,16 @@ struct Application {
 
 impl Application {
     fn dispatch_load_event(&mut self, class: &'static str) -> Result<(), Box<dyn Error>> {
+        let actions = self.mods.fire_java_event(class, None)?;
+        self.net_server
+            .apply_java_actions(&mut self.net, &self.logic, actions)?;
         if let Some(scripts) = &mut self.scripts {
             scripts.dispatch_load_event(
                 class, &mut self.logic, &self.content, &mut self.ui.settings.settings,
                 &self.ui.bundle, Some(&mut self.net), Some(self.local_player_id), false,
                 &mut self.script_event_cursor,
             )?;
-            native_console::append_script_logs(&mut self.console, scripts.take_logs()?);
+            native_log::flush_console(&self.ui.menu.console);
         }
         Ok(())
     }
@@ -231,35 +278,57 @@ impl Application {
         config: DesktopConfig,
         loading: &mut startup_launcher::StartupLoader,
     ) -> Result<Box<Self>, Box<dyn Error>> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let platform_presence = native_network::presence::PlatformPresence::new(config.use_discord);
         loading.stage("settings").await?;
+        // Vars.checkLaunch must precede settings, mods and the rest of the
+        // asset queue. Keep the previous launch result until ClientLoadEvent.
+        let data_directory = config.resolved_data_directory();
+        let launch_id_file = data_directory.join("launchid.dat");
+        let failed_to_launch = launch_id_file.exists();
+        if !failed_to_launch {
+            fs::write(&launch_id_file, "go away")?;
+        }
+        let intel_marker = data_directory.join("was_intel_gpu");
+        let vendor = unsafe { loading.gl.get_parameter_string(glow::VENDOR) };
+        intel_gpu_check::init(&vendor, &intel_marker);
+        loading.crash.borrow_mut().gl_version = Some(native_log::gl_info(
+            &loading.gl,
+            &vendor,
+            intel_gpu_check::was_intel(&intel_marker),
+        ));
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let steam = steam_stats::Steam::new(loading.version.is_steam);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let steam_enabled = steam.active();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let steam_enabled = false;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let workshop = steam_workshop::SWorkshop::new(&steam)?;
         let mut bundle = Bundle::parse(&fs::read_to_string(
             config.assets.join("bundles/bundle.properties"),
         )?)?;
         let mut settings =
             mindustry::ui::dialogs::settings_menu_dialog::SettingsMenuDialog::new(&bundle);
-        if config.is_mobile() || steam.active() {
+        if config.is_mobile() || steam_enabled {
             settings.configure_platform(
                 mindustry::ui::dialogs::settings_menu_dialog::SettingsPlatform {
                     mobile: config.is_mobile(),
                     ios: cfg!(target_os = "ios"),
-                    steam: steam.active(),
+                    steam: steam_enabled,
                 },
             );
         }
         settings.settings.set_app_name("MindustryRust");
-        if let Some(directory) = &config.data_directory {
-            settings.settings.set_data_directory(directory);
-        }
-        let data_directory = settings.settings.get_data_directory();
-        fs::create_dir_all(&data_directory)?;
-        native_log::load_file_logger(&data_directory);
+        settings.settings.set_data_directory(&data_directory);
         settings.settings.load()?;
         loading
             .stage_settings("bundles", &mut settings.settings)
             .await?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let system_locale = system_locale();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let system_locale = loading.display.locale.clone();
         let locale = config
             .locale
             .clone()
@@ -298,6 +367,11 @@ impl Application {
         }
         // Control.init observes the previous session's flag before UI.init builds the slider.
         let confirm_scale = settings.settings.get_bool("uiscalechanged");
+        // Vars.loadSettings applies the saved value before slider step rounding.
+        let ui_scale = match settings.settings.get_int_or("uiscale", 100) {
+            5 => 1.0,
+            saved => saved.max(25) as f32 / 100.0,
+        };
         settings.loaded();
         settings.settings.defaults(
             "ip",
@@ -316,7 +390,6 @@ impl Application {
         settings
             .settings
             .defaults("lastBuild", mindustry::arc::settings::SettingValue::Int(0));
-        let ui_scale = settings.settings.get_int("uiscale") as f32 / 100.0;
         let fps_cap = settings.settings.get_int("fpscap");
         let contributors = fs::read_to_string(config.assets.join("contributors"))?;
         loading.preferences(
@@ -332,15 +405,6 @@ impl Application {
         loading
             .stage_settings("assetCache", &mut settings.settings)
             .await?;
-        let intel_marker = data_directory.join("was_intel_gpu");
-        let vendor = unsafe { loading.gl.get_parameter_string(glow::VENDOR) };
-        intel_gpu_check::init(&vendor, &intel_marker);
-        native_log::gl_info(&loading.gl, &vendor, intel_gpu_check::was_intel(&intel_marker));
-        let launch_id_file = data_directory.join("launchid.dat");
-        let failed_to_launch = launch_id_file.exists();
-        if !failed_to_launch {
-            fs::write(&launch_id_file, "go away")?;
-        }
         fs::create_dir_all(data_directory.join("assetCache"))?;
         let mut asset_cache = mindustry::modding::data_asset_cache::DataAssetCache::new(
             data_directory.join("assetCache"),
@@ -360,11 +424,25 @@ impl Application {
                 version: &version,
                 headless: false,
                 failed_to_launch,
-                // Original standalone defaults. No JVM provider is substituted.
                 skip_mod_code: false,
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                workshop_files: workshop.mods(),
+                #[cfg(any(target_os = "android", target_os = "ios"))]
                 workshop_files: &[],
             },
         )?);
+        // Local authors retain their own published listing across launches.
+        // Publishable.hasSteamID also requires the Steam platform to be active.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if steam.active() {
+            for loaded in &mut mods.mods {
+                loaded.workshop_id = settings
+                    .settings
+                    .get_string(&format!("{}-steamid", loaded.name))
+                    .map(str::to_owned);
+            }
+        }
+        loading.crash.borrow_mut().record_mods(&mods, &settings.settings);
         let mut file_tree = mindustry::core::FileTree::new(Some(config.assets.clone()));
         mods.build_files(&mut file_tree)?;
         let file_tree = std::rc::Rc::new(file_tree);
@@ -389,7 +467,7 @@ impl Application {
             settings,
         );
         ui.system_locale = system_locale;
-        ui.menu.platform.steam = steam.active();
+        ui.menu.platform.steam = steam_enabled;
         let mobile_input = native_mobile_input::configure_platform(&mut ui);
         ui.language.set_locales(locales);
         ui.load_persistent_ui();
@@ -459,14 +537,28 @@ impl Application {
         loading
             .stage_settings("scripts", &mut ui.settings.settings)
             .await?;
+        let mut bindings = mindustry::input::KeyBindings::default();
+        bindings.load(&ui.settings.settings)?;
+        let mixer = audio_backend::NativeMixer::new(
+            &config.assets,
+            std::rc::Rc::clone(&file_tree),
+            !mods.ordered_mods().is_empty(),
+            config.audio,
+        )?;
+        mixer.borrow_mut().set_sfx_volume(ui.settings.settings.get_int("sfxvol"));
+        let sound = ClientAudio::new(mixer.clone());
+        sound.control.borrow_mut().set_planets(&planets.all);
         let mut scripts = if mods.has_scripts() {
-            Some(mindustry::modding::scripts::Scripts::new()?)
+            Some(mindustry::modding::scripts::Scripts::with_arc_logger()?)
         } else {
             None
         };
         let mut script_event_cursor = 0;
-        let mut console = mindustry::ui::fragments::console_fragment::ConsoleFragment::default();
         if let Some(scripts) = &mut scripts {
+            scripts.event_hub().bind_audio(&sound);
+            scripts.event_hub().set_key_bindings(&bindings);
+            scripts.event_hub().set_settings_menu(&ui.settings);
+            planet_gpu::install_cubemap_loader(&scripts.event_hub(), &loading.gl, file_tree.clone());
             let mut host = mindustry::modding::script_host::GameHost::new(
                 &mut logic,
                 &loader.registry,
@@ -482,7 +574,7 @@ impl Application {
             mod_messages.extend(mod_load_messages(
                 scripts.load_mods_with_runtime(&mods, &mut host)?,
             ));
-            native_console::append_script_logs(&mut console, scripts.take_logs()?);
+            native_log::flush_console(&ui.menu.console);
         }
         loading
             .stage_settings("modcontent", &mut ui.settings.settings)
@@ -509,6 +601,7 @@ impl Application {
                 &mut logic.weather,
             )?,
         ));
+        sound.control.borrow_mut().set_planets(&planets.all);
         logic.effects.sync_inline_effects(&loader.registry)?;
         loading
             .stage_settings("research", &mut ui.settings.settings)
@@ -536,31 +629,23 @@ impl Application {
                 "ModContentLoadEvent", &mut logic, &loader.registry, &mut ui.settings.settings,
                 &ui.bundle, None, None, false, &mut script_event_cursor,
             )?;
-            native_console::append_script_logs(&mut console, scripts.take_logs()?);
+            native_log::flush_console(&ui.menu.console);
         }
         loading
             .stage_settings("maps", &mut ui.settings.settings)
             .await?;
-        let mut maps = Vec::new();
-        for name in mindustry::maps::maps::DEFAULT_MAP_NAMES {
-            let path = config
-                .assets
-                .join("maps/default")
-                .join(format!("{name}.msav"));
-            let mut map =
-                mindustry::io::map_io::read_map_info(&path, &logic.world, &loader.registry)?;
-            map.custom = false;
-            maps.push(map);
-        }
-        for path in map_files(&data_directory.join("maps"))? {
-            match mindustry::io::map_io::read_map_info(&path, &logic.world, &loader.registry) {
-                Ok(map) => maps.push(map),
-                Err(error) => native_log::error!(
-                    "Failed to load custom map file '{}': {error}",
-                    path.display()
-                ),
-            }
-        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let workshop_maps = workshop.maps();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let workshop_maps: &[PathBuf] = &[];
+        let maps = mindustry::maps::maps::load(
+            &config.assets.join("maps/default"),
+            &data_directory.join("maps"),
+            workshop_maps,
+            &mods,
+            version.build,
+            |message| native_log::error!("{message}"),
+        )?;
         ui.set_maps(maps);
         loading
             .stage_settings("menu", &mut ui.settings.settings)
@@ -574,22 +659,15 @@ impl Application {
         loading
             .stage_settings("audio", &mut ui.settings.settings)
             .await?;
-        let audio = if config.audio {
-            Some(NativeAudio::new_with_tree(
-                &config.assets,
-                std::rc::Rc::clone(&file_tree),
-                !mods.ordered_mods().is_empty(),
-            )?)
-        } else {
-            None
-        };
-        let sound = SoundControl::default();
+        mixer.borrow_mut().finish_loading();
+        let audio = config.audio.then_some(mixer);
         if let Some(audio) = &audio {
-            audio.register_logic_sounds(&mut logic.world.processors.globals);
+            audio.borrow().register_logic_sounds(&mut logic.world.processors.globals);
         }
         loading
             .stage_settings("control", &mut ui.settings.settings)
             .await?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let inspection = if let Some(path) = &config.input_script {
             inspection::Inspection::read(path)?
         } else {
@@ -605,10 +683,17 @@ impl Application {
         );
         let native_minimap = native_minimap::NativeMinimapState::default();
         let simulation_events = mindustry::core::simulation_events::SimulationEventBus::new();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let steam_net = steam::SNet::new(&steam, &simulation_events)?;
+        let mut net = mindustry::net::Net::default();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(provider) = &steam_net {
+            net.provider.platform = Some(provider.clone());
+        }
         mindustry::maps::map_preview_loader::setup_loaders(&simulation_events);
         visual_effects.register_camera_events(&simulation_events);
         if audio.is_some() {
-            sound.register_wave_events(&simulation_events);
+            sound.control.borrow().register_wave_events(&simulation_events);
         }
         let audio_reset_pending = std::rc::Rc::new(std::cell::Cell::new(false));
         let reset_pending = std::rc::Rc::clone(&audio_reset_pending);
@@ -619,7 +704,6 @@ impl Application {
             reset_pending.set(true);
             Ok(())
         }));
-        mindustry::core::simulation_events::register_universe_sector_capture(&simulation_events);
         mindustry::world::blocks::campaign::landing_runtime::register_reset_listener(
             &simulation_events,
         );
@@ -647,7 +731,7 @@ impl Application {
         let native_hints = mindustry::ui::fragments::hints_fragment::HintsFragment::build(
             &simulation_events, &ui.settings.settings, ui.menu.platform.mobile,
         );
-        let os_username = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" })?;
+        let os_username = loading.username.clone();
         let campaign_events = campaign_context::CampaignEvents::default();
         let network_state = native_network::NativeNetworkState::default();
         let mut application = Box::new(Self {
@@ -655,10 +739,12 @@ impl Application {
             version,
             ui,
             native: None,
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            platform: loading.display.platform.clone(),
             background_pause: native_control::BackgroundPause::default(),
             input: InputState::default(),
             last_frame: Instant::now(),
-            native_text_modifiers: winit::keyboard::ModifiersState::empty(),
+            native_text_modifiers: TextModifiers::default(),
             native_text_focused_field: None,
             frames: 0,
             draw_list: DrawList::new(),
@@ -686,16 +772,17 @@ impl Application {
             native_app_tasks: native_app_tasks::NativeAppTasks::default(),
             ui_actions: ui_actions::NativeUiState::default(),
             mod_catalog: mod_catalog::NativeModCatalog::default(),
+            be_control: None,
             network_state,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             platform_presence,
             native_campaign: native_campaign::NativeCampaignState::default(),
-            net: mindustry::net::Net::default(),
+            net,
             net_client: mindustry::core::net_client::NetClient::new(),
             net_server,
             mods,
             file_tree,
             scripts,
-            console,
             script_event_cursor,
             mod_messages,
             launch_id_file,
@@ -705,6 +792,11 @@ impl Application {
             player_units: mindustry::core::runtime_context::RuntimePlayerUnitResolver::new(),
             simulation_events,
             service: None,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            workshop,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            steam_net,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             steam,
             os_username,
             serpulo_items,
@@ -720,15 +812,18 @@ impl Application {
             native_assets: asset_runtime::NativeAssetState::default(),
             sound,
             audio_reset_pending,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             clipboard: None,
             ui_scale,
             fps_cap,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            last_target_fps: -1,
             next_frame: Instant::now(),
             menu_renderer,
             fog_renderer: mindustry::graphics::fog_renderer::FogRenderer::new(),
             lights: mindustry::graphics::light_renderer::LightRenderer::new(),
             local_player_id,
-            bindings: mindustry::input::KeyBindings::default(),
+            bindings,
             desktop_input: mindustry::input::DesktopInput::default(),
             desktop_controls: native_placement::DesktopControls::default(),
             mobile_input,
@@ -736,14 +831,19 @@ impl Application {
             mobile_ui: native_mobile_ui::MobileUiState::default(),
             command_gesture: native_command_selection::CommandGesture::default(),
             touch_pointer: None,
-            touch_pointer_position: [0.0; 2],
+            touch_focus: Default::default(),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            desktop_touches: Default::default(),
             unlock_events: Vec::new(),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             inspection,
             visual_effects,
             native_launch: launch_render::NativeLaunchState::default(),
         });
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         application.initialize_platform_presence();
         application.initialize_native_campaign()?;
+        application.init_be_control();
         if confirm_scale {
             application.post_native(|app| {
                 app.post_native(|app| {
@@ -794,6 +894,7 @@ impl Application {
             .stage_settings("fonts", &mut self.ui.settings.settings)
             .await?;
         renderer.register_launch_clouds(&self.config.assets)?;
+        renderer.load_schematic_textures(&self.config.assets)?;
         renderer.register_background_events(&self.simulation_events);
         renderer.load_fonts(
             &self.config.assets,
@@ -809,9 +910,7 @@ impl Application {
         loading
             .stage_settings("ui", &mut self.ui.settings.settings)
             .await?;
-        // This standalone launcher uses Platform.getWorkshopContent's original
-        // empty result; it does not initialize a Steam Workshop provider.
-        self.initialize_native_ui(&[])?;
+        self.initialize_native_ui()?;
         loading
             .stage_settings("contentinit", &mut self.ui.settings.settings)
             .await?;
@@ -893,7 +992,6 @@ impl Application {
         for planet in &mut self.planets.all {
             planet.load_icon(&renderer);
         }
-        renderer.prepare_icons(&["terrain"])?;
         let terrain_icon = renderer.icon_region("terrain");
         for preset in &mut self.sector_presets.all {
             preset.load_icon(&renderer, Some(&terrain_icon));
@@ -901,14 +999,10 @@ impl Application {
         loading
             .stage_settings("contentload", &mut self.ui.settings.settings)
             .await?;
-        mindustry::world::blocks::production::runtime::ProductionRuntime::load(
-            &mut self.logic.world,
-            &renderer,
-        );
-        mindustry::world::blocks::defense::runtime::DefenseRuntime::load_drawers(
-            &mut self.logic.world,
-            &renderer,
-        );
+        for reference in self.logic.world.blocks.snapshot_membership() {
+            mindustry::world::draw::Drawer::load_for(&mut self.logic.world, &reference, &renderer)?;
+        }
+        self.logic.combat.load_definitions_from(0);
         loading
             .stage_settings("blockicons", &mut self.ui.settings.settings)
             .await?;
@@ -933,14 +1027,6 @@ impl Application {
             .stage_settings("uiicons", &mut self.ui.settings.settings)
             .await?;
         renderer.load_content_icons(&self.config.assets)?;
-        renderer.prepare_icons(&[
-            "warning",
-            "cancel",
-            "adminSmall",
-            "download",
-            "upload",
-            "units",
-        ])?;
         renderer.prepare_effect_regions()?;
         renderer.prepare_large_icons(
             mindustry::ui::dialogs::planet_dialog::PlanetDialog::projection_icon_names(),
@@ -982,9 +1068,12 @@ impl Application {
             window.scale_factor() as f32 * self.ui_scale,
         );
         self.native = Some(NativeWindow {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             cursors: display.cursors.clone(),
             renderer,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             context: display.context.clone(),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             surface: display.surface.clone(),
             window: display.window.clone(),
         });
@@ -1001,13 +1090,29 @@ impl Application {
         );
         self.apply_setting("fullscreen")?;
         self.apply_setting("linear")?;
-        if let Some(audio) = &self.audio {
-            self.sound.reload(|name| audio.music_id(name));
-        }
+        self.sound.reload();
         self.fire_native_ui_event(&mut mindustry::game::event_type::MusicRegisterEvent)?;
         self.dispatch_load_event("MusicRegisterEvent")?;
-        self.activate_steam_service();
+        if let Some(scripts) = &self.scripts {
+            scripts.event_hub().bind_console(&self.ui.menu.console, native_log::flush_console);
+        }
+        self.ui.custom.list.maps.sort_by(mindustry::maps::Map::compare_to);
+        // NetServer.init registers slash commands before ClientLauncher
+        // invokes each Mod.init and then publishes ClientLoadEvent.
+        let commands = self.net_server.register_java_client_commands(&self.mods)?;
+        self.net_server
+            .apply_java_actions(&mut self.net, &self.logic, commands)?;
+        let actions = self.mods.init()?;
+        self.net_server
+            .apply_java_actions(&mut self.net, &self.logic, actions)?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            self.activate_steam_service();
+            self.activate_workshop();
+        }
         self.dispatch_load_event("ClientLoadEvent")?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        self.connect_launch_lobby();
         if let Some(path) = self.config.map.take() {
             self.play_map(&path, Gamemode::Survival)?;
         }
@@ -1048,6 +1153,7 @@ impl Application {
         loading.settings_keys = self.ui.settings.settings.key_size();
         Ok(())
     }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn pointer_motion(
         &mut self,
         position: winit::dpi::PhysicalPosition<f64>,
@@ -1065,9 +1171,11 @@ impl Application {
         }
         if self.mobile_input.is_some() {
             self.mobile_mouse_event(mindustry::input::TouchPhase::Drag, point, event_loop);
+            self.mouse_native_tooltips(point);
             return;
         }
         self.input.pointer = point;
+        self.mouse_native_tooltips(point);
         self.ui_input(
             UiInput::PointerMoved {
                 x: self.input.pointer[0],
@@ -1077,6 +1185,7 @@ impl Application {
         );
         self.native_command_pointer_motion();
     }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn pointer_button(
         &mut self,
         state: ElementState,
@@ -1090,9 +1199,14 @@ impl Application {
                 self.fullscreen_key_pressed(key, event_loop);
             }
         }
-        if self.performance_overlay.button(
-            self.input.pointer, button, state, &mut self.ui.settings.settings,
-        ) {
+        if key.is_some_and(|key| {
+            self.performance_overlay.button(
+                self.input.pointer,
+                key,
+                state == ElementState::Pressed,
+                &mut self.ui.settings.settings,
+            )
+        }) {
             self.leave_native_tooltips();
             return;
         }
@@ -1110,6 +1224,7 @@ impl Application {
             && key.is_some_and(|key| {
                 self.native_minimap_pointer_down_handled(key)
                     || (key == Key::MouseLeft && self.console_field_contains(self.input.pointer))
+                    || (key == Key::MouseLeft && self.ui.chat.field_contains(self.input.pointer))
                     || (key == Key::MouseLeft && self.native_hints.consumes_pointer_down(self.input.pointer))
                     || (key == Key::MouseLeft && self.desktop_controls.consumes_pointer_down(self.input.pointer))
                     || self.command_scene_pointer_down_handled(key)
@@ -1121,7 +1236,15 @@ impl Application {
                 self.input.key_up(key);
             }
         }
-        self.button_native_tooltips(state, button);
+        if state == ElementState::Pressed
+            && !capturing
+            && key.is_some_and(|key| self.game_menu_pressed(key, event_loop))
+        {
+            return;
+        }
+        if let Some(key) = key {
+            self.button_native_tooltips(key, state == ElementState::Pressed);
+        }
         if button == MouseButton::Left {
             self.ui_input(
                 if state == ElementState::Pressed {
@@ -1144,81 +1267,63 @@ impl Application {
         }
         if desktop {
             if let Some(key) = key {
-                if let Err(error) = self.native_command_pointer_button(state, key, scene_handled) {
-                    self.fail(event_loop, error);
-                }
-            }
-        }
-    }
-    /// Forward the primary touch through the same input, scene and command
-    /// gesture path as a left mouse button.  The source DesktopInput receives
-    /// touchDown/tap callbacks, while the old native bridge only updated
-    /// tooltips and never reached InputState or Scene.
-    fn touch_pointer_input(&mut self, touch: &winit::event::Touch, event_loop: &ActiveEventLoop) {
-        use winit::event::TouchPhase;
-        let point = self.input.pointer;
-        match touch.phase {
-            TouchPhase::Started => {
-                if self.touch_pointer.is_some() {
-                    self.input.pointer = self.touch_pointer_position;
-                    return;
-                }
-                self.touch_pointer = Some(touch.id);
-                self.touch_pointer_position = point;
-                self.ui_input(
-                    UiInput::PointerMoved {
-                        x: point[0],
-                        y: point[1],
-                    },
-                    event_loop,
-                );
-                let scene_handled = self.console_field_contains(point)
-                    || self.native_hints.consumes_pointer_down(point)
-                    || self.desktop_controls.consumes_pointer_down(point)
-                    || self.command_scene_pointer_down_handled(Key::MouseLeft);
-                self.input.key_down(Key::MouseLeft);
-                self.ui_input(UiInput::PointerDown, event_loop);
                 if let Err(error) = self.native_command_pointer_button(
-                    ElementState::Pressed,
-                    Key::MouseLeft,
+                    state == ElementState::Pressed,
+                    key,
                     scene_handled,
                 ) {
                     self.fail(event_loop, error);
                 }
             }
-            TouchPhase::Moved => {
-                if self.touch_pointer != Some(touch.id) {
-                    self.input.pointer = self.touch_pointer_position;
-                    return;
-                }
-                self.touch_pointer_position = point;
-                self.ui_input(
-                    UiInput::PointerMoved {
-                        x: point[0],
-                        y: point[1],
-                    },
-                    event_loop,
-                );
-                self.native_command_pointer_motion();
-            }
-            TouchPhase::Ended | TouchPhase::Cancelled => {
-                if self.touch_pointer != Some(touch.id) {
-                    self.input.pointer = self.touch_pointer_position;
-                    return;
-                }
-                self.input.key_up(Key::MouseLeft);
-                self.ui_input(UiInput::PointerUp, event_loop);
-                self.touch_pointer = None;
-                if let Err(error) = self.native_command_pointer_button(
-                    ElementState::Released,
-                    Key::MouseLeft,
-                    false,
-                ) {
-                    self.fail(event_loop, error);
-                }
-            }
         }
     }
+    /// Keyboard-mode clients, including phones with the keyboard setting on,
+    /// forward their primary touch through the desktop command gesture path.
+    fn touch_pointer_input(
+        &mut self,
+        touch: mindustry::input::TouchEvent,
+        event_loop: &dyn ApplicationEventLoop,
+    ) -> std::io::Result<()> {
+        use mindustry::input::TouchPhase;
+        if touch.phase == TouchPhase::Down {
+            if touch.pointer != 0 {
+                return Ok(());
+            }
+            self.touch_pointer = Some(touch.pointer);
+        } else if self.touch_pointer != Some(touch.pointer) {
+            return Ok(());
+        }
+        let point = touch.position;
+        self.input.pointer = point;
+        match touch.phase {
+            TouchPhase::Down => {
+                self.ui_input(UiInput::PointerMoved { x: point[0], y: point[1] }, event_loop);
+                let scene_handled = self.console_field_contains(point)
+                    || self.ui.chat.field_contains(point)
+                    || self.native_hints.consumes_pointer_down(point)
+                    || self.desktop_controls.consumes_pointer_down(point)
+                    || self.command_scene_pointer_down_handled(Key::MouseLeft);
+                self.ui_input(UiInput::PointerDown, event_loop);
+                self.native_command_pointer_button(true, Key::MouseLeft, scene_handled)?;
+            }
+            TouchPhase::Drag => {
+                self.ui_input(UiInput::PointerMoved { x: point[0], y: point[1] }, event_loop);
+                self.native_command_pointer_motion();
+            }
+            TouchPhase::Up => {
+                self.touch_pointer = None;
+                self.ui_input(UiInput::PointerUp, event_loop);
+                self.native_command_pointer_button(false, Key::MouseLeft, false)?;
+            }
+            TouchPhase::Cancel => {
+                self.touch_pointer = None;
+                self.command_gesture = Default::default();
+                self.cancel_scene_pointer();
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn pointer_scroll(&mut self, delta: MouseScrollDelta, event_loop: &ActiveEventLoop) {
         let (horizontal, amount) = match delta {
             MouseScrollDelta::LineDelta(x, y) => (x, y),
@@ -1233,7 +1338,12 @@ impl Application {
         self.input.scroll += amount;
         self.ui_input(UiInput::Scroll { amount }, event_loop);
     }
-    fn fullscreen_key_pressed(&mut self, key: Key, event_loop: &ActiveEventLoop) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn fullscreen_key_pressed(
+        &mut self,
+        key: Key,
+        event_loop: &dyn crate::client_window::ApplicationEventLoop,
+    ) {
         if self.bindings.get(Binding::Fullscreen) == BindingValue::Key(key) {
             self.ui.settings.settings.toggle("fullscreen");
             if let Err(error) = self.apply_setting("fullscreen") {
@@ -1241,6 +1351,25 @@ impl Application {
             }
         }
     }
+    // Control.update: opening the game menu uses the active input backend,
+    // unlike a Dialog's physical Escape/back close listener. Route each edge
+    // once, before that listener can close a dialog in the same frame.
+    fn game_menu_pressed(&mut self, key: Key, event_loop: &dyn ApplicationEventLoop) -> bool {
+        let bound = if self.mobile_input.is_some() {
+            key == Key::Back
+        } else {
+            self.bindings.get(Binding::Menu) == BindingValue::Key(key)
+        };
+        if !bound || !self.logic.state.is_game() || self.ui.has_dialog() {
+            return false;
+        }
+        if !self.ui.minimapfrag.shown() {
+            // Ui::input gives chat priority, then opens the paused dialog.
+            self.ui_input(UiInput::KeyEscape, event_loop);
+        }
+        true
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn physical_key(
         &mut self,
         code: KeyCode,
@@ -1249,213 +1378,26 @@ impl Application {
         text: Option<&str>,
         event_loop: &ActiveEventLoop,
     ) {
-        let key = key_code(code);
-        if state == ElementState::Pressed && self.ui.wants_key_capture() {
-            if !repeat {
-                if let Some(key) = key {
-                    self.ui_input(UiInput::KeyBindingEvent(key), event_loop);
-                }
-            }
-            return;
-        }
-        if let Some(key) = key {
-            match state {
-                ElementState::Pressed if !repeat => {
-                    self.input.key_down(key);
-                    self.fullscreen_key_pressed(key, event_loop);
-                }
-                ElementState::Released => self.input.key_up(key),
-                ElementState::Pressed => {}
-            }
-        }
-        if state == ElementState::Pressed && key.is_some_and(|key| self.console_action_key(key)) {
-            return;
-        }
-        let field_focus = self.native_text_focus();
-        let modifiers = self.text_modifiers();
-        if self.ui.editor.shown && !repeat && matches!(code, KeyCode::ShiftLeft | KeyCode::AltLeft)
-        {
-            let held = self.input.pressed(Key::ShiftLeft) || self.input.pressed(Key::AltLeft);
-            if !held || (!field_focus && self.ui.editor_selection_active()) {
-                self.ui.editor.set_pick_shortcut(held);
-            }
-        }
-        if !field_focus
-            && self.ui.editor.objectives.accepts_shortcuts()
-            && !self.ui.logic_dialog.shown
-            && state == ElementState::Pressed
-            && !repeat
-            && (modifiers.control || modifiers.command)
-            && matches!(code, KeyCode::KeyC | KeyCode::KeyV)
-        {
-            self.ui_input(
-                UiInput::TextField(
-                    mindustry::arc::scene::ui::text_field::TextFieldInput::KeyDown {
-                        key: native_text::text_key(code).unwrap(),
-                        modifiers,
-                    },
-                ),
-                event_loop,
-            );
-            return;
-        }
-        if field_focus {
-            self.ui_input(
-                UiInput::TextField(
-                    mindustry::arc::scene::ui::text_field::TextFieldInput::Modifiers(modifiers),
-                ),
-                event_loop,
-            );
-            self.ui_input(
-                UiInput::TextField(
-                    mindustry::arc::scene::ui::text_field::TextFieldInput::Tick {
-                        now_millis: native_text::text_clock_millis(),
-                    },
-                ),
-                event_loop,
-            );
-            if let Some(key) = native_text::text_key(code) {
-                use mindustry::arc::scene::ui::text_field::{TextFieldInput, TextFieldKey};
-                if state == ElementState::Released {
-                    self.ui_input(UiInput::TextField(TextFieldInput::KeyUp(key)), event_loop);
-                } else if !repeat
-                    || matches!(
-                        key,
-                        TextFieldKey::Backspace
-                            | TextFieldKey::Delete
-                            | TextFieldKey::Enter
-                            | TextFieldKey::Tab
-                    )
-                {
-                    self.ui_input(
-                        UiInput::TextField(TextFieldInput::KeyDown { key, modifiers }),
-                        event_loop,
-                    );
-                }
-                // Printable letters still arrive through the text event below.
-                if !matches!(
-                    key,
-                    TextFieldKey::A
-                        | TextFieldKey::C
-                        | TextFieldKey::V
-                        | TextFieldKey::X
-                        | TextFieldKey::Z
-                ) {
-                    return;
-                }
-            } else if state == ElementState::Released {
-                self.ui_input(
-                    UiInput::TextField(
-                        mindustry::arc::scene::ui::text_field::TextFieldInput::KeyUpOther,
-                    ),
-                    event_loop,
-                );
-            }
-        }
-        if state == ElementState::Pressed {
-            if code == KeyCode::Backspace && !field_focus {
-                self.ui_input(UiInput::KeyBackspace, event_loop);
-            }
-            if (!modifiers.control || modifiers.alt)
-                && !(cfg!(target_os = "macos") && modifiers.command)
-            {
-                if let Some(text) = text {
-                    let text: String = text.chars().filter(|ch| !ch.is_control()).collect();
-                    if !text.is_empty() {
-                        self.ui_input(UiInput::Text(text), event_loop);
-                    }
-                }
-            }
-        }
-        if field_focus && native_text::text_key(code).is_some() {
-            return;
-        }
-        if state == ElementState::Pressed && !repeat {
-            // MapEditorDialog.doInput() is an update-time shortcut path in
-            // the Java client.  Forward its key edge before the generic UI
-            // key cases, preserving Ctrl/Shift so undo/redo and mode/grid
-            // shortcuts can be handled by the editor itself.
-            if self.ui.editor.shown
-                && !self.ui.editor.menu_shown
-                && !self.ui.editor.has_keyboard_focus()
-                && !field_focus
-                && matches!(
-                    code,
-                    KeyCode::KeyV
-                        | KeyCode::KeyI
-                        | KeyCode::KeyL
-                        | KeyCode::KeyB
-                        | KeyCode::KeyE
-                        | KeyCode::KeyG
-                        | KeyCode::KeyR
-                        | KeyCode::KeyZ
-                        | KeyCode::KeyY
-                        | KeyCode::KeyS
-                        | KeyCode::Digit1
-                        | KeyCode::Digit2
-                        | KeyCode::Digit3
-                        | KeyCode::Digit4
-                        | KeyCode::Digit5
-                        | KeyCode::Digit6
-                        | KeyCode::Digit7
-                        | KeyCode::Digit8
-                        | KeyCode::Digit9
-                )
-            {
-                if let Some(key) = key {
-                    self.ui_input(
-                        UiInput::EditorKey {
-                            key,
-                            control: modifiers.control || modifiers.command,
-                            shift: modifiers.shift,
-                        },
-                        event_loop,
-                    );
-                }
-            }
-            match code {
-                KeyCode::Escape => self.ui_input(UiInput::KeyEscape, event_loop),
-                KeyCode::Enter | KeyCode::NumpadEnter => self.ui_input(
-                    if self.input.pressed(Key::ShiftLeft) || self.input.pressed(Key::ShiftRight) {
-                        UiInput::KeyShiftEnter
-                    } else {
-                        UiInput::KeyEnter
-                    },
-                    event_loop,
-                ),
-                KeyCode::ArrowLeft => self.ui_input(UiInput::KeyLeft, event_loop),
-                KeyCode::ArrowRight => self.ui_input(UiInput::KeyRight, event_loop),
-                KeyCode::Home => self.ui_input(UiInput::KeyHome, event_loop),
-                KeyCode::End => self.ui_input(UiInput::KeyEnd, event_loop),
-                KeyCode::Delete => self.ui_input(UiInput::KeyDelete, event_loop),
-                KeyCode::KeyA
-                    if self.input.pressed(Key::ControlLeft)
-                        || self.input.pressed(Key::ControlRight) =>
-                {
-                    self.ui_input(UiInput::SelectAll, event_loop)
-                }
-                KeyCode::ArrowUp => self.ui_input(UiInput::KeyUp, event_loop),
-                KeyCode::ArrowDown => self.ui_input(UiInput::KeyDown, event_loop),
-                KeyCode::Tab => self.ui_input(UiInput::KeyTab, event_loop),
-                KeyCode::F5 => self.ui_input(UiInput::KeyF5, event_loop),
-                _ => {}
-            }
-        }
+        let key = if code == KeyCode::BrowserBack && self.mobile_input.is_some() {
+            Some(Key::Back)
+        } else {
+            key_code(code)
+        };
+        self.key_event(key, state == ElementState::Pressed, repeat, text, event_loop);
     }
-    fn fail(&mut self, event_loop: &ActiveEventLoop, error: impl std::fmt::Display) {
-        self.error = Some(error.to_string());
+    fn fail(&mut self, event_loop: &dyn ApplicationEventLoop, error: impl std::fmt::Display) {
+        self.error = Some(mindustry::net::crash_handler::Crash::capture(error.to_string()));
         event_loop.exit();
     }
-    fn ui_input(&mut self, event: UiInput, event_loop: &ActiveEventLoop) {
-        self.input_native_tooltips(&event);
+    fn ui_input(&mut self, event: UiInput, event_loop: &dyn ApplicationEventLoop) {
         self.ui_input_inner(event, event_loop);
         if let Some(audio) = &mut self.audio {
-            audio.sync_dialog_sounds(&self.ui);
+            audio.borrow_mut().sync_dialog_sounds(&self.ui);
         }
         self.sync_native_tooltips();
         self.sync_native_text_focus();
     }
-    fn ui_input_inner(&mut self, event: UiInput, event_loop: &ActiveEventLoop) {
+    fn ui_input_inner(&mut self, event: UiInput, event_loop: &dyn ApplicationEventLoop) {
         if let Some(actions) = self.input_console(&event) {
             self.dispatch_ui_actions(actions, event_loop);
             return;
@@ -1469,6 +1411,7 @@ impl Application {
                     &self.content,
                     &self.logic.world.blocks,
                     &mut self.waves,
+                    &mut self.logic.state.rules.teams,
                 ) {
                     self.ui.show_error_message(error);
                     return;
@@ -1496,8 +1439,12 @@ impl Application {
         if self.ui.menu.platform.mobile && self.input_mobile_button(&event, event_loop) {
             return;
         }
-        if matches!(event, UiInput::Scroll { .. }) && self.ui.menu.visible && !self.ui.has_dialog() {
-            self.ui.menu.scroll_horizontal(self.input.scroll_event_x);
+        if matches!(event, UiInput::Scroll { .. }) {
+            if self.ui.about.shown {
+                self.ui.about.scroll_horizontal(self.input.scroll_event_x);
+            } else if self.ui.menu.visible && !self.ui.has_dialog() {
+                self.ui.menu.scroll_horizontal(self.input.scroll_event_x);
+            }
         }
         if self.logic.state.is_game() && !self.ui.has_dialog() && self.input_desktop_controls(&event) {
             return;
@@ -1575,6 +1522,10 @@ impl Application {
                 self.dispatch_ui_actions(actions, event_loop);
                 return;
             }
+            if self.input_desktop_command_panel(&event) {
+                self.dispatch_ui_actions(actions, event_loop);
+                return;
+            }
             let unlock = mindustry::ctype::RuntimeUnlockContext {
                 state: &self.logic.state,
                 network_client: self.logic.network_client,
@@ -1613,7 +1564,7 @@ impl Application {
             actions.extend(self.ui.placement.input(
                 event.clone(),
                 &self.input,
-                &mut self.desktop_input.handler.block,
+                &mut self.desktop_input.handler.block_mut(),
                 &context,
                 |name| {
                     self.native
@@ -1643,16 +1594,18 @@ impl Application {
                 self.ui.show_error_message(error.to_string());
             }
         }
-        if let Err(error) =
-            self.ui
-                .prepare_map_rules(&self.content, &self.logic.world.blocks, &mut self.waves)
-        {
+        if let Err(error) = self.ui.prepare_map_rules(
+            &self.content,
+            &self.logic.world.blocks,
+            &mut self.waves,
+            &mut self.logic.state.rules.teams,
+        ) {
             self.ui.show_error_message(error);
             return;
         }
         self.dispatch_ui_actions(actions, event_loop);
     }
-    fn dispatch_ui_actions(&mut self, actions: Vec<UiAction>, event_loop: &ActiveEventLoop) {
+    fn dispatch_ui_actions(&mut self, actions: Vec<UiAction>, event_loop: &dyn ApplicationEventLoop) {
         for action in actions {
             if let UiAction::Trigger(trigger) = action {
                 if let Err(error) = self.fire_native_trigger(trigger) {
@@ -1677,7 +1630,7 @@ impl Application {
                 continue;
             }
             if let Some(audio) = &mut self.audio {
-                audio.play_ui("uiButton");
+                audio.borrow_mut().play_ui("uiButton");
             }
             let action = match self.handle_native_ui_action(action) {
                 Ok(Some(action)) => action,
@@ -1722,7 +1675,7 @@ impl Application {
                         .show_block_info(&mut self.logic.world, &reference, unlocked, false);
                 }
                 UiAction::OpenUri(ref uri) => {
-                    if open_url(uri).is_err() {
+                    if self.open_url(uri).is_err() {
                         self.ui.show_error_message("@linkfail");
                         if let Err(error) = self.copy_text(uri) {
                             self.ui.show_error_message(error.to_string());
@@ -1811,6 +1764,7 @@ impl Application {
             }
         }
     }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn copy_text(&mut self, text: &str) -> Result<(), Box<dyn Error>> {
         if self.clipboard.is_none() {
             self.clipboard = Some(arboard::Clipboard::new()?);
@@ -1818,6 +1772,7 @@ impl Application {
         self.clipboard.as_mut().unwrap().set_text(text)?;
         Ok(())
     }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn clipboard_text(&mut self) -> Result<Option<String>, Box<dyn Error>> {
         if self.clipboard.is_none() {
             self.clipboard = Some(arboard::Clipboard::new()?);
@@ -1873,6 +1828,10 @@ impl Application {
         self.ui.paused_dialog.network_active = network_active;
         self.ui.paused_dialog.network_client = network_client;
         self.ui.paused_dialog.network_server = network_server;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if self.ui.menu.platform.steam && network_server {
+            self.ui.paused_dialog.friends_only = !self.ui.settings.settings.get_bool("steampublichost2");
+        }
         self.ui.paused_dialog.save_autosave = save_autosave;
         self.ui.menu.content_errors = content_errors;
         self.sync_native_chat_world_size();
@@ -1927,7 +1886,7 @@ impl Application {
             settings: &mut self.ui.settings.settings,
             service: self.service.as_mut(),
             achievement: mindustry::service::AchievementContext {
-                console_shown: self.ui.menu.console_shown,
+                console_shown: self.ui.menu.console_shown(),
                 username: &self.os_username,
             },
             regions: Some(&regions),
@@ -1953,7 +1912,7 @@ impl Application {
         &mut self,
         action: impl FnOnce(
             &mut mindustry::input::DesktopInput,
-            Option<&mut mindustry::input::MobileInput>,
+            Option<&mut native_mobile_input::NativeMobileInput>,
             &InputState,
             &mindustry::input::KeyBindings,
             &mut mindustry::ui::fragments::block_config_fragment::BlockConfigFragment,
@@ -1990,7 +1949,7 @@ impl Application {
             settings: &mut self.ui.settings.settings,
             service: self.service.as_mut(),
             achievement: mindustry::service::AchievementContext {
-                console_shown: self.ui.menu.console_shown,
+                console_shown: self.ui.menu.console_shown(),
                 username: &self.os_username,
             },
             regions: Some(&regions),
@@ -2005,7 +1964,7 @@ impl Application {
         };
         action(
             &mut self.desktop_input,
-            self.mobile_input.as_mut().map(|mobile| &mut mobile.input),
+            self.mobile_input.as_mut(),
             &self.input,
             &self.bindings,
             &mut self.ui.config,
@@ -2023,10 +1982,14 @@ impl Application {
         }
         let settings = &self.ui.settings.settings;
         match name {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            "playerlimit" => self.update_steam_lobby(),
             "communityservers" => {
                 self.set_community_servers_enabled(settings.get_bool_or("communityservers", true))?;
             }
+            "console" if !settings.get_bool("console") => self.ui.menu.console.borrow_mut().close(),
             "fpscap" => self.fps_cap = settings.get_int("fpscap"),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             "vsync" => {
                 if let Some(native) = &self.native {
                     native.surface.set_swap_interval(
@@ -2039,6 +2002,7 @@ impl Application {
                     )?;
                 }
             }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             "fullscreen" => {
                 if let Some(native) = &self.native {
                     native
@@ -2057,7 +2021,7 @@ impl Application {
             }
             "sfxvol" => {
                 if let Some(audio) = &mut self.audio {
-                    audio.set_sfx_volume(settings.get_int("sfxvol"));
+                    audio.borrow_mut().set_sfx_volume(settings.get_int("sfxvol"));
                 }
             }
             _ => {}
@@ -2100,7 +2064,7 @@ impl Application {
         self.map_render_dirty = true;
         self.ui
             .placement
-            .world_loaded(&mut self.desktop_input.handler.block);
+            .world_loaded(&mut self.desktop_input.handler.block_mut());
         self.ui.placement.reset();
         self.ui.hud.core_items.reset_used();
         Ok(())
@@ -2162,18 +2126,19 @@ impl Application {
         for id in discovered {
             let building = &world.buildings[&id];
             let tile = world.tile_at(building.tile).unwrap();
-            minimap.update_pixel(tile);
-            if world.resolve_block(&building.block).draw_cached {
-                self.blocks
-                    .floor
-                    .recache_tile(building.tile_x(), building.tile_y());
+            minimap.update_tile(world, tile, true);
+            let block = world.resolve_block(&building.block);
+            self.blocks.update_shadow(building, block);
+            if block.draw_cached {
+                self.blocks.recache_building(building, block);
             }
         }
     }
     fn update_input(
         &mut self,
+        now_ns: u64,
         delta: f32,
-        event_loop: &ActiveEventLoop,
+        event_loop: &dyn ApplicationEventLoop,
     ) -> Result<(), Box<dyn Error>> {
         if self.ui.menu.platform.mobile {
             self.sync_mobile_touch_focus();
@@ -2184,9 +2149,10 @@ impl Application {
                 mobile
                     .input
                     .update_state(&mut self.desktop_input.handler, &self.logic.state);
-                self.ui.config.force_hide();
+            } else {
+                self.desktop_input.update_state(&self.logic.state);
             }
-            self.ui.inventory.snapshot_requests.clear();
+            self.ui.config.force_hide();
             return Ok(());
         }
         let size = self.native.as_ref().unwrap().window.inner_size();
@@ -2234,15 +2200,6 @@ impl Application {
             )?;
             Ok(())
         })?;
-        if self.net.client() {
-            let requests = std::mem::take(&mut self.ui.inventory.snapshot_requests);
-            for position in requests {
-                self.net.send_rpc(&mindustry::net::rpc::RpcPacket::new(
-                    mindustry::net::rpc_schema::RpcId::RequestBlockSnapshot,
-                    |output| output.write_i32(position),
-                )?)?;
-            }
-        }
         let camera = &self.camera;
         let cursor = self
             .camera
@@ -2256,8 +2213,9 @@ impl Application {
         let scene_captured =
             placement_dialog || self.ui.config.has_keyboard_focus() || self.ui.chat.shown;
         let keyboard_captured =
-            scene_captured || self.ui.menu.console_shown || self.ui.minimapfrag.shown();
-        let console_mouse = self.console_field_contains(self.input.pointer);
+            scene_captured || self.ui.menu.console_shown() || self.ui.minimapfrag.shown();
+        let console_mouse = self.console_field_contains(self.input.pointer)
+            || self.ui.chat.field_contains(self.input.pointer);
         let (mouse_captured, placement_pick, placement_shortcut_actions) = {
             let unlock = mindustry::ctype::RuntimeUnlockContext {
                 state: &self.logic.state,
@@ -2332,7 +2290,7 @@ impl Application {
                         .duration_since(std::time::UNIX_EPOCH)?
                         .as_millis() as i64,
                     keyboard_captured,
-                    &mut self.desktop_input.handler.block,
+                    &mut self.desktop_input.handler.block_mut(),
                     &context,
                 );
             let mouse_captured = scene_captured
@@ -2347,7 +2305,7 @@ impl Application {
                     self.input.pointer,
                     pick.as_ref()
                         .map(|picked| &picked.block)
-                        .or(self.desktop_input.handler.block.as_ref()),
+                        .or(self.desktop_input.handler.block().as_ref()),
                     &context,
                 )
                 || self.ui.config.has_config_mouse(self.input.pointer)
@@ -2361,7 +2319,7 @@ impl Application {
                     [cursor[0], cursor[1]],
                     self.local_player_id,
                     mouse_captured,
-                    self.desktop_input.handler.block.as_ref(),
+                    self.desktop_input.handler.block().as_ref(),
                     &context,
                 )
             };
@@ -2375,31 +2333,34 @@ impl Application {
         }
         if self.mobile_input.is_some() {
             self.update_native_minimap_input(mouse_captured)?;
-            return self.update_mobile_input(delta * 60.0, event_loop);
+            return self.update_mobile_input(now_ns, self.logic.time.delta, event_loop);
         }
         self.desktop_input.double_tap_mine = self.ui.settings.settings.get_bool("doubletapmine");
         let scene_has_field =
             self.native_text_focus() || self.ui.config.has_keyboard_focus() || self.ui.chat.shown;
         let mut scene_has_dialog = self.ui.has_dialog();
         let mut position = mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y);
-        let locked = self.desktop_input.update_camera(
-            &self.input,
-            &self.bindings,
-            scene_has_field,
-            scene_has_dialog,
-            mouse_captured,
-            self.ui.chat.shown,
-            delta * 60.0,
-            [size.width as f32, size.height as f32],
-            &mut position,
-            mindustry::arc::math::Vec2::new(cursor[0], cursor[1]),
-            self.logic.players.player(self.local_player_id),
-            &mut self.logic.world,
-            &mut self.logic.units,
-            &mut self.logic.state,
-            &mut self.ui.settings.settings,
-            self.native_launch.renderer.is_cutscene(),
-        );
+        let chat_shown = self.ui.chat.shown;
+        let renderer_is_cutscene = self.native_launch.renderer.is_cutscene();
+        let locked = self.with_input_simulation(
+            |desktop, _, input, bindings, _, _, _, logic, services| {
+                desktop.update_camera(
+                    input,
+                    bindings,
+                    scene_has_field,
+                    scene_has_dialog,
+                    mouse_captured,
+                    chat_shown,
+                    [size.width as f32, size.height as f32],
+                    &mut position,
+                    mindustry::arc::math::Vec2::new(cursor[0], cursor[1]),
+                    &player,
+                    logic,
+                    services,
+                    renderer_is_cutscene,
+                )
+            },
+        )?;
         // DesktopInput.update handles the global game shortcuts before the
         // remaining command/input phases. These bindings are consumed only
         // when no other dialog has the keyboard, matching the desktop input
@@ -2520,14 +2481,14 @@ impl Application {
                 self.editor_blocks_scroll_focus()
                     || self.ui.placement.has_scroll_focus(self.input.pointer)
             },
-            self.ui.chat.shown || self.ui.menu.console_shown,
+            self.ui.chat.shown || self.ui.menu.console_shown(),
             self.logic
                 .players
                 .player(self.local_player_id)
                 .is_builder(&self.logic.world, &self.logic.units),
             self.desktop_input
                 .handler
-                .block
+                .block()
                 .as_ref()
                 .is_some_and(|block| self.logic.world.resolve_block(block).rotate),
         );
@@ -2568,7 +2529,7 @@ impl Application {
                     scene_has_field,
                     scene_has_dialog,
                     locked,
-                    delta * 60.0,
+                    logic.time.delta,
                     &player,
                     &mut logic.world,
                     &mut logic.units,
@@ -2582,14 +2543,15 @@ impl Application {
                 )
             },
         )?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.update_world_cursor(locked || mouse_captured || scene_has_dialog, &visibility, advanced);
-        self.handle_input_events(events, event_loop)
+        Ok(self.handle_input_events(events, event_loop)?)
     }
     fn handle_input_events(
         &mut self,
         events: Vec<mindustry::input::DesktopInputEvent>,
-        event_loop: &ActiveEventLoop,
-    ) -> Result<(), Box<dyn Error>> {
+        event_loop: &dyn ApplicationEventLoop,
+    ) -> std::io::Result<()> {
         for event in events {
             match event {
                 mindustry::input::DesktopInputEvent::TappedBuilding(reference) => {
@@ -2630,23 +2592,13 @@ impl Application {
                         })?;
                     }
                 }
-                mindustry::input::DesktopInputEvent::ShowInventory(id) => {
-                    let block = self
-                        .logic
-                        .world
-                        .resolve_block(&self.logic.world.buildings[&id].block);
-                    let accessible = self
-                        .logic
-                        .world
-                        .logistics
-                        .is_accessible(block)
-                        .unwrap_or_else(|| block.is_accessible());
+                mindustry::input::DesktopInputEvent::ShowInventory(reference) => {
                     self.ui.inventory.show_for(
                         &self.logic.world,
                         &self.logic.units,
-                        id,
-                        accessible,
-                    );
+                        &mut self.net,
+                        reference,
+                    )?;
                 }
                 mindustry::input::DesktopInputEvent::HideInventory => self.ui.inventory.hide(),
                 mindustry::input::DesktopInputEvent::LineConfirmed => {
@@ -2671,20 +2623,22 @@ impl Application {
         control.music_playing = self
             .audio
             .as_ref()
-            .is_some_and(|audio| self.sound.is_playing(audio));
+            .is_some_and(|audio| self.sound.control.borrow().is_playing(&*audio.borrow()));
         control.current_music = self.audio.as_ref().and_then(|audio| {
-            audio.logic_music_name(&self.logic.state.data, self.sound.current()?)
+            audio.borrow().logic_music_name(&self.logic.state.data, self.sound.control.borrow().current()?)
         });
     }
     fn update_audio(&mut self, delta: f32) {
         self.keep_editor_audio_silent();
-        let Some(audio) = &mut self.audio else {
+        let mut sound = self.sound.control.borrow_mut();
+        let Some(audio) = &self.audio else {
             return;
         };
+        let audio = &mut *audio.borrow_mut();
         let width = self
             .native
             .as_ref()
-            .map(|native| native.window.inner_size().width)
+            .map(|native| native.window.inner_size().width as i32)
             .unwrap_or(self.config.width);
         audio.set_camera(
             self.camera.x,
@@ -2696,49 +2650,16 @@ impl Application {
         let now_millis = mindustry::arc::util::Time::millis();
         if self.audio_reset_pending.replace(false) {
             audio.reset_ambient();
-            self.sound.reset(audio, now_millis);
+            sound.reset(audio, now_millis);
         }
-        let rule_ambient = self.logic.state.rules.ambient_music.as_mut().map(|list| {
-            list.iter_mut()
-                .filter_map(|music| music.get(|name| SoundControl::find_music(Some(name), audio)))
-                .collect::<Vec<_>>()
-        });
-        let rule_dark = self.logic.state.rules.dark_music.as_mut().map(|list| {
-            list.iter_mut()
-                .filter_map(|music| music.get(|name| SoundControl::find_music(Some(name), audio)))
-                .collect::<Vec<_>>()
-        });
-        let state = &self.logic.state;
-        let planet = &self.planets.all[state.get_planet() as usize];
-        let ambient = rule_ambient.or_else(|| {
-            planet.ambient_music.as_ref().map(|list| {
-                list.iter()
-                    .filter_map(|name| SoundControl::find_music(Some(name), audio))
-                    .collect::<Vec<_>>()
-            })
-        });
-        let dark = rule_dark.or_else(|| {
-            planet.dark_music.as_ref().map(|list| {
-                list.iter()
-                    .filter_map(|name| SoundControl::find_music(Some(name), audio))
-                    .collect::<Vec<_>>()
-            })
-        });
-        let core_health = self
-            .logic
-            .players
-            .player(self.local_player_id)
-            .core(state, &self.logic.world, &self.logic.units)
-            .map(|build| build.healthf());
-        let frame = MusicFrame {
+        let planet_id = self.logic.state.get_planet() as usize;
+        let planet = &self.planets.all[planet_id];
+        sound.sync_planet(planet_id, planet);
+        let mut frame = MusicFrame {
             delta: self.logic.time.delta,
             tick: self.logic.time.time,
             now_millis,
-            is_game: state.is_game(),
-            is_menu: state.is_menu(),
-            is_paused: state.is_paused(),
             dialog_shown: self.ui.has_dialog(),
-            editor: state.is_editor(),
             editor_shown: self.ui.editor.shown,
             planet_shown: self.ui.planet_dialog.shown,
             menu_music: Some(audio.music_id("menu")),
@@ -2753,26 +2674,23 @@ impl Application {
             } else {
                 None
             },
-            disable_music: state.rules.disable_music,
-            always_play_music: state.rules.always_play_music
+            always_play_music: self.logic.state.rules.always_play_music
                 || self.ui.settings.settings.get_bool("alwaysmusic")
                 || planet.always_play_music,
-            has_boss: state.boss().is_some(),
-            core_health_fraction: core_health,
-            wave: state.wave,
-            enemies: state.enemies,
-            music_volume_percent: self.ui.settings.settings.get_int("musicvol"),
-            rule_music_volume: state.rules.music_volume,
             ambient_volume_percent: self.ui.settings.settings.get_int("ambientvol"),
-            ambient_music: ambient.as_deref(),
-            dark_music: dark.as_deref(),
-            boss_music: dark.as_deref(),
+            selection: MusicSelection::new(
+                &mut self.logic,
+                Some(self.local_player_id),
+                self.ui.settings.settings.get_int("musicvol"),
+            ),
         };
-        self.sound.update(audio, &frame);
+        sound.update(audio, &mut frame);
+        let volume = frame.selection.volume;
         for (name, interrupt) in std::mem::take(&mut self.logic.world.processors.music_requests) {
             let music = SoundControl::find_music(Some(&name), audio);
-            self.sound.play_music(audio, music, interrupt, &frame);
+            sound.play_music(audio, music, interrupt, volume);
         }
+        let state = &self.logic.state;
         audio.sync_world_ambient(
             &self.logic.world,
             &state.env_attrs,
@@ -2781,15 +2699,28 @@ impl Application {
             state.is_game(),
             state.is_playing(),
             state.is_paused(),
-            &mut self.sound,
+            &mut sound,
         );
         audio.update(delta);
     }
-    fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
+    fn redraw(
+        &mut self,
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        event_loop: &ActiveEventLoop,
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        event_loop: &dyn ApplicationEventLoop,
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        now_ns: u64,
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        delta: f32,
+    ) -> Result<(), Box<dyn Error>> {
         use mindustry::core::PerfCounter;
         self.logic.perf.begin_client_update(self.frames as i64);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let mut captures = Vec::new();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let mut traces = Vec::new();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         for event in self.inspection.take(self.frames) {
             match event {
                 inspection::InspectionEvent::Move(x, y) => {
@@ -2809,6 +2740,9 @@ impl Application {
                     self.ui_input(UiInput::Text(text), event_loop)
                 }
                 inspection::InspectionEvent::Capture(path) => captures.push(path),
+                inspection::InspectionEvent::JoinLoopback(port) => {
+                    self.begin_native_connect(std::net::Ipv4Addr::LOCALHOST.to_string(), port);
+                }
                 inspection::InspectionEvent::Trace(label) => traces.push(label),
                 inspection::InspectionEvent::Atlas { name, capture } => {
                     let observation = self
@@ -2825,14 +2759,21 @@ impl Application {
             }
         }
         let now = Instant::now();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let delta = (now - self.last_frame).as_secs_f32();
         self.last_frame = now;
-        self.next_frame = if self.fps_cap > 240 {
-            now
-        } else {
-            now + std::time::Duration::from_secs_f64(1.0 / self.fps_cap as f64)
-        };
-        self.steam.update();
+        self.logic.begin_frame(delta, false, self.net.client());
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            self.next_frame = startup_launcher::next_frame_deadline(
+                self.next_frame, now, self.fps_cap, &mut self.last_target_fps,
+            );
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            self.steam.update();
+            self.update_workshop();
+        }
         self.update_native_ui();
         self.sync_native_text_focus();
         if self.native_text_focus() {
@@ -2852,27 +2793,44 @@ impl Application {
         self.update_console()?;
         if self.logic.state.is_game() && self.net.active() && !self.ui.menu.visible {
             let other_focus = self.ui.has_dialog()
-                || self.native_text_focus()
+                || self.native_dialog_text_field_id().is_some()
                 || self.ui.config.has_keyboard_focus();
             if let Some(command) = self.ui.chat.update_bindings(
                 &self.input,
                 &self.bindings,
                 other_focus,
-                self.ui.menu.console_shown,
+                self.ui.menu.console_shown(),
+                self.native.as_ref().unwrap().renderer.font_metrics(),
             ) {
                 self.dispatch_ui_actions(vec![UiAction::ChatCommand(command)], event_loop);
             }
+            self.sync_native_text_focus();
         }
-        self.logic.players.player_mut(self.local_player_id).typing = self.ui.chat.shown;
+        if self.ui.schematics.shown
+            && self.input.tap(&self.bindings, mindustry::input::Binding::Chat)
+            && let Some(command) = self.ui.schematics.search_shortcut(
+                self.native_dialog_text_field_id(),
+                self.schematics.all(),
+                self.logic.state.rules.schematics_allowed,
+            )
+        {
+            self.dispatch_ui_actions(vec![UiAction::SchematicCommand(command)], event_loop);
+        }
         if self.ui_actions.exit_requested {
+            self.logic.end_frame();
             event_loop.exit();
             return Ok(());
         }
-        self.update_input(delta, event_loop)?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let now_ns = mindustry::arc::util::Time::nanos() as u64;
+        self.update_input(now_ns, delta, event_loop)?;
         self.sync_native_player_list();
         self.sync_native_modal_pause()?;
         self.update_background_pause()?;
         self.update_campaign_building_actions();
+        if let Some(service) = &mut self.service {
+            service.frame_id = self.frames;
+        }
         self.update_simulation_with_capture_save(delta)?;
         self.pump_script_events()?;
         self.refresh_fog_discovered_buildings();
@@ -2906,6 +2864,7 @@ impl Application {
                 .join("\n");
             return Err(errors.into());
         }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         for label in traces {
             self.trace_input(&label);
         }
@@ -2917,21 +2876,24 @@ impl Application {
         self.visual_effects.consume(
             &mut self.logic,
             &mut self.audio,
-            &mut self.sound,
+            &mut self.sound.control.borrow_mut(),
             self.camera.x,
             self.camera.y,
             delta * 60.0,
         );
         self.update_audio(delta);
         self.logic.perf[PerfCounter::Ui].begin_part();
-        self.ui.update(delta);
+        self.ui.update(delta, self.logic.time.delta);
         if let Some(action) = self.ui.settings.update_scale_confirmation(self.logic.time.delta) {
             self.dispatch_ui_actions(vec![action], event_loop);
         }
         self.ui.effects.update(self.logic.time.delta);
         self.ui.update_canvas(&self.logic, delta * 60.0);
         self.ui.update_logic_dialog(&self.logic, delta * 60.0);
-        self.native_minimap.update_indicators(delta * 60.0);
+        if self.logic.state.is_game() && !self.logic.state.is_paused() {
+            self.native_minimap.update_indicators(self.logic.time.delta);
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.update_presence_timer();
         if !self.logic.state.is_menu() {
             self.update_minimap(delta * 60.0)?;
@@ -2971,6 +2933,7 @@ impl Application {
                 None,
             );
         }
+        self.update_command_bindings()?;
         let ui_scale = self.native.as_ref().unwrap().window.scale_factor() as f32 * self.ui_scale;
         let scale_bounds = Camera::scale_bounds(ui_scale, &self.ui.settings.settings, cutscene.active);
         if self.logic.state.is_game() {
@@ -2987,13 +2950,14 @@ impl Application {
             || self.native_text_focus()
             || self.ui.config.has_keyboard_focus()
             || self.ui.chat.shown
-            || self.ui.menu.console_shown;
+            || self.ui.menu.console_shown();
         let native_pre = self.native.as_mut().unwrap();
         native_pre
             .renderer
             .sync_planet_meshes(&mut self.planet_renderer)?;
         let size = native_pre.window.inner_size();
         if size.width == 0 || size.height == 0 {
+            self.logic.end_frame();
             return Ok(());
         }
         if self.logic.state.is_game() {
@@ -3008,7 +2972,9 @@ impl Application {
         self.update_map_screenshots(delta, size, scale_bounds, placement_keyboard_focus);
         self.draw_native_frame(delta, size, scale_bounds, placement_keyboard_focus, None)?;
         let native = self.native.as_mut().unwrap();
+        native.renderer.check_gl_errors(self.frames);
         self.frames += 1;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         for path in captures {
             native
                 .renderer
@@ -3020,6 +2986,7 @@ impl Application {
                 size.width, size.height
             );
         }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if self.config.frame_limit == Some(self.frames) {
             if let Some(path) = &self.config.capture {
                 native.renderer.capture(path, size.width, size.height)?;
@@ -3027,11 +2994,14 @@ impl Application {
             event_loop.exit();
         }
         self.update_native_network();
+        self.logic.end_frame();
         self.run_native_app_tasks()?;
         let native = self.native.as_ref().unwrap();
         if Instant::now() >= self.next_frame {
             self.logic.perf.end_client_update();
         }
+        native.renderer.finish_gl_profile();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         native.surface.swap_buffers(&native.context)?;
         self.performance_overlay.presented();
         self.input.end_frame();
@@ -3042,7 +3012,7 @@ impl Application {
     fn draw_native_frame(
         &mut self,
         delta: f32,
-        size: winit::dpi::PhysicalSize<u32>,
+        size: PhysicalSize<u32>,
         scale_bounds: [f32; 2],
         placement_keyboard_focus: bool,
         screenshot: Option<&planet_gpu::Target>,
@@ -3066,6 +3036,8 @@ impl Application {
         let (world_view, pixelator) = if screenshot.is_some() {
             (self.camera.view(size.width, size.height), None)
         } else {
+            let display = self.camera.display_view(size.width, size.height);
+            self.blocks.lod.update(size.width as f32, display.width);
             self.camera.begin_world_frame(
                 shake_offset,
                 [size.width, size.height],
@@ -3148,15 +3120,23 @@ impl Application {
                 );
             }
             if self.map_render_dirty {
-                self.blocks.reload(&self.logic.world, &native_pre.renderer);
+                self.blocks.reload(
+                    &mut self.logic.world,
+                    &self.logic.state.rules,
+                    &native_pre.renderer,
+                );
                 self.map_render_dirty = false;
             }
             let view = world_view;
             self.fire_render_trigger(Trigger::Draw, view)?;
+            self.logic.units.ai.draw_rts_weights(
+                &self.logic.world,
+                &self.logic.units,
+                &mut self.draw_list,
+            );
             self.logic.check_previews();
             self.append_world_background([size.width, size.height], view)?;
             let native_pre = self.native.as_mut().unwrap();
-            self.blocks.lod.update(size.width as f32, view.width);
             self.blocks.laser_opacity =
                 self.ui.settings.settings.get_int("lasersopacity") as f32 / 100.0;
             self.blocks.bridge_opacity =
@@ -3434,9 +3414,8 @@ impl Application {
                 &lighting,
                 self.camera.scale,
             );
-            self.blocks.draw_building_lights(
+            self.blocks.draw_lights(
                 &mut self.logic.world,
-                world_view,
                 &native.renderer,
                 &mut self.draw_list,
                 &mut self.lights,
@@ -3471,6 +3450,7 @@ impl Application {
             self.logic.perf[PerfCounter::Render].end_part();
             self.logic.perf[PerfCounter::Ui].begin_part();
             let presented = self.draw_context_ui(delta * 60.0)?;
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             self.sync_native_cursor();
             self.logic.perf[PerfCounter::Ui].end_part();
             self.logic.perf[PerfCounter::Render].begin_part();
@@ -3492,10 +3472,11 @@ impl Application {
             None
         };
         if !planet_presented {
-            let darkness = self.logic.state.is_game().then(|| {
+            let masks = self.logic.state.is_game().then(|| {
                 let world = &self.logic.world;
                 let rules = &self.logic.state.rules;
-                self.blocks.draw_darkness(
+                let shadows = self.blocks.draw_shadows(world, rules, world_view);
+                let darkness = self.blocks.draw_darkness(
                     &mindustry::graphics::minimap_renderer::MinimapWorld {
                         world,
                         rules,
@@ -3503,7 +3484,8 @@ impl Application {
                     },
                     world_view,
                     &mut native.renderer.minimap,
-                )
+                );
+                (shadows, darkness)
             });
             native.renderer.set_surface_frame(
                 [
@@ -3541,7 +3523,7 @@ impl Application {
                 &mut self.draw_list,
                 size.width,
                 size.height,
-                darkness.as_ref(),
+                masks.as_ref().map(|(shadows, darkness)| (shadows, darkness)),
                 fog.as_ref().map(|frame| (frame, world_view)),
                 pixelator.as_ref().map(|frame| frame.buffer_size),
                 bloom,
@@ -3561,6 +3543,7 @@ impl Application {
         }
         Ok(())
     }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn trace_input(&self, label: &str) {
         self.performance_overlay.trace(label);
         if self.ui.menu.platform.mobile {
@@ -3669,7 +3652,7 @@ impl Application {
             self.frames,
             self.logic.state.tick,
             self.logic.players.player(self.local_player_id).unit_id(),
-            self.desktop_input.handler.block,
+            self.desktop_input.handler.block(),
             self.logic.state.wave,
             self.logic.state.enemies,
             self.logic.combat.bullets.len()
@@ -3797,6 +3780,7 @@ impl Application {
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl ApplicationHandler for Application {
     // ClientLauncher creates and drives the real loading context before handing
     // this completed application to the ordinary event handler.
@@ -3868,7 +3852,13 @@ impl ApplicationHandler for Application {
                 }
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                self.native_text_modifiers = modifiers.state();
+                let state = modifiers.state();
+                self.native_text_modifiers = TextModifiers {
+                    control: state.control_key(),
+                    shift: state.shift_key(),
+                    alt: state.alt_key(),
+                    command: state.super_key(),
+                };
                 if self.native_text_focus() {
                     self.ui_input(
                         UiInput::TextField(
@@ -3901,10 +3891,11 @@ impl ApplicationHandler for Application {
                         event_loop,
                     );
                 }
-                self.native_text_modifiers = winit::keyboard::ModifiersState::empty();
+                self.native_text_modifiers = TextModifiers::default();
                 self.input.release_all();
                 self.native_hints.cancel_pointer();
                 self.desktop_controls.cancel_pointer();
+                self.ui.placement.cancel_pointer();
             }
             WindowEvent::Ime(event) => {
                 use mindustry::arc::scene::ui::text_field::TextFieldInput;
@@ -3922,14 +3913,7 @@ impl ApplicationHandler for Application {
                             event_loop,
                         );
                     }
-                    winit::event::Ime::Commit(text) => {
-                        let event = if self.native_text_focus() {
-                            UiInput::TextField(TextFieldInput::ImeCommit(text))
-                        } else {
-                            UiInput::Text(text)
-                        };
-                        self.ui_input(event, event_loop);
-                    }
+                    winit::event::Ime::Commit(text) => self.commit_text(text, event_loop),
                     winit::event::Ime::Disabled if self.native_text_focus() => {
                         self.ui_input(UiInput::TextField(TextFieldInput::ImeCancel), event_loop);
                     }
@@ -3957,7 +3941,7 @@ impl ApplicationHandler for Application {
             if Instant::now() >= self.next_frame {
                 native.window.request_redraw();
             }
-            event_loop.set_control_flow(if self.fps_cap > 240 {
+            event_loop.set_control_flow(if !(1..=240).contains(&self.fps_cap) {
                 ControlFlow::Poll
             } else {
                 ControlFlow::WaitUntil(self.next_frame)
@@ -3967,7 +3951,7 @@ impl ApplicationHandler for Application {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         self.finish_map_screenshots(true);
         if let Err(error) = self.dispatch_load_event("DisposeEvent") {
-            self.error = Some(error.to_string());
+            self.error = Some(mindustry::net::crash_handler::Crash::capture(error.to_string()));
         }
         if self.error.is_none() {
             if let Err(error) = mindustry::entities::application_tasks::finish_launch(
@@ -3975,15 +3959,18 @@ impl ApplicationHandler for Application {
                 &self.launch_id_file,
                 &self.version,
             ) {
-                self.error = Some(error.to_string());
+                self.error = Some(mindustry::net::crash_handler::Crash::capture(error.to_string()));
             }
         }
-        if let Err(error) = self.ui.settings.settings.force_save() {
-            self.error = Some(error.to_string());
+        if self.error.is_none() {
+            if let Err(error) = self.ui.settings.settings.force_save() {
+                self.error = Some(mindustry::net::crash_handler::Crash::from_error(&error));
+            }
         }
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn mouse_key(button: MouseButton) -> Option<Key> {
     Some(match button {
         MouseButton::Left => Key::MouseLeft,
@@ -3994,6 +3981,7 @@ fn mouse_key(button: MouseButton) -> Option<Key> {
         _ => return None,
     })
 }
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn key_code(code: KeyCode) -> Option<Key> {
     Some(match code {
         KeyCode::KeyA => Key::A,
@@ -4092,7 +4080,7 @@ fn key_code(code: KeyCode) -> Option<Key> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
 #[test]
 fn desktop_binding_keys_match_sdl_scancodes() {
     assert_eq!(key_code(KeyCode::F2), Some(Key::F2));
@@ -4106,39 +4094,22 @@ fn desktop_binding_keys_match_sdl_scancodes() {
     assert_eq!(mouse_key(MouseButton::Forward), Some(Key::MouseForward));
 }
 
-fn open_url(uri: &str) -> Result<(), Box<dyn Error>> {
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer.exe")
-            .arg(uri)
-            .spawn()?;
-    }
-    #[cfg(target_os = "macos")]
-    {
+impl Application {
+    fn open_url(&self, uri: &str) -> Result<(), Box<dyn Error>> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.platform
+            .request(crate::platform::PlatformRequest::OpenUrl(uri.to_owned()));
+        #[cfg(target_os = "windows")]
+        std::process::Command::new("explorer.exe").arg(uri).spawn()?;
+        #[cfg(target_os = "macos")]
         std::process::Command::new("open").arg(uri).spawn()?;
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
         std::process::Command::new("xdg-open").arg(uri).spawn()?;
+        Ok(())
     }
-    Ok(())
 }
 
-fn map_files(directory: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let mut files = Vec::new();
-    for entry in fs::read_dir(directory)? {
-        let entry = entry?;
-        let path = entry.path();
-        if entry.file_type()?.is_dir() {
-            files.extend(map_files(&path)?);
-        } else if path.extension().and_then(|s| s.to_str()) == Some("msav") {
-            files.push(path);
-        }
-    }
-    files.sort();
-    Ok(files)
-}
-
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn system_locale() -> String {
     #[cfg(target_os = "windows")]
     {
@@ -4185,10 +4156,11 @@ fn advanced_launch_unlocked(logic: &Logic) -> bool {
     logic.advanced_launch_pad_unlocked()
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn desktop_main() -> Result<std::process::ExitCode, Box<dyn Error>> {
     if std::env::args().any(|arg| arg == "--help") {
         println!(
-            "Mindustry Rust native desktop\n\n--assets <directory>  Official staged assets (default: assets beside executable; development fallback: target/assets)\n--locale <code>       Bundle locale\n-width <pixels> -height <pixels> -maximized <true|false>\n-gl <major.minor> -coreGl -compatibilityGl -antialias\n-testMobile           Mobile UI and touch controls (left mouse simulates a finger)\n--input-script <path> Playback: <frame> touch <id> down|move|up|cancel <x> <y> in physical window pixels\n--hidden --frames <count> --capture <png>  Render inspection\n--capture-loading <directory>  Observe real loading frames (PNG + task JSON)"
+            "Mindustry Rust native desktop\n\n--assets <directory>  Official staged assets (default: assets beside executable; development fallback: target/assets)\n--data-dir <directory> Local settings, saves and mods (also -Dmindustry.data.dir=<directory> or MINDUSTRY_DATA_DIR)\n--locale <code>       Bundle locale\n-width <pixels> -height <pixels> -maximized <true|false>\n-gl <major.minor> -coreGl -compatibilityGl -antialias\n-debug                Enable debug logging\n-gltrace              Check OpenGL calls; use -debug for frame counters\n-Dnodiscord           Disable Discord rich presence\n-testMobile           Mobile UI and touch controls (left mouse simulates a finger)\n--input-script <path> Playback: <frame> touch <id> down|move|up|cancel <x> <y> in physical window pixels\n--hidden --frames <count> --capture <png>  Render inspection\n--capture-loading <directory>  Observe real loading frames (PNG + task JSON)"
         );
         return Ok(std::process::ExitCode::SUCCESS);
     }
@@ -4200,16 +4172,15 @@ pub fn desktop_main() -> Result<std::process::ExitCode, Box<dyn Error>> {
             Version::load(&config.assets)?.is_steam,
         ));
     }
-    Ok(match run_desktop(config) {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(error) => error_dialog::crash(visible, &error.to_string()),
-    })
-}
-
-fn run_desktop(config: DesktopConfig) -> Result<(), Box<dyn Error>> {
     let mut launcher = startup_launcher::ClientLauncher::new(config);
-    let event_loop = EventLoop::new()?;
-    event_loop.set_control_flow(ControlFlow::Poll);
-    event_loop.run_app(&mut launcher)?;
-    launcher.result()
+    let result = mindustry::net::crash_handler::run(|| {
+        let event_loop = EventLoop::new()?;
+        event_loop.set_control_flow(ControlFlow::Poll);
+        event_loop.run_app(&mut launcher)?;
+        launcher.result()
+    });
+    Ok(match result {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(crash) => launcher.handle_crash(visible, &crash),
+    })
 }

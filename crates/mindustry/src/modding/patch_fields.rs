@@ -2662,9 +2662,12 @@ pub(crate) fn weapon_subtype_field<'a>(
             "laserTopColor" => Field::Color(&mut value.laser_top_color),
             "healColor" => Field::Color(&mut value.heal_color),
             "healEffect" => Field::EffectName(&mut value.heal_effect),
+            "laser" | "laserEnd" | "laserTop" | "laserTopEnd" => {
+                return Err(format!("Unmapped RepairBeamWeapon field '{name}'"));
+            }
             _ => {
                 return Err(format!(
-                    "Unknown or not-yet-mapped RepairBeamWeapon field '{name}'"
+                    "Unknown RepairBeamWeapon field '{name}'"
                 ));
             }
         },
@@ -2673,14 +2676,14 @@ pub(crate) fn weapon_subtype_field<'a>(
             "beamEffect" => Field::EffectName(&mut value.beam_effect),
             _ => {
                 return Err(format!(
-                    "Unknown or not-yet-mapped PointDefenseWeapon field '{name}'"
+                    "Unknown PointDefenseWeapon field '{name}'"
                 ));
             }
         },
         WeaponBehavior::PointDefenseBullet(value) if name == "damageTargetWeight" => {
             Field::F32(&mut value.damage_target_weight)
         }
-        _ => return Err(format!("Unknown or not-yet-mapped Weapon field '{name}'")),
+        _ => return Err(format!("Unknown Weapon field '{name}'")),
     };
     Ok(field)
 }
@@ -2771,7 +2774,8 @@ pub(crate) fn unlockable_field<'a>(
         "databaseTabs" => Field::UnlockableSet(&mut content.database_tabs),
         "databaseCategory" => Field::OptionalText(&mut content.database_category),
         "databaseTag" => Field::OptionalText(&mut content.database_tag),
-        _ => return Err(format!("Unknown or not-yet-mapped typed field '{name}'")),
+        "uiIcon" | "fullIcon" => return Err(format!("Unmapped UnlockableContent field '{name}'")),
+        _ => return Err(format!("Unknown field '{name}'")),
     })
 }
 

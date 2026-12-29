@@ -2,7 +2,7 @@
 use super::network_widgets::{DialogFrame, DialogTooltips};
 use crate::{
     ContentId,
-    arc::scene::ui::tooltip::TooltipTarget,
+    arc::scene::ui::{scroll_pane::ScrollPane, tooltip::TooltipTarget},
     game::Difficulty,
     graphics::draw::{DrawList, FontKind, align},
     type_::Planet,
@@ -89,10 +89,7 @@ pub struct CampaignRulesDialog {
     buttons: Vec<(Hit, Bounds)>,
     tooltips: DialogTooltips,
     targets: Vec<TooltipTarget>,
-    pane: Bounds,
-    scroll: f32,
-    limit: f32,
-    drag: Option<(f32, f32)>,
+    scroll: ScrollPane,
 }
 impl CampaignRulesDialog {
     pub fn show(&mut self, planet: ContentId) {
@@ -107,12 +104,16 @@ impl CampaignRulesDialog {
         }
     }
     fn rebuild(&mut self) {
-        self.scroll = 0.0;
+        self.scroll = ScrollPane::default();
         self.pressed = None;
-        self.drag = None;
         self.buttons.clear();
         self.targets.clear();
         self.tooltips = DialogTooltips::default();
+    }
+    pub(super) fn act(&mut self, delta: f32) {
+        if self.shown {
+            self.scroll.act(delta);
+        }
     }
     pub fn tooltip_targets(&self) -> Vec<TooltipTarget> {
         self.targets.clone()
@@ -141,7 +142,7 @@ impl CampaignRulesDialog {
         if close_bounds(&self.frame).contains(x, y) {
             return Some(Hit::Back);
         }
-        if !self.pane.contains(x, y) {
+        if !self.scroll.area.contains(x, y) {
             return None;
         }
         self.buttons
@@ -154,22 +155,19 @@ impl CampaignRulesDialog {
         match event {
             UiInput::PointerMoved { x, y } => {
                 self.frame.pointer = [x, y];
-                if let Some((start, scroll)) = self.drag
-                    && (y - start).abs() > 4.0 * self.frame.scale
-                {
+                if self.scroll.drag(self.frame.pointer) {
                     self.pressed = None;
-                    self.scroll = (scroll + y - start).clamp(0.0, self.limit);
                 }
             }
             UiInput::PointerDown => {
-                self.pressed = self.hit();
-                let [x, y] = self.frame.pointer;
-                if self.limit > 0.0 && self.pane.contains(x, y) {
-                    self.drag = Some((y, self.scroll));
+                if !self.scroll.press(self.frame.pointer, true) {
+                    self.pressed = self.hit();
                 }
             }
             UiInput::PointerUp => {
-                self.drag = None;
+                if self.scroll.release(self.frame.pointer) {
+                    self.pressed = None;
+                }
                 let hit = self.hit();
                 if self.pressed.take() == hit {
                     match hit {
@@ -187,10 +185,7 @@ impl CampaignRulesDialog {
                 self.shown = false;
                 return self.planet;
             }
-            UiInput::Scroll { amount } => {
-                self.scroll =
-                    (self.scroll + amount * 32.0 * self.frame.scale).clamp(0.0, self.limit);
-            }
+            UiInput::Scroll { amount } => self.scroll.wheel(0.0, amount),
             _ => {}
         }
         None
@@ -198,14 +193,13 @@ impl CampaignRulesDialog {
     fn register(&mut self, hit: Hit, bounds: Bounds, info: Option<&str>) {
         self.buttons.push((hit, bounds));
         if let Some(text) = info {
-            let y = bounds.y.max(self.pane.y);
-            let top = (bounds.y + bounds.height).min(self.pane.y + self.pane.height);
-            if top > y {
-                let clipped = Bounds {
-                    y,
-                    height: top - y,
-                    ..bounds
-                };
+            let area = self.scroll.area;
+            let y = bounds.y.max(area.y);
+            let top = (bounds.y + bounds.height).min(area.y + area.height);
+            let x = bounds.x.max(area.x);
+            let right = (bounds.x + bounds.width).min(area.x + area.width);
+            if top > y && right > x {
+                let clipped = Bounds::new(x, y, right - x, top - y);
                 self.targets
                     .push(self.tooltips.target(self.buttons.len(), clipped, text));
             }
@@ -242,21 +236,28 @@ impl CampaignRulesDialog {
             )
         });
         let height = group_height + 10.0 * s + (row_height + 10.0 * s) * rules.len() as f32;
-        let pane_width = content_width + 10.0 * s;
+        let style = styles.get("defaultPane");
+        self.scroll.set_style(style, atlas, s);
+        let pref_width = content_width + 10.0 * s;
+        let pane_height = self.frame.height - 154.0 * s;
+        let width = if height > pane_height {
+            pref_width + atlas.region("scroll-knob-vertical-black").width * s
+        } else {
+            pref_width
+        };
+        let width = width.min(self.frame.width);
         let pane = Bounds::new(
-            (self.frame.width - pane_width) / 2.0,
+            (self.frame.width - width) / 2.0,
             82.0 * s,
-            pane_width,
-            self.frame.height - 154.0 * s,
+            width,
+            pane_height,
         );
-        self.pane = pane;
-        self.limit = (height - pane.height).max(0.0);
-        self.scroll = self.scroll.min(self.limit);
+        let widget = self.scroll.layout(pane, [pref_width, height]);
         self.buttons.clear();
         self.targets.clear();
-        let x = pane.x + 5.0 * s;
-        let group_y = pane.y + pane.height - 5.0 * s - group_height + self.scroll;
-        list.push_clip(pane.rect());
+        let x = widget.x + 5.0 * s;
+        let group_y = widget.y + widget.height - 5.0 * s - group_height;
+        list.push_clip(self.scroll.area.rect());
         list.color = WHITE;
         list.nine_patch("button", [x, group_y, group_width, group_height], s);
         let [px, py] = self.frame.pointer;
@@ -333,20 +334,7 @@ impl CampaignRulesDialog {
             self.register(Hit::Rule(rule), b, bundle.get(rule.info_key()));
         }
         list.pop_clip();
-        if self.limit > 0.0 {
-            let width = atlas.region("scroll-knob-vertical-black").width * s;
-            let track = Bounds::new(pane.x + pane.width, pane.y, width, pane.height);
-            let knob_height = track.height * track.height / height;
-            let y = track.y + (1.0 - self.scroll / self.limit) * (track.height - knob_height);
-            let style = styles.get("defaultPane");
-            style.drawable("vScroll").unwrap().draw(list, track, s, 1.0);
-            style.drawable("vScrollKnob").unwrap().draw(
-                list,
-                Bounds::new(track.x, y, width, knob_height),
-                s,
-                1.0,
-            );
-        }
+        self.scroll.draw_bars(list, style, s, WHITE);
         draw_close(
             &self.frame,
             self.pressed == Some(Hit::Back),

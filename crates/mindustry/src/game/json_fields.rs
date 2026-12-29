@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 /// Json.readValue converts to the declared Java field type. This differs from
 /// JsonValue.asInt/asFloat, which also accept booleans as 1 and 0.
-pub(super) trait JsonField: Sized + serde::Serialize {
+pub(crate) trait JsonField: Sized + serde::Serialize {
     fn read(value: &Value, key: &str) -> Result<Self, String>;
     fn write(&self) -> Result<Value, String> {
         serde_json::to_value(self).map_err(|e| e.to_string())
@@ -152,7 +152,7 @@ impl JsonField for TeamRules {
 
 /// Explicit Block values resolve by current name, SaveVersion alias, then air.
 /// Missing fields instead retain their containing object's constructor defaults.
-pub(super) fn read_block(registry: &ContentRegistry, name: &str) -> ContentRef {
+pub(crate) fn read_block(registry: &ContentRegistry, name: &str) -> ContentRef {
     let id = registry
         .id(ContentType::Block, name)
         .or_else(|| registry.id(ContentType::Block, map_fallback(name)))
@@ -169,18 +169,20 @@ pub(super) fn read_unlockable(
     Ok(as_string(value, "content")?
         .as_deref()
         .and_then(|name| registry.by_name_value(name))
-        .filter(|content| {
-            matches!(
-                content.key().content_type,
-                ContentType::Block
-                    | ContentType::Item
-                    | ContentType::Liquid
-                    | ContentType::Unit
-                    | ContentType::Status
-                    | ContentType::Weather
-                    | ContentType::Planet
-                    | ContentType::Sector
-                    | ContentType::Team
-            )
-        }))
+        .filter(is_unlockable))
+}
+
+pub(super) fn is_unlockable(content: &ContentValue) -> bool {
+    matches!(
+        content.key().content_type,
+        ContentType::Block
+            | ContentType::Item
+            | ContentType::Liquid
+            | ContentType::Unit
+            | ContentType::Status
+            | ContentType::Weather
+            | ContentType::Planet
+            | ContentType::Sector
+            | ContentType::Team
+    )
 }

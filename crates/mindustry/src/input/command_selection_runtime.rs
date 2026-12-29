@@ -23,17 +23,6 @@ use crate::{
 use std::io;
 
 impl DesktopInput {
-    pub(crate) fn validate_command_buildings(
-        &mut self,
-        team: TeamId,
-        world: &World,
-        units: &UnitWorld,
-        rules: &Rules,
-    ) {
-        self.handler
-            .validate_command_buildings(team, world, units, rules);
-    }
-
     /// Uses the real camera bounds and the original shared selectedUnits Seq.
     pub fn update_command_selection(
         &mut self,

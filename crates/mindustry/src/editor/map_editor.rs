@@ -66,13 +66,17 @@ impl MapEditor {
         self.loading
     }
 
-    pub fn begin_edit(&mut self, world: &mut World, width: i32, height: i32, stone: ContentRef) {
+    fn reset(&mut self, stone: ContentRef) {
         self.clear_op();
         self.brush_size = 1.0;
-        self.draw_block = stone.clone();
+        self.draw_block = stone;
         self.tags.clear();
+    }
+
+    pub fn begin_edit(&mut self, world: &mut World, width: i32, height: i32, stone: ContentRef) {
+        self.reset(stone);
         self.loading = true;
-        Self::create_tiles(world, width, height, &stone);
+        Self::create_tiles(world, width, height, &self.draw_block);
         self.invalidations.resized = Some((width, height));
         self.loading = false;
     }
@@ -89,42 +93,21 @@ impl MapEditor {
         }
     }
 
-    pub fn begin_edit_map(
-        &mut self,
-        world: &mut World,
-        registry: &crate::content::ContentRegistry,
-        map: &Map,
-        stone: ContentRef,
-        combat: &mut CombatWorld,
-        access: &mut UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> std::io::Result<()> {
-        self.clear_op();
-        self.brush_size = 1.0;
-        self.draw_block = stone;
-        self.tags = map.tags.clone();
-        self.loading = true;
-        // MapIO replaces the grid entries. Mark those actual tiles, including
-        // multiblock proxies, before World.endMapLoad dispatches its events.
-        crate::io::map_io::load_map_with(
-            &map.file,
-            world,
-            registry,
-            Some(&mut |_, world| {
-                for tile in world.tiles.iter_mut() {
-                    tile.kind = crate::world::tile::TileKind::Editor;
-                }
-                Ok(())
-            }),
-            combat,
-            access,
-            frame,
-        )?;
-        if !frame.services.headless {
-            self.resize_renderer(world);
+    /// SaveRuntime owns the world and all the SaveIO hooks while the map is read.
+    pub fn begin_edit_map(&mut self, map: &Map, stone: ContentRef, steam: bool) {
+        self.reset(stone);
+        self.begin_load();
+        self.tags.clone_from(&map.tags);
+        if steam
+            && let Some(parent) = map.file.parent()
+            && parent
+                .parent()
+                .and_then(|dir| dir.file_name())
+                .is_some_and(|name| name == "1127400")
+        {
+            let id = parent.file_name().unwrap().to_string_lossy();
+            self.tags.insert("steamid".into(), id.into_owned());
         }
-        self.loading = false;
-        Ok(())
     }
 
     /// MapEditor.beginEdit(Pixmap), including MapIO.readImage's exact RGBA palette.
@@ -140,10 +123,7 @@ impl MapEditor {
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
         use crate::content::Blocks;
-        self.clear_op();
-        self.brush_size = 1.0;
-        self.draw_block = world.block_ref(Blocks::STONE);
-        self.tags.clear();
+        self.reset(world.block_ref(Blocks::STONE));
         Self::create_tiles(world, width, height, &self.draw_block);
         self.loading = true;
         for index in 0..(width * height) as usize {
@@ -385,12 +365,11 @@ impl MapEditor {
     pub fn has_overlap(&self, world: &World, x: i32, y: i32) -> bool {
         let block = world.resolve_block(&self.draw_block);
         if let Some(tile) = world.tile(x, y) {
-            let is_center = world
-                .build(x, y)
-                .is_none_or(|building| building.tile == tile.pos());
-            if is_center
+            if tile.is_center()
                 && tile.block != self.draw_block
                 && world.resolve_block(&tile.block).size == block.size
+                && tile.x as i32 == x
+                && tile.y as i32 == y
             {
                 return false;
             }

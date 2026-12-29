@@ -446,7 +446,11 @@ impl PausedDialog {
             .filter_map(|button| {
                 let key = match button.id {
                     9 => "@customize",
-                    12 => "@steam.friendsonly.tooltip",
+                    12 => return Some(self.tooltips.description(
+                        button.id,
+                        button.bounds,
+                        bundle.resolve("@steam.friendsonly.tooltip"),
+                    )),
                     _ => return None,
                 };
                 Some(self.tooltips.target(button.id, button.bounds, bundle.resolve(key)))

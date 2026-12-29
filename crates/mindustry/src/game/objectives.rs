@@ -86,7 +86,7 @@ impl Objective {
 pub trait ObjectiveContext {
     fn unlocked_host(&self, content: &ContentValue) -> bool;
     fn research_parent(&self, content: &ContentValue) -> Option<ContentValue>;
-    fn content_localized_name(&self, content: &ContentValue) -> &str;
+    fn content_localized_name(&self, content: &ContentValue) -> String;
     fn content_name(&self, content: &ContentValue) -> &str;
     fn sector_has_save(&self, preset: ContentId) -> bool;
     fn sector_captured(&self, preset: ContentId) -> bool;

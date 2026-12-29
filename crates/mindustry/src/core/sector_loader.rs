@@ -174,80 +174,71 @@ impl SectorLoader {
             )?;
             Ok(())
         };
-        runtime.logic.world.begin_map_load();
-        with_frame(runtime, |world, _combat, access, frame| {
-            frame.fire_event(
-                world,
-                access,
-                &mut crate::game::event_type::WorldLoadBeginEvent,
-                None,
-                None,
-            )
-        })?;
-        runtime.logic.world.resize(size, size);
-        if let Some(preset_id) = preset_id {
-            let generator = {
-                let resources = runtime.hooks.campaign_resources();
-                resources.presets[preset_id as usize]
-                    .generator
-                    .as_ref()
-                    .ok_or_else(|| io::Error::other("Sector preset has no map generator"))?
-                    .clone()
-            };
-            generator.generate(
-                runtime,
-                params,
-                apply_filters,
-                |x, y, world, combat, access, frame| {
-                    Self::place_launch(&default_loadout, world, combat, access, frame, x, y)
-                },
-            )?;
-            let resources = runtime.hooks.campaign_resources();
-            resources.presets[preset_id as usize]
-                .apply_rules(&mut runtime.logic.state.rules, runtime.registry)
-                .map_err(io::Error::other)?;
-        } else {
-            with_frame(runtime, |world, combat, access, frame| {
-                let generation_environment = GenerationEnvironment {
-                    visibility: environment.visibility,
-                    advanced_launch_pad_unlocked: environment.advanced_launch_pad_unlocked,
-                    sun_id: environment.sun_id,
-                    planet_id: key.planet,
+        World::load_generator(runtime, size, size, |runtime| {
+            if let Some(preset_id) = preset_id {
+                let generator = {
+                    let resources = runtime.hooks.campaign_resources();
+                    resources.presets[preset_id as usize]
+                        .generator
+                        .as_ref()
+                        .ok_or_else(|| io::Error::other("Sector preset has no map generator"))?
+                        .clone()
                 };
-                let mut configure = Self::configure;
-                let mut callbacks = BaseGeneratorCallbacks {
-                    point_config: &mut point_config,
-                    configure: &mut configure,
-                    placed: &mut placed,
-                };
-                let registry = frame.services.registry;
-                self.generators.get_mut(&key.planet).unwrap().generate(
-                    world,
-                    combat,
-                    access,
-                    frame,
-                    key,
-                    &generation_environment,
-                    &mut self.bases.borrow_mut(),
-                    default_env,
-                    has_enemy_base,
+                generator.generate(
+                    runtime,
                     params,
-                    registry,
-                    |id, access| {
-                        let unit = access.unit_type(id);
-                        (unit.flying, unit.naval)
-                    },
-                    &darkness,
-                    &mut callbacks,
+                    apply_filters,
                     |x, y, world, combat, access, frame| {
                         Self::place_launch(&default_loadout, world, combat, access, frame, x, y)
                     },
-                    count_ground_spawns,
-                )
-            })?;
-        }
-        runtime.logic.state.rules.sector = Some(key);
-        runtime.finish_world_load()?;
+                )?;
+                let resources = runtime.hooks.campaign_resources();
+                resources.presets[preset_id as usize]
+                    .apply_rules(&mut runtime.logic.state.rules, runtime.registry)
+                    .map_err(io::Error::other)?;
+            } else {
+                with_frame(runtime, |world, combat, access, frame| {
+                    let generation_environment = GenerationEnvironment {
+                        visibility: environment.visibility,
+                        advanced_launch_pad_unlocked: environment.advanced_launch_pad_unlocked,
+                        sun_id: environment.sun_id,
+                        planet_id: key.planet,
+                    };
+                    let mut configure = Self::configure;
+                    let mut callbacks = BaseGeneratorCallbacks {
+                        point_config: &mut point_config,
+                        configure: &mut configure,
+                        placed: &mut placed,
+                    };
+                    let registry = frame.services.registry;
+                    self.generators.get_mut(&key.planet).unwrap().generate(
+                        world,
+                        combat,
+                        access,
+                        frame,
+                        key,
+                        &generation_environment,
+                        &mut self.bases.borrow_mut(),
+                        default_env,
+                        has_enemy_base,
+                        params,
+                        registry,
+                        |id, access| {
+                            let unit = access.unit_type(id);
+                            (unit.flying, unit.naval)
+                        },
+                        &darkness,
+                        &mut callbacks,
+                        |x, y, world, combat, access, frame| {
+                            Self::place_launch(&default_loadout, world, combat, access, frame, x, y)
+                        },
+                        count_ground_spawns,
+                    )
+                })?;
+            }
+            runtime.logic.state.rules.sector = Some(key);
+            Ok(())
+        })?;
         if params.save_info && runtime.logic.state.rules.waves {
             runtime.hooks.campaign_resources().planets[planet_index].sectors[sector_index]
                 .info
@@ -496,7 +487,7 @@ fn count_ground_spawns(
     )
 }
 
-fn with_frame<H: SaveRuntimeHooks>(
+pub(crate) fn with_frame<H: SaveRuntimeHooks>(
     runtime: &mut SaveRuntime<'_, H>,
     mut action: impl FnMut(
         &mut World,

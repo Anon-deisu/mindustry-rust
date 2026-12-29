@@ -310,23 +310,19 @@ impl WorldLabelUi {
             }
             return;
         };
-        let reference = if id == -1 {
-            world.world_labels.create()
-        } else {
-            self.labels
-                .borrow_mut()
-                .entry(id)
-                .or_insert_with(|| world.world_labels.create())
-                .clone()
-        };
+        if id == -1 {
+            Self::show_anonymous(world, info, duration, world_x, world_y, flags);
+            return;
+        }
+        let reference = self
+            .labels
+            .borrow_mut()
+            .entry(id)
+            .or_insert_with(|| world.world_labels.create())
+            .clone();
         let label = world.world_labels.resolve_mut(&reference);
-        label.set_id(i32::MIN);
-        label.x = world_x;
-        label.y = world_y;
-        label.text = Some(info.into());
-        label.flags = flags as i8;
-        label.duration = if duration == f32::MAX { -1.0 } else { duration };
-        if id != -1 && label.duration >= 0.0 && label.expired.is_none() {
+        Self::configure(label, info, duration, world_x, world_y, flags);
+        if label.duration >= 0.0 && label.expired.is_none() {
             let labels = self.labels.clone();
             label.expired = Some(Rc::new(move |_, _| {
                 labels.borrow_mut().remove(&id);
@@ -334,5 +330,35 @@ impl WorldLabelUi {
             }));
         }
         WorldLabels::add_existing(world, &reference);
+    }
+
+    /// UI.showLabel with id = -1 never enters the keyed UI map.
+    pub(crate) fn show_anonymous(
+        world: &mut World,
+        info: &str,
+        duration: f32,
+        world_x: f32,
+        world_y: f32,
+        flags: i32,
+    ) {
+        let mut label = WorldLabel::create();
+        Self::configure(&mut label, info, duration, world_x, world_y, flags);
+        WorldLabels::add(world, label);
+    }
+
+    fn configure(
+        label: &mut WorldLabel,
+        info: &str,
+        duration: f32,
+        world_x: f32,
+        world_y: f32,
+        flags: i32,
+    ) {
+        label.set_id(i32::MIN);
+        label.x = world_x;
+        label.y = world_y;
+        label.text = Some(info.into());
+        label.flags = flags as i8;
+        label.duration = if duration == f32::MAX { -1.0 } else { duration };
     }
 }

@@ -68,16 +68,12 @@ impl LightBlock {
 pub struct LightBuild {
     pub color: i32,
     pub smooth_time: f32,
-    /// LightBuild.configured/control explicitly invalidate the minimap tile.
-    /// A client consumes this flag after updating that tile's minimap color.
-    pub minimap_dirty: bool,
 }
 impl Default for LightBuild {
     fn default() -> Self {
         Self {
             color: Pal::ACCENT.rgba() as i32,
             smooth_time: 1.0,
-            minimap_dirty: false,
         }
     }
 }
@@ -85,11 +81,9 @@ impl LightBuild {
     pub const VERSION: u8 = 0;
     pub fn configure(&mut self, color: i32) {
         self.color = color;
-        self.minimap_dirty = true;
     }
     pub fn control_color(&mut self, value: f64) {
         self.color = Color::from_double(value).rgba() as i32;
-        self.minimap_dirty = true;
     }
     pub fn sense_color(&self) -> f64 {
         Color::rgba8888(self.color as u32).to_double_bits()

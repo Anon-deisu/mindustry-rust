@@ -7,6 +7,7 @@ use crate::{
     },
     graphics::{
         draw::{DrawList, Primitive},
+        drawf::line_poly,
         layer::Layer,
     },
 };
@@ -190,10 +191,11 @@ impl ForceFieldAbility {
             let (x, y) = unit.position();
             draw.color = shield_color;
             draw.color.lerp(Color::WHITE, Mathf::clamp(self.alpha));
+            let space = 360.0 / self.sides as f32;
             let points = |radius: f32| {
                 (0..self.sides)
                     .map(|i| {
-                        let angle = i as f32 * 360.0 / self.sides as f32 + self.rotation;
+                        let angle = space * i as f32 + self.rotation;
                         [
                             x + Mathf::cos_deg(angle) * radius,
                             y + Mathf::sin_deg(angle) * radius,
@@ -210,13 +212,7 @@ impl ForceFieldAbility {
                 draw.color.a = 0.09;
                 draw.push(Primitive::Polygon(points(self.radius)));
                 draw.color.a = 1.0;
-                let half = draw.stroke / 2.0 / Mathf::cos_deg(180.0 / self.sides as f32);
-                let inside = points(self.radius - half);
-                let outside = points(self.radius + half);
-                for i in 0..self.sides as usize {
-                    let next = (i + 1) % self.sides as usize;
-                    draw.quad([inside[i], inside[next], outside[next], outside[i]]);
-                }
+                line_poly(draw, x, y, self.sides, self.radius, self.rotation);
             }
         }
     }

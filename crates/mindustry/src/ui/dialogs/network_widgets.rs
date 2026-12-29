@@ -16,12 +16,11 @@ use crate::{
         menu_builder::MenuAssetSource,
     },
 };
-use std::{collections::HashMap, io, time::{Duration, Instant}};
+use std::{collections::HashMap, io};
 
 /// Each dialog owns its Arc fields, including clipboard identity and IME composition.
 pub(super) struct DialogFields<const N: usize> {
     pub fields: [TextField; N],
-    last_click: Option<(usize, Instant, u32)>,
 }
 
 #[derive(Default)]
@@ -39,7 +38,6 @@ impl<const N: usize> DialogFields<N> {
                 field.max_length = length;
                 field
             }),
-            last_click: None,
         }
     }
 
@@ -99,16 +97,6 @@ impl<const N: usize> DialogFields<N> {
         };
         let field = &mut self.fields[index];
         let response = field.input(event, metrics);
-        if matches!(event, UiInput::PointerUp) && response.handled && target == Some(index) {
-            let now = Instant::now();
-            let count = match self.last_click {
-                Some((previous, last, count))
-                    if previous == index && now - last <= Duration::from_millis(400) => count + 1,
-                _ => 1,
-            };
-            self.last_click = Some((index, now, count));
-            field.text_input(&TextFieldInput::PointerClick { count }, metrics);
-        }
         if response.changed {
             let text = field.text().map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             output.changed = Some((index, text));
@@ -163,12 +151,73 @@ impl<const N: usize> DialogFields<N> {
 pub(super) struct DialogTooltips(HashMap<usize, Tooltip>);
 
 impl DialogTooltips {
+    // Source: core/src/mindustry/core/UI.java (addDescTooltip)
+    pub fn description(&mut self, id: usize, actor: Bounds, text: &str) -> TooltipTarget {
+        let tooltip = self.0.entry(id).or_insert_with(|| {
+            let tooltip = Tooltip::label(
+                format!("[lightgray]{text}"),
+                FontKind::Default,
+                Some(crate::ui::styles::Drawable::Tinted("whiteui", rgba(0x000000cc))),
+                4.0,
+            );
+            tooltip.set_allow_mobile(true);
+            tooltip
+        });
+        tooltip.set_below_actor(actor);
+        TooltipTarget { bounds: actor, tooltip: tooltip.clone() }
+    }
     pub fn target(&mut self, id: usize, bounds: Bounds, text: &str) -> TooltipTarget {
         let tooltip = self.0.entry(id).or_insert_with(|| Tooltip::new(text));
         if tooltip.text() != text {
             *tooltip = Tooltip::new(text);
         }
         TooltipTarget { bounds, tooltip: tooltip.clone() }
+    }
+}
+
+/// Retain the listeners across frames while publishing only the portion of
+/// each laid-out actor inside its ScrollPane's clipping rectangle.
+#[derive(Default)]
+pub(crate) struct ContentTooltips {
+    listeners: HashMap<usize, Tooltip>,
+    pub targets: Vec<TooltipTarget>,
+}
+
+impl ContentTooltips {
+    pub fn add(
+        &mut self,
+        pane: Bounds,
+        id: usize,
+        actor: Bounds,
+        text: &str,
+        button_background: bool,
+    ) {
+        let x = actor.x.max(pane.x);
+        let y = actor.y.max(pane.y);
+        let right = (actor.x + actor.width).min(pane.x + pane.width);
+        let top = (actor.y + actor.height).min(pane.y + pane.height);
+        if right <= x || top <= y {
+            return;
+        }
+        let listener = self.listeners.entry(id).or_insert_with(|| {
+            if button_background {
+                Tooltip::label(
+                    text,
+                    FontKind::Default,
+                    Some(crate::ui::styles::Drawable::Atlas("button")),
+                    12.0,
+                )
+            } else {
+                Tooltip::new(text)
+            }
+        });
+        if listener.text() != text {
+            listener.set_text(text);
+        }
+        self.targets.push(TooltipTarget {
+            tooltip: listener.clone(),
+            bounds: Bounds::new(x, y, right - x, top - y),
+        });
     }
 }
 
@@ -247,6 +296,26 @@ impl DialogFrame {
         text: &str,
         enabled: bool,
     ) {
+        self.text_button(list, bundle, styles, id, bounds, text, None, enabled);
+    }
+    pub fn close_button(&self) -> Bounds {
+        let width = (210.0 * self.scale).min(self.width - 24.0 * self.scale);
+        Bounds::new((self.width - width) / 2.0, 8.0 * self.scale, width, 64.0 * self.scale)
+    }
+    pub fn text_button(
+        &self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        id: usize,
+        bounds: Bounds,
+        text: &str,
+        icon: Option<&str>,
+        enabled: bool,
+    ) {
+        if enabled {
+            list.cursor_hit(bounds.rect(), crate::ui::fonts::Cursor::Hand);
+        }
         let state = if !enabled {
             "disabled"
         } else if self.pressed == Some(id) {
@@ -262,10 +331,21 @@ impl DialogFrame {
             .unwrap()
             .draw(list, bounds, self.scale, 1.0);
         list.color = if enabled { WHITE } else { rgba(0x808080ff) };
+        let image_width = if let Some(icon) = icon {
+            crate::ui::icon_draw::centered_font(
+                list,
+                icon_code(icon).unwrap(),
+                icon_font(icon),
+                [bounds.x + 28.0 * self.scale, bounds.y + bounds.height / 2.0],
+            );
+            32.0 * self.scale
+        } else {
+            0.0
+        };
         list.text(
             bundle.resolve(text),
             [
-                bounds.x + bounds.width / 2.0,
+                bounds.x + (bounds.width + image_width) / 2.0,
                 bounds.y + bounds.height / 2.0,
             ],
             self.scale,

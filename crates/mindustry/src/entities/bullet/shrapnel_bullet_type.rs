@@ -64,12 +64,11 @@ impl ShrapnelBulletType {
 
     /// BulletDefinition calls BulletType.init before this subclass initialization.
     pub fn initialize(&mut self) {
-        self.base.draw_size = self.base.draw_size.max(self.length * 2.0);
-        self.base.range = self.calculate_range();
+        self.base.draw_size = Mathf::max(self.base.draw_size, self.length * 2.0);
     }
 
     pub fn calculate_range(&self) -> f32 {
-        self.length.max(self.base.max_range)
+        Mathf::max(self.length, self.base.max_range)
     }
 
     /// The runtime calls BulletType.init(Bullet) before this subclass body.

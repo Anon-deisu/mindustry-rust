@@ -20,7 +20,7 @@ use crate::{
     entities::{comp::unit_comp::Unit, unit_ref::UnitRef},
     game::{Rules, Team, attack_indicators::Indicator},
     world::{
-        Block, BlockKind, TILE_SIZE, Tile,
+        Block, BlockKind, TILE_SIZE, Tile, TileRef,
         blocks::{
             distribution::runtime::LogisticsState, environment::EnvironmentBlock,
             logic::runtime::LogicState,
@@ -68,7 +68,7 @@ pub struct MinimapRenderer {
     region: Option<MinimapRegion>,
     zoom: f32,
     updates: BTreeSet<TilePosition>,
-    deferred: Vec<TilePosition>,
+    deferred: Vec<TileRef>,
     update_counter: f32,
     texture_updates: MinimapTextureUpdates,
 }
@@ -134,10 +134,8 @@ impl MinimapRenderer {
     }
     pub fn update(&mut self, context: &MinimapWorld<'_>, delta: f32, is_game: bool) {
         // Time.run(0) executes the pre-change request after tile mutation.
-        for position in std::mem::take(&mut self.deferred) {
-            if let Some(tile) = context.world.tile_at(position) {
-                self.update_tile(context.world, tile, is_game);
-            }
+        for reference in std::mem::take(&mut self.deferred) {
+            self.update_tile(context.world, context.world.resolve_tile(&reference), is_game);
         }
         self.update_counter += delta;
         if self.update_counter >= UPDATE_INTERVAL {
@@ -168,9 +166,10 @@ impl MinimapRenderer {
         if world.is_generating() || !is_game {
             return;
         }
-        if tile.build.is_some() && is_center(world, tile) {
-            linked_tiles(world, tile, |other| {
-                if !is_center(world, other) {
+        if tile.build.is_some() && tile.is_center() {
+            let mut linked = tile.linked_tiles(world);
+            while let Some(other) = linked.next(world) {
+                if !other.is_center() {
                     self.update_pixel(other);
                 }
                 if world.resolve_block(&tile.block).solid && other.y > 0 {
@@ -179,7 +178,7 @@ impl MinimapRenderer {
                         self.update_pixel(low);
                     }
                 }
-            });
+            }
         }
         self.update_pixel(tile);
     }
@@ -188,28 +187,29 @@ impl MinimapRenderer {
             return;
         }
         self.update_tile(world, tile, is_game);
-        if world.resolve_block(&tile.block).solid && tile.y > 0 && is_center(world, tile) {
-            linked_tiles(world, tile, |other| {
+        if world.resolve_block(&tile.block).solid && tile.y > 0 && tile.is_center() {
+            let mut linked = tile.linked_tiles(world);
+            while let Some(other) = linked.next(world) {
                 if let Some(low) = world.tile(other.x as i32, other.y as i32 - 1) {
                     if world.resolve_block(&low.block).is_air() {
                         self.update_tile(world, low, is_game);
                     }
                 }
-            });
+            }
         }
     }
     pub fn tile_pre_change(&mut self, world: &World, tile: &Tile) {
         if world.resolve_block(&tile.block).solid && tile.y > 0 {
             let low = world.tiles.getn(tile.x as i32, tile.y as i32 - 1);
             if world.resolve_block(&low.block).is_air() {
-                self.deferred.push(low.pos());
+                self.deferred.push(low.object_ref());
             }
         }
     }
     pub fn build_team_changed(&mut self, world: &World, building: crate::EntityId, is_game: bool) {
         self.update_tile(
             world,
-            world.tile_at(world.buildings[&building].tile).unwrap(),
+            world.resolve_tile(world.buildings[&building].tile_ref()),
             is_game,
         );
     }
@@ -252,26 +252,6 @@ impl MinimapRenderer {
     }
 }
 
-fn is_center(world: &World, tile: &Tile) -> bool {
-    tile.build_id()
-        .is_none_or(|id| world.buildings[&id].tile == tile.pos())
-}
-fn linked_tiles(world: &World, tile: &Tile, mut each: impl FnMut(&Tile)) {
-    let center = tile
-        .build_id()
-        .map_or(tile, |id| world.tile_at(world.buildings[&id].tile).unwrap());
-    let block = world.resolve_block(&center.block);
-    for dx in 0..block.size {
-        for dy in 0..block.size {
-            if let Some(other) = world.tile(
-                center.x as i32 + dx + block.size_offset,
-                center.y as i32 + dy + block.size_offset,
-            ) {
-                each(other);
-            }
-        }
-    }
-}
 // Mathf.clamp permits a reversed interval (small worlds); f32::clamp does not.
 fn clamp(value: f32, min: f32, max: f32) -> f32 {
     Mathf::clamp_range(value, min, max)

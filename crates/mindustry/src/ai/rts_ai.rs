@@ -2,22 +2,27 @@
 use super::{
     ControlPathGrid, WorldPathfinder,
     base_builder_ai::{core_unit_type, is_core_build, spawn_core_unit},
-    types::{AiContext, ControllerState, command_target::CommandTarget},
+    types::{AiContext, AiRuntime, ControllerState, command_target::CommandTarget},
 };
 use crate::{
     ContentId, EntityId, TeamId, TilePosition,
     arc::{
+        graphics::Color,
         math::{Mathf, Rand, Rect, Vec2, geom::Intersector},
-        structs::object_set::ObjectSet,
-        util::Interval,
+        structs::{ObjectMap, ObjectSet},
+        util::{Interval, strings},
     },
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, UnitWorld, unit_ref::UnitRef, units::UnitControllerKind},
+    entities::{
+        CombatWorld, UnitWorld, comp::world_label_comp::WorldLabel, unit_ref::UnitRef,
+        units::UnitControllerKind, world_labels::WorldLabelUi,
+    },
     game::{FogControl, GameState},
+    graphics::{DrawList, FontKind, Layer, draw::align},
     type_::UnitEntityKind,
     world::{Building, BuildingRef, building_ref::BuildingRefParts, meta::BlockFlag},
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub struct RtsContext<'a> {
     pub state: &'a GameState,
@@ -44,10 +49,38 @@ impl RtsContext<'_> {
     }
 }
 
-#[derive(Clone, Debug)]
-pub enum RtsDebugEvent {
-    Squad { size: usize, x: f32, y: f32 },
-    Defend { distance: i32, x: f32, y: f32 },
+// Static in RtsAI: the most recent target search supplies one set of
+// weights to every team, and keys retain the original Building objects.
+#[derive(Default)]
+pub(super) struct RtsWeights {
+    values: ObjectMap<BuildingRef, f32>,
+    debug: bool,
+}
+
+impl AiRuntime {
+    pub fn draw_rts_weights(&self, world: &World, units: &UnitWorld, draw: &mut DrawList) {
+        if !self.rts_weights.debug {
+            return;
+        }
+        let (z, color, markup) = (draw.z, draw.color, draw.text_markup);
+        draw.z = Layer::OVERLAY_UI;
+        draw.color = Color::WHITE;
+        draw.text_markup = true;
+        for (reference, weight) in &self.rts_weights.values {
+            let building = world.resolve_building_ref(units, reference, None);
+            draw.text(
+                format!("[sky]{}", strings::fixed(*weight.unwrap(), 2)),
+                [building.x, building.y],
+                0.5,
+                0.0,
+                align::CENTER,
+                FontKind::Outline,
+            );
+        }
+        draw.z = z;
+        draw.color = color;
+        draw.text_markup = markup;
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,9 +111,7 @@ pub struct RtsAI {
     assigned_targets: HashSet<EntityId>,
     invalid_targets: HashSet<TilePosition>,
     used: HashSet<EntityId>,
-    pub weights: HashMap<EntityId, f32>,
     pub debug: bool,
-    pub debug_events: Vec<RtsDebugEvent>,
 }
 impl RtsAI {
     pub fn new(team: TeamId, time: f32, random: &mut Rand, debug: bool) -> Self {
@@ -94,9 +125,7 @@ impl RtsAI {
             assigned_targets: HashSet::new(),
             invalid_targets: HashSet::new(),
             used: HashSet::new(),
-            weights: HashMap::new(),
             debug,
-            debug_events: Vec::new(),
         }
     }
 
@@ -253,12 +282,16 @@ impl RtsAI {
         }
         x /= squad.len() as f32;
         y /= squad.len() as f32;
+        let flags = i32::from(WorldLabel::FLAG_BACKGROUND | WorldLabel::FLAG_AUTOSCALE);
         if self.debug {
-            self.debug_events.push(RtsDebugEvent::Squad {
-                size: squad.len(),
+            WorldLabelUi::show_anonymous(
+                world,
+                &format!("Squad: {}", squad.len()),
+                2.0,
                 x,
                 y,
-            });
+                flags,
+            );
         }
         let mut defend = None;
         let mut defending_core = false;
@@ -287,14 +320,19 @@ impl RtsAI {
                 || !unflagged
                 || Mathf::dst2(building.x, building.y, x, y) < 1000.0 * 1000.0
             {
-                defend = Some(Vec2::new(building.x, building.y));
+                let point = Vec2::new(building.x, building.y);
+                defend = Some(point);
                 defending_core = core;
                 if self.debug {
-                    self.debug_events.push(RtsDebugEvent::Defend {
-                        distance: Mathf::dst(building.x, building.y, x, y) as i32,
-                        x: building.x,
-                        y: building.y,
-                    });
+                    let distance = Mathf::dst(point.x, point.y, x, y) as i32;
+                    WorldLabelUi::show_anonymous(
+                        world,
+                        &format!("Defend, dst = {distance}"),
+                        8.0,
+                        point.x,
+                        point.y,
+                        flags,
+                    );
                 }
             }
         }
@@ -417,7 +455,7 @@ impl RtsAI {
         air: bool,
         naval: bool,
         world: &mut World,
-        units: &UnitWorld,
+        units: &mut UnitWorld,
         state: &GameState,
         combat: &CombatWorld,
     ) -> Result<Option<EntityId>, RtsError> {
@@ -447,7 +485,8 @@ impl RtsAI {
         if targets.is_empty() {
             return Ok(None);
         }
-        self.weights.clear();
+        units.ai.rts_weights.values.clear();
+        units.ai.rts_weights.debug = self.debug;
         // Arc Seq.shuffle draws even for the final single-element range.
         for i in (0..targets.len()).rev() {
             let j = world.rng.random_int_max(i as i32) as usize;
@@ -467,16 +506,23 @@ impl RtsAI {
                 state,
                 combat,
             )?;
-            self.weights.insert(id, value);
+            units
+                .ai
+                .rts_weights
+                .values
+                .put(world.buildings[&id].reference.clone(), value);
         }
+        let weight = |building: &Building| {
+            *units.ai.rts_weights.values.get(&building.reference).unwrap()
+        };
         let &result = targets
             .iter()
             .min_by(|a, b| {
                 let first = &world.buildings[a];
                 let second = &world.buildings[b];
                 float_compare(
-                    (1.0 - self.weights[a]) + Mathf::dst(first.x, first.y, x, y) / 10000.0,
-                    (1.0 - self.weights[b]) + Mathf::dst(second.x, second.y, x, y) / 10000.0,
+                    (1.0 - weight(first)) + Mathf::dst(first.x, first.y, x, y) / 10000.0,
+                    (1.0 - weight(second)) + Mathf::dst(second.x, second.y, x, y) / 10000.0,
                 )
                 .then_with(|| {
                     float_compare(
@@ -487,7 +533,7 @@ impl RtsAI {
             })
             .unwrap();
         if check_weight
-            && self.weights[&result] < rules.rts_min_weight
+            && weight(&world.buildings[&result]) < rules.rts_min_weight
             && total < rules.rts_max_squad
             && total < units.unit_payload_cap(state, self.team)
         {

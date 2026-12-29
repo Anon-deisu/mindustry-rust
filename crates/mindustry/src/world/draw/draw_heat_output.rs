@@ -46,14 +46,13 @@ impl DrawBehavior for DrawHeatOutput {
             c.building.y,
             rotation,
         );
-        if c.heat > 0.0 {
+        if let Some(heat_fraction) = c.heat_output {
             d.z = Layer::BLOCK_ADDITIVE;
             d.blend = BlendMode::Additive;
             d.color = self.heat_color;
-            d.color.a = c.heat_fraction
-                * (self.heat_color.a
-                    * (1.0 - self.heat_pulse
-                        + Mathf::absin(c.world.time, self.heat_pulse_scl, self.heat_pulse)));
+            let pulse = 1.0 - self.heat_pulse
+                + Mathf::absin(c.world.time, self.heat_pulse_scl, self.heat_pulse);
+            d.alpha(heat_fraction * (self.heat_color.a * pulse));
             let heat = format!("{}-heat", c.block.name);
             if r.has_region(&heat) {
                 sprite(d, &r.region(&heat), c.building.x, c.building.y, rotation);

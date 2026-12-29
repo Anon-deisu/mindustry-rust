@@ -325,9 +325,9 @@ impl BuilderAI {
                     .and_then(|build| world.construction.states.get(&build.id))
                     .is_some_and(|construct| Some(&construct.current) == plan.block.as_ref())
                     || if plan.breaking {
-                        Build::valid_break_with_rules(
+                        Build::valid_break_with_state(
                             world,
-                            &state.rules,
+                            state,
                             unit.team,
                             plan.x,
                             plan.y,

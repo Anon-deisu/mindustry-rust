@@ -1,17 +1,27 @@
 // Source: core/src/mindustry/editor/BannedContentDialog.java
-use crate::ui::{
-    Bundle, Styles, UiInput,
-    element::{Bounds, WHITE, rgba},
-    fonts::icon_code,
-};
+use super::settings_menu_dialog::SettingsScroll;
 use crate::{
     ContentId,
+    arc::scene::ui::{
+        text_field::{TextField, TextFieldCommand, TextFieldStyle},
+        tooltip::{Tooltip, TooltipTarget},
+    },
     ctype::{ContentRef, UnlockableContent},
     graphics::draw::{DrawList, FontKind, align},
     type_::{Category, UnitType},
+    ui::{
+        Bundle, Styles, UiAction, UiInput,
+        element::{Bounds, TextMetrics, WHITE, rgba},
+        fonts::{Cursor, icon_code},
+        icon_draw,
+        menu_builder::MenuAssetSource,
+    },
     world::BlockStore,
 };
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+};
 
 #[derive(Clone, Copy)]
 pub enum BannedCatalog<'a> {
@@ -111,30 +121,32 @@ enum Hit {
 pub struct BannedContentDialog {
     pub shown: bool,
     pub content_search: String,
-    search_text: String,
+    search_field: Option<TextField>,
     pub selected_category: Option<Category>,
     width: f32,
     height: f32,
     scale: f32,
-    scroll: [f32; 2],
+    scroll: [SettingsScroll; 2],
     pointer: [f32; 2],
     pressed: Option<Hit>,
-    searching: bool,
+    tooltips: HashMap<ContentId, Tooltip>,
+    targets: Vec<TooltipTarget>,
 }
 impl Default for BannedContentDialog {
     fn default() -> Self {
         Self {
             shown: false,
             content_search: String::new(),
-            search_text: String::new(),
+            search_field: None,
             selected_category: None,
             width: 0.0,
             height: 0.0,
             scale: 1.0,
-            scroll: [0.0; 2],
+            scroll: Default::default(),
             pointer: [0.0; 2],
             pressed: None,
-            searching: false,
+            tooltips: HashMap::new(),
+            targets: Vec::new(),
         }
     }
 }
@@ -153,22 +165,50 @@ impl BannedContentDialog {
         self.rebuild();
     }
     fn rebuild(&mut self) {
-        self.search_text.clone_from(&self.content_search);
-        self.searching = false;
+        self.search_field = None;
         self.pressed = None;
-        self.scroll = [0.0; 2];
+        self.scroll = Default::default();
+        self.reset_buttons();
     }
-    fn update_search(&mut self) {
+    fn reset_buttons(&mut self) {
+        for (_, tooltip) in self.tooltips.drain() {
+            tooltip.set_attached(false);
+        }
+        self.targets.clear();
+    }
+    fn field(&mut self, metrics: &impl TextMetrics) -> &mut TextField {
+        let bounds = self.search();
+        self.search_field.get_or_insert_with(|| {
+            let mut field = TextField::new(&self.content_search, metrics);
+            field.scale = self.scale;
+            field.set_bounds(bounds, metrics);
+            field
+        })
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        self.search_field
+            .as_ref()
+            .filter(|field| field.focused())
+            .map(TextField::instance_id)
+    }
+    pub fn cancel_native_repeat(&mut self, id: u64) {
+        if let Some(field) = &mut self.search_field {
+            field.cancel_native_repeat(id);
+        }
+    }
+    pub fn tooltip_targets(&self) -> &[TooltipTarget] {
+        &self.targets
+    }
+    fn update_search(&mut self, value: String) {
         // The TextField keeps the typed spaces; only its change listener trims the filter.
-        self.content_search = self
-            .search_text
+        self.content_search = value
             .trim_matches(|c| c <= ' ')
             .split(' ')
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" ")
             .to_lowercase();
-        self.scroll = [0.0; 2];
+        self.reset_buttons();
     }
     fn portrait(&self) -> bool {
         self.height > self.width
@@ -181,7 +221,7 @@ impl BannedContentDialog {
         }
     }
     fn pane(&self, selected: bool, blocks: bool) -> Bounds {
-        let width = self.columns() as f32 * 50.0 * self.scale;
+        let width = (self.columns() as f32 * 50.0 + SettingsScroll::WIDTH) * self.scale;
         let controls = if blocks {
             self.category(Category::Turret)
         } else {
@@ -219,18 +259,23 @@ impl BannedContentDialog {
         }
     }
     fn search(&self) -> Bounds {
-        Bounds::new(
-            self.width / 2.0 - 180.0 * self.scale,
-            self.height - 111.0 * self.scale,
-            320.0 * self.scale,
-            40.0 * self.scale,
+        self.search_field.as_ref().map_or_else(
+            || {
+                Bounds::new(
+                    self.width / 2.0 - 75.0,
+                    self.height - 111.0 * self.scale,
+                    150.0,
+                    40.0 * self.scale,
+                )
+            },
+            |field| field.bounds,
         )
     }
     fn clear(&self) -> Bounds {
         let s = self.search();
         Bounds::new(
             s.x + s.width + 10.0 * self.scale,
-            s.y,
+            s.y + (s.height - 35.0 * self.scale) / 2.0,
             35.0 * self.scale,
             35.0 * self.scale,
         )
@@ -260,14 +305,21 @@ impl BannedContentDialog {
             40.0 * self.scale,
         )
     }
-    fn cell(&self, index: usize, selected: bool, blocks: bool) -> Bounds {
-        let p = self.pane(selected, blocks);
+    fn content_height(&self, count: usize) -> f32 {
+        count.div_ceil(self.columns()) as f32 * 50.0 * self.scale
+    }
+    fn cell(&self, index: usize, selected: bool, blocks: bool, content: f32) -> Bounds {
+        let pane = self.pane(selected, blocks);
+        let width = SettingsScroll::content_width(pane, content, self.scale);
+        let size = 50.0 * self.scale;
+        let left = pane.x + (width - self.columns() as f32 * size) / 2.0;
+        let top = pane.y + pane.height + self.scroll[usize::from(!selected)].offset(pane, content)
+            - (pane.height - content).max(0.0) / 2.0;
         Bounds::new(
-            p.x + (index % self.columns()) as f32 * 50.0 * self.scale,
-            p.y + p.height + self.scroll[usize::from(!selected)]
-                - (index / self.columns() + 1) as f32 * 50.0 * self.scale,
-            50.0 * self.scale,
-            50.0 * self.scale,
+            left + (index % self.columns()) as f32 * size,
+            top - (index / self.columns() + 1) as f32 * size,
+            size,
+            size,
         )
     }
     fn filtered<'a>(&self, catalog: BannedCatalog<'a>) -> Vec<BannedEntry<'a>> {
@@ -316,35 +368,110 @@ impl BannedContentDialog {
             if !contains(self.pane(selected, catalog.blocks())) {
                 continue;
             }
-            for (index, content) in filtered
-                .iter()
-                .filter(|entry| entry.selected == selected)
-                .enumerate()
-            {
-                if contains(self.cell(index, selected, catalog.blocks())) {
+            let entries = filtered.iter().filter(|entry| entry.selected == selected);
+            let height = self.content_height(entries.clone().count());
+            for (index, content) in entries.enumerate() {
+                if contains(self.cell(index, selected, catalog.blocks(), height)) {
                     return Some(Hit::Content(content.reference.clone(), selected));
                 }
             }
         }
         None
     }
-    /// Returns true only when the caller's actual ban set was changed.
-    pub fn input(&mut self, event: UiInput, mut catalog: BannedCatalogMut<'_>) -> bool {
-        match event {
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
-            UiInput::KeyEscape => self.shown = false,
-            UiInput::PointerDown => {
-                self.pressed = self.hit(catalog.view());
-                self.searching = self.pressed == Some(Hit::Search);
+    fn scroll_input(
+        &mut self,
+        event: &UiInput,
+        previous: [f32; 2],
+        view: BannedCatalog<'_>,
+    ) -> bool {
+        let entries = self.filtered(view);
+        let mut captured = false;
+        for selected in [true, false] {
+            let pane = self.pane(selected, view.blocks());
+            let count = entries
+                .iter()
+                .filter(|entry| entry.selected == selected)
+                .count();
+            let height = self.content_height(count);
+            let scroll = &mut self.scroll[usize::from(!selected)];
+            match *event {
+                UiInput::PointerMoved { .. } => {
+                    captured |= scroll.drag(previous, self.pointer, pane, height, self.scale);
+                }
+                UiInput::PointerDown => {
+                    captured |= scroll.press(self.pointer, pane, height, self.scale);
+                }
+                UiInput::PointerUp => scroll.release(),
+                UiInput::Scroll { amount } if pane.contains(self.pointer[0], self.pointer[1]) => {
+                    scroll.wheel(amount, pane, height);
+                }
+                _ => {}
             }
+        }
+        captured
+    }
+    /// Only selection actions change the caller's actual ban set.
+    pub fn input(
+        &mut self,
+        event: UiInput,
+        mut catalog: BannedCatalogMut<'_>,
+        metrics: &impl TextMetrics,
+        actions: &mut Vec<UiAction>,
+    ) -> io::Result<bool> {
+        let previous = self.pointer;
+        if let UiInput::PointerMoved { x, y } = event {
+            self.pointer = [x, y];
+        }
+        let [x, y] = self.pointer;
+        let field = self.field(metrics);
+        if matches!(event, UiInput::PointerDown) && !field.bounds.contains(x, y) {
+            field.set_focused(false);
+        }
+        let response = field.input(&event, metrics);
+        for command in response.commands {
+            match command {
+                TextFieldCommand::Typed(10 | 13) | TextFieldCommand::TraverseFocus { .. } => {
+                    field.set_focused(false);
+                    actions.push(UiAction::TextFieldCommand(
+                        TextFieldCommand::OnscreenKeyboard(false),
+                    ));
+                }
+                TextFieldCommand::Typed(_) => {}
+                command => actions.push(UiAction::TextFieldCommand(command)),
+            }
+        }
+        if response.changed {
+            let value = field.text().map_err(io::Error::other)?;
+            self.update_search(value);
+        }
+        if matches!(
+            event,
+            UiInput::PointerMoved { .. }
+                | UiInput::PointerDown
+                | UiInput::PointerUp
+                | UiInput::Scroll { .. }
+        ) && self.scroll_input(&event, previous, catalog.view())
+        {
+            self.pressed = None;
+            return Ok(false);
+        }
+        match event {
+            UiInput::KeyEscape => {
+                self.shown = false;
+                self.reset_buttons();
+            }
+            UiInput::PointerDown => self.pressed = self.hit(catalog.view()),
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
                 if pressed == self.hit(catalog.view()) {
                     match pressed {
-                        Some(Hit::Back) => self.shown = false,
+                        Some(Hit::Back) => {
+                            self.shown = false;
+                            self.reset_buttons();
+                        }
                         Some(Hit::Clear) => {
-                            self.search_text.clear();
-                            self.update_search();
+                            self.field(metrics).clear_text(metrics);
+                            self.update_search(String::new());
                         }
                         Some(Hit::Category(category)) => {
                             self.selected_category = if self.selected_category == Some(category) {
@@ -352,11 +479,12 @@ impl BannedContentDialog {
                             } else {
                                 Some(category)
                             };
-                            self.scroll = [0.0; 2];
+                            self.reset_buttons();
                         }
                         Some(Hit::Content(content, selected)) => {
                             catalog.set_selected(content, !selected);
-                            return true;
+                            self.reset_buttons();
+                            return Ok(true);
                         }
                         Some(Hit::All(selected)) => {
                             let contents = self
@@ -367,48 +495,76 @@ impl BannedContentDialog {
                             for content in contents {
                                 catalog.set_selected(content, selected);
                             }
-                            return true;
+                            self.reset_buttons();
+                            return Ok(true);
                         }
                         _ => {}
                     }
                 }
             }
-            UiInput::Text(text) if self.searching => {
-                self.search_text
-                    .extend(text.chars().filter(|c| !c.is_control()));
-                self.update_search();
-            }
-            UiInput::KeyBackspace if self.searching => {
-                self.search_text.pop();
-                self.update_search();
-            }
-            UiInput::Scroll { amount } => {
-                let view = catalog.view();
-                let filtered = self.filtered(view);
-                for selected in [true, false] {
-                    let p = self.pane(selected, view.blocks());
-                    if p.contains(self.pointer[0], self.pointer[1]) {
-                        let count = filtered
-                            .iter()
-                            .filter(|entry| entry.selected == selected)
-                            .count();
-                        let height = count.div_ceil(self.columns()) as f32 * 50.0 * self.scale;
-                        let scroll = &mut self.scroll[usize::from(!selected)];
-                        *scroll = (*scroll + amount * 40.0 * self.scale)
-                            .clamp(0.0, (height - p.height).max(0.0));
-                    }
-                }
-            }
             _ => {}
         }
-        false
+        Ok(false)
+    }
+    fn button(
+        &self,
+        list: &mut DrawList,
+        styles: &Styles,
+        bounds: Bounds,
+        hit: Hit,
+        text: &str,
+        icon: &str,
+        enabled: bool,
+    ) {
+        if enabled {
+            list.cursor_hit(bounds.rect(), Cursor::Hand);
+        }
+        let over = bounds.contains(self.pointer[0], self.pointer[1]);
+        let state = if !enabled {
+            "disabled"
+        } else if over && self.pressed.as_ref() == Some(&hit) {
+            "down"
+        } else if over {
+            "over"
+        } else {
+            "up"
+        };
+        let style = styles.get("defaultt");
+        style
+            .drawable(state)
+            .unwrap()
+            .draw(list, bounds, self.scale, 1.0);
+        list.color = style
+            .color(if enabled {
+                "fontColor"
+            } else {
+                "disabledFontColor"
+            })
+            .unwrap();
+        let y = bounds.y + bounds.height / 2.0;
+        icon_draw::centered(
+            list,
+            icon_code(icon).unwrap(),
+            [bounds.x + 28.0 * self.scale, y],
+        );
+        list.text(
+            text,
+            [bounds.x + bounds.width / 2.0 + 16.0 * self.scale, y],
+            self.scale,
+            0.0,
+            align::CENTER,
+            FontKind::Default,
+        );
     }
     pub fn draw(
-        &self,
+        &mut self,
         list: &mut DrawList,
         catalog: BannedCatalog<'_>,
         bundle: &Bundle,
         styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+        mobile: bool,
     ) {
         styles
             .get("defaultDialog")
@@ -439,57 +595,76 @@ impl BannedContentDialog {
             self.width - 40.0 * self.scale,
             3.0 * self.scale,
         );
-        let search = self.search();
-        styles
-            .get("defaultField")
-            .drawable("background")
-            .unwrap()
-            .draw(list, search, self.scale, 1.0);
+        let s = self.scale;
+        let label = bundle.resolve("@search");
+        let label_width = metrics.width(label, FontKind::Default, s);
+        let center_x = (self.width + label_width - 35.0 * s) / 2.0;
+        let center_y = self.height - 91.0 * s;
+        let field = self.field(metrics);
+        field.mobile = mobile;
+        field.style = TextFieldStyle::from_style(styles.get("defaultField"), assets, s);
+        field.prepare(metrics);
+        let search = Bounds::new(
+            center_x - field.pref_width() / 2.0,
+            center_y - field.pref_height() / 2.0,
+            field.pref_width(),
+            field.pref_height(),
+        );
+        field.set_bounds(search, metrics);
+        field.draw(list, metrics, 1.0);
         list.color = WHITE;
         list.text(
-            bundle.resolve("@search"),
-            [search.x - 10.0 * self.scale, search.y + 20.0 * self.scale],
-            self.scale,
+            label,
+            [search.x - 10.0 * s, center_y],
+            s,
             0.0,
             align::RIGHT,
             FontKind::Default,
         );
-        list.text(
-            &self.search_text,
-            [search.x + 4.0 * self.scale, search.y + 20.0 * self.scale],
-            self.scale,
-            0.0,
-            align::LEFT,
-            FontKind::Default,
-        );
         let clear = self.clear();
-        crate::ui::icon_draw::centered(
+        list.cursor_hit(clear.rect(), Cursor::Hand);
+        list.color = styles
+            .get("emptyi")
+            .color(if self.pressed == Some(Hit::Clear) {
+                "imageDownColor"
+            } else if clear.contains(self.pointer[0], self.pointer[1]) {
+                "imageOverColor"
+            } else {
+                "imageUpColor"
+            })
+            .unwrap();
+        icon_draw::centered(
             list,
             icon_code("cancel").unwrap(),
-            [clear.x + 17.5 * self.scale, clear.y + 17.5 * self.scale],
+            [clear.x + 17.5 * s, center_y],
         );
         if catalog.blocks() {
             for category in Category::ALL {
                 let b = self.category(category);
+                list.cursor_hit(b.rect(), Cursor::Hand);
                 styles
                     .get("squareTogglei")
-                    .drawable(if self.selected_category == Some(category) {
+                    .drawable(if self.pressed == Some(Hit::Category(category)) {
+                        "down"
+                    } else if self.selected_category == Some(category) {
                         "checked"
+                    } else if b.contains(self.pointer[0], self.pointer[1]) {
+                        "over"
                     } else {
                         "up"
                     })
                     .unwrap()
-                    .draw(list, b, self.scale, 1.0);
+                    .draw(list, b, s, 1.0);
                 list.color = WHITE;
-                crate::ui::icon_draw::centered(
+                icon_draw::centered(
                     list,
                     icon_code(category.name()).unwrap(),
-                    [b.x + 22.5 * self.scale, b.y + 22.5 * self.scale],
+                    [b.x + 22.5 * s, b.y + 22.5 * s],
                 );
             }
         }
         let filtered = self.filtered(catalog);
-        let mut tooltip = None;
+        self.targets.clear();
         for selected in [true, false] {
             let pane = self.pane(selected, catalog.blocks());
             list.color = if selected {
@@ -525,13 +700,15 @@ impl BannedContentDialog {
                 .iter()
                 .filter(|entry| entry.selected == selected)
                 .collect();
+            let height = self.content_height(entries.len());
+            let side = usize::from(!selected);
             if entries.is_empty() {
                 list.color = WHITE;
                 list.text(
                     bundle.resolve("@empty"),
                     [
                         pane.x + pane.width / 2.0,
-                        pane.y + pane.height - 20.0 * self.scale,
+                        pane.y + (pane.height + 5.0 * self.scale) / 2.0,
                     ],
                     self.scale,
                     0.0,
@@ -540,12 +717,33 @@ impl BannedContentDialog {
                 );
             }
             for (index, content) in entries.iter().enumerate() {
-                let b = self.cell(index, selected, catalog.blocks());
-                let over = pane.contains(self.pointer[0], self.pointer[1])
-                    && b.contains(self.pointer[0], self.pointer[1]);
+                let b = self.cell(index, selected, catalog.blocks(), height);
+                let bottom = b.y.max(pane.y);
+                let top = (b.y + b.height).min(pane.y + pane.height);
+                if top <= bottom {
+                    continue;
+                }
+                let bounds = Bounds::new(b.x, bottom, b.width, top - bottom);
+                list.cursor_hit(bounds.rect(), Cursor::Hand);
+                let tooltip = self
+                    .tooltips
+                    .entry(content.content.id)
+                    .or_insert_with(|| Tooltip::new(content.content.localized_name.clone()));
+                self.targets.push(TooltipTarget {
+                    tooltip: tooltip.clone(),
+                    bounds,
+                });
+                let over = bounds.contains(self.pointer[0], self.pointer[1]);
+                let down = matches!(&self.pressed, Some(Hit::Content(reference, _)) if reference == &content.reference);
                 styles
                     .get("clearNonei")
-                    .drawable(if over { "over" } else { "up" })
+                    .drawable(if over && down {
+                        "down"
+                    } else if over {
+                        "over"
+                    } else {
+                        "up"
+                    })
                     .unwrap()
                     .draw(list, b, self.scale, 1.0);
                 list.color = WHITE;
@@ -568,59 +766,54 @@ impl BannedContentDialog {
                     h * self.scale,
                     0.0,
                 );
-                if over {
-                    tooltip = Some(&content.content.localized_name);
-                }
             }
             list.pop_clip();
-            let b = self.all(selected, catalog.blocks());
-            let enabled = filtered.iter().any(|entry| entry.selected != selected);
-            styles
-                .get("defaultt")
-                .drawable(if enabled { "up" } else { "disabled" })
-                .unwrap()
-                .draw(list, b, self.scale, 1.0);
-            list.color = if enabled {
-                WHITE
-            } else {
-                crate::arc::graphics::Color::GRAY
-            };
-            list.text(
+            self.scroll[side].draw(list, styles, pane, height, self.scale);
+            self.button(
+                list,
+                styles,
+                self.all(selected, catalog.blocks()),
+                Hit::All(selected),
                 bundle.resolve("@addall"),
-                [b.x + b.width / 2.0, b.y + 20.0 * self.scale],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
+                "add",
+                filtered.iter().any(|entry| entry.selected != selected),
             );
         }
-        let back = self.back();
-        styles
-            .get("defaultt")
-            .drawable("up")
-            .unwrap()
-            .draw(list, back, self.scale, 1.0);
-        list.color = WHITE;
-        list.text(
+        self.button(
+            list,
+            styles,
+            self.back(),
+            Hit::Back,
             bundle.resolve("@back"),
-            [self.width / 2.0, back.y + 32.0 * self.scale],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
+            "left",
+            true,
         );
-        if let Some(tooltip) = tooltip {
-            list.color = WHITE;
-            list.text(
-                tooltip,
-                [self.pointer[0], self.pointer[1] + 25.0 * self.scale],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
-            );
-        }
         list.reset();
+    }
+}
+
+impl crate::ui::Ui {
+    pub fn active_banned_content(&self) -> Option<&BannedContentDialog> {
+        [
+            &self.editor.info_rules,
+            &self.game_rules,
+            &self.custom.play.custom_rules,
+        ]
+        .into_iter()
+        .filter(|rules| rules.shown)
+        .flat_map(|rules| [&rules.banned_blocks, &rules.banned_units])
+        .find(|dialog| dialog.shown)
+    }
+
+    pub fn cancel_banned_repeat(&mut self, id: u64) {
+        for rules in [
+            &mut self.editor.info_rules,
+            &mut self.game_rules,
+            &mut self.custom.play.custom_rules,
+        ] {
+            rules.banned_blocks.cancel_native_repeat(id);
+            rules.banned_units.cancel_native_repeat(id);
+        }
     }
 }
 
@@ -628,6 +821,34 @@ impl BannedContentDialog {
 mod tests {
     use super::*;
     use std::{collections::BTreeMap, sync::Arc};
+
+    use crate::ui::element::TextFieldLayout;
+
+    struct Font;
+    impl TextMetrics for Font {
+        fn width(&self, text: &str, _: FontKind, scale: f32) -> f32 {
+            text.encode_utf16().count() as f32 * scale
+        }
+        fn line_height(&self, _: FontKind, scale: f32) -> f32 {
+            scale
+        }
+        fn wrapped_height(&self, _: &str, _: FontKind, scale: f32, _: f32) -> f32 {
+            scale
+        }
+        fn has_glyph(&self, character: u16, _: FontKind) -> bool {
+            character >= 32
+        }
+        fn text_field_layout(&self, text: &[u16], _: FontKind, scale: f32) -> TextFieldLayout {
+            TextFieldLayout {
+                positions: (0..=text.len()).map(|i| i as f32 * scale).collect(),
+                font_offset: 0.0,
+                cursor_x: 0.0,
+                cap_height: scale,
+                descent: 0.0,
+                line_height: scale,
+            }
+        }
+    }
 
     #[test]
     fn multiword_search_limits_bulk_bans_to_the_visible_units() {
@@ -651,37 +872,73 @@ mod tests {
             ]
         };
         for event in click(dialog.search()) {
-            dialog.input(event, BannedCatalogMut::Units(&units, &mut banned));
+            dialog
+                .input(
+                    event,
+                    BannedCatalogMut::Units(&units, &mut banned),
+                    &Font,
+                    &mut Vec::new(),
+                )
+                .unwrap();
         }
         for c in " Heavy  Tank ".chars() {
-            dialog.input(
-                UiInput::Text(c.to_string()),
-                BannedCatalogMut::Units(&units, &mut banned),
-            );
+            dialog
+                .input(
+                    UiInput::Text(c.to_string()),
+                    BannedCatalogMut::Units(&units, &mut banned),
+                    &Font,
+                    &mut Vec::new(),
+                )
+                .unwrap();
         }
-        assert_eq!(dialog.search_text, " Heavy  Tank ");
+        assert_eq!(dialog.field(&Font).text().unwrap(), " Heavy  Tank ");
         assert_eq!(dialog.content_search, "heavy tank");
-        dialog.input(
-            UiInput::KeyBackspace,
-            BannedCatalogMut::Units(&units, &mut banned),
-        );
+        dialog
+            .input(
+                UiInput::KeyBackspace,
+                BannedCatalogMut::Units(&units, &mut banned),
+                &Font,
+                &mut Vec::new(),
+            )
+            .unwrap();
         assert_eq!(dialog.content_search, "heavy tank");
         for event in click(dialog.all(true, false)) {
-            dialog.input(event, BannedCatalogMut::Units(&units, &mut banned));
+            dialog
+                .input(
+                    event,
+                    BannedCatalogMut::Units(&units, &mut banned),
+                    &Font,
+                    &mut Vec::new(),
+                )
+                .unwrap();
         }
         assert_eq!(banned, HashSet::from([0]));
         banned.insert(2);
         dialog.resize(720.0, 1280.0, 1.0);
-        assert_eq!(dialog.search_text, "heavy tank");
+        assert_eq!(dialog.field(&Font).text().unwrap(), "heavy tank");
         for event in click(dialog.all(false, false)) {
-            dialog.input(event, BannedCatalogMut::Units(&units, &mut banned));
+            dialog
+                .input(
+                    event,
+                    BannedCatalogMut::Units(&units, &mut banned),
+                    &Font,
+                    &mut Vec::new(),
+                )
+                .unwrap();
         }
         assert!(dialog.shown);
         assert_eq!(banned, HashSet::from([2]));
         for event in click(dialog.clear()) {
-            dialog.input(event, BannedCatalogMut::Units(&units, &mut banned));
+            dialog
+                .input(
+                    event,
+                    BannedCatalogMut::Units(&units, &mut banned),
+                    &Font,
+                    &mut Vec::new(),
+                )
+                .unwrap();
         }
-        assert!(dialog.search_text.is_empty());
+        assert!(dialog.field(&Font).text().unwrap().is_empty());
         assert!(dialog.content_search.is_empty());
     }
 }

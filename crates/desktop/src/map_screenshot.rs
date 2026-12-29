@@ -4,10 +4,10 @@
 //! Render a separate, uncropped world frame without advancing the simulation.
 use super::Target;
 use crate::Application;
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use mindustry::{arc::util::Time, graphics::Viewport, input::Binding, world::TILE_SIZE};
 use std::{error::Error, fs, io, path::PathBuf, thread};
-use winit::dpi::PhysicalSize;
+use crate::PhysicalSize;
 
 pub(crate) type ScreenshotWrite = thread::JoinHandle<io::Result<PathBuf>>;
 

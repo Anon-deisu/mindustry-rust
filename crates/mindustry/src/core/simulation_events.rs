@@ -685,21 +685,6 @@ pub fn register_service_triggers(events: &SimulationEventBus) {
     }
 }
 
-/// Universe is constructed before Logic and observes the captured sector before
-/// Logic's capture listener clears the enemy base and rewrites the terrain.
-pub fn register_universe_sector_capture(events: &SimulationEventBus) {
-    events.on(&EventListener::<
-        SimulationEvents,
-        crate::game::event_type::SectorCaptureEvent,
-    >::new(|_, context, _| {
-        if !context.net.client() && context.state.is_campaign() {
-            context.planets[context.state.get_planet() as usize]
-                .update_base_coverage(context.state, context.presets);
-        }
-        Ok(())
-    }));
-}
-
 /// The Logic constructor's actual WorldLoadEvent listener: campaign rules and
 /// settings persistence. Other world-load subscribers register their own callbacks.
 pub fn register_logic_world_loaded(events: &SimulationEventBus) {

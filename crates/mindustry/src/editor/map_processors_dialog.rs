@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/editor/MapProcessorsDialog.java
 // Source: core/src/mindustry/core/UI.java (showTextInput / showConfirm)
 use crate::{
+    arc::scene::ui::scroll_pane::ScrollPane,
     arc::scene::ui::text_field::{
         TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle,
     },
@@ -73,10 +74,8 @@ pub struct MapProcessorsDialog {
     search_text: String,
     in_game_editor: bool,
     mobile: bool,
-    scroll: f32,
-    scroll_x: f32,
-    pan_origin: Option<[f32; 2]>,
-    panning: bool,
+    scroll: ScrollPane,
+    table: Bounds,
     pressed: Option<Hit>,
 }
 
@@ -94,10 +93,8 @@ impl Default for MapProcessorsDialog {
             search_text: String::new(),
             in_game_editor: false,
             mobile: false,
-            scroll: 0.0,
-            scroll_x: 0.0,
-            pan_origin: None,
-            panning: false,
+            scroll: ScrollPane::default(),
+            table: Bounds::default(),
             pressed: None,
         }
     }
@@ -109,9 +106,9 @@ impl MapProcessorsDialog {
         self.page = Page::Main;
         self.in_game_editor = in_game_editor;
         self.mobile = mobile;
+        self.search.mobile = mobile;
         self.pressed = None;
-        self.pan_origin = None;
-        self.panning = false;
+        self.scroll.cancel();
         self.setup(rows);
     }
 
@@ -119,7 +116,6 @@ impl MapProcessorsDialog {
     /// or rebuild's refresh of the existing BuildingRef sequence.
     pub fn setup(&mut self, rows: Vec<MapProcessorRow>) {
         self.rows = rows;
-        self.clamp_scroll();
     }
 
     pub fn references(&self) -> Vec<BuildingRef> {
@@ -131,21 +127,18 @@ impl MapProcessorsDialog {
         if let Some(index) = self.rows.iter().position(|row| &row.building == building) {
             self.rows.remove(index);
         }
-        self.clamp_scroll();
     }
 
     pub fn hide(&mut self) {
         self.shown = false;
         self.pressed = None;
-        self.pan_origin = None;
-        self.panning = false;
+        self.scroll.cancel();
         self.search.set_focused(false);
         self.name.set_focused(false);
     }
 
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
-        self.clamp_scroll();
     }
 
     pub fn resume_pointer(&mut self, pointer: [f32; 2]) {
@@ -162,6 +155,7 @@ impl MapProcessorsDialog {
         self.search.set_focused(false);
         // UI.showTextInput creates a new field with def before applying maxLength.
         self.name = TextField::new(tag.unwrap_or(""), metrics);
+        self.name.mobile = self.mobile;
         self.name.max_length = LogicBlock::MAX_NAME_LENGTH;
         self.name.set_cursor_position(self.name.text_utf16().len());
         self.name.set_focused(true);
@@ -219,32 +213,38 @@ impl MapProcessorsDialog {
         (name_width + 8.0 + icon_count * 58.0) * self.frame.scale
     }
 
-    fn pane(&self) -> Bounds {
+    fn layout_processors(
+        &mut self,
+        rows: usize,
+        styles: &Styles,
+        assets: &impl MenuAssetSource,
+        delta: f32,
+    ) {
         let s = self.frame.scale;
-        let width = self.row_width().min(self.frame.width - 24.0 * s);
-        Bounds::new(
+        let content = [self.row_width(), rows as f32 * 58.0 * s];
+        self.scroll.set_style(styles.get("defaultPane"), assets, s);
+        self.scroll.act(delta);
+        let preferred = self.scroll.preferred_size(content);
+        let width = preferred[0].min(self.frame.width - 24.0 * s);
+        let top = self.search_bounds().y - 4.0 * s;
+        let height = preferred[1].min(top - 80.0 * s);
+        let pane = Bounds::new(
             (self.frame.width - width) / 2.0,
-            80.0 * s,
+            top - height,
             width,
-            self.search_bounds().y - 84.0 * s,
-        )
-    }
-
-    fn clamp_scroll(&mut self) {
-        let height = self.visible().len() as f32 * 58.0 * self.frame.scale;
-        self.scroll = self
-            .scroll
-            .clamp(0.0, (height - self.pane().height).max(0.0));
-        self.scroll_x = self
-            .scroll_x
-            .clamp(0.0, (self.row_width() - self.pane().width).max(0.0));
+            height,
+        );
+        let previous_max = self.scroll.max_y();
+        self.table = self.scroll.layout(pane, content);
+        if previous_max != self.scroll.max_y() {
+            self.scroll.set_scroll_y(self.scroll.scroll_y());
+        }
     }
 
     fn row_buttons(&self, position: usize, index: usize) -> Vec<(Hit, Bounds)> {
         let s = self.frame.scale;
-        let pane = self.pane();
-        let mut x = pane.x - self.scroll_x + 4.0 * s;
-        let y = pane.y + pane.height - (position as f32 * 58.0 + 54.0) * s + self.scroll;
+        let mut x = self.table.x + 4.0 * s;
+        let y = self.table.y + self.table.height - (position as f32 * 58.0 + 54.0) * s;
         let square = 50.0 * s;
         let mut buttons = vec![(Hit::Icon(index), Bounds::new(x, y, square, square))];
         x += 58.0 * s;
@@ -334,7 +334,7 @@ impl MapProcessorsDialog {
             .find(|(hit, bounds)| {
                 bounds.contains(x, y)
                     && (matches!(hit, Hit::Back | Hit::Add | Hit::Cancel | Hit::Confirm)
-                        || self.pane().contains(x, y))
+                        || self.scroll.area.contains(x, y))
             })
             .map(|(hit, _)| hit)
     }
@@ -348,9 +348,7 @@ impl MapProcessorsDialog {
         if !matches!(self.page, Page::Main) {
             return;
         }
-        let width = self.pane().width;
-        self.scroll_x += width.min(width * 0.9 / 4.0) * amount;
-        self.clamp_scroll();
+        self.scroll.wheel(amount, 0.0);
     }
 
     fn cancel(&mut self) {
@@ -405,18 +403,10 @@ impl MapProcessorsDialog {
         metrics: &impl TextMetrics,
     ) -> Vec<MapProcessorsCommand> {
         if let UiInput::PointerMoved { x, y } = &event {
-            let previous = self.frame.pointer;
             self.frame.pointer = [*x, *y];
-            if let Some(origin) = self.pan_origin {
-                // ElementGestureListener's default tap rectangle is 20 screen pixels.
-                if self.panning || (*x - origin[0]).abs() >= 20.0 || (*y - origin[1]).abs() >= 20.0
-                {
-                    self.panning = true;
-                    self.pressed = None;
-                    self.scroll_x -= *x - previous[0];
-                    self.scroll += *y - previous[1];
-                    self.clamp_scroll();
-                }
+            if matches!(self.page, Page::Main) && self.scroll.drag(self.frame.pointer) {
+                self.pressed = None;
+                return Vec::new();
             }
         }
         if matches!(event, UiInput::KeyEscape) {
@@ -478,21 +468,17 @@ impl MapProcessorsDialog {
         }
         match event {
             UiInput::PointerDown => {
+                if matches!(self.page, Page::Main) && self.scroll.press(self.frame.pointer, true) {
+                    self.pressed = None;
+                    return commands;
+                }
                 self.pressed = self.hit();
-                self.pan_origin = (matches!(self.page, Page::Main)
-                    && self
-                        .pane()
-                        .contains(self.frame.pointer[0], self.frame.pointer[1]))
-                .then_some(self.frame.pointer);
-                self.panning = false;
                 if self.pressed.is_some() {
                     self.search.set_focused(false);
                 }
             }
             UiInput::PointerUp => {
-                self.pan_origin = None;
-                if self.panning {
-                    self.panning = false;
+                if matches!(self.page, Page::Main) && self.scroll.release(self.frame.pointer) {
                     self.pressed = None;
                     return commands;
                 }
@@ -504,9 +490,7 @@ impl MapProcessorsDialog {
                 }
             }
             UiInput::Scroll { amount } if matches!(self.page, Page::Main) => {
-                let height = self.pane().height;
-                self.scroll += height.min(height * 0.9 / 4.0) * amount;
-                self.clamp_scroll();
+                self.scroll.wheel(0.0, amount);
             }
             _ => {}
         }
@@ -529,7 +513,8 @@ impl MapProcessorsDialog {
                     Hit::Back | Hit::Add => true,
                     Hit::Cancel | Hit::Confirm => false,
                     _ => self
-                        .pane()
+                        .scroll
+                        .area
                         .contains(self.frame.pointer[0], self.frame.pointer[1]),
                 },
                 _ => matches!(hit, Hit::Cancel | Hit::Confirm),
@@ -608,10 +593,10 @@ impl MapProcessorsDialog {
         styles: &Styles,
         metrics: &impl TextMetrics,
         assets: &impl MenuAssetSource,
+        delta: f32,
     ) {
         self.frame
             .background(list, bundle, styles, "@editor.worldprocessors");
-        self.clamp_scroll();
         let s = self.frame.scale;
         let search_bounds = self.search_bounds();
         self.search.scale = s;
@@ -632,7 +617,14 @@ impl MapProcessorsDialog {
             "zoom",
         );
 
-        let pane = self.pane();
+        let visible = self.visible();
+        self.layout_processors(
+            visible.len().max(usize::from(self.rows.is_empty())),
+            styles,
+            assets,
+            delta,
+        );
+        let pane = self.scroll.area;
         list.push_clip(pane.rect());
         if self.rows.is_empty() {
             list.color = WHITE;
@@ -645,7 +637,7 @@ impl MapProcessorsDialog {
                 FontKind::Default,
             );
         }
-        for (position, index) in self.visible().into_iter().enumerate() {
+        for (position, index) in visible.into_iter().enumerate() {
             let row = &self.rows[index];
             for (hit, bounds) in self.row_buttons(position, index) {
                 self.button_background(
@@ -697,6 +689,8 @@ impl MapProcessorsDialog {
             }
         }
         list.pop_clip();
+        self.scroll
+            .draw_bars(list, styles.get("defaultPane"), s, WHITE);
         self.footer_draw(list, bundle, styles, 0, "@back", "left");
         self.footer_draw(list, bundle, styles, 1, "@add", "add");
 

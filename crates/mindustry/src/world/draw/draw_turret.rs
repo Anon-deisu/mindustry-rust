@@ -278,7 +278,10 @@ impl DrawBehavior for DrawTurret {
             sprite(d, &r.region(&top), c.x, c.y, rotation);
         }
     }
-    fn load_block(&mut self, b: &mut Block) -> Result<(), String> {
+    fn load_block(&mut self, b: &mut Block, owner: super::DrawerOwner) -> Result<(), String> {
+        if owner != super::DrawerOwner::Turret {
+            return Err("This drawer can only be used on turrets.".into());
+        }
         for part in self
             .parts
             .iter_mut()

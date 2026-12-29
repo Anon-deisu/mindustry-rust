@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadConveyor.java
 use super::Payload;
 use crate::{
-    arc::math::{Mathf, Vec2},
+    arc::math::{Interp, Mathf, Vec2},
     world::{
         Block, BlockStore, Building, TILE_SIZE,
         meta::{BlockGroup, env},
@@ -31,19 +31,13 @@ impl PayloadConveyor {
         Self {
             move_time: 45.0,
             move_force: 201.0,
-            interp: |value| {
-                if value <= 0.5 {
-                    (value * 2.0).powi(5) / 2.0
-                } else {
-                    ((value - 1.0) * 2.0).powi(5) / 2.0 + 1.0
-                }
-            },
+            interp: |value| Interp::POW5.apply(value),
             payload_limit: 3.0,
             push_units: true,
         }
     }
     pub fn init(&mut self, block: &mut Block) {
-        block.clip_size = block.clip_size.max(block.size as f32 * TILE_SIZE * 2.1);
+        block.clip_size = Mathf::max(block.clip_size, block.size as f32 * TILE_SIZE * 2.1);
     }
 }
 pub struct PayloadConveyorState {
@@ -89,7 +83,7 @@ impl PayloadConveyorState {
         let mut movement = Vec2::ZERO;
         movement
             .trns(building.rotation as f32 * 90.0, delta * block.move_force)
-            .scl(1.0 / mass.max(201.0));
+            .scl(1.0 / Mathf::max(mass, 201.0));
         Some(movement)
     }
     pub fn cur_step(block: &PayloadConveyor, time: f32) -> i32 {
@@ -137,9 +131,9 @@ impl PayloadConveyorState {
         let fraction = self.fract(block);
         if self.item.is_some() {
             if self.animation > fraction {
-                self.animation += (0.8 - self.animation) * 0.15;
+                self.animation = Mathf::lerp(self.animation, 0.8, 0.15);
             }
-            self.animation = self.animation.max(fraction);
+            self.animation = Mathf::max(self.animation, fraction);
             let fraction = self.animation;
             let rotation = Mathf::slerp(
                 self.item_rotation,

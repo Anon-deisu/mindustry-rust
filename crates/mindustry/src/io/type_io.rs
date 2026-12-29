@@ -6,6 +6,8 @@ use crate::arc::{
     math::{Mathf, Vec2, geom::Point2},
 };
 use crate::ctype::{ContentRef, ContentType};
+use crate::entities::UnitRef;
+use crate::logic::LAccess;
 use crate::type_::{ItemStack, LiquidStack};
 use crate::world::{BuildingRef, Tile, TileRef, Tiles};
 use crate::{ContentId, EntityId, TeamId, TilePosition};
@@ -17,7 +19,7 @@ pub const MAX_SYNCED_PLANS: usize = 20;
 pub const MAX_PLAYER_PREVIEW_PLANS: i16 = 1000;
 
 #[derive(Clone, Debug)]
-pub enum Object<B = ContentRef, E = BuildingRef> {
+pub enum Object<B = ContentRef> {
     Null,
     Integer(i32),
     Long(i64),
@@ -33,23 +35,25 @@ pub enum Object<B = ContentRef, E = BuildingRef> {
     TechNode(ContentType, ContentId),
     Boolean(bool),
     Double(f64),
-    Building(E),
-    LAccess(i16),
+    Building(BuildingRef),
+    BuildingBox(TilePosition),
+    LAccess(LAccess),
     Bytes(Vec<u8>),
     Booleans(Vec<bool>),
-    Unit(EntityId),
+    Unit(UnitRef),
+    UnitBox(EntityId),
     Vec2Array(Vec<Vec2>),
     Vec2(Vec2),
     Team(TeamId),
     Ints(Vec<i32>),
-    Objects(Vec<Object<B, E>>),
+    Objects(Vec<Object<B>>),
     UnitCommand(u16),
 }
-/// Serialized Block ordinals and Building positions remain decoded wire values
-/// until the read boundary binds the current original objects once.
-pub type WireObject = Object<ContentId, TilePosition>;
+/// Decoded content ordinals and TypeIO boxes await the reader's mapping
+/// context. Only readObjectBoxed keeps boxes past the read boundary.
+pub type WireObject = Object<ContentId>;
 
-impl<B, E> Object<B, E> {
+impl<B> Object<B> {
     /// Rust strings cover well-formed UTF-16; the second representation retains
     /// Java strings containing unpaired surrogate code units without alteration.
     pub fn from_utf16(units: Vec<u16>) -> Self {
@@ -62,7 +66,7 @@ impl<B, E> Object<B, E> {
     /// Consumes a decoded value and binds each Block exactly once. Nested arrays
     /// move their other values unchanged; only actual content handles are cloned
     /// by callers that deliberately share an already resolved runtime object.
-    pub fn map_blocks<C>(self, bind: &mut impl FnMut(B) -> Option<C>) -> Object<C, E> {
+    pub fn map_blocks<C>(self, bind: &mut impl FnMut(B) -> Option<C>) -> Object<C> {
         match self {
             Self::Null => Object::Null,
             Self::Integer(value) => Object::Integer(value),
@@ -80,10 +84,12 @@ impl<B, E> Object<B, E> {
             Self::Boolean(value) => Object::Boolean(value),
             Self::Double(value) => Object::Double(value),
             Self::Building(value) => Object::Building(value),
+            Self::BuildingBox(value) => Object::BuildingBox(value),
             Self::LAccess(value) => Object::LAccess(value),
             Self::Bytes(value) => Object::Bytes(value),
             Self::Booleans(value) => Object::Booleans(value),
             Self::Unit(value) => Object::Unit(value),
+            Self::UnitBox(value) => Object::UnitBox(value),
             Self::Vec2Array(value) => Object::Vec2Array(value),
             Self::Vec2(value) => Object::Vec2(value),
             Self::Team(value) => Object::Team(value),
@@ -99,52 +105,12 @@ impl<B, E> Object<B, E> {
     }
 }
 
-impl<B, E> Object<B, E> {
-    /// Binds decoded Building positions once, preserving each already-bound
-    /// Block handle and moving the remaining values without an object copy.
-    pub fn map_buildings<F>(self, bind: &mut impl FnMut(E) -> Option<F>) -> Object<B, F> {
-        match self {
-            Self::Null => Object::Null,
-            Self::Integer(value) => Object::Integer(value),
-            Self::Long(value) => Object::Long(value),
-            Self::Float(value) => Object::Float(value),
-            Self::String(value) => Object::String(value),
-            Self::StringUtf16(value) => Object::StringUtf16(value),
-            Self::Block(value) => Object::Block(value),
-            Self::Content(kind, id) => Object::Content(kind, id),
-            Self::IntSeq(value) => Object::IntSeq(value),
-            Self::Point2(value) => Object::Point2(value),
-            Self::Point2Array(value) => Object::Point2Array(value),
-            Self::BlockTechNode(value) => Object::BlockTechNode(value),
-            Self::TechNode(kind, id) => Object::TechNode(kind, id),
-            Self::Boolean(value) => Object::Boolean(value),
-            Self::Double(value) => Object::Double(value),
-            Self::Building(value) => bind(value).map_or(Object::Null, Object::Building),
-            Self::LAccess(value) => Object::LAccess(value),
-            Self::Bytes(value) => Object::Bytes(value),
-            Self::Booleans(value) => Object::Booleans(value),
-            Self::Unit(value) => Object::Unit(value),
-            Self::Vec2Array(value) => Object::Vec2Array(value),
-            Self::Vec2(value) => Object::Vec2(value),
-            Self::Team(value) => Object::Team(value),
-            Self::Ints(value) => Object::Ints(value),
-            Self::Objects(values) => Object::Objects(
-                values
-                    .into_iter()
-                    .map(|value| value.map_buildings(bind))
-                    .collect(),
-            ),
-            Self::UnitCommand(value) => Object::UnitCommand(value),
-        }
-    }
-}
-
 impl WireObject {
     pub fn resolve_blocks(
         self,
         blocks: &crate::world::BlockStore,
         mut map_block: impl FnMut(ContentId) -> Option<ContentId>,
-    ) -> Object<ContentRef, TilePosition> {
+    ) -> Object {
         self.map_blocks(&mut |id| {
             map_block(id).and_then(|id| blocks.get(id as usize).map(|block| block.reference()))
         })
@@ -200,31 +166,40 @@ pub fn map_wire_content(
 /// Applies readObject's immediate entity lookup after decoding a non-boxed value.
 /// Logic memory uses boxed references and deliberately does not call this step.
 pub fn resolve_object_entities(
-    object: Object<ContentRef, TilePosition>,
+    mut object: Object,
     building: &impl Fn(TilePosition) -> Option<BuildingRef>,
-    unit_exists: &impl Fn(EntityId) -> bool,
+    unit: &impl Fn(EntityId) -> Option<UnitRef>,
 ) -> Object {
-    let mut object = object.map_buildings(&mut |position| building(position));
-    resolve_object_units(&mut object, unit_exists);
+    match &mut object {
+        Object::Objects(values) => {
+            for value in values {
+                unbox_entity(value, building, unit);
+            }
+        }
+        value => unbox_entity(value, building, unit),
+    }
     object
 }
 
-fn resolve_object_units(object: &mut Object, unit_exists: &impl Fn(EntityId) -> bool) {
+/// MemoryBlock.afterReadAll and LogicBlock.read unbox only the top-level object.
+pub(crate) fn unbox_entity(
+    object: &mut Object,
+    building: &impl Fn(TilePosition) -> Option<BuildingRef>,
+    unit: &impl Fn(EntityId) -> Option<UnitRef>,
+) {
     match object {
-        Object::Unit(id) if !unit_exists(*id) => *object = Object::Null,
-        Object::Objects(values) => {
-            for value in values {
-                resolve_object_units(value, unit_exists);
-            }
+        Object::BuildingBox(position) => {
+            *object = building(*position).map_or(Object::Null, Object::Building);
         }
+        Object::UnitBox(id) => *object = unit(*id).map_or(Object::Null, Object::Unit),
         _ => {}
     }
 }
 
 /// Resolves ContentLoader's live lookup. A TechNode tag dereferences an actual
 /// UnlockableContent.techNode; an invalid content reference is not a null node.
-pub fn resolve_object_content<E>(
-    object: &mut Object<ContentRef, E>,
+pub fn resolve_object_content(
+    object: &mut Object,
     registry: &crate::content::ContentRegistry,
     blocks: &crate::world::BlockStore,
     tech_node_exists: &impl Fn(crate::ctype::ContentKey) -> io::Result<bool>,
@@ -297,12 +272,8 @@ pub fn read_object_net<R: Read>(
     resolve_object_content(&mut object, registry, &world.blocks, tech_node_exists)?;
     Ok(resolve_object_entities(
         object,
-        &|position| {
-            world
-                .build_at(position)
-                .map(crate::world::Building::object_ref)
-        },
-        &|id| units.unit_ref(id).is_some(),
+        &|position| world.current_build_ref(position),
+        &|id| units.unit_ref(id),
     ))
 }
 
@@ -337,16 +308,6 @@ pub fn write_object<W: Write>(
     output: &mut Writes<W>,
     object: &Object,
     position: &impl Fn(&BuildingRef) -> TilePosition,
-) -> io::Result<()> {
-    write_object_with_buildings(output, object, position)
-}
-
-/// Building and BuildingBox share one wire layout. The caller supplies either
-/// the original object's current pos() or the boxed value's saved position.
-pub(crate) fn write_object_with_buildings<W: Write, E>(
-    output: &mut Writes<W>,
-    object: &Object<ContentRef, E>,
-    position: &impl Fn(&E) -> TilePosition,
 ) -> io::Result<()> {
     match object {
         Object::Null => output.write_u8(0),
@@ -417,9 +378,13 @@ pub(crate) fn write_object_with_buildings<W: Write, E>(
             output.write_u8(12)?;
             output.write_i32(position(reference))
         }
-        Object::LAccess(id) => {
+        Object::BuildingBox(saved) => {
+            output.write_u8(12)?;
+            output.write_i32(*saved)
+        }
+        Object::LAccess(access) => {
             output.write_u8(13)?;
-            output.write_i16(*id)
+            output.write_i16(*access as i16)
         }
         Object::Bytes(bytes) => {
             limit(bytes.len(), MAX_BYTE_ARRAY_SIZE)?;
@@ -436,7 +401,11 @@ pub(crate) fn write_object_with_buildings<W: Write, E>(
             }
             Ok(())
         }
-        Object::Unit(id) => {
+        Object::Unit(reference) => {
+            output.write_u8(17)?;
+            output.write_i32(reference.current_id())
+        }
+        Object::UnitBox(id) => {
             output.write_u8(17)?;
             output.write_i32(*id)
         }
@@ -467,7 +436,7 @@ pub(crate) fn write_object_with_buildings<W: Write, E>(
             output.write_u8(22)?;
             output.write_i32(values.len() as i32)?;
             for value in values {
-                write_object_with_buildings(output, value, position)?;
+                write_object(output, value, position)?;
             }
             Ok(())
         }
@@ -575,8 +544,13 @@ fn read_object_type_mapped<R: Read>(
         }
         10 => Object::Boolean(input.read_bool()?),
         11 => Object::Double(input.read_f64()?),
-        12 => Object::Building(input.read_i32()?),
-        13 => Object::LAccess(input.read_i16()?),
+        12 => Object::BuildingBox(input.read_i32()?),
+        13 => {
+            let ordinal = input.read_i16()?;
+            Object::LAccess(*LAccess::ALL.get(ordinal as usize).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("Unknown LAccess: {ordinal}"))
+            })?)
+        }
         14 => {
             array_allowed(allow_arrays)?;
             let length = array_length(input.read_i32()?)?;
@@ -597,7 +571,7 @@ fn read_object_type_mapped<R: Read>(
                     .collect::<io::Result<_>>()?,
             )
         }
-        17 => Object::Unit(input.read_i32()?),
+        17 => Object::UnitBox(input.read_i32()?),
         18 => {
             array_allowed(allow_arrays)?;
             let length = array_length(input.read_i16()? as i32)?;
@@ -1008,12 +982,8 @@ pub fn read_plan<R: Read>(
         map_wire_content(&mut config, &|kind, id| header.map_id(registry, kind, id));
         let config = resolve_object_entities(
             config.resolve_blocks(&world.blocks, Some),
-            &|position| {
-                world
-                    .build_at(position)
-                    .map(crate::world::Building::object_ref)
-            },
-            &|id| units.unit_ref(id).is_some(),
+            &|position| world.current_build_ref(position),
+            &|id| units.unit_ref(id),
         );
         let config = (has_config && !matches!(config, Object::Null)).then_some(Rc::new(config));
         match block {
@@ -1189,12 +1159,7 @@ pub fn read_client_plans<R: Read>(
             ));
         }
         let mut config = read_object_type(input, kind, false, false)?
-            .resolve_blocks(&world.blocks, Some)
-            .map_buildings(&mut |position| {
-                world
-                    .build_at(position)
-                    .map(crate::world::Building::object_ref)
-            });
+            .resolve_blocks(&world.blocks, Some);
         if let Object::Content(kind, id) = config {
             if id < 0 || id as usize >= registry.count(kind) {
                 config = Object::Null;
@@ -1353,9 +1318,9 @@ mod plan_tests {
             entries: vec![],
             mapped: None,
         };
-        let (loaded, _) = with_test_services(&registry, |services| {
+        let loaded = with_test_services(&registry, |services| {
             with_entity_reader(&mut logic, &registry, &header, services, |reader| {
-                reader.read_unit(&mut save.as_slice(), 3, 8)
+                reader.read_unit(&mut save.as_slice(), 3, Some(8))
             })
         })?;
         let receive = |logic: &mut Logic, mut packet: &[u8], local| {
@@ -1364,6 +1329,7 @@ mod plan_tests {
             })
         };
         receive(&mut logic, &sync, local_player)?;
+        let loaded = logic.units.resolve_ref(&logic.world, &loaded, None);
         for queue in [&loaded.plans, &logic.units.units[&7].plans] {
             let plans = queue.as_option().unwrap();
             assert_eq!(plans.len(), 3);

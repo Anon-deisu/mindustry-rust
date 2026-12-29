@@ -1,38 +1,45 @@
 // Source: Arc/arc-core/src/arc/scene/ui/TextField.java (clipboard and keyboard commands)
 // Source: Arc/backends/backend-sdl/src/arc/backend/sdl/SdlInput.java (native text events)
+// Source: Arc/backends/backend-android/src/arc/backend/android/AndroidInput.java
+// Source: Arc/backends/backend-robovm/src/arc/backend/robovm/IOSInput.java
+// Source: core/src/mindustry/core/Control.java (setCatch)
 //! Single native host for Arc text commands. Windows clipboard text stays UTF-16.
 
-use mindustry::arc::scene::ui::text_field::{TextFieldKey, TextModifiers};
+use crate::client_window::ApplicationEventLoop;
 use mindustry::{
-    arc::scene::ui::text_field::{TextFieldCommand, TextFieldInput},
+    arc::{
+        scene::ui::text_field::{TextFieldCommand, TextFieldInput, TextFieldKey, TextModifiers},
+        util::Time,
+    },
+    input::{Binding, BindingValue, Key},
     ui::UiInput,
 };
-use std::{error::Error, sync::OnceLock, time::Instant};
-use winit::keyboard::KeyCode;
+use std::error::Error;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+use std::io;
 
 pub(super) fn text_clock_millis() -> u64 {
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+    Time::nanos_to_millis(Time::nanos()) as u64
 }
 
-pub(super) fn text_key(code: KeyCode) -> Option<TextFieldKey> {
-    Some(match code {
-        KeyCode::ArrowLeft => TextFieldKey::Left,
-        KeyCode::ArrowRight => TextFieldKey::Right,
-        KeyCode::ArrowUp => TextFieldKey::Up,
-        KeyCode::ArrowDown => TextFieldKey::Down,
-        KeyCode::Home => TextFieldKey::Home,
-        KeyCode::End => TextFieldKey::End,
-        KeyCode::Backspace => TextFieldKey::Backspace,
-        KeyCode::Delete => TextFieldKey::Delete,
-        KeyCode::Enter | KeyCode::NumpadEnter => TextFieldKey::Enter,
-        KeyCode::Tab => TextFieldKey::Tab,
-        KeyCode::Insert => TextFieldKey::Insert,
-        KeyCode::KeyA => TextFieldKey::A,
-        KeyCode::KeyC => TextFieldKey::C,
-        KeyCode::KeyV => TextFieldKey::V,
-        KeyCode::KeyX => TextFieldKey::X,
-        KeyCode::KeyZ => TextFieldKey::Z,
+fn text_key(key: Key) -> Option<TextFieldKey> {
+    Some(match key {
+        Key::Left => TextFieldKey::Left,
+        Key::Right => TextFieldKey::Right,
+        Key::Up => TextFieldKey::Up,
+        Key::Down => TextFieldKey::Down,
+        Key::Home => TextFieldKey::Home,
+        Key::End => TextFieldKey::End,
+        Key::Backspace => TextFieldKey::Backspace,
+        Key::Del | Key::ForwardDel => TextFieldKey::Delete,
+        Key::Enter => TextFieldKey::Enter,
+        Key::Tab => TextFieldKey::Tab,
+        Key::Insert => TextFieldKey::Insert,
+        Key::A => TextFieldKey::A,
+        Key::C => TextFieldKey::C,
+        Key::V => TextFieldKey::V,
+        Key::X => TextFieldKey::X,
+        Key::Z => TextFieldKey::Z,
         _ => return None,
     })
 }
@@ -48,16 +55,233 @@ pub enum NativeTextDispatch {
 }
 
 impl super::Application {
+    /// One Arc keyboard recipient for the desktop event loop and mobile hosts.
+    /// Only the platform wrapper translates physical key codes.
+    pub(super) fn key_event(
+        &mut self,
+        key: Option<Key>,
+        down: bool,
+        repeat: bool,
+        text: Option<&str>,
+        event_loop: &dyn ApplicationEventLoop,
+    ) {
+        if down && self.ui.wants_key_capture() {
+            if !repeat && let Some(key) = key {
+                self.ui_input(UiInput::KeyBindingEvent(key), event_loop);
+            }
+            return;
+        }
+        if let Some(key) = key {
+            if !down {
+                self.input.key_up(key);
+            } else if !repeat {
+                self.input.key_down(key);
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                self.fullscreen_key_pressed(key, event_loop);
+            }
+        }
+        if down
+            && key.is_some_and(|key| {
+                self.console_action_key(key)
+                    || (!self.ui.has_dialog()
+                        && !self.ui.menu.visible
+                        && self.ui.chat.action_key(key, &self.bindings))
+            })
+        {
+            return;
+        }
+        if down && !repeat && key.is_some_and(|key| self.game_menu_pressed(key, event_loop)) {
+            return;
+        }
+        let field_focus = self.native_text_focus();
+        if !field_focus
+            && down
+            && !repeat
+            && self.ui.content_info.shown
+            && let Some(key) = key
+            && self.bindings.get(Binding::BlockInfo) == BindingValue::Key(key)
+        {
+            self.ui_input(UiInput::KeyBindingEvent(key), event_loop);
+            return;
+        }
+        if !field_focus && down && !repeat && key.is_some_and(|key| self.campaign_dialog_key(key)) {
+            return;
+        }
+        let modifiers = self.text_modifiers();
+        if self.ui.editor.shown && !repeat && matches!(key, Some(Key::ShiftLeft | Key::AltLeft)) {
+            let held = self.input.pressed(Key::ShiftLeft) || self.input.pressed(Key::AltLeft);
+            if !held || (!field_focus && self.ui.editor_selection_active()) {
+                self.ui.editor.set_pick_shortcut(held);
+            }
+        }
+        let edit_key = key.and_then(text_key);
+        if !field_focus
+            && self.ui.editor.objectives.accepts_shortcuts()
+            && !self.ui.logic_dialog.shown
+            && down
+            && !repeat
+            && (modifiers.control || modifiers.command)
+            && let Some(key @ (TextFieldKey::C | TextFieldKey::V)) = edit_key
+        {
+            self.ui_input(
+                UiInput::TextField(TextFieldInput::KeyDown { key, modifiers }),
+                event_loop,
+            );
+            return;
+        }
+
+        // Android and UIKit also send an Arc keyTyped control character.
+        // Dispatch the edit only there, including IME-only delete and return.
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if down
+            && matches!(
+                edit_key,
+                Some(
+                    TextFieldKey::Backspace
+                        | TextFieldKey::Delete
+                        | TextFieldKey::Enter
+                        | TextFieldKey::Tab
+                )
+            )
+        {
+            return;
+        }
+
+        if field_focus {
+            self.ui_input(
+                UiInput::TextField(TextFieldInput::Modifiers(modifiers)),
+                event_loop,
+            );
+            self.ui_input(
+                UiInput::TextField(TextFieldInput::Tick {
+                    now_millis: text_clock_millis(),
+                }),
+                event_loop,
+            );
+            if let Some(key) = edit_key {
+                if !down {
+                    self.ui_input(UiInput::TextField(TextFieldInput::KeyUp(key)), event_loop);
+                } else if !repeat
+                    || matches!(
+                        key,
+                        TextFieldKey::Backspace
+                            | TextFieldKey::Delete
+                            | TextFieldKey::Enter
+                            | TextFieldKey::Tab
+                    )
+                {
+                    self.ui_input(
+                        UiInput::TextField(TextFieldInput::KeyDown { key, modifiers }),
+                        event_loop,
+                    );
+                }
+                // Printable letters still arrive through the text event below.
+                if !matches!(
+                    key,
+                    TextFieldKey::A
+                        | TextFieldKey::C
+                        | TextFieldKey::V
+                        | TextFieldKey::X
+                        | TextFieldKey::Z
+                ) {
+                    return;
+                }
+            } else if !down {
+                self.ui_input(UiInput::TextField(TextFieldInput::KeyUpOther), event_loop);
+            }
+        }
+        if down {
+            if key == Some(Key::Backspace) && !field_focus {
+                self.ui_input(UiInput::KeyBackspace, event_loop);
+            }
+            if (!modifiers.control || modifiers.alt)
+                && !(cfg!(target_os = "macos") && modifiers.command)
+                && let Some(text) = text
+            {
+                let text: String = text.chars().filter(|ch| !ch.is_control()).collect();
+                if !text.is_empty() {
+                    self.ui_input(UiInput::Text(text), event_loop);
+                }
+            }
+        }
+        if !down || repeat || (field_focus && edit_key.is_some()) {
+            return;
+        }
+        let Some(key) = key else { return };
+        // MapEditorDialog.doInput() reads these shortcuts before the scene's
+        // generic navigation keys, using the same live Ctrl/Shift state.
+        if self.ui.editor.shown
+            && !self.ui.editor.menu_shown
+            && !self.ui.editor.has_keyboard_focus()
+            && !field_focus
+            && matches!(
+                key,
+                Key::V | Key::I | Key::L | Key::B | Key::E | Key::G | Key::R | Key::Z
+                | Key::Y | Key::S | Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4
+                | Key::Num5 | Key::Num6 | Key::Num7 | Key::Num8 | Key::Num9
+            )
+        {
+            self.ui_input(
+                UiInput::EditorKey {
+                    key,
+                    control: modifiers.control || modifiers.command,
+                    shift: modifiers.shift,
+                },
+                event_loop,
+            );
+        }
+        let event = match key {
+            Key::Escape | Key::Back
+                if self.logic.state.is_menu()
+                    || self.ui.has_dialog()
+                    || self.ui.hud.editor_blocks.focused_text_field_id().is_some() =>
+            {
+                UiInput::KeyEscape
+            }
+            Key::Enter if modifiers.shift => UiInput::KeyShiftEnter,
+            Key::Enter => UiInput::KeyEnter,
+            Key::Left => UiInput::KeyLeft,
+            Key::Right => UiInput::KeyRight,
+            Key::Home => UiInput::KeyHome,
+            Key::End => UiInput::KeyEnd,
+            Key::Del | Key::ForwardDel => UiInput::KeyDelete,
+            Key::A if modifiers.control => UiInput::SelectAll,
+            Key::Up => UiInput::KeyUp,
+            Key::Down => UiInput::KeyDown,
+            Key::Tab => UiInput::KeyTab,
+            Key::F5 => UiInput::KeyF5,
+            _ => return,
+        };
+        self.ui_input(event, event_loop);
+    }
+
+    pub(super) fn commit_text(&mut self, text: String, event_loop: &dyn ApplicationEventLoop) {
+        let event = if self.native_text_focus() {
+            UiInput::TextField(TextFieldInput::ImeCommit(text))
+        } else {
+            UiInput::Text(text)
+        };
+        self.ui_input(event, event_loop);
+    }
+
     pub(super) fn sync_native_text_focus(&mut self) {
         let focused = self.native_text_field_id();
         if focused != self.native_text_focused_field {
             if let Some(old) = self.native_text_focused_field {
                 self.ui.menus.cancel_native_repeat(old);
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                if let Some((_, dialog)) = &mut self.workshop.dialog {
+                    dialog.cancel_native_repeat(old);
+                }
                 self.ui.load_dialog.cancel_native_repeat(old);
                 self.ui.save_dialog.cancel_native_repeat(old);
+                if let Some(chooser) = &mut self.ui.file_chooser {
+                    chooser.cancel_native_repeat(old);
+                }
                 self.ui.host.cancel_native_repeat(old);
                 self.ui.join.cancel_native_repeat(old);
                 self.ui.database.cancel_native_repeat(old);
+                self.ui.schematics.cancel_native_repeat(old);
                 self.ui.planet_dialog.cancel_native_repeat(old);
                 self.ui.mod_browser.cancel_native_repeat(old);
                 self.ui.mods.cancel_native_repeat(old);
@@ -74,8 +298,10 @@ impl super::Application {
                 self.ui.editor.resize_dialog.cancel_native_repeat(old);
                 self.ui.editor.processors.cancel_native_repeat(old);
                 self.ui.editor.info.cancel_native_repeat(old);
+                self.ui.cancel_banned_repeat(old);
                 self.ui.editor.cancel_native_repeat(old);
                 self.ui.hud.editor_blocks.cancel_native_repeat(old);
+                self.ui.chat.cancel_native_repeat(old);
             }
             self.native
                 .as_ref()
@@ -92,8 +318,18 @@ impl super::Application {
     }
 
     fn native_text_field_id(&self) -> Option<u64> {
+        if self.ui.loading.cancel_focused() {
+            return None;
+        }
         self.native_dialog_text_field_id()
-            .or_else(|| self.console.focused_text_field_id())
+            .or_else(|| self.ui.menu.console.borrow().focused_text_field_id())
+            .or_else(|| {
+                if self.ui.has_dialog() || self.ui.menu.visible {
+                    None
+                } else {
+                    self.ui.chat.focused_text_field_id()
+                }
+            })
     }
 
     pub(super) fn native_dialog_text_field_id(&self) -> Option<u64> {
@@ -101,8 +337,15 @@ impl super::Application {
         if ui.loading.captures_input() || ui.error_message.shown() || ui.settings.confirming_scale() {
             return None;
         }
+        if let Some(chooser) = &ui.file_chooser {
+            return chooser.focused_text_field_id();
+        }
         if ui.menus.shown() {
             return ui.menus.focused_text_field_id();
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some((_, dialog)) = &self.workshop.dialog {
+            return dialog.focused_text_field_id();
         }
         if ui.controls.shown {
             return ui.controls.focused_text_field_id();
@@ -161,9 +404,6 @@ impl super::Application {
         if ui.mods.shown {
             return ui.mods.focused_text_field_id();
         }
-        if ui.wave_info.shown {
-            return ui.wave_info.focused_text_field_id();
-        }
         if ui.research_dialog.shown
             || ui.planet_dialog.loadouts.shown
             || ui.planet_dialog.campaign_rules.shown
@@ -173,8 +413,17 @@ impl super::Application {
         if ui.planet_dialog.shown {
             return ui.planet_dialog.focused_text_field_id();
         }
+        if ui.schematics.shown {
+            return ui.schematics.focused_text_field_id();
+        }
+        if ui.wave_info.shown {
+            return ui.wave_info.focused_text_field_id();
+        }
         if ui.editor_maps.shown() {
             return ui.editor_maps.focused_text_field_id();
+        }
+        if let Some(dialog) = ui.active_banned_content() {
+            return dialog.focused_text_field_id();
         }
         if ui.editor.shown && ui.editor.info.shown {
             return ui.editor.info.focused_text_field_id();
@@ -201,18 +450,17 @@ impl super::Application {
     }
 
     pub(super) fn text_modifiers(&self) -> TextModifiers {
-        use mindustry::input::Key;
         TextModifiers {
-            control: self.native_text_modifiers.control_key()
+            control: self.native_text_modifiers.control
                 || self.input.pressed(Key::ControlLeft)
                 || self.input.pressed(Key::ControlRight),
-            shift: self.native_text_modifiers.shift_key()
+            shift: self.native_text_modifiers.shift
                 || self.input.pressed(Key::ShiftLeft)
                 || self.input.pressed(Key::ShiftRight),
-            alt: self.native_text_modifiers.alt_key()
+            alt: self.native_text_modifiers.alt
                 || self.input.pressed(Key::AltLeft)
                 || self.input.pressed(Key::AltRight),
-            command: self.native_text_modifiers.super_key(),
+            command: self.native_text_modifiers.command,
         }
     }
 
@@ -285,14 +533,61 @@ impl super::Application {
 
     #[cfg(not(target_os = "windows"))]
     fn read_text_clipboard(&mut self) -> Result<Option<Vec<u16>>, Box<dyn Error>> {
-        if self.clipboard.is_none() {
-            self.clipboard = Some(arboard::Clipboard::new()?);
+        Ok(self.clipboard_text()?.map(|text| text.encode_utf16().collect()))
+    }
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+impl super::Application {
+    pub(super) fn mobile_catch_key(&self, key: Key) -> bool {
+        key == Key::Back
+    }
+
+    pub(super) fn mobile_key(&mut self, key: Key, down: bool) -> io::Result<()> {
+        let window = self.native.as_ref().unwrap().window.clone();
+        self.key_event(Some(key), down, false, None, window.as_ref());
+        self.mobile_input_result()
+    }
+
+    pub(super) fn mobile_text(&mut self, text: &str) -> io::Result<()> {
+        let window = self.native.as_ref().unwrap().window.clone();
+        let modifiers = self.text_modifiers();
+        let (key, event) = match text {
+            "\u{8}" => (TextFieldKey::Backspace, UiInput::KeyBackspace),
+            "\u{7f}" => (TextFieldKey::Delete, UiInput::KeyDelete),
+            "\r" | "\n" if modifiers.shift => (TextFieldKey::Enter, UiInput::KeyShiftEnter),
+            "\r" | "\n" => (TextFieldKey::Enter, UiInput::KeyEnter),
+            "\t" => (TextFieldKey::Tab, UiInput::KeyTab),
+            _ => {
+                if !modifiers.control || modifiers.alt {
+                    self.commit_text(text.to_owned(), window.as_ref());
+                }
+                return self.mobile_input_result();
+            }
+        };
+        let event = if self.native_text_focus() {
+            UiInput::TextField(TextFieldInput::KeyDown { key, modifiers })
+        } else {
+            event
+        };
+        self.ui_input(event, window.as_ref());
+        self.mobile_input_result()
+    }
+
+    fn mobile_input_result(&self) -> io::Result<()> {
+        match &self.error {
+            Some(crash) => Err(io::Error::other(crash.clone())),
+            None => Ok(()),
         }
-        match self.clipboard.as_mut().unwrap().get_text() {
-            Ok(text) => Ok(Some(text.encode_utf16().collect())),
-            Err(arboard::Error::ContentNotAvailable) => Ok(None),
-            Err(error) => Err(error.into()),
-        }
+    }
+
+    pub(super) fn copy_text(&mut self, text: &str) -> Result<(), Box<dyn Error>> {
+        self.platform.write_clipboard(text)?;
+        Ok(())
+    }
+
+    pub(super) fn clipboard_text(&mut self) -> Result<Option<String>, Box<dyn Error>> {
+        Ok(self.platform.read_clipboard()?)
     }
 }
 

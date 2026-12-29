@@ -6,7 +6,7 @@
 
 use super::{Renderer, Texture};
 use crate::{Application, planet_gpu::Target};
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use mindustry::{
     arc::{events::EventListener, math::Mathf},
     core::{
@@ -189,7 +189,7 @@ impl Renderer {
                 params.view_h = side as i32;
                 params.always_draw_atmosphere = true;
                 params.draw_ui = false;
-                let scene = renderer.scene(params, planets, seconds, global_time, size, true);
+                let scene = renderer.scene(params, planets, seconds, global_time, screen, true);
                 target.bind(&self.gl, size)?;
                 unsafe {
                     self.gl.disable(glow::SCISSOR_TEST);
@@ -227,6 +227,11 @@ enum RenderCall<'a> {
 }
 
 impl Application {
+    pub(crate) fn install_console_cubemap_loader(&self, hub: &mindustry::modding::script_host::HostEventHub) {
+        let renderer = &self.native.as_ref().unwrap().renderer;
+        crate::planet_gpu::install_cubemap_loader(hub, &renderer.gl, self.file_tree.clone());
+    }
+
     fn script_render(
         &mut self,
         call: RenderCall<'_>,
@@ -322,6 +327,9 @@ impl Application {
     ) -> Result<(), Box<dyn Error>> {
         self.universe_event(Trigger::UniverseDrawBegin, scene)?;
         let renderer = &mut self.native.as_mut().unwrap().renderer;
+        if let Some(map) = self.scripts.as_ref().and_then(|s| s.event_hub().take_skybox_change()) {
+            renderer.planets.skybox.set_cubemap(map);
+        }
         renderer.sync_planet_meshes(&mut self.planet_renderer)?;
         renderer.planets.begin_universe(&renderer.gl, scene)?;
         self.universe_event(Trigger::UniverseDraw, scene)?;

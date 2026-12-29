@@ -34,7 +34,11 @@ impl Default for DrawPlasma {
     }
 }
 impl DrawBehavior for DrawPlasma {
-    fn load_block(&mut self, block: &mut crate::world::Block) -> Result<(), String> {
+    fn load_block(
+        &mut self,
+        block: &mut crate::world::Block,
+        _: super::DrawerOwner,
+    ) -> Result<(), String> {
         block.emit_light = true;
         Ok(())
     }
@@ -46,15 +50,14 @@ impl DrawBehavior for DrawPlasma {
                 + Mathf::absin(c.world.time, 2.0 + i as f32, 5.0 - i as f32 * 0.5);
             d.color = self.plasma1;
             d.color.lerp(self.plasma2, i as f32 / self.plasmas as f32);
-            d.color.a = (0.3
-                + Mathf::absin(c.world.time, 2.0 + i as f32 * 2.0, 0.3 + i as f32 * 0.05))
-                * c.warmup;
-            d.sprite(
+            d.alpha(
+                (0.3 + Mathf::absin(c.world.time, 2.0 + i as f32 * 2.0, 0.3 + i as f32 * 0.05))
+                    * c.warmup,
+            );
+            d.sprite_sized(
                 &region.name,
-                c.building.x + self.x,
-                c.building.y + self.y,
-                radius,
-                radius,
+                [c.building.x + self.x, c.building.y + self.y],
+                [radius; 2],
                 c.total_progress * (12.0 + i as f32 * 6.0),
             );
         }

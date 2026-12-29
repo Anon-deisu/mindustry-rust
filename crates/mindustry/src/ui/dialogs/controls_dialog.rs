@@ -3,13 +3,12 @@
 //! Commands mutate the canonical KeyBindings owner, which persists Arc keybind settings and then
 //! acknowledges the operation. Keyboard, mouse, and wheel capture use the backend's actual Key.
 
-use std::time::{Duration, Instant};
-
 use super::{network_widgets::DialogFrame, settings_menu_dialog::SettingsScroll};
 use crate::{
     arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldInput, TextFieldStyle},
+    arc::util::strings::capitalize,
     graphics::draw::{DrawList, FontKind, align},
-    input::binding::{Binding, BindingValue, Key, KeyBindings},
+    input::binding::{Binding, BindingValue, Key, KeyBind, KeyBindings},
     ui::{
         Bundle, Styles, UiAction, UiInput,
         element::{Bounds, TextMetrics, WHITE, rgba},
@@ -24,24 +23,25 @@ const MODAL_ACCEPT: usize = usize::MAX;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlsCommand {
     SetBinding {
-        binding: Binding,
+        binding: usize,
         value: BindingValue,
     },
-    ResetBinding(Binding),
+    SaveBinding(usize),
+    ResetBinding(usize),
     ResetBindings,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Capture {
-    binding: Binding,
+    binding: usize,
     axis: bool,
     min: Option<Key>,
 }
 
 #[derive(Clone, Copy)]
 enum Row {
-    Category(&'static str),
-    Binding(Binding),
+    Category(usize),
+    Binding(usize),
     Reset,
 }
 
@@ -64,7 +64,6 @@ pub struct ControlsDialog {
     frame: DialogFrame,
     scroll: SettingsScroll,
     search_field: TextField,
-    last_search_click: Option<(Instant, u32)>,
     capture: Option<Capture>,
 }
 
@@ -79,7 +78,6 @@ impl Default for ControlsDialog {
             frame: DialogFrame::default(),
             scroll: SettingsScroll::default(),
             search_field: TextField::default(),
-            last_search_click: None,
             capture: None,
         }
     }
@@ -95,7 +93,6 @@ impl ControlsDialog {
         self.search.clear();
         self.search_field = TextField::default();
         self.search_field.set_focused(true);
-        self.last_search_click = None;
         self.scroll = SettingsScroll::default();
         self.capture = None;
         self.error = None;
@@ -158,27 +155,28 @@ impl ControlsDialog {
         vec![command]
     }
 
-    fn name<'a>(binding: Binding, bundle: &'a Bundle) -> &'a str {
-        bundle
-            .get(&format!("keybind.{}.name", binding.name()))
-            .unwrap_or(binding.name())
+    fn name(binding: &KeyBind, bundle: &Bundle) -> String {
+        bundle.get(&format!("keybind.{}.name", binding.name))
+            .map_or_else(|| capitalize(&binding.name), str::to_owned)
     }
 
-    fn rows(&self, bundle: &Bundle) -> Vec<Row> {
+    fn rows(&self, bundle: &Bundle, bindings: &[KeyBind]) -> Vec<Row> {
         let mut rows = Vec::new();
         let search = self.search.to_lowercase();
         let mut category = None;
-        for binding in Binding::ALL {
-            if !search.is_empty() && !Self::name(binding, bundle).to_lowercase().contains(&search) {
+        for (id, binding) in bindings.iter().enumerate() {
+            if !search.is_empty() && !bundle.get(&format!("keybind.{}.name", binding.name))
+                .unwrap_or(&binding.name).to_lowercase().contains(&search)
+            {
                 continue;
             }
-            if let Some(next) = binding.category() {
+            if let Some(next) = binding.category.as_deref() {
                 if category != Some(next) {
-                    rows.push(Row::Category(next));
+                    rows.push(Row::Category(id));
                     category = Some(next);
                 }
             }
-            rows.push(Row::Binding(binding));
+            rows.push(Row::Binding(id));
         }
         rows.push(Row::Reset);
         rows
@@ -266,7 +264,7 @@ impl ControlsDialog {
         )
     }
 
-    fn hit(&self, rows: &[Row], bindings: &KeyBindings) -> Option<usize> {
+    fn hit(&self, rows: &[Row], bindings: &[KeyBind]) -> Option<usize> {
         if self.pending.is_some() {
             return None;
         }
@@ -281,10 +279,7 @@ impl ControlsDialog {
                 (MODAL_ACCEPT, self.modal_button(1, 2), true),
             ]);
         }
-        if let Some(id) = self.frame.hits([
-            (0, self.back(), true),
-            (1, self.search_bounds(), true),
-        ]) {
+        if let Some(id) = self.frame.hits([(0, self.back(), true)]) {
             return Some(id);
         }
         if !self
@@ -303,7 +298,7 @@ impl ControlsDialog {
                         (
                             11 + index * 2,
                             self.binding_button(b, true),
-                            *binding != Binding::Menu && !bindings.is_default(*binding),
+                            *binding != Binding::Menu as usize && !bindings[*binding].is_default(),
                         ),
                     ]) {
                         return Some(id);
@@ -350,7 +345,8 @@ impl ControlsDialog {
             } else {
                 capture.min = Some(key);
                 self.capture = Some(capture);
-                return Vec::new();
+                // KeybindDialog saves the current value before asking for max.
+                return self.dispatch(ControlsCommand::SaveBinding(capture.binding));
             }
         } else {
             BindingValue::Key(key)
@@ -365,21 +361,10 @@ impl ControlsDialog {
         &mut self,
         id: usize,
         rows: &[Row],
-        metrics: &impl TextMetrics,
+        bindings: &[KeyBind],
     ) -> Vec<ControlsCommand> {
         match id {
             0 => self.shown = false,
-            1 => {
-                // Arc ClickListener counts taps on the same field within 0.4 seconds.
-                let now = Instant::now();
-                let count = match self.last_search_click {
-                    Some((last, count)) if now - last <= Duration::from_millis(400) => count + 1,
-                    _ => 1,
-                };
-                self.last_search_click = Some((now, count));
-                self.search_field
-                    .text_input(&TextFieldInput::PointerClick { count }, metrics);
-            }
             3 => return self.dispatch(ControlsCommand::ResetBindings),
             MODAL_CANCEL => self.capture = None,
             MODAL_ACCEPT if self.error.is_some() => self.error = None,
@@ -398,7 +383,7 @@ impl ControlsDialog {
                 }
                 self.capture = Some(Capture {
                     binding,
-                    axis: binding.is_axis(),
+                    axis: bindings[binding].axis,
                     min: None,
                 });
             }
@@ -429,7 +414,7 @@ impl ControlsDialog {
             if response.changed {
                 // KeybindDialog filters committed changes, not the IME candidate.
                 self.search = String::from_utf16_lossy(self.search_field.text_utf16());
-                let content = self.content_height(&self.rows(bundle));
+                let content = self.content_height(&self.rows(bundle, &bindings.all()));
                 self.scroll.resize(self.pane(), content);
             }
             for command in response.commands {
@@ -443,7 +428,7 @@ impl ControlsDialog {
             }
         }
         actions.extend(
-            self.input_bindings(input, bindings, bundle, metrics)
+            self.input_bindings(input, bindings, bundle)
                 .into_iter()
                 .map(UiAction::ControlsCommand),
         );
@@ -455,9 +440,9 @@ impl ControlsDialog {
         input: UiInput,
         bindings: &KeyBindings,
         bundle: &Bundle,
-        metrics: &impl TextMetrics,
     ) -> Vec<ControlsCommand> {
-        let rows = self.rows(bundle);
+        let entries = bindings.all();
+        let rows = self.rows(bundle, &entries);
         let pane = self.pane();
         let content = self.content_height(&rows);
         let active = self.search_active();
@@ -479,7 +464,7 @@ impl ControlsDialog {
                 }
             }
             UiInput::PointerDown => {
-                self.frame.pressed = self.hit(&rows, bindings);
+                self.frame.pressed = self.hit(&rows, &entries);
                 if active && self.scroll.press(self.frame.pointer, pane, content, self.frame.scale) {
                     self.frame.pressed = None;
                 } else if self.capture.is_some() && self.frame.pressed.is_none() {
@@ -489,8 +474,8 @@ impl ControlsDialog {
             UiInput::PointerUp => {
                 self.scroll.release();
                 let pressed = self.frame.pressed.take();
-                if let Some(id) = self.hit(&rows, bindings).filter(|id| Some(*id) == pressed) {
-                    return self.activate(id, &rows, metrics);
+                if let Some(id) = self.hit(&rows, &entries).filter(|id| Some(*id) == pressed) {
+                    return self.activate(id, &rows, &entries);
                 }
             }
             UiInput::PointerRightDown if self.capture.is_some() => {
@@ -581,16 +566,18 @@ impl ControlsDialog {
             [search.x - 20.0 * f.scale, search.y + search.height / 2.0],
         );
         self.search_field.draw(list, metrics, 1.0);
-        let rows = self.rows(bundle);
+        let entries = bindings.all();
+        let rows = self.rows(bundle, &entries);
         list.push_clip(self.pane().rect());
         for (index, row) in rows.iter().enumerate() {
             let b = self.row_bounds(index, &rows);
             match row {
-                Row::Category(category) => {
+                Row::Category(id) => {
+                    let category = entries[*id].category.as_deref().unwrap();
                     list.color = rgba(0x7f7f7fff);
                     let key = format!("category.{category}.name");
                     list.text(
-                        bundle.get(&key).unwrap_or(category),
+                        bundle.get(&key).map_or_else(|| capitalize(category), str::to_owned),
                         [b.x + b.width / 2.0, b.y + b.height - 20.0 * f.scale],
                         f.scale,
                         0.0,
@@ -605,20 +592,21 @@ impl ControlsDialog {
                     );
                 }
                 Row::Binding(binding) => {
+                    let entry = &entries[*binding];
                     let rebind = self.binding_button(b, false);
                     let value_width = (190.0 * f.scale).min(b.width * 0.24);
                     let value_x = rebind.x - value_width - 20.0 * f.scale;
                     list.color = WHITE;
                     list.text_wrapped(
-                        Self::name(*binding, bundle),
+                        Self::name(entry, bundle),
                         [b.x + 8.0 * f.scale, b.y + b.height / 2.0],
                         value_x - b.x - 24.0 * f.scale,
                         f.scale,
                         align::LEFT,
                         FontKind::Default,
                     );
-                    let value = bindings.get(*binding);
-                    list.color = if !binding.is_axis() && value == BindingValue::Key(Key::Unset) {
+                    let value = entry.value();
+                    list.color = if !entry.axis && value == BindingValue::Key(Key::Unset) {
                         rgba(0x3f3f3fff)
                     } else {
                         rgba(0xffd37fff)
@@ -646,7 +634,7 @@ impl ControlsDialog {
                         "@settings.rebind",
                         true,
                     );
-                    if *binding != Binding::Menu {
+                    if *binding != Binding::Menu as usize {
                         self.button(
                             list,
                             bundle,
@@ -654,7 +642,7 @@ impl ControlsDialog {
                             11 + index * 2,
                             self.binding_button(b, true),
                             "@settings.resetKey",
-                            !bindings.is_default(*binding),
+                            !entry.is_default(),
                         );
                     }
                 }
@@ -693,9 +681,9 @@ impl ControlsDialog {
                 .unwrap()
                 .draw(list, p, f.scale, 1.0);
             let title = if self.error.is_some() {
-                bundle.resolve("@error.title")
+                bundle.resolve("@error.title").to_owned()
             } else {
-                Self::name(self.capture.unwrap().binding, bundle)
+                Self::name(&entries[self.capture.unwrap().binding], bundle)
             };
             list.color = rgba(0xffd37fff);
             list.text(

@@ -1,6 +1,8 @@
 // Source: core/src/mindustry/core/Logic.java
 // Source: core/src/mindustry/ClientLauncher.java
 // Source: core/src/mindustry/core/GameState.java
+// Source: core/src/mindustry/async/AsyncCore.java
+// Source: server/src/mindustry/server/ServerLauncher.java
 // Source: core/src/mindustry/ai/WaveSpawner.java
 // Source: core/src/mindustry/entities/Fires.java
 // Source: core/src/mindustry/logic/LExecutor.java
@@ -97,18 +99,6 @@ impl std::error::Error for LogicResetError {
     }
 }
 
-/// Values read from the current planet/preset. The campaign loader supplies
-/// these from real content rather than substituting non-campaign defaults.
-#[derive(Clone, Debug)]
-pub struct CampaignSimulation {
-    pub wave_time_multiplier: f32,
-    pub enemy_spawn_multiplier: f32,
-    pub allow_launch_loadout: bool,
-    pub preset_add_starting_items: bool,
-    pub attack_after_waves: bool,
-    pub legacy_launch_pads: bool,
-}
-
 pub struct Logic {
     pub time: crate::arc::util::Time,
     pub perf: PerfCounters,
@@ -136,7 +126,6 @@ pub struct Logic {
     )>,
     pub network_client: bool,
     pub player_team: TeamId,
-    pub campaign: Option<CampaignSimulation>,
 }
 
 impl Logic {
@@ -199,11 +188,10 @@ impl Logic {
             payload_errors: Vec::new(),
             network_client: false,
             player_team: 1,
-            campaign: None,
         }
     }
 
-    fn queue_script_event(&mut self, event: LogicEvent) {
+    pub(crate) fn queue_script_event(&mut self, event: LogicEvent) {
         self.events.append(&mut self.world.script_events);
         self.events.push(event);
     }
@@ -286,6 +274,7 @@ impl Logic {
         };
         self.physics.init(&context);
         context.register_added_units(&mut self.physics);
+        self.units.ai.avoidance.init(self.world.width(), self.world.height());
         self.fog
             .world_loaded(self.world.width(), self.world.height());
         self.fog.world_load_static(&self.world, &self.combat, &self.state.rules);
@@ -356,6 +345,7 @@ impl Logic {
             )?;
         }
         play_event(self, services)?;
+        services.net_server.fire_java_event(services.net, self, "PlayEvent")?;
 
         let add_starting = if self.state.is_campaign() {
             let key = self.state.rules.sector.unwrap();
@@ -427,6 +417,7 @@ impl Logic {
                 AllEntity::Decal(handle) => {
                     crate::entities::decals::Decals::remove_ref(&mut self.world, &handle)
                 }
+                AllEntity::LaunchCore(core) => core.remove(&self.world),
                 AllEntity::LaunchPayload(handle) => {
                     let mut frame = UnitFrameContext {
                         state: &mut self.state,
@@ -552,6 +543,7 @@ impl Logic {
                 DrawEntity::Decal(reference) => {
                     crate::entities::decals::Decals::remove_ref(&mut self.world, &reference)
                 }
+                DrawEntity::LaunchCore(core) => core.remove(&self.world),
                 DrawEntity::LaunchPayload(reference) => {
                     let mut frame = UnitFrameContext {
                         state: &mut self.state,
@@ -589,6 +581,7 @@ impl Logic {
             Ok::<(), io::Error>(())
         })?;
         self.world.puddles.clear_sync_mapping();
+        self.world.clear_power_graph_group();
         Ok(())
     }
 
@@ -599,17 +592,21 @@ impl Logic {
         unload: impl FnOnce(&mut Self) -> Result<(), String>,
         reset_completed: impl FnOnce(&mut Self, StateChangeEvent) -> io::Result<()>,
     ) -> Result<(), LogicResetError> {
-        self.physics.reset();
         clear_groups(self).map_err(LogicResetError::ClearGroups)?;
         self.world.timers.clear();
+        self.physics.reset();
+        let mut avoidance = std::mem::take(&mut self.units.ai.avoidance);
+        avoidance.reset();
         let queued_commands = std::mem::take(&mut self.units.ai.queued_commands);
         self.units.ai = Default::default();
+        self.units.ai.avoidance = avoidance;
         self.units.ai.queued_commands = queued_commands;
         self.units.unit_index = Default::default();
         self.queue_script_event(LogicEvent::Reset);
         self.world.processors.unit_timeouts.clear();
         reset_event(self).map_err(LogicResetError::ResetEvent)?;
         self.world.resize(0, 0);
+        self.world.events.clear();
         self.spawner = WaveSpawner::new();
         self.fog.stop();
         self.fog_render_events.clear();
@@ -708,8 +705,9 @@ impl Logic {
     }
 
     pub fn fire_wave_event(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
-        self.spawner.events.push(WaveSpawnEvent::Wave);
         self.dispatch_wave_events(services)?;
+        self.queue_script_event(LogicEvent::Wave);
+        self.flush_script_events(services)?;
         self.with_frame(services, |world, units, combat, frame| {
             frame.fire_combat_event(
                 world,
@@ -720,7 +718,8 @@ impl Logic {
                 None,
                 None,
             )
-        })
+        })?;
+        services.net_server.fire_java_event(services.net, self, "WaveEvent")
     }
 
     pub fn skip_wave(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
@@ -728,32 +727,48 @@ impl Logic {
     }
 
     fn dispatch_wave_events(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
-        self.events.append(&mut self.world.script_events);
-        self.events.extend(self.spawner.events.drain(..).map(|event| {
+        for event in std::mem::take(&mut self.spawner.events) {
             match event {
-                WaveSpawnEvent::UnitSpawn { unit } => LogicEvent::UnitSpawn { unit },
-                WaveSpawnEvent::Wave => LogicEvent::Wave,
-                WaveSpawnEvent::ExclusionDeath { .. } => LogicEvent::Trigger(Trigger::ExclusionDeath),
+                WaveSpawnEvent::UnitSpawn { unit } => {
+                    self.queue_script_event(LogicEvent::UnitSpawn { unit });
+                }
+                WaveSpawnEvent::Wave => {
+                    // SpawnWaveI fired the native event while the processor
+                    // owned its frame. Dispatch plugin callbacks once it returns.
+                    self.queue_script_event(LogicEvent::Wave);
+                    self.flush_script_events(services)?;
+                    services.net_server.fire_java_event(services.net, self, "WaveEvent")?;
+                }
+                WaveSpawnEvent::ExclusionDeath { .. } => {
+                    self.queue_script_event(LogicEvent::Trigger(Trigger::ExclusionDeath));
+                }
             }
-        }));
+        }
         self.flush_script_events(services)
     }
 
-    /// Desktop delta is in seconds; Arc simulation delta is in 60 Hz ticks.
+    /// One complete update for callers without a surrounding application loop.
     pub fn update(
         &mut self,
         delta_seconds: f32,
         services: &mut RuntimeServices<'_>,
         sector_save: Option<&mut SectorSave<'_>>,
     ) -> io::Result<()> {
-        crate::game::map_objectives::collect_map_objectives();
-        self.network_client = services.net.client();
-        self.units.headless = services.headless;
-        if let Some(player) = services.local_player_id {
-            self.player_team = self.players.player(player).team;
-        }
+        self.begin_frame(delta_seconds, services.headless, services.net.client());
+        self.begin_update(services)?;
+        self.update_simulation(delta_seconds, services, sector_save)?;
+        self.end_frame();
+        Ok(())
+    }
+
+    /// Arc publishes Time.delta before application listeners. ClientLauncher
+    /// and ServerLauncher then call AsyncCore.begin before module updates.
+    pub fn begin_frame(&mut self, delta_seconds: f32, headless: bool, network_client: bool) {
+        self.network_client = network_client;
+        self.units.network_client = network_client;
+        self.units.headless = headless;
         let raw_delta = delta_seconds * 60.0;
-        let delta = if services.headless {
+        let delta = if headless {
             crate::arc::math::Mathf::min(raw_delta, 4.0)
         } else if raw_delta.is_nan() || raw_delta.is_infinite() {
             1.0
@@ -761,6 +776,7 @@ impl Logic {
             crate::arc::math::Mathf::clamp_range(raw_delta, 0.0001, 4.0)
         };
         self.time.update_global(delta_seconds, delta);
+        self.units.last_delta = self.time.delta;
         self.world.time = self.time.time;
         // Both launchers begin AsyncCore before calling Logic.update. Update
         // listeners must observe last frame's completed collision displacement.
@@ -776,6 +792,23 @@ impl Logic {
             runtime.begin_avoidance(&self.world, &self.units, &self.state);
             self.units.ai = runtime;
         }
+    }
+
+    /// AsyncCore.end runs after all listeners, including the network modules.
+    pub fn end_frame(&mut self) {
+        if self.state.is_playing() {
+            self.units.ai.end_avoidance();
+        }
+    }
+
+    /// The server's autosave and auto-pause listener runs at Trigger.update,
+    /// before Universe.updateGlobal and the pause check in update_simulation.
+    pub fn begin_update(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
+        crate::game::map_objectives::collect_map_objectives();
+        self.network_client = services.net.client();
+        if let Some(player) = services.local_player_id {
+            self.player_team = self.players.player(player).team;
+        }
         if !services.headless {
             for item in &mut self.world.items {
                 item.update_icon(self.time.global_time);
@@ -784,7 +817,16 @@ impl Logic {
         self.perf.end(PerfCounter::Frame);
         self.perf.begin(PerfCounter::Frame);
         self.perf.begin(PerfCounter::StateUpdate);
-        self.fire_logic_trigger(Trigger::Update, services)?;
+        self.fire_logic_trigger(Trigger::Update, services)
+    }
+
+    pub fn update_simulation(
+        &mut self,
+        delta_seconds: f32,
+        services: &mut RuntimeServices<'_>,
+        sector_save: Option<&mut SectorSave<'_>>,
+    ) -> io::Result<()> {
+        let delta = self.time.delta;
         services
             .universe
             .update_global(services.planets, self.network_client);
@@ -809,7 +851,7 @@ impl Logic {
             self.state.tick += if delta_seconds.is_nan() || delta_seconds.is_infinite() {
                 0.0
             } else {
-                raw_delta as f64
+                (delta_seconds * 60.0) as f64
             };
             self.state.update_id = self.state.update_id.wrapping_add(1);
             self.refresh_building_teams();
@@ -989,9 +1031,6 @@ impl Logic {
             self.check_game_state(services, sector_save)?;
         }
         self.perf.end_excluding(PerfCounter::StateUpdate, PerfCounter::EntityUpdate);
-        if self.state.is_playing() {
-            self.units.ai.end_avoidance();
-        }
         crate::world::retained_objects::collect(&mut self.world, &mut self.units);
         Ok(())
     }
@@ -1170,6 +1209,9 @@ impl Logic {
         use crate::entities::application_tasks::ApplicationTask;
         match task {
             ApplicationTask::Runnable(runnable) => runnable(),
+            ApplicationTask::VoteTimeout(vote) => {
+                services.net_server.vote_timeout(services.net, self, &vote)?;
+            }
             ApplicationTask::FinishLaunch {
                 remaining_posts,
                 path,
@@ -1288,9 +1330,7 @@ impl Logic {
         build_visibility_for(
             &self.world,
             &self.state,
-            self.campaign
-                .as_ref()
-                .is_some_and(|campaign| campaign.legacy_launch_pads),
+            self.world.legacy_launch_pads(&self.state.rules),
         )
     }
 
@@ -1417,10 +1457,10 @@ impl Logic {
                     &mut self.units,
                     &handle,
                     delta,
-                    frame.state.rules.wave_team,
+                    &mut self.combat,
                     frame.services.headless,
                     &mut frame,
-                ),
+                )?,
                 AllEntity::Puddle(handle) => {
                     let context = PuddleContext::from_state(
                         frame.state,
@@ -1456,6 +1496,7 @@ impl Logic {
                 AllEntity::Decal(handle) => {
                     crate::entities::decals::Decals::update_ref(&mut self.world, &handle, delta)
                 }
+                AllEntity::LaunchCore(core) => core.update(&mut self.world, delta, &mut frame),
                 AllEntity::LaunchPayload(handle) => {
                     let mut access = crate::entities::UnitCombatAccess::new(&mut self.units);
                     self.world.update_launch_payload(
@@ -1489,7 +1530,6 @@ impl Logic {
         use crate::entities::comp::unit_comp::UnitEvent;
         enum Pending {
             Destroyed(UnitRef, TeamId, ContentId),
-            Unlock(crate::ctype::ContentValue),
             Trigger(Trigger),
         }
         let mut pending = Vec::new();
@@ -1497,9 +1537,6 @@ impl Logic {
             match event {
                 UnitEvent::StatisticsDestroyed { unit, team, type_id } => {
                     pending.push(Pending::Destroyed(unit.clone(), *team, *type_id));
-                }
-                UnitEvent::StatusUnlocked(content) => {
-                    pending.push(Pending::Unlock(content.clone()));
                 }
                 UnitEvent::Trigger(trigger) => pending.push(Pending::Trigger(*trigger)),
                 _ => return true,
@@ -1509,24 +1546,21 @@ impl Logic {
         for event in pending {
             match event {
                 Pending::Trigger(trigger) => self.fire_logic_trigger(trigger, services)?,
-                Pending::Unlock(content) => {
-                    let mut unlock = crate::game::event_type::UnlockEvent { content };
-                    self.with_frame(services, |world, units, _, frame| {
-                        frame.fire_event(world, units, &mut unlock, None, None)
-                    })?;
-                }
                 Pending::Destroyed(unit, team, type_id) => {
                     self.queue_script_event(LogicEvent::UnitDestroyed { unit, team, type_id });
                 }
             }
         }
-        if !self.world.script_events.is_empty() {
+        if !self.world.script_events.is_empty() || !self.events.is_empty() {
             self.flush_script_events(services)?;
         }
         Ok(())
     }
 
     fn dispatch_environment_triggers(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
+        if !self.spawner.events.is_empty() {
+            self.dispatch_wave_events(services)?;
+        }
         self.dispatch_unit_events(services)?;
         let mut triggers = Vec::new();
         self.world.fires.events.retain(|event| match event {
@@ -1805,25 +1839,11 @@ impl Logic {
                     && self.world.buildings.get(&id).is_some_and(|b| b.reference == receiver)
                 {
                     if self.world.construction.states.contains_key(&id) {
-                        let mut frame = UnitFrameContext {
-                            state: &mut self.state,
-                            paths: &mut self.pathfinder,
-                            fog: &mut self.fog,
-                            players: &mut self.players,
-                            effects: &mut self.effects,
-                            spawner: &mut self.spawner,
-                            unit_physics: &mut self.physics,
-                            services,
-                        };
-                        let mut access = crate::entities::UnitCombatAccess::new(&mut self.units);
                         crate::world::blocks::construct_block::ConstructRuntime::update_one(
                             &mut self.world,
                             id,
                             delta,
-                            &mut self.combat,
-                            &mut access,
-                            &mut frame,
-                        )?;
+                        );
                     } else if self.world.processors.definitions.contains_key(&block_object) {
                         let mut frame = UnitFrameContext {
                             state: &mut self.state,
@@ -1977,8 +1997,12 @@ impl Logic {
                         .cores(self.state.rules.wave_team)
                         .is_empty())
             {
-                if self.campaign.as_ref().unwrap().attack_after_waves
-                    && !self.state.rules.attack_mode
+                let key = self.state.rules.sector.unwrap();
+                let sector = services.planets[key.planet as usize].get_sector(key.id);
+                if !self.state.rules.attack_mode
+                    && sector
+                        .preset
+                        .is_some_and(|preset| services.presets[preset as usize].attack_after_waves)
                 {
                     self.state.rules.attack_mode = true;
                     self.state.rules.waves = false;
@@ -2004,10 +2028,8 @@ impl Logic {
         } else if !rules.attack_mode && no_player_core && !self.state.game_over {
             self.announce_game_over(self.state.rules.wave_team, services)?;
         } else if rules.attack_mode {
-            let alive: Vec<_> = self
-                .state
-                .teams
-                .active
+            let active = self.state.teams.get_active(rules).to_vec();
+            let alive: Vec<_> = active
                 .iter()
                 .copied()
                 .filter(|&team| {
@@ -2048,91 +2070,64 @@ impl Logic {
             sector,
             initial_capture,
         };
+        // Universe is registered before scripts and Logic. Its coverage pass
+        // must observe the base before destroyToDerelict and tile replacement.
+        services.universe.sector_captured(
+            &self.state,
+            services.net.client(),
+            services.planets,
+            services.presets,
+        );
         self.queue_script_event(LogicEvent::SectorCaptured(event.clone()));
         self.flush_script_events(services)?;
-        if !services.net.client() && self.state.is_game() && !self.state.game_over {
+        if services.planets[sector.planet as usize]
+            .get_sector(sector.id)
+            .is_being_played(&self.state, services.net.client())
+        {
             let team = self.state.rules.wave_team;
-            let mut frame = UnitFrameContext {
-                state: &mut self.state,
-                paths: &mut self.pathfinder,
-                fog: &mut self.fog,
-                players: &mut self.players,
-                effects: &mut self.effects,
-                spawner: &mut self.spawner,
-                unit_physics: &mut self.physics,
-                services,
-            };
-            let mut units = crate::entities::UnitCombatAccess::new(&mut self.units);
-            crate::game::team_cleanup::destroy_to_derelict(
-                &mut self.world,
-                &mut self.combat,
-                &mut units,
-                &mut frame,
-                team,
-            )?;
+            self.with_frame(services, |world, units, combat, frame| {
+                crate::game::team_cleanup::destroy_to_derelict(
+                    world,
+                    combat,
+                    &mut crate::entities::UnitCombatAccess::new(units),
+                    frame,
+                    team,
+                )
+            })?;
         }
-        let replacements = services.planets[sector.planet as usize]
-            .sector_capture_replacements
-            .clone();
-        let replacement_floors: Vec<_> = replacements
-            .into_iter()
-            .filter(|(block, _)| {
-                self.world
-                    .block_indexer
-                    .is_block_present(self.world.resolve_block(block).id)
-            })
-            .collect();
-        if !replacement_floors.is_empty() {
-            let mut floor_map = std::collections::HashMap::new();
-            for (from, to) in replacement_floors {
-                floor_map.insert(from, to);
-            }
-            let tiles: Vec<_> = self
-                .world
-                .tiles
-                .iter()
-                .map(|tile| (tile.x, tile.y, tile.floor.clone()))
-                .collect();
-            for (x, y, current_floor) in tiles {
-                if let Some(floor) = floor_map.get(&current_floor) {
-                    self.world.set_floor_ref_with_context(
-                        i32::from(x),
-                        i32::from(y),
-                        floor.clone(),
-                        &mut crate::entities::UnitCombatAccess::new(&mut self.units),
-                        &mut UnitFrameContext {
-                            state: &mut self.state,
-                            paths: &mut self.pathfinder,
-                            fog: &mut self.fog,
-                            players: &mut self.players,
-                            effects: &mut self.effects,
-                            spawner: &mut self.spawner,
-                            unit_physics: &mut self.physics,
-                            services,
-                        },
-                    )?;
+        let replacements = &services.planets[sector.planet as usize].sector_capture_replacements;
+        if !replacements.is_empty() {
+            let mut floor_map = vec![None; self.world.blocks.len()];
+            let mut any = false;
+            for (from, to) in replacements {
+                let id = self.world.resolve_block(from).id;
+                if self.world.block_indexer.is_block_present(id) {
+                    floor_map[id as usize] = Some(to.clone());
+                    any = true;
                 }
             }
+            if any {
+                self.with_frame(services, |world, units, _, frame| {
+                    let mut access = crate::entities::UnitCombatAccess::new(units);
+                    for index in 0..world.tiles.array.len() {
+                        let tile = world.tiles.geti(index);
+                        if let Some(floor) = &floor_map[world.resolve_block(&tile.floor).id as usize] {
+                            world.set_floor_ref_with_context(
+                                i32::from(tile.x),
+                                i32::from(tile.y),
+                                floor.clone(),
+                                &mut access,
+                                frame,
+                            )?;
+                        }
+                    }
+                    Ok(())
+                })?;
+            }
         }
-        UnitFrameContext {
-            state: &mut self.state,
-            paths: &mut self.pathfinder,
-            fog: &mut self.fog,
-            players: &mut self.players,
-            effects: &mut self.effects,
-            spawner: &mut self.spawner,
-            unit_physics: &mut self.physics,
-            services,
-        }
-        .fire_combat_event(
-            &mut self.world,
-            &mut self.units,
-            &mut self.combat,
-            &mut event,
-            None,
-            None,
-            None,
-        )?;
+        self.with_frame(services, |world, units, combat, frame| {
+            frame.fire_combat_event(world, units, combat, &mut event, None, None, None)
+        })?;
         self.state.rules.attack_mode = false;
         self.state.rules.disable_world_processors = true;
         self.state.markers.clear();

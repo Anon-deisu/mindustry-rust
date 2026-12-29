@@ -357,7 +357,7 @@ impl BlockConfigFragment {
                 });
                 return true;
             }
-            if bridge.link_valid(world, building.tile, other.tile, true) {
+            if bridge.link_valid_buildings(world, context.units, building, other) {
                 let state =
                     state_refs::state(world, context.units, &building.reference, None, None)
                         .unwrap()

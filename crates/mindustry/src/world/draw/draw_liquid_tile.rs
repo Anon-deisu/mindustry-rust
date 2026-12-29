@@ -1,10 +1,10 @@
 // Source: core/src/mindustry/world/draw/DrawLiquidTile.java
-use super::{DrawBehavior, DrawContext, white};
+use super::{DrawBehavior, DrawContext};
 use crate::{
     ContentId,
     arc::math::Rand,
     graphics::draw::{DrawList, RegionSource},
-    world::{TILE_SIZE, blocks::liquid::tiled_frames},
+    world::blocks::liquid::liquid_block::draw_tiled_frames,
 };
 #[derive(Clone, Debug)]
 pub struct DrawLiquidTile {
@@ -55,33 +55,15 @@ impl DrawBehavior for DrawLiquidTile {
         let id = self.draw_liquid.unwrap_or_else(|| liquids.current());
         let liquid = &c.world.liquids[id as usize];
         let alpha = liquids.get(id) / c.block.liquid_capacity * self.alpha;
-        if alpha < 1.0 / 255.0 {
-            return;
-        }
-        let region = r.region(&format!(
-            "fluid-{}-{}",
-            if liquid.gas { "gas" } else { "liquid" },
-            liquid.animation_frame(c.world.time)
-        ));
-        d.color = liquid.color;
-        d.color.a = alpha;
-        for tile in tiled_frames(
+        draw_tiled_frames(
             c.block.size,
-            c.building.x,
-            c.building.y,
+            c.building,
             [self.pad_left, self.pad_right, self.pad_top, self.pad_bottom],
-            TILE_SIZE,
-        ) {
-            let width = region.width - tile.crop_right;
-            let height = region.height - tile.crop_top;
-            d.sprite_slice(
-                &region.name,
-                [0.0, tile.crop_top, width, height],
-                [tile.x, tile.y],
-                [width * region.scale, height * region.scale],
-                0.0,
-            );
-        }
-        d.color = white();
+            liquid,
+            alpha,
+            c.world.time,
+            r,
+            d,
+        );
     }
 }

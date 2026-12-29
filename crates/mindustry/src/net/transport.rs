@@ -1,4 +1,6 @@
 // Source: core/src/mindustry/net/ArcNetProvider.java
+// Source: desktop/src/mindustry/desktop/steam/SNet.java
+// Source: core/src/mindustry/net/NetConnection.java
 // Source: Arc/extensions/arcnet/src/arc/net/Client.java
 // Source: Arc/extensions/arcnet/src/arc/net/Server.java
 // Source: Arc/extensions/arcnet/src/arc/net/Connection.java
@@ -25,6 +27,7 @@ use std::{
     net::{
         IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket,
     },
+    rc::Rc,
     sync::{
         Arc, Mutex,
         mpsc::{self, Receiver},
@@ -40,6 +43,8 @@ pub const SERVER_READ_BUFFER_SIZE: usize = 16_384;
 pub const SERVER_WRITE_BUFFER_SIZE: usize = CLIENT_READ_BUFFER_SIZE + 16_000;
 /// ArcConnection overrides NetConnection.sendStream with InputStreamSender(1024).
 pub const MAX_TCP_STREAM_CHUNK: usize = 1_024;
+/// Vars.maxTcpSize used by NetConnection's immediate sendStream.
+const MAX_STREAM_CHUNK: usize = 1_100;
 pub const MULTICAST_GROUP: Ipv4Addr = Ipv4Addr::new(227, 2, 7, 7);
 pub const MULTICAST_PORT: u16 = 20_151;
 const MAX_DISCOVERY_RESPONSES: i32 = 5;
@@ -59,6 +64,29 @@ impl DisconnectReason {
         }
     }
 }
+/// The TCP peer and the authenticated platform peer have distinct address
+/// spaces. A Steam account is not a socket address, even for the server list.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PeerAddress {
+    Socket(SocketAddr),
+    Steam(i32),
+}
+impl PeerAddress {
+    pub fn session_address(self) -> String {
+        match self {
+            Self::Socket(socket) => socket.ip().to_string(),
+            Self::Steam(_) => self.to_string(),
+        }
+    }
+}
+impl std::fmt::Display for PeerAddress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Socket(address) => write!(f, "{address}"),
+            Self::Steam(account) => write!(f, "steam:{account}"),
+        }
+    }
+}
 #[derive(Debug)]
 pub enum TransportEvent {
     FrameworkReceived {
@@ -72,7 +100,7 @@ pub enum TransportEvent {
     },
     Connected {
         id: ConnectionId,
-        address: SocketAddr,
+        address: PeerAddress,
         server: bool,
     },
     Disconnected {
@@ -85,11 +113,11 @@ pub enum TransportEvent {
         frame: Frame,
         reliable: bool,
         server: bool,
-        address: SocketAddr,
+        address: PeerAddress,
     },
     ProtocolError {
         id: Option<ConnectionId>,
-        address: SocketAddr,
+        address: PeerAddress,
         error: io::Error,
         server: bool,
     },
@@ -103,10 +131,28 @@ pub enum TransportEvent {
 #[derive(Clone, Copy, Debug)]
 pub struct ConnectionInfo {
     pub id: ConnectionId,
-    pub address_tcp: SocketAddr,
+    pub address_tcp: PeerAddress,
     pub address_udp: Option<SocketAddr>,
     pub return_trip_time: Duration,
     pub queued_tcp_bytes: usize,
+}
+
+/// The desktop transport supplies authenticated P2P sessions alongside the
+/// existing Arc peers. Packet decoding and application events stay in Net.
+pub trait PlatformTransport {
+    fn connections(&self) -> Vec<ConnectionInfo>;
+    fn connection_info(&self, id: ConnectionId) -> Option<ConnectionInfo>;
+    fn client_connection(&self) -> Option<ConnectionInfo>;
+    fn is_client(&self) -> bool;
+    fn connect(&self, address: &str) -> io::Result<()>;
+    fn send_to(&self, id: ConnectionId, frame: &Frame, reliable: bool) -> io::Result<()>;
+    fn send_client(&self, frame: &Frame, reliable: bool) -> io::Result<()>;
+    fn disconnect(&self, id: ConnectionId, reason: DisconnectReason);
+    fn complete_server_disconnection(&self, id: ConnectionId);
+    fn kick_disconnect(&self, id: ConnectionId);
+    fn disconnect_client(&self);
+    fn close_server(&self);
+    fn drain_events(&self, events: &mut Vec<TransportEvent>);
 }
 
 /// Arc's two-byte unsigned big-endian TCP object envelope, independent of LZ4.
@@ -241,7 +287,7 @@ impl Peer {
     fn info(&self) -> ConnectionInfo {
         ConnectionInfo {
             id: self.id,
-            address_tcp: self.address,
+            address_tcp: PeerAddress::Socket(self.address),
             address_udp: self.udp_address,
             return_trip_time: self.rtt,
             queued_tcp_bytes: self.write_buffer.len(),
@@ -369,7 +415,7 @@ impl Peer {
                 frame,
                 reliable,
                 server: self.server,
-                address: self.address,
+                address: PeerAddress::Socket(self.address),
             }),
         }
         Ok(())
@@ -422,6 +468,7 @@ impl DiscoveryRequests {
 }
 
 pub struct ArcNetProvider {
+    pub platform: Option<Rc<dyn PlatformTransport>>,
     server: Option<ServerSockets>,
     client: Option<ClientSockets>,
     pending_client: Option<PendingClient>,
@@ -439,6 +486,7 @@ impl Default for ArcNetProvider {
 impl ArcNetProvider {
     pub fn new() -> Self {
         Self {
+            platform: None,
             server: None,
             client: None,
             pending_client: None,
@@ -462,7 +510,9 @@ impl ArcNetProvider {
         self.server.is_some()
     }
     pub fn is_client(&self) -> bool {
-        self.client.is_some() || self.pending_client.is_some()
+        self.client.is_some()
+            || self.pending_client.is_some()
+            || self.platform.as_ref().is_some_and(|provider| provider.is_client())
     }
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         if let Some(server) = &self.server {
@@ -477,24 +527,41 @@ impl ArcNetProvider {
         }
     }
     pub fn connections(&self) -> impl Iterator<Item = ConnectionInfo> + '_ {
-        self.peers
-            .values()
-            .filter(|peer| peer.registration == Registration::Connected)
-            .map(Peer::info)
+        self.platform
+            .iter()
+            .flat_map(|provider| provider.connections())
+            .chain(
+                self.peers
+                    .values()
+                    .filter(|peer| peer.registration == Registration::Connected)
+                    .map(Peer::info),
+            )
     }
     pub fn client_connection(&self) -> Option<ConnectionInfo> {
         self.client
             .as_ref()
             .filter(|client| client.peer.registration == Registration::Connected)
             .map(|client| client.peer.info())
+            .or_else(|| self.platform.as_ref()?.client_connection())
     }
     pub fn connection_info(&self, id: ConnectionId) -> Option<ConnectionInfo> {
-        self.peers.get(&id).map(Peer::info).or_else(|| {
-            self.client
-                .as_ref()
-                .filter(|client| client.peer.id == id)
-                .map(|client| client.peer.info())
-        })
+        self.peers
+            .get(&id)
+            .map(Peer::info)
+            .or_else(|| {
+                self.client
+                    .as_ref()
+                    .filter(|client| client.peer.id == id)
+                    .map(|client| client.peer.info())
+            })
+            .or_else(|| self.platform.as_ref()?.connection_info(id))
+            .or_else(|| self.platform.as_ref()?.client_connection().filter(|client| client.id == id))
+    }
+    pub fn platform_connection_id(&self, mut id: ConnectionId) -> ConnectionId {
+        while self.connection_info(id).is_some() {
+            id = id.wrapping_add(1);
+        }
+        id
     }
     pub fn host_server(&mut self, address: SocketAddr, mut host: Host) -> io::Result<SocketAddr> {
         self.close_server()?;
@@ -542,6 +609,11 @@ impl ArcNetProvider {
     }
     pub fn connect_host(&mut self, host: String, port: u16) -> io::Result<()> {
         self.disconnect_client()?;
+        if let Some(provider) = &self.platform {
+            if host.starts_with("steam:") || host.starts_with("steamserver:") {
+                return provider.connect(&host);
+            }
+        }
         let (sender, result) = mpsc::channel();
         let worker_host = host.clone();
         thread::Builder::new()
@@ -589,6 +661,11 @@ impl ArcNetProvider {
         Ok(())
     }
     pub fn send_to(&mut self, id: ConnectionId, frame: &Frame, reliable: bool) -> io::Result<()> {
+        if let Some(provider) = &self.platform {
+            if provider.connection_info(id).is_some() {
+                return provider.send_to(id, frame, reliable);
+            }
+        }
         let Some(peer) = self
             .peers
             .get_mut(&id)
@@ -615,6 +692,11 @@ impl ArcNetProvider {
         Ok(())
     }
     pub fn send_client(&mut self, frame: &Frame, reliable: bool) -> io::Result<()> {
+        if let Some(provider) = &self.platform {
+            if provider.is_client() {
+                return provider.send_client(frame, reliable);
+            }
+        }
         let client = self
             .client
             .as_mut()
@@ -680,6 +762,12 @@ impl ArcNetProvider {
         // A team snapshot may still list connections that left during this
         // update. Arc skips them and closes only the peer whose write fails.
         for id in ids {
+            if let Some(provider) = &self.platform {
+                if provider.connection_info(*id).is_some() {
+                    provider.send_to(*id, frame, reliable)?;
+                    continue;
+                }
+            }
             let Some(peer) = self
                 .peers
                 .get_mut(id)
@@ -713,6 +801,20 @@ impl ArcNetProvider {
                 "Stream exceeds Java integer size",
             )
         })?;
+        if let Some(provider) = &self.platform {
+            if provider.connection_info(id).is_some() {
+                let begin = StreamBegin::new(data.len() as i32, type_id as i8);
+                provider.send_to(id, &packet_frame(0, &begin)?, true)?;
+                for bytes in data.chunks(MAX_STREAM_CHUNK) {
+                    let chunk = StreamChunk {
+                        id: begin.id,
+                        data: bytes.to_vec(),
+                    };
+                    provider.send_to(id, &packet_frame(1, &chunk)?, true)?;
+                }
+                return Ok(());
+            }
+        }
         let peer = self.peers.get_mut(&id).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotConnected,
@@ -747,7 +849,22 @@ impl ArcNetProvider {
             is_reply: false,
         }))
     }
+    pub fn kick_disconnect(&mut self, id: ConnectionId) -> io::Result<()> {
+        if let Some(provider) = &self.platform {
+            if provider.connection_info(id).is_some() {
+                provider.kick_disconnect(id);
+                return Ok(());
+            }
+        }
+        self.disconnect(id, DisconnectReason::Closed)
+    }
     pub fn disconnect(&mut self, id: ConnectionId, reason: DisconnectReason) -> io::Result<()> {
+        if let Some(provider) = &self.platform {
+            if provider.connection_info(id).is_some() {
+                provider.disconnect(id, reason);
+                return Ok(());
+            }
+        }
         if let Some(peer) = self.peers.remove(&id) {
             self.events.push(TransportEvent::Disconnected {
                 id,
@@ -759,6 +876,9 @@ impl ArcNetProvider {
         Ok(())
     }
     pub fn complete_server_disconnection(&mut self, id: ConnectionId) {
+        if let Some(provider) = &self.platform {
+            provider.complete_server_disconnection(id);
+        }
         self.events.retain(|event| !matches!(event, TransportEvent::Disconnected { id: pending, server: true, .. } if *pending == id));
     }
     fn close_client(&mut self, reason: DisconnectReason) -> io::Result<()> {
@@ -773,6 +893,9 @@ impl ArcNetProvider {
         Ok(())
     }
     pub fn disconnect_client(&mut self) -> io::Result<()> {
+        if let Some(provider) = &self.platform {
+            provider.disconnect_client();
+        }
         self.client_udp_error_rate = Ratekeeper::default();
         self.pending_client = None;
         self.close_client(DisconnectReason::Closed)
@@ -791,6 +914,11 @@ impl ArcNetProvider {
         }
     }
     pub fn close_server(&mut self) -> io::Result<()> {
+        if self.server.is_some() {
+            if let Some(provider) = &self.platform {
+                provider.close_server();
+            }
+        }
         self.server = None;
         let peers = std::mem::take(&mut self.peers);
         for (id, peer) in peers {
@@ -809,6 +937,9 @@ impl ArcNetProvider {
         client.and(server)
     }
     pub fn poll(&mut self) -> io::Result<Vec<TransportEvent>> {
+        if let Some(provider) = &self.platform {
+            provider.drain_events(&mut self.events);
+        }
         if let Some(pending) = &self.pending_client {
             let result = match pending.result.try_recv() {
                 Ok(result) => Some(result),
@@ -855,7 +986,9 @@ impl ArcNetProvider {
                     let mut random = crate::arc::math::Rand::default();
                     let id = loop {
                         let id = random.next_int();
-                        if !self.peers.contains_key(&id) {
+                        if !self.peers.contains_key(&id)
+                            && !self.platform.as_ref().is_some_and(|p| p.connection_info(id).is_some())
+                        {
                             break id;
                         }
                     };
@@ -900,7 +1033,7 @@ impl ArcNetProvider {
                                 }))?;
                                 self.events.push(TransportEvent::Connected {
                                     id: peer.id,
-                                    address: peer.address,
+                                    address: PeerAddress::Socket(peer.address),
                                     server: true,
                                 });
                             }
@@ -911,7 +1044,7 @@ impl ArcNetProvider {
                                 if let Err(error) = peer.received(frame, false, &mut self.events) {
                                     self.events.push(TransportEvent::ProtocolError {
                                         id: Some(id),
-                                        address,
+                                        address: PeerAddress::Socket(address),
                                         error,
                                         server: true,
                                     });
@@ -981,7 +1114,7 @@ impl ArcNetProvider {
                 Err(error) => {
                     self.events.push(TransportEvent::ProtocolError {
                         id: Some(peer.id),
-                        address: peer.address,
+                        address: PeerAddress::Socket(peer.address),
                         error,
                         server: true,
                     });
@@ -1025,7 +1158,7 @@ impl ArcNetProvider {
                         peer.udp_address = Some(peer.address);
                         self.events.push(TransportEvent::Connected {
                             id: peer.id,
-                            address: peer.address,
+                            address: PeerAddress::Socket(peer.address),
                             server: false,
                         });
                     }
@@ -1105,7 +1238,7 @@ impl ArcNetProvider {
             Err(error) => {
                 self.events.push(TransportEvent::ProtocolError {
                     id: Some(peer.id),
-                    address: peer.address,
+                    address: PeerAddress::Socket(peer.address),
                     error,
                     server: false,
                 });

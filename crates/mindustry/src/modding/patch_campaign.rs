@@ -93,6 +93,12 @@ impl PatchObject for Planet {
             "updateGroup" => Field::ContentSet(&mut self.update_group, ContentType::Planet),
             "campaignRules" => Field::Object(&mut self.campaign_rules),
             "campaignRuleDefaults" => Field::Object(&mut self.campaign_rule_defaults),
+            "mesh" | "cloudMesh" | "gridMesh" | "grid" | "techTree" => {
+                return Err(format!("Unmapped Planet field '{name}'"));
+            }
+            "meshLoader" | "cloudMeshLoader" | "gridMeshLoader" | "ruleSetter" => {
+                return Err(format!("Planet callback '{name}' cannot be edited"));
+            }
             _ => return unlockable_field(&mut self.unlockable, name),
         })
     }
@@ -122,6 +128,8 @@ impl PatchObject for SectorPreset {
             "outlineRadius" => Field::I32(&mut self.outline_radius),
             "outlineColor" => Field::Color(&mut self.outline_color),
             "fileName" => return Err("Field 'fileName' cannot be edited (private)".into()),
+            "rules" => return Err("Sector rule callbacks cannot be edited".into()),
+            "generator" => return Err("Unmapped SectorPreset field 'generator'".into()),
             _ => return unlockable_field(&mut self.unlockable, name),
         })
     }
@@ -140,6 +148,7 @@ impl PatchObject for Sector {
             "info" => Field::Object(&mut self.info),
             "threat" => Field::F32(&mut self.threat),
             "generateEnemyBase" => Field::Bool(&mut self.generate_enemy_base),
+            "save" => return Err("Unmapped Sector field 'save'".into()),
             _ => return Err(format!("Unknown Sector field '{name}'")),
         })
     }
@@ -174,6 +183,7 @@ impl PatchObject for crate::graphics::g3d::planet_grid::Ptile {
         Ok(match name {
             "id" => Field::Usize(&mut self.id),
             "edgeCount" => Field::Usize(&mut self.edge_count),
+            "tiles" | "corners" | "edges" => return Err(format!("Unmapped Ptile field '{name}'")),
             "v" => Field::Object(&mut self.v),
             _ => return Err(format!("Unknown Ptile field '{name}'")),
         })
@@ -234,6 +244,13 @@ impl PatchObject for SectorInfo {
 
 impl PatchObject for PlanetGeneratorKind {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
+        if name == "defaultLoadout"
+            || (!matches!(self, Self::Asteroid { .. }) && matches!(name, "baseSeed" | "seed"))
+            || (matches!(self, Self::Erekir)
+                && matches!(name, "heightScl" | "octaves" | "persistence" | "heightPow" | "heightMult"))
+        {
+            return Err(format!("Unmapped PlanetGenerator field '{name}'"));
+        }
         let Self::Asteroid {
             base_seed,
             min,

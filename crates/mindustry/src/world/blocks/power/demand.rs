@@ -31,11 +31,6 @@ pub(crate) fn requested_power(
     building: &Building,
     context: Option<DemandContext<'_>>,
 ) -> f32 {
-    let block = world.resolve_block(&building.block);
-    let power = block.cons_power.as_ref().unwrap().power();
-    if power.buffered {
-        return power.requested_power(building, false);
-    }
     let reference = &building.reference;
     let payload = if world
         .buildings
@@ -55,6 +50,21 @@ pub(crate) fn requested_power(
     } else {
         world_power_payload(world, reference)
     };
+    requested_power_from_state(world, building, payload, context)
+}
+
+pub(crate) fn requested_power_from_state(
+    world: &World,
+    building: &Building,
+    payload: Option<&BuildPayload>,
+    context: Option<DemandContext<'_>>,
+) -> f32 {
+    let block = world.resolve_block(&building.block);
+    let power = block.cons_power.as_ref().unwrap().power();
+    if power.buffered {
+        return power.requested_power(building, false);
+    }
+    let reference = &building.reference;
     let kind = building.block.object_id();
     let should_consume = if world.production.blocks.contains_key(&kind) {
         let env = match context {
@@ -75,11 +85,10 @@ pub(crate) fn requested_power(
     } else if world.defense.handles(&building.block) {
         defense_demand(world, building, payload, context)
     } else if world.cargo.definitions.contains_key(&kind) {
-        world
-            .cargo
-            .state_ref(reference)
-            .borrow()
-            .should_consume(building)
+        match payload {
+            Some(payload) => payload.cargo.as_ref().unwrap().borrow().should_consume(building),
+            None => world.cargo.state_ref(reference).borrow().should_consume(building),
+        }
     } else if world.payloads.definitions.contains_key(&kind) {
         let state = match payload {
             Some(payload) => payload.payloads.as_deref().unwrap(),
@@ -102,15 +111,23 @@ pub(crate) fn requested_power(
             Some(payload) => payload.logistics.as_deref(),
             None => world.logistics.states.get_ref(reference),
         };
-        match (world.logistics.definition(&building.block).as_deref(), state) {
-            (Some(LogisticsBlock::LaunchPad(config)), Some(LogisticsState::LaunchPad(state))) => {
-                state.should_consume(config)
-            }
-            (_, Some(state)) => state.should_consume(building),
-            _ => building.should_consume(),
-        }
+        logistics_should_consume(world, building, state)
     };
     power.requested_power(building, should_consume)
+}
+
+pub(crate) fn logistics_should_consume(
+    world: &World,
+    building: &Building,
+    state: Option<&LogisticsState>,
+) -> bool {
+    match (world.logistics.definition(&building.block).as_deref(), state) {
+        (Some(LogisticsBlock::LaunchPad(config)), Some(LogisticsState::LaunchPad(state))) => {
+            state.should_consume(config)
+        }
+        (_, Some(state)) => state.should_consume(building),
+        _ => building.should_consume(),
+    }
 }
 
 fn defense_demand(

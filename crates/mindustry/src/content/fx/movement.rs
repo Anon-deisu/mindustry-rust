@@ -373,8 +373,8 @@ pub(super) fn spikes(
     let mut v = Vec2::ZERO;
     for i in 0..count {
         v.trns(i as f32 * step + rotation, radius);
-        let from = [x + v.x, y + v.y];
+        let from = v;
         v.set_length(radius + length);
-        d.line(from, [x + v.x, y + v.y]);
+        crate::entities::effect::lines::line(d, x + from.x, y + from.y, x + v.x, y + v.y, true);
     }
 }

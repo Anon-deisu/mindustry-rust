@@ -4,10 +4,9 @@ use crate::{
     ContentId,
     arc::{
         graphics::Color,
-        math::{Mathf, geom::Rect},
+        math::Mathf,
     },
-    core::World,
-    entities::damage_laser::LineDamageContext,
+    entities::damage_laser::{self, LineDamageContext},
     graphics::{DrawList, Drawf, Lod, Trail, draw::RegionSource},
 };
 use std::io;
@@ -31,6 +30,8 @@ pub trait PointLaserContext: LineDamageContext {
 pub struct PointLaserBulletType {
     pub base: BulletType,
     pub sprite: String,
+    pub laser: String,
+    pub laser_end: String,
     pub color: Color,
     pub beam_effect: String,
     pub beam_effect_interval: f32,
@@ -67,6 +68,8 @@ impl PointLaserBulletType {
         Self {
             base,
             sprite: "point-laser".into(),
+            laser: String::new(),
+            laser_end: String::new(),
             color: Color::WHITE,
             beam_effect: "colorTrail".into(),
             beam_effect_interval: 3.0,
@@ -76,6 +79,11 @@ impl PointLaserBulletType {
             damage_interval: 5.0,
             shake: 0.0,
         }
+    }
+
+    pub fn load(&mut self) {
+        self.laser = self.sprite.clone();
+        self.laser_end = format!("{}-end", self.sprite);
     }
 
     pub fn continuous_damage(&self) -> f32 {
@@ -97,8 +105,8 @@ impl PointLaserBulletType {
         draw.color = self.color;
         Drawf::laser_edge(
             draw,
-            &regions.region(&self.sprite),
-            &regions.region(&format!("{}-end", self.sprite)),
+            &regions.region(&self.laser),
+            &regions.region(&self.laser_end),
             bullet.x,
             bullet.y,
             bullet.aim_x,
@@ -121,10 +129,10 @@ impl PointLaserBulletType {
         self.update_trail(bullet, time, delta, headless);
         self.update_trail_effects(bullet, context, time, delta);
         self.update_bullet_interval(bullet, context, time)?;
-        if timer(bullet, 0, self.damage_interval, time) {
-            self.collide_point(bullet, context)?;
+        if bullet.timer(0, self.damage_interval, time) {
+            damage_laser::collide_point(context, bullet, &self.base, bullet.aim_x, bullet.aim_y)?;
         }
-        if timer(bullet, 1, self.beam_effect_interval, time) {
+        if bullet.timer(1, self.beam_effect_interval, time) {
             context.point_laser_effect(
                 &self.beam_effect,
                 bullet.aim_x,
@@ -167,7 +175,7 @@ impl PointLaserBulletType {
             self.trail_effect(bullet, context);
         }
         // Deliberately shares timer 0 with the damage interval, as upstream does.
-        if self.trail_interval > 0.0 && timer(bullet, 0, self.trail_interval, time) {
+        if self.trail_interval > 0.0 && bullet.timer(0, self.trail_interval, time) {
             self.trail_effect(bullet, context);
         }
     }
@@ -194,7 +202,7 @@ impl PointLaserBulletType {
         time: f32,
     ) -> io::Result<()> {
         if let Some(id) = self.interval_bullet {
-            if bullet.time >= self.interval_delay && timer(bullet, 2, self.bullet_interval, time) {
+            if bullet.time >= self.interval_delay && bullet.timer(2, self.bullet_interval, time) {
                 let rotation = bullet.rotation();
                 for i in 0..self.interval_bullets {
                     let angle = rotation
@@ -208,59 +216,10 @@ impl PointLaserBulletType {
         }
         Ok(())
     }
-
-    // Source: core/src/mindustry/entities/Damage.java (collidePoint)
-    pub fn collide_point(
-        &self,
-        bullet: &mut Bullet,
-        context: &mut impl LineDamageContext,
-    ) -> io::Result<()> {
-        let (x, y) = (bullet.aim_x, bullet.aim_y);
-        if self.collides_ground {
-            if let Some(building) = context.building_at(World::to_tile(x), World::to_tile(y)) {
-                if bullet.damage > 0.0 {
-                    let health = building.target.health.unwrap();
-                    if building.target.team != Some(bullet.team)
-                        && context.building_collides(bullet, &building.reference)
-                    {
-                        context.building_collision(bullet, &building.reference)?;
-                        context.hit(bullet, &self.base, x, y)?;
-                    }
-                    if context.type_test_collision(bullet, &building.reference) {
-                        context.hit_tile(
-                            bullet,
-                            &self.base,
-                            &building.reference,
-                            x,
-                            y,
-                            health,
-                            false,
-                        )?;
-                    }
-                }
-            }
-        }
-        for unit in context.line_units(
-            bullet.team,
-            Rect::new(x - 0.5, y - 0.5, 1.0, 1.0),
-            self.collides_air,
-            self.collides_ground,
-        ) {
-            if unit.check_target && unit.hittable {
-                context.unit_collision(&unit.reference, bullet, x, y)?;
-                bullet.collision(&self.base, context, &unit.reference, x, y)?;
-            }
-        }
-        Ok(())
-    }
 }
 
 fn fslope(bullet: &Bullet) -> f32 {
     (0.5 - (bullet.fin() - 0.5).abs()) * 2.0
-}
-
-fn timer(bullet: &mut Bullet, index: usize, interval: f32, time: f32) -> bool {
-    bullet.timer(index, interval, time)
 }
 
 impl std::ops::Deref for PointLaserBulletType {

@@ -1,11 +1,27 @@
 // Source: core/src/mindustry/net/NetConnection.java
-use super::{administration::Ratekeeper, arc_net_provider::ConnectionId};
-use crate::{EntityId, entities::units::BuildPlan};
+use super::{
+    Net,
+    administration::{Administration, Ratekeeper},
+    arc_net_provider::ConnectionId,
+    packets::KickReason,
+};
+use crate::{
+    EntityId,
+    arc::util::{Time, log},
+    entities::{entity_pool::EntityHandle, units::BuildPlan},
+};
 use std::{
     cell::{Ref, RefCell, RefMut},
     collections::HashMap,
+    io,
     rc::Rc,
 };
+
+#[derive(Clone, Copy)]
+pub enum Kick<'a> {
+    Reason(KickReason),
+    Message(&'a str),
+}
 
 /// Network session metadata references the canonical PlayerWorld by entity ID.
 pub struct NetConnection {
@@ -16,6 +32,8 @@ pub struct NetConnection {
     pub mobile: bool,
     pub modclient: bool,
     pub player: Option<EntityId>,
+    /// The same player object stays attached to a retained connection after removal.
+    pub player_handle: Option<EntityHandle>,
     pub kicked: bool,
     pub connect_time: i64,
     pub last_received_client_snapshot: i32,
@@ -46,6 +64,7 @@ impl NetConnection {
             mobile: false,
             modclient: false,
             player: None,
+            player_handle: None,
             kicked: false,
             connect_time: now_millis,
             last_received_client_snapshot: -1,
@@ -103,6 +122,48 @@ impl NetConnectionRef {
     pub fn id(&self) -> ConnectionId {
         self.borrow().id
     }
+    /// NetConnection.kick owns the duration, moderation record and logging.
+    /// Net only serializes the appropriate overload and closes the transport.
+    pub fn kick(
+        &self,
+        net: &mut Net,
+        admins: &mut Administration,
+        reason: Kick<'_>,
+        duration: Option<i64>,
+    ) -> io::Result<()> {
+        let session = self.borrow();
+        if session.kicked {
+            return Ok(());
+        }
+        let duration = duration.unwrap_or(match reason {
+            Kick::Message(_) | Kick::Reason(KickReason::Kick | KickReason::Banned | KickReason::Vote) => 30_000,
+            Kick::Reason(_) => 0,
+        });
+        log::info!(
+            "Kicking connection {} / {}; Reason: {}",
+            session.address,
+            session.uuid,
+            match reason {
+                Kick::Reason(kind) => kind.name().to_owned(),
+                Kick::Message(text) => text.replace('\n', " "),
+            },
+        );
+        if duration > 0 {
+            admins.handle_kicked(&session.uuid, &session.address, duration, Time::millis());
+        }
+        let id = session.id;
+        drop(session);
+        if net.connections.contains_session(self) {
+            match reason {
+                Kick::Reason(kind) => net.kick(id, kind)?,
+                Kick::Message(text) => net.kick_message(id, text)?,
+            }
+        } else {
+            self.borrow_mut().kicked = true;
+        }
+        admins.save();
+        Ok(())
+    }
     /// Identity of this retained session body, independent of its connection ID.
     pub fn allocation_id(&self) -> usize {
         Rc::as_ptr(&self.0) as usize
@@ -128,6 +189,11 @@ impl ConnectionStore {
     }
     pub fn contains_session(&self, connection: &NetConnectionRef) -> bool {
         self.0.get(&connection.id()) == Some(connection)
+    }
+    pub fn for_player(&self, player: &EntityHandle) -> Option<NetConnectionRef> {
+        self.0.values().find(|connection| {
+            connection.borrow().player_handle.as_ref().is_some_and(|p| p.ptr_eq(player))
+        }).cloned()
     }
     pub fn values(&self) -> impl Iterator<Item = Ref<'_, NetConnection>> {
         self.0.values().map(NetConnectionRef::borrow)

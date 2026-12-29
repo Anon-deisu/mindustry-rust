@@ -51,7 +51,7 @@ mod surface_gpu;
 mod weather_gpu;
 use crate::font::{Fonts, font_size};
 use crate::planet_gpu::{BloomPass, Target};
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use mindustry::{
     arc::{graphics::Color, math::Mat},
     graphics::{
@@ -157,6 +157,7 @@ struct Glyph {
 
 pub struct Renderer {
     gl: std::rc::Rc<glow::Context>,
+    gl_errors: u32,
     program: glow::Program,
     vao: glow::VertexArray,
     buffer: glow::Buffer,
@@ -247,7 +248,28 @@ impl MarkerAssets<'_> {
         )
     }
 }
+// FloorRenderBatch binds the single page containing grass1. The loose
+// sprite pipeline uses independent whole images until Mods packs the atlas.
+fn floor_region(
+    source: &impl RegionSource,
+    regions: &HashMap<String, Region>,
+    name: &str,
+) -> (TextureRegion, [f32; 4]) {
+    let page = &regions["grass1"];
+    let mut sprite = source.region(name);
+    if !source.is_found(&sprite)
+        || (page.uv != [0.0, 0.0, 1.0, 1.0] && regions[&sprite.name].image != page.image)
+    {
+        sprite = source.region("env-error");
+    }
+    let uv = regions[&sprite.name].uv;
+    (sprite, uv)
+}
+
 impl RegionSource for RuntimeRegionView<'_> {
+    fn floor_region(&self, name: &str) -> (TextureRegion, [f32; 4]) {
+        floor_region(self, self.regions, name)
+    }
     fn region(&self, name: &str) -> TextureRegion {
         let (name, region) = match self.regions.get(name) {
             Some(region) => (name, region),
@@ -279,6 +301,28 @@ impl RegionSource for RuntimeRegionView<'_> {
 }
 
 impl Renderer {
+    // Source: core/Renderer.update and Vars.maxGlErrors. This is the
+    // periodic check in ordinary play, independent of the -gltrace profiler.
+    pub(super) fn check_gl_errors(&mut self, frame_id: u64) {
+        if self.gl_errors < 100 && frame_id % 10 == 0 {
+            let message = match self.gl.get_error() {
+                glow::NO_ERROR => return,
+                glow::INVALID_VALUE => "invalid value".into(),
+                glow::INVALID_OPERATION => "invalid operation".into(),
+                glow::INVALID_FRAMEBUFFER_OPERATION => "invalid framebuffer operation".into(),
+                glow::INVALID_ENUM => "invalid enum".into(),
+                glow::OUT_OF_MEMORY => "out of memory".into(),
+                code => format!("unknown error ({code})"),
+            };
+            crate::native_log::error!("[GL] Error: {message}");
+            self.gl_errors += 1;
+        }
+    }
+
+    pub(super) fn finish_gl_profile(&self) {
+        self.gl.end_frame();
+    }
+
     /// Observe the published atlas allocation and its retained CPU crop. This
     /// never resolves a missing name to the error region or reloads a source file.
     pub fn inspect_atlas(
@@ -369,6 +413,26 @@ impl Renderer {
             textures: &self.textures,
         }
     }
+    pub(super) fn marker_region_uv(
+        &self,
+        binding: &TextureBinding,
+    ) -> mindustry::game::objective_markers::QuadRegion {
+        use mindustry::game::objective_markers::QuadRegion;
+        match binding {
+            TextureBinding::Atlas(name) => {
+                let region = &self.regions[name];
+                QuadRegion {
+                    uv: region.uv,
+                    repeat: [region.image.ends_with("sprites/clouds.png"); 2],
+                }
+            }
+            TextureBinding::Standalone(path) => QuadRegion {
+                uv: [0.0, 0.0, 1.0, 1.0],
+                repeat: [Path::new(path).ends_with("sprites/clouds.png"); 2],
+            },
+            TextureBinding::Missing(_) => unreachable!("lookupRegion binds the atlas error region"),
+        }
+    }
     pub fn font_metrics(&self) -> &Fonts {
         &self.fonts
     }
@@ -388,6 +452,11 @@ impl Renderer {
             }
         }
         self.fonts = fonts;
+        // UI.loadSync -> Icon.load: DataPatcher may name any Icon.icons
+        // drawable, including a Small variant not used by a native widget.
+        for &(name, _) in mindustry::ui::fonts::ICON_CODES {
+            self.prepare_icons(&[&format!("{name}Small"), name])?;
+        }
         Ok(())
     }
     pub fn prepare_large_icons(&mut self, names: &[&str]) -> Result<(), Box<dyn Error>> {
@@ -481,13 +550,13 @@ impl Renderer {
             .cloned()
             .map(|region| ("error".into(), region));
         let darkness = darkness_gpu::DarknessGpu::new(&gl, files)?;
-        let fog = crate::fog_gpu::FogGpu::new(&gl)?;
-        let light = crate::light_gpu::LightGpu::new(&gl)?;
-        let pixelator = pixelator_gpu::PixelatorGpu::new(&gl)?;
+        let fog = crate::fog_gpu::FogGpu::new(&gl, files)?;
+        let light = crate::light_gpu::LightGpu::new(&gl, files)?;
+        let pixelator = pixelator_gpu::PixelatorGpu::new(&gl, files)?;
         let environment = env_renderers_gpu::EnvironmentGpu::new(&gl, assets, files)?;
         let surface = surface_gpu::SurfaceGpu::new(&gl, assets, files)?;
-        let construction = crate::construct_gpu::ConstructGpu::new(&gl)?;
-        let planets = crate::planet_gpu::PlanetGpu::new(&gl, assets)?;
+        let construction = crate::construct_gpu::ConstructGpu::new(&gl, files)?;
+        let planets = crate::planet_gpu::PlanetGpu::new(&gl, assets, files)?;
         let (program, vao, buffer, viewport, mix_uniform, transform_uniform, white) = unsafe {
             let program = gl.create_program()?;
             let vertex = shader(
@@ -521,6 +590,10 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             )?;
             gl.attach_shader(program, vertex);
             gl.attach_shader(program, fragment);
+            gl.bind_attrib_location(program, 0, "position");
+            gl.bind_attrib_location(program, 1, "texture_coordinates");
+            gl.bind_attrib_location(program, 2, "color");
+            gl.bind_attrib_location(program, 3, "vertex_mix");
             gl.link_program(program);
             if !gl.get_program_link_status(program) {
                 return Err(gl.get_program_info_log(program).into());
@@ -572,6 +645,7 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         };
         let mut renderer = Self {
             gl,
+            gl_errors: 0,
             program,
             vao,
             buffer,
@@ -837,7 +911,10 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         list: &mut DrawList,
         width: u32,
         height: u32,
-        mut darkness: Option<&mindustry::graphics::block_renderer::DarknessFrame>,
+        masks: Option<(
+            &mindustry::graphics::block_renderer::DarknessFrame,
+            &mindustry::graphics::block_renderer::DarknessFrame,
+        )>,
         fog: Option<(
             &mindustry::graphics::fog_renderer::FogFrame,
             mindustry::graphics::Viewport,
@@ -846,9 +923,12 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         bloom: Option<BloomPass>,
         screenshot: Option<&Target>,
     ) -> Result<(), Box<dyn Error>> {
-        if let Some(frame) = darkness {
-            self.darkness.prepare(&self.gl, frame)?;
-        }
+        let (mut shadows, mut darkness) = if let Some((shadows, dark)) = masks {
+            self.darkness.prepare(&self.gl, shadows, dark)?;
+            (Some(shadows.uv), Some(dark.uv))
+        } else {
+            (None, None)
+        };
         if let Some((frame, _)) = fog {
             self.fog.prepare(&self.gl, frame)?;
         }
@@ -942,10 +1022,16 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             if surface_layer != command_surface {
                 finish_surface(self, &mut surface_layer);
             }
-            if render_z >= mindustry::graphics::Layer::DARKNESS {
-                if let Some(frame) = darkness.take() {
+            if render_z >= mindustry::graphics::Layer::BLOCK - 1.0 {
+                if let Some(uv) = shadows.take() {
                     finish_surface(self, &mut surface_layer);
-                    self.composite_darkness(frame.uv);
+                    self.composite_shadows(uv);
+                }
+            }
+            if render_z >= mindustry::graphics::Layer::DARKNESS {
+                if let Some(uv) = darkness.take() {
+                    finish_surface(self, &mut surface_layer);
+                    self.composite_darkness(uv);
                 }
             }
             // The alpha bloom buffer covers bullets and effects only. It uses
@@ -1034,8 +1120,11 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         if let Some(active) = capturing_bloom {
             self.finish_world_bloom(active, target, extent)?;
         }
-        if let Some(frame) = darkness {
-            self.composite_darkness(frame.uv);
+        if let Some(uv) = shadows {
+            self.composite_shadows(uv);
+        }
+        if let Some(uv) = darkness {
+            self.composite_darkness(uv);
         }
         if !light_composited {
             if let Some(ambient) = self.light_ambient {
@@ -1663,32 +1752,40 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             (reserved.uv[0] * texture.width as f32).round() as u32,
             (reserved.uv[1] * texture.height as f32).round() as u32,
         ];
-        // Read the actual original GPU texels, not a disk image or regenerated
-        // approximation: other users continue sharing this exact atlas texture.
-        let mut original =
-            mindustry::graphics::unit_icons::RgbaImage::new(texture.width, texture.height);
-        unsafe {
-            self.gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
-            self.gl.get_tex_image(
-                glow::TEXTURE_2D,
-                0,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelPackData::Slice(Some(&mut original.pixels)),
-            );
-        }
+        // GLES has no glGetTexImage. Read the reserved rectangle directly
+        // from level zero of the shared atlas. Unlike a window capture, its
+        // rows are already in upload order and must not be flipped.
         let mut pixels =
             mindustry::graphics::unit_icons::RgbaImage::new(page.image.width, page.image.height);
-        pixels.draw_region(
-            &original,
-            position[0] as i32,
-            position[1] as i32,
-            page.image.width as i32,
-            page.image.height as i32,
-            0,
-            0,
-            false,
-        );
+        unsafe {
+            let previous = self.gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING);
+            let reader = self.gl.create_framebuffer()?;
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(reader));
+            self.gl.framebuffer_texture_2d(
+                glow::FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(texture.id),
+                0,
+            );
+            let status = self.gl.check_framebuffer_status(glow::FRAMEBUFFER);
+            if status == glow::FRAMEBUFFER_COMPLETE {
+                self.gl.read_pixels(
+                    position[0] as i32,
+                    position[1] as i32,
+                    page.image.width as i32,
+                    page.image.height as i32,
+                    glow::RGBA,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelPackData::Slice(Some(&mut pixels.pixels)),
+                );
+            }
+            self.gl.bind_framebuffer(glow::FRAMEBUFFER, previous);
+            self.gl.delete_framebuffer(reader);
+            if status != glow::FRAMEBUFFER_COMPLETE {
+                return Err(format!("Patch atlas framebuffer incomplete: {status:#x}").into());
+            }
+        }
         let source_image = self
             .source_images
             .insert("data-patch-reserved-env".into(), page.image.clone());
@@ -1826,6 +1923,22 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             std::sync::Arc<mindustry::type_::UnitType>,
         >,
     ) -> Result<(), Box<dyn Error>> {
+        self.prepare_base_unit_images(units)?;
+        for unit in units.values_mut() {
+            let unit = std::sync::Arc::get_mut(unit)
+                .expect("Content assets loaded before sharing unit definitions");
+            unit.load_icon(self);
+            unit.load_regions(self, self.linear);
+        }
+        Ok(())
+    }
+    fn prepare_base_unit_images(
+        &mut self,
+        units: &std::collections::BTreeMap<
+            mindustry::ContentId,
+            std::sync::Arc<mindustry::type_::UnitType>,
+        >,
+    ) -> Result<(), Box<dyn Error>> {
         use mindustry::graphics::unit_icons::{self, RgbaImage};
         let mut images = self.source_images.clone();
         for (name, region) in &self.regions {
@@ -1863,10 +1976,11 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             );
         }
         let mut generated = Vec::new();
-        for unit in units
-            .values()
-            .filter(|_| !self.packed_atlas && !self.base_generated)
-        {
+        // Generators runs before mods exist. Modded units resolve only after
+        // Mods has loaded their actual sprites into the shadow atlas.
+        for unit in units.values().filter(|unit| {
+            !self.packed_atlas && !self.base_generated && unit.is_vanilla()
+        }) {
             generated.extend(unit_icons::generate(
                 unit,
                 |name| images.get(name).cloned(),
@@ -1876,12 +1990,6 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         self.source_images = images;
         for (name, image) in generated {
             self.register_rgba(&name, image.width, image.height, &image.pixels)?;
-        }
-        for unit in units.values_mut() {
-            let unit = std::sync::Arc::get_mut(unit)
-                .expect("Content assets loaded before sharing unit definitions");
-            unit.load_icon(self);
-            unit.load_regions(self, self.linear);
         }
         Ok(())
     }
@@ -1918,7 +2026,7 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         world: &mut mindustry::core::World,
         reference: &mindustry::ctype::ContentRef,
         regions: &impl RegionSource,
-    ) {
+    ) -> Result<(), String> {
         use mindustry::world::blocks::distribution::runtime::LogisticsBlock;
         let block = world.blocks.resolve_mut(reference);
         world.environment.load(block, regions);
@@ -1927,6 +2035,7 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         {
             duct.load(block);
         }
+        mindustry::world::draw::Drawer::load_for(world, reference, regions)
     }
     fn prepare_blocks_phase(
         &mut self,
@@ -2053,19 +2162,15 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             {
                 block.load_icon(self);
                 let reference = block.reference();
-                Self::load_block_regions(world, &reference, self);
+                Self::load_block_regions(world, &reference, self)?;
             }
         }
-        // Original drawer load resolves newly packed outline/name regions.
-        mindustry::world::blocks::production::runtime::ProductionRuntime::load(world, self);
-        mindustry::world::blocks::defense::runtime::DefenseRuntime::load_drawers(world, self);
         Ok(missing)
     }
     pub fn logic_font_metrics(&self) -> (i32, i32, Vec<u16>) {
         let glyphs = (0u16..=u16::MAX)
             .filter(|code| {
-                char::from_u32(*code as u32)
-                    .is_some_and(|ch| self.fonts.has_glyph(FontKind::Logic, ch))
+                mindustry::ui::element::TextMetrics::has_glyph(&self.fonts, *code, FontKind::Logic)
             })
             .collect();
         (
@@ -2233,24 +2338,24 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                     metadata.height * sy,
                 );
                 rotate(&mut points, *center, *rotation);
-                let mut viewport = [0i32; 4];
+                let mut viewport = [0.0; 2];
                 unsafe {
                     self.gl
-                        .get_parameter_i32_slice(glow::VIEWPORT, &mut viewport);
+                        .get_uniform_f32(self.program, &self.viewport, &mut viewport);
                 }
                 self.construction.draw(
                     &self.gl,
-                    &crate::construct_gpu::BlockBuildDraw {
-                        texture: texture.id,
+                    &crate::construct_gpu::ConstructDraw {
+                        pass: crate::construct_gpu::ConstructPass::Block { alpha: *alpha },
+                        texture: texture.binding(),
                         texture_size: [texture.width, texture.height],
                         uv: metadata.uv,
                         points,
                         color: command.color,
                         progress: *progress,
                         time: *time,
-                        alpha: *alpha,
                     },
-                    [viewport[2] as f32, viewport[3] as f32],
+                    viewport,
                     &transform,
                 );
                 unsafe {
@@ -2277,23 +2382,24 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                     metadata.height * sy,
                 );
                 rotate(&mut points, *center, *rotation);
-                let mut viewport = [0i32; 4];
+                let mut viewport = [0.0; 2];
                 unsafe {
                     self.gl
-                        .get_parameter_i32_slice(glow::VIEWPORT, &mut viewport);
+                        .get_uniform_f32(self.program, &self.viewport, &mut viewport);
                 }
-                self.construction.draw_unit(
+                self.construction.draw(
                     &self.gl,
-                    &crate::construct_gpu::UnitBuildDraw {
-                        texture: texture.id,
+                    &crate::construct_gpu::ConstructDraw {
+                        pass: crate::construct_gpu::ConstructPass::Unit { color: *color },
+                        texture: texture.binding(),
+                        texture_size: [texture.width, texture.height],
                         uv: metadata.uv,
                         points,
                         color: command.color,
-                        build_color: *color,
                         progress: *progress,
                         time: *time,
                     },
-                    [viewport[2] as f32, viewport[3] as f32],
+                    viewport,
                     &transform,
                 );
                 unsafe {
@@ -2319,22 +2425,24 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                     metadata.height * sy,
                 );
                 rotate(&mut points, *center, *rotation);
-                let mut viewport = [0i32; 4];
+                let mut viewport = [0.0; 2];
                 unsafe {
                     self.gl
-                        .get_parameter_i32_slice(glow::VIEWPORT, &mut viewport);
+                        .get_uniform_f32(self.program, &self.viewport, &mut viewport);
                 }
-                self.construction.draw_armor(
+                self.construction.draw(
                     &self.gl,
-                    &crate::construct_gpu::UnitArmorDraw {
-                        texture: texture.id,
+                    &crate::construct_gpu::ConstructDraw {
+                        pass: crate::construct_gpu::ConstructPass::Armor,
+                        texture: texture.binding(),
+                        texture_size: [texture.width, texture.height],
                         uv: metadata.uv,
                         points,
                         color: command.color,
                         progress: *progress,
                         time: *time,
                     },
-                    [viewport[2] as f32, viewport[3] as f32],
+                    viewport,
                     &transform,
                 );
                 unsafe {
@@ -2417,6 +2525,7 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                 center,
                 size,
                 rotation,
+                nearest,
             } => {
                 let (metadata, texture) = self.region(region)?;
                 let [u, v, u2, v2] = metadata.uv;
@@ -2433,7 +2542,25 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                     size[1],
                 );
                 rotate(&mut points, *center, *rotation);
-                self.quad(points, uv, texture, command.color);
+                if *nearest {
+                    // BorderImage saves both filters: this atlas page is shared by
+                    // the ordinary image rows and the enlarged nearest preview.
+                    unsafe {
+                        self.gl.active_texture(glow::TEXTURE0);
+                        self.gl.bind_texture(glow::TEXTURE_2D, texture.binding());
+                        let filters = [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER];
+                        let previous = filters.map(|p| self.gl.get_tex_parameter_i32(glow::TEXTURE_2D, p));
+                        for parameter in filters {
+                            self.gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::NEAREST as i32);
+                        }
+                        self.quad(points, uv, texture, command.color);
+                        for (parameter, value) in filters.into_iter().zip(previous) {
+                            self.gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, value);
+                        }
+                    }
+                } else {
+                    self.quad(points, uv, texture, command.color);
+                }
             }
             Primitive::NinePatch {
                 region,
@@ -2874,6 +3001,9 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
 }
 
 impl RegionSource for Renderer {
+    fn floor_region(&self, name: &str) -> (TextureRegion, [f32; 4]) {
+        floor_region(self, &self.regions, name)
+    }
     fn region(&self, name: &str) -> TextureRegion {
         let (name, region) = if let Some(region) = self.regions.get(name) {
             (name, region)
@@ -2931,6 +3061,9 @@ impl mindustry::ui::menu_builder::MenuAssetSource for Renderer {
 
 impl Drop for Renderer {
     fn drop(&mut self) {
+        if self.gl.is_lost() {
+            return;
+        }
         self.dispose_background_buffer();
         self.schematics.dispose(&self.gl);
         self.darkness.dispose(&self.gl);

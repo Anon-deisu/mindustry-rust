@@ -22,6 +22,19 @@ use crate::world::{
 
 impl BlockPatch for DefenseBlock {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
+        if matches!(
+            (&*self, name),
+            (Self::AutoDoor(_) | Self::Door(_), "openRegion")
+                | (Self::BuildTurret(_) | Self::Radar(_), "baseRegion" | "glowRegion")
+                | (Self::ShieldWall(_), "glowRegion")
+                | (Self::Shockwave(_), "heatRegion")
+                | (Self::TargetDummy(_), "tether" | "tetherEnd" | "previewRegion")
+                | (Self::Force(_) | Self::Mend(_) | Self::Overdrive(_) | Self::Thruster(_), "topRegion")
+                | (Self::RepairTower(_), "glow")
+                | (Self::RepairTurret(_), "baseRegion" | "laser" | "laserEnd" | "laserTop" | "laserTopEnd")
+        ) {
+            return Err(format!("Unmapped defense texture field '{name}'"));
+        }
         match self {
             Self::BuildTurret(value) => value.block_field(base, name),
             Self::Door(value) => value.block_field(base, name),
@@ -100,6 +113,7 @@ impl BlockPatch for RepairTower {
 impl BlockPatch for Door {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerToggle" => Field::I32(&mut self.timer_toggle),
             "openfx" => Field::EffectName(&mut self.openfx),
             "closefx" => Field::EffectName(&mut self.closefx),
             "doorSound" => Field::SoundName(&mut self.door_sound),
@@ -111,6 +125,7 @@ impl BlockPatch for Door {
 impl BlockPatch for AutoDoor {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerToggle" => Field::I32(&mut self.timer_toggle),
             "checkInterval" => Field::F32(&mut self.check_interval),
             "openfx" => Field::EffectName(&mut self.openfx),
             "closefx" => Field::EffectName(&mut self.closefx),
@@ -128,6 +143,7 @@ impl BlockPatch for Thruster {
 impl BlockPatch for ShockMine {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerDamage" => Field::I32(&mut self.timer_damage),
             "cooldown" => Field::F32(&mut self.cooldown),
             "tileDamage" => Field::F32(&mut self.tile_damage),
             "damage" => Field::F32(&mut self.damage),
@@ -175,6 +191,7 @@ impl BlockPatch for ShieldWall {
 impl BlockPatch for MendProjector {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerUse" => Field::I32(&mut self.timer_use),
             "baseColor" => Field::Color(&mut self.base_color),
             "phaseColor" => Field::Color(&mut self.phase_color),
             "reload" => Field::F32(&mut self.reload),
@@ -208,6 +225,7 @@ impl BlockPatch for OverdriveProjector {
 impl BlockPatch for ForceProjector {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerUse" => Field::I32(&mut self.timer_use),
             "phaseUseTime" => Field::F32(&mut self.phase_use_time),
             "phaseRadiusBoost" => Field::F32(&mut self.phase_radius_boost),
             "phaseShieldBoost" => Field::F32(&mut self.phase_shield_boost),
@@ -237,6 +255,7 @@ impl BlockPatch for ForceProjector {
 impl BlockPatch for TargetDummy {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "dpsUpdateTime" => Field::I32(&mut self.dps_update_time),
             "unitType" => Field::Content(&mut self.unit_type, crate::ctype::ContentType::Unit),
             "pullScale" => Field::F32(&mut self.pull_scale),
             "emptyStr" => Field::Text(&mut self.empty_str),
@@ -288,6 +307,7 @@ impl BlockPatch for RegenProjector {
 impl BlockPatch for ShockwaveTower {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerCheck" => Field::I32(&mut self.timer_check),
             "range" => Field::F32(&mut self.range),
             "reload" => Field::F32(&mut self.reload),
             "bulletDamage" => Field::F32(&mut self.bullet_damage),

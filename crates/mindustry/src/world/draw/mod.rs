@@ -80,6 +80,15 @@ use crate::{
     world::Block,
 };
 
+/// Java's instanceof checks use the definition owning the drawer, not the
+/// mutable Block.subclass metadata. DrawMulti passes the same owner to children.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrawerOwner {
+    Block,
+    GenericCrafter,
+    Turret,
+}
+
 /// The empty inherited methods correspond to DrawBlock's original extension hooks.
 pub trait DrawBehavior {
     fn draw(
@@ -111,12 +120,9 @@ pub trait DrawBehavior {
         Vec::new()
     }
     fn prepare(&mut self) {}
-    fn load(&mut self, block: &mut Block, _regions: &dyn RegionSource) {
-        self.load_block(block).unwrap();
-    }
     /// Bind block-specific state even when a map patch creates the drawer
     /// outside Renderer.load. Regions are looked up when drawing.
-    fn load_block(&mut self, _block: &mut Block) -> Result<(), String> {
+    fn load_block(&mut self, _block: &mut Block, _owner: DrawerOwner) -> Result<(), String> {
         self.prepare();
         Ok(())
     }
@@ -151,7 +157,7 @@ pub(crate) fn rgba(rgb: u32) -> Color {
 }
 
 pub(crate) fn fill_circle(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
-    draw.sprite("circle", x, y, radius * 2.0, radius * 2.0, 0.0);
+    draw.sprite_sized("circle", [x, y], [radius * 2.0; 2], 0.0);
 }
 pub(crate) fn polygon(
     draw: &mut DrawList,
@@ -163,8 +169,8 @@ pub(crate) fn polygon(
     filled: bool,
 ) {
     use crate::arc::math::Mathf;
-    let space = 360.0 / sides as f32;
     if filled {
+        let space = 360.0 / sides as f32;
         let points = (0..sides)
             .map(|i| {
                 let angle = space * i as f32 + rotation;
@@ -176,6 +182,8 @@ pub(crate) fn polygon(
             .collect();
         draw.push(crate::graphics::draw::Primitive::Polygon(points));
     } else {
+        // Lines.poly passes start and end separately, including the rounding of start + 360.
+        let space = (rotation + 360.0 - rotation) / sides as f32;
         let half_step = draw.stroke / 2.0 / Mathf::cos_deg(space / 2.0);
         let inner = radius - half_step;
         let outer = radius + half_step;

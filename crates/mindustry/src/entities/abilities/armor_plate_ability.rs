@@ -3,6 +3,7 @@ use super::{AbilityData, StatusFieldUnit};
 use crate::{
     arc::{graphics::Color, math::Mathf},
     graphics::draw::{DrawList, RegionSource, TextureRegion},
+    modding::content_parser::ContentParser,
 };
 
 pub trait ArmorPlateUnit: StatusFieldUnit {
@@ -78,24 +79,28 @@ impl ArmorPlateAbility {
         unit_region: &TextureRegion,
         team_color: Color,
         time: f32,
+        ui_scale: f32,
     ) {
         if !self.draw_plate && !self.draw_shine {
             return;
         }
         if self.warmup > 0.001 {
             if self.plate_region.is_none() {
+                let explicit = |name: &str| ContentParser::texture_region(name, regions, ui_scale);
+                self.plate_region = self.plate_region_name.as_deref().map(explicit);
+                self.shine_region = self.shine_region_name.as_deref().map(explicit);
+            }
+            // ArmorPlateAbility.draw initializes both suffixes only if the
+            // declaration did not set plateRegion.
+            if self.plate_region.is_none() {
                 let name = format!("{}{}", unit_name, self.plate_suffix);
-                let plate = if let Some(explicit) = &self.plate_region_name {
-                    regions.region(explicit)
-                } else if regions.has_region(&name) {
+                let plate = if regions.has_region(&name) {
                     regions.region(&name)
                 } else {
                     unit_region.clone()
                 };
                 let name = format!("{}{}", unit_name, self.shine_suffix);
-                self.shine_region = Some(if let Some(explicit) = &self.shine_region_name {
-                    regions.region(explicit)
-                } else if regions.has_region(&name) {
+                self.shine_region = Some(if regions.has_region(&name) {
                     regions.region(&name)
                 } else {
                     plate.clone()

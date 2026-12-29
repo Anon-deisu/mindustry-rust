@@ -166,9 +166,9 @@ impl PrebuildAI {
                     .and_then(|building| world.construction.states.get(&building.id))
                     .is_some_and(|construct| Some(&construct.current) == plan.block.as_ref())
                     || if plan.breaking {
-                        Build::valid_break_with_rules(
+                        Build::valid_break_with_state(
                             world,
-                            &context.state.rules,
+                            context.state,
                             unit.team,
                             plan.x,
                             plan.y,

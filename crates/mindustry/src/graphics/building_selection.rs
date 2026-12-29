@@ -165,7 +165,7 @@ pub fn draw_item_select(
                 .unwrap()
                 .item_bridge()
                 .unwrap()
-                .draw_select(bridge, world, building, regions, draw);
+                .draw_select(bridge, world, units, building, regions, draw);
             return true;
         }
         if matches!(
@@ -246,7 +246,7 @@ pub fn draw_power_configure(
                 .unwrap()
                 .item_bridge()
                 .unwrap()
-                .draw_configure(bridge, world, building, draw);
+                .draw_configure(bridge, world, units, building, draw);
             return true;
         }
         if let LogisticsBlock::MassDriver(config) = &*config {

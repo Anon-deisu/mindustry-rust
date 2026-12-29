@@ -6,8 +6,8 @@ use super::*;
 use crate::{
     arc::util::strings::auto_fixed,
     graphics::{
-        Drawf, Pal,
-        draw::{FontKind, Primitive, align},
+        Pal,
+        draw::{FontKind, align},
     },
     maps::filters::MirrorFilter,
     ui::{
@@ -108,17 +108,7 @@ impl MapGenerateDialog {
                 0.0,
             );
         }
-        list.color = Pal::GRAY;
-        list.push(Primitive::Polyline {
-            points: vec![
-                [bounds.x, bounds.y],
-                [bounds.x + bounds.width, bounds.y],
-                [bounds.x + bounds.width, bounds.y + bounds.height],
-                [bounds.x, bounds.y + bounds.height],
-            ],
-            stroke: 4.0 * s,
-            closed: true,
-        });
+        crate::ui::border_image::BorderImage::default().outline(list, bounds, s, 1.0);
         for filter in &self.filters {
             let FilterKind::Mirror(mirror) = &filter.kind else {
                 continue;
@@ -147,17 +137,12 @@ impl MapGenerateDialog {
                     [px + backward.x, py + backward.y],
                 );
             }
-            Drawf::fill_poly(
-                list,
-                px,
-                py,
-                24,
-                4.0 * s,
-                0.0,
-                Pal::DARKER_GRAY,
-                Pal::ACCENT,
-                s,
-            );
+            // Fill.circle draws the atlas region, not a tessellated polygon.
+            for (diameter, color) in [(12.0, Pal::ACCENT), (8.0, Pal::DARKER_GRAY)] {
+                list.color = color;
+                list.sprite("circle", px, py, diameter * s, diameter * s, 0.0);
+            }
+            list.reset();
         }
         if self.preview.generating() && self.dragging_mirror.is_none() {
             styles.drawables["black8"].draw(list, self.preview_area(), s, 1.0);
@@ -221,7 +206,8 @@ impl MapGenerateDialog {
                 .unwrap();
             icon_draw::centered(list, icon_code(action.labels().0).unwrap(), center(bounds));
         }
-        let active = self.popup.is_none() && !self.edit_shown && self.over(self.card_pane());
+        let active =
+            self.popup.is_none() && !self.edit_shown && self.over(self.cards_pane.scroll.area);
         for (option, (value, bounds)) in card.options.into_iter().enumerate() {
             let hit = Hit::Option(card.index, option);
             let hover = active && self.over(bounds);
@@ -247,7 +233,7 @@ impl MapGenerateDialog {
                     } else {
                         "knob"
                     };
-                    let fraction = ((value - min) / (max - min)).clamp(0.0, 1.0);
+                    let fraction = (self.slider_values[&(card.index, option)] - min) / (max - min);
                     let knob_x = bounds.x + 4.0 * s + fraction * (bounds.width - 37.0 * s);
                     style.drawable(knob).unwrap().draw(
                         list,
@@ -334,20 +320,6 @@ impl MapGenerateDialog {
         }
     }
 
-    fn draw_scrollbar(&self, list: &mut DrawList, styles: &Styles) {
-        if let Some((track, knob)) = self.scrollbar() {
-            let style = styles.get("defaultPane");
-            style
-                .drawable("vScroll")
-                .unwrap()
-                .draw(list, track, self.scale, 1.0);
-            style
-                .drawable("vScrollKnob")
-                .unwrap()
-                .draw(list, knob, self.scale, 1.0);
-        }
-    }
-
     fn draw_button(
         &self,
         list: &mut DrawList,
@@ -396,7 +368,8 @@ impl MapGenerateDialog {
         metrics: &impl TextMetrics,
     ) {
         let s = self.scale;
-        let (pane, _, controls) = self.popup_layout();
+        let (_, _, controls) = self.popup_layout();
+        let pane = self.selection.scroll.area;
         let title = match self.popup.as_ref().unwrap() {
             Popup::Add => "@add".to_owned(),
             Popup::Blocks { filter, option, .. } => {
@@ -447,7 +420,9 @@ impl MapGenerateDialog {
             }
         }
         list.pop_clip();
-        self.draw_scrollbar(list, styles);
+        self.selection
+            .scroll
+            .draw_bars(list, styles.get("defaultPane"), s, WHITE);
         self.draw_button(
             list,
             styles,
@@ -475,7 +450,7 @@ impl MapGenerateDialog {
             bundle.resolve("@editor.generate"),
         );
         self.draw_preview(list, styles);
-        let pane = self.card_pane();
+        let pane = self.cards_pane.scroll.area;
         list.push_clip(pane.rect());
         if self.filters.is_empty() {
             list.color = WHITE;
@@ -497,9 +472,9 @@ impl MapGenerateDialog {
             }
         }
         list.pop_clip();
-        if self.popup.is_none() {
-            self.draw_scrollbar(list, styles);
-        }
+        self.cards_pane
+            .scroll
+            .draw_bars(list, styles.get("defaultPane"), self.scale, WHITE);
         for (hit, bounds, label, icon) in self.footer() {
             self.draw_button(
                 list,
@@ -547,13 +522,13 @@ impl MapGenerateDialog {
             self.width - 40.0 * s,
             3.0 * s,
         );
-        list.push_clip(self.edit_pane().rect());
+        list.push_clip(self.edit.scroll.area.rect());
         crate::ui::styles::Drawable::Atlas("button").draw(list, self.edit_panel(), s, 1.0);
         list.pop_clip();
         for (hit, bounds, label, icon) in self.edit_controls() {
             let back = hit == EditHit::Back;
             if !back {
-                list.push_clip(self.edit_pane().rect());
+                list.push_clip(self.edit.scroll.area.rect());
             }
             let enabled = hit != EditHit::Paste || self.clipboard_available;
             let state = if enabled && self.edit_pressed == Some(hit) {
@@ -591,5 +566,8 @@ impl MapGenerateDialog {
                 list.pop_clip();
             }
         }
+        self.edit
+            .scroll
+            .draw_bars(list, styles.get("defaultPane"), s, WHITE);
     }
 }

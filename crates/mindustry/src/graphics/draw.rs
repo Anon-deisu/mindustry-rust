@@ -149,6 +149,8 @@ pub enum Primitive {
         center: [f32; 2],
         size: [f32; 2],
         rotation: f32,
+        /// BorderImage.forceNearest affects only this submission, not the atlas page.
+        nearest: bool,
     },
     NinePatch {
         region: String,
@@ -734,6 +736,7 @@ impl DrawList {
             center,
             size,
             rotation,
+            nearest: false,
         });
     }
     pub fn glyph_drawable(&mut self, character: char, font: FontKind, bounds: [f32; 4]) {
@@ -867,4 +870,9 @@ pub trait RegionSource {
     fn has_region(&self, name: &str) -> bool;
     /// Arc TextureAtlas.isFound compares the object with the atlas error region.
     fn is_found(&self, region: &TextureRegion) -> bool;
+    /// Loose sprites occupy a whole texture. Packed atlases supply their
+    /// actual page coordinates for FloorRenderBatch's 16-bit UV encoding.
+    fn floor_region(&self, name: &str) -> (TextureRegion, [f32; 4]) {
+        (self.region(name), [0.0, 0.0, 1.0, 1.0])
+    }
 }

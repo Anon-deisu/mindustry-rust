@@ -1,10 +1,11 @@
 // Source: core/src/mindustry/world/meta/StatUnit.java
 use std::borrow::Cow;
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StatIcon {
     Power,
     Liquid,
     Waves,
+    Custom(String),
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatUnit {
@@ -155,8 +156,15 @@ impl StatUnit {
             icon: None,
         }
     }
+    pub fn with_icon(name: impl Into<String>, icon: impl Into<String>) -> Self {
+        Self {
+            name: Cow::Owned(name.into()),
+            space: true,
+            icon: Some(StatIcon::Custom(icon.into())),
+        }
+    }
     pub fn localized(&self, lookup: impl FnOnce(&str) -> String) -> String {
-        if *self == Self::NONE {
+        if matches!(self.name, Cow::Borrowed("none")) {
             String::new()
         } else {
             lookup(&format!("unit.{}", self.name.to_lowercase()))

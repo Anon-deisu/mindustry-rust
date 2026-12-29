@@ -18,6 +18,9 @@ pub struct FileChooserRequest {
     pub title: String,
     pub file_name: String,
     pub extensions: Vec<String>,
+    /// FileChooser.export defers the writer through UI.loadAnd. On iOS it
+    /// uses the original name rather than the sanitized save-dialog name.
+    pub export_name: Option<String>,
 }
 
 pub struct FileChooser;
@@ -50,7 +53,9 @@ impl FileChooser {
         } else {
             format!("{name}.{extension}")
         };
-        Self::save([extension]).name(file_name).submit(bundle)
+        let mut request = Self::save([extension]).name(file_name).submit(bundle)?;
+        request.export_name = Some(name.to_owned());
+        Ok(request)
     }
     /// iOS writes to this real local path before Platform.shareFile; it does not open a save chooser.
     pub fn ios_export_path(
@@ -98,6 +103,7 @@ impl FileChooserParams {
             title,
             file_name: sanitize_filename(&file_name),
             extensions: self.extensions,
+            export_name: None,
         })
     }
     pub fn submit(self, bundle: &Bundle) -> Result<FileChooserRequest, String> {

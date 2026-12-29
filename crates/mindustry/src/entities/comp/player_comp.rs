@@ -478,9 +478,6 @@ impl Player {
                     crate::arc::util::Time::millis(),
                 );
             }
-            if self.local {
-                self.selected_block = None;
-            }
         }
         Ok(true)
     }

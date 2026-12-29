@@ -4,7 +4,7 @@
 // Source: core/src/mindustry/world/blocks/power/LightBlock.java
 // Source: core/src/mindustry/game/MapObjectives.java
 use super::{Region, RegionIdentity, Renderer, Texture, rect, upload};
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use mindustry::{
     EntityId,
     arc::graphics::Color,

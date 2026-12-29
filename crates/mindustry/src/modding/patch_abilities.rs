@@ -8,9 +8,10 @@ use super::{
 };
 use crate::{
     content::ContentRegistry,
-    ctype::ContentType,
+    ctype::{ContentType, ContentValue, ModOrigin},
     entities::{CombatWorld, abilities::*},
     io::json_reader::Jval,
+    type_::StatusEffect,
 };
 
 // ContentParser constructs the concrete Ability first. DataPatcher subsequently
@@ -298,9 +299,93 @@ fn declaration_field<'a>(ability: &'a mut Ability, name: &str) -> Result<Field<'
     })
 }
 
+/// Both mod files and DataPatcher ContentAssets declare nested StatusEffects
+/// during the deferred read. PatchAsset edits use the existing membership.
+pub(super) enum AbilitySource<'a> {
+    Existing(&'a ContentRegistry),
+    Declaration {
+        registry: &'a mut ContentRegistry,
+        statuses: &'a mut Vec<StatusEffect>,
+        origin: ModOrigin,
+        bundle: Option<&'a crate::ui::Bundle>,
+        settings: Option<&'a crate::arc::settings::Settings>,
+        research: Option<&'a mut Vec<(ContentValue, Jval)>>,
+    },
+}
+
+impl AbilitySource<'_> {
+    pub(super) fn registry(&self) -> &ContentRegistry {
+        match self {
+            Self::Existing(registry) => registry,
+            Self::Declaration { registry, .. } => registry,
+        }
+    }
+
+    fn inline_status(
+        &mut self,
+        fields: &[(String, Jval)],
+        warnings: &mut Vec<String>,
+    ) -> Result<crate::ContentId, String> {
+        let Self::Declaration {
+            registry,
+            statuses,
+            origin,
+            bundle,
+            settings,
+            research,
+        } = self
+        else {
+            return Err("Inline StatusEffect requires a content declaration".into());
+        };
+        let name = fields
+            .iter()
+            .find(|(key, _)| key == "name")
+            .ok_or("Missing StatusEffect name")?;
+        let name = registry.transform_name(&string(&name.1)?);
+        let id = registry
+            .register(ContentType::Status, &name)
+            .map_err(|error| error.to_string())?;
+        let mut effect = StatusEffect::new(id, name);
+        effect.minfo.origin = Some(origin.clone());
+        if let Some(bundle) = bundle {
+            effect.load_services(bundle, *settings);
+        }
+        // The constructor registers before readFields and does not install
+        // the separate top-level status file's opposite/affinity init block.
+        statuses.push(effect);
+        let effect = &mut statuses[id as usize];
+        for (key, value) in fields {
+            match key.as_str() {
+                // Arc Json also visits MappableContent's final instance name;
+                // the ContentLoader key has already been registered above.
+                "name" => effect.name = string(value)?,
+                "research" => {}
+                _ => super::content_parser::read_property(effect, key, value, registry, warnings)?,
+            }
+        }
+        if let Some((_, value)) = fields.iter().find(|(key, _)| key == "research") {
+            if let Some(research) = research {
+                research.push((ContentValue::Other(effect.key()), value.clone()));
+            } else {
+                warnings.push("Modifying the tech tree is not allowed".into());
+            }
+        }
+        Ok(id)
+    }
+}
+
 pub(super) fn construct(
     value: &Jval,
     registry: &ContentRegistry,
+    combat: Option<&mut CombatWorld>,
+    warnings: &mut Vec<String>,
+) -> Result<Ability, String> {
+    read_ability(value, &mut AbilitySource::Existing(registry), combat, warnings)
+}
+
+fn read_ability(
+    value: &Jval,
+    source: &mut AbilitySource<'_>,
     mut combat: Option<&mut CombatWorld>,
     warnings: &mut Vec<String>,
 ) -> Result<Ability, String> {
@@ -313,7 +398,7 @@ pub(super) fn construct(
         .map(|(_, value)| string(value))
         .transpose()?
         .ok_or("Ability requires a type")?;
-    let class = resolve_nested(&name, "", warnings, registry);
+    let class = resolve_nested(&name, "", warnings, source.registry());
     if class.is_empty() {
         return Err(format!("Type not found: {name}"));
     }
@@ -329,13 +414,20 @@ pub(super) fn construct(
                 continue;
             }
         };
-        if let Field::OptionalContent(target, ContentType::Bullet) = field {
-            let combat = combat.as_deref_mut().ok_or("Missing bullet owner")?;
-            *target = Some(bullet_value(
-                value, registry, combat.special_bullets, combat, warnings,
-            )?);
-        } else {
-            assign_declared(field, value, registry, warnings)?;
+        match (field, value) {
+            (Field::OptionalContent(target, ContentType::Bullet), _) => {
+                let combat = combat.as_deref_mut().ok_or("Missing bullet owner")?;
+                *target = Some(bullet_value(
+                    value, source.registry(), combat.special_bullets, combat, warnings,
+                )?);
+            }
+            (Field::OptionalContent(target, ContentType::Status), Jval::Object(fields)) => {
+                *target = Some(source.inline_status(fields, warnings)?);
+            }
+            (Field::Content(target, ContentType::Status), Jval::Object(fields)) => {
+                *target = source.inline_status(fields, warnings)?;
+            }
+            (field, _) => assign_declared(field, value, source.registry(), warnings)?,
         }
     }
     let missing = match &ability {
@@ -355,6 +447,16 @@ pub(super) fn read_abilities(
     combat: Option<&mut CombatWorld>,
     warnings: &mut Vec<String>,
 ) -> Result<(), String> {
+    read_from(target, value, &mut AbilitySource::Existing(registry), combat, warnings)
+}
+
+pub(super) fn read_from(
+    target: &mut Vec<Ability>,
+    value: &Jval,
+    source: &mut AbilitySource<'_>,
+    combat: Option<&mut CombatWorld>,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
     let add = match value {
         Jval::Object(fields) => fields.iter().find(|(name, _)| name == "add"),
         _ => None,
@@ -362,7 +464,7 @@ pub(super) fn read_abilities(
     let Jval::Array(values) = add.map_or(value, |(_, add)| add) else {
         return Err("Expected ability array".into());
     };
-    let entries = read_list(values, registry, combat, warnings)?;
+    let entries = read_list(values, source, combat, warnings)?;
     if add.is_some() {
         target.extend(entries);
     } else {
@@ -373,13 +475,13 @@ pub(super) fn read_abilities(
 
 fn read_list(
     values: &[Jval],
-    registry: &ContentRegistry,
+    source: &mut AbilitySource<'_>,
     mut combat: Option<&mut CombatWorld>,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<Ability>, String> {
     values
         .iter()
-        .map(|v| construct(v, registry, combat.as_deref_mut(), warnings))
+        .map(|v| read_ability(v, source, combat.as_deref_mut(), warnings))
         .collect()
 }
 
@@ -394,7 +496,9 @@ pub(super) fn append(
         value => std::slice::from_ref(value),
     };
     let mut warnings = Vec::new();
-    target.extend(read_list(values, registry, combat, &mut warnings)?);
+    target.extend(read_list(
+        values, &mut AbilitySource::Existing(registry), combat, &mut warnings,
+    )?);
     for warning in warnings {
         crate::arc::util::log::warn!("{warning}");
     }

@@ -1,31 +1,29 @@
 // Source: core/src/mindustry/entities/comp/BulletComp.java
 use crate::arc::math::geom::{Geometry, Rect};
 use crate::entities::{
-    UnitRef,
+    Unit, UnitRef,
     bullet::BulletType,
     mover::{Mover, MovingBullet},
 };
 use crate::{
-    ContentId, EntityId, TeamId, TilePosition,
+    ContentId, EntityId, TeamId,
     arc::math::{Mathf, Vec2},
+    core::World,
     world::{BuildingRef, TileRef},
 };
 
 #[derive(Clone, Copy, Debug)]
 pub struct BulletTarget {
-    pub id: EntityId,
-    pub team: Option<TeamId>,
+    pub team: TeamId,
     pub position: Vec2,
     pub rotation: Option<f32>,
-    pub health: Option<f32>,
+    pub health: f32,
     pub valid: bool,
-    pub flying: Option<bool>,
 }
 #[derive(Clone, Debug)]
 pub struct BulletBuilding {
     pub reference: BuildingRef,
     pub target: BulletTarget,
-    pub tile_position: TilePosition,
     pub under_bullets: bool,
     pub dead: bool,
     pub absorb_lasers: bool,
@@ -38,8 +36,7 @@ pub struct BulletTile {
 }
 #[derive(Clone, Debug)]
 pub struct StickyTarget {
-    pub id: EntityId,
-    pub reference: BulletPositionData,
+    pub reference: BulletTargetRef,
     pub x: f32,
     pub y: f32,
     pub rotation: f32,
@@ -49,8 +46,13 @@ pub struct StickyTarget {
 #[derive(Clone, Debug)]
 pub enum BulletPositionData {
     Position(Vec2),
-    Unit(crate::entities::unit_ref::UnitRef),
-    Building(crate::world::BuildingRef),
+    Target(BulletTargetRef),
+}
+
+#[derive(Clone, Debug)]
+pub enum BulletTargetRef {
+    Unit(UnitRef),
+    Building(BuildingRef),
 }
 
 /// Entityc identities accepted by BulletType.create, including logic-spawned bullets.
@@ -79,8 +81,9 @@ pub trait BulletContext {
     fn queue_free(&mut self, handle: crate::entities::entity_pool::EntityHandle);
     fn groups_clearing(&self) -> bool;
     fn world_size(&self) -> (i32, i32);
-    fn resolve_target(&self, reference: &BulletPositionData) -> BulletTarget;
+    fn resolve_target(&self, reference: &BulletTargetRef) -> BulletTarget;
     fn building_at(&self, x: i32, y: i32) -> Option<BulletBuilding>;
+    fn collision_building(&self, reference: &BuildingRef) -> BulletBuilding;
     fn tile_at(&self, x: i32, y: i32) -> Option<BulletTile>;
     fn aim_building(&self, tile: &TileRef) -> Option<BuildingRef>;
     fn building_collides(&mut self, bullet: &Bullet, building: &BuildingRef) -> bool;
@@ -325,16 +328,10 @@ impl Bullet {
     pub fn has_collided(&self, id: EntityId) -> bool {
         self.collided.contains(&id)
     }
-    pub fn collides(&self, definition: &BulletType, other: BulletTarget) -> bool {
+    pub fn collides(&self, definition: &BulletType, other: &Unit) -> bool {
         definition.collides
-            && other.team.is_some_and(|team| team != self.team)
-            && other.flying.is_none_or(|flying| {
-                if flying {
-                    definition.collides_air
-                } else {
-                    definition.collides_ground
-                }
-            })
+            && other.team != self.team
+            && other.check_target(definition.collides_air, definition.collides_ground)
             && !(definition.pierce && self.has_collided(other.id))
             && self.sticky_target.is_none()
     }
@@ -350,7 +347,7 @@ impl Bullet {
             if self.sticky_target.is_none() {
                 self.x = x + self.vel.x;
                 self.y = y + self.vel.y;
-                self.stick_to(definition, context, BulletPositionData::Unit(other.clone()));
+                self.stick_to(definition, context, BulletTargetRef::Unit(other.clone()));
             }
         } else {
             context.hit(self, definition, x, y)?;
@@ -368,12 +365,11 @@ impl Bullet {
         &mut self,
         definition: &BulletType,
         context: &impl BulletContext,
-        reference: BulletPositionData,
+        reference: BulletTargetRef,
     ) {
         let other = context.resolve_target(&reference);
         self.lifetime += definition.sticky_extra_lifetime;
         self.sticky_target = Some(StickyTarget {
-            id: other.id,
             reference,
             x: self.x - other.position.x,
             y: self.y - other.position.y,
@@ -405,7 +401,7 @@ impl Bullet {
         context.update_type(self, definition, delta)?;
         if let Some(sticky) = &self.sticky_target {
             let target = context.resolve_target(&sticky.reference);
-            if target.health.is_some() && target.valid {
+            if target.valid {
                 let rotate = target
                     .rotation
                     .map_or(0.0, |rotation| rotation - sticky.rotation);
@@ -420,10 +416,10 @@ impl Bullet {
             self.tile_raycast(
                 definition,
                 context,
-                Self::to_tile(self.last_x),
-                Self::to_tile(self.last_y),
-                Self::to_tile(self.x),
-                Self::to_tile(self.y),
+                World::to_tile(self.last_x),
+                World::to_tile(self.last_y),
+                World::to_tile(self.x),
+                World::to_tile(self.y),
             )?;
         }
         if definition.remove_after_pierce
@@ -473,7 +469,7 @@ impl Bullet {
         !build.under_bullets
             || aim_building.as_ref() == Some(&build.reference)
             || definition.hit_under
-            || build.target.team == Some(self.team)
+            || build.target.team == self.team
             || (definition.pierce
                 && self.aim_tile.as_ref().is_some_and(|tile| {
                     let aim_x = tile.x() as f32 * 8.0;
@@ -524,11 +520,12 @@ impl Bullet {
                     && context.building_collides(self, &build.reference)
                     && context.type_test_collision(self, &build.reference)
                     && !build.dead
-                    && (definition.collides_team || build.target.team != Some(self.team))
-                    && !(definition.pierce_building && self.has_collided(build.target.id))
+                    && (definition.collides_team || build.target.team != self.team)
+                    && !(definition.pierce_building
+                        && self.has_collided(build.reference.current_id()))
                 {
                     if definition.sticky {
-                        if build.target.team != Some(self.team) {
+                        if build.target.team != self.team {
                             // The Java endpoint is intentionally tile coordinates, not world coordinates.
                             if let Some(hit) = Geometry::raycast_rect(
                                 self.last_x,
@@ -543,15 +540,15 @@ impl Bullet {
                             self.stick_to(
                                 definition,
                                 context,
-                                BulletPositionData::Building(build.reference),
+                                BulletTargetRef::Building(build.reference),
                             );
                             return Ok(());
                         }
                     } else {
                         let mut remove = false;
                         let mut do_remove = false;
-                        let health = build.target.health.unwrap_or(0.0);
-                        if build.target.team != Some(self.team) {
+                        let health = build.target.health;
+                        if build.target.team != self.team {
                             remove = context.building_collision(self, &build.reference)?;
                         }
                         if remove || definition.collides_team {
@@ -580,7 +577,9 @@ impl Bullet {
                         if do_remove {
                             self.remove(definition, context)?;
                         }
-                        if definition.laser_bullet && build.absorb_lasers {
+                        if definition.laser_bullet
+                            && context.collision_building(&build.reference).absorb_lasers
+                        {
                             self.hit = true;
                             self.remove(definition, context)?;
                             return Ok(());
@@ -623,9 +622,6 @@ impl Bullet {
     }
     pub fn fin(&self) -> f32 {
         self.time / self.lifetime
-    }
-    fn to_tile(value: f32) -> i32 {
-        (value / 8.0 + 0.5).floor() as i32
     }
 }
 impl MovingBullet for Bullet {

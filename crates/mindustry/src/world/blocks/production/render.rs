@@ -26,9 +26,27 @@ use crate::{
     },
     world::{
         Building, TILE_SIZE,
-        draw::{DrawContext, Drawer, sprite},
+        draw::{DrawContext, Drawer, DrawerOwner, sprite},
     },
 };
+
+impl ProductionBlock {
+    pub(crate) fn load_drawer(&mut self, block: &mut crate::world::Block) -> Result<(), String> {
+        let (drawer, owner) = match self {
+            Self::Crafter(b) => (&mut b.drawer, DrawerOwner::GenericCrafter),
+            Self::AttributeCrafter(b) => (&mut b.crafter.drawer, DrawerOwner::GenericCrafter),
+            Self::HeatCrafter(b) => (&mut b.crafter.drawer, DrawerOwner::GenericCrafter),
+            Self::HeatProducer(b) => (&mut b.crafter.drawer, DrawerOwner::GenericCrafter),
+            Self::Pump(b) => (&mut b.drawer, DrawerOwner::Block),
+            Self::SolidPump(b) => (&mut b.pump.drawer, DrawerOwner::Block),
+            Self::Fracker(b) => (&mut b.pump.pump.drawer, DrawerOwner::Block),
+            Self::Separator(b) => (&mut b.drawer, DrawerOwner::Block),
+            Self::HeatConductor(b) => (&mut b.drawer, DrawerOwner::Block),
+            _ => return Ok(()),
+        };
+        drawer.load_block(block, owner)
+    }
+}
 
 impl ProductionRuntime {
     pub fn outline_regions(
@@ -81,31 +99,6 @@ impl ProductionRuntime {
         )
     }
 
-    /// Drawer.load mutates the same original Block whose icons were loaded.
-    pub fn load(world: &mut World, regions: &impl RegionSource) {
-        for reference in world.blocks.snapshot_membership() {
-            let Some(handle) = world.production.blocks.get(&reference.object_id()) else {
-                continue;
-            };
-            let mut definition = handle.borrow_mut();
-            let drawer = match &mut *definition {
-                ProductionBlock::Crafter(block) => Some(&mut block.drawer),
-                ProductionBlock::AttributeCrafter(block) => Some(&mut block.crafter.drawer),
-                ProductionBlock::HeatCrafter(block) => Some(&mut block.crafter.drawer),
-                ProductionBlock::HeatProducer(block) => Some(&mut block.crafter.drawer),
-                ProductionBlock::Pump(block) => Some(&mut block.drawer),
-                ProductionBlock::SolidPump(block) => Some(&mut block.pump.drawer),
-                ProductionBlock::Fracker(block) => Some(&mut block.pump.pump.drawer),
-                ProductionBlock::Separator(block) => Some(&mut block.drawer),
-                ProductionBlock::HeatConductor(block) => Some(&mut block.drawer),
-                _ => None,
-            };
-            if let Some(drawer) = drawer {
-                drawer.load(world.blocks.resolve_mut(&reference), regions);
-            }
-        }
-    }
-
     fn drawer_context<'a>(
         definition: &'a ProductionBlock,
         world: &'a World,
@@ -114,23 +107,7 @@ impl ProductionRuntime {
         heat_state: Option<&'a crate::world::blocks::heat::runtime::HeatState>,
         lod: &Lod,
     ) -> Option<(&'a Drawer, DrawContext<'a>)> {
-        let block = world.resolve_block(&building.block);
-        let mut context = DrawContext {
-            world,
-            building,
-            block,
-            lod: *lod,
-            warmup: 0.0,
-            total_progress: 0.0,
-            progress: 0.0,
-            heat: 0.0,
-            heat_fraction: 0.0,
-            heat_requirement: 0.0,
-            side_heat: [0.0; 4],
-            liquid_drop: None,
-            output_liquids: &[],
-            liquid_output_directions: &[],
-        };
+        let mut context = DrawContext::new(world, building, *lod);
         if let Some(crafter) = definition.crafter() {
             let ProductionState::Crafter {
                 progress,
@@ -146,17 +123,19 @@ impl ProductionRuntime {
             context.warmup = *warmup;
             context.output_liquids = crafter.output_liquids.as_deref().unwrap_or(&[]);
             context.liquid_output_directions = &crafter.liquid_output_directions;
-            context.liquid_drop = context.output_liquids.first().map(|stack| stack.liquid);
             match definition {
                 ProductionBlock::HeatCrafter(heat) => {
                     let state = heat_state.unwrap();
-                    context.heat = state.heat;
-                    context.side_heat = state.side_heat;
-                    context.heat_requirement = heat.heat_requirement;
+                    context.heat_input = Some((state.side_heat, heat.heat_requirement));
+                    if state.heat > 0.0 {
+                        context.crafter_heat = Some(Mathf::clamp(state.heat / heat.heat_requirement));
+                    }
                 }
                 ProductionBlock::HeatProducer(heat) => {
-                    context.heat = heat_state.unwrap().heat;
-                    context.heat_fraction = context.heat / heat.heat_output;
+                    let output = heat_state.unwrap().heat;
+                    if output > 0.0 {
+                        context.heat_output = Some(output / heat.heat_output);
+                    }
                 }
                 _ => {}
             }
@@ -191,6 +170,7 @@ impl ProductionRuntime {
                     unreachable!()
                 };
                 context.liquid_drop = *liquid_drop;
+                context.total_progress = 0.0;
                 context.progress = Mathf::clamp(0.0 / pump.pump.consume_time);
                 &pump.pump.drawer
             }
@@ -211,13 +191,14 @@ impl ProductionRuntime {
             }
             ProductionBlock::HeatConductor(conductor) => {
                 let state = heat_state.unwrap();
-                context.heat = state.heat;
                 context.warmup = state.heat;
-                context.side_heat = state.side_heat;
-                context.heat_requirement = conductor.visual_max_heat;
-                context.heat_fraction = state.heat
-                    / conductor.visual_max_heat
-                    / if conductor.split_heat { 3.0 } else { 1.0 };
+                context.heat_input = Some((state.side_heat, conductor.visual_max_heat));
+                if state.heat > 0.0 {
+                    context.heat_output = Some(
+                        state.heat / conductor.visual_max_heat
+                            / if conductor.split_heat { 3.0 } else { 1.0 },
+                    );
+                }
                 &conductor.drawer
             }
             _ => return None,

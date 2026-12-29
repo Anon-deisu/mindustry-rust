@@ -84,7 +84,7 @@ impl RailBulletType {
         let x = bullet.x + Angles::trnsx(bullet.rotation(), distance);
         let y = bullet.y + Angles::trnsy(bullet.rotation(), distance);
         if bullet.damage <= 0.0 {
-            bullet.fdata = java_min(bullet.fdata, Mathf::dst(bullet.x, bullet.y, x, y));
+            bullet.fdata = Mathf::min(bullet.fdata, Mathf::dst(bullet.x, bullet.y, x, y));
             return;
         }
         if bullet.damage > 0.0 {
@@ -97,9 +97,9 @@ impl RailBulletType {
                 None,
             );
         }
-        bullet.damage -= java_min(bullet.damage, subtract);
+        bullet.damage -= Mathf::min(bullet.damage, subtract);
         if bullet.damage <= 0.0 {
-            bullet.fdata = java_min(bullet.fdata, Mathf::dst(bullet.x, bullet.y, x, y));
+            bullet.fdata = Mathf::min(bullet.fdata, Mathf::dst(bullet.x, bullet.y, x, y));
         }
     }
 
@@ -178,15 +178,6 @@ impl RailBulletType {
         context: &mut impl RailEffectContext,
     ) {
         self.handle_pierce(bullet, initial_health, x, y, context);
-    }
-}
-
-// Java Math.min propagates NaN, including infinity * zero in the pierce factor.
-fn java_min(a: f32, b: f32) -> f32 {
-    if a.is_nan() || b.is_nan() {
-        f32::NAN
-    } else {
-        a.min(b)
     }
 }
 

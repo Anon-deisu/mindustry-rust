@@ -2,19 +2,21 @@
 //! Wave controls, unit and payload display, pause state and spawn warnings.
 mod core_info;
 mod editor_blocks;
+mod status_info;
 pub use editor_blocks::{EditorBlockAction, EditorBlocks};
+pub use status_info::HudMemory;
 
 use crate::{
     arc::{graphics::Color, math::Mathf, util::Time},
     core::Logic,
     graphics::{
         Drawf, Pal,
-        draw::{DrawList, FontKind, TextureRegion, align},
+        draw::{DrawList, FontKind, RegionSource, TextureRegion, align},
     },
     ui::{
         Bundle, UiAction, UiInput,
         core_items_display::CoreItemsDisplay,
-        element::{Bounds, WHITE, alpha, lerp_color},
+        element::{Bounds, TextMetrics, WHITE, alpha, lerp_color},
         fonts::icon_code,
         format::format_time,
     },
@@ -121,6 +123,7 @@ impl SideBar {
 
 /// Presentation sampled from the controlled canonical unit; no substitute player is constructed.
 pub struct HudPlayerDisplay<'a> {
+    pub player_id: crate::EntityId,
     pub icon: &'a TextureRegion,
     pub health_fraction: f32,
     pub shield_fraction: Option<f32>,
@@ -147,6 +150,8 @@ pub struct HudFragment {
     pub core_items: CoreItemsDisplay,
     pub editor_blocks: EditorBlocks,
     core_info: core_info::CoreInfo,
+    status_info: status_info::StatusInfo,
+    wave_height: f32,
     hud_text: String,
     show_hud_text: bool,
     hud_alpha: f32,
@@ -181,6 +186,8 @@ impl Default for HudFragment {
             core_items: CoreItemsDisplay::default(),
             editor_blocks: EditorBlocks::default(),
             core_info: core_info::CoreInfo::default(),
+            status_info: status_info::StatusInfo::default(),
+            wave_height: 84.0,
             hud_text: String::new(),
             show_hud_text: false,
             hud_alpha: 0.0,
@@ -211,6 +218,8 @@ impl HudFragment {
     pub(crate) fn reset_world(&mut self) {
         self.core_items.reset_used();
         self.core_info.reset();
+        self.status_info.reset();
+        self.wave_height = 84.0 * self.scale;
         self.editor_blocks.reset_world();
         self.show_hud_text = false;
         self.hud_alpha = 0.0;
@@ -226,6 +235,7 @@ impl HudFragment {
         self.width = width;
         self.height = height;
         self.scale = scale;
+        self.wave_height = 84.0 * scale;
         self.editor_blocks.color_picker.resize(width, height, scale);
     }
     pub fn set_mobile_platform(&mut self, platform: super::menu_fragment::MenuPlatform) {
@@ -274,6 +284,7 @@ impl HudFragment {
     pub fn status_text(
         &self,
         logic: &Logic,
+        player_team: crate::TeamId,
         bundle: &Bundle,
         objective_texts: &[String],
     ) -> String {
@@ -293,7 +304,7 @@ impl HudFragment {
             return objectives;
         }
         let mut result = String::new();
-        let activation = state.rules.unit_activation_delay(logic.player_team);
+        let activation = state.rules.unit_activation_delay(player_team);
         if state.tick < f64::from(activation) {
             result.push_str("[lightgray]");
             result.push_str(&bundle.format(
@@ -310,7 +321,7 @@ impl HudFragment {
                 .teams
                 .present
                 .iter()
-                .filter(|team| **team != logic.player_team)
+                .filter(|team| **team != player_team)
                 .map(|team| state.teams.cores(*team).len())
                 .sum::<usize>()
                 .max(1);
@@ -379,12 +390,11 @@ impl HudFragment {
         } else {
             self.height - self.margin_top
         };
-        let height = 84.0 * self.scale;
         Bounds::new(
             self.margin_left + 289.0 * self.scale,
-            top - height,
+            top - self.wave_height,
             40.0 * self.scale,
-            height,
+            self.wave_height,
         )
     }
     /// makeStatusTable's 120x80 player stack is actionable on mobile even
@@ -396,14 +406,14 @@ impl HudFragment {
         let skip = self.skip_bounds();
         Bounds::new(
             self.margin_left + 4.0 * self.scale,
-            skip.y + 4.0 * self.scale,
+            skip.y + (skip.height - 76.0 * self.scale) / 2.0,
             120.0 * self.scale,
             80.0 * self.scale,
         ).contains(point[0], point[1])
     }
-    fn draw_payloads(&self, list: &mut DrawList, logic: &Logic, unit: &crate::entities::Unit) {
+    fn draw_payloads(&self, list: &mut DrawList, logic: &Logic, unit: &crate::entities::Unit) -> Bounds {
         if unit.payload_used(&logic.world.blocks) <= 0.0 {
-            return;
+            return Bounds::default();
         }
         let size = 16.0 * self.scale;
         let step = size.min(275.0 * self.scale / unit.payloads.len() as f32);
@@ -424,6 +434,12 @@ impl HudFragment {
                 0.0,
             );
         }
+        Bounds::new(
+            self.margin_left,
+            y - size / 2.0,
+            size + (unit.payloads.len() - 1) as f32 * step,
+            size,
+        )
     }
     /// makeStatusTable is touchable even without an enabled skip action; both
     /// the original wave pane and its button prevent clicks reaching the world.
@@ -440,6 +456,7 @@ impl HudFragment {
         let skip = self.skip_bounds();
         Bounds::new(self.margin_left, skip.y, 329.0 * self.scale, skip.height)
             .contains(point[0], point[1])
+            || self.status_info.has_mouse(point)
     }
     /// The skip Button's ClickListener accepts left down even while disabled.
     /// The wave-status background is touchable but has no active click listener.
@@ -448,7 +465,9 @@ impl HudFragment {
             && !logic.state.is_menu()
             && (self.core_attack_hit(point)
                 || logic.state.is_editor() && self.editor_blocks.has_mouse(point)
-                || !logic.state.is_editor() && self.skip_bounds().contains(point[0], point[1]))
+                || !logic.state.is_editor()
+                    && (self.skip_bounds().contains(point[0], point[1])
+                        || self.status_info.status_hit(point)))
     }
     pub fn cancel_pointer(&mut self) {
         self.editor_blocks.cancel_pointer();
@@ -498,7 +517,9 @@ impl HudFragment {
         logic: &Logic,
         bundle: &Bundle,
         objective_texts: &[String],
-        player: Option<&HudPlayerDisplay<'_>>,
+        player: &HudPlayerDisplay<'_>,
+        metrics: &impl TextMetrics,
+        atlas: &impl RegionSource,
     ) {
         if logic.state.is_menu() {
             self.near_alpha = 0.0;
@@ -506,10 +527,15 @@ impl HudFragment {
         }
         list.z = crate::graphics::Layer::MAX + 1.0;
         list.reset();
-        let local = logic.players.players.values().find(|player| player.local);
         if self.shown() && !logic.state.is_editor() {
-            let skip = self.skip_bounds();
+            let local = logic.players.player(player.player_id);
             let enabled = self.can_skip_wave(logic);
+            let status = self.status_text(logic, local.team, bundle, objective_texts);
+            let text = label_text(bundle, &status);
+            let width = (if enabled { 133.0 } else { 183.0 }) * self.scale;
+            let text_height = metrics.wrapped_height(text, FontKind::Default, self.scale, width);
+            self.wave_height = (text_height + 20.0 * self.scale).max(84.0 * self.scale);
+            let skip = self.skip_bounds();
             // The skip button is sent to the back. The disabled label's
             // negative right padding lets it extend over the empty button.
             let over = skip.contains(self.pointer[0], self.pointer[1]);
@@ -537,7 +563,7 @@ impl HudFragment {
                 self.scale,
             );
             let cy = skip.y + (skip.height + 4.0 * self.scale) / 2.0;
-            if let Some(player) = player {
+            {
                 let cx = left + 64.0 * self.scale;
                 let y = cy - 40.0 * self.scale;
                 let radius = 80.0 * self.scale / 3.0_f32.sqrt();
@@ -611,18 +637,26 @@ impl HudFragment {
                 );
             }
             list.color = WHITE;
-            let status = self.status_text(logic, bundle, objective_texts);
             list.text_wrapped(
-                label_text(bundle, &status),
+                text,
                 [left + 136.0 * self.scale, cy],
-                (if enabled { 133.0 } else { 183.0 }) * self.scale,
+                width,
                 self.scale,
                 align::LEFT,
                 FontKind::Default,
             );
-            if let Some(unit) = local.and_then(|player| player.unit(&logic.world, &logic.units)) {
-                self.draw_payloads(list, logic, unit);
-            }
+            let unit = local.unit(&logic.world, &logic.units);
+            self.status_info.payloads = unit
+                .map(|unit| self.draw_payloads(list, logic, unit))
+                .unwrap_or_default();
+            self.status_info.draw(
+                list,
+                logic,
+                unit.filter(|unit| unit.is_valid()),
+                atlas,
+                [left, skip.y],
+                self.scale,
+            );
         }
         if self.shown()
             && logic.state.is_paused()
@@ -693,10 +727,17 @@ impl HudFragment {
             self.margin_right,
         );
         if self.shown() && logic.state.is_paused() && self.waiting_for_players {
+            let text = bundle.resolve("@waiting.players");
+            let center = self.center();
+            let width = metrics.width(text, FontKind::Outline, self.scale) + 36.0 * self.scale;
+            let height = metrics.wrapped_height(text, FontKind::Outline, self.scale, 0.0)
+                + 36.0 * self.scale;
+            list.color = alpha(Color::BLACK, 0.6);
+            list.rect(center[0] - width / 2.0, center[1] - height / 2.0, width, height);
             list.color = WHITE;
             list.text(
-                bundle.resolve("@waiting.players"),
-                self.center(),
+                text,
+                center,
                 self.scale,
                 0.0,
                 align::CENTER,

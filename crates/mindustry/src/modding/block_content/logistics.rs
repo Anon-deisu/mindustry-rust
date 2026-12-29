@@ -143,7 +143,7 @@ pub(super) fn read_field(
 
 // ContentRegions.loadRegions overwrites @Load fields. Conduit.load also
 // rebuilds rotateRegions from the renderer's fluid animation frames.
-fn is_render_field(kind: Kind, name: &str) -> bool {
+pub(in crate::modding) fn is_render_field(kind: Kind, name: &str) -> bool {
     use Kind::*;
     matches!(
         (kind, name),

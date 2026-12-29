@@ -17,6 +17,7 @@ impl super::Application {
         self.ui.editor.info.show(
             &mut self.ui.editor.editor.tags,
             self.native.as_ref().unwrap().renderer.font_metrics(),
+            self.ui.menu.platform.mobile,
         )?;
         self.ui.editor.menu_shown = false;
         Ok(())
@@ -70,17 +71,24 @@ impl super::Application {
         }
         Ok(())
     }
-    pub(super) fn input_editor_info_rules(&mut self, event: UiInput) -> io::Result<()> {
+    pub(super) fn input_editor_info_rules(
+        &mut self,
+        event: UiInput,
+    ) -> io::Result<Vec<mindustry::ui::UiAction>> {
+        let mut actions = Vec::new();
         let dialog = &mut self.ui.editor.info_rules;
         if dialog.has_content_child() {
-            if let Some(message) = dialog.input_content_parts(
+            let response = dialog.input_content_parts(
                 event,
                 &mut self.logic.state.rules,
                 &mut self.logic.world,
                 &self.logic.units,
                 &self.logic.weather.definitions,
                 &self.ui.bundle,
-            ) {
+                self.native.as_ref().unwrap().renderer.font_metrics(),
+            )?;
+            actions = response.actions;
+            if let Some(message) = response.message {
                 self.ui.show_info(message);
             }
         } else {
@@ -107,7 +115,7 @@ impl super::Application {
         if self.ui.editor.info_rules.changed {
             self.ui.editor.saved = false;
         }
-        Ok(())
+        Ok(actions)
     }
     fn editor_info_rules_clipboard(&mut self, command: RulesClipboardCommand) -> io::Result<()> {
         match command {
@@ -235,7 +243,30 @@ impl super::Application {
                 self.ui.logic_dialog.in_editor = true;
                 self.refresh_logic_clipboard().map_err(|error| io::Error::other(error.to_string()))?;
             }
-            GenerateCommand::Apply => unreachable!("Applied by the editor's world frame"),
+            GenerateCommand::Apply => self.load_and("@loading", |app| {
+                app.with_editor_simulation(|editor, logic, services| {
+                    let mut frame = mindustry::core::runtime_context::UnitFrameContext {
+                        state: &mut logic.state,
+                        paths: &mut logic.pathfinder,
+                        fog: &mut logic.fog,
+                        players: &mut logic.players,
+                        effects: &mut logic.effects,
+                        spawner: &mut logic.spawner,
+                        unit_physics: &mut logic.physics,
+                        services,
+                    };
+                    editor.generate.hide();
+                    editor.editor.apply_filters(
+                        &mut logic.world,
+                        &mut editor.generate.filters,
+                        &mut logic.combat,
+                        &mut mindustry::entities::UnitCombatAccess::new(&mut logic.units),
+                        &mut frame,
+                    )?;
+                    editor.saved = false;
+                    Ok(())
+                })
+            }),
         }
         Ok(())
     }

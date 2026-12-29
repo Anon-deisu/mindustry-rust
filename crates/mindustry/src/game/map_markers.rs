@@ -241,7 +241,7 @@ impl Serialize for SerializedMarkers<'_> {
         let mut map = serializer.serialize_map(Some(self.markers.map.len()))?;
         for (id, marker) in &self.markers.map {
             let marker = marker
-                .serialized(self.registry, self.blocks)
+                .serialized(self.registry, self.blocks, true)
                 .map_err(serde::ser::Error::custom)?;
             map.serialize_entry(&id.to_string(), &marker)?;
         }

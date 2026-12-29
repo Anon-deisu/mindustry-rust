@@ -4,7 +4,7 @@ mod defense;
 pub(crate) mod draw_part;
 pub(super) mod environment;
 mod logic;
-mod logistics;
+pub(super) mod logistics;
 mod payloads;
 mod power;
 pub(super) mod production;

@@ -502,7 +502,8 @@ impl SerpuloPlanetGenerator {
             position.z as f64,
             2,
             22.0,
-        ) > 0.31
+        ) as f64
+            > 0.31
         {
             tile.block = world.block_ref(Blocks::AIR);
         }
@@ -914,17 +915,20 @@ impl Room {
                         if Mathf::within(x as f32, y as f32, 0.0, 0.0, (radius - 1) as f32)
                             && !world.floor(&floor).unwrap().is_liquid
                         {
-                            world.set_floor(
+                            let water = if floor == world.block_ref(Blocks::SAND)
+                                || floor == world.block_ref(Blocks::SALT)
+                            {
+                                Blocks::SAND_WATER
+                            } else {
+                                Blocks::DARKSAND_TAINTED_WATER
+                            };
+                            world.set_floor_ref_with_context(
                                 wx,
                                 wy,
-                                if floor == world.block_ref(Blocks::SAND)
-                                    || floor == world.block_ref(Blocks::SALT)
-                                {
-                                    Blocks::SAND_WATER
-                                } else {
-                                    Blocks::DARKSAND_TAINTED_WATER
-                                },
-                            );
+                                world.block_ref(water),
+                                access,
+                                frame,
+                            )?;
                         }
                     }
                 }
@@ -1610,7 +1614,13 @@ impl SerpuloPlanetGenerator {
             .map(|&index| (rooms[index].x, rooms[index].y))
             .collect();
         for &(x, y) in &enemy_positions {
-            world.set_overlay_ref_with_context(x, y, world.block_ref(Blocks::SPAWN), access, frame)?;
+            world.set_overlay_ref_with_context(
+                x,
+                y,
+                world.block_ref(Blocks::SPAWN),
+                access,
+                frame,
+            )?;
         }
         let difficulty =
             frame.services.planets[key.planet as usize].sectors[key.id as usize].threat;
@@ -1740,32 +1750,44 @@ impl SerpuloPlanetGenerator {
             };
             if let Some(part) = part {
                 let mut random = GenerationRandom::Local(&mut self.base.rand);
-                let mut ore_callback =
-                    |world: &mut World, random: &mut GenerationRandom<'_>, cx: i32, cy: i32| {
-                        let floor = world.tiles.getn(cx, cy).floor.clone();
-                        if world
-                            .floor(&floor)
-                            .unwrap()
-                            .has_surface(world.resolve_block(&floor))
-                        {
-                            world.set_overlay(cx, cy, Blocks::ORE_SCRAP);
-                            for distance in 1..=2 {
-                                for point in Geometry::D8 {
-                                    let (x, y) = (cx + point.x * distance, cy + point.y * distance);
-                                    if world.tile(x, y).is_some_and(|tile| {
-                                        world
-                                            .floor(&tile.floor)
-                                            .unwrap()
-                                            .has_surface(world.resolve_block(&tile.floor))
-                                    }) && random
-                                        .chance(world, if distance == 1 { 0.4 } else { 0.2 })
-                                    {
-                                        world.set_overlay(x, y, Blocks::ORE_SCRAP);
-                                    }
+                let mut ore_callback = |world: &mut World,
+                                        access: &mut UnitCombatAccess<'_>,
+                                        frame: &mut UnitFrameContext<'_, '_>,
+                                        random: &mut GenerationRandom<'_>,
+                                        cx: i32,
+                                        cy: i32|
+                 -> io::Result<()> {
+                    let floor = world.tiles.getn(cx, cy).floor.clone();
+                    if world
+                        .floor(&floor)
+                        .unwrap()
+                        .has_surface(world.resolve_block(&floor))
+                    {
+                        let scrap = world.block_ref(Blocks::ORE_SCRAP);
+                        world.set_overlay_ref_with_context(cx, cy, scrap.clone(), access, frame)?;
+                        for distance in 1..=2 {
+                            for point in Geometry::D8 {
+                                let (x, y) = (cx + point.x * distance, cy + point.y * distance);
+                                if world.tile(x, y).is_some_and(|tile| {
+                                    world
+                                        .floor(&tile.floor)
+                                        .unwrap()
+                                        .has_surface(world.resolve_block(&tile.floor))
+                                }) && random.chance(world, if distance == 1 { 0.4 } else { 0.2 })
+                                {
+                                    world.set_overlay_ref_with_context(
+                                        x,
+                                        y,
+                                        scrap.clone(),
+                                        access,
+                                        frame,
+                                    )?;
                                 }
                             }
                         }
-                    };
+                    }
+                    Ok(())
+                };
                 if BaseGenerator::try_place(
                     world,
                     combat,
@@ -1800,7 +1822,7 @@ impl SerpuloPlanetGenerator {
                         let tile = world.tiles.getn(cx, cy);
                         if let Some(id) = tile.build_id() {
                             let building = &world.buildings[&id];
-                            if building.tile == tile.pos() {
+                            if building.tile_ref() == &tile.object_ref() {
                                 if building.team == 0 && self.base.rand.chance(remove_chance as f64)
                                 {
                                     world.set_block(

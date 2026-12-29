@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     arc::math::Vec2,
-    content::{Blocks, ContentRegistry},
+    content::Blocks,
     core::World,
     core::runtime_context::UnitFrameContext,
     ctype::ContentRef,
@@ -51,6 +51,8 @@ pub enum EditorCommand {
     ExportImage,
     EditInGame,
     Playtest,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    PublishWorkshop,
     Exit,
     Generate(GenerateCommand),
 }
@@ -67,6 +69,8 @@ enum Hit {
     Export,
     EditInGame,
     Playtest,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    PublishWorkshop,
     Exit,
     ConfirmExit,
     CancelExit,
@@ -113,6 +117,7 @@ pub struct MapEditorDialog {
     pub offset: [f32; 2],
     pub grid: bool,
     pub mobile: bool,
+    pub steam_player_name: Option<String>,
     width: f32,
     height: f32,
     scale: f32,
@@ -160,6 +165,7 @@ impl MapEditorDialog {
             offset: [0.0; 2],
             grid: false,
             mobile: false,
+            steam_player_name: None,
             width: 0.0,
             height: 0.0,
             scale: 1.0,
@@ -232,24 +238,7 @@ impl MapEditorDialog {
     pub fn begin_edit(&mut self, world: &mut World) {
         let stone = world.block_ref(Blocks::STONE);
         self.editor.begin_edit(world, 200, 200, stone);
-        self.center();
         self.show();
-    }
-    pub fn begin_edit_map(
-        &mut self,
-        world: &mut World,
-        registry: &ContentRegistry,
-        map: &Map,
-        combat: &mut CombatWorld,
-        access: &mut UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> std::io::Result<()> {
-        let stone = world.block_ref(Blocks::STONE);
-        self.editor
-            .begin_edit_map(world, registry, map, stone, combat, access, frame)?;
-        self.center();
-        self.show();
-        Ok(())
     }
     pub fn center(&mut self) {
         self.offset = [0.0; 2];
@@ -288,23 +277,21 @@ impl MapEditorDialog {
         self.saved = true;
         self.menu_shown = false;
     }
-    pub fn validate_save(&self, maps: &[Map]) -> Result<(), String> {
+    pub fn validate_save<'a>(&self, maps: &'a [Map]) -> Result<Option<&'a str>, &'static str> {
         let name = self
             .editor
             .tags
             .get("name")
             .map_or("", String::as_str)
-            .trim();
+            .trim_matches(|c| c <= '\u{20}');
         if name.is_empty() {
-            return Err("@editor.save.noname".into());
+            return Err("@editor.save.noname");
         }
-        if maps
-            .iter()
-            .any(|map| map.name().eq_ignore_ascii_case(name) && !map.custom && !map.workshop)
-        {
-            return Err("@editor.save.overwrite".into());
+        let existing = maps.iter().find(|map| map.name_equals_ignore_case(name));
+        if existing.is_some_and(|map| !map.custom && !map.workshop) {
+            return Err("@editor.save.overwrite");
         }
-        Ok(())
+        Ok(existing.and_then(Map::steam_id))
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
@@ -375,24 +362,12 @@ impl MapEditorDialog {
             return Ok(Vec::new());
         }
         if self.generate.shown {
-            let mut commands = Vec::new();
-            for command in self.generate.input(event, world, frame.services.registry) {
-                match command {
-                    GenerateCommand::Apply => {
-                        self.generate.hide();
-                        self.editor.apply_filters(
-                            world,
-                            &mut self.generate.filters,
-                            combat,
-                            access,
-                            frame,
-                        )?;
-                        self.saved = false;
-                    }
-                    command => commands.push(EditorCommand::Generate(command)),
-                }
-            }
-            return Ok(commands);
+            return Ok(self
+                .generate
+                .input(event, world, frame.services.registry)
+                .into_iter()
+                .map(EditorCommand::Generate)
+                .collect());
         }
         let mut commands = Vec::new();
         match event {
@@ -636,6 +611,8 @@ impl MapEditorDialog {
                         commands.push(EditorCommand::EditInGame);
                     }
                     Some(Hit::Playtest) => commands.push(EditorCommand::Playtest),
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    Some(Hit::PublishWorkshop) => commands.push(EditorCommand::PublishWorkshop),
                     Some(Hit::Exit) => {
                         self.menu_shown = false;
                         self.confirming_exit = true;

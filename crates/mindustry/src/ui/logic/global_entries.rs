@@ -102,7 +102,7 @@ impl GlobalTable {
             if entry.section() {
                 list.color = Pal::ACCENT;
                 list.text(
-                    entry.description(bundle),
+                    bundle.resolve(&format!("@lglobal.{}", entry.name)),
                     [x + width / 2.0, y + height / 2.0 + 5.0 * s],
                     s,
                     0.0,

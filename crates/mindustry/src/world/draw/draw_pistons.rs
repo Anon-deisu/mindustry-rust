@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/draw/DrawPistons.java
 use super::{DrawBehavior, DrawContext, PlanContext, sprite};
 use crate::{
-    arc::math::{Mathf, Rand},
+    arc::math::{Mathf, Rand, Vec2},
     graphics::draw::{DrawList, RegionSource, TextureRegion},
     world::Block,
 };
@@ -47,8 +47,8 @@ impl DrawBehavior for DrawPistons {
                 self.sin_mag,
             ) + self.len_offset;
             let angle = self.angle_offset + i as f32 * 360.0 / self.sides as f32;
-            let eq315 = (angle - 315.0).abs() < 0.000001;
-            let eq135 = (angle - 135.0).abs() < 0.000001;
+            let eq315 = Mathf::equal(angle, 315.0);
+            let eq135 = Mathf::equal(angle, 135.0);
             let name = if r.has_region(&diagonal) && (eq315 || eq135) {
                 diagonal.clone()
             } else {
@@ -69,13 +69,13 @@ impl DrawBehavior for DrawPistons {
             if eq315 {
                 d.scale[1] = -1.0;
             }
-            let cos = Mathf::cos_deg(angle);
-            let sin = Mathf::sin_deg(angle);
+            let mut offset = Vec2::ZERO;
+            offset.trns_xy(angle, len, -self.hori_offset);
             sprite(
                 d,
                 &r.region(&name),
-                c.building.x + len * cos + self.hori_offset * sin + self.x,
-                c.building.y + len * sin - self.hori_offset * cos + self.y,
+                c.building.x + offset.x + self.x,
+                c.building.y + offset.y + self.y,
                 angle,
             );
             d.scale[1] = 1.0;

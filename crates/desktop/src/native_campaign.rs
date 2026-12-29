@@ -21,6 +21,7 @@ use mindustry::{
         SectorLaunchLoadoutEvent, SectorLoseEvent, Trigger, UnlockEvent, WaveEvent,
     },
     game::saves::SaveBackend,
+    input::{Binding, BindingValue, Key, TouchPhase},
     net::{rpc::RpcPacket, rpc_schema::RpcId, world_reloader::WorldReloader},
     type_::{ItemSeq, SectorId},
     ui::{
@@ -281,11 +282,11 @@ impl super::Application {
                     && !view.unlocked(&node.content)
                     && node.parent.is_none_or(|id| view.unlocked(&self.tech_tree.get(id).content))
                     && node.objectives.iter().all(|objective| objective.complete(&view)))
-                    .then(|| view.content(&node.content))
+                    .then_some(id)
             });
-            let Some(content) = next else { break };
+            let Some(id) = next else { break };
             let mut unlock = None;
-            content.unlock(&mut RuntimeUnlockContext {
+            view.content(&self.tech_tree.get(id).content).unlock(&mut RuntimeUnlockContext {
                 state: &self.logic.state,
                 network_client: false,
                 settings: &mut self.ui.settings.settings,
@@ -297,6 +298,135 @@ impl super::Application {
         Ok(())
     }
 
+    pub(super) fn campaign_dialog_covered(&self) -> bool {
+        self.ui.planet_dialog.popup_shown()
+            || self.ui.planet_dialog.loadouts.shown
+            || self.ui.planet_dialog.campaign_rules.shown
+            || self.ui.content_info.shown
+            || self.ui.database.shown
+            || self.ui.wave_info.shown
+            || self.ui.settings.shown
+            || self.ui.controls.shown
+            || self.ui.difficulty_guide.shown
+            || self.ui.campaign_complete.shown
+            || self.ui.full_text.shown
+            || self.ui.restart.shown
+            || self.ui.loading.captures_input()
+            || self.ui.error_message.shown()
+            || self.ui.menus.shown()
+    }
+
+    pub(super) fn campaign_dialog_key(&mut self, key: Key) -> bool {
+        if self.campaign_dialog_covered() {
+            return false;
+        }
+        if self.ui.research_dialog.shown {
+            if self.ui.research_dialog.select_tree
+                || self.bindings.get(Binding::Research) != BindingValue::Key(key)
+            {
+                return false;
+            }
+            self.post_native(|app| {
+                app.ui.research_dialog.shown = false;
+                app.ui.planet_dialog.setup();
+                Ok(())
+            });
+            return true;
+        }
+        if self.ui.planet_dialog.shown
+            && (matches!(key, Key::Escape | Key::Back)
+                || self.bindings.get(Binding::PlanetMap) == BindingValue::Key(key))
+        {
+            if self.ui.planet_dialog.back_closes() {
+                self.post_native(|app| {
+                    app.ui.planet_dialog.shown = false;
+                    app.handle_planet_command(PlanetCommand::Closed)
+                });
+            }
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn campaign_touch(
+        &mut self,
+        id: u64,
+        phase: TouchPhase,
+        point: [f32; 2],
+        time_ns: u64,
+    ) {
+        let accepts = !self.campaign_dialog_covered();
+        if self.ui.research_dialog.shown {
+            self.ui.research_dialog.touch(id, phase, point, time_ns, accepts);
+        } else {
+            let planet = &self.planets.all[self.ui.planet_dialog.state.planet as usize];
+            self.ui.planet_dialog.touch(id, phase, point, time_ns, accepts, planet);
+        }
+    }
+
+    pub(super) fn update_campaign_editor(&mut self, delta_ticks: f32) -> io::Result<()> {
+        let dialog = &self.ui.planet_dialog;
+        if !dialog.debug_sector_attack_edit
+            || !dialog.shown
+            || self.ui.research_dialog.shown
+            || self.campaign_dialog_covered()
+            || dialog.over_scroll_pane()
+        {
+            return Ok(());
+        }
+        let shift = if self.input.pressed(Key::RightBracket) {
+            1.0
+        } else if self.input.pressed(Key::LeftBracket) {
+            -1.0
+        } else {
+            0.0
+        };
+        if shift != 0.0 {
+            self.universe.set_seconds(
+                self.universe.secondsf(self.logic.network_client) + shift * delta_ticks * 2.5,
+                &mut self.ui.settings.settings,
+            );
+        }
+        let planet = &self.planets.all[dialog.state.planet as usize];
+        if self.input.tapped(Key::R) {
+            self.planet_renderer.reload_mesh_async(
+                planet,
+                &self.logic.state,
+                &self.sector_presets.all,
+                &self.logic.world,
+                self.logic.network_client,
+            )?;
+        }
+        if self.input.ctrl() && self.input.tapped(Key::S) {
+            let mut data = mindustry::type_::PlanetData::default();
+            for sector in &planet.sectors {
+                let preset = sector.preset.map(|id| &self.sector_presets.all[id as usize]);
+                if let Some(preset) = preset.filter(|p| p.require_unlock) {
+                    data.presets.insert(preset.name.clone(), sector.id);
+                } else if sector.generate_enemy_base {
+                    data.attack_sectors.push(sector.id);
+                }
+            }
+            crate::native_log::info!(
+                "Saving sectors for {}: {} presets, {} procedural attack sectors",
+                planet.name,
+                data.presets.len(),
+                data.attack_sectors.len()
+            );
+            let save = || -> io::Result<()> {
+                let dir = std::path::Path::new("planets");
+                std::fs::create_dir_all(dir)?;
+                let json = mindustry::io::json_io::write_value(&serde_json::to_value(data)?);
+                std::fs::write(dir.join(format!("{}.json", planet.name)), json)
+            };
+            match save() {
+                Ok(()) => self.ui.show_info_fade("@editor.saved"),
+                Err(error) => crate::native_log::error!("{error}"),
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn campaign_high_score(&self) -> bool {
         self.native_campaign.high_score.get()
     }
@@ -304,17 +434,17 @@ impl super::Application {
     pub(super) fn handle_native_campaign_action(
         &mut self,
         action: UiAction,
-    ) -> io::Result<Option<UiAction>> {
+    ) -> Result<Option<UiAction>, Box<dyn std::error::Error>> {
         match action {
             UiAction::Campaign => self.show_campaign()?,
             UiAction::PlanetCommand(command) => self.handle_planet_command(command)?,
             UiAction::ResearchCommand(command) => match command {
                 ResearchCommand::Database => {
                     self.ui.planet_dialog.setup();
-                    return Ok(Some(UiAction::Database));
+                    return self.handle_native_ui_action(UiAction::Database);
                 }
                 ResearchCommand::ContentInfo(content) => {
-                    return Ok(Some(UiAction::ShowContentInfo(content)));
+                    return self.handle_native_building_config_action(UiAction::ShowContentInfo(content));
                 }
                 ResearchCommand::Closed => self.ui.planet_dialog.setup(),
                 ResearchCommand::Spend(node) => {
@@ -347,7 +477,7 @@ impl super::Application {
                     );
                     if let Some(mut event) = outcome.research {
                         if let Some(audio) = &mut self.audio {
-                            audio.play_ui("uiUnlock");
+                            audio.borrow_mut().play_ui("uiUnlock");
                         }
                         self.fire_campaign_event(&mut event)?;
                     }
@@ -541,7 +671,7 @@ impl super::Application {
                 self.ui.planet_dialog.play_completed();
             }
             PlanetCommand::ViewSubmission(link) => {
-                super::open_url(&link).map_err(|error| io::Error::other(error.to_string()))?;
+                self.open_url(&link).map_err(|error| io::Error::other(error.to_string()))?;
             }
             PlanetCommand::RenameSector { sector, name } => {
                 let planet = &mut self.planets.all[sector.planet as usize];
@@ -1083,12 +1213,7 @@ impl super::Application {
     }
 
     fn campaign_rules_loaded(&mut self, from_save: bool) -> io::Result<()> {
-        self.with_save_runtime(|runtime| {
-            use mindustry::io::save_runtime::SaveRuntimeHooks;
-            runtime
-                .hooks
-                .rules_load_event(runtime.logic, runtime.registry, from_save)
-        })
+        self.with_save_runtime(|runtime| runtime.fire_rules_load(from_save))
     }
 
     fn play_new_campaign_sector(

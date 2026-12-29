@@ -9,7 +9,6 @@ use crate::{
         graphics::Color,
         math::{Mathf, Vec2, geom::Rect},
     },
-    core::World,
     entities::{
         Unit, UnitCombatAccess, UnitRef, abilities::*, combat_world::BulletSpawn,
         entity_pool::EntityHandle,
@@ -118,25 +117,10 @@ impl EnergyFieldWorld for UnitAbilityContext<'_, '_, '_> {
         target_x: f32,
         target_y: f32,
     ) -> Option<AbilityHealthRef> {
-        let mut absorber = None;
-        World::raycast(
-            World::to_tile(x),
-            World::to_tile(y),
-            World::to_tile(target_x),
-            World::to_tile(target_y),
-            |tx, ty| {
-                if let Some(building) = self.world.build(tx, ty) {
-                    if building.team != team
-                        && self.world.resolve_block(&building.block).absorb_lasers
-                    {
-                        absorber = Some(AbilityHealthRef::Building(building.object_ref()));
-                        return true;
-                    }
-                }
-                false
-            },
-        );
-        absorber
+        crate::entities::damage_laser::find_absorber(
+            self.world, team, x, y, target_x, target_y, |tx, ty| self.world.build(tx, ty),
+        )
+        .map(AbilityHealthRef::Building)
     }
     fn energy_heal(
         &mut self,

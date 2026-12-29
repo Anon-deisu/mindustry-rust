@@ -71,9 +71,7 @@ pub(crate) fn update_power_payload(
             return update_impact_ref(world, access, frame, receiver, delta, detached_unit);
         }
         LogisticsBlockKind::PowerDiode => {
-            if let Some((back, front)) = PowerDiode::endpoints(world, building) {
-                PowerDiode::update_graphs(world, back, front);
-            }
+            PowerDiode::update_ref(world, access, receiver, detached_unit.as_deref());
             return Ok(());
         }
         _ => {}

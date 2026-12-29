@@ -13,18 +13,15 @@ use crate::{
     core::{World, runtime_context::UnitFrameContext},
     entities::{
         CombatWorld, UnitWorld,
-        abilities::ShieldEffectData,
-        effect::{EffectData, EffectSpawn},
+        effect::EffectData,
         entity_pool::EntityHandle,
         simulation_timers::SimulationTask,
         unit_creation::UnitCreateContext,
         unit_ref::UnitRef,
     },
     game::event_type::UnitControlEvent,
-    io::type_io,
     net::{
-        administration::{ActionDecision, ActionType, PlayerAction},
-        net::now_millis,
+        administration::{ActionType, PlayerAction},
         rpc::RpcPacket,
         rpc_schema::RpcId,
         validate_exception::ValidateException,
@@ -60,8 +57,7 @@ impl UnitSpiritTask {
             "unitControl",
             unit.x,
             unit.y,
-            Some(Rc::new(ShieldEffectData::Unit(self.unit.clone()))),
-            Some(unit.id),
+            &self.unit,
         );
     }
 }
@@ -503,8 +499,7 @@ pub fn unit_control(
                     "unitSpirit",
                     x,
                     y,
-                    Some(Rc::new(reference.clone())),
-                    Some(reference.id()),
+                    reference,
                 );
             }
         } else if frame.services.net.server() {
@@ -603,79 +598,16 @@ fn allow_action(
     tile: Option<TilePosition>,
 ) -> io::Result<bool> {
     let actor = frame.players.resolve_handle(player);
-    let connection = frame
-        .services
-        .net
-        .connections
-        .values()
-        .find(|connection| connection.player == Some(actor.id))
-        .map(|connection| connection.id);
-    let uuid = connection.map_or_else(|| "[LOCAL]".to_owned(), |id| {
-        frame.services.net.connections.reference(id).borrow().uuid.clone()
-    });
-    let action = PlayerAction {
-        player: Some(actor.id),
-        action_type,
-        tile,
-        block: None,
-        rotation: 0,
-        config: None,
-        item: None,
-        item_amount: 0,
-        unit: unit.map(UnitRef::id),
-        payload: None,
-        plans: None,
-        unit_ids: None,
-        unit_command: None,
-        building_positions: None,
-        ping_text: None,
-        ping_x: 0.0,
-        ping_y: 0.0,
-    };
-    let now = now_millis();
-    match frame.services.net_server.admins.allow_action(
-        &uuid,
+    let mut action = PlayerAction::new(Some(actor.id), action_type);
+    action.tile = tile;
+    action.unit = unit.map(UnitRef::id);
+    frame.services.net_server.admins.allow_player_action(
+        frame.services.net,
         actor.local,
         &action,
-        now,
         world.time,
         frame.services.settings,
-    ) {
-        ActionDecision::Allowed => Ok(true),
-        ActionDecision::Denied { message, kick } => {
-            if let Some(message) = message {
-                frame.services.net.send_rpc_to(
-                    connection.unwrap(),
-                    &RpcPacket::new(RpcId::SendMessage2, |output| {
-                        type_io::write_string(output, Some(&message))?;
-                        type_io::write_string(output, None)?;
-                        output.write_i32(-1)
-                    })?,
-                )?;
-            }
-            if let Some((reason, duration)) = kick {
-                let id = connection.unwrap();
-                let session = frame.services.net.connections.reference(id);
-                let (kicked, uuid, address) = {
-                    let session = session.borrow();
-                    (session.kicked, session.uuid.clone(), session.address.clone())
-                };
-                if !kicked {
-                    if duration > 0 {
-                        frame.services.net_server.admins.handle_kicked(
-                            &uuid,
-                            &address,
-                            duration,
-                            now,
-                        );
-                    }
-                    frame.services.net.kick_message(id, &reason)?;
-                    frame.services.net_server.admins.save();
-                }
-            }
-            Ok(false)
-        }
-    }
+    )
 }
 
 fn emit_effect(
@@ -686,27 +618,18 @@ fn emit_effect(
     name: &str,
     x: f32,
     y: f32,
-    data: Option<EffectData>,
-    parent: Option<EntityId>,
+    unit: &UnitRef,
 ) {
-    if frame.services.headless {
-        return;
-    }
-    let effect = frame.effects.find_or_register(name).unwrap().id;
-    frame.effects.create(
-        EffectSpawn {
-            effect,
-            x,
-            y,
-            rotation: 0.0,
-            color: Color::WHITE,
-            data,
-            parent,
-        },
-        frame.services.effect_viewport.unwrap(),
-        false,
-        frame.services.settings.get_bool_or("effects", true),
+    let data: EffectData = Rc::new(unit.clone());
+    frame.emit_effect_data_with_parent(
         &world.timers,
-        |id| crate::core::logic::effect_parent(world, units, combat, id),
+        name,
+        x,
+        y,
+        0.0,
+        Color::WHITE,
+        Some(data.clone()),
+        Some(unit.id()),
+        |id| crate::core::logic::effect_parent_with_data(world, units, combat, id, Some(&data)),
     );
 }

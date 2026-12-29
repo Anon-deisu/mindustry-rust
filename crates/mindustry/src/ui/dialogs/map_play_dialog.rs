@@ -2,7 +2,8 @@
 //! Map/mode selection, real map Rules customization, and play dispatch.
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
-    element::{Bounds, WHITE, rgba},
+    element::{Bounds, TextMetrics, WHITE, rgba},
+    menu_builder::MenuAssetSource,
 };
 use crate::{
     game::Gamemode,
@@ -20,6 +21,7 @@ pub struct MapPlayDialog {
     pub high_score: i32,
     pub preview: Option<TextureRegion>,
     pub help_shown: bool,
+    pub mobile: bool,
     width: f32,
     height: f32,
     scale: f32,
@@ -39,6 +41,7 @@ impl Default for MapPlayDialog {
             high_score: 0,
             preview: None,
             help_shown: false,
+            mobile: false,
             width: 0.0,
             height: 0.0,
             scale: 1.0,
@@ -77,12 +80,14 @@ impl MapPlayDialog {
         registry: &crate::content::ContentRegistry,
         blocks: &crate::world::BlockStore,
         waves: &mut crate::game::Waves,
+        live_teams: &mut crate::game::TeamRules,
     ) -> Result<(), String> {
         if self.shown && self.prepared_rules.is_none() {
             let rules = self.last_map.as_ref().unwrap().apply_rules(
                 self.selected_gamemode,
                 registry,
                 waves,
+                live_teams,
             )?;
             self.reset_rules = Some(rules.copy(registry, blocks)?);
             self.prepared_rules = Some(rules);
@@ -134,16 +139,25 @@ impl MapPlayDialog {
         event: UiInput,
         logic: &mut crate::core::Logic,
         bundle: &Bundle,
-    ) -> Option<String> {
-        self.custom_rules
-            .input_content(event, self.prepared_rules.as_mut().unwrap(), logic, bundle)
+        metrics: &impl TextMetrics,
+    ) -> std::io::Result<super::custom_rules_dialog::RulesContentResponse> {
+        self.custom_rules.input_content(
+            event,
+            self.prepared_rules.as_mut().unwrap(),
+            logic,
+            bundle,
+            metrics,
+        )
     }
     pub fn draw_rules_content(
-        &self,
+        &mut self,
         list: &mut DrawList,
         logic: &crate::core::Logic,
         bundle: &Bundle,
         styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+        mobile: bool,
     ) {
         if self.custom_rules.shown {
             self.custom_rules.draw_content(
@@ -152,15 +166,29 @@ impl MapPlayDialog {
                 logic,
                 bundle,
                 styles,
+                metrics,
+                assets,
+                mobile,
             );
         }
     }
+    fn mode_height(&self) -> f32 {
+        if self.mobile { 44.0 } else { 54.0 }
+    }
+    fn preview_side(&self) -> f32 {
+        if self.mobile && self.width >= self.height { 150.0 } else { 250.0 }
+    }
     fn panel(&self) -> Bounds {
+        let height = if self.help_shown {
+            620.0
+        } else {
+            262.0 + self.mode_height() * 2.0 + self.preview_side()
+        } * self.scale;
         Bounds::new(
             (self.width - 460.0 * self.scale) / 2.0,
-            (self.height - 620.0 * self.scale) / 2.0,
+            (self.height - height) / 2.0,
             460.0 * self.scale,
-            620.0 * self.scale,
+            height,
         )
     }
     fn buttons(&self) -> Vec<(usize, Bounds, String, bool)> {
@@ -180,6 +208,8 @@ impl MapPlayDialog {
             ));
             return out;
         }
+        let mode_height = self.mode_height() * self.scale;
+        let mode_top = p.y + p.height - 81.0 * self.scale;
         if let Some(map) = &self.last_map {
             for (index, mode) in Gamemode::ALL
                 .iter()
@@ -191,11 +221,9 @@ impl MapPlayDialog {
                     index,
                     Bounds::new(
                         p.x + 45.0 * self.scale + (index % 2) as f32 * 140.0 * self.scale,
-                        p.y + p.height
-                            - 135.0 * self.scale
-                            - (index / 2) as f32 * 54.0 * self.scale,
+                        mode_top - (1 + index / 2) as f32 * mode_height,
                         140.0 * self.scale,
-                        54.0 * self.scale,
+                        mode_height,
                     ),
                     format!("@{}", mode.name_key()),
                     mode.valid(map.spawns, map.teams.len()),
@@ -206,9 +234,9 @@ impl MapPlayDialog {
             102,
             Bounds::new(
                 p.x + 343.0 * self.scale,
-                p.y + p.height - 189.0 * self.scale,
+                mode_top - 2.0 * mode_height,
                 50.0 * self.scale,
-                108.0 * self.scale,
+                2.0 * mode_height,
             ),
             "?".into(),
             true,
@@ -217,7 +245,7 @@ impl MapPlayDialog {
             103,
             Bounds::new(
                 self.width / 2.0 - 115.0 * self.scale,
-                p.y + 374.0 * self.scale,
+                p.y + (124.0 + self.preview_side()) * self.scale,
                 230.0 * self.scale,
                 50.0 * self.scale,
             ),
@@ -389,19 +417,13 @@ impl MapPlayDialog {
                 align::CENTER,
                 FontKind::Default,
             );
-            let (name, width, height) = self
-                .preview
-                .as_ref()
-                .map(|region| (region.name.as_str(), region.width, region.height))
-                .unwrap_or(("error", 1.0, 1.0));
-            let fit = (250.0 * self.scale / width).min(250.0 * self.scale / height);
-            list.sprite(
-                name,
-                self.width / 2.0,
-                panel.y + 220.0 * self.scale,
-                width * fit,
-                height * fit,
-                0.0,
+            let side = self.preview_side() * self.scale;
+            crate::ui::border_image::BorderImage::new(3.0).draw_map(
+                list,
+                self.preview.as_ref(),
+                Bounds::new((self.width - side) / 2.0, panel.y + 95.0 * self.scale, side, side),
+                self.scale,
+                false,
             );
             if Gamemode::Survival.valid(
                 self.last_map.as_ref().unwrap().spawns,

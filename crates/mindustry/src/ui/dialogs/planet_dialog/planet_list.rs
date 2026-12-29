@@ -2,6 +2,7 @@
 use super::{CampaignView, Hit, PlanetDialog, PlanetMode};
 use crate::{
     ContentId,
+    arc::scene::ui::scroll_pane::ScrollPane,
     graphics::draw::{DrawList, FontKind, align},
     ui::{
         Styles,
@@ -17,10 +18,7 @@ pub(super) struct PlanetList {
     pane: Bounds,
     rows: Vec<(ContentId, Bounds)>,
     rules: Option<Bounds>,
-    scroll: f32,
-    limit: f32,
-    thumb: Bounds,
-    drag: Option<(f32, f32, bool)>,
+    pub(super) scroll: ScrollPane,
 }
 
 impl PlanetList {
@@ -32,44 +30,13 @@ impl PlanetList {
         if self.rules.is_some_and(|bounds| bounds.contains(x, y)) {
             return Some(Hit::Rules);
         }
-        if !self.pane.contains(x, y) || self.thumb.contains(x, y) {
+        if !self.scroll.area.contains(x, y) {
             return None;
         }
         self.rows
             .iter()
             .find(|(_, bounds)| bounds.contains(x, y))
             .map(|(id, _)| Hit::Planet(*id))
-    }
-
-    pub(super) fn scroll(&mut self, amount: f32) {
-        self.scroll = (self.scroll + amount).clamp(0.0, self.limit);
-    }
-
-    pub(super) fn press(&mut self, [x, y]: [f32; 2]) {
-        if self.limit > 0.0 && self.pane.contains(x, y) {
-            self.drag = Some((y, self.scroll, self.thumb.contains(x, y)));
-        }
-    }
-
-    pub(super) fn drag(&mut self, y: f32, scale: f32) -> bool {
-        let Some((initial, scroll, thumb)) = self.drag else {
-            return false;
-        };
-        let delta = y - initial;
-        if !thumb && delta.abs() < 4.0 * scale {
-            return false;
-        }
-        let amount = if thumb {
-            -delta * self.limit / (self.pane.height - self.thumb.height)
-        } else {
-            delta
-        };
-        self.scroll = (scroll + amount).clamp(0.0, self.limit);
-        true
-    }
-
-    pub(super) fn release(&mut self) {
-        self.drag = None;
     }
 }
 
@@ -106,12 +73,14 @@ impl PlanetDialog {
         let pane_height = height.min((self.viewport[1] - 116.0 * s).max(0.0));
         let pane = Bounds::new(0.0, self.viewport[1] - pane_height, 208.0 * s, pane_height);
         self.planet_list.pane = pane;
-        self.planet_list.limit = height - pane.height;
-        self.planet_list.scroll = self.planet_list.scroll.min(self.planet_list.limit);
+        let style = styles.get("smallPane");
+        self.planet_list.scroll.set_style(style, atlas, s);
+        self.planet_list.scroll.set_scrolling_disabled(true, false);
+        let widget = self.planet_list.scroll.layout(pane, [pane.width, height]);
         self.planet_list.rows.clear();
-        let mut y = self.viewport[1] + self.planet_list.scroll;
-        styles.drawables["black"].draw(list, pane, s, 1.0);
-        list.push_clip(pane.rect());
+        let mut y = widget.y + widget.height;
+        list.push_clip(self.planet_list.scroll.area.rect());
+        styles.drawables["black"].draw(list, widget, s, 1.0);
         for (index, (star, planets)) in systems.into_iter().enumerate() {
             if index > 0 {
                 list.color = WHITE;
@@ -162,22 +131,7 @@ impl PlanetDialog {
             y -= 4.0 * s;
         }
         list.pop_clip();
-        self.planet_list.thumb = Bounds::default();
-        if self.planet_list.limit > 0.0 {
-            let knob = atlas.region("scroll-knob-vertical-thin");
-            let width = knob.width * s;
-            let thumb_height = pane.height * pane.height / height;
-            let y = pane.y
-                + (1.0 - self.planet_list.scroll / self.planet_list.limit)
-                    * (pane.height - thumb_height);
-            let thumb = Bounds::new(pane.width - width, y, width, thumb_height);
-            self.planet_list.thumb = thumb;
-            styles
-                .get("smallPane")
-                .drawable("vScrollKnob")
-                .unwrap()
-                .draw(list, thumb, s, 1.0);
-        }
+        self.planet_list.scroll.draw_bars(list, style, s, WHITE);
         let planet = &all[self.state.planet as usize];
         self.planet_list.rules = (planet.allow_campaign_rules
             && self.mode != PlanetMode::PlanetLaunch)

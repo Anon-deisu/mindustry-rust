@@ -238,7 +238,10 @@ impl Sector {
         if let Some(content) = &self.info.content_icon {
             return Some(emoji(content));
         }
-        self.info.icon.as_deref().map(|name| crate::ui::fonts::icon_code(name).unwrap().to_string())
+        self.info
+            .icon
+            .as_deref()
+            .map(|name| crate::ui::fonts::iconc_code(name).unwrap_or('\0').to_string())
     }
     pub fn display_threat(
         &self,

@@ -182,58 +182,313 @@ var Call;
         toString() { return "[" + this.items.join(", ") + "]"; }
     }, false);
     global.Seq = Seq;
+    // Source: core/src/mindustry/entities/EntityGroup.java
+    // One scratch result per native group, even if the JS receiver is collected.
+    const groupIntersections = new Map();
+    function bindGroup(target, proxy, native, key) {
+        const call = (method, ...args) => global.__hostCall(native, method, ...args);
+        Object.defineProperties(target, {
+            [Symbol.iterator]: {value: function* () {
+                for (let i = 0; i < proxy.size(); i++) yield proxy.index(i);
+            }},
+            iterator: {value() {
+                let index = 0;
+                return {
+                    hasNext: () => index < proxy.size(),
+                    next: () => proxy.index(index++)
+                };
+            }},
+            each: {value(first, second) {
+                call("__begin");
+                for (let item; (item = call("__next")) !== null;) {
+                    if (second === undefined) consume(first, item);
+                    else if (consume(first, item)) consume(second, item);
+                }
+            }},
+            checkIDCollisions: {value() {
+                const ids = new Set(), duplicates = new Seq();
+                proxy.each(item => {
+                    if (ids.has(item.id)) duplicates.add(item);
+                    else ids.add(item.id);
+                });
+                return duplicates;
+            }},
+            copy: {value(out = new Seq()) { return out.addAll(call("toArray")); }},
+            find: {value(predicate) { return proxy.rawSeq().find(predicate); }},
+            count: {value(predicate) { return proxy.rawSeq().count(predicate); }},
+            contains: {value(predicate) { return proxy.find(predicate) !== null; }},
+            intersect: {value(x, y, width, height, callback) {
+                const values = call("__intersect", x, y, width, height);
+                if (callback === undefined) {
+                    if (!groupIntersections.has(key)) groupIntersections.set(key, new Seq());
+                    return groupIntersections.get(key).clear().addAll(values);
+                }
+                if (objectClasses.get(callback) === "arc.func.Boolf") {
+                    for (const value of values) if (consume(callback, value)) return true;
+                    return false;
+                }
+                for (const value of values) consume(callback, value);
+            }},
+            toString: {value() { return proxy.rawSeq().toString(); }}
+        });
+    }
+    // Source: Arc/arc-core/src/arc/input/{KeyCode,KeyBind}.java
+    // Source: core/src/mindustry/input/Binding.java
+    // A realm is created before it has an application scope. Resolve the enum and
+    // Binding constants on first use, keeping the actual values in KeyBind.all.
+    const inputCall = (method, ...args) => global.__hostCall(global.Core.input, method, ...args);
+    const KeyCodeClass = installClass("arc.input.KeyCode", class {
+        constructor(name, ordinal, value, type, axis) {
+            this.name = () => name;
+            this.ordinal = () => ordinal;
+            this.value = value;
+            this.type = type;
+            this.axis = axis;
+        }
+        getName() { return this.value; }
+        toString() { return this.getName(); }
+        static values() { return this.all.slice(); }
+        static valueOf(name) {
+            const code = this.all.find(code => code.name() === name);
+            if (code === undefined) throw new Error("No such KeyCode: " + name);
+            return code;
+        }
+        static byOrdinal(id) {
+            if (id < 0 || id >= this.all.length) throw new RangeError("Invalid key code: " + id);
+            return this.all[id];
+        }
+    }, false);
+    const keyType = {};
+    const keyTypes = ["key", "mouse", "controller", "scroll"].map((name, ordinal) =>
+        keyType[name] = Object.freeze({name: () => name, ordinal: () => ordinal, toString: () => name}));
+    keyType.values = () => keyTypes.slice();
+    KeyCodeClass.KeyType = Object.freeze(keyType);
+    function loadKeyCodes() {
+        if (own(KeyCodeClass, "all")) return;
+        const codes = inputCall("__keyCodes");
+        KeyCodeClass.all = codes.map(([name, value, type, axis], ordinal) => {
+            const code = Object.freeze(new KeyCodeClass(name, ordinal, value, keyType[type], axis));
+            Object.defineProperty(KeyCodeClass, name, {value: code, enumerable: true});
+            return code;
+        });
+        KeyCodeClass.numbers = Array.from({length: 10}, (_, i) => KeyCodeClass["num" + i]);
+    }
+    const KeyCode = global.KeyCode = packages.arc.input.KeyCode = new Proxy(KeyCodeClass, {
+        get(target, property, receiver) {
+            if (property !== "prototype" && property !== "__hostClass") loadKeyCodes();
+            return Reflect.get(target, property, receiver);
+        }
+    });
+    const encodeAxis = axis => axis instanceof KeyCode ? [axis.ordinal()]
+        : axis.key !== null ? [axis.key.ordinal()] : [axis.min.ordinal(), axis.max.ordinal()];
+    const decodeAxis = keys => new KeyBind.Axis(...keys.map(id => KeyCode.byOrdinal(id)));
+    let allBindings;
+    const KeyBind = global.KeyBind = installClass("arc.input.KeyBind", class {
+        constructor(id, name, defaultValue, category) {
+            this._id = id;
+            this.name = name;
+            this.defaultValue = defaultValue;
+            this.category = category;
+        }
+        get value() {
+            const keys = inputCall("__bindingValue", this._id);
+            if (this._value !== undefined && this._value.matches(keys)) return this._value;
+            return this._attach(decodeAxis(keys));
+        }
+        _attach(axis) {
+            if (this._value !== undefined) this._value._owners.delete(this);
+            this._value = axis;
+            axis._owners.add(this);
+            return axis;
+        }
+        set value(axis) {
+            inputCall("__setBinding", this._id, encodeAxis(axis));
+            this._attach(axis);
+        }
+        save() { inputCall("__saveBinding", this._id); }
+        load() { inputCall("__loadBinding", this._id); }
+        resetToDefault() { inputCall("__resetBinding", this._id); }
+        unset() { this.value = new KeyBind.Axis(KeyCode.unset); }
+        isUnset() { return this.value.key === KeyCode.unset; }
+        isDefault() { return this.value.matches(encodeAxis(this.defaultValue)); }
+        static get all() {
+            loadBindings();
+            return allBindings;
+        }
+        static add(name, defaultValue, category = null) {
+            loadBindings();
+            const id = inputCall("__addBinding", name, category, defaultValue instanceof KeyBind.Axis,
+                encodeAxis(defaultValue));
+            const binding = new KeyBind(id, name, defaultValue, category);
+            allBindings.add(binding);
+            return binding;
+        }
+        static resetAll() { inputCall("__resetBindings"); }
+    }, false);
+    installClass("arc.input.KeyBind.Axis", class {
+        constructor(first, second) {
+            this._owners = new Set();
+            this._key = second === undefined ? first : null;
+            this._min = second === undefined ? null : first;
+            this._max = second === undefined ? null : second;
+        }
+        get key() { return this._key; }
+        get min() { return this._min; }
+        get max() { return this._max; }
+        set key(code) { this._set("_key", code); }
+        set min(code) { this._set("_min", code); }
+        set max(code) { this._set("_max", code); }
+        _set(field, code) {
+            // A controls-dialog rebind replaces the Axis. A retained reference
+            // to the old Axis must no longer change that binding.
+            const owners = Array.from(this._owners).filter(owner => owner.value === this);
+            this[field] = code;
+            for (const owner of owners) inputCall("__setBinding", owner._id, encodeAxis(this));
+        }
+        matches(keys) {
+            return keys.length === 1 ? this.key === KeyCode.byOrdinal(keys[0])
+                : this.min === KeyCode.byOrdinal(keys[0]) && this.max === KeyCode.byOrdinal(keys[1]);
+        }
+        equals(other) {
+            return other instanceof KeyBind.Axis && this.key === other.key
+                && this.min === other.min && this.max === other.max;
+        }
+    }, false);
+    const BindingClass = installClass("mindustry.input.Binding", class {
+        static init() { loadBindings(); }
+    }, false);
+    function loadBindings() {
+        if (allBindings !== undefined) return;
+        const entries = inputCall("__bindings");
+        allBindings = new Seq(entries.map(([name, category, axis, keys, field], id) => {
+            const value = axis ? decodeAxis(keys) : KeyCode.byOrdinal(keys[0]);
+            const binding = new KeyBind(id, name, value, category);
+            if (field !== null) BindingClass[field] = binding;
+            return binding;
+        }));
+    }
+    global.Binding = packages.mindustry.input.Binding = new Proxy(BindingClass, {
+        get(target, property, receiver) {
+            if (property !== "prototype" && property !== "__hostClass") loadBindings();
+            return Reflect.get(target, property, receiver);
+        }
+    });
     // Source: core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
     // Keep the builder, category and callback identities in the Scripts realm;
     // the native menu owns the widgets, not a second JS copy of preference values.
     let settingsMenu;
+    const menuCall = (method, ...args) => global.__hostCall(global.Vars.ui.settings, method, ...args);
+    const settingsClass = "mindustry.ui.dialogs.SettingsMenuDialog";
+    const SettingsMenuDialog = global.SettingsMenuDialog = installClass(settingsClass, class {}, false);
+    const SettingsTable = installClass(settingsClass + ".SettingsTable", class {
+        constructor(id = null) {
+            this.id = id;
+            this.list = id === null ? new Seq() : null;
+            this.rows = [];
+        }
+        getSettings() {
+            if (this.list === null) {
+                const entries = menuCall("__builtins", this.id);
+                this.list = new Seq(entries.map(row => {
+                    const [kind, name, def, changed, min, max, step, label, title, description, source] = row;
+                    const cls = settingClasses[kind];
+                    const setting = Object.create(cls.prototype);
+                    objectClasses.set(setting, cls.__hostClass.name);
+                    Object.assign(setting, {kind, name, def, changed, min, max, step, title, description, source});
+                    if (kind === "slider") setting.sp = {get: value => menuCall("__formatSlider", source, value)};
+                    return setting;
+                }));
+            }
+            return this.list;
+        }
+        pref(setting) {
+            this.getSettings().add(setting);
+            this.rebuild();
+        }
+        addRow(setting) {
+            this.getSettings().add(setting);
+            global.Core.settings.defaults(setting.name, setting.def);
+            this.rebuild();
+            return setting;
+        }
+        checkPref(name, def, changed) { this.addRow(new SettingsTable.CheckSetting(name, def, changed)); }
+        textPref(name, def, changed) { this.addRow(new SettingsTable.TextSetting(name, def, changed)); }
+        areaTextPref(name, def, changed) { this.addRow(new SettingsTable.AreaTextSetting(name, def, changed)); }
+        sliderPref(name, def, min, max, step, formatter, changed) {
+            if (typeof step !== "number") {
+                changed = formatter;
+                formatter = step;
+                step = 1;
+            }
+            return this.addRow(new SettingsTable.SliderSetting(name, def, min, max, step, formatter, changed));
+        }
+        rebuild() {
+            // Use the actual Seq: mods can move or remove a Setting before rebuilding.
+            this.rows = this.getSettings().items.map(setting => setting._row());
+            if (this.id !== null) menuCall("__rebuild", this.id, this.rows);
+        }
+    }, false);
+    const SettingClass = installClass(settingsClass + ".SettingsTable.Setting", class {
+        constructor(name) {
+            this.name = name;
+            [this.title, this.description] = menuCall("__title", name);
+        }
+        _row() {
+            const {kind, name, def, min, max, step, title, description, source} = this;
+            if (source == null && this._callback == null && (kind === "slider" || this.changed != null)) {
+                const dispatch = value => {
+                    const label = kind === "slider" ? String(consume(this.sp, value)) : undefined;
+                    if (this.changed != null) consume(this.changed, value);
+                    return label;
+                };
+                this._callback = global.__registerHostCallback(dispatch, "call");
+            }
+            let label = "";
+            if (kind === "slider") {
+                // SliderSetting.add calls slider.change() on every rebuild.
+                const value = menuCall("__sliderValue", name, min, max, step);
+                label = source == null ? global.__dispatchHostEvent(this._callback, value) : this.sp.get(value);
+            }
+            return [kind, name, def, this._callback ?? null, min, max, step, label, title, description, source];
+        }
+    }, true);
+    const settingClasses = {};
+    settingClasses.check = installClass(settingsClass + ".SettingsTable.CheckSetting", class extends SettingClass {
+        constructor(name, def, changed = null) {
+            super(name);
+            Object.assign(this, {kind: "check", def, changed});
+        }
+    }, true);
+    settingClasses.slider = installClass(settingsClass + ".SettingsTable.SliderSetting", class extends SettingClass {
+        constructor(name, def, min, max, step, sp, changed = null) {
+            super(name);
+            Object.assign(this, {kind: "slider", def, min, max, step, sp, changed});
+        }
+    }, true);
+    settingClasses.text = installClass(settingsClass + ".SettingsTable.TextSetting", class extends SettingClass {
+        constructor(name, def, changed = null) {
+            super(name);
+            Object.assign(this, {kind: "text", def, changed});
+        }
+    }, true);
+    settingClasses.area = installClass(settingsClass + ".SettingsTable.AreaTextSetting", class extends settingClasses.text {
+        constructor(name, def, changed = null) {
+            super(name, def, changed);
+            this.kind = "area";
+        }
+    }, true);
+    installClass(settingsClass + ".SettingsCategory", class {
+        constructor(name, icon, builder) {
+            this.name = name;
+            this.icon = icon;
+            this.builder = builder;
+            this.table = new SettingsTable();
+            consume(builder, this.table);
+        }
+    }, false);
     function makeSettingsMenu(native) {
         const categories = new Seq();
         const call = (method, ...args) => global.__hostCall(native, method, ...args);
-        class SettingsTable {
-            constructor(id) {
-                this.id = id;
-                this.list = new Seq();
-                this.rows = [];
-            }
-            getSettings() { return this.list; }
-            addRow(kind, name, def, changed, min, max, step, formatter) {
-                const dispatch = kind === "slider" ? value => {
-                    const label = String(consume(formatter, value));
-                    if (changed != null) consume(changed, value);
-                    return label;
-                } : changed == null ? null : value => consume(changed, value);
-                const callback = dispatch == null ? null : global.__registerHostCallback(dispatch, "call");
-                const row = [kind, name, def, callback, min, max, step, ""];
-                const [title, description] = call("__default", row);
-                const setting = {name, title, description, def, changed};
-                if (kind === "slider") Object.assign(setting, {min, max, step, sp: formatter});
-                this.list.add(setting);
-                this.rows.push(row);
-                if (this.id !== null) call("__addPref", this.id, row);
-                this.rebuild();
-                return setting;
-            }
-            checkPref(name, def, changed) { this.addRow("check", name, def, changed); }
-            textPref(name, def, changed) { this.addRow("text", name, def, changed); }
-            areaTextPref(name, def, changed) { this.addRow("area", name, def, changed); }
-            sliderPref(name, def, min, max, step, formatter, changed) {
-                if (typeof step !== "number") {
-                    changed = formatter;
-                    formatter = step;
-                    step = 1;
-                }
-                return this.addRow("slider", name, def, changed, min, max, step, formatter);
-            }
-            rebuild() {
-                // SliderSetting.add calls slider.change() every time the table is rebuilt.
-                for (const row of this.rows) {
-                    if (row[0] !== "slider") continue;
-                    const value = call("__sliderValue", row[1], row[4], row[5], row[6]);
-                    row[7] = global.__dispatchHostEvent(row[3], value);
-                    if (this.id !== null) call("__sliderLabel", this.id, row[1], row[7]);
-                }
-            }
-        }
         return {
             main: new SettingsTable(-1),
             game: new SettingsTable(0),
@@ -246,11 +501,11 @@ var Call;
                     builder = icon;
                     icon = null;
                 }
-                const table = new SettingsTable(null);
-                consume(builder, table);
-                table.id = categories.size + 4;
-                call("__addCategory", name, icon == null || typeof icon === "string" ? icon : icon.name, table.rows);
-                categories.add({name, icon, builder, table});
+                const category = new SettingsMenuDialog.SettingsCategory(name, icon, builder);
+                category.table.id = categories.size + 4;
+                call("__addCategory", name, icon == null || typeof icon === "string" ? icon : icon.name,
+                    category.table.rows);
+                categories.add(category);
             },
             show() { call("show"); return this; },
             hide() { call("hide"); }
@@ -303,6 +558,17 @@ var Call;
     }, false);
 
     // Source: core/src/mindustry/io/TypeIO.java
+    const BuildingBox = installClass("mindustry.io.TypeIO.BuildingBox", class {
+        constructor(pos) { this.pos = pos | 0; }
+        unbox() { return global.Vars.world.build(this.pos); }
+        toString() { return "BuildingBox{pos=" + this.pos + "}"; }
+    }, false);
+    const UnitBox = installClass("mindustry.io.TypeIO.UnitBox", class {
+        constructor(id) { this.id = id | 0; }
+        unbox() { return global.Groups.unit.getByID(this.id); }
+        toString() { return "UnitBox{id=" + this.id + "}"; }
+    }, false);
+    global.TypeIO = packages.mindustry.io.TypeIO;
     // Preserve the Java component type of empty arrays on a round trip.
     const arrayClasses = new WeakMap();
     const techNodes = new WeakMap();
@@ -310,6 +576,8 @@ var Call;
         if (!Array.isArray(raw)) return raw;
         const [kind, values] = raw;
         switch (kind) {
+            case "BuildingBox": return new BuildingBox(...values);
+            case "UnitBox": return new UnitBox(...values);
             case "Point2": return new Point2(...values);
             case "Vec2": return new Vec2(...values);
             case "IntSeq": return new IntSeq(values);
@@ -329,6 +597,8 @@ var Call;
     }
     function encodeLogicData(value) {
         if (value === null || typeof value !== "object") return value;
+        if (value instanceof BuildingBox) return ["BuildingBox", [value.pos]];
+        if (value instanceof UnitBox) return ["UnitBox", [value.id]];
         if (value instanceof IntSeq) return ["IntSeq", Array.from(value)];
         if (value instanceof Seq) return null;
         if (value instanceof Point2) return ["Point2", [value.x, value.y]];
@@ -458,7 +728,98 @@ var Call;
     };
     global.getRealClass = value => value === null || (typeof value !== "object" && typeof value !== "function")
         ? null : classOf(value);
-    global.log = (source, value) => { logs.push({level: "info", source: String(source), message: String(value)}); };
+    // Source: Arc/arc-core/src/arc/util/Log.java and Strings.java
+    const logLevels = [];
+    const Log = global.Log = installClass("arc.util.Log", class {
+        static get level() { return logLevels[global.__hostLog("level")]; }
+        static set level(value) { global.__hostLog("level", value.ordinal()); }
+        static get useColors() { return global.__hostLog("useColors"); }
+        static set useColors(value) { global.__hostLog("useColors", value); }
+        static log(level, text, ...args) {
+            if (Log.level.ordinal() > level.ordinal()) return;
+            const message = Log.format(text, ...args);
+            if (typeof Log.logger === "function") Log.logger(level, message);
+            else Log.logger.log(level, message);
+        }
+        static debug(text, ...args) { Log.log(Log.LogLevel.debug, text, ...args); }
+        static info(text, ...args) { Log.log(Log.LogLevel.info, text, ...args); }
+        static infoList(...args) {
+            if (Log.level.ordinal() > Log.LogLevel.info.ordinal()) return;
+            Log.info(args.map(value => String(value) + " ").join(""));
+        }
+        static infoTag(tag, text) { Log.info("[" + tag + "] " + text); }
+        static warn(text, ...args) { Log.log(Log.LogLevel.warn, text, ...args); }
+        static err(text, ...args) {
+            if (args.length === 1 && args[0] instanceof Error) Log.log(Log.LogLevel.err, text + ": " + args[0]);
+            else Log.log(Log.LogLevel.err, text, ...args);
+        }
+        static errTag(tag, text) { Log.err("[" + tag + "] " + text); }
+        static format(text, ...args) { return Log.formatColors(text, Log.useColors, ...args); }
+        static formatColors(text, useColors, ...args) {
+            return typeof Log.formatter === "function"
+                ? Log.formatter(String(text), useColors, args)
+                : Log.formatter.format(String(text), useColors, ...args);
+        }
+        static removeColors(text) { return global.__hostLog("colors", String(text), false); }
+        static addColors(text) { return global.__hostLog("colors", String(text), true); }
+    }, false);
+    const LogLevel = installClass("arc.util.Log.LogLevel", class {
+        constructor(name, ordinal) { this.name = () => name; this.ordinal = () => ordinal; }
+        toString() { return this.name(); }
+        static values() { return logLevels.slice(); }
+        static valueOf(name) {
+            const level = logLevels.find(value => value.name() === name);
+            if (level === undefined) throw new Error("No such LogLevel: " + name);
+            return level;
+        }
+    }, false);
+    for (const name of ["debug", "info", "warn", "err", "none"]) {
+        LogLevel[name] = Object.freeze(new LogLevel(name, logLevels.length));
+        logLevels.push(LogLevel[name]);
+    }
+    function logString(value, parents) {
+        if (!Array.isArray(value) && !ArrayBuffer.isView(value)) return String(value);
+        if (parents.includes(value)) return "[...]";
+        parents.push(value);
+        const text = "[" + Array.from(value, item => logString(item, parents)).join(", ") + "]";
+        parents.pop();
+        return text;
+    }
+    installClass("arc.util.Log.LogFormatter", class {
+        constructor(callback) {
+            if (callback !== undefined) this.format = typeof callback === "function" ? callback : callback.format;
+        }
+    }, true);
+    installClass("arc.util.Log.LogHandler", class {
+        constructor(callback) {
+            if (callback !== undefined) this.log = typeof callback === "function" ? callback : callback.log;
+        }
+    }, true);
+    installClass("arc.util.Log.DefaultLogFormatter", class {
+        format(text, colors, ...args) {
+            let index = 0;
+            const message = text.replace(/@/g, () => index < args.length ? logString(args[index++], []) : "@");
+            return colors ? Log.addColors(message) : Log.removeColors(message);
+        }
+    }, true);
+    installClass("arc.util.Log.DefaultLogHandler", class {
+        log(level, text) { global.__hostLog("default", level.ordinal(), String(text)); }
+    }, true);
+    installClass("arc.util.Log.NoopLogHandler", class {
+        log(level, text) {}
+    }, true);
+    Log.formatter = new Log.DefaultLogFormatter();
+    Log.logger = new Log.LogHandler((level, text) => global.__hostLog("write", level.ordinal(), String(text)));
+
+    // Scripts.log has both (source, message) and (level, source, message)
+    // overloads. Standalone realms expose the structured messages via take_logs.
+    let arcLogger = false;
+    global.__useArcLogger = () => { arcLogger = true; };
+    global.log = function (...args) {
+        const [level, source, value] = args.length === 2 ? [LogLevel.info, ...args] : args;
+        if (arcLogger) Log.log(level, "[@]: @", String(source), String(value));
+        else logs.push({level: level.name(), source: String(source), message: String(value)});
+    };
     global.print = value => global.log(modName + "/" + scriptName, value);
     global.newFloats = capacity => new Float32Array(capacity);
     const scripts = Object.freeze({log: global.log, newFloats: global.newFloats, getClass: global.getRealClass});
@@ -467,17 +828,75 @@ var Call;
     // Native Rust handles are wrapped once per semantic identity.  The Rust
     // side receives only the hidden `NativeReceiver`; all field and method
     // access goes through the host provider for the current application scope.
-    const contentClasses = new Set([
-        "mindustry.type.Item", "mindustry.world.Block", "mindustry.type.Liquid",
-        "mindustry.type.StatusEffect", "mindustry.type.UnitType", "mindustry.type.Weather"
-    ]);
     const contentMethods = new Set([
         "getContentType", "compareTo", "isVanilla", "isModded", "isPatchContent", "hasErrored",
         "getLogicId", "isBanned", "showUnlock", "isHidden", "logicVisible",
         "displayDescription", "isOnPlanet", "unlocked", "locked", "unlockedNow",
-        "unlockedHost", "unlockedNowHost", "quietUnlock", "clearUnlock"
+        "unlockedHost", "unlockedNowHost", "quietUnlock", "clearUnlock",
+        "localized", "getEmoji", "isCompatible"
     ]);
+    const contentAccessors = [
+        ["block", "blocks", "block"], ["item", "items", "item"],
+        ["liquid", "liquids", "liquid"], ["bullet", "bullets", "bullet"],
+        ["statusEffect", "statusEffects", "status"], ["sector", "sectors", "sector"],
+        ["unit", "units", "unit"], ["planet", "planets", "planet"],
+        ["weather", "weathers", "weather"], ["unitStance", "unitStances", "unitStance"],
+        ["unitCommand", "unitCommands", "unitCommand"]
+    ];
+    const playlistAliases = new WeakMap();
     const hostMethodsFor = (className, key) => {
+        if (key === "audio:Audio") return new Set([
+            "initialized", "isPlaying", "protect", "stop", "setPaused", "setLooping",
+            "setPitch", "setVolume", "set", "countPlaying", "countTotalPlaying"
+        ]);
+        if (key === "audio:Sounds") return new Set([
+            "getSoundId", "getSound", "registerSound", "unregisterSound"
+        ]);
+        if (key === "audio:tree") return new Set(["loadSound", "loadMusic", "getAudioPath"]);
+        if (key.startsWith("audio:file:")) return new Set([
+            "name", "nameWithoutExtension", "path", "extension", "exists", "length"
+        ]);
+        if (key === "audio:SoundControl") return new Set(["findMusic"]);
+        if (key === "audio:control") return new Set([
+            "stop", "keepSilent", "isPlaying", "getCurrent", "findMusic", "playMusic", "playRandom", "loop"
+        ]);
+        if (className === "arc.audio.Music") return new Set([
+            "play", "pause", "stop", "isPlaying", "isLooping", "setLooping", "setVolume",
+            "getVolume", "set", "getPosition", "setPosition", "getLength", "valid", "isLazy",
+            "countPlaying", "dispose"
+        ]);
+        if (className === "arc.audio.Sound") return new Set([
+            "play", "at", "loop", "stop", "setBus", "calcPan", "calcVolume", "calcFalloff",
+            "setMinInterval", "setFalloffOffset", "valid", "getLength", "isLazy", "countPlaying",
+            "setPriority", "setMaxConcurrent", "setConcurrentGroup", "setSingleInstance",
+            "setMinConcurrentInterrupt", "setMinConcurrentInterruptFraction", "dispose"
+        ]);
+        if (key.startsWith("audio:playlist:")) return new Set([
+            "get", "first", "peek", "pop", "isEmpty", "any", "toArray", "set", "add",
+            "addAll", "addUnique", "remove", "clear", "insert", "swap", "removeRange",
+            "reverse", "shuffle", "random", "truncate"
+        ]);
+        if (className === "mindustry.entities.Effect") return key === "fx:Effect"
+            ? new Set(["get", "shake", "floorDust", "floorDustAngle", "shockwaveDust"])
+            : new Set(["at", "create", "init", "shouldCreate", "wrap"]);
+        if (className === "mindustry.ui.fragments.ConsoleFragment") return new Set([
+            "open", "shown", "clearMessages", "injectConsoleVariables", "toggleMobile",
+            "close", "toggle", "hide", "updateChat", "clearChatInput"
+        ]);
+        if (key === "singleton:EntityGroup") return new Set(["nextId", "checkNextId"]);
+        if (className === "mindustry.world.Tile") return new Set([
+            "block", "cblock", "floor", "overlay", "team", "pos", "array",
+            "worldx", "worldy", "drawx", "drawy", "isCenter"
+        ]);
+        if (key.startsWith("group:")) return new Set([
+            "size", "isEmpty", "first", "index", "rawSeq", "useTree", "mappingEnabled", "getByID"
+        ]);
+        if (key.startsWith("entity:") || key.startsWith("updater:")) return new Set(["isAdded"]);
+        if (key.startsWith("graph:")) return new Set([
+            "getID", "getLastScaledPowerIn", "getLastScaledPowerOut", "getLastCapacity",
+            "getPowerBalance", "hasPowerBalanceSamples", "getLastPowerNeeded", "getLastPowerProduced",
+            "getLastPowerStored", "getSatisfaction"
+        ]);
         if (className === "arc.graphics.g2d.Draw") return new Set([
             "color", "colorl", "alpha", "getColorAlpha", "getColor", "mixcol", "getMixColor",
             "reset", "tint", "z", "rect", "scl", "blend"
@@ -491,12 +910,17 @@ var Call;
         if (className === "arc.graphics.Color") return key === "graphics:Color"
             ? new Set(["new", "valueOf", "grays", "rgb"])
             : new Set(["cpy", "rgba", "toFloatBits", "set", "mul", "mulA", "lerp", "add", "sub", "inv"]);
+        if (className === "arc.graphics.Cubemap") return key === "graphics:Cubemap"
+            ? new Set(["new"]) : new Set(["getDepth", "getTextureObjectHandle", "bind", "dispose"]);
+        if (className === "mindustry.graphics.CubemapMesh") return new Set(["setCubemap"]);
         if (className === "arc.graphics.g2d.TextureRegion") return new Set(["scl", "found"]);
         if (className === "arc.graphics.g2d.TextureAtlas") return new Set(["find", "has", "white"]);
         if (className === "arc.Graphics") return new Set(["getWidth", "getHeight"]);
         if (className === "mindustry.core.Renderer") return new Set(["getDisplayScale"]);
-        if (contentClasses.has(className)) return contentMethods;
-        if (className === "arc.Input") return new Set(["mouseWorldX", "mouseWorldY"]);
+        if (key.startsWith("content:")) return contentMethods;
+        if (className === "arc.Input") return new Set([
+            "mouseWorldX", "mouseWorldY", "mouseX", "mouseY", "shift", "alt", "ctrl"
+        ]);
         if (className === "mindustry.ui.builder.UiHotReload") return new Set(["show"]);
         if (className === "mindustry.ui.builder.MenuResult") return new Set([
             "wasCancelled", "is", "getString", "getFloat", "getBool"
@@ -508,14 +932,27 @@ var Call;
         ]);
         if (className === "arc.Settings") return new Set([
             "get", "getDefault", "defaults", "has", "isModified", "put", "putInt", "putFloat",
-            "remove", "toggle", "getBool", "getInt", "getLong", "getFloat", "getString"
+            "remove", "toggle", "getBool", "getInt", "getLong", "getFloat", "getString",
+            "getBytes", "keys", "keySize"
         ]);
         if (className === "arc.util.I18NBundle") return new Set(["get", "has"]);
-        if (className === "mindustry.core.World") return new Set(["tile", "tileWorld", "buildWorld"]);
-        if (className === "mindustry.core.ContentLoader") return new Set(["getByName", "getByID", "getById"]);
-        if (className === "mindustry.gen.Player") return new Set(["unit", "team", "core", "isLocal"]);
+        if (className === "mindustry.core.World") return new Set([
+            "width", "height", "unitWidth", "unitHeight", "isInvalidMap", "isGenerating",
+            "setGenerating", "conv", "unconv", "toTile", "tile", "tileBuilding", "rawTile",
+            "tileWorld", "build", "buildWorld", "floor", "floorWorld", "solid", "passable",
+            "wallSolid", "wallSolidFull", "isAccessible", "isInMapArea", "packArray",
+            "getDarkness", "getWallDarkness"
+        ]);
+        if (className === "mindustry.core.ContentLoader") return new Set([
+            "getByName", "getByID", "byName", "getLastAdded", "getBy", "getNamesBy"
+        ]);
+        if (key.startsWith("content-names:")) return new Set(["get", "containsKey", "isEmpty", "notEmpty"]);
+        if (className === "mindustry.gen.Player") return new Set([
+            "unit", "team", "core", "isLocal", "plainName", "coloredName", "sendMessage"
+        ]);
         if (className === "mindustry.gen.Bullet") return new Set(["isAdded", "rotation"]);
-        if (key.startsWith("stack:")) return new Set(["copy"]);
+        if (className === "mindustry.type.ItemStack" && !key.startsWith("itemstack:"))
+            return new Set(["copy"]);
         if (className === "mindustry.game.Schematic") return new Set([
             "name", "description", "hasCore", "findCore", "powerConsumption",
             "getSteamID", "steamTitle", "steamDescription", "steamTag"
@@ -530,6 +967,16 @@ var Call;
         ]);
         if (className === "mindustry.logic.LAccess") return key === "singleton:LAccess"
             ? new Set(["values"]) : new Set(["name", "ordinal"]);
+        if (className === "mindustry.net.NetConnection") return new Set(["isConnected"]);
+        if (className === "mindustry.net.Packets.ConnectPacket") return new Set(["getPriority"]);
+        if (key.startsWith("dataasset:")) return new Set([
+            "setPath", "getType", "getData", "getFullPath", "isAlwaysEmbedded"
+        ]);
+        if (key === "singleton:DataAssetType") return new Set(["values", "valueOf"]);
+        if (key.startsWith("dataassettype:")) return new Set(["name", "ordinal"]);
+        if (key.startsWith("connectmods:") || key.startsWith("save-assets:")) return new Set([
+            "get", "first", "peek", "pop", "isEmpty", "any", "toArray", "set", "add", "addAll", "remove", "clear"
+        ]);
         if (className === "arc.struct.Seq") return new Set([
             "get", "first", "peek", "isEmpty", "any", "toArray"
         ]);
@@ -542,7 +989,8 @@ var Call;
             "set", "add", "remove", "clear", "getFlowRate", "hasFlowItem", "stopFlow",
             "handleFlow", "undoFlow"
         ]);
-        if (className === "mindustry.ctype.ContentType") return new Set(["name", "ordinal"]);
+        if (className === "mindustry.ctype.ContentType") return key === "singleton:ContentType"
+            ? new Set(["values", "valueOf"]) : new Set(["name", "ordinal"]);
         if (className === "mindustry.game.EventType.Trigger") return new Set(["name", "ordinal"]);
         if (className === "arc.Events") return new Set(["on", "run", "remove", "clear", "fire"]);
         if (className === "mindustry.net.Net") return new Set(["client", "server", "active"]);
@@ -563,7 +1011,7 @@ var Call;
         const previous = nativeCache.get(String(key));
         if (previous !== undefined) {
             const existing = previous.deref();
-            if (existing !== undefined) return existing;
+            if (existing !== undefined) return playlistAliases.get(existing) ?? existing;
         }
         const target = {};
         nativeObjects.set(target, native);
@@ -576,10 +1024,12 @@ var Call;
         Object.defineProperty(target, Symbol.toStringTag, {value: String(className)});
         Object.defineProperty(target, "toString", {
             configurable: true,
-            value: contentClasses.has(nativeClass) || key.startsWith("team:")
+            value: key.startsWith("content:") || key.startsWith("content-type:") || key.startsWith("team:")
                     || key.startsWith("items:") || key.startsWith("logic:access:")
                     || key.startsWith("menu-result:") || key.startsWith("menu-values:")
                     || key.startsWith("gamemode:") || key.startsWith("stack:")
+                    || key.startsWith("audio:sound:") || key.startsWith("audio:music:")
+                    || key.startsWith("audio:file:")
                 ? (...args) => global.__hostCall(native, "toString", ...args)
                 : () => String(className) + "{" + String(key) + "}"
         });
@@ -587,7 +1037,45 @@ var Call;
             get(object, property, receiver) {
                 if (Reflect.has(object, property)) return Reflect.get(object, property, receiver);
                 if (typeof property === "symbol") return Reflect.get(object, property, receiver);
+                // Rhino exposes both a field and a fluent setter under the same name.
+                if (key.startsWith("fx:definition:") &&
+                        ["startDelay", "baseRotation", "followParent", "rotWithParent", "layer"].includes(property)) {
+                    const setter = (...args) => global.__hostCall(native, property, ...args);
+                    setter[Symbol.toPrimitive] = setter.valueOf = () => global.__hostGet(native, property);
+                    return setter;
+                }
                 if (methods.has(String(property))) {
+                    if (key.startsWith("audio:playlist:") && ["set", "add", "addAll"].includes(property)) {
+                        return (...args) => {
+                            if (args[0] instanceof Seq || args[0]?.[Symbol.toStringTag] === "arc.struct.Seq")
+                                args[0] = Array.from(args[0]);
+                            return global.__hostCall(native, property, ...args);
+                        };
+                    }
+                    if ((nativeClass === "arc.audio.Sound" && property === "at") ||
+                            (key === "audio:control" && property === "loop")) {
+                        return (...args) => global.__hostCall(native, property, ...args.map(arg =>
+                            arg instanceof Vec2 && !nativeObjects.has(arg) ? [arg.x, arg.y] : arg));
+                    }
+                    if (nativeClass === "mindustry.entities.Effect" &&
+                            ["at", "create", "shake"].includes(property)) {
+                        const convert = arg => {
+                            if (arg instanceof Vec2 && !nativeObjects.has(arg)) return [arg.x, arg.y];
+                            if (arg instanceof Seq) return arg.toArray().map(convert);
+                            return Array.isArray(arg) ? arg.map(convert) : arg;
+                        };
+                        return (...args) => global.__hostCall(native, property, ...args.map(convert));
+                    }
+                    if ((key.startsWith("connectmods:") || key.startsWith("save-assets:")) &&
+                            ["set", "add", "addAll"].includes(property)) {
+                        return (...args) => {
+                            if (args.length === 1 && args[0]?.[Symbol.toStringTag] === "arc.struct.Seq")
+                                args[0] = Array.from(args[0]);
+                            if (args.length === 1 && args[0] instanceof Seq)
+                                args[0] = args[0].toArray();
+                            return global.__hostCall(native, property, ...args);
+                        };
+                    }
                     if (className === "mindustry.gen.Call" && property.startsWith("clientLogicData")) {
                         return (channel, value) => global.__hostCall(native, property, channel, encodeLogicData(value));
                     }
@@ -604,6 +1092,25 @@ var Call;
             set(object, property, value, receiver) {
                 if (Reflect.has(object, property)) return Reflect.set(object, property, value, receiver);
                 if (typeof property === "symbol") throw new TypeError("Native fields require string names");
+                if (className === "mindustry.net.Packets.ConnectPacket" && property === "mods") {
+                    value = Array.from(value);
+                }
+                if (key === "audio:control" && value instanceof Seq && !nativeObjects.has(value)
+                        && ["ambientMusic", "bossMusic", "darkMusic"].includes(property)) {
+                    // A Seq.with(...) assigned by a script keeps its identity. All aliases
+                    // must write through to the same playlist selected by SoundControl.
+                    global.__hostSet(native, property, value.toArray());
+                    const playlist = global.__hostGet(native, property);
+                    nativeObjects.set(value, nativeObjects.get(playlist));
+                    playlistAliases.set(playlist, value);
+                    Object.defineProperties(value, {
+                        size: {get: () => playlist.size},
+                        items: {get: () => playlist.toArray()}
+                    });
+                    for (const method of hostMethodsFor("arc.struct.Seq", "audio:playlist:"))
+                        Object.defineProperty(value, method, {value: (...args) => playlist[method](...args)});
+                    return true;
+                }
                 global.__hostSet(native, String(property), value);
                 return true;
             }
@@ -618,6 +1125,33 @@ var Call;
                 value: decodeLogicData(global.__hostGet(native, field))
             });
         }
+        if (className === "mindustry.core.World") {
+            Object.defineProperty(target, "buildWorld", {value(x, y) {
+                if (arguments.length === 1) {
+                    const pos = x;
+                    if (pos[Symbol.toStringTag] === "mindustry.world.Tile")
+                        return global.__hostCall(native, "buildWorld", pos);
+                    x = nativeObjects.has(pos) || typeof pos.getX !== "function" ? pos.x : pos.getX();
+                    y = nativeObjects.has(pos) || typeof pos.getY !== "function" ? pos.y : pos.getY();
+                }
+                return global.__hostCall(native, "buildWorld", x, y);
+            }});
+            Object.defineProperty(target, "getQuadBounds", {value(rect) {
+                return rect.set(...global.__hostCall(native, "getQuadBounds"));
+            }});
+            for (const name of ["raycast", "raycastEach", "raycastEachWorld",
+                "raycastEachNoDiagonal", "raycastEachNoDiagonalWorld"]) {
+                Object.defineProperty(target, name, {value(x1, y1, x2, y2, cons) {
+                    const points = global.__hostCall(native, name, x1, y1, x2, y2);
+                    for (let i = 0; i < points.length; i += 2) {
+                        const hit = typeof cons === "function" ? cons(points[i], points[i + 1])
+                            : cons.accept(points[i], points[i + 1]);
+                        if (hit) return name === "raycast" ? true : undefined;
+                    }
+                    if (name === "raycast") return false;
+                }});
+            }
+        }
         if (className === "mindustry.core.Renderer") {
             Object.defineProperty(target, "addCustomBackground", {value(name, render) {
                 if (typeof render !== "function" && (render == null || typeof render.run !== "function")) {
@@ -628,20 +1162,71 @@ var Call;
                 if (previous !== null) global.__releaseHostCallback(previous);
             }});
         }
+        if (key.startsWith("graphics:cubemap:")) {
+            const {TextureFilter, TextureWrap} = packages.arc.graphics.Texture;
+            const lookup = (type, method) => {
+                const glEnum = global.__hostCall(native, method);
+                return type.all.find(entry => entry.glEnum === glEnum);
+            };
+            Object.setPrototypeOf(target, global.Cubemap.prototype);
+            Object.defineProperties(target, {
+                setFilter: {value: (min, mag = min) => global.__hostCall(native, "setFilter", min.glEnum, mag.glEnum)},
+                getMinFilter: {value: () => lookup(TextureFilter, "getMinFilter")},
+                getMagFilter: {value: () => lookup(TextureFilter, "getMagFilter")},
+                setWrap: {value: (u, v = u) => global.__hostCall(native, "setWrap", u.getGLEnum(), v.getGLEnum())},
+                getUWrap: {value: () => lookup(TextureWrap, "getUWrap")},
+                getVWrap: {value: () => lookup(TextureWrap, "getVWrap")}
+            });
+        }
+        if (className === "arc.Input") {
+            for (const method of ["keyDown", "keyTap", "keyRelease", "axis", "axisTap"]) {
+                Object.defineProperty(target, method, {value: key => key instanceof KeyBind
+                    ? global.__hostCall(native, method, key._id, true)
+                    : global.__hostCall(native, method, key.ordinal())});
+            }
+            const mouse = new Vec2();
+            Object.defineProperties(target, {
+                mouse: {value: () => mouse.set(proxy.mouseX(), proxy.mouseY())},
+                mouseWorld: {value: (x, y) => {
+                    if (x === undefined) return mouse.set(proxy.mouseWorldX(), proxy.mouseWorldY());
+                    const {camera, graphics} = global.Core;
+                    return mouse.set((x / graphics.getWidth() - 0.5) * camera.width + camera.position.x,
+                        (y / graphics.getHeight() - 0.5) * camera.height + camera.position.y);
+                }},
+                mouseScreen: {value: (x, y) => {
+                    const {camera, graphics} = global.Core;
+                    return mouse.set(((x - camera.position.x) / camera.width + 0.5) * graphics.getWidth(),
+                        ((y - camera.position.y) / camera.height + 0.5) * graphics.getHeight());
+                }},
+                getKeyName: {value: key => key.getName()}
+            });
+        }
         if (className === "arc.graphics.Camera") {
             const position = new Vec2();
             Object.defineProperty(target, "position", {get() {
                 return position.set(global.__hostGet(native, "x"), global.__hostGet(native, "y"));
             }});
         }
-        if (key.startsWith("graphics:color:")) {
+        if (key.startsWith("graphics:color:") || (key.startsWith("member:") &&
+                (className === "arc.graphics.Color" || className === "mindustry.type.ItemStack"))) {
             Object.defineProperty(target, "toString", {value: () => global.__hostCall(native, "toString")});
+        }
+        if (className === "mindustry.ui.fragments.ConsoleFragment") {
+            Object.defineProperty(target, "addMessage", {
+                value: message => global.__hostCall(native, "addMessage", String(message))
+            });
         }
         if (className === "mindustry.ui.dialogs.SettingsMenuDialog") {
             if (settingsMenu === undefined) settingsMenu = makeSettingsMenu(native);
+            Object.setPrototypeOf(target, SettingsMenuDialog.prototype);
             Object.assign(target, settingsMenu);
         }
         if (className === "arc.Settings") {
+            for (const method of ["put", "defaults", "getBytes"]) {
+                Object.defineProperty(target, method, {value: (...args) =>
+                    global.__hostCall(native, method, ...args.map(arg => ArrayBuffer.isView(arg) ? Array.from(arg) : arg))
+                });
+            }
             Object.defineProperty(target, "getBoolOnce", {value(name, run) {
                 if (arguments.length === 1) return global.__hostCall(native, "getBoolOnce", name);
                 if (!proxy.getBool(name, false)) {
@@ -682,7 +1267,7 @@ var Call;
                 return proxy.name + ": " + value + (proxy.constant ? " [const]" : "");
             }});
         }
-        if (key.startsWith("menu-values:")) {
+        if (key.startsWith("menu-values:") || key.startsWith("content-names:")) {
             Object.defineProperties(target, {
                 [Symbol.iterator]: {value: function* () {
                     for (const [key, value] of global.__hostCall(native, "__entries")) yield {key, value};
@@ -700,11 +1285,11 @@ var Call;
                 [Symbol.iterator]: {value: function* () {
                     for (let i = 0; i < proxy.size; i++) yield proxy.get(i);
                 }},
-                each: {value(consumer) {
-                    const length = proxy.size;
-                    for (let i = 0; i < length; i++) {
-                        if (typeof consumer === "function") consumer(proxy.get(i));
-                        else consumer.get(proxy.get(i));
+                each: {value(first, second) {
+                    for (let i = 0; i < proxy.size; i++) {
+                        const value = proxy.get(i);
+                        if (second === undefined) consume(first, value);
+                        else if (consume(first, value)) consume(second, value);
                     }
                 }},
                 find: {value(predicate) {
@@ -712,8 +1297,46 @@ var Call;
                         if (typeof predicate === "function" ? predicate(value) : predicate.get(value)) return value;
                     }
                     return null;
-                }}
+                }},
+                firstOpt: {value: () => proxy.isEmpty() ? null : proxy.first()},
+                copy: {value: () => new Seq(proxy.toArray())},
+                indexOf: {value(item) {
+                    for (let i = 0; i < proxy.size; i++) if (proxy.get(i) === item) return i;
+                    return -1;
+                }},
+                contains: {value(item) {
+                    if (typeof item === "function" || objectClasses.get(item) === "arc.func.Boolf")
+                        return proxy.find(item) !== null;
+                    return proxy.indexOf(item) !== -1;
+                }},
+                count: {value(predicate) {
+                    let count = 0;
+                    for (const value of proxy) if (consume(predicate, value)) count++;
+                    return count;
+                }},
+                select: {value(predicate) {
+                    const result = new Seq();
+                    for (const value of proxy) if (consume(predicate, value)) result.add(value);
+                    return result;
+                }},
+                map: {value(mapper) {
+                    const result = new Seq();
+                    for (const value of proxy) result.add(consume(mapper, value));
+                    return result;
+                }},
+                toString: {value: (separator) => separator === undefined
+                    ? "[" + Array.from(proxy, String).join(", ") + "]"
+                    : Array.from(proxy, String).join(separator)}
             });
+        }
+        if (key.startsWith("group:")) bindGroup(target, proxy, native, key);
+        if (key.startsWith("entity:") || key.startsWith("player:") || key.startsWith("bullet:")
+                || key.startsWith("updater:")) {
+            Object.defineProperty(target, "toString", {value: () =>
+                className.slice(className.lastIndexOf(".") + 1) + "#" + proxy.id});
+        }
+        if (key.startsWith("unit:") || key.startsWith("building:")) {
+            Object.defineProperty(target, "toString", {value: () => global.__hostCall(native, "toString")});
         }
         if (className === "mindustry.entities.Units") {
             // Units.closestEnemy: invoke Boolf on each non-dead candidate in
@@ -822,13 +1445,40 @@ var Call;
             };
         }
         if (className === "mindustry.core.ContentLoader") {
+            let contentMap;
             Object.defineProperties(target, {
-                getByName: {value: (type, name) => global.__hostCall(native, "getByName", type, name)},
-                getByID: {value: (type, id) => global.__hostCall(native, "getByID", type, id)},
-                getById: {value: (type, id) => global.__hostCall(native, "getByID", type, id)}
+                getById: {value: (type, id) => proxy.getByID(type, id)},
+                getContentMap: {value: () => contentMap ??= global.__hostCall(native, "getContentMap")},
+                each: {value(consumer) {
+                    for (const values of proxy.getContentMap()) values.each(consumer);
+                }},
+                transformName: {value: name => activeMod === null
+                    ? global.__hostCall(native, "transformName", name) : modName + "-" + name}
             });
+            for (const [single, plural, kind] of contentAccessors) {
+                Object.defineProperty(target, plural, {value: () => proxy.getBy(global.ContentType[kind])});
+                Object.defineProperty(target, single, {value: arg => typeof arg === "number"
+                    ? proxy.getByID(global.ContentType[kind], arg) : proxy.getByName(global.ContentType[kind], arg)});
+            }
         }
-        if (contentClasses.has(nativeClass)) {
+        if (key === "content-constants:item") {
+            for (const field of ["serpuloItems", "erekirItems", "erekirOnlyItems"]) {
+                let items;
+                Object.defineProperty(target, field, {get: () => items ??= new Seq(global.__hostGet(native, field))});
+            }
+        }
+        if (key === "singleton:ContentType") {
+            Object.defineProperty(target, "all", {value: global.__hostGet(native, "all")});
+        }
+        if (key.startsWith("content-type:")) {
+            Object.defineProperty(target, "contentClass", {get() {
+                const name = global.__hostGet(native, "contentClass");
+                if (name === null) return null;
+                if (!descriptors.has(name)) descriptors.set(name, Object.freeze({name, adaptable: false}));
+                return descriptors.get(name);
+            }});
+        }
+        if (key.startsWith("content:")) {
             Object.defineProperty(target, "contentType", {
                 get: () => global.__hostGet(native, "contentType")
             });
@@ -855,6 +1505,10 @@ var Call;
     global.__dispatchHostEvent = function (id, payload) {
         const record = eventCallbacks.get(Number(id));
         if (record === undefined) throw new Error("Unregistered native event callback: " + id);
+        if (arguments.length === 1) {
+            if (typeof record.value === "function") return record.value();
+            return record.value[record.method]();
+        }
         if (typeof record.value === "function") return record.value(payload);
         return record.value[record.method](payload);
     };
@@ -893,15 +1547,24 @@ var Call;
 
     for (const [name, className] of [
         ["Vars", "mindustry.Vars"], ["Core", "arc.Core"], ["Units", "mindustry.entities.Units"],
+        ["World", "mindustry.core.World"],
+        ["Musics", "mindustry.gen.Musics"], ["Sounds", "mindustry.gen.Sounds"],
+        ["SoundControl", "mindustry.audio.SoundControl"],
         ["Draw", "arc.graphics.g2d.Draw"], ["Fill", "arc.graphics.g2d.Fill"],
         ["Lines", "arc.graphics.g2d.Lines"], ["Time", "arc.util.Time"],
         ["Layer", "mindustry.graphics.Layer"],
         ["UiHotReload", "mindustry.ui.builder.UiHotReload"],
         ["Team", "mindustry.game.Team"], ["Groups", "mindustry.gen.Groups"],
+        ["EntityGroup", "mindustry.entities.EntityGroup"],
         ["Gamemode", "mindustry.game.Gamemode"],
         ["LAccess", "mindustry.logic.LAccess"], ["GlobalVars", "mindustry.logic.GlobalVars"],
         ["ContentType", "mindustry.ctype.ContentType"], ["Items", "mindustry.content.Items"],
+        ["Fx", "mindustry.content.Fx"], ["Effect", "mindustry.entities.Effect"],
         ["Blocks", "mindustry.content.Blocks"], ["Liquids", "mindustry.content.Liquids"],
+        ["UnitTypes", "mindustry.content.UnitTypes"], ["Bullets", "mindustry.content.Bullets"],
+        ["Weathers", "mindustry.content.Weathers"], ["Planets", "mindustry.content.Planets"],
+        ["SectorPresets", "mindustry.content.SectorPresets"],
+        ["UnitCommand", "mindustry.ai.UnitCommand"], ["UnitStance", "mindustry.ai.UnitStance"],
         ["StatusEffects", "mindustry.content.StatusEffects"], ["Events", "arc.Events"],
         ["EventType", "mindustry.game.EventType"]
     ]) {
@@ -916,6 +1579,9 @@ var Call;
     Object.defineProperty(packages.mindustry.gen, "Call", {
         enumerable: true, get: () => global.__hostRoot("Call")
     });
+    global.Cubemap = installClass("arc.graphics.Cubemap", function (base) {
+        return global.__hostRoot("Cubemap").new(base);
+    }, false);
     const Color = global.Color = installClass("arc.graphics.Color", function (...args) {
         return global.__hostRoot("Color").new(...args);
     }, false);
@@ -928,6 +1594,14 @@ var Call;
     packagePath(["arc", "graphics"]).Blending = global.Blending = Object.freeze({
         normal: "normal", additive: "additive", disabled: "disabled"
     });
+    const assetPackage = packages.mindustry.mod ??= {};
+    const dataPackage = assetPackage.data ??= {};
+    Object.defineProperty(dataPackage, "DataAssetType", {get: () => global.__hostRoot("DataAssetType")});
+    for (const kind of ["PatchAsset", "ContentAsset"]) {
+        installClass("mindustry.mod.data." + kind, function (...args) {
+            return global.__hostCall(global.__hostRoot("DataAssetType"), kind, ...args);
+        }, false);
+    }
     global.ItemModule = installClass("mindustry.world.modules.ItemModule", function () {
         return global.__hostCall(global.__hostRoot("ItemModule"), "new");
     }, false);

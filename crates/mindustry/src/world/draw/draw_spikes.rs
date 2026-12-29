@@ -1,11 +1,11 @@
 // Source: core/src/mindustry/world/draw/DrawSpikes.java
 use super::{DrawBehavior, DrawContext, rgba};
 use crate::{
-    arc::{
-        graphics::Color,
-        math::{Mathf, Rand},
+    arc::{graphics::Color, math::Rand},
+    graphics::{
+        draw::{DrawList, RegionSource},
+        drawf::spikes,
     },
-    graphics::draw::{DrawList, RegionSource},
 };
 #[derive(Clone, Debug)]
 pub struct DrawSpikes {
@@ -42,26 +42,19 @@ impl DrawBehavior for DrawSpikes {
             return;
         }
         d.color = self.color;
-        d.color.a = c.warmup * self.color.a;
+        d.alpha(c.warmup * self.color.a);
         d.stroke = self.stroke;
         let mut speed = 1.0;
         for _ in 0..self.layers {
-            for index in 0..self.amount {
-                let angle = index as f32 * 360.0 / self.amount as f32
-                    + c.total_progress * self.rotate_speed * speed;
-                let cos = Mathf::cos_deg(angle);
-                let sin = Mathf::sin_deg(angle);
-                d.line(
-                    [
-                        c.building.x + self.x + cos * self.radius,
-                        c.building.y + self.y + sin * self.radius,
-                    ],
-                    [
-                        c.building.x + self.x + cos * (self.radius + self.length),
-                        c.building.y + self.y + sin * (self.radius + self.length),
-                    ],
-                );
-            }
+            spikes(
+                d,
+                c.building.x + self.x,
+                c.building.y + self.y,
+                self.radius,
+                self.length,
+                self.amount,
+                c.total_progress * self.rotate_speed * speed,
+            );
             speed *= self.layer_speed;
         }
         d.reset();

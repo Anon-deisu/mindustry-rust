@@ -1,10 +1,11 @@
 // Source: core/src/mindustry/game/Schematics.java
 use super::{Schematic, Stile};
 use crate::{
-    ContentId, TilePosition,
+    ContentId, EntityId, TilePosition,
     arc::math::geom::Point2,
     content::ContentRegistry,
     ctype::{ContentRef, ContentType},
+    entities::UnitRef,
     io::{
         data::{Reads, Writes},
         json_io, json_reader,
@@ -65,9 +66,10 @@ impl Schematics {
         block_store: &BlockStore,
         kind: impl Fn(&ContentRef) -> SchematicBlockKind,
         building: &impl Fn(TilePosition) -> Option<BuildingRef>,
+        unit: &impl Fn(EntityId) -> Option<UnitRef>,
     ) -> io::Result<Schematic> {
         let bytes = STANDARD.decode(text.trim()).map_err(invalid)?;
-        Self::read(bytes.as_slice(), registry, block_store, kind, building)
+        Self::read(bytes.as_slice(), registry, block_store, kind, building, unit)
     }
     pub fn write_base64(
         schematic: &mut Schematic,
@@ -85,6 +87,7 @@ impl Schematics {
         block_store: &BlockStore,
         kind: impl Fn(&ContentRef) -> SchematicBlockKind,
         building: &impl Fn(TilePosition) -> Option<BuildingRef>,
+        unit: &impl Fn(EntityId) -> Option<UnitRef>,
     ) -> io::Result<Schematic> {
         let mut schematic = Self::read(
             std::fs::File::open(path)?,
@@ -92,6 +95,7 @@ impl Schematics {
             block_store,
             kind,
             building,
+            unit,
         )?;
         schematic
             .tags
@@ -106,6 +110,7 @@ impl Schematics {
         block_store: &BlockStore,
         kind: impl Fn(&ContentRef) -> SchematicBlockKind,
         building: &impl Fn(TilePosition) -> Option<BuildingRef>,
+        unit: &impl Fn(EntityId) -> Option<UnitRef>,
     ) -> io::Result<Schematic> {
         let mut header = [0; 4];
         input.read_exact(&mut header)?;
@@ -199,9 +204,11 @@ impl Schematics {
                     block,
                     (position >> 16) as i16 as i32,
                     position as i16 as i32,
-                    config
-                        .resolve_blocks(block_store, Some)
-                        .map_buildings(&mut |position| building(position)),
+                    type_io::resolve_object_entities(
+                        config.resolve_blocks(block_store, Some),
+                        building,
+                        unit,
+                    ),
                     rotation,
                 ));
             }

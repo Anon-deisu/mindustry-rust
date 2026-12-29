@@ -4,12 +4,21 @@ use super::{
     filters::{Filter, FilterKind, OreFilter, ScatterFilter},
 };
 use crate::{
+    arc::math::Rand,
     content::{Blocks, ContentRegistry},
     core::World,
+    entities::UnitWorld,
+    game::{Gamemode, SpawnGroup},
     io::data::{Reads, Writes},
+    io::json_io::write_value,
+    io::map_io::create_map,
+    modding::{Mods, mod_source::files_recursive},
     world::blocks::distribution::runtime::LogisticsBlock,
 };
-use std::io::{self, Read, Write};
+use std::{
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+};
 
 pub const DEFAULT_MAP_NAMES: [&str; 18] = [
     "maze",
@@ -32,6 +41,198 @@ pub const DEFAULT_MAP_NAMES: [&str; 18] = [
     "passage",
 ];
 pub const PVP_MAPS: [&str; 3] = ["veins", "glacier", "passage"];
+
+pub type MapProvider = dyn FnMut(Gamemode, Option<&Map>) -> Option<Map>;
+
+/// The override and provider belong to Maps, not the catalogue rebuilt by reload.
+#[derive(Default)]
+pub struct MapRotation {
+    pub shuffle: ShuffleMode,
+    pub next_override: Option<Map>,
+    provider: Option<Box<MapProvider>>,
+}
+
+impl MapRotation {
+    pub fn new(shuffle: ShuffleMode) -> Self {
+        Self {
+            shuffle,
+            ..Self::default()
+        }
+    }
+
+    pub fn set_map_provider(&mut self, provider: Option<Box<MapProvider>>) {
+        self.provider = provider;
+    }
+
+    pub fn next(
+        &mut self,
+        mode: Gamemode,
+        previous: Option<&Map>,
+        all: &[Map],
+        random: &mut Rand,
+    ) -> Option<Map> {
+        if let Some(map) = self.next_override.take() {
+            return Some(map);
+        }
+        // None from a provider ends the rotation, even when shuffle is enabled.
+        match &mut self.provider {
+            Some(provider) => provider(mode, previous),
+            None => self.shuffle.next(mode, previous, all, random),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShuffleMode {
+    None,
+    #[default]
+    All,
+    Custom,
+    Builtin,
+}
+impl ShuffleMode {
+    pub fn parse(name: &str) -> Result<Self, String> {
+        match name {
+            "none" => Ok(Self::None),
+            "all" => Ok(Self::All),
+            "custom" => Ok(Self::Custom),
+            "builtin" => Ok(Self::Builtin),
+            _ => Err("Invalid shuffle mode.".into()),
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::All => "all",
+            Self::Custom => "custom",
+            Self::Builtin => "builtin",
+        }
+    }
+
+    pub fn next(
+        self,
+        mode: Gamemode,
+        previous: Option<&Map>,
+        all: &[Map],
+        random: &mut Rand,
+    ) -> Option<Map> {
+        let defaults = all.iter().filter(|map| map.is_default());
+        let custom = all.iter().filter(|map| map.custom);
+        let mut maps: Vec<&Map> = match self {
+            Self::None => return None,
+            Self::All => defaults.chain(custom).collect(),
+            Self::Custom if all.iter().any(|map| map.custom) => custom.collect(),
+            Self::Custom | Self::Builtin => defaults.collect(),
+        };
+        // Seq.shuffle also consumes one random draw at index zero. Filtering
+        // before the shuffle would change both the winner and the next draw.
+        for index in (0..maps.len()).rev() {
+            let other = random.random_int_max(index as i32) as usize;
+            maps.swap(index, other);
+        }
+        let single = maps.len() == 1;
+        let previous = previous.map(Map::reference);
+        maps.into_iter()
+            .find(|map| {
+                (single
+                    || previous
+                        .as_ref()
+                        .is_none_or(|prev| *prev != map.reference()))
+                    && Self::valid(mode, map)
+            })
+            .cloned()
+    }
+
+    fn valid(mode: Gamemode, map: &Map) -> bool {
+        let pvp = !map.custom
+            && map
+                .file
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| PVP_MAPS.contains(&name));
+        match mode {
+            Gamemode::Survival | Gamemode::Attack | Gamemode::Sandbox => !pvp,
+            Gamemode::Pvp => map.custom || pvp,
+            Gamemode::Editor => true,
+        }
+    }
+}
+
+/// Maps.load reads just the save metadata. The client fills in teams and
+/// spawns later, while loading the preview cache or generating its texture.
+pub fn load(
+    builtin_directory: &Path,
+    custom_directory: &Path,
+    workshop: &[PathBuf],
+    mods: &Mods,
+    build: i32,
+    mut report: impl FnMut(String),
+) -> io::Result<Vec<Map>> {
+    let mut maps = Vec::new();
+    for name in DEFAULT_MAP_NAMES {
+        maps.push(create_map(
+            &builtin_directory.join(format!("{name}.msav")),
+            false,
+            build,
+        )?);
+    }
+    let mut load = |file: &Path, custom: bool, source: &str| match create_map(file, custom, build) {
+        Ok(map) => Some(map),
+        Err(error) => {
+            report(format!(
+                "Failed to load {source} map file '{}': {error}",
+                file.display()
+            ));
+            None
+        }
+    };
+    for file in files_recursive(custom_directory)? {
+        if file
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("msav"))
+        {
+            if let Some(map) = load(&file, true, "custom") {
+                maps.push(map);
+            }
+        }
+    }
+    for file in workshop {
+        if let Some(mut map) = load(file, false, "workshop") {
+            map.workshop = true;
+            let id = file
+                .parent()
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_string_lossy();
+            map.tags.insert("steamid".into(), id.into_owned());
+            maps.push(map);
+        }
+    }
+    // Mods.listFiles visits the immediate files only, with no extension filter.
+    for loaded in mods.ordered_mods() {
+        let directory = loaded.root.join("maps");
+        if !directory.is_dir() {
+            continue;
+        }
+        for entry in std::fs::read_dir(directory)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                continue;
+            }
+            if let Some(mut map) = load(&entry.path(), false, "mod") {
+                map.source_mod = Some(super::map::MapMod {
+                    name: loaded.name.clone(),
+                    display_name: loaded.meta.display_name.clone().unwrap(),
+                });
+                maps.push(map);
+            }
+        }
+    }
+    maps.sort_by(Map::compare_to);
+    Ok(maps)
+}
 
 pub fn read_filters(
     serialized: &str,
@@ -69,6 +270,11 @@ pub fn read_filters(
 pub fn decode_filters(serialized: &str, registry: &ContentRegistry) -> Result<Vec<Filter>, String> {
     let value = crate::io::json_reader::parse(&serialized.replace("io.anuke.", ""))
         .map_err(|error| error.to_string())?;
+    // SectorGenerateDialog explicitly saves "{}": Json.readFields constructs
+    // an empty Seq and leaves it untouched, suppressing the default ore pass.
+    if value.as_object().is_some_and(|object| object.is_empty()) {
+        return Ok(Vec::new());
+    }
     value
         .as_array()
         .ok_or("Generation filters must be an array")?
@@ -102,7 +308,31 @@ pub fn write_filters(
         .iter()
         .map(|filter| filter.to_json(registry, blocks))
         .collect::<Result<Vec<_>, _>>()?;
-    serde_json::to_string(&serde_json::Value::Array(values)).map_err(|error| error.to_string())
+    Ok(write_value(&serde_json::Value::Array(values)))
+}
+
+pub fn write_waves(groups: &[SpawnGroup], registry: &ContentRegistry) -> Result<String, String> {
+    let values = groups
+        .iter()
+        .map(|group| group.to_json(registry))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(write_value(&serde_json::Value::Array(values)))
+}
+
+/// Maps.readWaves calls Json.fromJson directly, not JsonIO.read. In particular
+/// a unit or effect name containing "io.anuke." is not rewritten on paste.
+pub fn read_waves(
+    text: &str,
+    registry: &ContentRegistry,
+    units: &UnitWorld,
+) -> Result<Vec<SpawnGroup>, String> {
+    let value = crate::io::json_reader::parse(text).map_err(|error| error.to_string())?;
+    value
+        .as_array()
+        .ok_or("wave array expected")?
+        .iter()
+        .map(|group| SpawnGroup::from_json_runtime(group, registry, units))
+        .collect()
 }
 
 pub fn write_cache(map: &Map, output: &mut impl Write) -> io::Result<()> {
@@ -130,23 +360,26 @@ pub fn read_cache(map: &mut Map, input: &mut impl Read) -> io::Result<()> {
 /// Prepare Maps.saveMap metadata before borrowing the SaveRuntime. The UI owns
 /// the source checks for blank display names and overwriting built-in maps.
 pub fn prepare_save(
-    maps: &[Map],
+    maps: &mut Vec<Map>,
     base_tags: &std::collections::HashMap<String, String>,
     world: &World,
     custom_map_directory: &std::path::Path,
-) -> io::Result<Map> {
+) -> io::Result<(Map, Option<super::map::MapRef>)> {
     let name = base_tags.get("name").ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "Can't save a map with no name. How did this happen?",
         )
     })?;
-    let file = if let Some(other) = maps.iter().find(|map| map.name() == name) {
-        other.file.clone()
-    } else {
-        find_file(custom_map_directory, name)
-    };
-    Ok(Map::new(
+    let previous = maps
+        .iter()
+        .position(|map| map.name() == name)
+        .map(|index| maps.remove(index).reference());
+    let file = previous.as_ref().map_or_else(
+        || find_file(custom_map_directory, name),
+        |previous| previous.file().to_owned(),
+    );
+    let map = Map::new(
         file,
         world.width(),
         world.height(),
@@ -154,7 +387,8 @@ pub fn prepare_save(
         true,
         -1,
         -1,
-    ))
+    );
+    Ok((map, previous))
 }
 
 /// Arc Fi's parent creation and MapIO.writeMap's SaveOptions, backed by the live
@@ -187,14 +421,15 @@ pub fn write_map<H: crate::io::save_runtime::SaveRuntimeHooks>(
     Ok(())
 }
 
-/// Complete the collection update only after the runtime writer has finished.
-/// Client preview/texture replacement is owned by the UI's actual renderer.
-pub fn finish_save(maps: &mut Vec<Map>, map: Map) {
-    if let Some(index) = maps.iter().position(|other| other.name() == map.name()) {
-        maps.remove(index);
-    }
+/// The editor applies the retained workshop flag to the returned map only
+/// after Maps.saveMap has published the local preview and sorted the list.
+pub fn finish_save(maps: &mut Vec<Map>, map: Map) -> &mut Map {
+    let reference = map.reference();
     maps.push(map);
     maps.sort_by(Map::compare_to);
+    maps.iter_mut()
+        .find(|saved| saved.reference() == reference)
+        .unwrap()
 }
 
 /// The synchronous part of Maps.importMap / createNewPreview. The application
@@ -265,7 +500,10 @@ pub fn refresh_attributes(map: &mut Map, world: &World) {
     for x in 0..map.width {
         for y in 0..map.height {
             let tile = world.tiles.getn(x, y);
-            if world.logistics.definitions.get(&tile.block.object_id())
+            if world
+                .logistics
+                .definitions
+                .get(&tile.block.object_id())
                 .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::Core(_)))
             {
                 map.teams.insert(world.build(x, y).unwrap().team as i32);

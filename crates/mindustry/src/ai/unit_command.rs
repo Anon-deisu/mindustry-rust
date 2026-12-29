@@ -6,7 +6,7 @@ use crate::{
     entities::units::unit_controller::UnitControllerKind,
     input::Binding,
     type_::ControllerFactory,
-    ui::{Bundle, fonts::icon_code, styles::Drawable},
+    ui::{Bundle, fonts::iconc_code, styles::Drawable},
 };
 
 /// A selectable behavior for an RTS-controlled unit. `None` requests the unit's
@@ -79,12 +79,11 @@ impl UnitCommand {
     }
 
     pub fn get_icon(&self) -> Drawable {
-        Drawable::Glyph(self.get_emoji())
+        Drawable::command_icon(&self.icon)
     }
 
     pub fn get_emoji(&self) -> char {
-        // Icon.icons and Iconc.codes both use the cancel icon for unknown names.
-        icon_code(&self.icon).unwrap_or('\u{e815}')
+        iconc_code(&self.icon).unwrap_or('\u{e815}')
     }
 
     pub const fn get_content_type(&self) -> ContentType {

@@ -346,7 +346,7 @@ impl HudToastView<'_> {
         if key.content_type == ContentType::Team {
             run(&self.registry.team_entry(key.id).unwrap().unlockable)
         } else {
-            run(self.campaign.content(value))
+            run(&self.campaign.content(value))
         }
     }
 

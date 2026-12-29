@@ -3,8 +3,7 @@ use super::unit_comp::{Unit, UnitEvent};
 use crate::{
     arc::math::{Mathf, Vec2, geom::Geometry},
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, UnitCombatAccess, UnitWorld},
-    graphics::minimap_renderer::block_color,
+    entities::{CombatWorld, UnitCombatAccess, UnitWorld, effect::Effect},
     type_::UnitType,
     world::{
         TILE_SIZE,
@@ -36,16 +35,14 @@ impl Unit {
                 for side in [-1.0, 1.0] {
                     let mut point = Vec2::new(x * side, y - rear.height / 2.0 / 4.0);
                     point.rotate(self.rotation - 90.0).add_xy(self.x, self.y);
-                    if let Some(tile) = world.tile_world(point.x, point.y) {
-                        frame.emit_position_effect(
-                            world,
-                            def.tread_effect.as_deref().unwrap(),
-                            point.x,
-                            point.y,
-                            self.rotation + 180.0,
-                            block_color(world, tile, &tile.floor),
-                        );
-                    }
+                    Effect::floor_dust_angle(
+                        world,
+                        frame,
+                        def.tread_effect.as_deref(),
+                        point.x,
+                        point.y,
+                        self.rotation + 180.0,
+                    );
                 }
                 self.tread_effect_time = 0.0;
             }

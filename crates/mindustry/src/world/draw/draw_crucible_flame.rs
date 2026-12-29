@@ -58,7 +58,7 @@ impl DrawBehavior for DrawCrucibleFlame {
             let a = self.alpha * c.warmup;
             d.blend = BlendMode::Additive;
             d.color = self.mid_color;
-            d.color.a = a;
+            d.alpha(a);
             fill_circle(
                 d,
                 c.building.x + self.x,
@@ -66,7 +66,7 @@ impl DrawBehavior for DrawCrucibleFlame {
                 self.flame_rad + si,
             );
             d.color = self.flame_color;
-            d.color.a = a;
+            d.alpha(a);
             line_circle(
                 d,
                 c.building.x + self.x,
@@ -80,7 +80,7 @@ impl DrawBehavior for DrawCrucibleFlame {
                 let fout = 1.0 - fin;
                 let angle = rand.random_max(360.0) + (c.world.time / self.rotate_scl) % 360.0;
                 let len = self.particle_rad * self.particle_interp.apply(fout);
-                d.color.a = a * (1.0 - Mathf::curve_from(fin, 1.0 - self.fade_margin));
+                d.alpha(a * (1.0 - Mathf::curve_from(fin, 1.0 - self.fade_margin)));
                 fill_circle(
                     d,
                     c.building.x + Mathf::cos_deg(angle) * len + self.x,

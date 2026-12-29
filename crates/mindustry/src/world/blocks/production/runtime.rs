@@ -393,14 +393,12 @@ pub struct ProductionRuntime {
     pub events: Vec<ProductionEvent>,
     pub heat_states: BTreeMap<EntityId, crate::world::blocks::heat::runtime::HeatState>,
     pub update_id: i64,
-    dump_timers: BTreeMap<EntityId, f32>,
 }
 /// Moves every production-owned transient field with a carried building.
-/// This is not a save-format snapshot: accumulators, heat cycles, and timers survive.
+/// This is not a save-format snapshot: accumulators and heat cycles survive.
 pub struct ProductionPayloadState {
     pub state: ProductionState,
     pub heat: Option<crate::world::blocks::heat::runtime::HeatState>,
-    pub dump_timer: Option<f32>,
 }
 impl Default for ProductionRuntime {
     fn default() -> Self {
@@ -410,7 +408,6 @@ impl Default for ProductionRuntime {
             events: Vec::new(),
             heat_states: BTreeMap::new(),
             update_id: 0,
-            dump_timers: BTreeMap::new(),
         }
     }
 }
@@ -668,7 +665,6 @@ impl ProductionRuntime {
                     | ProductionBlock::HeatConductor(_)
             )
             .then(crate::world::blocks::heat::runtime::HeatState::default),
-            dump_timer: None,
         })
     }
     pub fn payload_should_consume(
@@ -951,7 +947,6 @@ impl ProductionRuntime {
         Some(ProductionPayloadState {
             state: self.states.remove(&id)?,
             heat: self.heat_states.remove(&id),
-            dump_timer: self.dump_timers.remove(&id),
         })
     }
     pub fn restore_payload_state(&mut self, id: EntityId, state: ProductionPayloadState) {
@@ -959,14 +954,10 @@ impl ProductionRuntime {
         if let Some(heat) = state.heat {
             self.heat_states.insert(id, heat);
         }
-        if let Some(timer) = state.dump_timer {
-            self.dump_timers.insert(id, timer);
-        }
     }
     pub fn removed(&mut self, id: EntityId) {
         self.states.remove(&id);
         self.heat_states.remove(&id);
-        self.dump_timers.remove(&id);
     }
     pub fn update_payload(
         world: &mut World,
@@ -978,7 +969,6 @@ impl ProductionRuntime {
         delta: f32,
         detached_unit: Option<&mut Unit>,
     ) -> (Building, ProductionPayloadState, io::Result<()>) {
-        let id = building.id;
         building.bind_tile_ref(world.empty_tile_ref());
         building.proximity.clear();
         let state = state.unwrap_or_else(|| {
@@ -987,38 +977,36 @@ impl ProductionRuntime {
                 .create_payload_state(&building.block, building.tile)
                 .unwrap()
         });
-        let ProductionPayloadState {
-            state,
-            heat,
-            dump_timer,
-        } = state;
-        if let Some(heat) = heat {
+        Self::update_payload_owned(
+            world, combat, access, frame, building, state, delta, detached_unit, false,
+        )
+    }
+
+    fn update_payload_owned(
+        world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        building: Building,
+        state: ProductionPayloadState,
+        delta: f32,
+        detached_unit: Option<&mut Unit>,
+        tile_only: bool,
+    ) -> (Building, ProductionPayloadState, io::Result<()>) {
+        let id = building.id;
+        let ProductionPayloadState { state, heat } = state;
+        let has_heat = heat.is_some();
+        let placed_heat = heat.and_then(|heat| world.production.heat_states.insert(id, heat));
+        let (building, state, result) = if tile_only {
+            Self::update_tile_owned(world, combat, access, frame, building, state, delta, detached_unit)
+        } else {
+            Self::update_owned(world, combat, access, frame, building, state, delta, detached_unit)
+        };
+        let heat = has_heat.then(|| world.production.heat_states.remove(&id).unwrap());
+        if let Some(heat) = placed_heat {
             world.production.heat_states.insert(id, heat);
         }
-        if let Some(timer) = dump_timer {
-            world.production.dump_timers.insert(id, timer);
-        }
-        let (building, state, result) = Self::update_owned(
-            world,
-            combat,
-            access,
-            frame,
-            building,
-            state,
-            delta,
-            detached_unit,
-        );
-        let heat = world.production.heat_states.remove(&id);
-        let dump_timer = world.production.dump_timers.remove(&id);
-        (
-            building,
-            ProductionPayloadState {
-                state,
-                heat,
-                dump_timer,
-            },
-            result,
-        )
+        (building, ProductionPayloadState { state, heat }, result)
     }
 
     pub fn can_place_on(
@@ -1723,6 +1711,25 @@ impl ProductionRuntime {
         delta: f32,
     ) -> io::Result<()> {
         let id = receiver.id();
+        if !world.buildings.get(&id).is_some_and(|build| build.reference == *receiver) {
+            let (mut payload, location) =
+                crate::world::building_ref::take_carried(world, access.world, receiver).unwrap();
+            let (base, state, result) = Self::update_payload_owned(
+                world,
+                combat,
+                access,
+                frame,
+                payload.build,
+                *payload.production.take().unwrap(),
+                delta,
+                None,
+                true,
+            );
+            payload.build = base;
+            payload.production = Some(Box::new(state));
+            location.restore(world, access.world, payload);
+            return result;
+        }
         let base = world.buildings.remove(&id).unwrap();
         let previous = world.production.states.remove(&id).unwrap();
         let (base, state, result) =
@@ -2453,20 +2460,6 @@ impl ProductionContext for WorldProductionContext<'_, '_, '_, '_> {
     ) -> io::Result<()> {
         self.transfer()
             .dump_liquid(lease, liquid, scaling, direction)
-    }
-    fn dump_timer(&mut self, building: &Building, interval: f32) -> bool {
-        let last = self
-            .world
-            .production
-            .dump_timers
-            .entry(building.id)
-            .or_insert(0.0);
-        if self.world.time - *last >= interval || self.world.time < *last {
-            *last = self.world.time;
-            true
-        } else {
-            false
-        }
     }
     fn was_visible(&self, building: &Building) -> bool {
         building.was_visible

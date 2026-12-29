@@ -421,7 +421,10 @@ fn update_driver(
         detached.as_deref_mut(),
         |_, state| {
             if !state.charging {
-                state.charge = (state.charge - delta * 10.0).max(0.0);
+                state.charge -= delta * 10.0;
+                if state.charge < 0.0 {
+                    state.charge = 0.0;
+                }
             }
             state.current_size =
                 Mathf::lerp_delta(state.current_size, state.target_size, 0.05, delta);
@@ -485,8 +488,10 @@ fn update_driver(
             if let Some(position) = link_position {
                 state.link = position;
             }
-            state.reload_counter =
-                (state.reload_counter - edelta / driver_config(definition).reload).max(0.0);
+            state.reload_counter -= edelta / driver_config(definition).reload;
+            if state.reload_counter < 0.0 {
+                state.reload_counter = 0.0;
+            }
         },
     );
     if let Some(current) = driver(world, units, receiver, detached.as_deref())
@@ -494,14 +499,11 @@ fn update_driver(
         .cloned()
     {
         let other = resolve_payload_build(world, units, &current, detached.as_deref());
-        let valid = !other.dead
-            && world
-                .build_at(other.tile)
-                .is_some_and(|present| present.object_ref() == current)
+        let valid = world.building_is_valid(other)
             && other.efficiency > 0.0
             && other.block == block_id
             && driver(world, units, &current, detached.as_deref()).link == position
-            && Mathf::dst2(other.x, other.y, x, y) < driver_config(definition).range.powi(2);
+            && Mathf::within(x, y, other.x, other.y, driver_config(definition).range);
         if !valid {
             with_driver(
                 world,
@@ -1228,7 +1230,7 @@ fn update_deconstructor(
         let base = world.resolve_block(definition.content_ref());
         let shift = building.edelta(delta) * deconstructor_config(definition).deconstruct_speed
             / build_time;
-        let real_shift = shift.min(1.0 - state.progress);
+        let real_shift = Mathf::min(shift, 1.0 - state.progress);
         let deposit = if state.progress == 0.0 && shift > 0.0 {
             match state.deconstructing.as_ref().unwrap() {
                 Payload::Build(payload) => payload
@@ -1238,10 +1240,9 @@ fn update_deconstructor(
                     .filter(|liquids| liquids.current_amount() > 0.0)
                     .map(|liquids| {
                         (
-                            liquids.current(),
+                            payload.build.object_ref(),
                             liquids.current_amount() / (base.size * base.size) as f32 * 2.0,
-                            building.tile_x(),
-                            building.tile_y(),
+                            building.tile_ref().clone(),
                         )
                     }),
                 Payload::Unit(_) => None,
@@ -1249,38 +1250,45 @@ fn update_deconstructor(
         } else {
             None
         };
-        if let Some((liquid, amount, tx, ty)) = deposit {
-            for dx in 0..world.resolve_block(definition.content_ref()).size {
-                for dy in 0..world.resolve_block(definition.content_ref()).size {
-                    if let Some(position) = world
-                        .tile(
-                            tx + dx + world.resolve_block(definition.content_ref()).size_offset,
-                            ty + dy + world.resolve_block(definition.content_ref()).size_offset,
-                        )
-                        .map(|tile| tile.pos())
-                    {
-                        let context = PuddleContext::from_state(
-                            frame.state,
-                            delta,
-                            frame.services.net.client(),
-                            frame.services.headless,
-                        );
-                        Puddles::deposit(
-                            world,
-                            combat,
-                            &mut UnitCombatAccess::new(units),
-                            frame,
-                            position,
-                            position,
-                            liquid,
-                            amount,
-                            true,
-                            false,
-                            context,
-                            detached.as_deref_mut(),
-                        )
-                        .map_err(|error| runtime_error(definition.content_ref().id(), error))?;
-                    }
+        if let Some((contents, amount, center)) = deposit {
+            // getLinkedTiles reads the tile's block, which can differ from the
+            // deconstructor after pickup. Only the per-cell amount uses base.size.
+            let tile_block = world.resolve_block(&world.resolve_tile(&center).block);
+            let (size, offset) = (tile_block.size, tile_block.size_offset);
+            for dx in 0..size {
+                for dy in 0..size {
+                    let Some(tile) = world.tile(center.x() + dx + offset, center.y() + dy + offset)
+                    else {
+                        continue;
+                    };
+                    let target = if size == 1 { center.clone() } else { tile.object_ref() };
+                    let liquid = resolve_payload_build(world, units, &contents, detached.as_deref())
+                        .liquids
+                        .as_ref()
+                        .unwrap()
+                        .current();
+                    let context = PuddleContext::from_state(
+                        frame.state,
+                        delta,
+                        frame.services.net.client(),
+                        frame.services.headless,
+                    );
+                    Puddles::deposit_ref(
+                        world,
+                        combat,
+                        &mut UnitCombatAccess::new(units),
+                        frame,
+                        &target,
+                        &target,
+                        liquid,
+                        amount,
+                        true,
+                        false,
+                        context,
+                        detached.as_deref_mut(),
+                        None,
+                    )
+                    .map_err(|error| runtime_error(definition.content_ref().id(), error))?;
                 }
             }
         }
@@ -1341,7 +1349,7 @@ fn update_deconstructor(
                 for (value, requirement) in
                     state.accum.as_mut().unwrap().iter_mut().zip(&requirements)
                 {
-                    if (*value - 1.0).abs() <= 0.0001 {
+                    if Mathf::equal_tolerance(*value, 1.0, 0.0001) {
                         if items.total() < base.item_capacity {
                             items.add(requirement.item, 1);
                             *value = 0.0;

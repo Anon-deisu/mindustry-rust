@@ -154,6 +154,7 @@ enum MenuTarget {
     Button(u64),
     Discord,
     Info,
+    BeCheck,
 }
 
 #[derive(Clone, Copy)]
@@ -177,9 +178,12 @@ pub struct MenuFragment {
     pub current_menu: Option<u64>,
     pub platform: MenuPlatform,
     pub visible: bool,
-    pub console_shown: bool,
+    pub console: super::console_fragment::ConsoleRef,
     pub content_errors: bool,
     pub version: String,
+    pub be_check: bool,
+    pub be_update_available: bool,
+    pub be_time: f32,
     discord_tooltip: Tooltip,
     ui_scale: f32,
     width: f32,
@@ -200,6 +204,10 @@ pub struct MenuFragment {
 }
 
 impl MenuFragment {
+    pub fn console_shown(&self) -> bool {
+        self.console.borrow().shown()
+    }
+
     pub fn new(version: String, bundle: &Bundle, ui_scale: i32) -> Self {
         use UiAction::*;
         Self {
@@ -233,8 +241,11 @@ impl MenuFragment {
             current_menu: None,
             platform: MenuPlatform::default(),
             visible: true,
-            console_shown: false,
+            console: Default::default(),
             content_errors: false,
+            be_check: false,
+            be_update_available: false,
+            be_time: 0.0,
             discord_tooltip: Tooltip::new(bundle.resolve("@discord")),
             ui_scale: ui_scale.max(25) as f32 / 100.0,
             version,
@@ -554,9 +565,11 @@ impl MenuFragment {
         let hit = layout.buttons.into_iter().find(|(_, bounds, _)| {
             pane.contains(x, y) && bounds.contains(x, y)
         });
-        let target = if !self.console_shown && self.discord_bounds().contains(x, y) {
+        let target = if self.be_check && self.be_bounds().contains(x, y) {
+            Some(MenuTarget::BeCheck)
+        } else if !self.console_shown() && self.discord_bounds().contains(x, y) {
             Some(MenuTarget::Discord)
-        } else if self.platform.mobile && !self.console_shown && self.info_bounds().contains(x, y) {
+        } else if self.platform.mobile && !self.console_shown() && self.info_bounds().contains(x, y) {
             Some(MenuTarget::Info)
         } else {
             hit.as_ref()
@@ -566,7 +579,7 @@ impl MenuFragment {
             UiInput::PointerDown => {
                 self.pressed = target;
                 if pane.contains(x, y)
-                    && !matches!(target, Some(MenuTarget::Discord | MenuTarget::Info))
+                    && !matches!(target, Some(MenuTarget::Discord | MenuTarget::Info | MenuTarget::BeCheck))
                 {
                     self.fling_time = 0.0;
                     self.touch(TouchPhase::Down);
@@ -580,6 +593,9 @@ impl MenuFragment {
                     return Vec::new();
                 }
                 match target {
+                    Some(MenuTarget::BeCheck) => {
+                        return vec![UiAction::MenuCommand(crate::ui::menus::MenuCommand::CheckBeUpdate)];
+                    }
                     Some(MenuTarget::Discord) => return vec![UiAction::Discord],
                     Some(MenuTarget::Info) => return vec![UiAction::About],
                     Some(MenuTarget::Button(_)) => {}
@@ -624,6 +640,16 @@ impl MenuFragment {
             _ => {}
         }
         Vec::new()
+    }
+
+    fn be_bounds(&self) -> Bounds {
+        let pane = self.pane();
+        Bounds::new(
+            pane.x + pane.width - 200.0 * self.scale,
+            pane.y,
+            200.0 * self.scale,
+            60.0 * self.scale,
+        )
     }
 
     fn discord_bounds(&self) -> Bounds {
@@ -716,7 +742,7 @@ impl MenuFragment {
             );
         }
         list.pop_clip();
-        if !self.console_shown {
+        if !self.console_shown() {
             list.color = WHITE;
             let bounds = self.discord_bounds();
             if active {
@@ -757,7 +783,7 @@ impl MenuFragment {
                     self.scale,
                 );
             }
-            if !self.console_shown {
+            if !self.console_shown() {
                 let info = self.info_bounds();
                 if active {
                     list.cursor_hit(info.rect(), crate::ui::fonts::Cursor::Hand);
@@ -771,6 +797,34 @@ impl MenuFragment {
                     0.0,
                 );
             }
+        }
+        if self.be_check {
+            let bounds = self.be_bounds();
+            let over = active && bounds.contains(self.pointer[0], self.pointer[1]);
+            if active {
+                list.cursor_hit(bounds.rect(), crate::ui::fonts::Cursor::Hand);
+            }
+            let state = if over && self.pressed == Some(MenuTarget::BeCheck) {
+                "down"
+            } else if over {
+                "over"
+            } else {
+                "up"
+            };
+            styles.get("defaultt").drawable(state).unwrap().draw(list, bounds, self.scale, 1.0);
+            list.color = if self.be_update_available {
+                crate::ui::element::lerp_color(
+                    WHITE,
+                    crate::graphics::Pal::ACCENT,
+                    crate::arc::math::Mathf::absin(self.be_time, 5.0, 1.0),
+                )
+            } else {
+                WHITE
+            };
+            draw_button_label(
+                list, bounds, icon_code("refresh"), bundle.resolve("@be.check"),
+                false, true, self.scale, metrics, atlas,
+            );
         }
         let logo = atlas.region("logo");
         // TextureRegion.scale includes Draw.scl in world space; MenuFragment

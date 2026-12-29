@@ -5,11 +5,10 @@ use super::{
     event_objects::EventObject,
 };
 use crate::{
-    EntityId,
     arc::events::EventListener,
     core::{
         logic::LogicEvent,
-        simulation_events::{SimulationEventBus, SimulationEventContext, SimulationEvents},
+        simulation_events::{SimulationEventBus, SimulationEvents},
     },
     ctype::{ContentType, ContentValue},
     game::event_type as events,
@@ -22,7 +21,7 @@ use std::rc::Rc;
 pub(super) struct GameEvent(Box<[(&'static str, HostValue)]>);
 
 impl GameEvent {
-    fn host<const N: usize>(
+    pub(super) fn host<const N: usize>(
         class: &'static str,
         fields: [(&'static str, HostValue); N],
     ) -> HostEvent {
@@ -60,19 +59,6 @@ fn content(value: &ContentValue) -> HostValue {
         ContentValue::Block(block) => GameHost::block_value(block),
         ContentValue::Other(key) => GameHost::content(key.content_type, key.id),
     }
-}
-fn unit(context: &SimulationEventContext<'_>, id: EntityId) -> HostValue {
-    if let Some(unit) = context.detached_units.iter().find(|u| u.id == id) {
-        return GameHost::unit_value(&unit.reference);
-    }
-    if let Some(block) = context.units.block_units.get(&id) {
-        return GameHost::unit_value(&block.unit.reference);
-    }
-    context
-        .units
-        .units
-        .get(&id)
-        .map_or(HostValue::Null, |u| GameHost::unit_value(&u.reference))
 }
 
 /// Bind once to the persistent Scripts realm. Check listener presence at fire
@@ -121,7 +107,7 @@ pub fn register_simulation_events(events: &SimulationEventBus, hub: HostEventHub
         "team" => GameHost::team_value(e.team),
         "unit" => e.unit.as_ref().map_or(HostValue::Null, GameHost::unit_value),
         "breaking" => HostValue::Bool(e.breaking),
-        "config" => GameHost::packet_value_with(&e.config, &|id| unit(ctx, id)),
+        "config" => GameHost::packet_value(&e.config),
     });
     on!(BlockDestroyEvent, |ctx, e| {
         "tile" => GameHost::tile_value(e.tile.reference().clone()),
@@ -205,7 +191,7 @@ pub fn register_simulation_events(events: &SimulationEventBus, hub: HostEventHub
     on!(ConfigEvent, |ctx, e| {
         "tile" => GameHost::building_value(&e.tile),
         "player" => e.player.as_ref().map_or(HostValue::Null, GameHost::player_value),
-        "value" => GameHost::packet_value_with(&e.value, &|id| unit(ctx, id)),
+        "value" => GameHost::packet_value(&e.value),
     });
     on!(WithdrawEvent, |ctx, e| {
         "tile" => GameHost::building_value(&e.tile),
@@ -254,8 +240,6 @@ fn register_triggers(events: &SimulationEventBus, hub: HostEventHub) {
                 | Trigger::Update
                 | Trigger::BeforeGameUpdate
                 | Trigger::AfterGameUpdate
-                | Trigger::Shock
-                | Trigger::BlastFreeze
                 | Trigger::FireCreate
                 | Trigger::FireExtinguish
                 | Trigger::UnitCommandBoost

@@ -95,11 +95,8 @@ fn bind_data(
 ) -> (Option<EffectData>, Option<EntityId>) {
     let data: EffectData = match data {
         Object::Null => return (None, None),
-        Object::Unit(id) => {
-            let Some(unit) = units.unit_ref(id) else {
-                return (None, None);
-            };
-            let parent = unit.id();
+        Object::Unit(unit) => {
+            let parent = unit.current_id();
             return (Some(Rc::new(unit)), Some(parent));
         }
         Object::Building(build) => {

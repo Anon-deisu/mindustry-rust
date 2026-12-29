@@ -8,7 +8,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::{
     EntityId,
-    arc::{graphics::Color, math::geom::Rect},
+    arc::{
+        graphics::Color,
+        math::{Mathf, Rect},
+    },
     core::World,
     entities::{
         all_group::AllEntity,
@@ -214,10 +217,10 @@ impl Decals {
             return None;
         }
         let size = size.clamp(0, 9);
-        let variant = world.rng.random_int_max(2);
+        let variant = Mathf::random_int_max(2);
         let name = format!("scorch-{size}-{variant}");
         let region = Some(regions.region(&name));
-        let rotation = (world.rng.random_int_max(4) * 90) as f32;
+        let rotation = (Mathf::random_int_max(4) * 90) as f32;
         Self::decal(
             world,
             regions,
@@ -243,13 +246,13 @@ impl Decals {
             return None;
         }
         let variant = if regions.has_region(&format!("rubble-{block_size}-1")) {
-            world.rng.random_int(0, 1)
+            Mathf::random_int_max(1)
         } else {
             0
         };
         let name = format!("rubble-{block_size}-{variant}");
         let region = Some(regions.region(&name));
-        let rotation = (world.rng.random_int_max(4) * 90) as f32;
+        let rotation = (Mathf::random_int_max(4) * 90) as f32;
         Self::decal(
             world,
             regions,

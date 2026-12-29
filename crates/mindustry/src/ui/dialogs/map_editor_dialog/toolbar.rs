@@ -186,6 +186,7 @@ impl MapEditorDialog {
             ];
         }
         let mut rows = Vec::new();
+        let workshop_offset = if self.steam_player_name.is_some() { 32.5 * s } else { 0.0 };
         for (slot, (hit, label, icon)) in [
             (Hit::Save, "@editor.savemap", "save"),
             (Hit::Info, "@editor.mapinfo", "pencil"),
@@ -203,7 +204,7 @@ impl MapEditorDialog {
                 hit,
                 Bounds::new(
                     x - 185.0 * s + (slot % 2) as f32 * 190.0 * s,
-                    y + 160.0 * s - (slot / 2) as f32 * 65.0 * s,
+                    y + workshop_offset + 160.0 * s - (slot / 2) as f32 * 65.0 * s,
                     180.0 * s,
                     60.0 * s,
                 ),
@@ -211,6 +212,24 @@ impl MapEditorDialog {
                 icon,
             ));
         }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(player_name) = &self.steam_player_name {
+            let tags = &self.editor.tags;
+            let label = if !tags.contains_key("steamid") {
+                "@editor.publish.workshop"
+            } else if tags.get("author").map_or("", String::as_str) == player_name {
+                "@workshop.listing"
+            } else {
+                "@view.workshop"
+            };
+            rows.push((
+                Hit::PublishWorkshop,
+                Bounds::new(x - 185.0 * s, y + workshop_offset - 100.0 * s, 370.0 * s, 60.0 * s),
+                label,
+                "link",
+            ));
+        }
+        let y = y - workshop_offset;
         rows.push((
             Hit::SectorGenerate,
             Bounds::new(x - 185.0 * s, y - 100.0 * s, 370.0 * s, 60.0 * s),

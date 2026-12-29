@@ -172,18 +172,18 @@ event!(ClientServerConnectEvent {
     port: i32
 });
 event!(MenuOptionChooseEvent {
-    player: EntityId,
+    player: EntityHandle,
     menu_id: i32,
     option: i32
 });
 event!(MenuBuilderOptionChooseEvent {
-    player: EntityId,
+    player: EntityHandle,
     menu_id: i32,
     result: std::rc::Rc<std::cell::RefCell<crate::ui::menu_builder::MenuResult>>
 });
-event!(TextInputEvent { player: EntityId, text_input_id: i32, text: Option<String> });
+event!(TextInputEvent { player: EntityHandle, text_input_id: i32, text: Option<String> });
 event!(PlayerChatEvent {
-    player: EntityId,
+    player: EntityHandle,
     message: String
 });
 event!(ClientChatEvent { message: String });
@@ -273,15 +273,15 @@ event!(ConnectPacketEvent {
     connection: crate::net::net_connection::NetConnectionRef,
     packet: crate::net::packets::ConnectPacketRef
 });
-event!(PlayerConnectionConfirmed { player: EntityId });
-event!(PlayerJoin { player: EntityId });
-event!(PlayerConnect { player: EntityId });
-event!(PlayerLeave { player: EntityId });
-event!(PlayerBanEvent { player: Option<EntityId>, uuid: String });
-event!(PlayerUnbanEvent { player: Option<EntityId>, uuid: String });
+event!(PlayerConnectionConfirmed { player: EntityHandle });
+event!(PlayerJoin { player: EntityHandle });
+event!(PlayerConnect { player: EntityHandle });
+event!(PlayerLeave { player: EntityHandle });
+event!(PlayerBanEvent { player: Option<EntityHandle>, uuid: String });
+event!(PlayerUnbanEvent { player: Option<EntityHandle>, uuid: String });
 event!(PlayerIpBanEvent { ip: String });
 event!(PlayerIpUnbanEvent { ip: String });
-event!(AdminRequestEvent { player: EntityId, other: Option<EntityId>, action: crate::net::packets::AdminAction });
+event!(AdminRequestEvent { player: EntityHandle, other: Option<EntityHandle>, action: crate::net::packets::AdminAction });
 
 macro_rules! reusable_event {
     ($name:ident { $($field:ident : $ty:ty),* $(,)? }) => {

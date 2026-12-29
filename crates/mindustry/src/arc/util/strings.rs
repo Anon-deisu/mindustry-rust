@@ -211,7 +211,7 @@ pub fn strip_colors_with(value: &str, named_color_exists: impl Fn(&str) -> bool)
     result
 }
 
-fn parse_color_markup(
+pub(crate) fn parse_color_markup(
     value: &str,
     start: usize,
     named_color_exists: &impl Fn(&str) -> bool,
@@ -489,6 +489,19 @@ pub fn parse_double(value: &str, default: f64) -> f64 {
         // The integer branch multiplies two integers before widening to double.
         (result * sign) as f64
     }
+}
+
+/// Java String.equalsIgnoreCase checks UTF-16 length, then single-character
+/// mappings. Full case expansions would change comparisons of map names.
+pub fn equals_ignore_case(left: &str, right: &str) -> bool {
+    let fold = |value: char| {
+        let mut upper = value.to_uppercase();
+        let first = upper.next().unwrap();
+        let upper = if upper.next().is_none() { first } else { value };
+        upper.to_lowercase().next().unwrap()
+    };
+    left.encode_utf16().count() == right.encode_utf16().count()
+        && left.chars().map(fold).eq(right.chars().map(fold))
 }
 
 #[cfg(test)]

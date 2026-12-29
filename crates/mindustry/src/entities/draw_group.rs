@@ -5,6 +5,7 @@
 //! allocation, including when another entity receives the same network ID.
 use super::{
     UnitRef,
+    comp::LaunchCore,
     entity_pool::EntityHandle,
     sync_group::{EntityReferenceGroup, GroupEntity},
 };
@@ -19,6 +20,7 @@ pub enum DrawEntity {
     Fire(EntityHandle),
     Puddle(EntityHandle),
     Decal(EntityHandle),
+    LaunchCore(LaunchCore),
     LaunchPayload(EntityHandle),
     WorldLabel(EntityHandle),
     Weather(EntityHandle),
@@ -28,6 +30,7 @@ impl DrawEntity {
     pub fn id(&self) -> EntityId {
         match self {
             Self::Unit(reference) => reference.id(),
+            Self::LaunchCore(core) => core.id(),
             Self::Bullet(reference)
             | Self::Effect(reference)
             | Self::Player(reference)

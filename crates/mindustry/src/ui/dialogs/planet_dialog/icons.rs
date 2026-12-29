@@ -2,6 +2,7 @@
 use super::super::{icon_select_dialog::DEFAULT_CONTENT_ICONS, schematic_tags::ACCESSIBLE_ICONS};
 use super::{CampaignView, Hit, PlanetCommand, PlanetDialog};
 use crate::{
+    arc::scene::ui::scroll_pane::ScrollPane,
     ctype::{ContentType, ContentValue},
     graphics::{Pal, draw::DrawList},
     type_::SectorId,
@@ -10,6 +11,7 @@ use crate::{
         element::{Bounds, TextMetrics, WHITE},
         fonts::icon_code,
         icon_draw::centered,
+        menu_builder::MenuAssetSource,
     },
 };
 
@@ -31,8 +33,8 @@ pub(super) struct IconGrid {
     top: f32,
     width: f32,
     scale: f32,
-    scroll: f32,
-    limit: f32,
+    pub(super) scroll: ScrollPane,
+    height: f32,
 }
 
 impl IconGrid {
@@ -89,8 +91,8 @@ impl IconGrid {
             top: 0.0,
             width: 0.0,
             scale,
-            scroll: 0.0,
-            limit: 0.0,
+            scroll: ScrollPane::default(),
+            height: 0.0,
         };
         grid.resize(viewport, scale);
         grid
@@ -101,7 +103,6 @@ impl IconGrid {
         self.pane = Bounds::new(0.0, 80.0 * scale, width, height - 80.0 * scale);
         let columns = (width / (52.0 * scale)).clamp(1.0, 20.0) as usize;
         self.width = columns as f32 * 48.0 * scale;
-        self.left = (width - self.width - 19.0 * scale) / 2.0;
         self.separators.clear();
         let mut offset = 0.0;
         let mut cells = self.cells.iter_mut().peekable();
@@ -124,25 +125,29 @@ impl IconGrid {
                 offset += 48.0 * scale;
             }
         }
-        self.top = height - (self.pane.height - offset).max(0.0) / 2.0;
-        self.limit = (offset - self.pane.height).max(0.0);
-        self.scroll = self.scroll.min(self.limit);
+        self.height = offset;
     }
 
-    pub(super) fn scroll(&mut self, amount: f32) {
-        self.scroll = (self.scroll + amount * 40.0 * self.scale).clamp(0.0, self.limit);
+    pub(super) fn layout(&mut self, styles: &Styles, atlas: &impl MenuAssetSource) {
+        self.scroll
+            .set_style(styles.get("defaultPane"), atlas, self.scale);
+        let width = self.width + 19.0 * self.scale;
+        let widget = self.scroll.layout(self.pane, [width, self.height]);
+        self.left = widget.x + (widget.width - width) / 2.0;
+        self.top = widget.y + (widget.height + self.height) / 2.0;
     }
+
     fn bounds(&self, cell: &Cell) -> Bounds {
         let size = 48.0 * self.scale;
         Bounds::new(
             self.left + cell.column as f32 * size,
-            self.top - cell.offset - size + self.scroll,
+            self.top - cell.offset - size,
             size,
             size,
         )
     }
     pub(super) fn hit(&self, x: f32, y: f32) -> Option<Hit> {
-        if !self.pane.contains(x, y) {
+        if !self.scroll.area.contains(x, y) {
             return None;
         }
         self.cells
@@ -202,15 +207,10 @@ impl PlanetDialog {
             .unwrap()
             .draw(list, screen, s, 1.0);
         let info = &view.sector(self.selected.unwrap()).info;
-        list.push_clip(grid.pane.rect());
+        list.push_clip(grid.scroll.area.rect());
         list.color = Pal::ACCENT;
         for offset in &grid.separators {
-            list.rect(
-                grid.left,
-                grid.top - offset - 3.0 * s + grid.scroll,
-                grid.width,
-                3.0 * s,
-            );
+            list.rect(grid.left, grid.top - offset - 3.0 * s, grid.width, 3.0 * s);
         }
         for (index, cell) in grid.cells.iter().enumerate() {
             let bounds = grid.bounds(cell);
@@ -234,12 +234,14 @@ impl PlanetDialog {
                 Icon::None => centered(list, icon_code("none").unwrap(), center),
                 Icon::Symbol(name) => centered(list, icon_code(name).unwrap(), center),
                 Icon::Content(value) => {
-                    let region = view.content(value).ui_icon.as_ref().unwrap();
-                    self.draw_fitted_icon(list, region, center, 32.0);
+                    let content = view.content(value);
+                    self.draw_fitted_icon(list, content.ui_icon.as_ref().unwrap(), center, 32.0);
                 }
             }
         }
         list.pop_clip();
+        grid.scroll
+            .draw_bars(list, styles.get("defaultPane"), s, WHITE);
         self.action_button(
             list,
             styles,

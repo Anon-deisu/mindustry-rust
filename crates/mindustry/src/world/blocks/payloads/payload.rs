@@ -314,7 +314,10 @@ impl Payload {
         };
         let mut consumption = ConsumptionState::base(&payload.build);
         if payload.logistics.is_some() {
-            consumption.should_consume = payload.power_should_consume(world, units, frame.state)?;
+            consumption.should_consume =
+                crate::world::blocks::power::demand::logistics_should_consume(
+                    world, &payload.build, payload.logistics.as_deref(),
+                );
         }
         let build = &mut payload.build;
         if let Some(LogisticsState::LandingPad(_)) = payload.logistics.as_deref() {
@@ -397,15 +400,8 @@ impl Payload {
         if shared.is_some() {
             return Ok(shared);
         }
-        if let Some(state) = payload.construction.as_deref() {
-            if state.current == world.block_ref(crate::content::Blocks::AIR) {
-                payload.remove(world);
-            }
-            payload
-                .construction
-                .as_deref_mut()
-                .unwrap()
-                .update_tile(delta);
+        if payload.construction.is_some() {
+            payload.update_construct_tile(world, delta);
             return Ok(None);
         }
         match payload.logistics.as_deref_mut() {

@@ -57,12 +57,15 @@ pub(crate) fn with_field<R>(
     {
         return operation(Field::SoundName(&mut switch.click_sound));
     }
+    if name == "onRegion" && canonical.switch.is_some() {
+        return Err("Unmapped SwitchBlock field 'onRegion'".into());
+    }
     if name == "replacement" && canonical.legacy.is_some() {
         return match &mut canonical.legacy {
             Some(crate::world::blocks::legacy::LegacyDefinition::UnitFactory { replacement }) => {
                 operation(Field::OptionalBlock(replacement))
             }
-            _ => Err(format!("Unknown or not-yet-mapped typed field '{name}'")),
+            _ => Err(format!("Unknown field '{name}'")),
         };
     }
     if let Some(definition) = world.production.blocks.get(&object_id).cloned() {
@@ -96,6 +99,15 @@ pub(crate) fn with_field<R>(
         return operation(definition.borrow_mut().block_field(canonical, name)?);
     }
     if let Some(definition) = world.processors.definitions.get(&object_id).cloned() {
+        use crate::world::blocks::logic::runtime::LogicDefinition as L;
+        if matches!(
+            (&*definition.borrow(), name),
+            (L::Canvas(_), "colorToIndex" | "side1" | "side2" | "corner1" | "corner2")
+                | (L::TileableDisplay(_), "tileRegion")
+                | (L::Light(_), "topRegion")
+        ) {
+            return Err(format!("Unmapped logic block field '{name}'"));
+        }
         return operation(definition.borrow_mut().block_field(canonical, name)?);
     }
     operation(canonical.field(name)?)

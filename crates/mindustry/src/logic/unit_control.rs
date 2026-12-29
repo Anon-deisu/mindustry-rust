@@ -307,9 +307,9 @@ pub fn control(
             let plan = ai.plan.clone();
             let unit = units.group_unit_mut(reference);
             unit.clear_building();
-            if crate::world::build::Build::valid_break_with_rules(
+            if crate::world::build::Build::valid_break_with_state(
                 world,
-                &frame.state.rules,
+                frame.state,
                 team,
                 tx,
                 ty,

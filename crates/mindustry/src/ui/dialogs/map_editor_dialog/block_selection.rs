@@ -82,7 +82,6 @@ impl Config {
         let Self::Field(field) = self else {
             unreachable!()
         };
-        // Arc's validator selects the background; the ChangeListener still fires.
         let text = field.text().map_err(io::Error::other)?;
         let definition = &world.environment.definitions[&selected.object_id()];
         let block = world.blocks.resolve_mut(selected);
@@ -304,7 +303,8 @@ impl BlockSelection {
                 unreachable!()
             };
             let response = field.input(event, metrics);
-            if response.changed {
+            // Arc Elem.newField forwards changed text to its listener only while valid.
+            if response.changed && field.is_valid() {
                 self.config.apply_field(world, selected.unwrap())?;
             }
             response

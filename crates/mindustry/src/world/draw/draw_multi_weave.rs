@@ -35,7 +35,7 @@ impl DrawBehavior for DrawMultiWeave {
     fn draw(&self, c: &DrawContext<'_>, r: &dyn RegionSource, d: &mut DrawList, _: &mut Rand) {
         d.color = self.weave_color;
         if self.fade_weave {
-            d.color.a = c.warmup;
+            d.alpha(c.warmup);
         }
         let region = r.region(&format!("{}-weave", c.block.name));
         let rotation = c.total_progress * self.rotate_speed;
@@ -49,9 +49,8 @@ impl DrawBehavior for DrawMultiWeave {
         );
         d.blend = BlendMode::Additive;
         d.color = self.glow_color;
-        d.color.a = c.warmup
-            * (self.glow_color.a
-                * (1.0 - self.pulse + Mathf::absin(c.world.time, self.pulse_scl, self.pulse)));
+        let pulse = 1.0 - self.pulse + Mathf::absin(c.world.time, self.pulse_scl, self.pulse);
+        d.alpha(c.warmup * (self.glow_color.a * pulse));
         let glow = r.region(&format!("{}-weave-glow", c.block.name));
         sprite(d, &glow, c.building.x, c.building.y, rotation);
         sprite(

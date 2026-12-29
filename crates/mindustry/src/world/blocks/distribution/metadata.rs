@@ -9,7 +9,7 @@ use crate::{
     arc::util::strings,
     core::World,
     ctype::ContentRef,
-    game::Rules,
+    game::GameState,
     logic::LAccess,
     ui::{Bundle, bar::Bar},
     world::{
@@ -80,15 +80,16 @@ impl LogisticsRuntime {
     }
     pub fn can_place_on(
         &self,
-        world: &World,
+        context: &crate::world::build::BuildContext<'_>,
         reference: &ContentRef,
         x: i32,
         y: i32,
         _rotation: i32,
         team: TeamId,
-        rules: &Rules,
     ) -> Option<bool> {
         let definition = self.definition(reference)?;
+        let world = context.world;
+        let rules = &context.state.rules;
         let block = world.resolve_block(reference);
         match &*definition {
             LogisticsBlock::Core(config) => {
@@ -98,33 +99,25 @@ impl LogisticsRuntime {
                 if rules.editor || rules.core_build_and_config {
                     return Some(true);
                 }
-                let offset = -(block.size - 1) / 2;
+                let mut linked = tile.linked_tiles_as(block);
                 let mut all_zone = true;
                 let mut existing_core = false;
-                for dx in 0..block.size {
-                    for dy in 0..block.size {
-                        let Some(part) = world.tile(x + offset + dx, y + offset + dy) else {
-                            return Some(false);
-                        };
-                        all_zone &= world
-                            .floor(&part.floor)
-                            .is_some_and(|floor| floor.allow_core_placement);
-                        existing_core |= matches!(
-                            self.definition(&part.block).as_deref(),
-                            Some(LogisticsBlock::Core(_))
-                        );
-                    }
+                while let Some(part) = linked.next(world) {
+                    all_zone &= world.floor(&part.floor).unwrap().allow_core_placement;
+                    existing_core |= matches!(
+                        self.definition(&part.block).as_deref(),
+                        Some(LogisticsBlock::Core(_))
+                    );
                 }
                 if all_zone && !existing_core {
                     return Some(true);
                 }
-                let Some(core) = world.team_core_positions(team).first().copied() else {
+                let Some(core) = context.state.teams.cores(team).first() else {
                     return Some(false);
                 };
                 if !rules.infinite_resources
                     && !world
-                        .build_at(core)
-                        .unwrap()
+                        .resolve_building_ref(context.units, core, None)
                         .items
                         .as_ref()
                         .unwrap()
@@ -141,18 +134,13 @@ impl LogisticsRuntime {
                 )
             }
             LogisticsBlock::ThermalGenerator(config) => {
-                let offset = -(block.size - 1) / 2;
+                let Some(tile) = world.tile(x, y) else {
+                    return Some(false);
+                };
+                let mut linked = tile.linked_tiles_as(block);
                 let mut sum = 0.0;
-                for dx in 0..block.size {
-                    for dy in 0..block.size {
-                        let Some(tile) = world.tile(x + offset + dx, y + offset + dy) else {
-                            return Some(false);
-                        };
-                        sum += world
-                            .resolve_block(&tile.floor)
-                            .attributes
-                            .get(config.attribute);
-                    }
+                while let Some(other) = linked.next(world) {
+                    sum += world.resolve_block(&other.floor).attributes.get(config.attribute);
                 }
                 Some(config.can_place_on(sum))
             }
@@ -161,11 +149,9 @@ impl LogisticsRuntime {
     }
     pub fn can_break(
         &self,
-        world: &World,
         reference: &ContentRef,
-        x: i32,
-        y: i32,
-        rules: &Rules,
+        team: TeamId,
+        state: &GameState,
     ) -> Option<bool> {
         if !matches!(
             self.definition(reference).as_deref(),
@@ -174,14 +160,8 @@ impl LogisticsRuntime {
             return None;
         }
         Some(
-            rules.editor
-                || (rules.core_build_and_config
-                    && world.build(x, y).is_some_and(|building| {
-                        matches!(
-                            self.definition(&building.block).as_deref(),
-                            Some(LogisticsBlock::Core(_))
-                        ) && world.team_core_positions(building.team).len() > 1
-                    })),
+            state.is_editor()
+                || (state.rules.core_build_and_config && state.teams.cores(team).len() > 1),
         )
     }
     pub fn can_replace(&self, block: &Block, other: &Block) -> Option<bool> {

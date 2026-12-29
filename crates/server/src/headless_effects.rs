@@ -24,6 +24,9 @@ pub fn finish_frame(logic: &mut Logic) {
     });
     logic.combat.events.clear();
     let world = &mut logic.world;
+    // BlockRenderer is the consumer of WorldEvent; simulation/JS events are
+    // delivered separately through the event bus and world.script_events.
+    world.events.clear();
     world.payloads.events.clear();
     world.logistics.launch_events.clear();
     world.production.events.retain(|event| !matches!(event, ProductionEvent::BurstDrill { .. }));

@@ -3,6 +3,7 @@ use super::payload_loader::{PayloadLoader, PayloadLoaderState};
 use super::{Payload, PayloadDefinition};
 use crate::{
     ContentId,
+    arc::math::Mathf,
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, Unit, UnitCombatAccess},
     world::{
@@ -97,9 +98,10 @@ impl PayloadUnloader {
             let liquid = payload.build.liquids.as_ref().unwrap().current();
             let remaining =
                 base.liquid_capacity - building.liquids.as_ref().unwrap().current_amount();
-            let flow = (self.loader.liquids_loaded * building.edelta(delta))
-                .min(remaining)
-                .min(payload.build.liquids.as_ref().unwrap().current_amount());
+            let flow = Mathf::min(
+                Mathf::min(self.loader.liquids_loaded * building.edelta(delta), remaining),
+                payload.build.liquids.as_ref().unwrap().current_amount(),
+            );
             building.liquids.as_mut().unwrap().add(liquid, flow);
             payload.build.liquids.as_mut().unwrap().remove(liquid, flow);
         }
@@ -110,7 +112,7 @@ impl PayloadUnloader {
         {
             let status = &mut payload.build.power.as_mut().unwrap().status;
             let total = *status * power.power().capacity;
-            let unloaded = (self.max_power_unload * building.edelta(delta)).min(total);
+            let unloaded = Mathf::min(self.max_power_unload * building.edelta(delta), total);
             state.last_output_power = unloaded;
             *status -= unloaded / power.power().capacity;
         }

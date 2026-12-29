@@ -261,7 +261,7 @@ impl MapAssetsDialog {
                 && asset.base().name.to_lowercase().contains(&self.search_text);
             let bundle_lines = if let Asset::Bundle(bundle) = asset {
                 if visible_bundle {
-                    bundle.try_load_cache(cache)?;
+                    bundle.try_load_cache(cache);
                 }
                 bundle.cached_bundle.as_ref().map(|b| b.entries().len())
             } else {
@@ -1530,7 +1530,7 @@ impl MapAssetsDialog {
                     image_size,
                     image_size,
                 );
-                self.draw_image(list, assets, asset, image);
+                self.draw_image(list, assets, asset, image, true);
                 list.color = WHITE;
                 list.text_wrapped(
                     text,
@@ -1606,7 +1606,7 @@ impl MapAssetsDialog {
                 list.color = rgba(0x454545ff);
                 list.rect(b.x, b.y + 52.5 * s, b.width, b.height - 52.5 * s);
                 let image = Bounds::new(b.x + 5.0 * s, b.y + 83.0 * s, 190.0 * s, 190.0 * s);
-                self.draw_image(list, assets, &row.key, image);
+                self.draw_image(list, assets, &row.key, image, false);
                 let region_name = format!("dp-{}", row.name);
                 let found = assets.has_region(&region_name);
                 let region = assets.region(if found { &region_name } else { "nomap" });
@@ -1811,6 +1811,7 @@ impl MapAssetsDialog {
         assets: &impl MenuAssetSource,
         key: &MapAssetKey,
         bounds: Bounds,
+        force_nearest: bool,
     ) {
         let data = self.data.as_ref().unwrap().borrow();
         let image = data
@@ -1824,36 +1825,13 @@ impl MapAssetsDialog {
         } else {
             "nomap"
         });
-        let size = 10.0 * self.frame.scale;
-        list.push_clip(bounds.rect());
-        let columns = (bounds.width / size).ceil() as usize;
-        let rows = (bounds.height / size).ceil() as usize;
-        for y in 0..rows {
-            for x in 0..columns {
-                list.color = rgba(if (x + y) % 2 == 0 {
-                    0x777777ff
-                } else {
-                    0xaaaaaaff
-                });
-                list.rect(
-                    bounds.x + x as f32 * size,
-                    bounds.y + y as f32 * size,
-                    size,
-                    size,
-                );
-            }
+        let alpha_bg = assets.region("alpha-bg");
+        crate::ui::border_image::BorderImage {
+            alpha_bg: Some(&alpha_bg),
+            force_nearest,
+            ..Default::default()
         }
-        let scale = (bounds.width / region.width).min(bounds.height / region.height);
-        list.color = WHITE;
-        list.sprite(
-            region.name,
-            bounds.x + bounds.width / 2.0,
-            bounds.y + bounds.height / 2.0,
-            region.width * scale,
-            region.height * scale,
-            0.0,
-        );
-        list.pop_clip();
+        .draw_fitted(list, &region, bounds, self.frame.scale, 1.0);
     }
 }
 fn type_icon(kind: DataAssetType) -> &'static str {

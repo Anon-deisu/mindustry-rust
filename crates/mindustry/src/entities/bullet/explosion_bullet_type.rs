@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/entities/bullet/ExplosionBulletType.java
 use super::BulletType;
+use crate::arc::math::Mathf;
 
 /// A non-drawing projectile that makes an explosion and disappears instantly.
 #[derive(Clone, Debug)]
@@ -29,7 +30,7 @@ impl ExplosionBulletType {
         let mut result = Self::default();
         result.splash_damage = splash_damage;
         result.splash_damage_radius = splash_damage_radius;
-        result.range_override = result.range_override.max(splash_damage_radius * 2.0 / 3.0);
+        result.range_override = Mathf::max(result.range_override, splash_damage_radius * 2.0 / 3.0);
         result
     }
 }

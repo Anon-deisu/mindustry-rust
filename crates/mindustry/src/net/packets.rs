@@ -97,6 +97,9 @@ impl AdminAction {
         Self::Wave,
         Self::SwitchTeam,
     ];
+    pub fn name(self) -> &'static str {
+        ["kick", "ban", "trace", "wave", "switchTeam"][self as usize]
+    }
 }
 
 #[derive(Clone, Debug)]

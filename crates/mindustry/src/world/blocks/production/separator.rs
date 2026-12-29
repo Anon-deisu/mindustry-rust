@@ -144,7 +144,7 @@ impl SeparatorBuild {
         }
         let interval =
             context.block(definition.content_ref()).dump_time as f32 / self.base.time_scale;
-        if context.dump_timer(&self.base, interval) {
+        if context.dump_timer(&mut self.base, interval) {
             context.dump(&mut self.base, None)?;
         }
         Ok(())

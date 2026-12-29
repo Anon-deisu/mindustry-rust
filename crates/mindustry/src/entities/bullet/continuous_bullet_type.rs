@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/entities/bullet/ContinuousBulletType.java
 use super::{Bullet, BulletType};
+use crate::arc::math::Mathf;
 use crate::entities::damage_laser::{self, LineDamageContext};
 
 #[derive(Clone, Debug)]
@@ -62,13 +63,12 @@ impl ContinuousBulletType {
     }
 
     pub fn calculate_range(&self) -> f32 {
-        self.length.max(self.max_range)
+        Mathf::max(self.length, self.max_range)
     }
 
     /// Called after BulletType.init by the subtype dispatcher.
     pub fn initialize(&mut self) {
-        self.base.draw_size = self.base.draw_size.max(self.length * 2.0);
-        self.base.range = self.calculate_range();
+        self.base.draw_size = Mathf::max(self.base.draw_size, self.length * 2.0);
     }
 
     pub fn current_length(&self, _bullet: &Bullet) -> f32 {

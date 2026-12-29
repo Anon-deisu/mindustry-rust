@@ -4,8 +4,8 @@
 use super::Application;
 use mindustry::{
     ctype::RuntimeUnlockContext,
-    input::Key,
-    ui::{UiInput, fragments::placement_fragment::PlacementContext},
+    input::{Key, TouchEvent, TouchPhase},
+    ui::fragments::placement_fragment::PlacementContext,
 };
 
 impl Application {
@@ -40,11 +40,30 @@ impl Application {
             && !self.ui.error_message.shown()
             && !self.ui.menus.shown();
         let editor_hud = in_game && self.logic.state.is_editor() && self.ui.hud.shown();
+        let logic_dialog = self.ui.logic_dialog.shown
+            && !self.ui.effects.shown
+            && !self.ui.menu.platform.mobile
+            && !self.ui.loading.captures_input()
+            && !self.ui.error_message.shown()
+            && !self.ui.menus.shown();
         let hud_hover = in_game
             && !self.ui.has_dialog()
             && !self.ui.inventory.has_mouse(self.input.pointer);
         let config_hover = hud_hover && self.ui.config.has_config_mouse(self.input.pointer);
         let hover_enabled = hud_hover && !config_hover;
+        let preferences = self.ui.settings.shown
+            && !self.ui.settings.confirming_scale()
+            && !self.ui.game_data.shown
+            && !self.ui.language.shown
+            && !self.ui.controls.shown
+            && !self.ui.loading.captures_input()
+            && !self.ui.error_message.shown()
+            && !self.ui.menus.shown();
+        let content_dialog = (self.ui.content_info.shown || self.ui.mod_content.shown || self.ui.database.shown)
+            && !self.ui.loading.captures_input()
+            && !self.ui.error_message.shown()
+            && !self.ui.menus.shown()
+            && !self.ui.menu.platform.mobile;
         let network_dialog = (self.ui.host.shown || self.ui.join.shown)
             && !self.ui.player_palette.shown
             && !self.ui.loading.captures_input()
@@ -58,13 +77,46 @@ impl Application {
             && !self.ui.error_message.shown()
             && !self.ui.menus.shown()
             && !self.ui.loading.captures_input();
-        let menu = self.ui.menu.visible && !self.ui.has_dialog() && !self.ui.menu.console_shown;
+        let menu = self.ui.menu.visible && !self.ui.has_dialog()
+            && !self.ui.menu.console_shown() && !self.ui.menu.be_check;
         let paused = self.ui.pause_active();
+        let schematics = self.ui.schematics.shown
+            && !self.ui.menus.shown()
+            && !self.ui.error_message.shown()
+            && !self.ui.loading.captures_input()
+            && !self.ui.planet_dialog.shown
+            && !self.ui.research_dialog.shown;
         let saves = (self.ui.load_dialog.shown || self.ui.save_dialog.shown)
             && !self.ui.loading.captures_input()
             && !self.ui.error_message.shown()
             && !self.ui.menus.shown();
-        let targets = if menu {
+        let banned = self.ui.active_banned_content()
+            .filter(|_| !self.ui.menu.platform.mobile
+                && !self.ui.loading.captures_input()
+                && !self.ui.error_message.shown()
+                && !self.ui.menus.shown())
+            .map(|dialog| dialog.tooltip_targets().to_vec());
+        let ban_dialog = banned.is_some();
+        let wave_info = self.ui.wave_info.shown
+            && !self.ui.menu.platform.mobile
+            && !self.ui.loading.captures_input()
+            && !self.ui.error_message.shown()
+            && !self.ui.menus.shown();
+        let targets = if self.ui.file_chooser.is_some() {
+            Vec::new()
+        } else if content_dialog && self.ui.content_info.shown {
+            self.ui.content_info.tooltip_targets().to_vec()
+        } else if content_dialog && self.ui.mod_content.shown {
+            self.ui.mod_content.tooltip_targets().to_vec()
+        } else if content_dialog {
+            self.ui.database.tooltip_targets().to_vec()
+        } else if preferences {
+            self.ui.settings.tooltip_targets().to_vec()
+        } else if wave_info {
+            self.ui.wave_info.tooltip_targets().to_vec()
+        } else if let Some(targets) = banned {
+            targets
+        } else if menu {
             vec![self.ui.menu.discord_tooltip_target()]
         } else if saves && self.ui.save_dialog.shown {
             self.ui.save_dialog.tooltip_targets(&self.ui.bundle)
@@ -80,8 +132,12 @@ impl Application {
             self.ui.host.tooltip_targets(&self.ui.bundle)
         } else if network_dialog {
             self.ui.join.tooltip_targets(&self.ui.bundle)
+        } else if schematics {
+            self.ui.schematics.tooltip_targets().to_vec()
         } else if locale_icons {
             self.ui.editor.locales.icon_tooltip_targets()
+        } else if logic_dialog {
+            self.ui.logic_dialog.tooltip_targets()
         } else if generator {
             let dialog = if self.ui.editor.info_generate.shown {
                 &mut self.ui.editor.info_generate
@@ -95,6 +151,10 @@ impl Application {
             self.ui.config.item_tooltip_targets()
         } else if in_game && !self.ui.menu.platform.mobile {
             let mut targets = self.ui.placement.consumption_tooltip_targets();
+            targets.extend(self.ui.placement.command_tooltip_targets(&self.logic, &self.ui.bundle));
+            if self.ui.hud.shown() && !self.logic.state.is_editor() {
+                targets.extend_from_slice(self.ui.hud.status_tooltip_targets());
+            }
             targets.extend_from_slice(self.ui.hud.core_tooltip_targets());
             if editor_hud {
                 targets.extend(self.ui.hud.editor_blocks.tooltip_targets());
@@ -107,7 +167,8 @@ impl Application {
         };
         self.ui.tooltips.sync_targets(
             targets,
-            menu || saves || paused || campaign || network_dialog || generator || locale_icons || editor || hud_hover,
+            menu || saves || paused || campaign || network_dialog || content_dialog || preferences
+                || schematics || generator || locale_icons || logic_dialog || editor || hud_hover || ban_dialog || wave_info,
             self.native.as_ref().unwrap().renderer.font_metrics(),
         );
         let clickable = if editor {
@@ -139,10 +200,11 @@ impl Application {
                 sun_id: mindustry::content::Planets::SUN,
             };
             self.ui.hud.core_attack_hit(self.input.pointer)
+                || self.ui.placement.command_at(self.input.pointer).is_some()
                 || editor_hud && self.ui.hud.editor_blocks.clickable_at(self.input.pointer)
                 || self.ui.placement.consumption_hand_cursor_at(
                     self.input.pointer,
-                    self.desktop_input.handler.block.as_ref(),
+                    self.desktop_input.handler.block().as_ref(),
                     &context,
                 )
         } else {
@@ -151,37 +213,28 @@ impl Application {
         self.ui.hand_cursor.sync_hover(clickable);
     }
 
-    pub(super) fn input_native_tooltips(&mut self, event: &UiInput) {
+    // Scene PointerMoved is also generated for the primary touch. Only the
+    // native mouse event may enter listeners with Arc's mouse pointer (-1).
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub(super) fn mouse_native_tooltips(&mut self, point: [f32; 2]) {
         self.sync_native_tooltips();
         let touched = self.native_tooltip_touched();
         let mobile = self.ui.menu.platform.mobile;
         let metrics = self.native.as_ref().unwrap().renderer.font_metrics();
-        match event {
-            UiInput::PointerMoved { x, y } => {
-                self.ui
-                    .tooltips
-                    .pointer_moved([*x, *y], -1, touched, mobile, metrics)
-            }
-            _ => {}
-        }
+        self.ui.tooltips.pointer_moved(point, -1, touched, mobile, metrics);
     }
 
-    pub(super) fn button_native_tooltips(
-        &mut self,
-        state: winit::event::ElementState,
-        button: winit::event::MouseButton,
-    ) {
-        use winit::event::{ElementState, MouseButton};
-        let button = match button {
-            MouseButton::Left => 0,
-            MouseButton::Right => 1,
-            MouseButton::Middle => 2,
-            MouseButton::Back => 3,
-            MouseButton::Forward => 4,
-            MouseButton::Other(_) => return,
+    pub(super) fn button_native_tooltips(&mut self, key: Key, down: bool) {
+        let button = match key {
+            Key::MouseLeft => 0,
+            Key::MouseRight => 1,
+            Key::MouseMiddle => 2,
+            Key::MouseBack => 3,
+            Key::MouseForward => 4,
+            _ => unreachable!("mouse button event"),
         };
         self.sync_native_tooltips();
-        if state == ElementState::Pressed {
+        if down {
             self.ui.tooltips.touch_down(
                 None,
                 button,
@@ -198,31 +251,29 @@ impl Application {
         self.ui.tooltips.pointer_left();
         self.ui.tooltips.cancel_touch_focus();
         self.ui.hand_cursor.sync_hover(false);
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.native.as_ref().unwrap().set_cursor(mindustry::ui::fonts::Cursor::Arrow);
     }
 
-    pub(super) fn touch_native_tooltips(&mut self, touch: &winit::event::Touch) {
-        let height = self.native.as_ref().unwrap().window.inner_size().height as f32;
-        let point = [touch.location.x as f32, height - touch.location.y as f32];
-        self.input.pointer = point;
+    pub(super) fn touch_native_tooltips(&mut self, touch: TouchEvent) {
+        self.input.pointer = touch.position;
         self.sync_native_tooltips();
         let native = self.native.as_ref().unwrap();
         let mobile = self.ui.menu.platform.mobile;
         let metrics = native.renderer.font_metrics();
-        use winit::event::TouchPhase;
         match touch.phase {
-            TouchPhase::Started | TouchPhase::Moved => {
+            TouchPhase::Down | TouchPhase::Drag => {
                 self.ui
                     .tooltips
-                    .pointer_moved(point, 0, true, mobile, metrics);
-                if touch.phase == TouchPhase::Started {
+                    .pointer_moved(touch.position, touch.pointer as i32, true, mobile, metrics);
+                if touch.phase == TouchPhase::Down {
                     self.ui
                         .tooltips
-                        .touch_down(Some(touch.id), 0, mobile, metrics);
+                        .touch_down(Some(touch.pointer as u64), 0, mobile, metrics);
                 }
             }
-            TouchPhase::Ended | TouchPhase::Cancelled => {
-                self.ui.tooltips.touch_up(Some(touch.id), 0, false);
+            TouchPhase::Up | TouchPhase::Cancel => {
+                self.ui.tooltips.touch_up(Some(touch.pointer as u64), 0, false);
                 self.ui.tooltips.pointer_left();
             }
         }

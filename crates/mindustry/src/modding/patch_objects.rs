@@ -40,11 +40,20 @@ impl PatchObject for Weather {
             "statusDuration" => Field::F32(&mut self.status_duration),
             "statusAir" => Field::Bool(&mut self.status_air),
             "statusGround" => Field::Bool(&mut self.status_ground),
-            _ => match &mut self.kind {
-                WeatherKind::Particle(value) => return value.field(name),
-                WeatherKind::Rain(value) => return value.field(name),
-                WeatherKind::Base => return unlockable_field(&mut self.unlockable, name),
-            },
+            "type" => return Err("WeatherState callbacks cannot be edited".into()),
+            _ => {
+                let field = match &mut self.kind {
+                    WeatherKind::Particle(value) => value.field(name),
+                    WeatherKind::Rain(value) => value.field(name),
+                    WeatherKind::Base => return unlockable_field(&mut self.unlockable, name),
+                };
+                return match field {
+                    Err(error) if error.starts_with("Unknown ") => {
+                        unlockable_field(&mut self.unlockable, name)
+                    }
+                    result => result,
+                };
+            }
         })
     }
 }
@@ -80,6 +89,7 @@ impl PatchObject for ParticleWeather {
             "noiseLayerSclM" => Field::F32(&mut self.noise_layer_scl_m),
             "noiseLayerColorM" => Field::F32(&mut self.noise_layer_color_m),
             "noisePath" => Field::Text(&mut self.noise_path),
+            "noise" | "region" => return Err(format!("Unmapped ParticleWeather field '{name}'")),
             _ => return Err(format!("Unknown ParticleWeather field '{name}'")),
         })
     }
@@ -96,6 +106,7 @@ impl PatchObject for RainWeather {
             "sizeMin" => Field::F32(&mut self.size_min),
             "sizeMax" => Field::F32(&mut self.size_max),
             "splashTimeScale" => Field::F32(&mut self.splash_time_scale),
+            "splashes" => return Err("Unmapped RainWeather field 'splashes'".into()),
             "liquid" => Field::Content(&mut self.liquid, ContentType::Liquid),
             "color" => Field::Color(&mut self.color),
             _ => return Err(format!("Unknown RainWeather field '{name}'")),
@@ -431,6 +442,12 @@ impl PatchObject for UnitType {
             "buildTime" | "totalRequirements" | "cachedRequirements" | "firstRequirements" => {
                 return Err(format!("Field '{name}' cannot be edited (protected)"));
             }
+            "pathCost" | "sample" | "baseRegion" | "legRegion" | "region" | "previewRegion"
+            | "shadowRegion" | "cellRegion" | "itemCircleRegion" | "softShadowRegion"
+            | "jointRegion" | "footRegion" | "legBaseRegion" | "baseJointRegion"
+            | "outlineRegion" | "treadRegion" | "mineLaserRegion" | "mineLaserEndRegion"
+            | "wreckRegions" | "segmentRegions" | "segmentCellRegions" | "segmentOutlineRegions"
+            | "treadRegions" => return Err(format!("Unmapped UnitType field '{name}'")),
             _ => return unlockable_field(&mut self.unlockable, name),
         })
     }
@@ -490,6 +507,10 @@ impl PatchObject for Block {
             }
             "timerDump" | "generatedIcons" => {
                 return Err(format!("Field '{name}' cannot be edited (protected)"));
+            }
+            "region" | "customShadowRegion" | "teamRegion" | "teamRegions"
+            | "variantRegions" | "variantShadowRegions" => {
+                return Err(format!("Unmapped Block field '{name}'"));
             }
             "itemDrop" => Field::OptionalContent(&mut self.item_drop, ContentType::Item),
             "forceTeam" => Field::OptionalTeam(&mut self.force_team),
@@ -775,6 +796,10 @@ impl PatchObject for Weapon {
             "shootStatusDuration" => Field::F32(&mut self.shoot_status_duration),
             "shootOnDeath" => Field::Bool(&mut self.shoot_on_death),
             "shootOnDeathEffect" => Field::OptionalEffectName(&mut self.shoot_on_death_effect),
+            "region" | "cellRegion" | "heatRegion" | "outlineRegion" => {
+                return Err(format!("Unmapped Weapon field '{name}'"));
+            }
+            "mountType" => return Err("Weapon mount callbacks cannot be edited".into()),
             _ => return super::patch_fields::weapon_subtype_field(&mut self.behavior, name),
         })
     }
@@ -793,7 +818,7 @@ impl PatchObject for CellLiquid {
             "removeScaling" => Field::F32(&mut self.remove_scaling),
             _ => {
                 return Err(format!(
-                    "Unknown or not-yet-mapped CellLiquid field '{name}'"
+                    "Unknown CellLiquid field '{name}'"
                 ));
             }
         })

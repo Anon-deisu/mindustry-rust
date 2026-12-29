@@ -15,7 +15,7 @@ impl DrawBehavior for DrawDefault {
             &r.region(&c.block.name),
             c.building.x,
             c.building.y,
-            c.draw_rotation(),
+            c.draw_rotation,
         );
     }
     fn draw_plan(&self, c: &PlanContext<'_>, r: &dyn RegionSource, d: &mut DrawList) {
@@ -35,7 +35,7 @@ impl DrawBehavior for DrawDefault {
                     tinted
                 } else {
                     d.color = team.color;
-                    d.color.a = alpha;
+                    d.alpha(alpha);
                     basic
                 };
                 sprite(d, &r.region(&name), c.x, c.y, 0.0);

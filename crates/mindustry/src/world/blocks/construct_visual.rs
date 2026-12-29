@@ -32,7 +32,7 @@ pub(crate) fn repaired(
     frame.emit_position_effect(world, &target.place_effect, x, y, target.size as f32, Color::WHITE);
     let building = &world.buildings[&original.build_id().unwrap()];
     frame.emit_position_effect(
-        world, "rotateBlock", building.x, building.y, current.size as f32, Color::WHITE,
+        world, "rotateBlock", building.x, building.y, world.resolve_block(&building.block).size as f32, Color::WHITE,
     );
     if !frame.services.headless && world.construction.sounds.should_play(Time::millis()) {
         let pitch = world

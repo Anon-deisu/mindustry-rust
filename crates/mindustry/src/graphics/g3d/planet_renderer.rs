@@ -2,13 +2,16 @@
 // Source: core/src/mindustry/type/Planet.java
 use super::{
     PlanetParams,
-    camera::{Camera3D, Matrix4, transform, transform_point},
+    camera::{Camera3D, Matrix4, multiply, transform},
     mesh_builder::{MeshData, MeshPrimitive, MeshVertex},
-    planet_mesh::{PlanetMaterial, PlanetMeshJob, PlanetMeshes},
+    planet_mesh::{PlanetMaterial, PlanetMeshJob, PlanetMeshPart, PlanetMeshes},
 };
 use crate::{
     ContentId,
-    arc::{graphics::Color, math::Vec3},
+    arc::{
+        graphics::Color,
+        math::{Angles, Mathf, Vec3},
+    },
     core::World,
     game::GameState,
     graphics::pal::Pal,
@@ -66,12 +69,13 @@ impl SectorPlane {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum PlanetGeometry {
     Surface(usize),
     Cloud(usize),
     Grid,
     Atmosphere,
+    Orbit(MeshData),
 }
 
 #[derive(Clone, Debug)]
@@ -79,6 +83,7 @@ pub struct PlanetDraw {
     pub planet: ContentId,
     pub geometry: PlanetGeometry,
     pub transform: Matrix4,
+    pub rotation: f32,
     pub light: Vec3,
     pub ambient: Color,
     pub alpha: f32,
@@ -112,6 +117,8 @@ pub struct PlanetScene {
     pub projections: Vec<PlanetProjection>,
     pub grid_mouse: Vec3,
     pub seconds: f32,
+    pub global_time: f32,
+    pub screen: [u32; 2],
 }
 impl PlanetScene {
     pub fn add_projection(&mut self, region: impl Into<String>, points: [Vec3; 4], color: Color) {
@@ -122,11 +129,14 @@ impl PlanetScene {
         });
     }
     pub fn project_sector(&self, planet: &Planet, sector: &Sector) -> [f32; 3] {
-        let position = *sector.tile.v.cpy().set_length(OUTLINE_RAD * planet.radius);
-        self.camera.project(transform_point(
-            &transform(planet.position, planet.rotation(self.seconds)),
-            position,
-        ))
+        let position = *sector
+            .tile
+            .v
+            .cpy()
+            .set_length(OUTLINE_RAD * planet.radius)
+            .rotate(Vec3::Y, -planet.rotation(self.seconds))
+            .add(planet.position);
+        self.camera.project(position)
     }
     pub fn set_mouse(&mut self, planet: &Planet, x: f32, y: f32) {
         let position = self
@@ -160,12 +170,23 @@ impl PlanetScene {
 
 /// One CPU mesh owner. Jobs capture visual data, build off-thread, and are
 /// installed here on the application thread before the GPU provider uploads them.
-#[derive(Default)]
 pub struct PlanetRenderer {
     pub meshes: BTreeMap<ContentId, PlanetMeshes>,
     pending: Vec<(ContentId, u64, JoinHandle<PlanetMeshes>)>,
     next_revision: u64,
     grid_mouse: Vec3,
+    camera_direction: Vec3,
+}
+impl Default for PlanetRenderer {
+    fn default() -> Self {
+        Self {
+            meshes: BTreeMap::new(),
+            pending: Vec::new(),
+            next_revision: 0,
+            grid_mouse: Vec3::ZERO,
+            camera_direction: Vec3::new(0.0, 0.0, -1.0),
+        }
+    }
 }
 impl PlanetRenderer {
     pub fn new() -> Self {
@@ -256,6 +277,7 @@ impl PlanetRenderer {
     ) -> PlanetScene {
         self.collect_meshes();
         let planet = &planets[params.planet as usize];
+        let screen = viewport;
         let viewport = [
             if params.view_w <= 0 {
                 viewport[0]
@@ -277,7 +299,16 @@ impl PlanetRenderer {
             .map(|mut p| *p.lerp(planet.position, params.other_cam_alpha))
             .unwrap_or(planet.position);
         position.add(params.cam_pos);
-        let camera = Camera3D::new(position, planet.position, viewport);
+        let camera = Camera3D::look_at(
+            position,
+            planet.position,
+            viewport,
+            60.0,
+            1.0,
+            150.0,
+            self.camera_direction,
+        );
+        self.camera_direction = camera.direction;
         params.cam_up = camera.up;
         params.cam_dir = camera.direction;
         let mut scene = PlanetScene {
@@ -288,8 +319,16 @@ impl PlanetRenderer {
             projections: Vec::new(),
             grid_mouse: self.grid_mouse,
             seconds,
+            global_time,
+            screen,
         };
-        self.surface(planet.solar_system, planets, seconds, &mut scene);
+        self.surface(
+            planet.solar_system,
+            planets,
+            params,
+            global_time,
+            &mut scene,
+        );
         self.transparent(
             planet.solar_system,
             planets,
@@ -302,24 +341,38 @@ impl PlanetRenderer {
         scene
     }
     pub fn update_mouse(&mut self, scene: &mut PlanetScene, planet: &Planet, x: f32, y: f32) {
-        scene.set_mouse(planet, x, y);
-        self.grid_mouse = scene.grid_mouse;
+        if scene
+            .draws
+            .iter()
+            .any(|draw| matches!(draw.geometry, PlanetGeometry::Grid))
+        {
+            scene.set_mouse(planet, x, y);
+            self.grid_mouse = scene.grid_mouse;
+        }
     }
     pub fn pick_sector(scene: &PlanetScene, planet: &Planet, x: f32, y: f32) -> Option<SectorId> {
+        let radius = OUTLINE_RAD * planet.radius;
         let mut hit = scene
             .camera
             .mouse_ray(x, y)
-            .intersect_sphere(planet.position, OUTLINE_RAD * planet.radius)?;
+            .intersect_sphere(planet.position, radius)?;
         hit.sub(planet.position)
-            .rotate(Vec3::Y, planet.rotation(scene.seconds))
-            .nor();
+            .rotate(Vec3::Y, planet.rotation(scene.seconds));
+        let distance = |sector: &Sector| sector.tile.v.cpy().set_length(radius).dst2(hit);
         planet
             .sectors
             .iter()
-            .min_by(|a, b| a.tile.v.dst2(hit).total_cmp(&b.tile.v.dst2(hit)))
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
             .map(|s| s.key)
     }
-    fn surface(&self, id: ContentId, planets: &[Planet], seconds: f32, scene: &mut PlanetScene) {
+    fn surface(
+        &self,
+        id: ContentId,
+        planets: &[Planet],
+        params: &PlanetParams,
+        global_time: f32,
+        scene: &mut PlanetScene,
+    ) {
         let planet = &planets[id as usize];
         if !planet.visible {
             return;
@@ -330,21 +383,19 @@ impl PlanetRenderer {
         {
             let meshes = &self.meshes[&id];
             for (index, mesh) in meshes.surface.iter().enumerate() {
-                let mut draw = Self::draw(
+                Self::draw_mesh(
                     planet,
                     planets,
-                    seconds,
-                    0.0,
+                    params,
+                    global_time,
                     PlanetGeometry::Surface(index),
-                    mesh.material,
+                    mesh,
+                    scene,
                 );
-                draw.transform =
-                    super::camera::multiply(&draw.transform, &transform(mesh.offset, 0.0));
-                scene.draws.push(draw);
             }
         }
         for &child in &planet.children {
-            self.surface(child, planets, seconds, scene);
+            self.surface(child, planets, params, global_time, scene);
         }
     }
     fn transparent(
@@ -362,23 +413,16 @@ impl PlanetRenderer {
             return;
         }
         let meshes = &self.meshes[&id];
-        if id != params.planet || (1.0 - params.ui_alpha).abs() > 0.01 {
-            for (index, cloud) in meshes.clouds.iter().enumerate() {
-                let mut draw = Self::draw(
-                    planet,
-                    planets,
-                    seconds,
-                    global_time * cloud.speed / 40.0,
-                    PlanetGeometry::Cloud(index),
-                    cloud.material,
-                );
-                draw.alpha = if id == params.planet {
-                    1.0 - params.ui_alpha
-                } else {
-                    1.0
-                };
-                scene.draws.push(draw);
-            }
+        for (index, cloud) in meshes.clouds.iter().enumerate() {
+            Self::draw_mesh(
+                planet,
+                planets,
+                params,
+                global_time,
+                PlanetGeometry::Cloud(index),
+                cloud,
+                scene,
+            );
         }
         if planet.has_grid() && id == params.planet && params.draw_ui && params.ui_alpha > 0.02 {
             scene.draws.push(Self::draw(
@@ -422,34 +466,60 @@ impl PlanetRenderer {
         }
         if params.draw_ui && params.ui_alpha > 0.02 && planet.draw_orbit {
             if let Some(parent) = planet.parent {
-                let count = (planet.orbit_radius * 10.0) as usize;
+                let count = (planet.orbit_radius * 10.0) as i32;
                 let center = planets[parent as usize].position;
-                let mut mesh = MeshData::new(MeshPrimitive::LineStrip);
-                for index in 0..count {
-                    let angle = index as f32 / count as f32 * std::f32::consts::TAU;
+                let mut mesh = MeshData::new(MeshPrimitive::LineLoop);
+                Angles::circle_vectors(count, planet.orbit_radius, 0.0, |x, z| {
                     mesh.vertices.push(MeshVertex::colored(
-                        Vec3::new(
-                            center.x + angle.cos() * planet.orbit_radius,
-                            center.y,
-                            center.z + angle.sin() * planet.orbit_radius,
-                        ),
+                        Vec3::new(center.x + x, center.y, center.z + z),
                         Color {
                             a: params.ui_alpha,
                             ..Pal::GRAY
                         },
                     ));
-                }
-                if count > 0 {
-                    mesh.vertices.push(mesh.vertices[0]);
-                }
-                scene.overlays.push(PlanetOverlay {
-                    planet: None,
-                    mesh,
-                    transform: super::camera::IDENTITY,
-                    cull: true,
                 });
+                let mut draw = Self::draw(
+                    planet,
+                    planets,
+                    seconds,
+                    0.0,
+                    PlanetGeometry::Orbit(mesh),
+                    PlanetMaterial::Unlit,
+                );
+                draw.transform = super::camera::IDENTITY;
+                scene.draws.push(draw);
             }
         }
+    }
+    fn draw_mesh(
+        planet: &Planet,
+        planets: &[Planet],
+        params: &PlanetParams,
+        global_time: f32,
+        geometry: PlanetGeometry,
+        mesh: &PlanetMeshPart,
+        scene: &mut PlanetScene,
+    ) {
+        let sky = mesh.material == PlanetMaterial::Cloud;
+        let selected_sky = sky && planet.id == params.planet;
+        if selected_sky && Mathf::zero_tolerance(1.0 - params.ui_alpha, 0.01) {
+            return;
+        }
+        let mut draw = Self::draw(
+            planet,
+            planets,
+            scene.seconds,
+            global_time * mesh.speed / 40.0,
+            geometry,
+            mesh.material,
+        );
+        if selected_sky {
+            draw.alpha = 1.0 - params.ui_alpha;
+        }
+        if !sky {
+            draw.transform = multiply(&draw.transform, &mesh.transform);
+        }
+        scene.draws.push(draw);
     }
     fn draw(
         planet: &Planet,
@@ -465,6 +535,7 @@ impl PlanetRenderer {
             planet: planet.id,
             geometry,
             transform: transform(planet.position, rotation),
+            rotation,
             light: *solar
                 .position
                 .cpy()
@@ -613,7 +684,7 @@ impl PlanetRenderer {
         alpha: f32,
         global_time: f32,
     ) -> MeshData {
-        color.a = (color.a + 0.3 + crate::arc::math::Mathf::absin(global_time, 5.0, 0.3)) * alpha;
+        color.a = (color.a + 0.3 + Mathf::absin(global_time, 5.0, 0.3)) * alpha;
         let mut mesh = MeshData::new(MeshPrimitive::Triangles);
         let grid = planet.grid.as_ref().unwrap();
         let corners = &sector.tile.corners;
@@ -626,9 +697,9 @@ impl PlanetRenderer {
             let a2 = *a.cpy().set_length(planet.radius);
             let b2 = *b.cpy().set_length(planet.radius);
             mesh.triangle(a1, b1, a2, color);
-            mesh.triangle(a2, b1, a1, color);
+            mesh.triangle(a1, a2, b1, color);
             mesh.triangle(b1, b2, a2, color);
-            mesh.triangle(a2, b2, b1, color);
+            mesh.triangle(b1, a2, b2, color);
         }
         mesh
     }

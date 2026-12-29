@@ -109,11 +109,10 @@ pub(crate) fn scan_object(graph: &mut Graph, owner: Node, object: &LogicObject) 
         LogicObject::Data(data) => {
             let node = Node::Shared(DATA, Rc::as_ptr(data) as usize);
             if graph.shared(owner, node, Rc::strong_count(data)) {
-                super::retained_objects::scan_boxed_type_io_object(graph, node, &data.0);
+                super::retained_objects::scan_type_io_object(graph, node, &data.0);
             }
         }
         // The remaining scalar/value objects contain no retained entity handle.
-        // Boxed Data keeps nested BuildingBox positions; its Block handles are scanned above.
         LogicObject::String(_)
         | LogicObject::Team(_)
         | LogicObject::Content { .. }

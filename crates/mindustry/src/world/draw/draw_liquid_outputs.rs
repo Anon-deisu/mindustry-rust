@@ -7,6 +7,16 @@ use crate::{
 #[derive(Clone, Debug, Default)]
 pub struct DrawLiquidOutputs;
 impl DrawBehavior for DrawLiquidOutputs {
+    fn load_block(
+        &mut self,
+        _: &mut crate::world::Block,
+        owner: super::DrawerOwner,
+    ) -> Result<(), String> {
+        if owner != super::DrawerOwner::GenericCrafter {
+            return Err("This drawer requires the block to be a GenericCrafter. Use a different drawer.".into());
+        }
+        Ok(())
+    }
     fn draw(&self, c: &DrawContext<'_>, r: &dyn RegionSource, d: &mut DrawList, _: &mut Rand) {
         for (i, stack) in c.output_liquids.iter().enumerate() {
             let side = if i < c.liquid_output_directions.len() {

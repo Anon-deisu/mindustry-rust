@@ -98,7 +98,7 @@ pub fn update_nuclear(
     update_nuclear_ref(world, combat, access, frame, &reference, delta, None)
 }
 
-pub(super) fn update_nuclear_ref(
+pub(crate) fn update_nuclear_ref(
     world: &mut World,
     combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,
@@ -167,7 +167,7 @@ pub fn update_impact(
     update_impact_ref(world, access, frame, &reference, delta, None)
 }
 
-pub(super) fn update_impact_ref(
+pub(crate) fn update_impact_ref(
     world: &mut World,
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,

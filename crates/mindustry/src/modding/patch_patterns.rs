@@ -29,7 +29,7 @@ impl PatchObject for ShootPattern {
             "shotDelay" => Field::F32(&mut self.shot_delay),
             _ => {
                 return Err(format!(
-                    "Unknown or not-yet-mapped ShootPattern field '{name}'"
+                    "Unknown ShootPattern field '{name}'"
                 ));
             }
         })

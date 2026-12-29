@@ -1,16 +1,22 @@
 // Source: core/src/mindustry/input/DesktopInput.java:tap/touchDown
 // Source: core/src/mindustry/input/InputHandler.java:add
+// Source: core/src/mindustry/ui/fragments/PlacementFragment.java:447-667
 // Source: Arc arc-core/src/arc/input/GestureDetector.java
 use mindustry::{
-    arc::math::Vec2, core::runtime_context::UnitFrameContext, ctype::RuntimeUnlockContext,
-    input::Key, ui::fragments::placement_fragment::PlacementContext,
+    arc::math::Vec2,
+    core::runtime_context::UnitFrameContext,
+    ctype::RuntimeUnlockContext,
+    input::Key,
+    ui::{
+        UiInput,
+        fragments::placement_fragment::{PlacementCommand, PlacementContext},
+    },
 };
 use std::{
     collections::HashSet,
     io,
     time::{Duration, Instant},
 };
-use winit::event::ElementState;
 
 /// The desktop mouse is GestureDetector's pointer zero. The selection listener
 /// does not override longPress, pan or fling, so only its original tap state is
@@ -70,6 +76,42 @@ impl CommandGesture {
 }
 
 impl super::Application {
+    pub(super) fn input_desktop_command_panel(&mut self, event: &UiInput) -> bool {
+        if self.ui.menu.platform.mobile {
+            return false;
+        }
+        if let Some((action, remove_type)) =
+            self.ui.placement.command_click(event, self.input.pointer)
+        {
+            if let Err(error) = self.apply_placement_command(action, remove_type) {
+                self.ui.show_error_message(error.to_string());
+            } else if !matches!(action, PlacementCommand::Unit(_))
+                && let Some(audio) = &mut self.audio
+            {
+                audio.borrow_mut().play_ui("uiButton");
+            }
+            return true;
+        }
+        matches!(
+            event,
+            UiInput::PointerDown | UiInput::PointerRightDown
+                | UiInput::PointerUp | UiInput::PointerRightUp
+        ) && self.ui.placement.command_panel_contains(self.input.pointer)
+    }
+
+    pub(super) fn update_command_bindings(&mut self) -> io::Result<()> {
+        if self.logic.state.is_game() && self.desktop_input.handler.command_mode {
+            for command in self
+                .ui
+                .placement
+                .command_shortcuts(&self.input, &self.bindings)
+            {
+                self.apply_placement_command(command, false)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Original scene listeners accepting this down, independently of the
     /// scene's hover hit. The matching touch focus is retained by the dispatcher.
     pub(super) fn command_scene_pointer_down_handled(&mut self, button: Key) -> bool {
@@ -77,6 +119,9 @@ impl super::Application {
             return true;
         }
         if self.ui.menu.platform.mobile && self.mobile_hit(self.input.pointer).is_some() {
+            return true;
+        }
+        if self.ui.placement.command_button_at(button, self.input.pointer).is_some() {
             return true;
         }
         if button == Key::MouseRight && self.logic.state.is_editor() && self.ui.hud.shown()
@@ -128,7 +173,7 @@ impl super::Application {
         self.ui.placement.consumes_pointer_down(
             left,
             self.input.pointer,
-            self.desktop_input.handler.block.as_ref(),
+            self.desktop_input.handler.block().as_ref(),
             &context,
         ) || left
             && self
@@ -145,28 +190,28 @@ impl super::Application {
 
     pub(super) fn native_command_pointer_button(
         &mut self,
-        state: ElementState,
+        down: bool,
         button: Key,
         scene_handled: bool,
     ) -> io::Result<()> {
         // InputMultiplexer dispatches Scene first. A listener's accepted down
         // owns its matching up and all pointer-zero drags, even outside bounds.
-        match state {
-            ElementState::Pressed if scene_handled => {
+        match down {
+            true if scene_handled => {
                 self.command_gesture.scene_focus.insert(button);
                 return Ok(());
             }
-            ElementState::Released if self.command_gesture.scene_focus.remove(&button) => {
+            false if self.command_gesture.scene_focus.remove(&button) => {
                 return Ok(());
             }
             _ => {}
         }
-        let count = match state {
-            ElementState::Pressed => {
+        let count = match down {
+            true => {
                 self.command_gesture.down(self.input.pointer, button);
                 None
             }
-            ElementState::Released => {
+            false => {
                 self.command_gesture
                     .up(self.input.pointer, button, Instant::now())
             }
@@ -197,8 +242,8 @@ impl super::Application {
                 unit_physics: &mut logic.physics,
                 services,
             };
-            match state {
-                ElementState::Pressed => desktop.command_pointer_down(
+            match down {
+                true => desktop.command_pointer_down(
                     button,
                     point,
                     &mut logic.world,
@@ -208,7 +253,7 @@ impl super::Application {
                     &player,
                     bindings,
                 ),
-                ElementState::Released => {
+                false => {
                     if let Some(count) = count {
                         desktop.command_tap(
                             count,

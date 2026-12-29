@@ -115,7 +115,7 @@ impl ContinuousLaserBulletType {
                 self.pointy_scaling,
             );
             draw.stroke = stroke;
-            let line_length = (real_length - self.front_length).max(0.0);
+            let line_length = Mathf::max(0.0, real_length - self.front_length);
             lines::line_angle(draw, bullet.x, bullet.y, rotation, line_length, false);
             Drawf::flame_front(
                 draw,

@@ -28,7 +28,7 @@ impl super::Application {
 
     pub(super) fn show_sector_generate(&mut self) {
         self.ui.editor.menu_shown = false;
-        self.ui.editor.sector_generate.show();
+        self.ui.editor.sector_generate.show(self.ui.menu.platform.mobile);
     }
 
     pub(super) fn apply_editor_sector(

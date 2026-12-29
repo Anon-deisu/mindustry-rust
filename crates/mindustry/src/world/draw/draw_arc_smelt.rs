@@ -3,7 +3,7 @@ use super::{DrawBehavior, DrawContext, fill_circle, line_circle, rgba};
 use crate::{
     arc::{
         graphics::Color,
-        math::{Mathf, Rand},
+        math::{Mathf, Rand, Vec2},
     },
     graphics::draw::{BlendMode, DrawList, RegionSource},
 };
@@ -58,7 +58,7 @@ impl DrawBehavior for DrawArcSmelt {
             let a = self.alpha * c.warmup;
             d.blend = self.blending;
             d.color = self.mid_color;
-            d.color.a = a;
+            d.alpha(a);
             if self.draw_center {
                 fill_circle(
                     d,
@@ -68,7 +68,7 @@ impl DrawBehavior for DrawArcSmelt {
                 );
             }
             d.color = self.flame_color;
-            d.color.a = a;
+            d.alpha(a);
             if self.draw_center {
                 line_circle(
                     d,
@@ -89,8 +89,9 @@ impl DrawBehavior for DrawArcSmelt {
                 let sin = Mathf::sin_deg(angle);
                 let x = c.building.x + cos * len + self.x;
                 let y = c.building.y + sin * len + self.y;
-                let length = self.particle_len * fout * c.warmup;
-                d.line([x, y], [x + cos * length, y + sin * length]);
+                let mut offset = Vec2::ZERO;
+                offset.trns(angle, self.particle_len * fout * c.warmup);
+                d.line([x, y], [x + offset.x, y + offset.y]);
             }
             d.blend = BlendMode::Normal;
             d.reset();

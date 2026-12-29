@@ -1,9 +1,9 @@
 // Source: core/src/mindustry/type/Weather.java
 // Source: core/src/mindustry/type/weather/ParticleWeather.java
 //! Canonical WeatherState storage and the source weather-group/all-group lifecycle.
-use super::{UnitWorld, comp::weather_comp::WeatherState, entity_group::EntityIdGroup};
+use super::{CombatWorld, UnitWorld, comp::weather_comp::WeatherState, entity_group::EntityIdGroup};
 use crate::{
-    ContentId, EntityId, TeamId,
+    ContentId, EntityId,
     arc::{
         math::{Mathf, Vec2},
         util::noise::Noise,
@@ -253,12 +253,12 @@ impl WeatherWorld {
         units: &mut UnitWorld,
         id: EntityId,
         delta: f32,
-        wave_team: TeamId,
+        combat: &mut CombatWorld,
         headless: bool,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) {
+    ) -> std::io::Result<()> {
         let identity = self.states[&id].identity.clone();
-        self.update_ref(world, units, &identity, delta, wave_team, headless, frame);
+        self.update_ref(world, units, &identity, delta, combat, headless, frame)
     }
     pub fn update_ref(
         &mut self,
@@ -266,10 +266,10 @@ impl WeatherWorld {
         units: &mut UnitWorld,
         identity: &super::entity_pool::EntityHandle,
         delta: f32,
-        wave_team: TeamId,
+        combat: &mut CombatWorld,
         headless: bool,
         frame: &mut UnitFrameContext<'_, '_>,
-    ) {
+    ) -> std::io::Result<()> {
         let id = self.resolve(identity).id;
         let state = self.states.get_mut(&id).unwrap();
         if units.network_client {
@@ -309,13 +309,13 @@ impl WeatherWorld {
                     {
                         units.apply_status_ref(
                             world,
+                            combat,
+                            frame,
                             &reference,
                             definition.status,
                             definition.status_duration,
-                            wave_team,
                             None,
-                            frame,
-                        );
+                        )?;
                     }
                 }
             } else {
@@ -341,6 +341,7 @@ impl WeatherWorld {
         if state.life < 0.0 {
             self.remove(world, id);
         }
+        Ok(())
     }
 }
 

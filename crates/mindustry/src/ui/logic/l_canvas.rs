@@ -5,7 +5,8 @@
 use super::statement_editor::{self, FieldPicker, StatementField};
 use crate::{
     arc::{
-        math::geom::{Intersector, Vec2},
+        graphics::Color,
+        math::{Mathf, geom::{Intersector, Vec2}},
         scene::ui::text_field::{TextField, TextFieldCommand, TextFieldStyle},
     },
     graphics::{
@@ -16,7 +17,8 @@ use crate::{
     ui::{
         Bundle, Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE, alpha},
-        fonts::icon_code,
+        fonts::{Cursor, icon_code, icon_font},
+        styles::Drawable,
     },
 };
 use std::collections::{BTreeMap, HashSet};
@@ -25,6 +27,10 @@ use content_picker::{Choice, ChoiceLabel, PickerTabs};
 mod sound_picker;
 pub use sound_picker::{SoundAction, SoundChoice};
 use sound_picker::SoundPicker;
+mod statement_layout;
+use statement_layout::{Cell, StatementLayout};
+mod tooltips;
+pub(crate) use tooltips::LogicTooltips;
 
 pub const MAX_INSTRUCTIONS: usize = 1000;
 
@@ -36,7 +42,9 @@ pub struct StatementElem {
     pub id: StatementId,
     pub statement: LStatement,
     pub destination: Option<StatementId>,
+    jump_height: f32,
     picker_tab: usize,
+    layout: StatementLayout,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -206,45 +214,62 @@ impl LCanvas {
         if self.is_compact() {
             410.0 * self.scale
         } else {
-            (self.screen[0] / self.scale * 0.95 - 80.0).clamp(400.0, 1200.0) * self.scale
+            (self.screen[0] / self.scale * 0.95 - 80.0 * self.scale).clamp(400.0, 1200.0) * self.scale
         }
     }
     pub fn resize(&mut self, bounds: Bounds, screen: [f32; 2], scale: f32) {
         self.bounds = bounds;
         self.screen = screen;
         self.scale = scale;
-        self.clamp_scroll();
     }
     /// Uses the canonical Arc field's glyph layout, UTF-16 buffer and cursor.
     pub fn set_text_style(&mut self, style: TextFieldStyle) {
         self.text_style = style;
     }
-    pub fn prepare(&mut self, metrics: &impl TextMetrics) {
+    pub fn prepare(&mut self, bundle: &Bundle, metrics: &impl TextMetrics) {
+        for index in 0..self.statements.len() {
+            self.statements[index].layout =
+                self.layout_statement(&self.statements[index].statement, bundle, metrics);
+        }
+        self.clamp_scroll();
         for (id, card) in self.cards() {
-            let fields = self.fields(&self.statement(id).statement);
-            for (position, field) in fields.into_iter().enumerate() {
-                if field.button || !field.choices.is_empty() {
+            let element = &self.statements[self.index(id)];
+            let color = statement_editor::color(&element.statement.opcode);
+            for part in &element.layout.parts {
+                let Cell::Editor(index) = part.cell else {
                     continue;
-                }
-                let key = (id, field.index);
-                let mut bounds = self.field_bounds(card, position);
-                if field.picker.is_some() {
-                    bounds.width -= 40.0 * self.scale;
-                }
-                let value = self.statement(id).statement.fields[field.index].clone();
+                };
+                let key = (id, index);
+                let bounds = part.bounds(card, self.scale);
                 let editor = self
                     .editors
                     .entry(key)
-                    .or_insert_with(|| TextField::new(&value, metrics));
+                    .or_insert_with(|| TextField::new(&element.statement.fields[index], metrics));
                 editor.scale = self.scale;
                 editor.style = self.text_style.clone();
+                if let Some(bg) = &mut editor.style.background {
+                    let drawable = match &mut bg.drawable {
+                        Drawable::Actor(_, inner) => inner.as_mut(),
+                        drawable => drawable,
+                    };
+                    if let Drawable::Atlas(name) = drawable {
+                        *drawable = Drawable::Tinted(*name, color);
+                    }
+                }
                 editor.set_bounds(bounds, metrics);
                 editor.set_focused(self.focused == Some(key));
                 editor.prepare(metrics);
             }
         }
-        self.editors
-            .retain(|(id, _), _| self.statements.iter().any(|element| element.id == *id));
+        self.editors.retain(|(id, index), _| {
+            self.statements.iter().any(|element| {
+                element.id == *id && element.layout.parts.iter().any(|part| part.cell == Cell::Editor(*index))
+            })
+        });
+        if let Some(selection) = &self.selection {
+            let center = self.field_center(selection.statement, selection.field);
+            self.selection.as_mut().unwrap().center = center;
+        }
     }
     fn edit_input(&mut self, event: &UiInput, metrics: &impl TextMetrics) -> Option<CanvasAction> {
         let key = self.focused?;
@@ -337,7 +362,9 @@ impl LCanvas {
                 id,
                 statement,
                 destination: None,
+                jump_height: 60.0,
                 picker_tab: 0,
+                layout: StatementLayout::default(),
             },
         );
         id
@@ -437,33 +464,28 @@ impl LCanvas {
             .retain(|(statement, index), _| *statement != id || before[*index] == after[*index]);
         self.clamp_scroll();
     }
-    fn columns(&self) -> usize {
-        ((self.target_width() - 16.0 * self.scale) / (200.0 * self.scale)) as usize
-    }
     fn height(&self, element: &StatementElem) -> f32 {
-        let count = self.fields(&element.statement).len();
-        (49.0 + count.div_ceil(self.columns()) as f32 * 64.0) * self.scale
+        (38.0 + 2.0 + element.layout.height + 4.0 + 7.0) * self.scale
     }
     fn total_height(&self) -> f32 {
         self.statements
             .iter()
             .map(|s| self.height(s) + 10.0 * self.scale)
-            .sum()
+            .sum::<f32>() + 4.0 * self.scale
     }
     fn clamp_scroll(&mut self) {
         self.scroll = self
             .scroll
             .clamp(0.0, (self.total_height() - self.bounds.height).max(0.0));
     }
+    fn cards_top(&self) -> f32 {
+        self.bounds.y + self.bounds.height + self.scroll - 2.0 * self.scale
+            - (self.bounds.height - self.total_height()).max(0.0) / 2.0
+    }
     fn cards(&self) -> Vec<(StatementId, Bounds)> {
         let width = self.target_width();
-        let x = self.bounds.x + (self.bounds.width - width) * 0.5
-            - if self.is_compact() {
-                0.0
-            } else {
-                25.0 * self.scale
-            };
-        let mut y = self.bounds.y + self.bounds.height + self.scroll;
+        let x = self.bounds.x + (self.bounds.width - width) * 0.5;
+        let mut y = self.cards_top();
         let mut cards = Vec::new();
         let mut position = 0;
         for element in &self.statements {
@@ -517,37 +539,17 @@ impl LCanvas {
     }
     fn jump_node(&self, card: Bounds) -> Bounds {
         Bounds::new(
-            card.x + card.width - 15.0 * self.scale,
-            card.y + 9.0 * self.scale,
+            card.x + card.width - 26.0 * self.scale,
+            card.y + (card.height - 59.0 * self.scale) / 2.0,
             30.0 * self.scale,
             30.0 * self.scale,
-        )
-    }
-    fn field_bounds(&self, card: Bounds, position: usize) -> Bounds {
-        let width = (card.width - 16.0 * self.scale) / self.columns() as f32;
-        Bounds::new(
-            card.x + 8.0 * self.scale + (position % self.columns()) as f32 * width,
-            card.y + card.height - (96.0 + (position / self.columns()) as f32 * 64.0) * self.scale,
-            width - 8.0 * self.scale,
-            38.0 * self.scale,
-        )
-    }
-    fn picker_button(&self, bounds: Bounds) -> Bounds {
-        Bounds::new(
-            bounds.x + bounds.width - 40.0 * self.scale,
-            bounds.y,
-            40.0 * self.scale,
-            bounds.height,
         )
     }
     fn field_center(&self, id: StatementId, field: usize) -> [f32; 2] {
         let card = self.cards().into_iter().find(|(other, _)| *other == id).unwrap().1;
-        let fields = self.fields(&self.statement(id).statement);
-        let position = fields.iter().position(|f| f.index == field).unwrap();
-        let mut button = self.field_bounds(card, position);
-        if fields[position].picker.is_some() {
-            button = self.picker_button(button);
-        }
+        let button = self.statement(id).layout.parts.iter()
+            .find(|part| part.cell == Cell::Picker(field) || part.cell == Cell::Button(field))
+            .unwrap().bounds(card, self.scale);
         [button.x + button.width / 2.0, button.y + button.height / 2.0]
     }
     fn show_select(
@@ -643,13 +645,13 @@ impl LCanvas {
             if element.statement.opcode == "jump" && has(self.jump_node(card)) {
                 return Some(Hit::Jump(id));
             }
-            for (position, field) in self.fields(&element.statement).iter().enumerate() {
-                let bounds = self.field_bounds(card, position);
-                if field.picker.is_some() && has(self.picker_button(bounds)) {
-                    return Some(Hit::Picker(id, field.index));
-                }
-                if has(bounds) {
-                    return Some(Hit::Field(id, field.index));
+            for part in element.layout.parts.iter().rev() {
+                if has(part.bounds(card, self.scale)) {
+                    match part.cell {
+                        Cell::Picker(index) => return Some(Hit::Picker(id, index)),
+                        Cell::Editor(index) | Cell::Button(index) => return Some(Hit::Field(id, index)),
+                        Cell::Label(_) | Cell::Parameter(_) => {}
+                    }
                 }
             }
         }
@@ -667,7 +669,7 @@ impl LCanvas {
     fn move_drag(&mut self) {
         if let Some(drag) = &self.dragging {
             let top = self.pointer[1] - drag.grab[1] + self.height(self.statement(drag.statement));
-            let mut y = self.bounds.y + self.bounds.height + self.scroll;
+            let mut y = self.cards_top();
             let mut insert = 0;
             for element in &self.statements {
                 if element.id == drag.statement {
@@ -683,6 +685,23 @@ impl LCanvas {
         }
     }
     pub fn update(&mut self, delta_ticks: f32) {
+        let lanes = self.jump_lanes();
+        let portrait = self.screen[0] < self.screen[1];
+        for element in &mut self.statements {
+            let lane = if self.connecting == Some(element.id) {
+                0
+            } else if element.destination.is_some() {
+                lanes[&element.id]
+            } else {
+                continue;
+            };
+            let target = if portrait {
+                20.0 + lane as f32 * 8.0
+            } else {
+                40.0 + lane as f32 * 10.0
+            } * self.scale;
+            element.jump_height = Mathf::lerp(target, element.jump_height, Mathf::pow(0.9, delta_ticks));
+        }
         if self.dragging.is_some() || self.connecting.is_some() {
             let distance = (self.pointer[1] - self.bounds.y).min(self.screen[1] - self.pointer[1]);
             if distance < 100.0 * self.scale {
@@ -699,7 +718,14 @@ impl LCanvas {
         if self.sounds.is_some() {
             return self.sound_input(event).map(CanvasAction::Sound);
         }
-        self.prepare(metrics);
+        if self.pending_picker.is_some() {
+            match event {
+                UiInput::PointerMoved { x, y } => self.pointer = [x, y],
+                UiInput::KeyEscape => self.clear_interaction(),
+                _ => {}
+            }
+            return None;
+        }
         match event {
             UiInput::PointerMoved { x, y } => {
                 self.pointer = [x, y];
@@ -877,11 +903,10 @@ impl LCanvas {
         styles: &Styles,
         metrics: &impl TextMetrics,
     ) {
-        self.prepare(metrics);
         let cards = self.cards();
         list.push_clip(self.bounds.rect());
         if let Some(drag) = &self.dragging {
-            let mut y = self.bounds.y + self.bounds.height + self.scroll;
+            let mut y = self.cards_top();
             for element in self
                 .statements
                 .iter()
@@ -891,7 +916,7 @@ impl LCanvas {
                 y -= self.height(element) + 10.0 * self.scale;
             }
             let height = self.height(self.statement(drag.statement));
-            list.color = Pal::GRAY;
+            list.color = WHITE;
             list.nine_patch(
                 "pane",
                 [
@@ -903,15 +928,18 @@ impl LCanvas {
                 self.scale,
             );
         }
+        let hover = self.hit();
         for (id, card) in &cards {
             let element = self.statement(*id).clone();
             let color = statement_editor::color(&element.statement.opcode);
-            list.color = alpha(color, 0.22);
-            list.nine_patch("white-pane", card.rect(), self.scale);
-            list.color = alpha(color, 0.30);
-            let header = self.header(*card);
-            list.rect(header.x, header.y, header.width, header.height);
+            statement_shadow(list, *card);
+            list.color = alpha(Color::BLACK, 0.3);
+            list.rect(card.x, card.y, card.width, card.height);
             list.color = color;
+            list.nine_patch("white-pane", card.rect(), self.scale);
+            let header = self.header(*card);
+            list.cursor_hit(header.rect(), Cursor::Hand);
+            list.rect(header.x, header.y, header.width, header.height);
             let mut title =
                 statement_editor::localized_name(&element.statement.opcode, bundle, self.localized);
             if let Some(destination) = element.destination {
@@ -919,7 +947,7 @@ impl LCanvas {
             }
             list.text(
                 title,
-                [card.x + 8.0 * self.scale, header.y + 19.0 * self.scale],
+                [card.x + 6.0 * self.scale, header.y + 19.0 * self.scale],
                 self.scale,
                 0.0,
                 align::LEFT,
@@ -928,7 +956,7 @@ impl LCanvas {
             list.text(
                 self.index(*id).to_string(),
                 [
-                    card.x + card.width - 104.0 * self.scale,
+                    card.x + card.width - 98.0 * self.scale,
                     header.y + 19.0 * self.scale,
                 ],
                 self.scale,
@@ -941,7 +969,7 @@ impl LCanvas {
                 list.color = if position > 0 && !self.can_add() {
                     Pal::GRAY
                 } else {
-                    WHITE
+                    styles.get("logici").color("imageUpColor").unwrap()
                 };
                 crate::ui::icon_draw::centered(
                     list,
@@ -952,20 +980,50 @@ impl LCanvas {
                     ],
                 );
             }
-            for (position, field) in self.fields(&element.statement).iter().enumerate() {
-                self.draw_field(
-                    list,
-                    bundle,
-                    styles,
-                    &element,
-                    field,
-                    self.field_bounds(*card, position),
-                    metrics,
-                );
+            for part in &element.layout.parts {
+                let bounds = part.bounds(*card, self.scale);
+                let center = [bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0];
+                match &part.cell {
+                    Cell::Label(text) | Cell::Parameter(text) => {
+                        list.color = WHITE;
+                        list.text(text, center, self.scale, 0.0, align::CENTER, FontKind::Default);
+                    }
+                    Cell::Editor(index) => {
+                        self.editors.get_mut(&(*id, *index)).unwrap().draw(list, metrics, 1.0);
+                    }
+                    Cell::Button(index) | Cell::Picker(index) => {
+                        let picker = matches!(part.cell, Cell::Picker(_));
+                        let hit = if picker { Hit::Picker(*id, *index) } else { Hit::Field(*id, *index) };
+                        let state = if self.pressed == Some(hit) { "down" }
+                            else if hover == Some(hit) { "over" } else { "up" };
+                        list.cursor_hit(bounds.rect(), Cursor::Hand);
+                        styles.get("logict").drawable(state).unwrap()
+                            .draw_tinted(list, bounds, self.scale, color, 1.0);
+                        list.color = WHITE;
+                        if picker {
+                            crate::ui::icon_draw::centered_font(
+                                list, icon_code("pencilSmall").unwrap(), icon_font("pencilSmall"), center,
+                            );
+                        } else {
+                            let label = statement_editor::choice_label(
+                                &element.statement, *index, &element.statement.fields[*index],
+                                bundle, self.localized,
+                            );
+                            if matches!(element.statement.opcode.as_str(),
+                                "control" | "setrule" | "message" | "cutscene" | "effect" | "fetch")
+                            {
+                                list.text_wrapped(label, center, bounds.width, self.scale,
+                                    align::CENTER, FontKind::Default);
+                            } else {
+                                list.text(label, center, self.scale, 0.0, align::CENTER, FontKind::Default);
+                            }
+                        }
+                    }
+                }
             }
             if element.statement.opcode == "jump" {
                 let node = self.jump_node(*card);
-                list.color = WHITE;
+                list.color = if hover == Some(Hit::Jump(*id)) { Pal::PLACE } else { WHITE };
                 list.sprite(
                     "logic-node",
                     node.x + node.width / 2.0,
@@ -975,20 +1033,15 @@ impl LCanvas {
                     0.0,
                 );
             }
-            if self.connecting.is_some() && self.hovered() == Some(*id) {
-                list.color = Pal::PLACE;
-                list.stroke = 3.0 * self.scale;
-                outline(list, *card);
-            }
         }
-        let lanes = self.jump_lanes();
-        for element in &self.statements {
-            if element.statement.opcode != "jump" {
-                continue;
-            }
+        let mut jumps: Vec<_> = self.statements.iter()
+            .filter(|element| element.statement.opcode == "jump")
+            .collect();
+        jumps.sort_by_key(|element| hover == Some(Hit::Jump(element.id)));
+        for element in jumps {
             let selecting = self.connecting == Some(element.id);
             let destination = if selecting {
-                self.hovered().filter(|id| *id != element.id)
+                self.hovered()
             } else {
                 element.destination
             };
@@ -1003,19 +1056,14 @@ impl LCanvas {
                     let card = cards.iter().find(|(id, _)| *id == destination).unwrap().1;
                     [card.x + card.width, card.y + card.height / 2.0]
                 }
-                None => self.pointer,
+                None => [self.pointer[0] + node.width / 2.0, self.pointer[1] + node.height / 2.0],
             };
             if to[1] == from[1] {
                 continue;
             }
-            let lane = if selecting { 0 } else { lanes[&element.id] };
-            let height = if self.screen[0] < self.screen[1] {
-                20.0 + lane as f32 * 8.0
-            } else {
-                40.0 + lane as f32 * 10.0
-            } * self.scale;
+            let height = element.jump_height;
             let dy = (to[1] - from[1]).signum() * height * 0.5;
-            list.color = if selecting { Pal::PLACE } else { WHITE };
+            list.color = if hover == Some(Hit::Jump(element.id)) { Pal::PLACE } else { WHITE };
             list.stroke = 4.0 * self.scale;
             let a = [from[0] + height, from[1] + dy];
             let b = [from[0] + height, to[1] - dy];
@@ -1056,78 +1104,6 @@ impl LCanvas {
             sounds.draw(list, bundle, styles, self);
         }
         list.reset();
-    }
-    fn draw_field(
-        &mut self,
-        list: &mut DrawList,
-        bundle: &Bundle,
-        styles: &Styles,
-        element: &StatementElem,
-        field: &StatementField,
-        bounds: Bounds,
-        metrics: &impl TextMetrics,
-    ) {
-        let label = if self.localized {
-            bundle
-                .get(&format!("name.token.{}", field.label))
-                .unwrap_or(field.label)
-        } else {
-            field.label
-        };
-        list.color = statement_editor::color(&element.statement.opcode);
-        list.text(
-            label,
-            [bounds.x + 4.0 * self.scale, bounds.y + 48.0 * self.scale],
-            self.scale * 0.8,
-            0.0,
-            align::LEFT,
-            FontKind::Default,
-        );
-        if !field.button && field.choices.is_empty() {
-            let editor = self.editors.get_mut(&(element.id, field.index)).unwrap();
-            editor.draw(list, metrics, 1.0);
-            if field.picker.is_some() {
-                let button = self.picker_button(bounds);
-                styles
-                    .get("logict")
-                    .drawable("up")
-                    .unwrap()
-                    .draw(list, button, self.scale, 1.0);
-                list.color = WHITE;
-                crate::ui::icon_draw::centered_font(
-                    list,
-                    icon_code("pencilSmall").unwrap(),
-                    crate::ui::fonts::icon_font("pencilSmall"),
-                    [
-                        button.x + button.width / 2.0,
-                        button.y + button.height / 2.0,
-                    ],
-                );
-            }
-        } else {
-            styles
-                .get("nodeField")
-                .drawable("background")
-                .unwrap()
-                .draw(list, bounds, self.scale, 1.0);
-            list.push_clip(bounds.rect());
-            list.color = WHITE;
-            list.text(
-                statement_editor::choice_label(
-                    &element.statement,
-                    field.index,
-                    &element.statement.fields[field.index],
-                    bundle,
-                    self.localized,
-                ),
-                [bounds.x + 5.0 * self.scale, bounds.y + bounds.height / 2.0],
-                self.scale,
-                0.0,
-                align::LEFT,
-                FontKind::Default,
-            );
-            list.pop_clip();
-        }
     }
     /// Group equal-destination curves, then allocate nested intervals before
     /// their enclosing interval, as DragLayout.setJumpHeights does upstream.
@@ -1217,14 +1193,26 @@ impl LCanvas {
     }
 }
 
-fn outline(list: &mut DrawList, b: Bounds) {
-    let points = [
-        [b.x, b.y],
-        [b.x + b.width, b.y],
-        [b.x + b.width, b.y + b.height],
-        [b.x, b.y + b.height],
-    ];
-    for index in 0..4 {
-        list.line(points[index], points[(index + 1) % 4]);
+// Source: Arc/arc-core/src/arc/graphics/g2d/Fill.java (dropShadow)
+fn statement_shadow(list: &mut DrawList, card: Bounds) {
+    let center = alpha(Color::BLACK, 0.9);
+    let x1 = card.x + 2.5;
+    let x2 = card.x + card.width - 2.5;
+    let y1 = card.y + 2.5;
+    let y2 = card.y + card.height - 2.5;
+    list.color = center;
+    list.rect(x1, y1, x2 - x1, y2 - y1);
+    let bx1 = x1 - 10.0;
+    let bx2 = x2 + 10.0;
+    let by1 = y1 - 10.0;
+    let by2 = y2 + 10.0;
+    list.color = WHITE;
+    for points in [
+        [[x1, y1], [bx1, by1], [bx2, by1], [x2, y1]],
+        [[x2, y1], [bx2, by1], [bx2, by2], [x2, y2]],
+        [[x1, y2], [bx1, by2], [bx2, by2], [x2, y2]],
+        [[x1, y1], [bx1, by1], [bx1, by2], [x1, y2]],
+    ] {
+        list.textured_quad("white", points, [center, Color::CLEAR, Color::CLEAR, center]);
     }
 }

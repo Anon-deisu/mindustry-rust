@@ -87,6 +87,28 @@ impl Declaration {
 
 pub struct ContentParser;
 impl ContentParser {
+    /// TextureRegion fields use Icon.icons before looking up the literal atlas key.
+    pub(crate) fn texture_region(
+        name: &str,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        ui_scale: f32,
+    ) -> crate::graphics::draw::TextureRegion {
+        if let Some(icon) = name
+            .strip_prefix("icon-")
+            .filter(|icon| crate::ui::fonts::icon_code(icon).is_some())
+        {
+            let mut region = regions.region(&format!("font-icon-{icon}"));
+            // TextureRegion.scale here already includes Draw.scl.
+            region.scale = 0.25 / ui_scale;
+            return region;
+        }
+        let region = regions.region(name);
+        if !regions.is_found(&region) {
+            crate::arc::util::log::warn!("Sprite not found: '{name}'");
+        }
+        region
+    }
+
     fn declare_campaign_named(
         asset: &mut ContentAsset,
         name: &str,
@@ -606,25 +628,67 @@ impl ContentParser {
 
     pub fn finish_mod_content(
         pending: &PendingContent,
-        mod_name: &str,
+        loaded: &super::mods::LoadedMod,
+        bundle: Option<&crate::ui::Bundle>,
         world: &mut World,
         units: Option<&mut UnitWorld>,
         registry: &mut ContentRegistry,
-        mut campaign: Option<&mut CampaignContentOwners<'_>>,
+        campaign: Option<&mut CampaignContentOwners<'_>>,
+        combat: Option<&mut CombatWorld>,
+    ) -> Result<(Vec<String>, Vec<(PatchTarget, Jval)>), String> {
+        registry.set_current_mod(Some(loaded.name.clone()));
+        let mut research = Vec::new();
+        let result = if pending.key.content_type == ContentType::Unit {
+            let unit = units
+                .ok_or_else(|| "Missing unit owner".to_owned())
+                .and_then(|units| units.canonical_unit_type_and_statuses_mut(pending.key.id));
+            unit.and_then(|(unit, statuses)| {
+                let mut source = super::patch_abilities::AbilitySource::Declaration {
+                    registry: &mut *registry,
+                    statuses,
+                    origin: ModOrigin::Mod {
+                        name: loaded.name.clone(),
+                        display_name: loaded.meta.display_name.clone().unwrap(),
+                    },
+                    bundle,
+                    settings: campaign.as_deref().map(|owners| owners.settings),
+                    research: Some(&mut research),
+                };
+                read_unit_definition(unit, &pending.fields, world, &mut source, campaign, combat)
+            })
+        } else {
+            Self::read_definition_fields(
+                world, units, &pending.target, &pending.fields, registry, campaign, combat,
+            )
+        };
+        registry.set_current_mod(None);
+        result.map(|warnings| (warnings, research))
+    }
+
+    pub(super) fn finish_patch_content(
+        pending: &PendingContent,
+        world: &mut World,
+        units: Option<&mut UnitWorld>,
+        registry: &mut ContentRegistry,
         combat: Option<&mut CombatWorld>,
     ) -> Result<Vec<String>, String> {
-        registry.set_current_mod(Some(mod_name.into()));
-        let result = Self::read_definition_fields(
-            world,
-            units,
-            &pending.target,
-            &pending.fields,
+        if pending.key.content_type != ContentType::Unit {
+            return Self::read_definition_fields(
+                world, units, &pending.target, &pending.fields, registry, None, combat,
+            );
+        }
+        let (unit, statuses) = units
+            .ok_or("Missing unit owner")?
+            .canonical_unit_type_and_statuses_mut(pending.key.id)?;
+        let mut source = super::patch_abilities::AbilitySource::Declaration {
             registry,
-            campaign.as_deref_mut(),
-            combat,
-        );
-        registry.set_current_mod(None);
-        result
+            statuses,
+            origin: ModOrigin::DataPatch,
+            bundle: None,
+            settings: None,
+            research: None,
+        };
+        read_unit_definition(unit, &pending.fields, world, &mut source, None, combat)
     }
 
     pub(crate) fn read_definition_fields(
@@ -634,7 +698,7 @@ impl ContentParser {
         fields: &[(String, Jval)],
         registry: &ContentRegistry,
         mut campaign: Option<&mut CampaignContentOwners<'_>>,
-        mut combat: Option<&mut CombatWorld>,
+        combat: Option<&mut CombatWorld>,
     ) -> Result<Vec<String>, String> {
         match target {
             PatchTarget::Block(reference) => {
@@ -663,6 +727,7 @@ impl ContentParser {
                                     campaign.loadouts,
                                     campaign.file_tree,
                                     world,
+                                    units.as_deref(),
                                     registry,
                                 )?);
                             }
@@ -812,33 +877,8 @@ impl ContentParser {
                     ContentType::Unit => {
                         let units = units.ok_or("Missing unit owner")?;
                         let unit = units.canonical_unit_type_mut(key.id)?;
-                        unit.before_parse();
-                        if let Some((_, value)) = fields.iter().find(|(name, _)| name == "requirements") {
-                            super::block_content::units::read_unit_requirements(
-                                world, key.id, value, registry,
-                            )?;
-                        }
-                        if let Some((_, controller)) = fields.iter().find(|(name, _)| name == "controller")
-                            .or_else(|| fields.iter().find(|(name, _)| name == "aiController"))
-                        {
-                            unit.ai_controller = Some(resolve_controller(controller, registry, &mut warnings)?);
-                        }
-                        if let Some((_, controller)) = fields.iter().find(|(name, _)| name == "defaultController") {
-                            unit.controller = crate::type_::ControllerSelection::Always(
-                                resolve_controller(controller, registry, &mut warnings)?,
-                            );
-                        }
-                        if let Some((_, waves)) = fields.iter().find(|(name, _)| name == "waves") {
-                            let groups = read_unit_waves(key.id, waves, registry)?;
-                            campaign
-                                .as_deref_mut()
-                                .ok_or("Unit waves require the default wave table")?
-                                .waves
-                                .add_all(registry, groups)?;
-                        }
-                        for (name, value) in fields {
-                            read_unit_field(unit, name, value, registry, combat.as_deref_mut(), &mut warnings)?;
-                        }
+                        let mut source = super::patch_abilities::AbilitySource::Existing(registry);
+                        return read_unit_definition(unit, fields, world, &mut source, campaign, combat);
                     }
                     _ => Self::read_fields(
                         definition_mut(world, units, *key, registry)?,
@@ -865,6 +905,45 @@ impl ContentParser {
     }
 }
 
+fn read_unit_definition(
+    unit: &mut UnitType,
+    fields: &[(String, Jval)],
+    world: &mut World,
+    source: &mut super::patch_abilities::AbilitySource<'_>,
+    campaign: Option<&mut CampaignContentOwners<'_>>,
+    mut combat: Option<&mut CombatWorld>,
+) -> Result<Vec<String>, String> {
+    let mut warnings = Vec::new();
+    let registry = source.registry();
+    unit.before_parse();
+    if let Some((_, value)) = fields.iter().find(|(name, _)| name == "requirements") {
+        super::block_content::units::read_unit_requirements(world, unit.id, value, registry)?;
+    }
+    if let Some((_, controller)) = fields
+        .iter()
+        .find(|(name, _)| name == "controller")
+        .or_else(|| fields.iter().find(|(name, _)| name == "aiController"))
+    {
+        unit.ai_controller = Some(resolve_controller(controller, registry, &mut warnings)?);
+    }
+    if let Some((_, controller)) = fields.iter().find(|(name, _)| name == "defaultController") {
+        unit.controller = crate::type_::ControllerSelection::Always(
+            resolve_controller(controller, registry, &mut warnings)?,
+        );
+    }
+    if let Some((_, waves)) = fields.iter().find(|(name, _)| name == "waves") {
+        let groups = read_unit_waves(unit.id, waves, registry)?;
+        campaign
+            .ok_or("Unit waves require the default wave table")?
+            .waves
+            .add_all(registry, groups)?;
+    }
+    for (name, value) in fields {
+        read_unit_field(unit, name, value, source, combat.as_deref_mut(), &mut warnings)?;
+    }
+    Ok(warnings)
+}
+
 fn resolve_controller(
     value: &Jval,
     registry: &ContentRegistry,
@@ -883,10 +962,11 @@ fn read_unit_field(
     unit: &mut UnitType,
     name: &str,
     value: &Jval,
-    registry: &ContentRegistry,
+    source: &mut super::patch_abilities::AbilitySource<'_>,
     combat: Option<&mut CombatWorld>,
     warnings: &mut Vec<String>,
 ) -> Result<(), String> {
+    let registry = source.registry();
     match name {
         "requirements" | "controller" | "aiController" | "defaultController" | "waves" => Ok(()),
         // ContentParser reads protected fields; runtime DataPatcher cannot edit them.
@@ -903,8 +983,8 @@ fn read_unit_field(
             *unit.first_requirements.get_mut() = stacks.map(Into::into);
             Ok(())
         }
-        "abilities" => super::patch_abilities::read_abilities(
-            &mut unit.abilities, value, registry, combat, warnings,
+        "abilities" => super::patch_abilities::read_from(
+            &mut unit.abilities, value, source, combat, warnings,
         ),
         "weapons" => {
             let add = sequence_add(value);
@@ -1334,12 +1414,12 @@ fn parse_surface_mesh_loader(
     }
     Ok(parse_mesh_spec(value, registry).unwrap_or_else(|error| {
         crate::arc::util::log::error!("Error loading planet mesh: {error}");
-        crate::type_::planet::PlanetMeshSpec::Sphere { divisions: 2 }
+        crate::type_::planet::PlanetMeshSpec::UnlitSphere { divisions: 2 }
     }))
 }
 
 fn parse_mat3d(value: &Jval) -> Result<[f32; 16], String> {
-    use crate::graphics::g3d::camera::{multiply, IDENTITY};
+    use crate::graphics::g3d::camera::{IDENTITY, axis_rotation, multiply};
     match value {
         Jval::Null => Ok(IDENTITY),
         Jval::Array(values) if values.len() == 3 => {
@@ -1359,17 +1439,19 @@ fn parse_mat3d(value: &Jval) -> Result<[f32; 16], String> {
                 )));
             }
             let mut matrix = IDENTITY;
-            for (name, value) in fields {
+            // ContentParser passes the containing transformation object to its
+            // Vec3 reader, not the value of the operation field.
+            for (name, operand) in fields {
                 let operation = match name.as_str() {
                     "translate" | "trans" => Some(mesh_translation(parse_mesh_vec3(value)?)),
                     "scale" | "scl" => Some(mesh_scaling(parse_mesh_vec3(value)?)),
                     "rotate" | "rot" => {
                         let axis = parse_mesh_vec3(value)?;
                         let degrees = field_f32(fields, "degrees", 0.0)?;
-                        Some(mesh_rotation(axis, degrees))
+                        Some(axis_rotation(axis, degrees))
                     }
-                    "multiply" | "mul" => Some(parse_mat3d(value)?),
-                    "x" | "y" | "z" | "degrees" => None,
+                    "multiply" | "mul" => Some(parse_mat3d(operand)?),
+                    "x" | "y" | "z" => None,
                     other => return Err(format!("Unknown matrix transformation: '{other}'")),
                 };
                 if let Some(operation) = operation {
@@ -1425,32 +1507,8 @@ fn mesh_scaling(value: crate::arc::math::Vec3) -> [f32; 16] {
     matrix
 }
 
-fn mesh_rotation(axis: crate::arc::math::Vec3, degrees: f32) -> [f32; 16] {
-    let axis = *axis.cpy().nor();
-    let (sin, cos) = degrees.to_radians().sin_cos();
-    let one_minus_cos = 1.0 - cos;
-    let mut matrix = crate::graphics::g3d::camera::IDENTITY;
-    matrix[0] = cos + axis.x * axis.x * one_minus_cos;
-    matrix[1] = axis.y * axis.x * one_minus_cos + axis.z * sin;
-    matrix[2] = axis.z * axis.x * one_minus_cos - axis.y * sin;
-    matrix[4] = axis.x * axis.y * one_minus_cos - axis.z * sin;
-    matrix[5] = cos + axis.y * axis.y * one_minus_cos;
-    matrix[6] = axis.z * axis.y * one_minus_cos + axis.x * sin;
-    matrix[8] = axis.x * axis.z * one_minus_cos + axis.y * sin;
-    matrix[9] = axis.y * axis.z * one_minus_cos - axis.x * sin;
-    matrix[10] = cos + axis.z * axis.z * one_minus_cos;
-    matrix
-}
-
-fn parse_cloud_specs(
-    value: &Jval,
-    registry: &ContentRegistry,
-) -> Result<Vec<crate::type_::planet::PlanetCloudSpec>, String> {
-    parse_cloud_specs_transformed(value, crate::graphics::g3d::camera::IDENTITY, registry)
-}
-
-/// Cloud providers use the same deferred parse/catch shape as surface meshes,
-/// except a failed cloud mesh contributes no cloud geometry.
+/// Both Planet providers use ContentParser.parseMesh. Only the handling of
+/// failed loads differs: the cloud provider returns null.
 fn parse_cloud_mesh_loader(
     value: &Jval,
     registry: &ContentRegistry,
@@ -1458,80 +1516,16 @@ fn parse_cloud_mesh_loader(
     if !matches!(value, Jval::Object(_) | Jval::Array(_)) {
         return Err("Meshes must be objects".into());
     }
-    Ok(parse_cloud_specs(value, registry).unwrap_or_else(|error| {
-        crate::arc::util::log::error!("Error loading planet cloud mesh: {error}");
-        Vec::new()
-    }))
-}
-
-fn parse_cloud_specs_transformed(
-    value: &Jval,
-    transform: [f32; 16],
-    registry: &ContentRegistry,
-) -> Result<Vec<crate::type_::planet::PlanetCloudSpec>, String> {
-    use crate::graphics::g3d::camera::{multiply, IDENTITY};
-    match value {
-        Jval::Array(values) => values
-            .iter()
-            .map(|value| parse_cloud_specs_transformed(value, transform, registry))
-            .collect::<Result<Vec<_>, _>>()
-            .map(|meshes| meshes.into_iter().flatten().collect()),
-        Jval::Object(fields) => {
-            let kind = capitalize_mesh_type(field_string(fields, "type", "HexSkyMesh")?);
-            match kind.as_str() {
-                "HexSkyMesh" => {
-                    let mesh_color = fields
-                        .iter()
-                        .find(|(field, _)| field == "color")
-                        .map(|(_, value)| color(value, "ffffffff"))
-                        .transpose()?
-                        .unwrap_or(Color::WHITE);
-                    Ok(vec![crate::type_::planet::PlanetCloudSpec::Sky(
-                        crate::type_::planet::CloudMeshSpec {
-                            seed: field_i32(fields, "seed", 0)?,
-                            speed: field_f32(fields, "speed", 0.0)?,
-                            radius: field_f32(fields, "radius", 1.0)?,
-                            divisions: field_i32(fields, "divisions", 3)?,
-                            color: mesh_color,
-                            octaves: field_i32(fields, "octaves", 1)?,
-                            persistence: field_f32(fields, "persistence", 0.5)?,
-                            scale: field_f32(fields, "scale", 1.0)?,
-                        threshold: field_f32(fields, "thresh", 0.5)?,
-                            transform,
-                        },
-                    )])
-                }
-                "MultiMesh" => {
-                    let meshes = fields
-                        .iter()
-                        .find(|(field, _)| field == "meshes")
-                        .map(|(_, value)| value)
-                        .ok_or("MultiMesh requires meshes")?;
-                    parse_cloud_specs_transformed(meshes, transform, registry)
-                }
-                "MatMesh" => {
-                    let mesh = fields
-                        .iter()
-                        .find(|(field, _)| field == "mesh")
-                        .map(|(_, value)| value)
-                        .ok_or("MatMesh requires mesh")?;
-                    let matrix = fields
-                        .iter()
-                        .find(|(field, _)| field == "mat")
-                        .map(|(_, value)| parse_mat3d(value))
-                        .transpose()?
-                        .unwrap_or(IDENTITY);
-                    parse_cloud_specs_transformed(mesh, multiply(&transform, &matrix), registry)
-                }
-                "NoiseMesh" | "SunMesh" => Ok(vec![crate::type_::planet::PlanetCloudSpec::Mesh {
-                    factory: Box::new(parse_mesh_spec(value, registry)?),
-                    transform,
-                }]),
-                other => Err(format!("Unsupported cloud mesh type: {other}")),
-            }
+    Ok(match parse_mesh_spec(value, registry) {
+        Ok(factory) => vec![crate::type_::planet::PlanetCloudSpec::Mesh {
+            factory: Box::new(factory),
+            transform: crate::graphics::g3d::camera::IDENTITY,
+        }],
+        Err(error) => {
+            crate::arc::util::log::error!("Error loading planet cloud mesh: {error}");
+            Vec::new()
         }
-        _ => Err("Cloud mesh must be an object or array".into()),
-    }
+    })
 }
 
 fn parse_rule_setter(value: Jval) -> Result<RuleSetter, String> {
@@ -1606,6 +1600,7 @@ fn parse_schematic(
     loadouts: &crate::content::Loadouts,
     file_tree: Option<&crate::core::FileTree>,
     world: &World,
+    units: Option<&UnitWorld>,
     registry: &ContentRegistry,
 ) -> Result<crate::game::SchematicHandle, String> {
     use crate::game::{SchematicBlockKind, Schematics};
@@ -1620,14 +1615,15 @@ fn parse_schematic(
         _ => {}
     }
     let kind = |block: &crate::ctype::ContentRef| SchematicBlockKind::for_block(world.resolve_block(block));
-    let building = |position| world.build_at(position).map(crate::world::Building::object_ref);
+    let building = |position| world.current_build_ref(position);
+    let unit = |id| units.and_then(|units| units.unit_ref(id));
     let schematic = if name.starts_with("bXNjaA") {
-        Schematics::read_base64(&name, registry, &world.blocks, kind, &building)
+        Schematics::read_base64(&name, registry, &world.blocks, kind, &building, &unit)
     } else if DataAsset::valid_path(&name) {
         let path = file_tree
             .ok_or("Mod schematics require a file tree")?
             .get(&format!("schematics/{name}.msch"));
-        Schematics::read_file(&path, registry, &world.blocks, kind, &building)
+        Schematics::read_file(&path, registry, &world.blocks, kind, &building, &unit)
     } else {
         return Err(format!("Invalid schematic name: {name}"));
     }

@@ -17,8 +17,11 @@
 //! Socket framing, admission, RPC schemas and world serialization live in core.
 
 mod effect_calls;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) mod presence;
 mod sound_calls;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod steam_admin;
 
 use crate::{
     NativeWindow,
@@ -34,12 +37,12 @@ use mindustry::{
     core::{
         Logic,
         net_client::{NetClient, get_uuid},
-        net_server::{AdminRequestResult, NetServer, fire_menu_event, fire_network_event},
+        net_server::{AdminRequestResult, NetServer, fire_network_event},
         runtime_context::{RuntimePlayerUnitResolver, RuntimeServices, UnitFrameContext},
         simulation_events::{ActiveGameService, SimulationEventBus},
     },
     ctype::{ContentKey, ContentType, ContentValue},
-    entities::{BulletSpawn, CombatWorld, entity_pool::EntityHandle},
+    entities::{CombatWorld, combat_world::CreateBullet, entity_pool::EntityHandle},
     game::{
         Saves, Universe,
         event_type::{
@@ -65,7 +68,7 @@ use mindustry::{
             PACKET_ID_ASSET_REQUIREMENT_STREAM, PACKET_ID_ASSET_STREAM, PACKET_ID_TEXTURE_STREAM,
             PACKET_ID_WORLD_STREAM,
         },
-        packets::{AdminAction, KickReason},
+        packets::{AdminAction, ConnectPacketRef, KickReason},
         rpc::RpcPacket,
         rpc_schema::RpcId,
         streamable::Streamable,
@@ -84,7 +87,9 @@ use std::{
 };
 
 pub struct NativeNetworkState {
-    cancel_loading: Rc<Cell<bool>>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    steam_admin_fetch: steam_admin::Fetch,
+    pub(crate) cancel_loading: Rc<Cell<bool>>,
     closing: bool,
     fps_start: Instant,
     frames_since_fps: i32,
@@ -93,6 +98,8 @@ pub struct NativeNetworkState {
 impl Default for NativeNetworkState {
     fn default() -> Self {
         Self {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            steam_admin_fetch: steam_admin::Fetch::default(),
             cancel_loading: Rc::new(Cell::new(false)),
             closing: false,
             fps_start: Instant::now(),
@@ -215,7 +222,7 @@ impl NetworkReadHooks for DesktopReadHooks<'_> {
         logic.world.app_tasks.post(self.app_tasks.repeating(|app| {
             app.ui
                 .placement
-                .world_loaded(&mut app.desktop_input.handler.block);
+                .world_loaded(&mut app.desktop_input.handler.block_mut());
             Ok(())
         }));
         Ok(())
@@ -286,12 +293,12 @@ impl DesktopServerChatContext<'_> {
         &mut self,
         net: &mut Net,
         logic: &mut Logic,
-        player: EntityId,
+        player: &EntityHandle,
         message: &str,
         settings: &mut mindustry::arc::settings::Settings,
     ) -> io::Result<()> {
         let mut event = PlayerChatEvent {
-            player,
+            player: player.clone(),
             message: message.into(),
         };
         if let Some(scripts) = self.script_runtime.as_deref_mut() {
@@ -371,7 +378,7 @@ impl DesktopClientContext<'_> {
             settings: &mut self.ui.settings.settings,
             service: self.service.as_deref_mut(),
             achievement: mindustry::service::AchievementContext {
-                console_shown: self.ui.menu.console_shown,
+                console_shown: self.ui.menu.console_shown(),
                 username: self.username,
             },
             regions: Some(&regions),
@@ -418,12 +425,12 @@ impl DesktopClientContext<'_> {
             return Ok(());
         };
         let mut event = MenuOptionChooseEvent {
-            player: player.id(),
+            player: player.clone(),
             menu_id,
             option,
         };
         self.with_services(client, logic, net, |logic, services| {
-            fire_menu_event(logic, services, &player, &mut event)
+            fire_network_event(logic, services, &mut event)
         })?;
         self.ui
             .menus
@@ -444,12 +451,12 @@ impl DesktopClientContext<'_> {
             return Ok(());
         };
         let mut event = TextInputEvent {
-            player: player.id(),
+            player: player.clone(),
             text_input_id,
             text: text.map(str::to_owned),
         };
         self.with_services(client, logic, net, |logic, services| {
-            fire_menu_event(logic, services, &player, &mut event)
+            fire_network_event(logic, services, &mut event)
         })?;
         self.ui.menus.text_input_result(
             logic.players.resolve_handle_mut(&player),
@@ -472,12 +479,12 @@ impl DesktopClientContext<'_> {
             return Ok(());
         };
         let mut event = MenuBuilderOptionChooseEvent {
-            player: player.id(),
+            player: player.clone(),
             menu_id,
             result: Rc::new(RefCell::new(std::mem::take(result))),
         };
         let fired = self.with_services(client, logic, net, |logic, services| {
-            fire_menu_event(logic, services, &player, &mut event)
+            fire_network_event(logic, services, &mut event)
         });
         if fired.is_ok() {
             self.ui.menus.menu_builder_choose(
@@ -525,7 +532,7 @@ impl DesktopClientContext<'_> {
                     announcements: self.ui.announcements.clone(),
                     app_tasks: self.app_tasks,
                     script_runtime: self.script_runtime.as_deref_mut(),
-                    console_shown: self.ui.menu.console_shown,
+                    console_shown: self.ui.menu.console_shown(),
                     events: self.events,
                     simulation_events: &self.simulation_events,
                     net,
@@ -569,6 +576,8 @@ impl DesktopClientContext<'_> {
             linear,
         });
         let mut hooks = DesktopCampaignHooks {
+            script_runtime: self.script_runtime.as_deref_mut(),
+            script_bundle: None,
             planets: self.planets,
             presets: self.presets,
             tech_tree: self.tech_tree,
@@ -585,7 +594,7 @@ impl DesktopClientContext<'_> {
             runtime_events: &self.simulation_events,
             service: self.service.as_deref_mut(),
             achievement: mindustry::service::AchievementContext {
-                console_shown: self.ui.menu.console_shown,
+                console_shown: self.ui.menu.console_shown(),
                 username: self.username,
             },
             blocks: self.blocks,
@@ -636,24 +645,18 @@ impl DesktopClientContext<'_> {
         net: &mut Net,
         formatted: Option<String>,
         raw: Option<String>,
-        sender: Option<EntityId>,
+        sender: Option<EntityHandle>,
     ) -> io::Result<()> {
-        let mut event = sender
-            .zip(raw.as_ref())
-            .map(|(player, message)| PlayerChatEvent {
-                player,
-                message: message.clone(),
-            });
         present_chat(
             &mut self.ui.chat,
             self.audio.as_deref_mut(),
             logic,
             formatted,
-            raw,
-            sender,
-            true,
+            raw.as_deref(),
+            sender.as_ref(),
         );
-        if let Some(event) = &mut event {
+        if let Some((player, message)) = sender.zip(raw) {
+            let mut event = PlayerChatEvent { player, message };
             if let Some(scripts) = self.script_runtime.as_deref_mut() {
                 mindustry::core::net_server::dispatch_player_chat_script(
                     logic,
@@ -663,11 +666,11 @@ impl DesktopClientContext<'_> {
                     self.registry,
                     &self.ui.bundle,
                     Some(*self.local_player),
-                    event,
+                    &event,
                 )?;
             }
             self.with_frame(client, logic, net, |world, units, combat, frame| {
-                frame.fire_combat_event(world, units, combat, event, None, None, None)
+                frame.fire_combat_event(world, units, combat, &mut event, None, None, None)
             })?;
         }
         Ok(())
@@ -807,7 +810,7 @@ impl DesktopClientContext<'_> {
             settings: &mut self.ui.settings.settings,
             service: self.service.as_deref_mut(),
             achievement: mindustry::service::AchievementContext {
-                console_shown: self.ui.menu.console_shown,
+                console_shown: self.ui.menu.console_shown(),
                 username: self.username,
             },
             regions: Some(&regions),
@@ -844,11 +847,16 @@ impl super::Application {
     /// Shared by a local GameOverEvent and the server's gameOver call.
     pub(super) fn show_restart_dialog(&mut self, winner: TeamId) -> io::Result<()> {
         let team = self.logic.players.player(self.local_player_id).team;
-        let UiAction::RestartCommand(command) =
-            self.ui.show_restart(winner, &mut self.logic.state, team)
-        else {
-            unreachable!("RestartDialog.show produces its synchronous win/lose event");
+        let high_score = self.campaign_high_score();
+        let view = mindustry::ui::dialogs::restart_dialog::RestartView {
+            state: &mut self.logic.state,
+            saves: &self.saves,
+            planets: &self.planets,
+            presets: &self.sector_presets,
+            network_client: self.net.client(),
+            high_score,
         };
+        let command = self.ui.show_restart(winner, team, view);
         self.restart_command(command)
     }
 
@@ -876,6 +884,7 @@ impl super::Application {
             self.net.active(),
             self.ui.hud.shown(),
             self.logic.players.player(self.local_player_id).admin,
+            self.native.as_ref().unwrap().renderer.font_metrics(),
         );
         self.ui.hud.waiting_for_players = NetServer::is_waiting_for_players(&mut self.logic);
         self.ui.update_menus(
@@ -885,7 +894,7 @@ impl super::Application {
         );
     }
 
-    fn handle_native_network_error(&mut self, error: io::Error) {
+    pub(crate) fn handle_native_network_error(&mut self, error: io::Error) {
         use io::ErrorKind;
         crate::native_log::error!("[Net] {error}");
         let key = match error.kind() {
@@ -926,6 +935,28 @@ impl super::Application {
             }
             Ok(())
         });
+    }
+
+    pub(crate) fn hide_editor_dialog(&mut self) {
+        if self.ui.editor.shown {
+            self.ui.editor.hide_completed();
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            self.update_platform_presence();
+        }
+    }
+
+    // AndroidLauncher.handleIntent posts this after parsing the mindustry:// URI.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(crate) fn platform_confirm_connect(&mut self, host: &str, port: i32) -> io::Result<()> {
+        self.ui.menus.confirm(
+            "@confirm",
+            self.ui.bundle.format("servers.connect.confirm", &[host]),
+            mindustry::ui::menus::MenuCommand::ConnectServer {
+                host: host.to_owned(),
+                port,
+            },
+        );
+        Ok(())
     }
 
     pub(super) fn begin_native_connect(&mut self, host: String, port: u16) {
@@ -981,6 +1012,14 @@ impl super::Application {
             std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, port)),
             host,
         )?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(provider) = &self.steam_net {
+            if let Err(error) = provider.host(&self.ui.settings.settings) {
+                self.net.close_server()?;
+                return Err(error);
+            }
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.run_native_after(60.0, Self::refresh_presence);
         self.logic.players.player_mut(self.local_player_id).admin = true;
         Ok(())
@@ -989,11 +1028,14 @@ impl super::Application {
     fn start_native_host(&mut self, port: u16) {
         // Only HostDialog fires HostEvent. PvP auto-hosting leaves the world
         // in its existing state and doesn't force-place the landing buildings.
-        let result = self.open_native_host(port).and_then(|()| {
+        let result = (|| {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            self.fetch_steam_admin(false)?;
+            self.open_native_host(port)?;
             self.dispatch_load_event("HostEvent")
                 .map_err(|error| io::Error::other(error.to_string()))?;
             self.fire_native_control(true)
-        });
+        })();
         if let Err(error) = result {
             let key = if error.kind() == io::ErrorKind::AddrInUse {
                 "@server.error.addressinuse"
@@ -1072,6 +1114,10 @@ impl super::Application {
     }
 
     fn poll_native_network(&mut self) -> io::Result<()> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        self.poll_steam_admin();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        self.poll_steam_network()?;
         if self.network_state.cancel_loading.replace(false) {
             self.cancel_native_connect()?;
         }
@@ -1120,7 +1166,13 @@ impl super::Application {
                     })?;
                 }
                 NetEvent::Connected { address, .. } => {
-                    let uuid = self.steam.uuid().unwrap_or_else(|| get_uuid(&mut self.ui.settings.settings));
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                    let uuid = self
+                        .steam
+                        .uuid()
+                        .unwrap_or_else(|| get_uuid(&mut self.ui.settings.settings));
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    let uuid = get_uuid(&mut self.ui.settings.settings);
                     let mods = self.mods.mod_strings();
                     self.net_client.connected(
                         &mut self.net,
@@ -1163,7 +1215,7 @@ impl super::Application {
                                 settings,
                                 service: self.service.as_mut(),
                                 achievement: mindustry::service::AchievementContext {
-                                    console_shown: self.ui.menu.console_shown,
+                                    console_shown: self.ui.menu.console_shown(),
                                     username: &self.os_username,
                                 },
                                 regions: Some(&regions),
@@ -1192,23 +1244,8 @@ impl super::Application {
                     self.ui.loading.set_button(move || cancel.set(true));
                 }
                 NetEvent::ConnectPacket { connection, packet } => {
-                    let mods = self.mods.mod_strings();
-                    let version = self.version.clone();
-                    if let Some(player) = self.with_simulation(|logic, services| {
-                        NetServer::receive_connect_packet(
-                            logic,
-                            services,
-                            connection,
-                            packet,
-                            &version,
-                            &mods,
-                        )
-                    })? {
-                        self.send_network_world(connection, WorldRequest::Initial)?;
-                        self.update_platform_presence();
-                        self.with_simulation(|logic, services| {
-                            NetServer::player_connect(logic, services, player)
-                        })?;
+                    if let Err(error) = self.receive_connect_packet(connection, packet) {
+                        self.net.handle_server_error(connection, &error)?;
                     }
                 }
                 NetEvent::Rpc {
@@ -1216,21 +1253,13 @@ impl super::Application {
                     packet,
                 } => {
                     if let Err(error) = self.receive_server_rpc(connection, packet) {
-                        let validation = Net::is_validation_error(&error);
                         self.net.handle_server_error(connection, &error)?;
-                        if !validation {
-                            crate::native_log::error!("[NetServer] Error reading packet from {connection}: {error}");
-                        }
                     }
                 }
                 NetEvent::Rpc {
                     connection: None,
                     packet,
-                } => {
-                    self.with_network_client(|client, logic, net, context| {
-                        receive_client_rpc(client, logic, net, packet, context)
-                    })?;
-                }
+                } => self.receive_client_packet(packet)?,
                 NetEvent::StreamBegin { begin, incremental } => {
                     if matches!(
                         begin.type_id as u8,
@@ -1248,7 +1277,7 @@ impl super::Application {
                         self.ui.loading.set_text(self.ui.bundle.format(key, &[&size]));
                         if let Some(stream) = incremental {
                             crate::native_log::info!("Receiving asset data: {size}");
-                            self.net_client.begin_asset_stream(stream)?;
+                            self.net_client.begin_asset_stream(stream, &self.asset_cache)?;
                         }
                     }
                 }
@@ -1286,7 +1315,7 @@ impl super::Application {
                 NetEvent::ProtocolError { error, .. } => return Err(error),
             }
         }
-        match self.net_client.poll_assets(&mut self.asset_cache) {
+        match self.net_client.poll_assets() {
             Ok(Some(packet)) => self.post_client_call(packet),
             Ok(None) => {}
             Err(error) => {
@@ -1295,12 +1324,9 @@ impl super::Application {
                 return Ok(());
             }
         }
-        let chat = &mut self.ui.chat;
-        let audio = &mut self.audio;
-        self.net_server
-            .update_client_commands(&mut self.net, &self.logic, |message| {
-                present_command(chat, audio.as_mut(), message)
-            })?;
+        for message in self.net_server.drain_announcements() {
+            present_command(&mut self.ui.chat, self.audio.as_mut(), message);
+        }
         // Both snapshot paths use the same getSyncedPlans result, including
         // mobile placements which the local builder has not yet confirmed.
         let plans = self.synced_preview_plans();
@@ -1390,10 +1416,16 @@ impl super::Application {
         result
     }
 
+    fn receive_client_packet(&mut self, packet: RpcPacket) -> io::Result<()> {
+        self.with_network_client(|client, logic, net, context| {
+            receive_client_rpc(client, logic, net, packet, context)
+        })
+    }
+
     fn receive_network_stream(&mut self, stream: Streamable) -> io::Result<()> {
         match stream.type_id as u8 {
             PACKET_ID_WORLD_STREAM => {
-                let confirm = self.with_network_client(|client, logic, net, context| {
+                self.with_network_client(|client, logic, net, context| {
                     client.receive_world(
                         net,
                         logic,
@@ -1405,24 +1437,27 @@ impl super::Application {
                         |client, logic, net, context| {
                             context.with_services(client, logic, net, |logic, services| {
                                 logic.set_state(mindustry::game::State::Playing, services)
-                            })?;
-                            context.ui.join.connected();
-                            Ok(())
+                            })
                         },
-                        receive_client_rpc,
                     )
                 })?;
-                // A queued high-level call may have kicked or redirected the
-                // client during setClientLoaded's synchronous packet delivery.
-                if !self.net.client() {
-                    return Ok(());
+                self.ui.join.connected();
+                // setClientLoaded replays through the ordinary receiver. Finish
+                // menu events and their replies before handling the next packet.
+                for event in self.net.set_client_loaded(true) {
+                    let NetEvent::Rpc { packet, .. } = event else {
+                        unreachable!("Client loading queue only holds generated RPCs");
+                    };
+                    self.receive_client_packet(packet)?;
                 }
-                self.post_client_call(confirm);
+                self.post_client_call(RpcPacket::new(RpcId::ConnectConfirm, |_| Ok(()))?);
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 self.run_native_after(40.0, Self::refresh_presence);
                 self.post_native(|app| {
                     app.ui.loading.hide();
                     Ok(())
                 });
+                self.net_client.received_snapshot();
                 // Control positioned the camera at WorldLoadEvent. Queued
                 // setCameraPosition calls delivered above now own its position.
                 self.native
@@ -1530,6 +1565,7 @@ impl super::Application {
         }
         self.net_client.finish_disconnected();
         self.reset_logic().map_err(io::Error::other)?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.update_platform_presence();
         self.ui.placement.reset();
         let player = self.logic.players.player_mut(self.local_player_id);
@@ -1624,6 +1660,26 @@ impl super::Application {
             .unwrap()
             .player
             .map(|id| self.logic.players.player(id).reference.clone())
+    }
+
+    fn receive_connect_packet(
+        &mut self,
+        connection: ConnectionId,
+        packet: ConnectPacketRef,
+    ) -> io::Result<()> {
+        let mods = self.mods.mod_strings();
+        let version = self.version.clone();
+        if let Some(player) = self.with_simulation(|logic, services| {
+            NetServer::receive_connect_packet(logic, services, connection, packet, &version, &mods)
+        })? {
+            self.send_network_world(connection, WorldRequest::Initial)?;
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            self.update_platform_presence();
+            self.with_simulation(|logic, services| {
+                NetServer::player_connect(logic, services, player)
+            })?;
+        }
+        Ok(())
     }
 
     fn receive_server_rpc(
@@ -1880,7 +1936,7 @@ impl super::Application {
 
     fn receive_chat_message(&mut self, actor: EntityId, message: Option<&str>) -> io::Result<()> {
         let mut context = DesktopServerChatContext {
-            console_shown: self.ui.menu.console_shown,
+            console_shown: self.ui.menu.console_shown(),
             registry: &self.content,
             cache: &self.asset_cache,
             chunks: &mut self.custom_chunks,
@@ -1958,11 +2014,10 @@ impl super::Application {
                     context.audio.as_deref_mut(),
                     logic,
                     Some(message.formatted.clone()),
-                    Some(message.message.clone()),
-                    Some(message.sender),
-                    true,
+                    Some(&message.message),
+                    Some(&message.sender),
                 );
-                context.fire_chat(net, logic, message.sender, &message.message, settings)
+                context.fire_chat(net, logic, &message.sender, &message.message, settings)
             },
         )?;
         Ok(())
@@ -2080,27 +2135,23 @@ fn present_chat(
     audio: Option<&mut NativeAudio>,
     logic: &mut Logic,
     formatted: Option<String>,
-    raw: Option<String>,
-    sender: Option<EntityId>,
-    play_sound: bool,
+    raw: Option<&str>,
+    sender: Option<&EntityHandle>,
 ) {
     if let Some(message) = formatted {
         chat.add_message(message);
     }
-    if play_sound {
-        if let Some(audio) = audio {
-            audio.play_ui("uiChat");
-        }
+    if let Some(audio) = audio {
+        audio.borrow_mut().play_ui("uiChat");
     }
     if let (Some(sender), Some(raw)) = (sender, raw) {
-        if let Some(player) = logic.players.players.get_mut(&sender) {
-            player.last_text = raw;
-            player.text_fade_time = 1.0;
-        }
+        let player = logic.players.resolve_handle_mut(sender);
+        player.last_text = raw.to_owned();
+        player.text_fade_time = 1.0;
     }
 }
 
-fn present_command(
+pub(super) fn present_command(
     chat: &mut mindustry::ui::fragments::chat_fragment::ChatFragment,
     audio: Option<&mut NativeAudio>,
     message: mindustry::net::client_commands::LocalCommandMessage,
@@ -2110,7 +2161,7 @@ fn present_command(
     chat.add_message(message.formatted);
     if message.play_sound {
         if let Some(audio) = audio {
-            audio.play_ui("uiChat");
+            audio.borrow_mut().play_ui("uiChat");
         }
     }
 }
@@ -2261,19 +2312,19 @@ fn receive_location_ping(
 }
 
 // Source: TypeIO.readBulletType, ContentLoader.getByID, BulletType.createBullet
-fn read_create_bullet(packet: &RpcPacket, combat: &CombatWorld) -> io::Result<Option<BulletSpawn>> {
+fn read_create_bullet(packet: &RpcPacket, combat: &CombatWorld) -> io::Result<Option<CreateBullet>> {
     packet.read(|input| {
         let id = input.read_i16()?;
-        let mut spawn = BulletSpawn::new(
+        let spawn = CreateBullet::new(
             id,
             input.read_u8()?,
             input.read_f32()?,
             input.read_f32()?,
             input.read_f32()?,
+            input.read_f32()?,
+            input.read_f32()?,
+            input.read_f32()?,
         );
-        spawn.damage = input.read_f32()?;
-        spawn.velocity_scale = input.read_f32()?;
-        spawn.lifetime_scale = input.read_f32()?;
         // Generated handled() reads all arguments before the null-type return.
         // Bullets are unnamed content; their live ordinals belong to CombatWorld.
         Ok(combat.bullet_types.get(id as usize).map(|_| spawn))
@@ -2712,6 +2763,8 @@ fn receive_client_rpc(
                     spawn,
                     &mut mindustry::entities::UnitCombatAccess::new(units),
                     frame,
+                    None,
+                    None,
                 )
             })?;
         }
@@ -2966,7 +3019,7 @@ fn receive_client_rpc(
                 Ok((
                     type_io::read_string(input)?,
                     type_io::read_string(input)?,
-                    read_player(input, logic)?,
+                    read_player_handle(input, logic)?,
                 ))
             })?;
             context.message(client, logic, net, formatted, raw, sender)?;
@@ -3211,14 +3264,15 @@ mod tests {
 
     #[test]
     fn create_bullet_resolves_live_types_and_preserves_wire_fields() -> io::Result<()> {
+        use mindustry::entities::bullet::BulletDefinition;
         let mut combat = CombatWorld::default();
-        combat.register_type(Default::default());
+        combat.allocate_definition(BulletDefinition::Base(Default::default()));
         for id in [i16::MIN, -2, -1, 1, i16::MAX] {
             assert!(read_create_bullet(&create_bullet_packet(id)?, &combat)?.is_none());
         }
         let first = read_create_bullet(&create_bullet_packet(0)?, &combat)?.unwrap();
         assert_eq!(first.bullet_type, 0);
-        combat.register_type(Default::default());
+        combat.allocate_definition(BulletDefinition::Base(Default::default()));
         let spawn = read_create_bullet(&create_bullet_packet(1)?, &combat)?.unwrap();
         assert_eq!((spawn.bullet_type, spawn.team), (1, 201));
         assert_eq!((spawn.position.x, spawn.position.y), (12.5, -34.0));

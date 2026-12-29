@@ -200,7 +200,7 @@ impl super::Application {
             &event,
             self.input.pointer,
             self.ui.menu.platform.mobile,
-            &mut self.desktop_input.handler.block,
+            &mut self.desktop_input.handler.block_mut(),
             &mut self.logic.world,
             &mut self.ui.settings.settings,
             self.native.as_ref().unwrap().renderer.font_metrics(),
@@ -210,6 +210,7 @@ impl super::Application {
             Some(EditorBlockAction::Team(team)) => self.submit_editor_team(team)?,
             Some(EditorBlockAction::Favorite(added)) => {
                 if let Some(audio) = &mut self.audio {
+                    let audio = &mut *audio.borrow_mut();
                     let (volume, pitch) = if added { (0.6, 2.0) } else { (0.35, 0.67) };
                     audio.play_sound(
                         audio.sound_id("uiFavorite"),
@@ -234,7 +235,7 @@ impl super::Application {
         let mobile_controls = self.mobile_input.as_ref().map(|mobile| {
             let input = &mobile.input;
             (input.has_schematic(handler), input.show_cancel(
-                handler, player, &self.logic.world, &self.logic.units, self.ui.menu.console_shown,
+                handler, player, &self.logic.world, &self.logic.units, self.ui.menu.console_shown(),
             ))
         });
         let renderer = &self.native.as_ref().unwrap().renderer;
@@ -243,7 +244,7 @@ impl super::Application {
             &self.logic.world,
             self.logic.state.rules.planet,
             player.team,
-            handler.block.as_ref(),
+            handler.block().as_ref(),
             self.input.pointer,
             mobile_controls,
             &self.ui.settings.settings,

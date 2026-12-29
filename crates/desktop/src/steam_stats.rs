@@ -8,15 +8,21 @@
 use super::{Application, native_log};
 use libloading::Library;
 use mindustry::{
-    arc::settings::SettingValue,
-    core::simulation_events::ActiveGameService,
-    service::{AchievementContext, GameService, event_registration},
+    arc::{events::EventListener, settings::SettingValue},
+    content::{Blocks, Items, Planets, SectorPresets, runtime_context::unlockable_content_value},
+    core::simulation_events::{ActiveGameService, SimulationEvents},
+    ctype::ContentType,
+    game::event_type::{ResearchEvent, SectorLaunchLoadoutEvent, Trigger, UnlockEvent},
+    service::{
+        Achievement, AchievementContext, GameService, building_achievements, event_registration,
+    },
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     error::Error,
     ffi::{CStr, CString, c_char, c_void},
     rc::Rc,
+    sync::Arc,
 };
 
 const APP_ID: u32 = 1_127_400;
@@ -33,15 +39,20 @@ struct CallbackMsg {
 
 type Interface = *mut c_void;
 type AchievementFn = unsafe extern "C" fn(Interface, *const c_char) -> bool;
+type SteamCallback = Box<dyn Fn(&Steam, i32, &[u8])>;
 
-struct SteamApi {
-    // Function pointers and Steam interfaces are valid until SteamAPI_Shutdown.
-    _library: Library,
+/// Native network workers hold this lease until they have stopped using the SDK.
+pub(super) struct SteamLifetime {
+    library: Library,
     shutdown: unsafe extern "C" fn(),
+}
+struct SteamApi {
+    lifetime: Arc<SteamLifetime>,
     running: unsafe extern "C" fn() -> bool,
     run_frame: unsafe extern "C" fn(i32),
     next_callback: unsafe extern "C" fn(i32, *mut CallbackMsg) -> bool,
     free_callback: unsafe extern "C" fn(i32),
+    get_call_result: unsafe extern "C" fn(i32, u64, *mut c_void, i32, i32, *mut bool) -> bool,
     pipe: i32,
     stats: Interface,
     get_stat: unsafe extern "C" fn(Interface, *const c_char, *mut i32) -> bool,
@@ -92,6 +103,7 @@ impl SteamApi {
             let run_frame = *library.get(b"SteamAPI_ManualDispatch_RunFrame")?;
             let next_callback = *library.get(b"SteamAPI_ManualDispatch_GetNextCallback")?;
             let free_callback = *library.get(b"SteamAPI_ManualDispatch_FreeLastCallback")?;
+            let get_call_result = *library.get(b"SteamAPI_ManualDispatch_GetAPICallResult")?;
             let get_stat = *library.get(b"SteamAPI_ISteamUserStats_GetStatInt32")?;
             let set_stat = *library.get(b"SteamAPI_ISteamUserStats_SetStatInt32")?;
             let get_achievement = *library.get(b"SteamAPI_ISteamUserStats_GetAchievement")?;
@@ -118,12 +130,12 @@ impl SteamApi {
             }
             dispatch();
             Ok(Some(Self {
-                _library: library,
-                shutdown,
+                lifetime: Arc::new(SteamLifetime { library, shutdown }),
                 running,
                 run_frame,
                 next_callback,
                 free_callback,
+                get_call_result,
                 pipe: pipe(),
                 stats: stats(),
                 get_stat,
@@ -142,7 +154,7 @@ impl SteamApi {
         }
     }
 
-    fn callbacks(&self) {
+    fn callbacks(&self, steam: &Steam) {
         // SAFETY: the current pipe owns the callback payload until FreeLastCallback.
         // UserStatsStored_t begins with a 64-bit game ID followed by EResult.
         unsafe {
@@ -164,13 +176,21 @@ impl SteamApi {
                         self.updated.set(false);
                     }
                 }
+                let data = if message.size == 0 {
+                    &[]
+                } else {
+                    std::slice::from_raw_parts(message.data, message.size as usize)
+                };
+                for listener in steam.callbacks.borrow().iter() {
+                    listener(steam, message.id, data);
+                }
                 (self.free_callback)(self.pipe);
             }
         }
     }
 }
 
-impl Drop for SteamApi {
+impl Drop for SteamLifetime {
     fn drop(&mut self) {
         // This object exists only after successful initialization. The library
         // remains loaded for the duration of shutdown.
@@ -224,6 +244,7 @@ impl GameService for SStats {
 pub(super) struct Steam {
     api: Option<Rc<SteamApi>>,
     error: Option<String>,
+    callbacks: RefCell<Vec<SteamCallback>>,
 }
 
 impl Steam {
@@ -231,6 +252,7 @@ impl Steam {
         let mut client = Self {
             api: None,
             error: None,
+            callbacks: RefCell::new(Vec::new()),
         };
         if steam_edition {
             match SteamApi::start() {
@@ -248,16 +270,52 @@ impl Steam {
         self.api.is_some()
     }
 
+    pub(super) fn library(&self) -> Option<&Library> {
+        self.api.as_ref().map(|api| &api.lifetime.library)
+    }
+
+    pub(super) fn lifetime(&self) -> Option<Arc<SteamLifetime>> {
+        self.api.as_ref().map(|api| Arc::clone(&api.lifetime))
+    }
+
+    pub(super) fn add_callback(&self, handler: impl Fn(&Steam, i32, &[u8]) + 'static) {
+        self.callbacks.borrow_mut().push(Box::new(handler));
+    }
+
+    /// # Safety
+    /// Called during SteamAPICallCompleted_t dispatch. T must be the SDK ABI
+    /// structure corresponding to callback_id, with the platform's SDK packing.
+    pub(super) unsafe fn call_result<T>(&self, api_call: u64, callback_id: i32) -> Option<T> {
+        let api = self.api.as_ref().unwrap();
+        let mut result = std::mem::MaybeUninit::<T>::uninit();
+        let mut failed = false;
+        unsafe {
+            ((api.get_call_result)(
+                api.pipe,
+                api_call,
+                result.as_mut_ptr().cast(),
+                std::mem::size_of::<T>() as i32,
+                callback_id,
+                &mut failed,
+            ) && !failed)
+                .then(|| result.assume_init())
+        }
+    }
+
+    pub(super) fn user_id(&self) -> Option<u64> {
+        self.api
+            .as_ref()
+            .map(|api| unsafe { (api.get_id)(api.user) })
+    }
+
     pub(super) fn uuid(&self) -> Option<String> {
-        self.api.as_ref().map(|api| {
-            let steam_id = unsafe { (api.get_id)(api.user) };
-            mindustry::service::random_uuid::steam_uuid(steam_id as i32)
-        })
+        self.user_id()
+            .map(|id| mindustry::service::random_uuid::steam_uuid(id as i32))
     }
 
     pub(super) fn update(&self) {
         if let Some(api) = &self.api {
-            api.callbacks();
+            api.callbacks(self);
         }
     }
 }
@@ -295,6 +353,7 @@ impl Application {
         let name = unsafe { CStr::from_ptr((api.persona_name)(api.friends)) }
             .to_string_lossy()
             .into_owned();
+        self.ui.editor.steam_player_name = Some(name.clone());
         self.ui
             .settings
             .settings
@@ -311,6 +370,7 @@ impl Application {
             Box::new(SStats(Rc::clone(api))),
             &self.ui.settings.settings,
         ));
+        self.register_steam_achievements();
         event_registration::init(&self.simulation_events, true);
         let timer = self.logic.world.app_tasks.timer();
         let interval = ActiveGameService::UPDATE_INTERVAL_SECONDS;
@@ -323,7 +383,7 @@ impl Application {
                     &app.logic.units,
                     player.team,
                     &AchievementContext {
-                        console_shown: app.ui.menu.console_shown,
+                        console_shown: app.ui.menu.console_shown(),
                         username: &app.os_username,
                     },
                 );
@@ -345,5 +405,189 @@ impl Application {
             STAT_SAVE_PERIOD,
             -1,
         );
+    }
+
+    fn register_steam_achievements(&mut self) {
+        let service = self.service.as_mut().unwrap();
+        let context = AchievementContext {
+            console_shown: self.ui.menu.console_shown(),
+            username: &self.os_username,
+        };
+        let world = &self.logic.world;
+        let state = &self.logic.state;
+        let client = self.net.client();
+        building_achievements::register(&self.simulation_events, world, service, &context);
+        for (item, achievement) in [
+            (Items::THORIUM, Achievement::ObtainThorium),
+            (Items::TITANIUM, Achievement::ObtainTitanium),
+        ] {
+            if world.items[item as usize].unlocked_rules(client, &state.rules.researched) {
+                service.complete(achievement, &context);
+            }
+        }
+        for (id, achievement) in [
+            (SectorPresets::ORIGIN, Achievement::CompleteErekir),
+            (
+                SectorPresets::PLANETARY_TERMINAL,
+                Achievement::CompleteSerpulo,
+            ),
+        ] {
+            let key = self.sector_presets.all[id as usize].sector.unwrap();
+            if self.planets.all[key.planet as usize].sectors[key.id as usize]
+                .is_captured(state, client)
+            {
+                service.complete(achievement, &context);
+            }
+        }
+        if !self.mods.mods.is_empty() {
+            service.complete(Achievement::InstallMod, &context);
+        }
+        let router = self
+            .native
+            .as_ref()
+            .unwrap()
+            .renderer
+            .content_icons()
+            .unicode_str("router");
+        if self.ui.bundle.get("ok") == Some(router.repeat(2).as_str()) {
+            service.complete(Achievement::RouterLanguage, &context);
+        }
+        if self.planets.all[Planets::SERPULO as usize]
+            .sectors
+            .iter()
+            .all(|sector| sector.is_captured(state, client))
+        {
+            service.complete(Achievement::CaptureAllSectors, &context);
+        }
+
+        let check_loadout = self.native_app_tasks.repeating(|app| {
+            let player = app.logic.players.player(app.local_player_id);
+            if app.logic.state.is_campaign()
+                && player
+                    .core(&app.logic.state, &app.logic.world, &app.logic.units)
+                    .is_some_and(|core| core.items.as_ref().unwrap().total() >= 10_000)
+            {
+                app.service.as_mut().unwrap().complete(
+                    Achievement::Drop10kitems,
+                    &AchievementContext {
+                        console_shown: app.ui.menu.console_shown(),
+                        username: &app.os_username,
+                    },
+                );
+            }
+            Ok(())
+        });
+        self.simulation_events
+            .run(Trigger::NewGame, move |_, context| {
+                context.world.app_tasks.post(check_loadout.clone());
+                Ok(())
+            });
+        let defaults = self.loadouts.all();
+        self.simulation_events.on(
+            &EventListener::<SimulationEvents, SectorLaunchLoadoutEvent>::new(
+                move |_, context, event| {
+                    if event.sector.planet == Planets::SERPULO
+                        && !defaults
+                            .iter()
+                            .any(|schematic| Rc::ptr_eq(schematic, &event.loadout))
+                    {
+                        context
+                            .service
+                            .as_deref_mut()
+                            .unwrap()
+                            .complete(Achievement::LaunchCoreSchematic, &context.achievement);
+                    }
+                    Ok(())
+                },
+            ),
+        );
+        let restore = self.native_app_tasks.repeating(|app| {
+            app.post_native(|app| {
+                app.service.as_mut().unwrap().save_loaded(
+                    &app.logic.state,
+                    &app.logic.units,
+                    &mut app.ui.settings.settings,
+                    &AchievementContext {
+                        console_shown: app.ui.menu.console_shown(),
+                        username: &app.os_username,
+                    },
+                )
+            });
+            Ok(())
+        });
+        self.campaign_events
+            .save_load
+            .push(Box::new(move |logic, _| {
+                logic.world.app_tasks.post(restore.clone());
+                Ok(())
+            }));
+
+        // As with Control's auto-unlock listener, read the live tech tree on
+        // the main queue, after the source event releases its world borrows.
+        let check = self.native_app_tasks.repeating(|app| {
+            app.check_steam_research();
+            Ok(())
+        });
+        let research = check.clone();
+        self.simulation_events
+            .on(&EventListener::<SimulationEvents, ResearchEvent>::new(
+                move |_, context, _| {
+                    context.world.app_tasks.post(research.clone());
+                    Ok(())
+                },
+            ));
+        self.simulation_events
+            .on(&EventListener::<SimulationEvents, UnlockEvent>::new(
+                move |_, context, _| {
+                    context.world.app_tasks.post(check.clone());
+                    Ok(())
+                },
+            ));
+        self.check_steam_research();
+    }
+
+    fn check_steam_research(&mut self) {
+        let service = self.service.as_mut().unwrap();
+        let context = AchievementContext {
+            console_shown: self.ui.menu.console_shown(),
+            username: &self.os_username,
+        };
+        let world = &self.logic.world;
+        let client = self.net.client();
+        let researched = &self.logic.state.rules.researched;
+        if world
+            .block(Blocks::ROUTER)
+            .unlocked_rules(client, researched)
+        {
+            service.complete(Achievement::ResearchRouter, &context);
+        }
+        if self.tech_tree.all.iter().all(|&id| {
+            let content = &self.tech_tree.get(id).content;
+            let key = content.key();
+            if key.content_type == ContentType::Team {
+                self.content
+                    .team_entry_ref(key.id)
+                    .unlockable
+                    .unlocked_rules(client, researched)
+            } else {
+                unlockable_content_value(
+                    world,
+                    &self.logic.units,
+                    &self.logic.weather.definitions,
+                    &self.planets,
+                    &self.sector_presets,
+                    content,
+                )
+                .unlocked_rules(client, researched)
+            }
+        }) {
+            service.complete(Achievement::ResearchAll, &context);
+        }
+        if world
+            .block(Blocks::MICRO_PROCESSOR)
+            .unlocked_rules(client, researched)
+        {
+            service.complete(Achievement::ResearchLogic, &context);
+        }
     }
 }

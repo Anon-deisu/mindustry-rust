@@ -19,20 +19,19 @@ impl Default for BundleAsset {
 }
 
 impl BundleAsset {
-    pub fn try_load_cache(&mut self, cache: &DataAssetCache) -> io::Result<()> {
+    pub fn try_load_cache(&mut self, cache: &DataAssetCache) {
         if self.cached_bundle.is_some() {
-            return Ok(());
+            return;
         }
-        self.cached_bundle = Some(Bundle::default());
+        let bundle = self.cached_bundle.insert(Bundle::default());
         if let Some(file) = self.base.cache_file(cache) {
-            let bytes = fs::read(file)?;
-            self.cached_bundle
-                .as_mut()
-                .unwrap()
-                .overlay(&String::from_utf8_lossy(&bytes))
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            let result = fs::read(file)
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| bundle.overlay(&String::from_utf8_lossy(&bytes)));
+            if let Err(error) = result {
+                crate::arc::util::log::error!("{error}");
+            }
         }
-        Ok(())
     }
 
     pub fn update_data(&mut self, bytes: &[u8], cache: &mut DataAssetCache) -> io::Result<()> {

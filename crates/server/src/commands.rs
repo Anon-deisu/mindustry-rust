@@ -2,13 +2,24 @@
 // Source: Arc/arc-core/src/arc/util/Strings.java (capitalize, levenshtein)
 // Source: Arc/arc-core/src/arc/util/CommandHandler.java (7445105cd2683daf5b9ac7033ebb07265d3e814d)
 // Command registration order and usage strings are preserved from upstream.
-#[derive(Clone, Copy, Debug)]
-pub struct Command {
-    pub name: &'static str,
-    pub parameters: &'static str,
-    pub description: &'static str,
+use mindustry::{
+    arc::util::command_handler::{Command as RegisteredCommand, CommandHandler},
+    modding::java_mod::CallbackId,
+};
+
+#[derive(Clone, Copy)]
+pub enum Runner {
+    Builtin(&'static str),
+    Plugin(CallbackId),
 }
-pub const COMMANDS: &[Command] = &[
+
+#[derive(Clone, Copy, Debug)]
+struct Command {
+    name: &'static str,
+    parameters: &'static str,
+    description: &'static str,
+}
+const COMMANDS: &[Command] = &[
     Command {
         name: "help",
         parameters: "[command]",
@@ -226,32 +237,55 @@ pub const COMMANDS: &[Command] = &[
     },
 ];
 
-pub fn handler() -> mindustry::arc::util::command_handler::CommandHandler<&'static str> {
-    let mut handler = mindustry::arc::util::command_handler::CommandHandler::new("");
+pub fn handler() -> CommandHandler<Runner> {
+    let mut handler = CommandHandler::new("");
     for command in COMMANDS {
         handler
             .register(
                 command.name,
                 command.parameters,
                 command.description,
-                command.name,
+                Runner::Builtin(command.name),
             )
             .expect("ServerControl's source command parameter declarations are valid");
     }
     handler
 }
 
-pub fn closest(name: &str) -> Option<&'static Command> {
+pub fn closest<'a, R>(handler: &'a CommandHandler<R>, name: &str) -> Option<&'a str> {
     let mut result = None;
     let mut minimum = 3;
-    for command in COMMANDS {
-        let distance = levenshtein(name, command.name);
+    for command in handler.get_command_list() {
+        let distance = levenshtein(name, &command.text);
         if distance < minimum {
             minimum = distance;
-            result = Some(command);
+            result = Some(command.text.as_str());
         }
     }
-    result.filter(|command| command.name != "yes")
+    result.filter(|command| *command != "yes")
+}
+
+pub fn help<R>(handler: &CommandHandler<R>, name: Option<&str>) -> std::io::Result<Vec<String>> {
+    let commands = handler.get_command_list();
+    let usage = |command: &RegisteredCommand<R>| {
+        let spacer = if command.param_text.is_empty() { "" } else { " &lc&fi" };
+        format!(
+            "  &b&lb {}{spacer}{}&fr - &lw{}",
+            command.text,
+            command.param_text,
+            command.description,
+        )
+    };
+    if let Some(name) = name {
+        let command = commands.into_iter()
+            .find(|command| command.text.eq_ignore_ascii_case(name))
+            .ok_or_else(|| std::io::Error::other(format!("Command {name} not found!")))?;
+        Ok(vec![format!("{}:", command.text), usage(command)])
+    } else {
+        let mut lines = vec!["Commands:".into()];
+        lines.extend(commands.into_iter().map(usage));
+        Ok(lines)
+    }
 }
 
 pub use mindustry::arc::util::strings::capitalize;

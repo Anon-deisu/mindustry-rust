@@ -40,7 +40,7 @@ pub struct PlacementPick {
 impl PlacementPick {
     pub fn apply(self, world: &mut crate::core::World, handler: &mut InputHandler) {
         world.resolve_block_mut(&self.block).last_config = self.config;
-        handler.block = Some(self.block);
+        *handler.block_mut() = Some(self.block);
         if let Some(rotation) = self.rotation {
             handler.rotation = rotation;
         }
@@ -144,6 +144,10 @@ struct CommandPanel {
     height: f32,
     divider: Option<f32>,
     pressed: Option<PlacementCommand>,
+    focus: Option<(Key, PlacementCommand)>,
+    shortcuts: Vec<(Binding, PlacementCommand)>,
+    active_stances: Vec<bool>,
+    desktop: bool,
     tooltips: std::collections::HashMap<PlacementCommand, Tooltip>,
 }
 impl CommandPanel {
@@ -153,6 +157,8 @@ impl CommandPanel {
 
         self.cells.clear();
         self.divider = None;
+        self.shortcuts.clear();
+        self.active_stances.clear();
         let selected = handler.command_units.borrow();
         if selected.is_empty() {
             self.height = 74.0;
@@ -165,7 +171,7 @@ impl CommandPanel {
         let mut commands = Vec::new();
         let mut stances = Vec::new();
         let mut active_commands = vec![false; world.unit_commands.len()];
-        let mut active_stances = vec![false; world.unit_stances.all.len()];
+        let mut stance_bits = None;
         let mut available = Vec::new();
         for reference in selected.iter() {
             let unit = units.resolve_ref(world, reference, None);
@@ -173,6 +179,9 @@ impl CommandPanel {
             if let Some(ControllerState::Command(ai)) = units.controller_ref(world, reference) {
                 let command = ai.current_command() as usize;
                 active_commands[command] = true;
+                // Both Java Bits sets are allocated for all unit stances.
+                // set(Bits) replaces the whole set, including unset high IDs.
+                stance_bits = Some(&ai.stances);
                 available.clear();
                 units.unit_type(unit.type_id).get_unit_stances(
                     unit,
@@ -184,7 +193,6 @@ impl CommandPanel {
                     if !stances.contains(&stance) {
                         stances.push(stance);
                     }
-                    active_stances[stance as usize] |= ai.stances.get(stance);
                 }
             }
         }
@@ -196,6 +204,21 @@ impl CommandPanel {
                 }
             }
         }
+        // Keybinds apply even if the only available command or stance is
+        // hidden by the original size > 1 button-row condition.
+        for &id in &stances {
+            if let Some(binding) = world.unit_stances.all[id as usize].keybind {
+                self.shortcuts.push((binding, PlacementCommand::Stance(id)));
+            }
+        }
+        for &id in &commands {
+            if let Some(binding) = world.unit_commands[id as usize].keybind {
+                self.shortcuts.push((binding, PlacementCommand::Command(id)));
+            }
+        }
+        let active_stances: Vec<_> = (0..world.unit_stances.all.len())
+            .map(|id| stance_bits.is_some_and(|bits| bits.get(id as ContentId)))
+            .collect();
         let mut bottom = 4.0;
         if stances.len() > 1 {
             bottom = self.add_buttons(&stances, PlacementCommand::Stance, &active_stances, bottom);
@@ -227,6 +250,7 @@ impl CommandPanel {
             });
         }
         self.height = bottom + rows as f32 * 40.0 + 34.0;
+        self.active_stances = active_stances;
     }
     fn add_buttons(
         &mut self,
@@ -259,6 +283,7 @@ impl CommandPanel {
         logic: &Logic,
         bundle: &Bundle,
         styles: &Styles,
+        pointer: [f32; 2],
     ) {
         let cx = frame.x + frame.width * 0.5;
         let top = frame.y + frame.height;
@@ -300,12 +325,14 @@ impl CommandPanel {
         }
         for cell in &self.cells {
             let bounds = cell.screen_bounds(frame, scale);
-            let pressed = self.pressed == Some(cell.action);
+            let hovered = self.desktop && bounds.contains(pointer[0], pointer[1]);
+            let pressed = self.pressed == Some(cell.action)
+                || hovered && self.focus.is_some_and(|(_, action)| action == cell.action);
             let icon = match cell.action {
                 PlacementCommand::Unit(id) => {
                     let icon = logic.units.unit_type(id).ui_icon.as_ref().unwrap();
                     let fit = (bounds.width / icon.width).min(bounds.height / icon.height);
-                    list.color = if pressed {
+                    list.color = if hovered || pressed {
                         crate::arc::graphics::Color::LIGHT_GRAY
                     } else {
                         WHITE
@@ -338,6 +365,8 @@ impl CommandPanel {
                 "down"
             } else if cell.checked {
                 "checked"
+            } else if hovered {
+                "over"
             } else {
                 "up"
             };
@@ -450,8 +479,9 @@ impl PlacementFragment {
         self.mobile_input = mobile_input;
         self.shown = shown;
         self.set_margins(platform);
-        if shown && platform.mobile && handler.command_mode {
+        if shown && handler.command_mode {
             let panel = self.command_panel.get_or_insert_with(CommandPanel::default);
+            panel.desktop = !platform.mobile;
             panel.pressed = pressed;
             panel.update(handler, logic);
         } else {
@@ -475,6 +505,48 @@ impl PlacementFragment {
     pub fn command_panel_contains(&self, point: [f32; 2]) -> bool {
         self.command_panel.is_some() && self.frame().contains(point[0], point[1])
     }
+    pub fn command_button_at(&self, button: Key, point: [f32; 2]) -> Option<PlacementCommand> {
+        self.command_at(point).filter(|action| {
+            button == Key::MouseLeft
+                || button == Key::MouseRight && matches!(action, PlacementCommand::Unit(_))
+        })
+    }
+    pub fn command_click(
+        &mut self,
+        event: &UiInput,
+        point: [f32; 2],
+    ) -> Option<(PlacementCommand, bool)> {
+        let (button, down) = match event {
+            UiInput::PointerDown => (Key::MouseLeft, true),
+            UiInput::PointerUp => (Key::MouseLeft, false),
+            UiInput::PointerRightDown => (Key::MouseRight, true),
+            UiInput::PointerRightUp => (Key::MouseRight, false),
+            _ => return None,
+        };
+        let target = self.command_button_at(button, point);
+        let panel = self.command_panel.as_mut()?;
+        if down {
+            panel.focus = target.map(|action| (button, action));
+            return None;
+        }
+        let (pressed, action) = panel.focus?;
+        if pressed != button {
+            return None;
+        }
+        panel.focus = None;
+        (target == Some(action)).then_some((action, button == Key::MouseRight))
+    }
+    pub fn command_shortcuts(
+        &self,
+        input: &InputState,
+        bindings: &KeyBindings,
+    ) -> Vec<PlacementCommand> {
+        self.command_panel
+            .iter()
+            .flat_map(|panel| panel.shortcuts.iter())
+            .filter_map(|&(key, command)| input.tap(bindings, key).then_some(command))
+            .collect()
+    }
     pub fn mobile_toolbar_shown(&self) -> bool {
         self.shown && self.mobile_input && self.command_panel.is_none()
     }
@@ -488,17 +560,17 @@ impl PlacementFragment {
         panel.tooltips.retain(|action, _| panel.cells.iter().any(|cell| cell.action == *action));
         let mut targets = Vec::new();
         for cell in &panel.cells {
-            if matches!(cell.action, PlacementCommand::Unit(_)) {
+            if !panel.desktop && matches!(cell.action, PlacementCommand::Unit(_)) {
                 continue;
             }
             let tooltip = panel.tooltips.entry(cell.action).or_insert_with(|| {
                 let text = match cell.action {
                     PlacementCommand::Command(id) => logic.world.unit_commands[id as usize].localized(bundle).to_owned(),
                     PlacementCommand::Stance(id) => logic.world.unit_stances.all[id as usize].localized(bundle, &logic.world.items),
-                    PlacementCommand::Unit(_) => unreachable!(),
+                    PlacementCommand::Unit(id) => logic.units.unit_type(id).localized_name.clone(),
                 };
                 let tooltip = Tooltip::new(text);
-                tooltip.set_allow_mobile(true);
+                tooltip.set_allow_mobile(!matches!(cell.action, PlacementCommand::Unit(_)));
                 tooltip
             });
             targets.push(TooltipTarget {
@@ -509,12 +581,7 @@ impl PlacementFragment {
         targets
     }
     pub fn stance_checked(&self, id: ContentId) -> bool {
-        self.command_panel
-            .as_ref()
-            .unwrap()
-            .cells
-            .iter()
-            .any(|cell| cell.action == PlacementCommand::Stance(id) && cell.checked)
+        self.command_panel.as_ref().unwrap().active_stances[id as usize]
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
@@ -541,6 +608,7 @@ impl PlacementFragment {
         self.scroll_gesture = None;
         if let Some(panel) = &mut self.command_panel {
             panel.pressed = None;
+            panel.focus = None;
         }
     }
     pub fn by_category<U: UnlockContext>(
@@ -1846,7 +1914,7 @@ impl PlacementFragment {
         );
         list.color = WHITE;
         if let Some(panel) = &self.command_panel {
-            panel.draw(list, frame, self.scale, context.logic, bundle, styles);
+            panel.draw(list, frame, self.scale, context.logic, bundle, styles, self.pointer);
             list.reset();
             return;
         }
@@ -2220,13 +2288,13 @@ mod mobile_tests {
         assert_eq!(first[1].tooltip.text(), "hold");
         let hit = [first[1].bounds.x + 1.0, first[1].bounds.y + 1.0];
         assert_eq!(panel.command_at(hit), Some(PlacementCommand::Stance(UnitStance::HOLD_FIRE)));
-        assert!(panel.stance_checked(UnitStance::HOLD_FIRE));
+        assert!(!panel.stance_checked(UnitStance::HOLD_FIRE));
         assert_eq!(panel.command_panel.as_ref().unwrap().cells.last().unwrap().count, 2);
-        handler.command_units.borrow_mut().remove(0);
+        handler.command_units.borrow_mut().remove(1);
         panel.set_mobile_input(true, true, platform, &handler, &logic, None);
         let next = panel.command_tooltip_targets(&logic, &bundle);
         assert!(first[1].tooltip.same_listener(&next[1].tooltip));
-        assert!(!panel.stance_checked(UnitStance::HOLD_FIRE));
+        assert!(panel.stance_checked(UnitStance::HOLD_FIRE));
         assert_eq!(panel.command_panel.as_ref().unwrap().cells.last().unwrap().count, 1);
     }
 }

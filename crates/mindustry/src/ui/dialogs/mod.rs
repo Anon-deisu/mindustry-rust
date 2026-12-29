@@ -49,6 +49,8 @@ pub mod sector_select_dialog;
 pub mod settings_menu_dialog;
 pub mod trace_dialog;
 pub mod weather_dialog;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod workshop_dialog;
 
 pub mod editor_maps_dialog;
 pub mod effect_bounds;

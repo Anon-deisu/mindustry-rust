@@ -4,12 +4,13 @@
 //! Renderer-owned schematic framebuffer cache. Both passes consume the same
 //! command backend as the world and scene; the mask composite uses its quad batch.
 use super::{Region, Renderer, Texture};
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use mindustry::{
     arc::{graphics::Color, math::Mat},
     core::World,
     entities::UnitWorld,
     game::SchematicHandle,
+    ui::dialogs::schematic_preview::SchematicImage,
     graphics::{
         DrawList,
         draw::{RegionSource, TextureRegion},
@@ -30,6 +31,8 @@ struct Framebuffer {
     texture: Texture,
     framebuffer: glow::Framebuffer,
 }
+
+const ERROR_TEXTURE: &str = "schematic-preview-error";
 impl Framebuffer {
     fn new(gl: &glow::Context, size: [u32; 2]) -> Result<Self, Box<dyn Error>> {
         unsafe {
@@ -270,6 +273,7 @@ impl Renderer {
         // The FBO pass writes the uniform directly to identity above. The
         // previous parent pass may have cached another matrix, so force the
         // first command to publish its transform through the normal path.
+        self.transform_cache = None;
         for command in &commands.commands {
             self.command(command)?;
         }
@@ -282,8 +286,32 @@ impl Renderer {
     pub fn set_mobile_schematic_cache(&mut self, mobile: bool) {
         self.schematics.mobile = mobile;
     }
-    pub fn has_schematic_preview(&self, schematic: &SchematicHandle) -> bool {
-        self.schematics.previews.has_preview(schematic)
+
+    /// ClientLauncher loads the repeating texture outside the atlas. Schematics
+    /// owns a distinct error texture; disposing a map preview cannot delete it.
+    pub fn load_schematic_textures(&mut self, assets: &Path) -> Result<(), Box<dyn Error>> {
+        let image = image::open(assets.join(SchematicImage::BACKGROUND))?.into_rgba8();
+        let mut texture =
+            unsafe { super::upload(&self.gl, image.width(), image.height(), image.as_raw())? };
+        texture.fixed_linear = Some(false);
+        self.filter(texture);
+        unsafe {
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
+            for axis in [glow::TEXTURE_WRAP_S, glow::TEXTURE_WRAP_T] {
+                self.gl.tex_parameter_i32(glow::TEXTURE_2D, axis, glow::REPEAT as i32);
+            }
+        }
+        self.textures.insert(PathBuf::from(SchematicImage::BACKGROUND), texture);
+        let image = image::open(assets.join("sprites/error.png"))?.into_rgba8();
+        self.register_nearest_rgba(ERROR_TEXTURE, image.width(), image.height(), image.as_raw())
+    }
+
+    pub fn cached_schematic_preview(&self, schematic: &SchematicHandle) -> Option<TextureRegion> {
+        if self.schematics.previews.errored(schematic) {
+            return Some(RegionSource::region(self, ERROR_TEXTURE));
+        }
+        self.schematics.previews.get(schematic)
+            .map(|buffer| RegionSource::region(self, &buffer.region))
     }
 
     /// Schematics.getPreview: failed previews are logged once for this object,
@@ -295,7 +323,7 @@ impl Renderer {
         units: &UnitWorld,
     ) -> TextureRegion {
         if self.schematics.previews.errored(schematic) {
-            return RegionSource::region(self, "error");
+            return RegionSource::region(self, ERROR_TEXTURE);
         }
         match self.schematic_buffer(schematic, world, units) {
             Ok(region) => region,
@@ -306,7 +334,7 @@ impl Renderer {
                     schematic.borrow().file
                 );
                 self.schematics.previews.mark_errored(Rc::clone(schematic));
-                RegionSource::region(self, "error")
+                RegionSource::region(self, ERROR_TEXTURE)
             }
         }
     }

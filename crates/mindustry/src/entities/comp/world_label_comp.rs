@@ -29,6 +29,7 @@ pub enum WorldLabelParent {
     Bullet(EntityHandle),
     Effect(EntityHandle),
     Decal(EntityHandle),
+    LaunchCore(super::LaunchCore),
     LaunchPayload(EntityHandle),
 }
 
@@ -37,6 +38,7 @@ impl WorldLabelParent {
         match self {
             Self::Sync(entity) => entity.id(),
             Self::Building(entity) => entity.id(),
+            Self::LaunchCore(core) => core.id(),
             Self::Bullet(entity)
             | Self::Effect(entity)
             | Self::Decal(entity)

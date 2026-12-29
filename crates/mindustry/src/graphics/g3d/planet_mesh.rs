@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/graphics/g3d/PlanetMesh.java
+// Source: core/src/mindustry/graphics/g3d/GenericMesh.java
 // Source: core/src/mindustry/graphics/g3d/HexMesh.java
 // Source: core/src/mindustry/graphics/g3d/HexSkyMesh.java
 // Source: core/src/mindustry/graphics/g3d/SunMesh.java
@@ -7,7 +8,10 @@
 // Source: core/src/mindustry/graphics/g3d/MultiMesh.java
 // Source: core/src/mindustry/graphics/g3d/ShaderSphereMesh.java
 // Source: core/src/mindustry/content/Planets.java
-use super::mesh_builder::{HexMesher, MeshData, build_hex, build_planet_grid};
+use super::{
+    camera::{self, IDENTITY, Matrix4, multiply},
+    mesh_builder::{HexMesher, MeshData, build_hex, build_icosphere, build_planet_grid},
+};
 use crate::{
     ContentId,
     arc::{
@@ -30,6 +34,7 @@ pub enum PlanetMaterial {
     Lit,
     Emissive,
     Unlit,
+    UnlitWhite,
     Cloud,
     Grid,
 }
@@ -37,7 +42,7 @@ pub enum PlanetMaterial {
 #[derive(Clone, Debug)]
 pub struct PlanetMeshPart {
     pub mesh: MeshData,
-    pub offset: Vec3,
+    pub transform: Matrix4,
     pub material: PlanetMaterial,
     pub speed: f32,
 }
@@ -85,17 +90,8 @@ impl HexMesher for GeneratorMesher {
         }
         color
     }
-}
-
-// Mesh generation keeps the generator snapshot borrowed from the job.  The
-// renderer's generic builder receives that borrow directly, so mirror the
-// mesher implementation for references instead of cloning generator state.
-impl HexMesher for &GeneratorMesher {
-    fn height(&self, p: Vec3) -> f32 {
-        (*self).height(p)
-    }
-    fn color(&self, p: Vec3) -> Color {
-        (*self).color(p)
+    fn is_emissive(&self) -> bool {
+        matches!(self, Self::Serpulo(_))
     }
 }
 
@@ -109,9 +105,6 @@ struct SunMesher {
     colors: Vec<Color>,
 }
 impl HexMesher for SunMesher {
-    fn height(&self, _: Vec3) -> f32 {
-        0.0
-    }
     fn color(&self, p: Vec3) -> Color {
         let height = (Simplex::noise3d(
             0,
@@ -196,26 +189,23 @@ impl HexMesher for NoiseMesher {
 /// Only source mesh factory parameters and immutable visual samples cross threads.
 /// No Planet, Sector, GameState, World, or Rc-backed content model is duplicated.
 pub struct PlanetMeshJob {
-    planet: ContentId,
+    source: MeshSource,
     factory: PlanetMeshSpec,
-    generator: Option<std::sync::Arc<GeneratorMesher>>,
-    asteroid_colors: Option<(Color, Color)>,
     clouds: Vec<PlanetCloudSpec>,
-    radius: f32,
     grid: Option<std::sync::Arc<super::PlanetGrid>>,
-    surface_only: bool,
 }
 
-enum PlanetCloudOutput {
-    Deferred(PlanetCloudSpec),
-    Ready(PlanetMeshPart),
+struct MeshSource {
+    planet: ContentId,
+    radius: f32,
+    generator: Option<GeneratorMesher>,
+    asteroid_colors: Option<(Color, Color)>,
 }
 
 impl PlanetMeshJob {
     pub fn surface_only(mut self) -> Self {
         self.clouds.clear();
         self.grid = None;
-        self.surface_only = true;
         self
     }
     pub fn snapshot(
@@ -229,27 +219,25 @@ impl PlanetMeshJob {
             Some(PlanetGeneratorKind::Serpulo) => {
                 let mut g = SerpuloPlanetGenerator::default();
                 g.base.seed = g.base.base_seed;
-                Some(std::sync::Arc::new(GeneratorMesher::Serpulo(g.visual_snapshot(
+                Some(GeneratorMesher::Serpulo(g.visual_snapshot(
                     planet,
                     state,
                     network_client,
                     presets,
                     world,
-                ))))
+                )))
             }
             Some(PlanetGeneratorKind::Erekir) => {
                 let mut g = ErekirPlanetGenerator::default();
                 g.base.seed = g.base.base_seed;
-                Some(std::sync::Arc::new(GeneratorMesher::Erekir(g.visual_snapshot(world))))
+                Some(GeneratorMesher::Erekir(g.visual_snapshot(world)))
             }
             Some(PlanetGeneratorKind::Tantros) => {
                 let mut g = TantrosPlanetGenerator::default();
                 g.base.seed = g.base.base_seed;
-                Some(std::sync::Arc::new(GeneratorMesher::Tantros(g)))
+                Some(GeneratorMesher::Tantros(g))
             }
-            Some(PlanetGeneratorKind::Asteroid { .. }) => {
-                Some(std::sync::Arc::new(GeneratorMesher::Base))
-            }
+            Some(PlanetGeneratorKind::Asteroid { .. }) => Some(GeneratorMesher::Base),
             _ => None,
         };
         let asteroid_colors = match &planet.mesh_loader {
@@ -260,45 +248,77 @@ impl PlanetMeshJob {
             _ => None,
         };
         Self {
-            planet: planet.id,
+            source: MeshSource {
+                planet: planet.id,
+                radius: planet.radius,
+                generator,
+                asteroid_colors,
+            },
             factory: planet.mesh_loader.clone(),
-            generator,
-            asteroid_colors,
             clouds: planet.cloud_mesh_loader.clone(),
-            radius: planet.radius,
             grid: planet.grid.clone(),
-            surface_only: false,
         }
     }
     pub fn build(self, revision: u64) -> PlanetMeshes {
         let mut surface = Vec::new();
-        let mut clouds: Vec<PlanetCloudOutput> = if self.surface_only {
-            Vec::new()
-        } else {
-            self.clouds
-                .into_iter()
-                .map(PlanetCloudOutput::Deferred)
-                .collect()
-        };
-        let mut add = |mesh, offset, material| {
-            surface.push(PlanetMeshPart {
+        let mut clouds = Vec::new();
+        self.source.build_into(self.factory, IDENTITY, &mut surface);
+        for cloud in self.clouds {
+            match cloud {
+                PlanetCloudSpec::Sky(spec) => {
+                    self.source
+                        .build_into(PlanetMeshSpec::Sky(spec), IDENTITY, &mut clouds);
+                }
+                PlanetCloudSpec::Mesh { factory, transform } => {
+                    self.source.build_into(*factory, transform, &mut clouds);
+                }
+            }
+        }
+        PlanetMeshes {
+            planet: self.source.planet,
+            revision,
+            auxiliary_revision: revision,
+            surface,
+            clouds,
+            grid: self.grid.map(|grid| {
+                build_planet_grid(
+                    &grid,
+                    Pal::ACCENT,
+                    super::planet_renderer::OUTLINE_RAD * self.source.radius,
+                )
+            }),
+        }
+    }
+}
+
+impl MeshSource {
+    /// MultiMesh renders its children in declaration order, in the pass of its
+    /// parent. MatMesh multiplies the draw transform, not vertex normals.
+    fn build_into(
+        &self,
+        factory: PlanetMeshSpec,
+        transform: Matrix4,
+        out: &mut Vec<PlanetMeshPart>,
+    ) {
+        let mut add = |mesh, transform, material| {
+            out.push(PlanetMeshPart {
                 mesh,
-                offset,
+                transform,
                 material,
                 speed: 0.0,
             })
         };
-        match self.factory {
+        match factory {
             PlanetMeshSpec::Hex { divisions } => {
-                let mesher = self.generator.as_deref().unwrap();
-                let material = if matches!(mesher, GeneratorMesher::Serpulo(_)) {
+                let mesher = self.generator.as_ref().unwrap();
+                let material = if mesher.is_emissive() {
                     PlanetMaterial::Emissive
                 } else {
                     PlanetMaterial::Lit
                 };
                 add(
                     build_hex(mesher, divisions as usize, self.radius, 0.2),
-                    Vec3::ZERO,
+                    transform,
                     material,
                 );
             }
@@ -323,7 +343,7 @@ impl PlanetMeshJob {
                 };
                 add(
                     build_hex(&mesher, divisions as usize, self.radius, 0.2),
-                    Vec3::ZERO,
+                    transform,
                     PlanetMaterial::Unlit,
                 );
             }
@@ -354,7 +374,7 @@ impl PlanetMeshJob {
                 };
                 add(
                     build_hex(&mesher, 2, self.radius, 0.2),
-                    Vec3::ZERO,
+                    transform,
                     PlanetMaterial::Lit,
                 );
                 let mut random = Rand::new(self.planet as i64 + 2);
@@ -370,7 +390,7 @@ impl PlanetMeshJob {
                         .set_length(random.random(0.44, 1.4) * scale);
                     add(
                         build_hex(&mesher, 1, radius, 0.2),
-                        offset,
+                        multiply(&transform, &camera::transform(offset, 0.0)),
                         PlanetMaterial::Lit,
                     );
                 }
@@ -404,145 +424,43 @@ impl PlanetMeshJob {
                     threshold: color_threshold,
                 };
                 add(
-                    build_hex(&mesher, divisions as usize, self.radius * radius, 0.2),
-                    Vec3::ZERO,
+                    build_hex(&mesher, divisions as usize, radius, 0.2),
+                    transform,
                     PlanetMaterial::Lit,
                 );
             }
-            PlanetMeshSpec::Sky(spec) if !self.surface_only => {
-                clouds.push(PlanetCloudOutput::Deferred(PlanetCloudSpec::Sky(spec)));
+            PlanetMeshSpec::Sky(spec) => {
+                // HexSkyMesh.render builds u_trans from the planet and global
+                // time itself, regardless of the transform passed to render().
+                let (divisions, radius, speed) = (spec.divisions, spec.radius, spec.speed);
+                out.push(PlanetMeshPart {
+                    mesh: build_hex(&CloudMesher(spec), divisions as usize, self.radius, radius),
+                    transform: IDENTITY,
+                    material: PlanetMaterial::Cloud,
+                    speed,
+                });
             }
-            PlanetMeshSpec::Sky(_) => {}
             PlanetMeshSpec::Multi(meshes) => {
                 for mesh in meshes {
-                    let nested = PlanetMeshJob {
-                        planet: self.planet,
-                        factory: mesh,
-                        // Hex meshes in a MultiMesh use the same concrete
-                        // planet generator as the parent.  Java's MultiMesh
-                        // stores actual child meshes, so dropping this
-                        // generator would panic on the first Hex child.
-                        generator: self.generator.clone(),
-                        asteroid_colors: self.asteroid_colors,
-                        clouds: Vec::new(),
-                        radius: self.radius,
-                        grid: None,
-                        surface_only: self.surface_only,
-                    }
-                    .build(revision);
-                    surface.extend(nested.surface);
-                    clouds.extend(nested.clouds.into_iter().map(PlanetCloudOutput::Ready));
+                    self.build_into(mesh, transform, out);
                 }
             }
-            PlanetMeshSpec::Mat { mesh, transform } => {
-                let nested = PlanetMeshJob {
-                    planet: self.planet,
-                    factory: *mesh,
-                    generator: self.generator.clone(),
-                    asteroid_colors: self.asteroid_colors,
-                    clouds: Vec::new(),
-                    radius: self.radius,
-                    grid: None,
-                    surface_only: self.surface_only,
-                }
-                .build(revision);
-                surface.extend(nested.surface.into_iter().map(|mut part| {
-                    transform_mesh(&mut part.mesh, &transform);
-                    part
-                }));
-                clouds.extend(nested.clouds.into_iter().map(|mut part| {
-                    transform_mesh(&mut part.mesh, &transform);
-                    PlanetCloudOutput::Ready(part)
-                }));
+            PlanetMeshSpec::Mat {
+                mesh,
+                transform: mat,
+            } => {
+                self.build_into(*mesh, multiply(&transform, &mat), out);
             }
             PlanetMeshSpec::Sphere { divisions } => add(
-                super::mesh_builder::build_icosphere(divisions as usize, self.radius),
-                Vec3::ZERO,
+                build_icosphere(divisions as usize, self.radius),
+                transform,
+                PlanetMaterial::UnlitWhite,
+            ),
+            PlanetMeshSpec::UnlitSphere { divisions } => add(
+                build_icosphere(divisions as usize, self.radius),
+                transform,
                 PlanetMaterial::Unlit,
             ),
-        }
-        PlanetMeshes {
-            planet: self.planet,
-            revision,
-            auxiliary_revision: revision,
-            surface,
-            clouds: clouds
-                .into_iter()
-                .flat_map(|cloud| match cloud {
-                    PlanetCloudOutput::Ready(part) => vec![part],
-                    PlanetCloudOutput::Deferred(spec) => match spec {
-                        PlanetCloudSpec::Sky(spec) => {
-                            let (divisions, radius, speed) =
-                                (spec.divisions, spec.radius, spec.speed);
-                            let mut mesh = build_hex(
-                                &CloudMesher(spec.clone()),
-                                divisions as usize,
-                                self.radius,
-                                radius,
-                            );
-                            transform_mesh(&mut mesh, &spec.transform);
-                            vec![PlanetMeshPart {
-                                mesh,
-                                offset: Vec3::ZERO,
-                                material: PlanetMaterial::Cloud,
-                                speed,
-                            }]
-                        }
-                        PlanetCloudSpec::Mesh { factory, transform } => {
-                            let nested = PlanetMeshJob {
-                                planet: self.planet,
-                                factory: *factory,
-                                generator: self.generator.clone(),
-                                asteroid_colors: self.asteroid_colors,
-                                clouds: Vec::new(),
-                                radius: self.radius,
-                                grid: None,
-                                surface_only: true,
-                            }
-                            .build(revision);
-                            nested
-                                .surface
-                                .into_iter()
-                                .map(|mut part| {
-                                    transform_mesh(&mut part.mesh, &transform);
-                                    part
-                                })
-                                .collect()
-                        }
-                    },
-                })
-                .collect(),
-            grid: self
-                .grid
-                .map(|grid| build_planet_grid(&grid, Pal::ACCENT, 1.17 * self.radius)),
-        }
-    }
-}
-
-fn transform_mesh(mesh: &mut MeshData, transform: &[f32; 16]) {
-    for vertex in &mut mesh.vertices {
-        vertex.position = super::camera::transform_point(transform, vertex.position);
-        let normal = vertex.normal;
-        let (a, b, c) = (transform[0], transform[4], transform[8]);
-        let (d, e, f) = (transform[1], transform[5], transform[9]);
-        let (g, h, i) = (transform[2], transform[6], transform[10]);
-        let determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-        if determinant == 0.0 {
-            vertex.normal = Vec3::ZERO;
-        } else {
-            let reciprocal = 1.0 / determinant;
-            vertex.normal = *Vec3::new(
-                ((e * i - f * h) * normal.x + (f * g - d * i) * normal.y
-                    + (d * h - e * g) * normal.z)
-                    * reciprocal,
-                ((c * h - b * i) * normal.x + (a * i - c * g) * normal.y
-                    + (b * g - a * h) * normal.z)
-                    * reciprocal,
-                ((b * f - c * e) * normal.x + (c * d - a * f) * normal.y
-                    + (a * e - b * d) * normal.z)
-                    * reciprocal,
-            )
-            .nor();
         }
     }
 }

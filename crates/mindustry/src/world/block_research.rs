@@ -22,14 +22,14 @@ impl Block {
                     .get(&stack.item)
                     .copied()
                     .unwrap_or(1.0);
-                let quantity = Mathf::round_step(
+                let quantity = Mathf::round_int_step(
                     60.0 * self.research_cost_multiplier
-                        + (stack.amount as f32).powf(1.11)
+                        + Mathf::pow(stack.amount as f32, 1.11)
                             * 20.0
                             * self.research_cost_multiplier
                             * item_multiplier,
-                    10.0,
-                ) as i32;
+                    10,
+                );
                 ItemStack::new(stack.item, crate::ui::format::round_amount(quantity))
             })
             .collect()

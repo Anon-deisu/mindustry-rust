@@ -633,21 +633,118 @@ impl PayloadRuntime {
         units: &mut UnitWorld,
         combat: &mut crate::entities::CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-
         receiver: &crate::world::BuildingRef,
         delta: f32,
         detached: Option<&mut crate::entities::Unit>,
     ) -> Result<(), PayloadRuntimeError> {
+        use crate::world::{
+            blocks::{
+                construct_block::ConstructRuntime, defense::runtime::DefenseRuntime,
+                production::runtime::ProductionRuntime, units::CargoRuntime,
+            },
+            building_ref::{BuildingRefTarget, with_building_ref, with_detached_payload_registered},
+        };
         let block = resolve_payload_build(world, units, receiver, detached.as_deref())
             .block
             .clone();
         if world.payloads.definitions.contains_key(&block.object_id()) {
-            Self::update_one_ref(world, units, combat, frame, receiver, delta, detached)
-        } else if Self::unported_override(world.resolve_block(&block)) {
-            Err(PayloadRuntimeError::RuntimeUnavailable(block.id()))
-        } else {
-            Ok(())
+            return Self::update_one_ref(world, units, combat, frame, receiver, delta, detached);
         }
+
+        // Alignment, not acceptPayload or blocked, selects next. This is a direct
+        // updateTile call, even if the target already ran its Building.update.
+        with_detached_payload_registered(world, detached, receiver, |world| {
+            let event = |error: String| PayloadRuntimeError::Event {
+                block: block.id(),
+                error,
+            };
+            if world.production.blocks.contains_key(&block.object_id()) {
+                ProductionRuntime::update_tile_ref(
+                    world,
+                    combat,
+                    &mut crate::entities::UnitCombatAccess::new(units),
+                    frame,
+                    receiver,
+                    delta,
+                )
+                .map_err(|error| event(error.to_string()))
+            } else if world.defense.handles(&block) {
+                DefenseRuntime::update_tile_ref(world, combat, units, frame, receiver, delta)
+                    .map_err(|error| event(error.to_string()))
+            } else if world.cargo.definitions.contains_key(&block.object_id()) {
+                CargoRuntime::update_tile_ref(world, units, combat, frame, receiver, delta)
+                    .map_err(|error| event(error.to_string()))
+            } else if world.logistics.definitions.contains_key(&block.object_id()) {
+                world
+                    .update_logistics_tile_ref(
+                        receiver.clone(),
+                        delta,
+                        combat,
+                        &mut crate::entities::UnitCombatAccess::new(units),
+                        frame,
+                    )
+                    .map_err(|error| event(error.to_string()))
+            } else if world.processors.definitions.contains_key(&block.object_id()) {
+                Self::update_logic_tile_ref(world, units, combat, frame, receiver, delta)
+                    .map_err(|error| event(error.to_string()))
+            } else if world.resolve_block(&block).subclass.as_deref() == Some("ConstructBlock") {
+                with_building_ref(world, units, receiver, |target, world, _| match target {
+                    BuildingRefTarget::Live(id) => ConstructRuntime::update_one(world, id, delta),
+                    BuildingRefTarget::Payload(payload) => {
+                        payload.update_construct_tile(world, delta)
+                    }
+                });
+                Ok(())
+            } else if Self::unported_override(world.resolve_block(&block)) {
+                Err(PayloadRuntimeError::RuntimeUnavailable(block.id()))
+            } else {
+                Ok(()) // BuildingComp.updateTile
+            }
+        })
+    }
+
+    fn update_logic_tile_ref(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        receiver: &crate::world::BuildingRef,
+        delta: f32,
+    ) -> Result<(), crate::logic::LogicExecutionError> {
+        use crate::world::blocks::logic::runtime::{LogicRuntime, LogicState};
+        let id = receiver.id();
+        if world
+            .buildings
+            .get(&id)
+            .is_some_and(|b| b.reference == *receiver)
+        {
+            let mut processors = std::mem::take(&mut world.processors);
+            let mut weather = std::mem::take(&mut processors.payload_weather);
+            let result = processors.update_one(world, units, combat, &mut weather, frame, id, delta);
+            processors.payload_weather = weather;
+            world.processors = processors;
+            return result;
+        }
+        let payload = world
+            .building_ref_parts_mut(units)
+            .find_payload(receiver, None, None)
+            .unwrap();
+        match payload.logic.as_deref_mut().unwrap() {
+            LogicState::Processor(_) => {
+                return LogicRuntime::update_processor_payload(
+                    world, units, combat, frame, receiver, delta,
+                );
+            }
+            LogicState::TileableDisplay(_) => {
+                LogicRuntime::update_tileable_payload(world, units, receiver);
+            }
+            LogicState::Light(light) => light.update(&payload.build, delta),
+            LogicState::Canvas(_)
+            | LogicState::Memory(_)
+            | LogicState::Message(_)
+            | LogicState::Display(_) => {}
+        }
+        Ok(())
     }
     pub fn proximity_updated_ref(
         world: &mut World,

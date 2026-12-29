@@ -2,13 +2,13 @@
 // Source: core/src/mindustry/core/NetServer.java (clientCommands)
 use crate::runtime::ServerRuntime;
 use mindustry::{
-    EntityId,
     arc::{settings::Settings, util::log},
     content::{ContentRegistry, Planets, SectorPresets},
     core::{
         Logic,
         simulation_events::{CombatEventScope, SimulationEventBus, SimulationEventContext},
     },
+    entities::entity_pool::EntityHandle,
     io::{
         network_io::{self, NetworkWriteContext},
         player_serialization::PlayerUnitResolver,
@@ -37,12 +37,12 @@ impl ChatContext<'_> {
         &mut self,
         net: &mut Net,
         logic: &mut Logic,
-        player: EntityId,
+        player: &EntityHandle,
         message: &str,
         settings: &mut Settings,
     ) -> io::Result<()> {
         let mut event = mindustry::game::event_type::PlayerChatEvent {
-            player,
+            player: player.clone(),
             message: message.into(),
         };
         mindustry::core::net_server::dispatch_player_chat_script(
@@ -173,7 +173,7 @@ impl ServerRuntime {
         if let Some(chat) = result {
             log::info!(
                 "&fi&lc{}: &lw{}",
-                self.logic.players.player(chat.sender).plain_name(),
+                self.logic.players.resolve_handle(&chat.sender).plain_name(),
                 chat.message
             );
         }

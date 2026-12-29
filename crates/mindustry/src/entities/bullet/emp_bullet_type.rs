@@ -1,11 +1,10 @@
 // Source: core/src/mindustry/entities/bullet/EmpBulletType.java
-use super::{BasicBulletType, Bullet, BulletTarget};
+use super::{BasicBulletType, Bullet, BulletContext, BulletTarget};
 use crate::{
     ContentId, TeamId,
     arc::{graphics::Color, math::Mathf},
-    core::World,
     ctype::ContentRef,
-    entities::{UnitRef, damage_laser::{LineDamageContext, LineQueryContext}},
+    entities::UnitRef,
     world::BuildingRef,
 };
 use std::io;
@@ -31,7 +30,10 @@ pub enum EmpEffectData {
     Block(ContentRef),
 }
 
-pub trait EmpContext: LineDamageContext {
+pub trait EmpContext: BulletContext {
+    fn emp_absorber(
+        &self, team: TeamId, x: f32, y: f32, end_x: f32, end_y: f32,
+    ) -> Option<BuildingRef>;
     fn emp_buildings(&self, x: f32, y: f32, radius: f32) -> Vec<BuildingRef>;
     fn emp_building(&self, reference: &BuildingRef) -> EmpBuilding;
     fn emp_units(&self, team: TeamId, x: f32, y: f32, radius: f32) -> Vec<UnitRef>;
@@ -41,7 +43,12 @@ pub trait EmpContext: LineDamageContext {
     fn emp_heal(&mut self, reference: &BuildingRef, amount: f32) -> io::Result<()>;
     fn emp_damage_building(&mut self, reference: &BuildingRef, amount: f32) -> io::Result<()>;
     fn emp_damage_unit(&mut self, reference: &UnitRef, amount: f32) -> io::Result<()>;
-    fn emp_status(&mut self, reference: &UnitRef, status: ContentId, duration: f32);
+    fn emp_status(
+        &mut self,
+        reference: &UnitRef,
+        status: ContentId,
+        duration: f32,
+    ) -> std::io::Result<()>;
     fn emp_chance(&mut self, chance: f32) -> bool;
     fn emp_effect(
         &mut self,
@@ -105,7 +112,7 @@ impl EmpBulletType {
         }
         for mut reference in context.emp_buildings(x, y, self.radius) {
             let mut other = context.emp_building(&reference);
-            if other.target.team == Some(bullet.team) {
+            if other.target.team == bullet.team {
                 if other.has_power && other.can_overdrive && other.time_scale < self.time_increase {
                     context.emp_boost(&reference, self.time_increase, self.time_duration);
                     context.emp_effect(
@@ -125,7 +132,7 @@ impl EmpBulletType {
                         EmpEffectData::None,
                     );
                 }
-                if other.has_power && other.target.health.unwrap() < other.max_health - 0.001 {
+                if other.has_power && other.target.health < other.max_health - 0.001 {
                     context.emp_heal(
                         &reference,
                         self.heal_percent / 100.0 * other.max_health + self.heal_amount,
@@ -149,8 +156,7 @@ impl EmpBulletType {
                     );
                 }
             } else if other.power_produced.is_some() {
-                if let Some(absorber) = find_absorber(
-                    context,
+                if let Some(absorber) = context.emp_absorber(
                     bullet.team,
                     x,
                     y,
@@ -170,7 +176,7 @@ impl EmpBulletType {
                         &reference,
                         self.damage * self.power_damage_scl,
                     )?;
-                    let other = context.line_building(&reference);
+                    let other = context.collision_building(&reference);
                     context.emp_effect(
                         &self.hit_power_effect,
                         other.target.position.x,
@@ -198,18 +204,12 @@ impl EmpBulletType {
                 let Some(other) = context.emp_unit(&reference, x, y, self.radius) else {
                     continue;
                 };
-                if other.team == Some(bullet.team) {
+                if other.team == bullet.team {
                     continue;
                 }
-                if find_absorber(
-                    context,
-                    bullet.team,
-                    x,
-                    y,
-                    other.position.x,
-                    other.position.y,
-                )
-                .is_some()
+                if context
+                    .emp_absorber(bullet.team, x, y, other.position.x, other.position.y)
+                    .is_some()
                 {
                     continue;
                 }
@@ -231,40 +231,12 @@ impl EmpBulletType {
                 );
                 context.emp_damage_unit(&reference, self.damage * self.unit_damage_scl)?;
                 if context.emp_chance(self.status_chance) {
-                    context.emp_status(&reference, self.status, self.status_duration);
+                    context.emp_status(&reference, self.status, self.status_duration)?;
                 }
             }
         }
         Ok(())
     }
-}
-
-// Source: core/src/mindustry/entities/Damage.java (findAbsorber)
-fn find_absorber(
-    context: &impl LineQueryContext,
-    team: TeamId,
-    x: f32,
-    y: f32,
-    end_x: f32,
-    end_y: f32,
-) -> Option<BuildingRef> {
-    let mut result = None;
-    World::raycast(
-        World::to_tile(x),
-        World::to_tile(y),
-        World::to_tile(end_x),
-        World::to_tile(end_y),
-        |tx, ty| {
-            if let Some(building) = context.query_building_at(tx, ty) {
-                if building.target.team != Some(team) && building.absorb_lasers {
-                    result = Some(building.reference);
-                    return true;
-                }
-            }
-            false
-        },
-    );
-    result
 }
 
 impl std::ops::Deref for EmpBulletType {

@@ -6,7 +6,7 @@ use crate::{
     ctype::{ContentType, MappableContent},
     input::Binding,
     type_::Item,
-    ui::{Bundle, fonts::icon_code, styles::Drawable},
+    ui::{Bundle, fonts::iconc_code, styles::Drawable},
 };
 use std::collections::HashMap;
 
@@ -104,11 +104,11 @@ impl UnitStance {
     }
 
     pub fn get_icon(&self) -> Drawable {
-        Drawable::Glyph(self.get_emoji())
+        Drawable::command_icon(&self.icon)
     }
 
     pub fn get_emoji(&self) -> char {
-        icon_code(&self.icon).unwrap_or('\u{e815}')
+        iconc_code(&self.icon).unwrap_or('\u{e815}')
     }
 
     pub const fn get_content_type(&self) -> ContentType {

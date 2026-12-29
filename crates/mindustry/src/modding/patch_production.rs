@@ -21,6 +21,18 @@ use crate::{
 
 impl BlockPatch for ProductionBlock {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
+        if matches!(
+            (&*self, name),
+            (Self::Drill(_) | Self::BurstDrill(_), "rimRegion" | "rotatorRegion" | "topRegion" | "itemRegion")
+                | (Self::BurstDrill(_), "topInvertRegion" | "glowRegion" | "arrowRegion" | "arrowBlurRegion")
+                | (Self::BeamDrill(_), "laser" | "laserEnd" | "laserCenter" | "laserBoost"
+                    | "laserEndBoost" | "laserCenterBoost" | "topRegion" | "glowRegion")
+                | (Self::WallCrafter(_), "topRegion" | "rotatorBottomRegion" | "rotatorRegion")
+                | (Self::ItemIncinerator(_), "liquidRegion" | "topRegion")
+                | (Self::SolidPump(_) | Self::Fracker(_), "rotatorRegion")
+        ) {
+            return Err(format!("Unmapped production texture field '{name}'"));
+        }
         match self {
             Self::Crafter(value) => value.block_field(base, name),
             Self::Drill(value) => value.block_field(base, name),
@@ -44,7 +56,11 @@ impl BlockPatch for ProductionBlock {
 impl BlockPatch for GenericCrafter {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
-            "drawer" => Field::drawer(&mut self.drawer, base),
+            "drawer" => Field::Draw(super::patch_draw::DrawField::Drawer(
+                &mut self.drawer,
+                base,
+                crate::world::draw::DrawerOwner::GenericCrafter,
+            )),
             "outputItem" | "outputItems" => {
                 let single = Field::OptionalItemStack(&mut self.output_item);
                 let array = Field::OptionalItemStacks(&mut self.output_items);
@@ -215,6 +231,7 @@ impl BlockPatch for BeamDrill {
 impl BlockPatch for WallCrafter {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerUse" => Field::Usize(&mut self.timer_use),
             "drillTime" => Field::F32(&mut self.drill_time),
             "liquidBoostIntensity" => Field::F32(&mut self.liquid_boost_intensity),
             "updateEffectChance" => Field::F32(&mut self.update_effect_chance),
@@ -315,6 +332,9 @@ mod tests {
     fn production_patch_restores_shared_outputs_and_nullable_blocked_items() {
         let mut loader = ContentLoader::new();
         let mut base = loader.create_base_content().unwrap();
+        crate::modding::Mods::new(Default::default(), Default::default())
+            .initialize_content(&mut base.world, None, &mut loader.registry, None)
+            .unwrap();
         let definition = |name| {
             let id = loader.registry.id(ContentType::Block, name).unwrap();
             base.world.production.blocks[&base.world.block_ref(id).object_id()].clone()

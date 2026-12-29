@@ -493,8 +493,8 @@ impl PayloadRuntime {
                 let PayloadState::Producer(state) = state else {
                     unreachable!()
                 };
-                state.heat += (if producing { 1.0 } else { 0.0 } - state.heat)
-                    * (0.15 * delta).clamp(0.0, 1.0);
+                state.heat =
+                    Mathf::lerp_delta(state.heat, if producing { 1.0 } else { 0.0 }, 0.15, delta);
                 state.time += state.heat * scaled_delta;
             },
         );

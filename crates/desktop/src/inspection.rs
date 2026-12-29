@@ -14,6 +14,7 @@ pub enum InspectionEvent {
     Key(KeyCode, ElementState),
     Text(String),
     Capture(String),
+    JoinLoopback(u16),
     Trace(String),
     Atlas {
         name: String,
@@ -102,6 +103,7 @@ impl Inspection {
                     InspectionEvent::Text(action[words[1].len()..].trim_start().to_owned())
                 }
                 "capture" => InspectionEvent::Capture(words[2].into()),
+                "join-loopback" if words.len() == 3 => InspectionEvent::JoinLoopback(words[2].parse()?),
                 "trace" => InspectionEvent::Trace(words[2..].join(" ")),
                 "atlas" => InspectionEvent::Atlas {
                     name: words[2].to_owned(),

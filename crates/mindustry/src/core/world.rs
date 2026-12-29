@@ -1,6 +1,8 @@
 // Source: core/src/mindustry/core/World.java
 // Source: core/src/mindustry/world/Tile.java
 // Source: core/src/mindustry/world/blocks/ConstructBlock.java
+mod map_loader;
+pub use map_loader::{CustomMapLoader, MapLoadContext, MapGenerator};
 use crate::{
     ContentId, EntityId, TeamId, TilePosition,
     ctype::ContentRef,
@@ -8,7 +10,8 @@ use crate::{
         Block, Building, TILE_SIZE, Tile, Tiles,
         blocks::{
             defense::runtime::DefenseRuntime, distribution::runtime::LogisticsRuntime,
-            environment::Floor, logic::runtime::LogicRuntime,
+            environment::Floor,
+            logic::{LogicBlock, runtime::LogicRuntime},
             production::runtime::ProductionRuntime,
         },
         edges,
@@ -16,7 +19,7 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The six map-boundary rules read by World.getDarkness.
+/// Scalar rules read by World.getDarkness, including LogicBlock.checkForceDark.
 #[derive(Clone, Copy, Debug)]
 pub struct WorldMapBounds {
     pub border_darkness: bool,
@@ -25,6 +28,7 @@ pub struct WorldMapBounds {
     pub limit_y: i32,
     pub limit_width: i32,
     pub limit_height: i32,
+    pub can_edit_privileged: bool,
 }
 impl From<&crate::game::Rules> for WorldMapBounds {
     fn from(rules: &crate::game::Rules) -> Self {
@@ -35,8 +39,17 @@ impl From<&crate::game::Rules> for WorldMapBounds {
             limit_y: rules.limit_y,
             limit_width: rules.limit_width,
             limit_height: rules.limit_height,
+            can_edit_privileged: LogicBlock::can_edit_privileged(rules),
         }
     }
+}
+
+/// The map's campaign geometry is also needed by placement and fog queries,
+/// which borrow World and Rules without the rest of the content registry.
+struct LoadedSector {
+    key: crate::type_::SectorId,
+    polygon: Option<(f32, usize, i32)>,
+    legacy_launch_pads: bool,
 }
 
 /// The one authoritative tile grid and building store shared by simulation, rendering, and editor.
@@ -85,6 +98,8 @@ pub struct World {
     pub world_labels: crate::entities::world_labels::WorldLabels,
     generating: bool,
     invalid_map: bool,
+    custom_map_loaders: std::collections::HashMap<crate::maps::map::MapRef, std::rc::Rc<CustomMapLoader>>,
+    loaded_sector: Option<LoadedSector>,
     pub events: Vec<WorldEvent>,
     /// Listeners reached inside a detached entity update keep the original
     /// references until the host can borrow the complete Logic again.
@@ -169,6 +184,8 @@ impl World {
             world_labels: crate::entities::world_labels::WorldLabels::default(),
             generating: false,
             invalid_map: false,
+            custom_map_loaders: Default::default(),
+            loaded_sector: None,
             events: Vec::new(),
             script_events: Vec::new(),
         }
@@ -232,10 +249,36 @@ impl World {
             .fog_radius(building, block, combat, rules)
             .unwrap_or(block.fog_radius as f32)
     }
-    /// Map-border and static-wall darkness. Campaign polygon clipping additionally
-    /// needs the active Sector geometry supplied by the campaign world loader.
+    pub(crate) fn bind_sector(
+        &mut self,
+        rules: &crate::game::Rules,
+        planets: &[crate::type_::Planet],
+    ) {
+        self.loaded_sector = rules.sector.map(|key| {
+            let planet = &planets[key.planet as usize];
+            let sector = planet.get_sector(key.id);
+            LoadedSector {
+                key,
+                polygon: sector.preset.is_none().then(|| {
+                    (sector.rect.rotation, sector.tile.corners.len(), sector.get_size(planet))
+                }),
+                legacy_launch_pads: planet.campaign_rules.legacy_launch_pads,
+            }
+        });
+    }
+    fn sector_for(&self, rules: &crate::game::Rules) -> Option<&LoadedSector> {
+        self.loaded_sector.as_ref().filter(|sector| Some(sector.key) == rules.sector)
+    }
+    pub(crate) fn legacy_launch_pads(&self, rules: &crate::game::Rules) -> bool {
+        self.sector_for(rules).is_some_and(|sector| sector.legacy_launch_pads)
+    }
     pub fn get_darkness(&self, x: i32, y: i32, rules: &crate::game::Rules) -> f32 {
-        self.get_darkness_bounds(x, y, &WorldMapBounds::from(rules))
+        match self.sector_for(rules).and_then(|sector| sector.polygon) {
+            Some((rotation, sides, size)) => {
+                self.get_darkness_polygon(x, y, rules, rotation, sides, size)
+            }
+            None => self.get_darkness_bounds(x, y, &WorldMapBounds::from(rules)),
+        }
     }
     pub fn get_darkness_bounds(&self, x: i32, y: i32, rules: &WorldMapBounds) -> f32 {
         let mut dark = 0.0_f32;
@@ -255,7 +298,7 @@ impl World {
             }
         }
         if let Some(tile) = self.tile(x, y) {
-            if self.tile_is_darkened(tile) {
+            if self.tile_is_darkened(tile, rules.can_edit_privileged) {
                 dark = dark.max(tile.data as f32);
             }
         }
@@ -263,18 +306,13 @@ impl World {
     }
     /// Tile.isDarkened delegates to Block.isDarkened(tile), allowing dynamic
     /// environment blocks such as ColoredWall to inspect tile.extraData.
-    fn tile_is_darkened(&self, tile: &Tile) -> bool {
-        self.environment
-            .is_darkened(tile)
-            .unwrap_or_else(|| self.resolve_block(&tile.block).is_darkened())
-    }
-    fn tile_is_darkened_with_rules(&self, tile: &Tile, rules: &crate::game::Rules) -> bool {
+    fn tile_is_darkened(&self, tile: &Tile, can_edit_privileged: bool) -> bool {
         self.environment.is_darkened(tile).unwrap_or_else(|| {
             let block = self.resolve_block(&tile.block);
             if block.subclass.as_deref() == Some("LogicBlock") {
                 block.solid
                     && ((!block.synthetic() && block.fills_tile)
-                        || crate::world::blocks::logic::LogicBlock::check_force_dark(block, rules))
+                        || (block.privileged && !can_edit_privileged))
             } else {
                 block.is_darkened()
             }
@@ -299,7 +337,7 @@ impl World {
                 sector.get_size(planet),
             )
         } else {
-            self.get_darkness(x, y, rules)
+            self.get_darkness_bounds(x, y, &WorldMapBounds::from(rules))
         }
     }
     /// Same campaign clipping calculation with only the immutable sector geometry.
@@ -390,6 +428,15 @@ impl World {
     }
     pub fn tile_world(&self, x: f32, y: f32) -> Option<&Tile> {
         self.tile(Self::to_tile(x), Self::to_tile(y))
+    }
+    pub fn floor_at(&self, x: i32, y: i32) -> ContentRef {
+        self.tile(x, y).map_or_else(
+            || self.block_ref(crate::content::Blocks::AIR),
+            |tile| tile.floor.clone(),
+        )
+    }
+    pub fn floor_world(&self, x: f32, y: f32) -> ContentRef {
+        self.floor_at(Self::to_tile(x), Self::to_tile(y))
     }
 
     /// Resolve a retained Tile object identity after resize/move. Coordinates
@@ -540,7 +587,9 @@ impl World {
         coord * TILE_SIZE
     }
     pub fn to_tile(coord: f32) -> i32 {
-        (coord / TILE_SIZE + 0.5).floor() as i32
+        // Math.round(float) rounds ties toward positive infinity without first
+        // rounding a float one ulp below 0.5 up to the next whole number.
+        (f64::from(coord / TILE_SIZE) + 0.5).floor() as i32
     }
     pub fn pack_array(&self, x: i32, y: i32) -> i32 {
         x + y * self.width()
@@ -571,6 +620,13 @@ impl World {
                 building.update_group = Some(self.building_group.clone());
                 if !building.sleeping {
                     self.building_group.add(building.id);
+                    if let Some(power) = &building.power {
+                        self.logistics
+                            .graphs
+                            .get_mut(&power.graph)
+                            .unwrap()
+                            .check_add(&self.logistics.power_graph_group);
+                    }
                     building.added = true;
                 }
             } else {
@@ -616,6 +672,8 @@ impl World {
         );
     }
     pub fn begin_map_load(&mut self) {
+        self.events.clear();
+        self.loaded_sector = None;
         self.generating = true;
         self.events.push(WorldEvent::LoadBegin);
     }
@@ -625,6 +683,7 @@ impl World {
         access: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
+        self.bind_sector(&frame.state.rules, frame.services.planets);
         self.events.push(WorldEvent::LoadEnd);
         frame.fire_event(
             self,
@@ -1078,7 +1137,7 @@ impl World {
                     self.blocks.resolve(&building_block).privileged,
                 );
             }
-            self.initialize_logistics_power_for(id);
+            self.init_building_power(id, add_to_group);
             if add_to_group {
                 // Generated add runs BuildingComp's power hook before EntityComp.added.
                 self.buildings.get_mut(&id).unwrap().added = true;
@@ -1456,11 +1515,6 @@ impl World {
                 tile.build = None;
                 tile.block = air.clone();
                 tile.data = 0;
-            }
-        }
-        for other in self.buildings.values_mut() {
-            if let Some(power) = &mut other.power {
-                power.links.retain(|&link| link != position);
             }
         }
         let construction = self.construction.states.remove(&id).map(Box::new);
@@ -2203,10 +2257,11 @@ impl World {
     }
     pub fn add_darkness_with_rules(&mut self, rules: &crate::game::Rules) {
         const RADIUS: i8 = 4;
+        let can_edit_privileged = LogicBlock::can_edit_privileged(rules);
         let darkened: Vec<bool> = self
             .tiles
             .iter()
-            .map(|tile| self.tile_is_darkened_with_rules(tile, rules))
+            .map(|tile| self.tile_is_darkened(tile, can_edit_privileged))
             .collect();
         let mut darkness: Vec<i8> = darkened
             .iter()
@@ -2261,14 +2316,15 @@ impl World {
         self.wall_darkness_with_rules(tile, &crate::game::Rules::default())
     }
     pub fn wall_darkness_with_rules(&self, tile: &Tile, rules: &crate::game::Rules) -> i8 {
-        if !self.tile_is_darkened_with_rules(tile, rules) {
+        let can_edit_privileged = LogicBlock::can_edit_privileged(rules);
+        if !self.tile_is_darkened(tile, can_edit_privileged) {
             return 0;
         }
         let mut min = 5;
         for x in tile.x as i32 - 4..=tile.x as i32 + 4 {
             for y in tile.y as i32 - 4..=tile.y as i32 + 4 {
                 if let Some(other) = self.tile(x, y) {
-                    if !self.tile_is_darkened_with_rules(other, rules) {
+                    if !self.tile_is_darkened(other, can_edit_privileged) {
                         min = min.min((x - tile.x as i32).abs() + (y - tile.y as i32).abs());
                     }
                 }

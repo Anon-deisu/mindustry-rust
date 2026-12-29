@@ -6,7 +6,13 @@ use super::{
     save_file_reader::{CustomChunk, map_fallback, read_chunk, skip_chunk, write_chunk},
     type_io,
 };
-use crate::{ContentId, content::ContentRegistry, ctype::ContentType, game::BlockPlan};
+use crate::{
+    ContentId,
+    content::ContentRegistry,
+    core::Logic,
+    ctype::ContentType,
+    game::{BlockPlan, team::SHARDED},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, Read, Write},
@@ -25,6 +31,17 @@ impl ContentHeader {
     }
     pub fn map_object(&self, registry: &ContentRegistry, object: &mut type_io::WireObject) {
         type_io::map_wire_content(object, &|kind, id| self.map_id(registry, kind, id));
+    }
+    /// TypeIO.readObject with the temporary mapper and box=true. UnitBox and
+    /// BuildingBox remain objects until the owning class calls afterReadAll.
+    pub(crate) fn resolve_boxed_object(
+        &self,
+        registry: &ContentRegistry,
+        blocks: &crate::world::BlockStore,
+        mut object: type_io::WireObject,
+    ) -> type_io::Object {
+        self.map_object(registry, &mut object);
+        object.resolve_blocks(blocks, Some)
     }
     /// ContentLoader.getByID with SaveVersion's temporary mapper installed.
     /// Missing mapped names resolve to live ID 0; negative references remain null.
@@ -221,16 +238,6 @@ impl<'a> IntoIterator for &'a StoredTiles {
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
-}
-
-/// Team-plan wire fields are bound only when installed into the active world.
-#[derive(Clone, Debug)]
-pub struct WireBlockPlan {
-    pub x: i16,
-    pub y: i16,
-    pub rotation: i16,
-    pub block: ContentId,
-    pub config: type_io::WireObject,
 }
 
 /// Building chunks are handed to the corresponding block's readAll implementation.
@@ -477,54 +484,91 @@ pub fn write_map<W: Write>(output: &mut Writes<W>, map: &StoredMap) -> io::Resul
     Ok(())
 }
 
+/// Save3 appends every position and stores integer configs; later versions
+/// clear each team's queue first and keep its first plan per packed point.
 pub fn read_team_blocks<R: Read>(
     input: &mut Reads<R>,
-) -> io::Result<Vec<(i32, Vec<WireBlockPlan>)>> {
-    let count = input.read_i32()?;
-    let mut teams = Vec::new();
-    for _ in 0..count {
-        let team = input.read_i32()?;
+    logic: &mut Logic,
+    registry: &ContentRegistry,
+    header: &ContentHeader,
+    legacy: bool,
+) -> io::Result<()> {
+    for _ in 0..input.read_i32()? {
+        let team = input.read_i32()? as u8;
+        let data = logic.state.teams.get_mut(team);
         let amount = input.read_i32()?;
+        let mut target = data.plans.borrow_mut();
+        if !legacy {
+            target.clear();
+        }
         let mut used = BTreeSet::new();
-        let mut plans = Vec::new();
         for _ in 0..amount {
             let x = input.read_i16()?;
             let y = input.read_i16()?;
             let rotation = input.read_i16()?;
             let block = input.read_i16()?;
-            let config = type_io::read_object(input)?;
-            if used.insert((x, y)) {
-                plans.push(WireBlockPlan {
-                    x,
-                    y,
+            let config = if legacy {
+                type_io::Object::Integer(input.read_i32()?)
+            } else {
+                let config = type_io::read_object(input)?;
+                let config = type_io::resolve_object_entities(
+                    header.resolve_boxed_object(registry, &logic.world.blocks, config),
+                    &|position| logic.world.current_build_ref(position),
+                    &|id| logic.units.unit_ref(id),
+                );
+                if !used.insert((x, y)) {
+                    continue;
+                }
+                config
+            };
+            let block = header.map_id(registry, ContentType::Block, block).unwrap_or(0);
+            target.push_back(
+                BlockPlan::new(
+                    x as i32,
+                    y as i32,
                     rotation,
-                    block,
+                    logic.world.block_ref(block),
                     config,
-                });
-            }
+                )
+                .into(),
+            );
         }
-        teams.push((team, plans));
     }
-    Ok(teams)
+    Ok(())
 }
+
 pub fn write_team_blocks<W: Write>(
-    output: &mut Writes<W>,
-    teams: &[(i32, Vec<BlockPlan>)],
-    position: &impl Fn(&crate::world::BuildingRef) -> crate::TilePosition,
+    out: &mut Writes<W>,
+    logic: &mut Logic,
 ) -> io::Result<()> {
-    output.write_i32(teams.len() as i32)?;
-    for (team, plans) in teams {
-        output.write_i32(*team)?;
-        output.write_i32(plans.len() as i32)?;
-        for plan in plans {
-            output.write_i16(plan.x)?;
-            output.write_i16(plan.y)?;
-            output.write_i16(plan.rotation)?;
-            output.write_i16(plan.block.id())?;
+    let state = &mut logic.state;
+    let mut teams = state.teams.get_active(&state.rules).to_vec();
+    if !teams.contains(&SHARDED) {
+        teams.push(SHARDED);
+    }
+    out.write_i32(teams.len() as i32)?;
+    for team in teams {
+        let data = state.teams.get_mut(team);
+        out.write_i32(team as i32)?;
+        let plans = data.plans.borrow();
+        out.write_i32(plans.len() as i32)?;
+        for plan in plans.iter() {
+            let plan = plan.borrow();
+            out.write_i16(plan.x)?;
+            out.write_i16(plan.y)?;
+            out.write_i16(plan.rotation)?;
+            out.write_i16(plan.block.id())?;
             type_io::write_object(
-                output,
-                plan.config.as_deref().unwrap_or(&type_io::Object::Null),
-                position,
+                out,
+                plan.config
+                    .as_deref()
+                    .unwrap_or(&type_io::Object::Null),
+                &|reference| {
+                    logic
+                        .world
+                        .resolve_building_ref(&logic.units, reference, None)
+                        .pos()
+                },
             )?;
         }
     }

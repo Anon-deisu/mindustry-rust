@@ -25,6 +25,8 @@ pub(crate) enum FlagField {
 }
 
 pub(crate) enum MetaField<'a> {
+    Keybind(&'a mut Option<crate::input::Binding>),
+    LastBridge(&'a mut Option<crate::world::BuildingRef>),
     CacheLayer(&'a mut i32),
     BuildingLayer(&'a mut BuildingCacheLayer),
     Category(&'a mut Category),
@@ -35,6 +37,8 @@ pub(crate) enum MetaField<'a> {
 
 #[derive(Clone)]
 pub(crate) enum MetaSnapshot {
+    Keybind(Option<crate::input::Binding>),
+    LastBridge(Option<crate::world::BuildingRef>),
     CacheLayer(i32),
     BuildingLayer(BuildingCacheLayer),
     Category(Category),
@@ -87,6 +91,8 @@ impl<'a> MetaField<'a> {
     pub(super) fn snapshot(&self) -> MetaSnapshot {
         use MetaSnapshot as S;
         match self {
+            Self::Keybind(v) => S::Keybind(**v),
+            Self::LastBridge(v) => S::LastBridge((**v).clone()),
             Self::CacheLayer(v) => S::CacheLayer(**v),
             Self::BuildingLayer(v) => S::BuildingLayer(**v),
             Self::Category(v) => S::Category(**v),
@@ -99,6 +105,8 @@ impl<'a> MetaField<'a> {
     pub(super) fn restore(self, previous: MetaSnapshot) -> Result<(), String> {
         use MetaSnapshot as S;
         match (self, previous) {
+            (Self::Keybind(v), S::Keybind(p)) => *v = p,
+            (Self::LastBridge(v), S::LastBridge(p)) => *v = p,
             (Self::CacheLayer(v), S::CacheLayer(p)) => *v = p,
             (Self::BuildingLayer(v), S::BuildingLayer(p)) => *v = p,
             (Self::Category(v), S::Category(p)) => *v = p,
@@ -112,6 +120,14 @@ impl<'a> MetaField<'a> {
 
     pub(super) fn assign(self, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
         match self {
+            // Both slots are nullable; Arc KeyBind is outside canParse and
+            // an ItemBridgeBuild cannot be constructed without its block.
+            Self::Keybind(v) if matches!(value, Jval::Null) => *v = None,
+            Self::Keybind(_) => return Err("Cannot create arc.input.KeyBind from JSON".into()),
+            Self::LastBridge(v) if matches!(value, Jval::Null) => *v = None,
+            Self::LastBridge(_) => {
+                return Err("ItemBridgeBuild requires an enclosing ItemBridge instance".into());
+            }
             Self::CacheLayer(v) => assign_cache_layer(v, value, registry)?,
             Self::BuildingLayer(v) => {
                 *v = match string(value)?.as_str() {

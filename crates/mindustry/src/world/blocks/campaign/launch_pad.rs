@@ -3,24 +3,21 @@ use crate::{
     ContentId, EntityId, TeamId,
     arc::{
         graphics::Color,
-        math::{
-            Angles, Mathf, Rand,
-            interp::{Interp, Interpolation},
-        },
+        math::{Mathf, Rand},
         settings::Settings,
         util::interval::Interval,
     },
     content::ContentRegistry,
-    entities::entity_pool::EntityHandle,
-    game::{GameState, SectorInfo, event_type::LaunchItemEvent},
-    graphics::{
-        BlockRenderer, DrawList, Drawf, Layer, Pal,
-        draw::{Primitive, RegionSource},
+    entities::{
+        comp::launch_core_comp::{LaunchFlight, LaunchIcon},
+        entity_pool::EntityHandle,
     },
+    game::{GameState, SectorInfo, event_type::LaunchItemEvent},
+    graphics::{BlockRenderer, DrawList, Drawf, Pal, draw::RegionSource},
     type_::{ItemSeq, ItemStack, Liquid, Planet, SectorId},
     world::{
-        Block, Building, TILE_SIZE, blocks::liquid::tiled_frames, consumers::ConsumerContext,
-        meta::BlockFlag,
+        Block, Building, TILE_SIZE, blocks::liquid::liquid_block::draw_tiled_frames,
+        consumers::ConsumerContext, meta::BlockFlag,
     },
 };
 use std::io::{self, Read, Write};
@@ -97,31 +94,9 @@ pub(super) fn draw_pad_liquid(
     draw.rect(building.x - half, building.y - half, half * 2.0, half * 2.0);
     draw.color = Color::WHITE;
     let alpha = building.liquids.as_ref().unwrap().get(liquid.id) / block.liquid_capacity;
-    if alpha < 1.0 / 255.0 {
-        return;
-    }
-    let region = regions.region(&format!(
-        "fluid-{}-{}",
-        if liquid.gas { "gas" } else { "liquid" },
-        liquid.animation_frame(time)
-    ));
-    draw.color = liquid.color;
-    draw.color.a = alpha;
-    for tile in tiled_frames(block.size, building.x, building.y, [padding; 4], TILE_SIZE) {
-        let width = region.width - tile.crop_right;
-        let height = region.height - tile.crop_top;
-        draw.sprite_slice(
-            &region.name,
-            [0.0, tile.crop_top, width, height],
-            [tile.x, tile.y],
-            [
-                width.round() * region.scale * draw.scale[0],
-                height.round() * region.scale * draw.scale[1],
-            ],
-            0.0,
-        );
-    }
-    draw.color = Color::WHITE;
+    draw_tiled_frames(
+        block.size, building, [padding; 4], liquid, alpha, time, regions, draw,
+    );
 }
 
 impl LaunchPadBuild {
@@ -333,15 +308,19 @@ impl LaunchPayload {
     pub fn fin(&self) -> f32 {
         self.time / self.lifetime
     }
+    fn flight(&self) -> LaunchFlight {
+        LaunchFlight {
+            id: self.id,
+            x: self.x,
+            y: self.y,
+            fin: self.fin(),
+        }
+    }
     pub fn cx(&self) -> f32 {
-        self.x
-            + Interp::POW2_IN.apply(self.fin())
-                * (12.0 + Mathf::random_seed_range(self.id.wrapping_add(3) as i64, 4.0))
+        self.flight().cx()
     }
     pub fn cy(&self) -> f32 {
-        self.y
-            + Interp::POW5_IN.apply(self.fin())
-                * (100.0 + Mathf::random_seed_range(self.id.wrapping_add(2) as i64, 30.0))
+        self.flight().cy()
     }
     /// Smoke callbacks execute at the entity's pre-TimedComp progress. Returns
     /// true exactly when TimedComp requests removal; remove performs the export.
@@ -421,73 +400,7 @@ impl LaunchPayload {
     }
 
     pub fn draw(&self, pod_region: &str, regions: &impl RegionSource, draw: &mut DrawList) {
-        let fin = self.fin();
-        let alpha = Interp::POW5_OUT.apply(1.0 - fin);
-        let mut scale = (1.0 - alpha) * 1.3 + 1.0;
-        let (x, y) = (self.cx(), self.cy());
-        let rotation = fin * (130.0 + Mathf::random_seed_range(self.id as i64, 50.0));
-        let radius = 0.2 + (0.5 - (fin - 0.5).abs()) * 2.0;
-        draw.z = Layer::EFFECT + 0.001;
-        draw.color = Color::WHITE;
-        let mut center = Pal::ENGINE;
-        center.a = alpha;
-        let mut edge = Pal::ENGINE;
-        edge.a = 0.0;
-        let light_radius = 25.0 * (radius + scale - 1.0);
-        for i in (0..10).step_by(2) {
-            let a = i as f32 * 36.0;
-            let b = (i + 1) as f32 * 36.0;
-            let c = (i + 2) as f32 * 36.0;
-            draw.push(Primitive::TexturedQuad {
-                region: "white".into(),
-                points: [
-                    [x, y],
-                    [
-                        x + Angles::trnsx(a, light_radius),
-                        y + Angles::trnsy(a, light_radius),
-                    ],
-                    [
-                        x + Angles::trnsx(b, light_radius),
-                        y + Angles::trnsy(b, light_radius),
-                    ],
-                    [
-                        x + Angles::trnsx(c, light_radius),
-                        y + Angles::trnsy(c, light_radius),
-                    ],
-                ],
-                colors: [center, edge, edge, edge],
-            });
-        }
-        draw.color = center;
-        for i in 0..4 {
-            Drawf::tri(
-                draw,
-                x,
-                y,
-                6.0,
-                40.0 * (radius + scale - 1.0),
-                i as f32 * 90.0 + rotation,
-            );
-        }
-        draw.color = Color::WHITE;
-        draw.color.a = alpha;
-        draw.z = Layer::WEATHER - 1.0;
-        let region = regions.region(pod_region);
-        scale *= region.scale;
-        let (width, height) = (region.width * scale, region.height * scale);
-        draw.sprite(&region.name, x, y, width, height, rotation);
-        let offset = Interp::POW3_IN.apply(fin) * 250.0;
-        draw.z = Layer::FLYING_UNIT + 1.0;
-        draw.color = Color::BLACK;
-        draw.color.a = 0.22 * alpha;
-        draw.sprite(
-            &region.name,
-            x + Angles::trnsx(225.0, offset),
-            y + Angles::trnsy(225.0, offset),
-            width,
-            height,
-            rotation,
-        );
-        draw.reset();
+        self.flight()
+            .draw(LaunchIcon::Pod(&regions.region(pod_region)), draw);
     }
 }

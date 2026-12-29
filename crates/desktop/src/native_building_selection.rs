@@ -17,6 +17,7 @@ impl Application {
     pub(super) fn native_world_mouse_captured(&mut self) -> bool {
         if self.performance_overlay.captures_pointer(self.input.pointer)
             || self.console_field_contains(self.input.pointer)
+            || self.ui.chat.field_contains(self.input.pointer)
             || self.native_hints.has_mouse(self.input.pointer)
             || self.desktop_controls.has_mouse(self.input.pointer)
             || self.ui.has_dialog()
@@ -50,7 +51,7 @@ impl Application {
         };
         self.ui.placement.has_mouse(
             self.input.pointer,
-            self.desktop_input.handler.block.as_ref(),
+            self.desktop_input.handler.block().as_ref(),
             &context,
         )
     }
@@ -113,7 +114,7 @@ impl Application {
             self.desktop_input.build_fade,
             &mut self.draw_list,
         );
-        if handler.block.is_none() && !self.native_world_mouse_captured() {
+        if !handler.is_placing() && !self.native_world_mouse_captured() {
             self.append_hovered_building(pixelate)?;
         }
         if let Some(reference) = self.ui.placement.hovered_unit_ref() {

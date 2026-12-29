@@ -7,7 +7,7 @@ use crate::{
     font::TechFont,
     planet_gpu::{GpuMesh, program},
 };
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use mindustry::{
     arc::{
         graphics::Color,
@@ -692,6 +692,9 @@ impl LoadRendererGpu {
         }
     }
     pub(crate) fn dispose(self, gl: &glow::Context) {
+        if gl.is_lost() {
+            return;
+        }
         self.scene.dispose(gl);
         self.result.dispose(gl);
         self.blur_a.dispose(gl);
@@ -736,7 +739,18 @@ unsafe fn texture(
         gl.tex_image_2d(
             glow::TEXTURE_2D,
             0,
-            if rgb565 { glow::RGB565 } else { glow::RGBA8 } as i32,
+            if rgb565 {
+                let version = gl.version();
+                if version.is_embedded || (version.major, version.minor) >= (4, 2)
+                    || gl.supported_extensions().contains("GL_ARB_ES2_compatibility")
+                {
+                    glow::RGB565
+                } else {
+                    glow::RGB
+                }
+            } else {
+                glow::RGBA8
+            } as i32,
             size[0] as i32,
             size[1] as i32,
             0,

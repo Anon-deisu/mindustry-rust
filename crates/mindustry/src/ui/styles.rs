@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/ui/Styles.java
 use super::{
     element::{Bounds, WHITE, rgba},
-    fonts::{Cursor, icon_code},
+    fonts::{Cursor, icon_code, icon_font},
 };
 use crate::{
     arc::graphics::Color,
@@ -16,13 +16,21 @@ pub enum Drawable {
     /// A nine-patch whose layout insets and minimum sizes have been cleared.
     FlatDown,
     Icon(&'static str),
-    Glyph(char),
+    Glyph(char, FontKind),
     Region(crate::graphics::draw::TextureRegion),
     /// The immediate scene lays out the background at the actor's bounds.
     Actor(Cursor, Box<Drawable>),
 }
 
 impl Drawable {
+    /// Both UnitCommand and UnitStance use Icon.icons.get(name, Icon.cancel).
+    pub fn command_icon(name: &str) -> Self {
+        match icon_code(name) {
+            Some(code) => Self::Glyph(code, icon_font(name)),
+            None => Self::Icon("cancel"),
+        }
+    }
+
     pub fn draw(&self, list: &mut DrawList, bounds: Bounds, scale: f32, parent_alpha: f32) {
         self.draw_tinted(list, bounds, scale, WHITE, parent_alpha);
     }
@@ -42,9 +50,9 @@ impl Drawable {
                 list.cursor_hit(bounds.rect(), *cursor);
                 drawable.draw_tinted(list, bounds, scale, tint, parent_alpha);
             }
-            Self::Glyph(code) => {
+            Self::Glyph(code, font) => {
                 list.color = color;
-                list.glyph_drawable(*code, FontKind::Icon, bounds.rect());
+                list.glyph_drawable(*code, *font, bounds.rect());
             }
             Self::Region(region) => {
                 list.color = color;
@@ -79,7 +87,7 @@ impl Drawable {
             Self::Icon(name) => {
                 list.color = color;
                 let code = icon_code(name).expect("Styles references a registered Icon glyph");
-                list.glyph_drawable(code, FontKind::Icon, bounds.rect());
+                list.glyph_drawable(code, icon_font(name), bounds.rect());
             }
         }
     }

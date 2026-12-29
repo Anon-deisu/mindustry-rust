@@ -37,7 +37,7 @@ impl DrawBehavior for DrawBubbles {
             return;
         }
         d.color = self.color;
-        d.color.a = c.warmup * c.lod.alpha1;
+        d.alpha(c.warmup * c.lod.alpha1);
         let mut rand = Rand::new(c.building.id as i64);
         for _ in 0..self.amount {
             let x = rand.range(self.spread);

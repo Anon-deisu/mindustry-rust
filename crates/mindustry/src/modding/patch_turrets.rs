@@ -25,6 +25,10 @@ use crate::{
 impl BlockPatch for TractorBeamTurret {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerTarget" => Field::I32(&mut self.timer_target),
+            "baseRegion" | "laser" | "laserStart" | "laserEnd" => {
+                return Err(format!("Unmapped TractorBeamTurret field '{name}'"));
+            }
             "retargetTime" => Field::F32(&mut self.retarget_time),
             "shootCone" => Field::F32(&mut self.shoot_cone),
             "shootLength" => Field::F32(&mut self.shoot_length),
@@ -84,6 +88,7 @@ impl BlockPatch for Turret {
         name: &str,
     ) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerTarget" => Field::I32(&mut self.timer_target),
             "shoot" => Field::Pattern(&mut self.shoot),
             "targetInterval" => Field::F32(&mut self.target_interval),
             "newTargetInterval" => Field::F32(&mut self.new_target_interval),
@@ -141,7 +146,11 @@ impl BlockPatch for Turret {
             "elevation" => Field::F32(&mut self.elevation),
             "shake" => Field::F32(&mut self.shake),
             "unitSort" => Field::UnitSort(&mut self.unit_sort),
-            "drawer" => Field::drawer(&mut self.drawer, canonical),
+            "drawer" => Field::Draw(super::patch_draw::DrawField::Drawer(
+                &mut self.drawer,
+                canonical,
+                crate::world::draw::DrawerOwner::Turret,
+            )),
             "unitFilter" | "buildingFilter" => {
                 return Err(format!(
                     "Turret object field '{name}' requires its typed patch provider"
@@ -203,6 +212,8 @@ impl BlockPatch for PointDefenseTurret {
         name: &str,
     ) -> Result<Field<'a>, String> {
         Ok(match name {
+            "timerTarget" => Field::I32(&mut self.timer_target),
+            "baseRegion" => return Err("Unmapped PointDefenseTurret field 'baseRegion'".into()),
             "retargetTime" => Field::F32(&mut self.retarget_time),
             "color" => Field::Color(&mut self.color),
             "beamEffect" => Field::EffectName(&mut self.beam_effect),

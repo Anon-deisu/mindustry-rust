@@ -453,7 +453,11 @@ mod tests {
 
     #[test]
     fn built_in_cores_reveal_fog_and_pulse_at_their_own_light_radius() {
-        let mut world = ContentLoader::new().create_base_content().unwrap().world;
+        let mut loader = ContentLoader::new();
+        let mut world = loader.create_base_content().unwrap().world;
+        crate::modding::Mods::new(Default::default(), Default::default())
+            .initialize_content(&mut world, None, &mut loader.registry, None)
+            .unwrap();
         world.time = std::f32::consts::PI * 20.0;
         for (id, radius, fog) in [
             (Blocks::CORE_SHARD, 90.0, 46),

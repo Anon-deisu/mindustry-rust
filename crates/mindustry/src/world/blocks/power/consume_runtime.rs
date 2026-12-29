@@ -188,7 +188,7 @@ fn update_building_ref(
     Ok(())
 }
 
-fn update_ref(
+pub(crate) fn update_ref(
     world: &mut World,
     combat: &mut CombatWorld,
     access: &mut UnitCombatAccess<'_>,

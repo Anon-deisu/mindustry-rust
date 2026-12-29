@@ -115,7 +115,7 @@ pub(crate) fn read_fields(
                 }) {
                     Ok(()) => {}
                     Err(error)
-                        if error == format!("Unknown or not-yet-mapped typed field '{name}'")
+                        if error == format!("Unknown field '{name}'")
                             && !BASE_FIELDS.contains(&name.as_str()) =>
                     {
                         warnings.push(format!(

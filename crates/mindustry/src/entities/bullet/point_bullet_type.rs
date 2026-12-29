@@ -1,7 +1,6 @@
 // Source: core/src/mindustry/entities/bullet/PointBulletType.java
-use super::{Bullet, BulletTarget, BulletType};
+use super::{Bullet, BulletType};
 use crate::{
-    TeamId,
     arc::math::{
         Mathf,
         geom::{Geometry, Rect},
@@ -11,19 +10,7 @@ use crate::{
 };
 use std::io;
 
-#[derive(Clone)]
-pub struct PointUnit {
-    pub reference: crate::entities::UnitRef,
-    pub target: BulletTarget,
-    pub hitbox: Rect,
-    pub hit_size: f32,
-    pub dead: bool,
-    pub hittable: bool,
-    pub check_target: bool,
-}
-
 pub trait PointContext: LineDamageContext {
-    fn point_units(&self, team: TeamId, rect: Rect, air: bool, ground: bool) -> Vec<PointUnit>;
     fn point_trail_effect(&mut self, name: &str, x: f32, y: f32, rotation: f32);
 }
 
@@ -69,19 +56,18 @@ impl PointBulletType {
         bullet.y = y;
         let mut result = None;
         let mut distance = 0.0;
-        for unit in context.point_units(
-            bullet.team,
-            Rect::new(x - 1.0, y - 1.0, 2.0, 2.0),
-            self.collides_air,
-            self.collides_ground,
-        ) {
-            if unit.dead || !unit.check_target || !unit.hittable || !unit.hitbox.contains(x, y) {
+        for reference in context.query_units(bullet.team, Rect::new(x - 1.0, y - 1.0, 2.0, 2.0)) {
+            let (unit, unit_type) = context.query_unit(&reference);
+            if unit.dead
+                || !unit.check_target(self.collides_air, self.collides_ground)
+                || !unit.hittable(unit_type)
+                || !unit.hitbox.hitbox(unit.x, unit.y).contains(x, y)
+            {
                 continue;
             }
-            let current =
-                Mathf::dst(unit.target.position.x, unit.target.position.y, x, y) - unit.hit_size;
+            let current = Mathf::dst(unit.x, unit.y, x, y) - unit.hit_size;
             if result.is_none() || current < distance {
-                result = Some(unit.reference);
+                result = Some(reference);
                 distance = current;
             }
         }
@@ -89,7 +75,7 @@ impl PointBulletType {
             bullet.collision(&self.base, context, &target, x, y)?;
         } else if self.collides_tiles {
             if let Some(building) = context.building_at(World::to_tile(x), World::to_tile(y)) {
-                if building.target.team != Some(bullet.team) {
+                if building.target.team != bullet.team {
                     context.building_collision(bullet, &building.reference)?;
                     context.hit(bullet, &self.base, x, y)?;
                     bullet.hit = true;

@@ -39,40 +39,56 @@ pub trait MusicAssets {
     fn load_music(&mut self, name: &str) -> MusicId;
 }
 
-/// A read-only projection of the game/UI/settings needed by the original audio controller.
+pub type MusicPlaylist = Rc<RefCell<Vec<MusicId>>>;
+
+#[derive(Debug, Default)]
+struct PlanetMusic {
+    ambient: Option<Vec<String>>,
+    dark: Option<Vec<String>>,
+}
+
+/// Both an explicit playRandom call and a frame-triggered choice resolve the
+/// live rules. MusicContainer.get runs only for the selected playlist.
+pub struct MusicSelection<'a> {
+    pub state: &'a mut GameState,
+    pub core_health_fraction: Option<f32>,
+    pub volume: Option<f32>,
+}
+
+impl<'a> MusicSelection<'a> {
+    pub fn new(
+        logic: &'a mut crate::core::Logic,
+        player: Option<crate::EntityId>,
+        music_volume_percent: i32,
+    ) -> Self {
+        let core_health_fraction = player
+            .and_then(|id| logic.players.player(id).core(&logic.state, &logic.world, &logic.units))
+            .map(|core| core.healthf());
+        Self {
+            core_health_fraction,
+            volume: Self::volume(&logic.state, music_volume_percent),
+            state: &mut logic.state,
+        }
+    }
+
+    pub fn volume(state: &GameState, percent: i32) -> Option<f32> {
+        (percent > 0).then(|| percent as f32 / 100.0 * state.rules.music_volume.clamp(0.0, 1.0))
+    }
+}
+
 pub struct MusicFrame<'a> {
     pub delta: f32,
     pub tick: f32,
     pub now_millis: i64,
-    pub is_game: bool,
-    pub is_menu: bool,
-    pub is_paused: bool,
     pub dialog_shown: bool,
-    pub editor: bool,
     pub editor_shown: bool,
     pub planet_shown: bool,
     pub menu_music: Option<MusicId>,
     pub editor_music: Option<MusicId>,
     pub planet_launch_music: Option<MusicId>,
-    pub disable_music: bool,
     pub always_play_music: bool,
-    pub has_boss: bool,
-    pub core_health_fraction: Option<f32>,
-    pub wave: i32,
-    pub enemies: i32,
-    pub music_volume_percent: i32,
-    pub rule_music_volume: f32,
     pub ambient_volume_percent: i32,
-    /// Rule overrides are resolved before planet overrides by the caller.
-    pub ambient_music: Option<&'a [MusicId]>,
-    pub dark_music: Option<&'a [MusicId]>,
-    pub boss_music: Option<&'a [MusicId]>,
-}
-
-impl MusicFrame<'_> {
-    pub fn volume_multiplier(&self) -> f32 {
-        self.music_volume_percent as f32 / 100.0 * self.rule_music_volume.clamp(0.0, 1.0)
-    }
+    pub selection: MusicSelection<'a>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -134,9 +150,9 @@ pub struct SoundControl {
     pub music_interval: f32,
     pub music_chance: f32,
     pub music_wave_chance: f32,
-    pub ambient_music: Vec<MusicId>,
-    pub dark_music: Vec<MusicId>,
-    pub boss_music: Vec<MusicId>,
+    pub ambient_music: MusicPlaylist,
+    pub dark_music: MusicPlaylist,
+    pub boss_music: MusicPlaylist,
     pub last_random_played: Option<MusicId>,
     pub last_played: i64,
     current: Option<MusicId>,
@@ -147,6 +163,7 @@ pub struct SoundControl {
     last_filter_tick: f32,
     pub sounds: BTreeMap<SoundId, SoundData>,
     wave_music: WaveMusicTask,
+    planet_music: Vec<PlanetMusic>,
 }
 
 impl Default for SoundControl {
@@ -157,9 +174,9 @@ impl Default for SoundControl {
             music_interval: 3.0 * 60.0 * 60.0,
             music_chance: 0.8,
             music_wave_chance: 0.46,
-            ambient_music: Vec::new(),
-            dark_music: Vec::new(),
-            boss_music: Vec::new(),
+            ambient_music: Rc::default(),
+            dark_music: Rc::default(),
+            boss_music: Rc::default(),
             last_random_played: None,
             last_played: 0,
             current: None,
@@ -170,12 +187,13 @@ impl Default for SoundControl {
             last_filter_tick: 0.0,
             sounds: BTreeMap::new(),
             wave_music: WaveMusicTask::default(),
+            planet_music: Vec::new(),
         }
     }
 }
 
 impl SoundControl {
-    pub fn find_music(name: Option<&str>, assets: &mut impl MusicAssets) -> Option<MusicId> {
+    pub fn find_music(name: Option<&str>, assets: &mut (impl MusicAssets + ?Sized)) -> Option<MusicId> {
         let name = name?;
         for candidate in [
             name.to_owned(),
@@ -200,11 +218,11 @@ impl SoundControl {
     pub fn keep_silent(&mut self) {
         self.keep_silent = true;
     }
-    pub fn is_playing(&self, audio: &impl MusicBackend) -> bool {
+    pub fn is_playing(&self, audio: &(impl MusicBackend + ?Sized)) -> bool {
         self.current.is_some_and(|id| audio.music_is_playing(id))
     }
 
-    pub fn stop(&mut self, audio: &mut impl MusicBackend) {
+    pub fn stop(&mut self, audio: &mut (impl MusicBackend + ?Sized)) {
         self.silenced = true;
         if let Some(current) = self.current.take() {
             audio.music_stop(current);
@@ -212,7 +230,7 @@ impl SoundControl {
         }
     }
 
-    pub fn reset(&mut self, audio: &mut impl MusicBackend, now_millis: i64) {
+    pub fn reset(&mut self, audio: &mut (impl MusicBackend + ?Sized), now_millis: i64) {
         self.last_played = now_millis;
         self.wave_music.0.borrow_mut().clear();
         audio.sound_bus_stop();
@@ -222,25 +240,45 @@ impl SoundControl {
     pub fn reload(&mut self, mut music: impl FnMut(&str) -> MusicId) {
         self.current = None;
         self.fade = 0.0;
-        self.ambient_music = ["game1", "game3", "game6", "game8", "game9", "fine"]
-            .map(&mut music)
-            .to_vec();
-        self.dark_music = ["game2", "game5", "game7", "game4"]
-            .map(&mut music)
-            .to_vec();
-        self.boss_music = ["boss1", "boss2", "game2", "game5"]
-            .map(&mut music)
-            .to_vec();
+        self.ambient_music = Rc::new(RefCell::new(
+            ["game1", "game3", "game6", "game8", "game9", "fine"].map(&mut music).to_vec(),
+        ));
+        self.dark_music = Rc::new(RefCell::new(
+            ["game2", "game5", "game7", "game4"].map(&mut music).to_vec(),
+        ));
+        self.boss_music = Rc::new(RefCell::new(
+            ["boss1", "boss2", "game2", "game5"].map(&mut music).to_vec(),
+        ));
+    }
+
+    pub fn set_planets(&mut self, planets: &[crate::type_::Planet]) {
+        self.planet_music = planets
+            .iter()
+            .map(|planet| PlanetMusic {
+                ambient: planet.ambient_music.clone(),
+                dark: planet.dark_music.clone(),
+            })
+            .collect();
+    }
+
+    pub fn sync_planet(&mut self, index: usize, planet: &crate::type_::Planet) {
+        let tracks = &mut self.planet_music[index];
+        if tracks.ambient != planet.ambient_music {
+            tracks.ambient.clone_from(&planet.ambient_music);
+        }
+        if tracks.dark != planet.dark_music {
+            tracks.dark.clone_from(&planet.dark_music);
+        }
     }
 
     pub fn update(
         &mut self,
-        audio: &mut (impl MusicBackend + SoundBackend),
-        frame: &MusicFrame<'_>,
+        audio: &mut (impl MusicBackend + MusicAssets + SoundBackend),
+        frame: &mut MusicFrame<'_>,
     ) {
         let due = self.wave_music.0.take();
         for boss in due {
-            self.on_wave_music(audio, boss, frame);
+            self.on_wave_music(audio, boss, &mut frame.selection);
         }
         if self.current.is_some_and(|id| !audio.music_is_playing(id)) {
             self.current = None;
@@ -249,7 +287,7 @@ impl SoundControl {
         if frame.tick - self.last_filter_tick >= 30.0 || frame.tick < self.last_filter_tick {
             self.last_filter_tick = frame.tick;
             audio.fade_lowpass_wet(
-                if frame.is_game && frame.dialog_shown {
+                if frame.selection.state.is_game() && frame.dialog_shown {
                     1.0
                 } else {
                     0.0
@@ -257,9 +295,9 @@ impl SoundControl {
                 0.4,
             );
         }
-        if frame.is_game != self.was_playing {
-            self.was_playing = frame.is_game;
-            if frame.is_game {
+        if frame.selection.state.is_game() != self.was_playing {
+            self.was_playing = frame.selection.state.is_game();
+            if frame.selection.state.is_game() {
                 audio.sound_bus_play();
                 audio.setup_lowpass_filter(500.0, 1.0);
             } else {
@@ -268,11 +306,11 @@ impl SoundControl {
                 audio.sound_bus_play();
             }
         }
-        audio.sound_bus_set_paused(frame.is_paused);
+        audio.sound_bus_set_paused(frame.selection.state.is_paused());
         if self.keep_silent {
             self.keep_silent = false;
             self.stop(audio);
-        } else if frame.is_menu {
+        } else if frame.selection.state.is_menu() {
             self.silenced = false;
             self.play(
                 audio,
@@ -285,22 +323,22 @@ impl SoundControl {
                 },
                 frame,
             );
-        } else if frame.editor {
+        } else if frame.selection.state.is_editor() {
             self.silenced = false;
             self.play(audio, frame.editor_music, frame);
         } else {
             self.play(audio, None, frame);
-            if !frame.disable_music {
+            if !frame.selection.state.rules.disable_music {
                 if frame.always_play_music {
                     if self.current.is_none() {
-                        self.play_random(audio, frame);
+                        self.play_random(audio, &mut frame.selection);
                     }
                 } else if (frame.now_millis - self.last_played) as f32
                     > 1000.0 * self.music_interval / 60.0
                     && audio.random_chance(self.music_chance as f64)
                 {
                     self.last_played = frame.now_millis;
-                    self.play_random(audio, frame);
+                    self.play_random(audio, &mut frame.selection);
                 }
             }
         }
@@ -309,61 +347,94 @@ impl SoundControl {
 
     pub fn play_music(
         &mut self,
-        audio: &mut impl MusicBackend,
+        audio: &mut (impl MusicBackend + ?Sized),
         music: Option<MusicId>,
         interrupt: bool,
-        frame: &MusicFrame<'_>,
+        volume: Option<f32>,
     ) {
         if interrupt {
             if let Some(current) = self.current.take() {
                 audio.music_stop(current);
             }
         }
-        self.play_once(audio, music, frame);
+        self.play_once(audio, music, volume);
         if self.current == music {
             self.silenced = true;
         }
     }
 
-    pub fn is_dark(audio: &mut impl MusicBackend, frame: &MusicFrame<'_>) -> bool {
-        if frame
-            .core_health_fraction
-            .is_some_and(|health| health < 0.85)
-        {
+    pub fn is_dark(
+        audio: &mut (impl MusicBackend + ?Sized),
+        selection: &MusicSelection<'_>,
+    ) -> bool {
+        if selection.core_health_fraction.is_some_and(|health| health < 0.85) {
             return true;
         }
-        let wave_chance = ((((frame.wave as f32 - 17.0) / 19.0) as f64).log10() + 1.0) as f32 / 4.0;
+        let wave = selection.state.wave as f32;
+        let wave_chance = ((((wave - 17.0) / 19.0) as f64).log10() + 1.0) as f32 / 4.0;
         audio.random_chance(wave_chance as f64)
-            || audio.random_chance((frame.enemies as f32 / 70.0 + 0.1) as f64)
+            || audio.random_chance((selection.state.enemies as f32 / 70.0 + 0.1) as f64)
     }
 
-    pub fn play_random(&mut self, audio: &mut impl MusicBackend, frame: &MusicFrame<'_>) {
-        let tracks = if frame.has_boss {
-            frame.boss_music.unwrap_or(&self.boss_music)
-        } else if Self::is_dark(audio, frame) {
-            frame.dark_music.unwrap_or(&self.dark_music)
+    pub fn play_random(
+        &mut self,
+        audio: &mut (impl MusicBackend + MusicAssets + ?Sized),
+        selection: &mut MusicSelection<'_>,
+    ) {
+        let boss = selection.state.boss().is_some();
+        let dark = boss || Self::is_dark(audio, selection);
+        self.play_selection(audio, selection, dark, boss);
+    }
+
+    fn play_selection(
+        &mut self,
+        audio: &mut (impl MusicBackend + MusicAssets + ?Sized),
+        selection: &mut MusicSelection<'_>,
+        dark: bool,
+        boss: bool,
+    ) {
+        let state = &mut *selection.state;
+        let planet = self.planet_music.get(state.get_planet() as usize);
+        // Both getDarkMusic and getBossMusic read darkMusic overrides.
+        let (rules, names, defaults) = if dark {
+            (
+                &mut state.rules.dark_music,
+                planet.and_then(|tracks| tracks.dark.as_ref()),
+                if boss { &self.boss_music } else { &self.dark_music },
+            )
         } else {
-            frame.ambient_music.unwrap_or(&self.ambient_music)
+            (
+                &mut state.rules.ambient_music,
+                planet.and_then(|tracks| tracks.ambient.as_ref()),
+                &self.ambient_music,
+            )
         };
-        let music = Self::random_except(audio, tracks, self.last_random_played);
-        self.play_once(audio, music, frame);
+        let music = if let Some(list) = rules {
+            let tracks: Vec<_> = list.iter_mut()
+                .filter_map(|track| track.get(|name| Self::find_music(Some(name), audio)))
+                .collect();
+            Self::random_except(audio, &tracks, self.last_random_played)
+        } else if let Some(names) = names {
+            let tracks: Vec<_> = names.iter()
+                .filter_map(|name| Self::find_music(Some(name), audio))
+                .collect();
+            Self::random_except(audio, &tracks, self.last_random_played)
+        } else {
+            Self::random_except(audio, &defaults.borrow(), self.last_random_played)
+        };
+        self.play_once(audio, music, selection.volume);
     }
 
     fn on_wave_music(
         &mut self,
-        audio: &mut impl MusicBackend,
+        audio: &mut (impl MusicBackend + MusicAssets + ?Sized),
         boss_spawned: bool,
-        frame: &MusicFrame<'_>,
+        selection: &mut MusicSelection<'_>,
     ) {
         if boss_spawned {
-            let music = Self::random_except(
-                audio,
-                frame.boss_music.unwrap_or(&self.boss_music),
-                self.last_random_played,
-            );
-            self.play_once(audio, music, frame);
+            self.play_selection(audio, selection, true, true);
         } else if audio.random_chance(self.music_wave_chance as f64) {
-            self.play_random(audio, frame);
+            self.play_random(audio, selection);
         }
     }
 
@@ -387,8 +458,8 @@ impl SoundControl {
         ));
     }
 
-    fn random_except(
-        audio: &mut impl MusicBackend,
+    pub(crate) fn random_except(
+        audio: &mut (impl MusicBackend + ?Sized),
         tracks: &[MusicId],
         except: Option<MusicId>,
     ) -> Option<MusicId> {
@@ -414,19 +485,19 @@ impl SoundControl {
 
     pub fn play(
         &mut self,
-        audio: &mut impl MusicBackend,
+        audio: &mut (impl MusicBackend + ?Sized),
         music: Option<MusicId>,
         frame: &MusicFrame<'_>,
     ) {
-        if frame.music_volume_percent <= 0 {
+        let Some(volume) = frame.selection.volume else {
             if let Some(current) = self.current {
                 audio.music_set_volume(current, 0.0);
             }
             self.fade = 0.0;
             return;
-        }
+        };
         if let Some(current) = self.current {
-            audio.music_set_volume(current, self.fade * frame.volume_multiplier());
+            audio.music_set_volume(current, self.fade * volume);
         }
         if self.silenced {
             return;
@@ -461,32 +532,31 @@ impl SoundControl {
 
     pub fn play_once(
         &mut self,
-        audio: &mut impl MusicBackend,
+        audio: &mut (impl MusicBackend + ?Sized),
         music: Option<MusicId>,
-        frame: &MusicFrame<'_>,
+        volume: Option<f32>,
     ) {
-        if self.current.is_some() || music.is_none() || frame.music_volume_percent <= 0 {
+        let (None, Some(music), Some(volume)) = (self.current, music, volume) else {
             return;
-        }
-        let music = music.unwrap();
+        };
         self.last_random_played = Some(music);
         self.fade = 1.0;
         self.current = Some(music);
-        audio.music_set_volume(music, frame.volume_multiplier());
+        audio.music_set_volume(music, volume);
         audio.music_set_looping(music, false);
         audio.music_play(music);
     }
 
     pub fn add_loop(
         &mut self,
-        audio: &impl SoundBackend,
+        audio: &(impl SoundBackend + ?Sized),
         sound: SoundId,
         x: f32,
         y: f32,
         volume: f32,
         pitch: f32,
     ) {
-        if volume <= 0.00001 {
+        if sound == -1 || volume <= 0.00001 {
             return;
         }
         let data = self.sounds.entry(sound).or_insert_with(|| SoundData {
@@ -497,7 +567,7 @@ impl SoundControl {
     }
 
     pub fn update_loops(&mut self, audio: &mut impl SoundBackend, frame: &MusicFrame<'_>) {
-        if !frame.is_game {
+        if !frame.selection.state.is_game() {
             // Drop any active loop voices when leaving gameplay. Clearing the
             // bookkeeping alone leaves the backend voices orphaned and they
             // continue playing with no subsequent update to stop them.
@@ -509,7 +579,7 @@ impl SoundControl {
             self.sounds.clear();
             return;
         }
-        if frame.is_paused {
+        if frame.selection.state.is_paused() {
             return;
         }
         let ambient_volume = frame.ambient_volume_percent as f32 / 100.0;

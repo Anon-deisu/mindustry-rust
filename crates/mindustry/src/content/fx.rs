@@ -621,19 +621,5 @@ fn ring(d: &mut DrawList, x: f32, y: f32, radius: f32) {
     outline_poly(d, x, y, count, radius, 0.0);
 }
 fn outline_poly(d: &mut DrawList, x: f32, y: f32, count: i32, radius: f32, rotation: f32) {
-    let step = 360.0 / count as f32;
-    let half = d.stroke / 2.0 / Mathf::cos_deg(step / 2.0);
-    for i in 0..count {
-        let a = step * i as f32 + rotation;
-        let c = Mathf::cos_deg(a);
-        let s = Mathf::sin_deg(a);
-        let c2 = Mathf::cos_deg(a + step);
-        let s2 = Mathf::sin_deg(a + step);
-        d.quad([
-            [x + (radius - half) * c, y + (radius - half) * s],
-            [x + (radius - half) * c2, y + (radius - half) * s2],
-            [x + (radius + half) * c2, y + (radius + half) * s2],
-            [x + (radius + half) * c, y + (radius + half) * s],
-        ]);
-    }
+    crate::world::draw::polygon(d, x, y, count, radius, rotation, false);
 }

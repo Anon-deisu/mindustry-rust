@@ -109,7 +109,7 @@ impl super::Application {
         let settings = &mut self.ui.settings.settings;
         let service = &mut self.service;
         let username = &self.os_username;
-        let console_shown = self.ui.menu.console_shown;
+        let console_shown = self.ui.menu.console_shown();
         let blocks = &mut self.blocks;
         let fog_renderer = &mut self.fog_renderer;
         let player_units = &mut self.player_units;

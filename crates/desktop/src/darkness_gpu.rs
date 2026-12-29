@@ -1,8 +1,9 @@
-// Source: core/src/mindustry/graphics/BlockRenderer.java (updateDarkness/drawDarkness)
+// Source: core/src/mindustry/graphics/BlockRenderer.java
 // Source: core/assets/shaders/darkness.frag
 // Source: Arc/arc-core/src/arc/graphics/g2d/Draw.java (fbo)
 use super::{Renderer, Texture, rect};
-use glow::HasContext;
+use crate::planet_gpu::Target;
+use crate::gl_profiler as glow;
 use mindustry::{
     arc::graphics::Color,
     graphics::block_renderer::{DarknessBase, DarknessFrame},
@@ -10,8 +11,8 @@ use mindustry::{
 use std::error::Error;
 
 pub(super) struct DarknessGpu {
-    framebuffer: glow::Framebuffer,
-    texture: Texture,
+    dark: Target,
+    shadows: Target,
     mask: glow::Program,
     extent: glow::UniformLocation,
     vao: glow::VertexArray,
@@ -59,23 +60,9 @@ void main(){ gl_FragColor = vec4(vec3(brightness), 1.0); }"#,
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vertices));
             gl.enable_vertex_attrib_array(0);
             gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, 12, 0);
-            let id = gl.create_texture()?;
-            gl.bind_texture(glow::TEXTURE_2D, Some(id));
-            for parameter in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::LINEAR as i32);
-            }
-            for parameter in [glow::TEXTURE_WRAP_S, glow::TEXTURE_WRAP_T] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::CLAMP_TO_EDGE as i32);
-            }
             Ok(Self {
-                framebuffer: gl.create_framebuffer()?,
-                texture: Texture {
-                    id,
-                    width: 0,
-                    height: 0,
-                    fixed_linear: Some(true),
-                    disposed: false,
-                },
+                dark: Target::new(gl, false)?,
+                shadows: Target::new(gl, false)?,
                 mask,
                 extent: gl.get_uniform_location(mask, "extent").unwrap(),
                 vao,
@@ -88,42 +75,26 @@ void main(){ gl_FragColor = vec4(vec3(brightness), 1.0); }"#,
     pub(super) fn prepare(
         &mut self,
         gl: &glow::Context,
+        shadows: &DarknessFrame,
+        dark: &DarknessFrame,
+    ) -> Result<(), Box<dyn Error>> {
+        self.upload_mask(gl, shadows, true)?;
+        self.upload_mask(gl, dark, false)
+    }
+
+    fn upload_mask(
+        &mut self,
+        gl: &glow::Context,
         frame: &DarknessFrame,
+        shadows: bool,
     ) -> Result<(), Box<dyn Error>> {
         if frame.clear.is_none() && frame.points.is_empty() {
             return Ok(());
         }
         let [width, height] = frame.size;
+        let target = if shadows { &mut self.shadows } else { &mut self.dark };
+        target.bind(gl, [width as u32, height as u32])?;
         unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.framebuffer));
-            if [self.texture.width, self.texture.height] != frame.size.map(|n| n as u32) {
-                gl.bind_texture(glow::TEXTURE_2D, Some(self.texture.id));
-                gl.tex_image_2d(
-                    glow::TEXTURE_2D,
-                    0,
-                    glow::RGBA8 as i32,
-                    width,
-                    height,
-                    0,
-                    glow::RGBA,
-                    glow::UNSIGNED_BYTE,
-                    glow::PixelUnpackData::Slice(None),
-                );
-                gl.framebuffer_texture_2d(
-                    glow::FRAMEBUFFER,
-                    glow::COLOR_ATTACHMENT0,
-                    glow::TEXTURE_2D,
-                    Some(self.texture.id),
-                    0,
-                );
-                let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
-                if status != glow::FRAMEBUFFER_COMPLETE {
-                    return Err(format!("Darkness framebuffer incomplete: {status:#x}").into());
-                }
-                self.texture.width = width as u32;
-                self.texture.height = height as u32;
-            }
-            gl.viewport(0, 0, width, height);
             gl.disable(glow::DEPTH_TEST);
             gl.disable(glow::SCISSOR_TEST);
             gl.disable(glow::BLEND);
@@ -156,9 +127,9 @@ void main(){ gl_FragColor = vec4(vec3(brightness), 1.0); }"#,
     }
 
     pub(super) fn dispose(&self, gl: &glow::Context) {
+        self.dark.dispose(gl);
+        self.shadows.dispose(gl);
         unsafe {
-            gl.delete_texture(self.texture.id);
-            gl.delete_framebuffer(self.framebuffer);
             gl.delete_program(self.mask);
             gl.delete_program(self.shader);
             gl.delete_vertex_array(self.vao);
@@ -168,9 +139,17 @@ void main(){ gl_FragColor = vec4(vec3(brightness), 1.0); }"#,
 }
 
 impl Renderer {
-    /// Layer.darkness is drawn into the current scene target, including the
-    /// Pixelator target. Renderer.quad applies Arc's vertical texture flip.
     pub(super) fn composite_darkness(&self, uv: [f32; 4]) {
+        self.composite_tile_mask(&self.darkness.dark, uv);
+    }
+
+    pub(super) fn composite_shadows(&self, uv: [f32; 4]) {
+        self.composite_tile_mask(&self.darkness.shadows, uv);
+    }
+
+    /// Both masks are drawn into the current world target. Renderer.quad
+    /// applies Arc's vertical texture flip, including inside Pixelator.
+    fn composite_tile_mask(&self, target: &Target, uv: [f32; 4]) {
         unsafe {
             self.gl.enable(glow::BLEND);
             self.gl.blend_func_separate(
@@ -184,7 +163,13 @@ impl Renderer {
             self.quad(
                 rect(-1., -1., 2., 2.),
                 uv,
-                self.darkness.texture,
+                Texture {
+                    id: target.texture,
+                    width: target.size[0],
+                    height: target.size[1],
+                    fixed_linear: Some(true),
+                    disposed: false,
+                },
                 Color::WHITE,
             );
             self.gl.use_program(Some(self.program));

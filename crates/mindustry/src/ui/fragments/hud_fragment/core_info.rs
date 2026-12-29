@@ -278,9 +278,8 @@ impl HudFragment {
                 );
             }
             let text = label_text(bundle, &self.hud_text);
-            let height = metrics.line_height(FontKind::Outline, scale)
-                * text.split('\n').count() as f32
-                + 8.0 * scale;
+            let height =
+                metrics.wrapped_height(&text, FontKind::Outline, scale, 0.0) + 8.0 * scale;
             // Arc Table keeps the space of invisible rows. Include the lower notch margin.
             info.preferred_height =
                 self.height - self.margin_top - top + height + info.notch * scale;

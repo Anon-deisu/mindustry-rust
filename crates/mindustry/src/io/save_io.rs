@@ -120,7 +120,8 @@ pub fn get_meta_file(
 ) -> io::Result<super::SaveMeta> {
     get_stream(file)
         .and_then(|mut input| get_meta(&mut input, registry, maps))
-        .or_else(|_| {
+        .or_else(|error| {
+            crate::arc::util::log::error!("[SaveIO] {error}");
             get_backup_stream(file).and_then(|mut input| get_meta(&mut input, registry, maps))
         })
 }
@@ -130,7 +131,13 @@ pub fn is_save_valid(
     registry: &crate::content::ContentRegistry,
     maps: Option<&[crate::maps::Map]>,
 ) -> bool {
-    get_meta_file(file, registry, maps).is_ok()
+    // SaveIO.isSaveFileValid probes both streams without the load-time error log.
+    let valid = |path: &Path| {
+        get_stream(path)
+            .and_then(|mut input| get_meta(&mut input, registry, maps))
+            .is_ok()
+    };
+    valid(file) || valid(&backup_file_for(file))
 }
 
 /// Serialized regions are retained intact until their domain loaders run.

@@ -1037,6 +1037,7 @@ impl UnitRenderer {
                         .expect("UnitType regions loaded before rendering"),
                     Team::get(unit.team as i32).color,
                     context.time,
+                    context.ui_scale,
                 ),
                 crate::entities::abilities::Ability::UnitSpawn(spawn) => {
                     spawn.draw(unit, draw, context.units, context.game);

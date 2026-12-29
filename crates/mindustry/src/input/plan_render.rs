@@ -1,4 +1,4 @@
-// Source: core/src/mindustry/graphics/OverlayRenderer.java (drawBottom)
+// Source: core/src/mindustry/graphics/OverlayRenderer.java (drawBottom, drawTop)
 // Source: core/src/mindustry/input/InputHandler.java (drawOtherBuildPlans, drawBuildPlans, drawOverPlan, drawArrow)
 // Source: core/src/mindustry/input/DesktopInput.java (drawBottom, drawTop)
 // Source: core/src/mindustry/input/InputHandler.java (drawBreakSelection, drawRebuildSelection, drawSelection)
@@ -225,6 +225,9 @@ impl DesktopInput {
         renderer: &mut PlanRenderer<'_>,
         draw: &mut DrawList,
     ) {
+        if player.dead(context.world, context.units) {
+            return;
+        }
         let mut pass = PlanPass::new(&self.handler, context, player, global_time, renderer, draw);
         pass.draw.z = Layer::OVERLAY_UI;
         pass.draw_desktop_top(
@@ -379,8 +382,8 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
         for plan in selected {
             self.draw_over(plan, select_lines, plan.cached_valid);
         }
-        let Some(reference) = handler
-            .block
+        let selected_block = handler.block();
+        let Some(reference) = selected_block
             .as_ref()
             .filter(|_| self.player.is_builder(world, context.units))
         else {
@@ -1249,7 +1252,7 @@ mod tests {
         let schematic = BuildPlanRef::new(BuildPlan::new(5, 5, 0, block));
         schematic.borrow_mut().cached_valid = true;
         input.handler.select_plans.push(schematic.clone());
-        input.handler.block = Some(reference);
+        *input.handler.block_mut() = Some(reference);
         input.handler.rotation = 1;
         input.cursor_x = 7;
         input.cursor_y = 7;

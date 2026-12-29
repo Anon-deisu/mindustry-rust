@@ -1,21 +1,16 @@
 // Source: core/src/mindustry/entities/Damage.java
 use crate::{
     TeamId,
-    world::BuildingRef,
     arc::{
         math::{Mathf, Point2},
         structs::IntFloatMap,
     },
+    core::World,
+    world::BuildingRef,
 };
 
 pub fn apply_armor(damage: f32, armor: f32) -> f32 {
-    let reduced = damage - armor;
-    let minimum = 0.1 * damage;
-    if reduced.is_nan() || minimum.is_nan() {
-        f32::NAN
-    } else {
-        reduced.max(minimum)
-    }
+    Mathf::max(damage - armor, 0.1 * damage)
 }
 pub fn calculate_damage(distance: f32, radius: f32, damage: f32) -> f32 {
     let scaled = if radius <= 0.00001 {
@@ -66,12 +61,12 @@ pub fn tile_damage(
                 &building.reference,
                 source,
                 team,
-                damage * (building.size as f32).min(base_radius * 0.4),
+                damage * Mathf::min(building.size as f32, base_radius * 0.4),
             )?;
             return Ok(());
         }
     }
-    let radius = base_radius.min(100.0);
+    let radius = Mathf::min(base_radius, 100.0);
     let radius_squared = radius * radius;
     let rays = Mathf::ceil(radius * 2.0 * Mathf::PI);
     let spacing = std::f64::consts::PI * 2.0 / rays as f64;
@@ -96,13 +91,7 @@ pub fn tile_damage(
                         / 1.6;
                     let next = damage * mult - dealt;
                     let position = Point2::pack(start_x, start_y);
-                    let previous = damages.get(position);
-                    let amount = if previous.is_nan() || next.is_nan() {
-                        f32::NAN
-                    } else {
-                        previous.max(next)
-                    };
-                    damages.put(position, amount);
+                    damages.put(position, Mathf::max(damages.get(position), next));
                     dealt += building.health;
                     if next - dealt <= 0.0 {
                         break;
@@ -137,8 +126,8 @@ pub fn complete_damage(
     damage: f32,
 ) -> std::io::Result<()> {
     let radius_tiles = (radius / 8.0) as i32;
-    let tile_x = (x / 8.0 + 0.5).floor() as i32;
-    let tile_y = (y / 8.0 + 0.5).floor() as i32;
+    let tile_x = World::to_tile(x);
+    let tile_y = World::to_tile(y);
     for dx in -radius_tiles..=radius_tiles {
         for dy in -radius_tiles..=radius_tiles {
             if let Some(building) = world.building_at(tile_x + dx, tile_y + dy) {

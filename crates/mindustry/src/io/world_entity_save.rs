@@ -97,8 +97,8 @@ pub fn world_entities(world: &World) -> Vec<(u8, EntityHandle)> {
             AllEntity::Puddle(reference) => Some((PUDDLE_CLASS, reference)),
             AllEntity::Weather(reference) => Some((WEATHER_CLASS, reference)),
             AllEntity::LaunchPayload(reference) => Some((LAUNCH_PAYLOAD_CLASS, reference)),
-            // Both definitions explicitly set serialize=false.
-            AllEntity::Decal(_) | AllEntity::WorldLabel(_) => None,
+            // These definitions explicitly set serialize=false.
+            AllEntity::Decal(_) | AllEntity::LaunchCore(_) | AllEntity::WorldLabel(_) => None,
         })
         .collect()
 }

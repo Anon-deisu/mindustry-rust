@@ -38,18 +38,19 @@ impl DrawHeatInput {
 impl DrawBehavior for DrawHeatInput {
     fn draw(&self, c: &DrawContext<'_>, r: &dyn RegionSource, d: &mut DrawList, _: &mut Rand) {
         d.z = Layer::BLOCK_ADDITIVE;
-        let region = r.region(&format!("{}{}", c.block.name, self.suffix));
-        for (i, &heat) in c.side_heat.iter().enumerate() {
-            if heat > 0.0 {
-                d.blend = BlendMode::Additive;
-                d.color = self.heat_color;
-                d.color.a = heat / c.heat_requirement
-                    * (self.heat_color.a
-                        * (1.0 - self.heat_pulse
-                            + Mathf::absin(c.world.time, self.heat_pulse_scl, self.heat_pulse)));
-                sprite(d, &region, c.building.x, c.building.y, i as f32 * 90.0);
-                d.blend = BlendMode::Normal;
-                d.color = white();
+        if let Some((sides, requirement)) = c.heat_input {
+            let region = r.region(&format!("{}{}", c.block.name, self.suffix));
+            for (i, heat) in sides.into_iter().enumerate() {
+                if heat > 0.0 {
+                    d.blend = BlendMode::Additive;
+                    d.color = self.heat_color;
+                    let pulse = 1.0 - self.heat_pulse
+                        + Mathf::absin(c.world.time, self.heat_pulse_scl, self.heat_pulse);
+                    d.alpha(heat / requirement * (self.heat_color.a * pulse));
+                    sprite(d, &region, c.building.x, c.building.y, i as f32 * 90.0);
+                    d.blend = BlendMode::Normal;
+                    d.color = white();
+                }
             }
         }
         d.z = Layer::BLOCK;

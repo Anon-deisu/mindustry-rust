@@ -51,7 +51,7 @@ pub struct RuntimeServices<'a> {
     /// None is the headless application without Control's local Player.
     /// Its current team is read from frame.players when a listener executes.
     pub local_player_id: Option<EntityId>,
-    /// Control.input.selectedUnits: the same live sequence, absent headless.
+    /// Control.input.selectedUnits and block, absent headless.
     pub command_selection: Option<crate::input::CommandSelection>,
     pub headless: bool,
     pub effect_viewport: Option<crate::graphics::Viewport>,
@@ -85,6 +85,11 @@ impl UnitFrameContext<'_, '_> {
             .set_unit(next.clone(), world, units, &self.state.rules)
             .map_err(std::io::Error::other)?;
         if changed {
+            // PlayerComp.unit clears Control.input.block, not the player's
+            // selectedBlock snapshot, before notifying UnitChangeEvent.
+            if next.is_some() && !self.services.headless && self.players.resolve_handle(player).local {
+                self.services.command_selection.as_ref().unwrap().block.take();
+            }
             self.fire_event(
                 world,
                 units,
@@ -207,13 +212,13 @@ impl UnitFrameContext<'_, '_> {
         world: &crate::core::World,
         building: &crate::world::Building,
     ) {
-        if !self.services.headless && world.resolve_block(&building.block).draw_cached {
+        let block = world.resolve_block(&building.block);
+        if !self.services.headless && block.draw_cached {
             self.services
                 .blocks
                 .as_deref_mut()
                 .unwrap()
-                .floor
-                .recache_tile(building.tile_x(), building.tile_y());
+                .recache_building(building, block);
         }
     }
 

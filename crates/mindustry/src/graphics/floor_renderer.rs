@@ -3,8 +3,9 @@
 // Source: core/src/mindustry/world/blocks/environment/Floor.java
 // Source: core/src/mindustry/world/blocks/environment/SpawnBlock.java
 // Source: core/src/mindustry/world/blocks/environment/EmptyFloor.java
-//! Floor draw and chunk invalidation port. Cached CPU commands currently feed
-//! the desktop batch; packed GPU mesh upload and surface shader passes remain.
+//! Cached terrain geometry and layer scheduling for the desktop batch.
+mod batch;
+
 use super::{
     Layer,
     cache_layer::CacheLayer,
@@ -60,6 +61,7 @@ pub struct FloorRenderer {
     dirty: BTreeSet<(i32, i32)>,
     chunks_x: i32,
     chunks_y: i32,
+    visible_liquids: Vec<i32>,
 }
 
 impl FloorRenderer {
@@ -95,6 +97,7 @@ impl FloorRenderer {
     pub fn reload(&mut self, world: &World, regions: &impl RegionSource, ignore_walls: bool) {
         self.cache.clear();
         self.dirty.clear();
+        self.visible_liquids.clear();
         self.chunks_x = (world.width() as f32 / Self::CHUNK_SIZE as f32).ceil() as i32;
         self.chunks_y = (world.height() as f32 / Self::CHUNK_SIZE as f32).ceil() as i32;
         for x in 0..self.chunks_x {
@@ -135,7 +138,13 @@ impl FloorRenderer {
                 }
             }
         }
+        self.visible_liquids.clear();
         for layer in layers {
+            // Java draws a layer even if its visible ChunkMesh has zero
+            // vertices (e.g. all actual liquid tiles lie across a chunk edge).
+            if CacheLayer::is_liquid_id(layer) {
+                self.visible_liquids.push(layer);
+            }
             for key in &visible {
                 if let Some(batch) = self.cache[key].get(&layer) {
                     draw.commands.extend(batch.commands.iter().cloned());
@@ -250,9 +259,7 @@ impl FloorRenderer {
                     }
                 }
             }
-            if layer == CacheLayer::WALLS {
-                Self::grow_wall_sprites(&mut draw);
-            }
+            batch::pack(world, regions, &mut draw, layer == CacheLayer::WALLS);
             layers.insert(layer, draw);
         }
         self.cache.insert((cx, cy), layers);
@@ -263,103 +270,64 @@ impl FloorRenderer {
     /// drawLayer(layer), after that layer's mesh and before ShaderLayer.end;
     /// command expansion preserves that ordering in the retained DrawList.
     pub fn expand_underwater(&self, draw: &mut DrawList) {
-        let liquid_layers: BTreeSet<i32> = draw
-            .commands
-            .iter()
-            .filter_map(|command| command.cache_layer)
-            .filter(|&layer| {
-                CacheLayer::is_liquid_id(layer)
-            })
-            .collect();
-        let mut lights = Vec::with_capacity(draw.lights.len());
-        for request in draw.lights.drain(..) {
-            let underwater = match &request {
+        let mut lights = Vec::new();
+        draw.lights.retain(|request| {
+            let underwater = match request {
                 super::light_renderer::LightRequest::Circle { underwater, .. }
                 | super::light_renderer::LightRequest::Line { underwater, .. }
                 | super::light_renderer::LightRequest::Sprite { underwater, .. } => *underwater,
             };
-            if !underwater {
-                lights.push(request);
-            } else {
-                for _ in &liquid_layers {
-                    let mut copy = request.clone();
-                    super::light_renderer::LightRenderer::set_underwater(&mut copy, false);
-                    lights.push(copy);
-                }
+            if underwater {
+                let mut copy = request.clone();
+                super::light_renderer::LightRenderer::set_underwater(&mut copy, false);
+                lights.push(copy);
             }
+            !underwater
+        });
+        for _ in &self.visible_liquids {
+            draw.lights.extend_from_slice(&lights);
         }
-        draw.lights = lights;
-        if liquid_layers.is_empty() {
-            draw.commands.retain(|command| !command.underwater);
+
+        let mut queued = Vec::new();
+        draw.commands.retain(|command| {
+            if command.underwater {
+                let mut copy = command.clone();
+                copy.blend = super::draw::BlendMode::Underwater;
+                copy.underwater = false;
+                queued.push(copy);
+            }
+            !command.underwater
+        });
+        if queued.is_empty() || self.visible_liquids.is_empty() {
             return;
         }
-        let queued: Vec<_> = draw
-            .commands
-            .iter()
-            .filter(|command| command.underwater)
-            .cloned()
-            .collect();
-        let mut expanded = Vec::with_capacity(draw.commands.len() + queued.len() * liquid_layers.len());
-        let mut active_layer = None;
-        for command in draw.commands.drain(..).filter(|command| !command.underwater) {
-            if active_layer.is_some_and(|layer| command.cache_layer != Some(layer)) {
-                let layer = active_layer.take().unwrap();
-                if liquid_layers.contains(&layer) {
-                    for queued_command in &queued {
-                        let mut copy = queued_command.clone();
+        let mut expanded = Vec::with_capacity(
+            draw.commands.len() + queued.len() * self.visible_liquids.len(),
+        );
+        let mut layers = self.visible_liquids.iter().copied().peekable();
+        let mut in_floor = false;
+        for command in draw.commands.drain(..) {
+            if command.cache_layer.is_some() || in_floor {
+                // The current layer's underwater callback executes after its
+                // geometry, before the first command of the following layer.
+                let next = command.cache_layer.unwrap_or(i32::MAX);
+                while let Some(layer) = layers.next_if(|&layer| layer < next) {
+                    for copy in &mut queued {
                         copy.cache_layer = Some(layer);
-                        copy.blend = super::draw::BlendMode::Underwater;
-                        copy.underwater = false;
-                        expanded.push(copy);
                     }
+                    expanded.extend_from_slice(&queued);
                 }
             }
-            if command.cache_layer.is_some() {
-                active_layer = command.cache_layer;
-            } else if active_layer.is_some() {
-                let layer = active_layer.take().unwrap();
-                if liquid_layers.contains(&layer) {
-                    for queued_command in &queued {
-                        let mut copy = queued_command.clone();
-                        copy.cache_layer = Some(layer);
-                        copy.blend = super::draw::BlendMode::Underwater;
-                        copy.underwater = false;
-                        expanded.push(copy);
-                    }
-                }
-            }
+            in_floor = command.cache_layer.is_some();
             expanded.push(command);
         }
-        if let Some(layer) = active_layer {
-            if liquid_layers.contains(&layer) {
-                for queued_command in &queued {
-                    let mut copy = queued_command.clone();
-                    copy.cache_layer = Some(layer);
-                    copy.blend = super::draw::BlendMode::Underwater;
-                    copy.underwater = false;
-                    expanded.push(copy);
-                }
+        for layer in layers {
+            for copy in &mut queued {
+                copy.cache_layer = Some(layer);
             }
+            expanded.extend_from_slice(&queued);
         }
         draw.commands = expanded;
-    }
-    /// FloorRenderBatch expands wall rectangles around the rotation pivot.
-    /// Raw vertex submissions, including colored quads, are not expanded.
-    fn grow_wall_sprites(draw: &mut DrawList) {
-        const GROW: f32 = 0.04;
-        for command in &mut draw.commands {
-            let size = match &mut command.primitive {
-                Primitive::Sprite { size, origin, .. } => {
-                    origin[0] += GROW;
-                    origin[1] += GROW;
-                    size
-                }
-                Primitive::SpriteSlice { size, .. } => size,
-                _ => continue,
-            };
-            size[0] += GROW * 2.0;
-            size[1] += GROW * 2.0;
-        }
     }
     pub fn draw_base(
         world: &World,

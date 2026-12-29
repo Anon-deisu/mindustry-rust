@@ -70,6 +70,15 @@ impl GenerationRandom<'_> {
 
 pub type PointConfigCallback<'a, E> =
     dyn FnMut(&ContentRef, &Object, &mut dyn FnMut(&mut Point2)) -> Result<Object, E> + 'a;
+pub type PositionCallback<'a, E> = dyn FnMut(
+        &mut World,
+        &mut UnitCombatAccess<'_>,
+        &mut UnitFrameContext<'_, '_>,
+        &mut GenerationRandom<'_>,
+        i32,
+        i32,
+    ) -> Result<(), E>
+    + 'a;
 pub type ConfigureCallback<'a, E> = dyn FnMut(
         &mut World,
         &mut CombatWorld,
@@ -503,9 +512,7 @@ impl BaseGenerator {
         random: &mut GenerationRandom<'_>,
         darkness: &impl Fn(&World, i32, i32) -> f32,
         callbacks: &mut BaseGeneratorCallbacks<'_, E>,
-        mut position_callback: Option<
-            &mut dyn FnMut(&mut World, &mut GenerationRandom<'_>, i32, i32),
-        >,
+        mut position_callback: Option<&mut PositionCallback<'_, E>>,
     ) -> Result<bool, E> {
         let rotation = random.with(world, |random| random.range_int(2));
         let schematic = part.schematic.borrow();
@@ -542,7 +549,14 @@ impl BaseGenerator {
         }
         if let Some(callback) = position_callback.as_mut() {
             for tile in &result.tiles {
-                callback(world, random, tile.x as i32 + cx, tile.y as i32 + cy);
+                callback(
+                    world,
+                    access,
+                    frame,
+                    random,
+                    tile.x as i32 + cx,
+                    tile.y as i32 + cy,
+                )?;
             }
         }
         if let Some(ContentKey {

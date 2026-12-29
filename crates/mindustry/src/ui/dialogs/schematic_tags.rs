@@ -1,7 +1,11 @@
 // Source: core/src/mindustry/ui/dialogs/SchematicsDialog.java (tag dialogs)
-use super::schematics_dialog::{SchematicCatalog, SchematicUi};
+use super::{
+    network_widgets::DialogTooltips,
+    schematics_dialog::{SchematicCatalog, SchematicCommand, SchematicUi, intersection},
+    settings_menu_dialog::SettingsScroll,
+};
 use crate::{
-    arc::graphics::Color,
+    arc::{graphics::Color, scene::ui::tooltip::TooltipTarget},
     graphics::{
         Pal,
         draw::{DrawList, FontKind, TextureRegion, align},
@@ -10,6 +14,7 @@ use crate::{
         Bundle, Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE},
         fonts::icon_code,
+        menus::{MenuCommand, Menus},
     },
 };
 
@@ -74,20 +79,10 @@ pub(super) const ACCESSIBLE_ICONS: &[&str] = &[
     "commandAttack",
 ];
 
-#[derive(Clone)]
 enum Page {
     All,
     Add(usize),
-    New {
-        schematic: Option<usize>,
-        text: String,
-    },
     Icons(Option<usize>),
-    Rename {
-        from: String,
-        text: String,
-    },
-    Delete(String),
 }
 
 #[derive(Clone, PartialEq)]
@@ -101,7 +96,7 @@ enum Hit {
     Rename(String),
     Delete(String),
     CreateIcon(String, Option<usize>),
-    Accept,
+    Separator,
 }
 
 struct Control {
@@ -118,20 +113,25 @@ pub(super) enum TagAction {
     Command(SchematicTagCommand),
     SetLabel { index: usize, tag: String },
     Filter(String),
-    Duplicate,
 }
 
 #[derive(Default)]
 pub struct SchematicTags {
     page: Option<Page>,
-    history: Vec<Page>,
-    scroll: f32,
+    parent: Option<(Page, SettingsScroll)>,
+    scroll: SettingsScroll,
+    content_height: f32,
+    previous: [f32; 2],
+    tooltips: DialogTooltips,
     pressed: Option<Hit>,
 }
 
 impl SchematicTags {
     pub fn shown(&self) -> bool {
         self.page.is_some()
+    }
+    pub fn choosing_icon(&self) -> bool {
+        matches!(self.page, Some(Page::Icons(_)))
     }
     pub fn show_all(&mut self) {
         self.open(Page::All);
@@ -140,35 +140,38 @@ impl SchematicTags {
         self.open(Page::Add(index));
     }
     fn open(&mut self, page: Page) {
-        self.history.clear();
+        self.parent = None;
         self.page = Some(page);
-        self.scroll = 0.0;
+        self.scroll = SettingsScroll::default();
+        self.content_height = 0.0;
         self.pressed = None;
     }
     pub fn hide(&mut self) {
         self.page = None;
-        self.history.clear();
+        self.parent = None;
         self.pressed = None;
     }
-    fn push(&mut self, page: Page) {
-        self.history.push(self.page.take().unwrap());
-        self.page = Some(page);
-        self.scroll = 0.0;
+    fn icons(&mut self, index: Option<usize>) {
+        self.parent = Some((self.page.take().unwrap(), std::mem::take(&mut self.scroll)));
+        self.page = Some(Page::Icons(index));
+        self.content_height = 0.0;
     }
     fn back(&mut self) {
-        self.page = self.history.pop();
-        self.scroll = 0.0;
+        if let Some((page, scroll)) = self.parent.take() {
+            self.page = Some(page);
+            self.scroll = scroll;
+        } else {
+            self.page = None;
+        }
         self.pressed = None;
     }
     pub fn command_succeeded(&mut self, command: &SchematicTagCommand) {
-        match command {
-            SchematicTagCommand::Create {
-                schematic: Some(_), ..
-            } => self.hide(),
-            SchematicTagCommand::Create { .. }
-            | SchematicTagCommand::Rename { .. }
-            | SchematicTagCommand::Delete(_) => self.back(),
-            SchematicTagCommand::Move { .. } => {}
+        if let SchematicTagCommand::Create { schematic, .. } = command {
+            if schematic.is_some() {
+                self.hide();
+            } else if matches!(self.page, Some(Page::Icons(_))) {
+                self.back();
+            }
         }
     }
     fn pane(ui: &SchematicUi) -> Bounds {
@@ -177,15 +180,6 @@ impl SchematicTags {
             86.0 * ui.scale,
             ui.width - 40.0 * ui.scale,
             ui.height - 152.0 * ui.scale,
-        )
-    }
-    fn field(ui: &SchematicUi) -> Bounds {
-        let width = (400.0 * ui.scale).min(ui.width - 40.0 * ui.scale);
-        Bounds::new(
-            (ui.width - width) / 2.0,
-            ui.height / 2.0,
-            width,
-            55.0 * ui.scale,
         )
     }
     fn cards(
@@ -239,10 +233,7 @@ impl SchematicTags {
         let s = ui.scale;
         let pane = Self::pane(ui);
         let mut controls = Vec::new();
-        let editing = matches!(
-            page,
-            Page::New { .. } | Page::Rename { .. } | Page::Delete(_)
-        );
+        let scroll = self.scroll.offset(pane, self.content_height);
         let mut add = |bounds, hit, label: String, icon, enabled, tooltip: String| {
             controls.push(Control {
                 bounds,
@@ -255,11 +246,9 @@ impl SchematicTags {
             });
         };
         add(
-            ui.footer(0, if editing { 2 } else { 1 }),
+            ui.footer(0, 1),
             Hit::Back,
-            bundle
-                .resolve(if editing { "@cancel" } else { "@back" })
-                .into(),
+            bundle.resolve("@back").into(),
             Some("left"),
             true,
             String::new(),
@@ -267,7 +256,7 @@ impl SchematicTags {
         let mut height = 0.0;
         match page {
             Page::All => {
-                let cards = Self::cards(catalog, ui, metrics, bundle, self.scroll);
+                let cards = Self::cards(catalog, ui, metrics, bundle, scroll);
                 for (index, (tag, card)) in catalog.tags.iter().zip(&cards).enumerate() {
                     let x = card.x;
                     let y = card.y;
@@ -301,14 +290,17 @@ impl SchematicTags {
                                 .into(),
                         );
                     }
+                    let count = bundle.format("schematic.tagged", &[&count.to_string()]);
+                    let line = metrics.line_height(FontKind::Default, s);
                     add(
-                        Bounds::new(x + 46.0 * s, y + 4.0 * s, card_width - 94.0 * s, 80.0 * s),
-                        Hit::Filter(tag.clone()),
-                        format!(
-                            "{}\n{}",
-                            tag,
-                            bundle.format("schematic.tagged", &[&count.to_string()])
+                        Bounds::new(
+                            x + 46.0 * s,
+                            y + 29.0 * s - line / 2.0,
+                            metrics.width(&count, FontKind::Default, s),
+                            line,
                         ),
+                        Hit::Filter(tag.clone()),
+                        count,
                         None,
                         true,
                         String::new(),
@@ -331,13 +323,18 @@ impl SchematicTags {
                     );
                 }
                 if let Some(card) = cards.last() {
-                    height = pane.y + pane.height + self.scroll - card.y;
+                    height = pane.y + pane.height + scroll - card.y;
                 }
             }
             Page::Add(index) => {
                 let schematic = catalog.schematics[*index].borrow();
                 let mut x = pane.x;
                 let mut row = 0;
+                let max_width = if ui.height > ui.width {
+                    ui.width
+                } else {
+                    ui.width * 0.8
+                };
                 for tag in catalog
                     .tags
                     .iter()
@@ -345,14 +342,14 @@ impl SchematicTags {
                 {
                     let width =
                         (metrics.width(tag, FontKind::Default, s) + 32.0 * s).min(pane.width);
-                    if x > pane.x && x + width > pane.x + pane.width {
+                    if x > pane.x && x - pane.x + width + 6.0 * s >= max_width {
                         x = pane.x;
                         row += 1;
                     }
                     add(
                         Bounds::new(
                             x,
-                            pane.y + pane.height + self.scroll - (row + 1) as f32 * 46.0 * s,
+                            pane.y + pane.height + scroll - (row + 1) as f32 * 46.0 * s,
                             width,
                             42.0 * s,
                         ),
@@ -364,10 +361,15 @@ impl SchematicTags {
                     );
                     x += width + 4.0 * s;
                 }
-                height = (row + 1) as f32 * 46.0 * s;
+                if x > pane.x {
+                    height = (row + 1) as f32 * 46.0 * s;
+                }
             }
             Page::Icons(schematic) => {
-                let cols = ((pane.width / (52.0 * s)) as usize).clamp(1, 20);
+                let cols = ((ui.width / (52.0 * s)) as usize).clamp(1, 20);
+                let table_width = cols as f32 * 48.0 * s;
+                let left = (ui.width - table_width - 7.0 * s) / 2.0;
+                let top = pane.y + pane.height + scroll;
                 let mut index = 0;
                 for name in ACCESSIBLE_ICONS {
                     let tag = icon_code(name).unwrap().to_string();
@@ -376,9 +378,8 @@ impl SchematicTags {
                     }
                     add(
                         Bounds::new(
-                            pane.x + (index % cols) as f32 * 52.0 * s,
-                            pane.y + pane.height + self.scroll
-                                - (index / cols + 1) as f32 * 52.0 * s,
+                            left + (index % cols) as f32 * 48.0 * s,
+                            top - (index / cols + 1) as f32 * 48.0 * s,
                             48.0 * s,
                             48.0 * s,
                         ),
@@ -390,7 +391,7 @@ impl SchematicTags {
                     );
                     index += 1;
                 }
-                // Each content family starts on a new row, like the source's accent separators.
+                let mut separators = 0.0;
                 let mut group = None;
                 for icon in catalog
                     .icons
@@ -400,10 +401,24 @@ impl SchematicTags {
                     if group != Some(icon.group) {
                         index = index.div_ceil(cols) * cols;
                         group = Some(icon.group);
+                        separators += 3.0 * s;
+                        add(
+                            Bounds::new(
+                                left,
+                                top - (index / cols) as f32 * 48.0 * s - separators,
+                                table_width,
+                                3.0 * s,
+                            ),
+                            Hit::Separator,
+                            String::new(),
+                            None,
+                            false,
+                            String::new(),
+                        );
                     }
                     let bounds = Bounds::new(
-                        pane.x + (index % cols) as f32 * 52.0 * s,
-                        pane.y + pane.height + self.scroll - (index / cols + 1) as f32 * 52.0 * s,
+                        left + (index % cols) as f32 * 48.0 * s,
+                        top - (index / cols + 1) as f32 * 48.0 * s - separators,
                         48.0 * s,
                         48.0 * s,
                     );
@@ -417,27 +432,7 @@ impl SchematicTags {
                     );
                     index += 1;
                 }
-                height = index.div_ceil(cols) as f32 * 52.0 * s;
-            }
-            Page::New { text, .. } | Page::Rename { text, .. } => {
-                add(
-                    ui.footer(1, 2),
-                    Hit::Accept,
-                    bundle.resolve("@ok").into(),
-                    Some("ok"),
-                    !text.is_empty(),
-                    String::new(),
-                );
-            }
-            Page::Delete(_) => {
-                add(
-                    ui.footer(1, 2),
-                    Hit::Accept,
-                    bundle.resolve("@ok").into(),
-                    Some("ok"),
-                    true,
-                    String::new(),
-                );
+                height = index.div_ceil(cols) as f32 * 48.0 * s + separators;
             }
         }
         if let Page::All | Page::Add(_) = page {
@@ -445,7 +440,7 @@ impl SchematicTags {
                 Page::Add(index) => Some(*index),
                 _ => None,
             };
-            let y = pane.y + pane.height + self.scroll - height - 50.0 * s;
+            let y = pane.y + pane.height + scroll - height - 50.0 * s;
             let width = (pane.width / 2.0 - 4.0 * s).min(250.0 * s);
             add(
                 Bounds::new(pane.x, y, width, 42.0 * s),
@@ -497,36 +492,10 @@ impl SchematicTags {
             .find(|control| {
                 control.enabled
                     && control.bounds.contains(ui.pointer[0], ui.pointer[1])
-                    && (matches!(control.hit, Hit::Back | Hit::Accept)
+                    && (matches!(control.hit, Hit::Back)
                         || pane.contains(ui.pointer[0], ui.pointer[1]))
             })
             .map(|control| control.hit)
-    }
-    fn accept(&self, catalog: &SchematicCatalog<'_>) -> Option<TagAction> {
-        match self.page.as_ref()? {
-            Page::New { schematic, text } if !text.is_empty() => {
-                Some(if catalog.tags.contains(text) {
-                    TagAction::Duplicate
-                } else {
-                    TagAction::Command(SchematicTagCommand::Create {
-                        tag: text.clone(),
-                        schematic: *schematic,
-                    })
-                })
-            }
-            Page::Rename { from, text } if !text.is_empty() && from != text => {
-                Some(if catalog.tags.contains(text) {
-                    TagAction::Duplicate
-                } else {
-                    TagAction::Command(SchematicTagCommand::Rename {
-                        from: from.clone(),
-                        to: text.clone(),
-                    })
-                })
-            }
-            Page::Delete(tag) => Some(TagAction::Command(SchematicTagCommand::Delete(tag.clone()))),
-            _ => None,
-        }
     }
     pub(super) fn input(
         &mut self,
@@ -535,49 +504,46 @@ impl SchematicTags {
         ui: &SchematicUi,
         metrics: &impl TextMetrics,
         bundle: &Bundle,
+        menus: &mut Menus,
     ) -> Option<TagAction> {
+        let pane = Self::pane(ui);
+        let content = self.content_height;
         match event {
             UiInput::KeyEscape => self.back(),
-            UiInput::KeyEnter => {
-                if matches!(&self.page, Some(Page::Rename { from, text }) if from == text) {
-                    self.back();
-                } else {
-                    return self.accept(catalog);
-                }
-            }
-            UiInput::Text(text) => {
-                if let Some(Page::New { text: value, .. } | Page::Rename { text: value, .. }) =
-                    &mut self.page
+            UiInput::Scroll { amount } => self.scroll.wheel(amount, pane, content),
+            UiInput::PointerMoved { .. } => {
+                if self
+                    .scroll
+                    .drag(self.previous, ui.pointer, pane, content, ui.scale)
                 {
-                    value.extend(text.chars().filter(|character| !character.is_control()));
+                    self.pressed = None;
                 }
+                self.previous = ui.pointer;
             }
-            UiInput::KeyBackspace => {
-                if let Some(Page::New { text, .. } | Page::Rename { text, .. }) = &mut self.page {
-                    text.pop();
-                }
+            UiInput::PointerDown => {
+                self.previous = ui.pointer;
+                self.pressed = if self.scroll.press(ui.pointer, pane, content, ui.scale) {
+                    None
+                } else {
+                    self.hit(catalog, ui, metrics, bundle)
+                };
             }
-            UiInput::Scroll { amount } => {
-                let height = self.controls(catalog, ui, metrics, bundle).1;
-                self.scroll = (self.scroll + amount * 40.0 * ui.scale)
-                    .clamp(0.0, (height - Self::pane(ui).height).max(0.0));
-            }
-            UiInput::PointerDown => self.pressed = self.hit(catalog, ui, metrics, bundle),
             UiInput::PointerUp => {
+                self.scroll.release();
                 let pressed = self.pressed.take();
                 if pressed == self.hit(catalog, ui, metrics, bundle) {
                     match pressed {
                         Some(Hit::Back) => self.back(),
-                        Some(Hit::New(schematic)) => self.push(Page::New {
-                            schematic,
-                            text: String::new(),
-                        }),
-                        Some(Hit::Icons(schematic)) => self.push(Page::Icons(schematic)),
-                        Some(Hit::Rename(tag)) => self.push(Page::Rename {
-                            from: tag.clone(),
-                            text: tag,
-                        }),
-                        Some(Hit::Delete(tag)) => self.push(Page::Delete(tag)),
+                        Some(Hit::New(schematic)) => menus.schematic_tag(schematic),
+                        Some(Hit::Icons(schematic)) => self.icons(schematic),
+                        Some(Hit::Rename(tag)) => menus.rename_schematic_tag(tag),
+                        Some(Hit::Delete(tag)) => menus.confirm(
+                            "@confirm",
+                            "@schematic.tagdelconfirm",
+                            MenuCommand::Schematic(SchematicCommand::Tags(
+                                SchematicTagCommand::Delete(tag),
+                            )),
+                        ),
                         Some(Hit::Move(index, offset)) => {
                             return Some(TagAction::Command(SchematicTagCommand::Move {
                                 index,
@@ -597,14 +563,7 @@ impl SchematicTags {
                                 schematic,
                             }));
                         }
-                        Some(Hit::Accept) => {
-                            if matches!(&self.page, Some(Page::Rename { from, text }) if from == text)
-                            {
-                                self.back();
-                            } else {
-                                return self.accept(catalog);
-                            }
-                        }
+                        Some(Hit::Separator) => unreachable!(),
                         None => {}
                     }
                 }
@@ -614,45 +573,59 @@ impl SchematicTags {
         None
     }
     pub(super) fn draw(
-        &self,
+        &mut self,
         list: &mut DrawList,
         catalog: &SchematicCatalog<'_>,
         ui: &SchematicUi,
         metrics: &impl TextMetrics,
         bundle: &Bundle,
         styles: &Styles,
+        targets: &mut Vec<TooltipTarget>,
     ) {
         let Some(page) = &self.page else {
             return;
         };
         let title = match page {
             Page::All => "@schematic.edittags",
-            Page::Add(_) | Page::New { .. } | Page::Icons(_) => "@schematic.addtag",
-            Page::Rename { .. } => "@schematic.renametag",
-            Page::Delete(_) => "@confirm",
+            Page::Add(_) => "@schematic.addtag",
+            Page::Icons(_) => "",
         };
         ui.frame(list, bundle.resolve(title), styles);
         let pane = Self::pane(ui);
-        let (controls, _) = self.controls(catalog, ui, metrics, bundle);
+        let (mut controls, content) = self.controls(catalog, ui, metrics, bundle);
+        let old_scroll = self.scroll.offset(pane, self.content_height);
+        self.content_height = content;
+        let scroll = self.scroll.offset(pane, content);
+        if scroll != old_scroll {
+            controls = self.controls(catalog, ui, metrics, bundle).0;
+        }
         list.push_clip(pane.rect());
         if matches!(page, Page::All) {
             list.color = Pal::GRAY;
-            for card in Self::cards(catalog, ui, metrics, bundle, self.scroll) {
+            for card in Self::cards(catalog, ui, metrics, bundle, scroll) {
                 list.rect(card.x, card.y, card.width, card.height);
             }
         }
         for control in controls
             .iter()
-            .filter(|control| !matches!(control.hit, Hit::Back | Hit::Accept))
+            .filter(|control| !matches!(control.hit, Hit::Back))
         {
-            if matches!(control.hit, Hit::Move(..) | Hit::Rename(_) | Hit::Delete(_)) {
-                list.color = if !control.enabled {
-                    Color::DARK_GRAY
+            if control.enabled {
+                list.cursor_hit(control.bounds.rect(), crate::ui::fonts::Cursor::Hand);
+            }
+            if matches!(control.hit, Hit::Separator) {
+                list.color = Pal::ACCENT;
+                let b = control.bounds;
+                list.rect(b.x, b.y, b.width, b.height);
+            } else if matches!(control.hit, Hit::Move(..) | Hit::Rename(_) | Hit::Delete(_)) {
+                let state = if self.pressed.as_ref() == Some(&control.hit) {
+                    "imageDownColor"
                 } else if control.bounds.contains(ui.pointer[0], ui.pointer[1]) {
-                    Pal::ACCENT
+                    "imageOverColor"
                 } else {
-                    WHITE
+                    "imageUpColor"
                 };
+                list.color = styles.get("emptyi").color(state).unwrap();
                 crate::ui::icon_draw::centered(
                     list,
                     icon_code(control.icon.unwrap()).unwrap(),
@@ -661,12 +634,12 @@ impl SchematicTags {
                         control.bounds.y + control.bounds.height / 2.0,
                     ],
                 );
-            } else if matches!(control.hit, Hit::Filter(_)) {
-                let (tag, count) = control.label.split_once('\n').unwrap();
+            } else if let Hit::Filter(tag) = &control.hit {
+                let center = control.bounds.y + control.bounds.height / 2.0;
                 list.color = WHITE;
                 list.text(
                     tag,
-                    [control.bounds.x, control.bounds.y + 55.0 * ui.scale],
+                    [control.bounds.x, center + 30.0 * ui.scale],
                     ui.scale,
                     0.0,
                     align::LEFT,
@@ -678,13 +651,35 @@ impl SchematicTags {
                     Color::LIGHT_GRAY
                 };
                 list.text(
-                    count,
-                    [control.bounds.x, control.bounds.y + 25.0 * ui.scale],
+                    &control.label,
+                    [control.bounds.x, center],
                     ui.scale,
                     0.0,
                     align::LEFT,
                     FontKind::Default,
                 );
+            } else if matches!(control.hit, Hit::CreateIcon(..)) {
+                let b = control.bounds;
+                let state = if self.pressed.as_ref() == Some(&control.hit) {
+                    "down"
+                } else if b.contains(ui.pointer[0], ui.pointer[1]) {
+                    "over"
+                } else {
+                    "up"
+                };
+                styles
+                    .get("flati")
+                    .drawable(state)
+                    .unwrap()
+                    .draw(list, b, ui.scale, 1.0);
+                if let Some(icon) = control.icon {
+                    list.color = WHITE;
+                    crate::ui::icon_draw::centered(
+                        list,
+                        icon_code(icon).unwrap(),
+                        [b.x + b.width / 2.0, b.y + b.height / 2.0],
+                    );
+                }
             } else {
                 ui.button(
                     list,
@@ -720,9 +715,10 @@ impl SchematicTags {
             }
         }
         list.pop_clip();
+        self.scroll.draw(list, styles, pane, content, ui.scale);
         for control in controls
             .iter()
-            .filter(|control| matches!(control.hit, Hit::Back | Hit::Accept))
+            .filter(|control| matches!(control.hit, Hit::Back))
         {
             ui.button(
                 list,
@@ -734,38 +730,16 @@ impl SchematicTags {
                 styles,
             );
         }
-        match page {
-            Page::New { text, .. } | Page::Rename { text, .. } => {
-                ui.field(list, Self::field(ui), text, true, false, styles)
+        targets.clear();
+        for (id, control) in controls
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| !item.tooltip.is_empty())
+        {
+            let bounds = intersection(control.bounds, pane);
+            if bounds.width > 0.0 && bounds.height > 0.0 {
+                targets.push(self.tooltips.target(id, bounds, &control.tooltip));
             }
-            Page::Delete(tag) => {
-                list.color = Color::LIGHT_GRAY;
-                list.text_wrapped(
-                    bundle.resolve("@schematic.tagdelconfirm"),
-                    [ui.width / 2.0, ui.height / 2.0 + 55.0 * ui.scale],
-                    pane.width,
-                    ui.scale,
-                    align::CENTER,
-                    FontKind::Default,
-                );
-                list.color = Pal::ACCENT;
-                list.text(
-                    tag,
-                    [ui.width / 2.0, ui.height / 2.0],
-                    ui.scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Default,
-                );
-            }
-            _ => {}
-        }
-        if let Some(control) = controls.iter().find(|control| {
-            !control.tooltip.is_empty()
-                && control.bounds.contains(ui.pointer[0], ui.pointer[1])
-                && pane.contains(ui.pointer[0], ui.pointer[1])
-        }) {
-            ui.tooltip(list, &control.tooltip, metrics);
         }
     }
 }

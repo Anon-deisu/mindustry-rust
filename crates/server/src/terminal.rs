@@ -1,5 +1,5 @@
 // Source: server/src/mindustry/server/ServerControl.java (setup, serverInput, logger)
-use crate::server_control::ServerTask;
+use crate::server_control::{ServerControl, ServerTask};
 use rustyline::{
     CompletionType, Config, Context, Editor, ExternalPrinter, Helper,
     completion::{Completer, Pair},
@@ -10,7 +10,7 @@ use rustyline::{
 };
 use std::{
     io::{self, BufRead, IsTerminal},
-    sync::mpsc::{self, Receiver},
+    sync::mpsc::{self, Receiver, Sender},
     thread,
 };
 
@@ -48,7 +48,39 @@ impl Completer for Commands {
 }
 
 pub type Printer = Box<dyn ExternalPrinter>;
-pub type Input = Receiver<io::Result<ServerTask>>;
+pub struct Input {
+    tasks: Receiver<io::Result<ServerTask>>,
+    prompt: Option<Sender<Commands>>,
+    ready: bool,
+}
+
+impl Input {
+    pub fn post_commands(&mut self, server: &mut ServerControl) -> io::Result<()> {
+        for task in self.tasks.try_iter() {
+            let task = task?;
+            self.ready = matches!(task, ServerTask::Command(_));
+            server.post(task);
+        }
+        Ok(())
+    }
+
+    // The handler, not the reader, decides whether an input line exits the
+    // application. Plugins may remove, replace or prefix the exit command.
+    pub fn prompt(&mut self, server: &ServerControl) -> io::Result<()> {
+        if let Some(sender) = &self.prompt {
+            if self.ready {
+                let prefix = server.handler.get_prefix();
+                let mut commands = server.handler.get_command_list().into_iter()
+                    .map(|command| format!("{prefix}{}", command.text))
+                    .collect::<Vec<_>>();
+                commands.sort();
+                sender.send(Commands(commands)).map_err(io::Error::other)?;
+                self.ready = false;
+            }
+        }
+        Ok(())
+    }
+}
 
 pub fn interactive() -> bool {
     io::stdin().is_terminal()
@@ -56,7 +88,7 @@ pub fn interactive() -> bool {
         && !matches!(std::env::var("TERM").as_deref(), Ok("dumb" | "dumb-color"))
 }
 
-pub fn start(mut commands: Vec<String>) -> io::Result<(Input, Option<Printer>)> {
+pub fn start() -> io::Result<(Input, Option<Printer>)> {
     let (sender, receiver) = mpsc::channel();
     let worker = thread::Builder::new().name("Server Controls".into());
     if !interactive() {
@@ -67,37 +99,39 @@ pub fn start(mut commands: Vec<String>) -> io::Result<(Input, Option<Printer>)> 
                 }
             }
         })?;
-        return Ok((receiver, None));
+        return Ok((Input { tasks: receiver, prompt: None, ready: false }, None));
     }
 
-    commands.sort();
+    let (prompt, prompts) = mpsc::channel::<Commands>();
     let config = Config::builder()
         .completion_type(CompletionType::List)
         .auto_add_history(true)
         .build();
     let mut editor = Editor::with_config(config).map_err(io::Error::other)?;
-    editor.set_helper(Some(Commands(commands)));
     let printer = editor.create_external_printer().map_err(io::Error::other)?;
-    worker.spawn(move || loop {
-        match editor.readline("> ") {
-            Ok(text) if text.is_empty() => continue,
-            Ok(text) => {
-                // readline restored the terminal on return. Do not enter raw
-                // mode again while the posted exit is waiting for its frame.
-                let exit = matches!(text.as_str(), "exit" | "exit ");
-                if sender.send(Ok(ServerTask::Command(text))).is_err() || exit {
-                    break;
+    worker.spawn(move || {
+        for commands in prompts {
+            editor.set_helper(Some(commands));
+            loop {
+                match editor.readline("> ") {
+                    Ok(text) if text.is_empty() => continue,
+                    Ok(text) => {
+                        if sender.send(Ok(ServerTask::Command(text))).is_err() {
+                            return;
+                        }
+                        break;
+                    }
+                    Err(ReadlineError::Eof | ReadlineError::Interrupted) => {
+                        let _ = sender.send(Ok(ServerTask::Exit));
+                        return;
+                    }
+                    Err(error) => {
+                        let _ = sender.send(Err(io::Error::other(error)));
+                        return;
+                    }
                 }
-            }
-            Err(ReadlineError::Eof | ReadlineError::Interrupted) => {
-                let _ = sender.send(Ok(ServerTask::Exit));
-                break;
-            }
-            Err(error) => {
-                let _ = sender.send(Err(io::Error::other(error)));
-                break;
             }
         }
     })?;
-    Ok((receiver, Some(Box::new(printer))))
+    Ok((Input { tasks: receiver, prompt: Some(prompt), ready: true }, Some(Box::new(printer))))
 }

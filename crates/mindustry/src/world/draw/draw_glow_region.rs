@@ -48,12 +48,13 @@ impl DrawBehavior for DrawGlowRegion {
         }
         d.blend = self.blending;
         d.color = self.color;
-        d.color.a = (Mathf::absin(c.total_progress, self.glow_scale, self.alpha)
-            * self.glow_intensity
-            + 1.0
-            - self.glow_intensity)
-            * c.warmup
-            * self.alpha;
+        d.alpha(
+            (Mathf::absin(c.total_progress, self.glow_scale, self.alpha) * self.glow_intensity
+                + 1.0
+                - self.glow_intensity)
+                * c.warmup
+                * self.alpha,
+        );
         sprite(
             d,
             &r.region(&format!("{}{}", c.block.name, self.suffix)),

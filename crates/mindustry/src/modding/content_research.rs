@@ -112,7 +112,7 @@ impl ResearchNode {
         if flag(value, "root") {
             let name = match scalar(value, "name") {
                 Some(value) => string(value)?,
-                None => context.content(&self.pending.content).name.clone(),
+                None => context.content_name(&self.pending.content).to_owned(),
             };
             tree.get_mut(self.node).name = Some(name);
             tree.get_mut(self.node).requires_unlock = flag(value, "requiresUnlock");
@@ -121,8 +121,8 @@ impl ResearchNode {
             let mod_name = format!("{prefix}-{parent_name}");
             let renamed = crate::io::save_file_reader::map_fallback(parent_name);
             let parent = tree.all.iter().copied().find(|&id| {
-                let name = &context.content(&tree.get(id).content).name;
-                name == parent_name || name == &mod_name || name == renamed
+                let name = context.content_name(&tree.get(id).content);
+                name == parent_name || name == mod_name || name == renamed
             });
             if let Some(parent) = parent {
                 if !tree.get(parent).children.contains(&self.node) {
@@ -135,12 +135,12 @@ impl ResearchNode {
                 node.parent = Some(parent);
                 node.planet = planet;
             } else {
-                warnings.push(format!("Content '{parent_name}' isn't in the tech tree, but '{}' requires it to be researched.", context.content(&self.pending.content).name));
+                warnings.push(format!("Content '{parent_name}' isn't in the tech tree, but '{}' requires it to be researched.", context.content_name(&self.pending.content)));
             }
         } else {
             warnings.push(format!(
                 "{} is not a root node, and does not have a `parent: ` property. Ignoring.",
-                context.content(&self.pending.content).name
+                context.content_name(&self.pending.content)
             ));
         }
         Ok(warnings)
@@ -208,6 +208,7 @@ fn find_unlockable(
                 | ContentType::Weather
                 | ContentType::Sector
                 | ContentType::Planet
+                | ContentType::Team
         ) {
             continue;
         }

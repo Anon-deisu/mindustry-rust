@@ -11,6 +11,7 @@ pub mod data_bundle_loader;
 pub mod data_manager;
 pub mod data_patcher;
 pub mod java_adapter;
+pub mod java_mod;
 mod liquid_content;
 pub mod mod_listing;
 mod mod_patches;

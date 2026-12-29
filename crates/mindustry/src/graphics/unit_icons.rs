@@ -7,14 +7,24 @@
 //! Original RGBA icon composition and the two distinct Arc outline algorithms.
 //! `generate` is the vanilla pack-time path; `create_icons` is UnitType's runtime path.
 //! DrawPart regions and under-weapon flags come from the canonical UnitType/Weapon part graphs.
-//! Wreck noise generation is not part of this file yet.
+//! The three rubble-page wrecks are cut from the final, weapon-composited image.
 
 use crate::{
-    arc::graphics::Color,
+    arc::{
+        graphics::Color,
+        math::{Angles, Mathf, Rand, Vec2},
+        structs::JavaHash,
+        util::noise::{Noise, Ridged, VoronoiNoise},
+    },
+    ctype::ModOrigin,
     entities::part::{DrawPart, PartKind},
+    graphics::{
+        TextureRegion,
+        multi_packer::{ContentIconPacker, IconPage},
+    },
     type_::{UnitType, Weapon, unit_type::UnitEntityKind},
 };
-use std::collections::{HashMap, HashSet};
+use std::{collections::HashSet, error::Error};
 
 /// Byte order and row order match Arc Pixmap: RGBA8888, top-left first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -449,7 +459,10 @@ pub fn generate_with_parts(
         }
     }
     if unit.constructor == UnitEntityKind::Tank {
-        generate_treads(unit, &read(&format!("{}-treads", unit.name))?, &mut save);
+        let tread = read(&format!("{}-treads", unit.name))?;
+        for (name, image) in generate_treads(unit, &tread) {
+            save(name, image);
+        }
     }
     let mut extra = vec![
         format!("{}-joint", unit.name),
@@ -578,11 +591,57 @@ pub fn generate_with_parts(
     if unit.generate_full_icon {
         save(format!("unit-{}-full", unit.name), image.clone());
     }
+    for (index, wreck) in generate_wrecks(unit, &image).into_iter().enumerate() {
+        save(format!("{}-wreck{index}", unit.name), wreck);
+    }
     let maximum = image.width.max(image.height).min(128);
     let mut ui = RgbaImage::new(maximum, maximum);
     ui.draw_scaled_fit(&image);
     save(format!("unit-{}-ui", unit.name), ui);
     Ok(output)
+}
+
+fn generate_wrecks(unit: &UnitType, image: &RgbaImage) -> [RgbaImage; 3] {
+    let mut random = Rand::new(unit.name.java_hash_code() as i64);
+    let degrees = random.random_max(360.0);
+    let width = image.width as f32;
+    let height = image.height as f32;
+    let mut offset = Vec2::new(1.0, 1.0);
+    offset
+        .rotate(random.random_max(360.0))
+        .set_length(random.random(0.0, width.max(height) * 0.15))
+        .add_xy(width / 2.0, height / 2.0);
+    let mut wrecks = std::array::from_fn(|_| RgbaImage::new(image.width, image.height));
+    let cells = VoronoiNoise::new(unit.id as i64, true);
+    for x in 0..image.width {
+        for y in 0..image.height {
+            let frequency = 1.0 / (14.0 + width / 40.0);
+            if cells.noise2d(x as f64, y as f64, frequency as f64) > 0.47 {
+                continue;
+            }
+            let crack = Ridged::noise2d(
+                1,
+                x as f64,
+                y as f64,
+                3,
+                0.5,
+                (1.0 / (20.0 + width / 8.0)) as f64,
+            ) > 0.16;
+            let dst = offset.dst_xy(x as f32, y as f32);
+            let noise = Noise::raw_noise((dst / (9.0 + width / 70.0)) as f64) as f32
+                * (60.0 + width / 30.0);
+            let angle = Angles::angle_between(offset.x, offset.y, x as f32, y as f32);
+            let section = Mathf::clamp_range(
+                Mathf::modulo(angle + noise + degrees, 360.0) / 360.0 * 3.0,
+                0.0,
+                2.0,
+            ) as usize;
+            let pixel = u32::from_be_bytes(image.get_raw(x, y));
+            let color = Color::muli_scalar(pixel, if crack { 0.7 } else { 1.0 });
+            wrecks[section].set_raw(x, y, color.to_be_bytes());
+        }
+    }
+    wrecks
 }
 
 fn is_crawl(unit: &UnitType) -> bool {
@@ -599,15 +658,18 @@ fn region_name(preferred: &str, other: &str, has: &impl Fn(&str) -> bool) -> Str
     }
 }
 
-fn generate_treads(unit: &UnitType, pixmap: &RgbaImage, save: &mut impl FnMut(String, RgbaImage)) {
-    for (row, rect) in unit.tread_rects.iter().enumerate() {
+fn generate_treads<'a>(
+    unit: &'a UnitType,
+    pixmap: &'a RgbaImage,
+) -> impl Iterator<Item = (String, RgbaImage)> + 'a {
+    unit.tread_rects.iter().enumerate().flat_map(move |(row, rect)| {
         let slice = pixmap.crop(
             (rect.x + pixmap.width as f32 / 2.0) as i32,
             (rect.y + pixmap.height as f32 / 2.0) as i32,
             1,
             rect.height as u32,
         );
-        for frame in 0..unit.tread_frames {
+        (0..unit.tread_frames).map(move |frame| {
             let mut image = RgbaImage::new(1, slice.height);
             for y in 0..slice.height as i32 {
                 let mut index = y + frame;
@@ -617,111 +679,113 @@ fn generate_treads(unit: &UnitType, pixmap: &RgbaImage, save: &mut impl FnMut(St
                 }
                 image.set_raw(0, y as u32, slice.get_raw(0, index as u32));
             }
-            save(format!("{}-treads{row}-{frame}", unit.name), image);
-        }
-    }
+            (format!("{}-treads{row}-{frame}", unit.name), image)
+        })
+    })
 }
 
-/// UnitType.createIcons + UnlockableContent.makeOutline. `linear` is Core.settings.linear.
-/// Unlike the offline generator this replaces partially transparent edge pixels too.
+fn add_outline(
+    unit: &UnitType,
+    packer: &mut impl ContentIconPacker,
+    region: &TextureRegion,
+    target: String,
+    linear: bool,
+) -> Result<(), Box<dyn Error>> {
+    let mut image = packer
+        .pixels(&region.name)?
+        .outline_region(unit.outline_color, unit.outline_radius, 0);
+    if linear {
+        image.bleed();
+    }
+    packer.add(IconPage::Main, target, image)
+}
+
+/// UnlockableContent.makeOutline. Only new "-outline" regions honor a
+/// pre-existing image; named crawl segments and in-place outlines replace it.
+fn make_outline(
+    unit: &UnitType,
+    packer: &mut impl ContentIconPacker,
+    region: &TextureRegion,
+    separate: bool,
+    linear: bool,
+) -> Result<(), Box<dyn Error>> {
+    if packer.is_found(region) {
+        let target = if separate {
+            format!("{}-outline", region.name)
+        } else {
+            region.name.clone()
+        };
+        if (!separate || !packer.has_packed(&target)) && packer.register_outlined(&target) {
+            add_outline(unit, packer, region, target, linear)?;
+        }
+    }
+    Ok(())
+}
+
+/// UnitType.createIcons runs after UnitType.load. The caller applies Mods'
+/// generateIcons/pregenerated policy; DataManager invokes this unconditionally.
 pub fn create_icons(
     unit: &UnitType,
-    read: impl Fn(&str) -> RgbaImage,
-    has: impl Fn(&str) -> bool,
-    parts: &IconParts,
+    packer: &mut impl ContentIconPacker,
     linear: bool,
-    mod_name: Option<&str>,
-) -> Images {
-    if !unit.generate_icons {
-        return Vec::new();
+) -> Result<(), Box<dyn Error>> {
+    let mut parts = Vec::new();
+    for part in unit.weapons.iter().flat_map(|w| &w.parts).chain(&unit.parts) {
+        collect_outlines(part, &mut parts);
     }
-    let mut images = HashMap::<String, RgbaImage>::new();
-    let mut outlined = HashSet::<String>::new();
-    let mut make = |name: &str, target: String| {
-        if has(name) && outlined.insert(target.clone()) {
-            let mut image = read(name).outline_region(unit.outline_color, unit.outline_radius, 0);
-            if linear {
-                image.bleed();
-            }
-            images.insert(target, image);
-        }
-    };
-    for name in &parts.regions_to_outline {
-        let target = format!("{name}-outline");
-        if !has(&target) {
-            make(name, target);
+    for name in parts {
+        let region = packer.region(&name);
+        let target = format!("{}-outline", region.name);
+        if !packer.has_region(&target) {
+            add_outline(unit, packer, &region, target, linear)?;
         }
     }
     if unit.outlines {
-        let mut names = vec![
-            unit.name.clone(),
-            format!("{}-joint", unit.name),
-            format!("{}-foot", unit.name),
-            format!("{}-joint-base", unit.name),
-            format!("{}-leg", unit.name),
-            format!("{}-treads", unit.name),
-        ];
-        let leg_base = format!("{}-leg-base", unit.name);
-        if has(&leg_base) {
-            names.push(leg_base);
+        let body = unit.region.as_ref().unwrap();
+        make_outline(unit, packer, body, unit.always_create_outline, linear)?;
+        for region in [
+            &unit.joint_region,
+            &unit.foot_region,
+            &unit.base_joint_region,
+            &unit.leg_region,
+            &unit.tread_region,
+        ] {
+            make_outline(unit, packer, region.as_ref().unwrap(), false, linear)?;
         }
-        for name in names {
-            let separate = unit.always_create_outline && name == unit.name;
-            let target = if separate {
-                format!("{name}-outline")
-            } else {
-                name.clone()
-            };
-            if !separate || !has(&target) {
-                make(&name, target);
-            }
+        if packer.has_region(&format!("{}-leg-base", unit.name)) {
+            make_outline(unit, packer, unit.leg_base_region.as_ref().unwrap(), false, linear)?;
         }
         if is_crawl(unit) {
-            for index in 0..unit.segments {
-                make(
-                    &format!("{}-segment{index}", unit.name),
-                    format!("{}-segment-outline{index}", unit.name),
-                );
+            for (index, region) in unit.segment_regions.iter().enumerate() {
+                let target = format!("{}-segment-outline{index}", unit.name);
+                if packer.is_found(region) && packer.register_outlined(&target) {
+                    add_outline(unit, packer, region, target, linear)?;
+                }
             }
         }
-    }
-    drop(make);
-    if unit.outlines {
+        let mod_name = match &unit.minfo.origin {
+            Some(ModOrigin::Mod { name, .. }) => Some(name.as_str()),
+            Some(ModOrigin::DataPatch) => Some("dp"),
+            None => None,
+        };
         for weapon in &unit.weapons {
-            let under = parts.weapons_with_under_parts.contains(&weapon.name);
-            if weapon.name.is_empty()
-                || mod_name.is_some_and(|name| !weapon.name.starts_with(name))
-                || !(weapon.top || !outlined.contains(&weapon.name) || under)
+            let under = weapon.parts.iter().any(|part| part.under);
+            if !weapon.name.is_empty()
+                && mod_name.is_none_or(|name| weapon.name.starts_with(name))
+                && (weapon.top || !packer.is_outlined(&weapon.name) || under)
             {
-                continue;
-            }
-            let separate = !weapon.top || under;
-            let target = if separate {
-                format!("{}-outline", weapon.name)
-            } else {
-                weapon.name.clone()
-            };
-            if (!separate || !has(&target)) && has(&weapon.name) && outlined.insert(target.clone())
-            {
-                let mut image =
-                    read(&weapon.name).outline_region(unit.outline_color, unit.outline_radius, 0);
-                if linear {
-                    image.bleed();
-                }
-                images.insert(target, image);
+                let region = packer.region(&weapon.name);
+                make_outline(unit, packer, &region, !weapon.top || under, linear)?;
             }
         }
     }
     if unit.constructor == UnitEntityKind::Tank {
-        // MultiPacker.get sees the newly replaced tread region in this runtime path.
-        // The offline generator instead keeps ImagePacker's original immutable cache.
-        let name = format!("{}-treads", unit.name);
-        let tread = images.get(&name).cloned().unwrap_or_else(|| read(&name));
-        generate_treads(unit, &tread, &mut |name, image| {
-            images.insert(name, image);
-        });
+        // Mods now reads the just-replaced tread. DataManager's overridden
+        // get() instead reads the immutable pre-generation image map.
+        let tread = packer.pixels(&unit.tread_region.as_ref().unwrap().name)?;
+        for (name, image) in generate_treads(unit, &tread) {
+            packer.add(IconPage::Main, name, image)?;
+        }
     }
-    let mut output: Images = images.into_iter().collect();
-    output.sort_by(|a, b| a.0.cmp(&b.0));
-    output
+    Ok(())
 }

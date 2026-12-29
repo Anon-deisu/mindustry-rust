@@ -1,13 +1,13 @@
 // Source: core/src/mindustry/core/UI.java (showErrorMessage, showException, showInfo, showInfoFade, showText, showSmall)
 use super::{
     Bundle, Styles, UiInput,
-    dialogs::load_dialog::MissingAssets,
+    dialogs::{base_dialog::DialogFade, load_dialog::MissingAssets},
     element::{Bounds, TextMetrics, WHITE, alpha},
-    fragments::menu_fragment::MenuPlatform,
+    fragments::menu_fragment::{MenuPlatform, draw_button_label},
     menu_builder::MenuAssetSource,
 };
 use crate::{
-    arc::graphics::Color,
+    arc::{graphics::Color, scene::ui::scroll_pane::ScrollPane},
     graphics::{
         Pal,
         draw::{DrawList, FontKind, align},
@@ -83,17 +83,47 @@ pub(super) struct Details {
     text: String,
     expanded: bool,
     button: Bounds,
-    pane: Bounds,
-    offset: f32,
-    max_offset: f32,
+    animation: f32,
+    pane: Box<ScrollPane>,
+}
+
+impl Details {
+    fn update(&mut self, delta: f32) {
+        // Arc Collapser.CollapseAction changes by the preferred height over 0.4s.
+        let step = delta / 0.4;
+        self.animation = if self.expanded {
+            (self.animation + step).min(1.0)
+        } else {
+            (self.animation - step).max(0.0)
+        };
+        self.pane.act(delta);
+    }
+
+    fn input(&mut self, event: &UiInput, pointer: [f32; 2], scroll_x: f32) {
+        if !self.expanded {
+            return;
+        }
+        match *event {
+            UiInput::PointerDown => {
+                self.pane.press(pointer, true);
+            }
+            UiInput::PointerMoved { x, y } => {
+                self.pane.drag([x, y]);
+            }
+            UiInput::PointerUp => {
+                self.pane.release(pointer);
+            }
+            UiInput::Scroll { amount } => self.pane.wheel(scroll_x, amount),
+            _ => {}
+        }
+    }
 }
 
 struct Message {
     kind: MessageKind,
     text: String,
     ok: Bounds,
-    alpha: f32,
-    hiding: bool,
+    fade: DialogFade,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -119,8 +149,7 @@ impl MessageDialogs {
             kind,
             text,
             ok: Bounds::default(),
-            alpha: 0.0,
-            hiding: false,
+            fade: DialogFade::Queued,
         });
     }
     pub fn show_serpulo_rework(&mut self) {
@@ -147,43 +176,41 @@ impl MessageDialogs {
         );
     }
     pub(super) fn update(&mut self, delta_seconds: f32) {
-        // UI.loadSync sets the default Arc dialog show/hide actions to 0.1 seconds.
         self.dialogs.retain_mut(|dialog| {
-            if let MessageKind::MissingAssets(assets) = &mut dialog.kind {
-                assets.update(delta_seconds);
+            match &mut dialog.kind {
+                MessageKind::MissingAssets(assets) => assets.update(delta_seconds),
+                MessageKind::Exception(details) => details.update(delta_seconds),
+                _ => {}
             }
-            if dialog.hiding {
-                dialog.alpha -= delta_seconds / 0.1;
-                dialog.alpha > 0.0
-            } else {
-                dialog.alpha = (dialog.alpha + delta_seconds / 0.1).min(1.0);
-                true
-            }
+            dialog.fade.act(delta_seconds);
+            dialog.fade.visible()
         });
     }
-    pub(super) fn input(&mut self, input: UiInput) {
+    pub(super) fn input(&mut self, input: UiInput, scroll_x: f32) {
         let dialog = self.dialogs.last_mut().unwrap();
-        if dialog.hiding {
+        if !dialog.fade.active() {
             return;
         }
         let [x, y] = self.pointer;
-        if let MessageKind::MissingAssets(assets) = &mut dialog.kind {
-            assets.input(&input, self.pointer);
+        match &mut dialog.kind {
+            MessageKind::MissingAssets(assets) => assets.input(&input, self.pointer, scroll_x),
+            MessageKind::Exception(details) => details.input(&input, self.pointer, scroll_x),
+            _ => {}
         }
         match input {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape
                 if !matches!(dialog.kind, MessageKind::SerpuloRework | MessageKind::MissingAssets(_)) =>
             {
-                dialog.hiding = true
+                dialog.fade.hide()
             }
-            UiInput::KeyEnter if matches!(dialog.kind, MessageKind::Info) => dialog.hiding = true,
+            UiInput::KeyEnter if matches!(dialog.kind, MessageKind::Info) => dialog.fade.hide(),
             UiInput::PointerDown => self.pressed = dialog.hit(x, y),
             UiInput::PointerUp => {
                 let hit = dialog.hit(x, y);
                 if self.pressed.take() == hit {
                     match hit {
-                        Some(Button::Ok) => dialog.hiding = true,
+                        Some(Button::Ok) => dialog.fade.hide(),
                         Some(Button::Details) => {
                             match &mut dialog.kind {
                                 MessageKind::Exception(details) => details.expanded = !details.expanded,
@@ -192,14 +219,6 @@ impl MessageDialogs {
                             }
                         }
                         None => {}
-                    }
-                }
-            }
-            UiInput::Scroll { amount } => {
-                if let MessageKind::Exception(details) = &mut dialog.kind {
-                    if details.expanded && details.pane.contains(x, y) {
-                        details.offset =
-                            (details.offset + amount * 40.0).clamp(0.0, details.max_offset);
                     }
                 }
             }
@@ -247,7 +266,7 @@ impl MessageDialogs {
                         .drawable("background")
                         .unwrap()
                         .draw(list, scene, scale, 1.0);
-                    dialog.ok = assets.draw(list, bundle, styles, metrics, content, scale, text);
+                    dialog.ok = assets.draw(list, bundle, styles, metrics, content, scale, text, atlas);
                 }
                 MessageKind::Error | MessageKind::Exception(_) => {
                     style
@@ -257,6 +276,8 @@ impl MessageDialogs {
                     dialog.ok = draw_error(
                         list,
                         bundle,
+                        styles,
+                        atlas,
                         metrics,
                         content,
                         scale,
@@ -324,6 +345,7 @@ impl MessageDialogs {
                 .flatten();
             let mut draw_button =
                 |id: Button, bounds: Bounds, label: &str, style: &str, checked: bool| {
+                    list.cursor_hit(bounds.rect(), super::fonts::Cursor::Hand);
                     let state = if hovered == Some(id) && self.pressed == Some(id) {
                         "down"
                     } else if checked {
@@ -339,27 +361,10 @@ impl MessageDialogs {
                         .unwrap()
                         .draw(list, bounds, scale, 1.0);
                     list.color = WHITE;
-                    let text = bundle.resolve(label);
-                    let mut center = [
-                        bounds.x + bounds.width / 2.0,
-                        bounds.y + bounds.height / 2.0,
-                    ];
-                    if matches!(dialog.kind, MessageKind::SerpuloRework) {
-                        let width = metrics.width(text, FontKind::Default, scale);
-                        super::icon_draw::centered(
-                            list,
-                            super::fonts::icon_code("ok").unwrap(),
-                            [center[0] - width / 2.0 - 2.0 * scale, center[1]],
-                        );
-                        center[0] += 18.0 * scale;
-                    }
-                    list.text(
-                        text,
-                        center,
-                        scale,
-                        0.0,
-                        align::CENTER,
-                        FontKind::Default,
+                    let icon = matches!(dialog.kind, MessageKind::SerpuloRework)
+                        .then(|| super::fonts::icon_code("ok").unwrap());
+                    draw_button_label(
+                        list, bounds, icon, bundle.resolve(label), false, true, scale, metrics, atlas,
                     );
                 };
             if let MessageKind::Exception(details) = &dialog.kind {
@@ -381,9 +386,7 @@ impl MessageDialogs {
                 );
             }
             draw_button(Button::Ok, dialog.ok, "@ok", "defaultt", false);
-            for command in &mut list.commands[start..] {
-                command.color.a *= dialog.alpha;
-            }
+            dialog.fade.apply(list, start);
             list.reset();
         }
     }
@@ -508,6 +511,8 @@ fn draw_message(
 fn draw_error(
     list: &mut DrawList,
     bundle: &Bundle,
+    styles: &Styles,
+    atlas: &impl MenuAssetSource,
     metrics: &impl TextMetrics,
     content: Bounds,
     s: f32,
@@ -524,21 +529,26 @@ fn draw_error(
     let button_pad = if exception { 3.0 } else { 4.0 } * s;
     let base_height = line + 14.0 * s + text_height + 2.0 * text_pad + 2.0 * button_pad + 50.0 * s;
     let mut height = base_height;
+    let mut pane_bounds = Bounds::default();
+    let mut pane_content = [0.0; 2];
+    let pane_style = styles.get("defaultPane");
     if let MessageKind::Exception(details) = kind {
+        // The details row is a Collapser containing an unwrapped label with
+        // a 14-unit margin, not a wrapping label as in the main error message.
         height += 4.0 * s;
-        if details.expanded {
-            let pane_width = content.width - 40.0 * s;
-            let full =
-                metrics.wrapped_height(&details.text, font, s, pane_width - 28.0 * s) + 28.0 * s;
-            let visible = full.min((content.height - line - 42.0 * s - height).max(0.0));
-            details.max_offset = full - visible;
-            details.offset = details.offset.min(details.max_offset);
-            details.pane.width = pane_width;
-            details.pane.height = visible;
-            height += visible;
-        }
+        details.pane.set_style(pane_style, atlas, s);
+        pane_content = [
+            metrics.width(&details.text, font, s) + 28.0 * s,
+            metrics.wrapped_height(&details.text, font, s, f32::INFINITY) + 28.0 * s,
+        ];
+        let preferred = details.pane.preferred_size(pane_content);
+        pane_bounds.width = preferred[0].min(content.width - 40.0 * s);
+        pane_bounds.height = (details.animation * preferred[1])
+            .min((content.height - line - 42.0 * s - height).max(0.0));
+        height += pane_bounds.height;
     }
-    let top = content.y + (content.height - line - 6.0 * s + height) / 2.0;
+    // Dialog has an empty title above cont and an empty buttons row below.
+    let top = content.y + (content.height - line + 6.0 * s + height) / 2.0;
     list.color = WHITE;
     list.text(
         bundle.resolve("@error.title"),
@@ -561,27 +571,29 @@ fn draw_error(
     );
     let button_y = top - base_height + button_pad;
     if let MessageKind::Exception(details) = kind {
-        details.button = Bounds::new(cx - 183.0 * s, button_y, 180.0 * s, 50.0 * s);
-        if details.expanded {
-            let pane = &mut details.pane;
-            pane.x = cx - pane.width / 2.0;
-            pane.y = top - height + 2.0 * s;
-            list.push_clip(pane.rect());
+        // Both columns expand equally around the pair of 180/110 px buttons.
+        details.button = Bounds::new(cx - 148.0 * s, button_y, 180.0 * s, 50.0 * s);
+        if pane_bounds.height > 1.0 {
+            pane_bounds.x = cx - pane_bounds.width / 2.0;
+            pane_bounds.y = top - height + 2.0 * s;
+            let widget = details.pane.layout(pane_bounds, pane_content);
+            list.push_clip(details.pane.area.rect());
             list.color = Color::LIGHT_GRAY;
-            list.text_wrapped(
+            list.text(
                 &details.text,
                 [
-                    pane.x + 14.0 * s,
-                    pane.y + pane.height - 14.0 * s + details.offset,
+                    widget.x + (widget.width - pane_content[0]) / 2.0 + 14.0 * s,
+                    widget.y + widget.height / 2.0,
                 ],
-                pane.width - 28.0 * s,
                 s,
-                align::LEFT | align::TOP,
+                0.0,
+                align::LEFT,
                 font,
             );
             list.pop_clip();
+            details.pane.draw_bars(list, pane_style, s, WHITE);
         }
-        Bounds::new(cx + 3.0 * s, button_y, 110.0 * s, 50.0 * s)
+        Bounds::new(cx + 38.0 * s, button_y, 110.0 * s, 50.0 * s)
     } else {
         Bounds::new(cx - 60.0 * s, button_y, 120.0 * s, 50.0 * s)
     }

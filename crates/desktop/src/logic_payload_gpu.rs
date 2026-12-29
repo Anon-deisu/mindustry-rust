@@ -2,7 +2,7 @@
 // Source: core/src/mindustry/world/blocks/logic/TileableLogicDisplay.java
 // Source: core/src/mindustry/world/blocks/logic/CanvasBlock.java
 use super::{BufferKey, Renderer};
-use glow::HasContext;
+use crate::gl_profiler as glow;
 use mindustry::{
     content::ContentRegistry,
     core::{Logic, World},

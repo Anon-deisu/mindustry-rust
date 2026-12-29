@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/entities/comp/PayloadComp.java
 // Source: core/src/mindustry/world/blocks/payloads/UnitPayload.java
-use super::unit_comp::{Unit, UnitEvent};
+use super::unit_comp::Unit;
 use crate::ai::types::ControllerState;
 use crate::core::runtime_context::UnitFrameContext;
 use crate::world::BuildingRef;
@@ -15,34 +15,34 @@ use crate::{
     },
     core::World,
     entities::{entity_group, unit_world::UnitWorld, units::weapon_mount::WeaponEvent},
-    game::{GameState, Rules, Team},
+    game::{GameState, Team},
     type_::UnitType,
     world::blocks::payloads::{Payload, UnitPayload},
 };
-use std::collections::BTreeMap;
 
-struct CarriedPowerValues {
-    produced: Option<f32>,
-    should_consume: Option<bool>,
-    requested: Option<f32>,
-}
 struct CarriedPowerWorld<'a> {
     world: &'a World,
-    rules: &'a Rules,
+    game: &'a GameState,
+    units: &'a UnitWorld,
     payloads: &'a mut [Payload],
-    values: BTreeMap<u64, CarriedPowerValues>,
 }
-impl PowerWorld for CarriedPowerWorld<'_> {
-    fn building(&self, reference: &BuildingRef) -> &crate::world::Building {
+impl CarriedPowerWorld<'_> {
+    fn payload(&self, reference: &BuildingRef) -> &BuildPayload {
         self.payloads
             .iter()
             .find_map(|payload| match payload {
-                Payload::Build(payload) if payload.build.reference == *reference => {
-                    Some(&payload.build)
-                }
+                Payload::Build(payload) if payload.build.reference == *reference => Some(payload),
                 _ => None,
             })
             .unwrap()
+    }
+}
+impl PowerWorld for CarriedPowerWorld<'_> {
+    fn power_graph_group(&self) -> &crate::entities::entity_group::EntityIdGroup {
+        &self.world.logistics.power_graph_group
+    }
+    fn building(&self, reference: &BuildingRef) -> &crate::world::Building {
+        &self.payload(reference).build
     }
     fn building_mut(&mut self, reference: &BuildingRef) -> &mut crate::world::Building {
         self.payloads
@@ -59,23 +59,37 @@ impl PowerWorld for CarriedPowerWorld<'_> {
         self.world.resolve_block(reference)
     }
     fn power_production(&self, reference: &BuildingRef) -> f32 {
-        self.values[&reference.object_id()].produced.unwrap()
+        let payload = self.payload(reference);
+        if let Some(state) = &payload.payloads
+            && let Some(value) = self.world.payloads.payload_power_production(&payload.build, state)
+        {
+            return value;
+        }
+        if let Some(state) = &payload.logistics
+            && let Some(config) = self.world.logistics.definition(&payload.build.block)
+            && let Some(value) = state.generated_power(&config, &payload.build)
+        {
+            return value;
+        }
+        // BuildingComp.getPowerProduction for blocks that do not override it.
+        0.0
     }
     fn requested_power(&self, reference: &BuildingRef) -> f32 {
-        let values = &self.values[&reference.object_id()];
-        if let Some(requested) = values.requested {
-            return requested;
-        }
-        let building = self.building(reference);
-        self.block(&building.block)
-            .cons_power
-            .as_ref()
-            .unwrap()
-            .power()
-            .requested_power(building, values.should_consume.unwrap())
+        use crate::world::blocks::power::demand::{DemandContext, requested_power_from_state};
+        let payload = self.payload(reference);
+        requested_power_from_state(
+            self.world,
+            &payload.build,
+            Some(payload),
+            Some(DemandContext {
+                units: self.units,
+                game: self.game,
+                detached_unit: None,
+            }),
+        )
     }
     fn cheating(&self, reference: &BuildingRef) -> bool {
-        self.rules.teams.get(self.building(reference).team).cheat
+        self.game.rules.teams.get(self.building(reference).team).cheat
     }
     fn power_connections(&self, _reference: &BuildingRef) -> Vec<BuildingRef> {
         unreachable!("PayloadComp populates its isolated graph with add, never a tile flood fill")
@@ -115,28 +129,6 @@ impl World {
 }
 
 #[derive(Clone, Debug)]
-pub enum PayloadEvent {
-    PickedUnit {
-        carrier: EntityId,
-        unit: EntityId,
-    },
-    PickedBuilding {
-        carrier: EntityId,
-        building: EntityId,
-    },
-    DroppedUnit {
-        carrier: EntityId,
-        unit: EntityId,
-    },
-    DroppedBuilding {
-        carrier: EntityId,
-        building: EntityId,
-    },
-    ClearRemovedEntity(EntityId),
-    NotifyUnitSpawn(EntityId),
-}
-
-#[derive(Clone, Debug)]
 pub struct PayloadUnitIdTask {
     pub unit: crate::entities::unit_ref::UnitRef,
 }
@@ -157,13 +149,11 @@ impl Unit {
         units: &UnitWorld,
         game: &GameState,
         delta: f32,
-    ) -> Result<(), PayloadRuntimeError> {
-        if let Some(id) = self.payload_power {
-            world.power_graph_mut(id).clear();
+    ) {
+        let mut graph = self.payload_power.map(|id| world.take_power_graph(id));
+        if let Some(graph) = &mut graph {
+            graph.clear();
         }
-        let rules = &game.rules;
-        let mut values = BTreeMap::new();
-        let mut references = Vec::new();
         for payload in &mut self.payloads {
             let Payload::Build(payload) = payload else {
                 continue;
@@ -172,89 +162,23 @@ impl Unit {
                 continue;
             }
             payload.initialize_transfer_state(world);
+            let graph = graph.get_or_insert_with(PowerGraph::without_updater);
             let block = world.resolve_block(&payload.build.block);
-            let should_consume = if block.cons_power.is_some() {
-                Some(payload.power_should_consume(world, units, game)?)
-            } else {
-                None
-            };
-            let producer = block.outputs_power
-                && !(block.consumes_power
-                    && block
-                        .cons_power
-                        .as_ref()
-                        .is_some_and(|power| power.power().buffered));
-            let produced = if producer {
-                Some(
-                    payload
-                        .logistics
-                        .as_ref()
-                        .and_then(|state| {
-                            world
-                                .logistics
-                                .definitions
-                                .get(&payload.build.block.object_id())
-                                .and_then(|config| {
-                                    state.generated_power(&config.borrow(), &payload.build)
-                                })
-                        })
-                        .or_else(|| {
-                            payload.payloads.as_ref().and_then(|state| {
-                                world
-                                    .payloads
-                                    .payload_power_production(&payload.build, state)
-                            })
-                        })
-                        .ok_or(PayloadRuntimeError::RuntimeUnavailable(
-                            payload.build.block.id(),
-                        ))?,
-                )
-            } else {
-                None
-            };
-            let requested = payload.payloads.as_ref().and_then(|state| {
-                world
-                    .payloads
-                    .payload_requested_power(&payload.build, state, &world.blocks)
-            });
-            references.push(payload.build.object_ref());
-            values.insert(
-                payload.build.reference.object_id(),
-                CarriedPowerValues {
-                    produced,
-                    should_consume,
-                    requested,
-                },
-            );
+            // PayloadComp sets power.graph = null before adding each member.
+            payload.build.power.as_mut().unwrap().init = false;
+            graph.add_building(&mut payload.build, block);
         }
-        if !values.is_empty() && self.payload_power.is_none() {
-            let graph = PowerGraph::without_updater();
+        if let Some(mut graph) = graph {
             self.payload_power = Some(graph.id());
-            world.logistics.graphs.insert(graph.id(), graph);
-        }
-        if let Some(id) = self.payload_power {
-            let mut graph = world.take_power_graph(id);
             let mut adapter = CarriedPowerWorld {
                 world,
-                rules,
+                game,
+                units,
                 payloads: &mut self.payloads,
-                values,
             };
-            for reference in references {
-                // Java assigns power.graph = null before every add. init marks
-                // that same lack of an attached graph in the Rust power module.
-                adapter
-                    .building_mut(&reference)
-                    .power
-                    .as_mut()
-                    .unwrap()
-                    .init = false;
-                graph.add(&mut adapter, &reference);
-            }
             graph.update(&mut adapter, delta);
-            world.logistics.graphs.insert(id, graph);
+            world.logistics.graphs.insert(graph.id(), graph);
         }
-        Ok(())
     }
     pub fn update_carried_payloads(
         &mut self,
@@ -264,7 +188,7 @@ impl Unit {
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
     ) -> Result<Vec<Payload>, PayloadRuntimeError> {
-        self.update_payload_power(world, units, frame.state, delta)?;
+        self.update_payload_power(world, units, frame.state, delta);
         let mut index = 0;
         while index < self.payloads.len() {
             self.payloads[index].set(self.x, self.y, self.rotation);
@@ -590,11 +514,6 @@ impl UnitWorld {
                 pitch: 1.0,
                 volume: 1.0,
             });
-            self.events
-                .push(UnitEvent::Payload(PayloadEvent::PickedBuilding {
-                    carrier: carrier.id,
-                    building,
-                }));
             frame
                 .fire_event(
                     world,
@@ -722,11 +641,6 @@ impl UnitWorld {
                         frame,
                     )
                     .map_err(std::io::Error::other)?;
-                self.events
-                    .push(UnitEvent::Payload(PayloadEvent::DroppedBuilding {
-                        carrier: carrier.id,
-                        building: id,
-                    }));
                 let reference = world.buildings[&id].object_ref();
                 frame.fire_event(
                     world,
@@ -880,8 +794,6 @@ impl UnitWorld {
                 .as_deref_mut()
                 .unwrap()
                 .clear_removed_entity(id);
-            self.events
-                .push(UnitEvent::Payload(PayloadEvent::ClearRemovedEntity(id)));
         }
         self.weapon_events.push(WeaponEvent::Sound {
             name: "payloadPickup".into(),
@@ -890,11 +802,6 @@ impl UnitWorld {
             pitch: world.rng.random(0.9, 1.1),
             volume: 1.0,
         });
-        self.events
-            .push(UnitEvent::Payload(PayloadEvent::PickedUnit {
-                carrier: carrier.id,
-                unit: id,
-            }));
         frame.fire_event(
             world,
             self,
@@ -960,7 +867,7 @@ impl UnitWorld {
         if let Some(controller) = &mut controller {
             controller.set_unit(payload.unit.id);
         }
-        let id = self.add(
+        self.add(
             *payload.unit,
             controller,
             &mut crate::entities::unit_creation::UnitCreateContext { world, frame },
@@ -969,11 +876,6 @@ impl UnitWorld {
         self.with_unit_ref_mut(world, &reference, |unit, world| {
             unit.unloaded(&definition, &mut world.rng);
         });
-        self.events
-            .push(UnitEvent::Payload(PayloadEvent::DroppedUnit {
-                carrier: carrier.id,
-                unit: id,
-            }));
         frame.fire_event(
             world,
             self,

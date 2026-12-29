@@ -3,37 +3,44 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs, io,
-    path::{Path, PathBuf},
+    path::PathBuf,
+    sync::{Arc, Mutex},
 };
 
+/// A clone refers to the same Vars.assetCache. The network daemon and the
+/// application thread share its index, including server file overrides.
+#[derive(Clone, Debug)]
+pub struct DataAssetCache(Arc<Cache>);
+
 #[derive(Debug)]
-pub struct DataAssetCache {
-    pub directory: PathBuf,
-    hash_to_file: HashMap<String, PathBuf>,
+struct Cache {
+    directory: PathBuf,
+    hash_to_file: Mutex<HashMap<String, PathBuf>>,
 }
 
 impl DataAssetCache {
     pub fn new(directory: impl Into<PathBuf>) -> Self {
-        Self {
+        Self(Arc::new(Cache {
             directory: directory.into(),
-            hash_to_file: HashMap::new(),
-        }
+            hash_to_file: Mutex::new(HashMap::new()),
+        }))
     }
     pub fn load(&mut self) -> io::Result<()> {
-        for file in fs::read_dir(&self.directory)? {
+        let mut files = self.0.hash_to_file.lock().unwrap();
+        for file in fs::read_dir(&self.0.directory)? {
             let file = file?;
-            self.hash_to_file
-                .insert(file.file_name().to_string_lossy().into_owned(), file.path());
+            files.insert(file.file_name().to_string_lossy().into_owned(), file.path());
         }
         Ok(())
     }
-    pub fn add_override(&mut self, hash: String, source: PathBuf) {
-        self.hash_to_file.insert(hash, source);
+    pub fn add_override(&self, hash: String, source: PathBuf) {
+        self.0.hash_to_file.lock().unwrap().insert(hash, source);
     }
-    pub fn add(&mut self, bytes: &[u8]) -> io::Result<[u8; 32]> {
+    pub fn add(&self, bytes: &[u8]) -> io::Result<[u8; 32]> {
+        let mut files = self.0.hash_to_file.lock().unwrap();
         let hash = Self::hash(bytes);
         let name = Self::encode_hash(&hash);
-        let file = self.directory.join(&name);
+        let file = self.0.directory.join(&name);
         let length = match file.metadata() {
             Ok(metadata) => metadata.len(),
             Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
@@ -42,16 +49,16 @@ impl DataAssetCache {
         if length != bytes.len() as u64 {
             fs::write(&file, bytes)?;
         }
-        self.hash_to_file.insert(name, file);
+        files.insert(name, file);
         Ok(hash)
     }
     pub fn has(&self, hash: &str) -> bool {
-        self.get(hash).is_some()
+        self.0.hash_to_file.lock().unwrap().contains_key(hash)
     }
-    pub fn get(&self, hash: &str) -> Option<&Path> {
-        self.hash_to_file.get(hash).map(PathBuf::as_path)
+    pub fn get(&self, hash: &str) -> Option<PathBuf> {
+        self.0.hash_to_file.lock().unwrap().get(hash).cloned()
     }
-    pub fn get_bytes(&self, hash: &[u8; 32]) -> Option<&Path> {
+    pub fn get_bytes(&self, hash: &[u8; 32]) -> Option<PathBuf> {
         self.get(&Self::encode_hash(hash))
     }
     pub fn hash(bytes: &[u8]) -> [u8; 32] {

@@ -228,11 +228,14 @@ impl PatchObject for Consumer {
             (Self::ItemList(value), "itemMultipliers") => {
                 Field::ContentFloatMap(&mut value.item_multipliers, ContentType::Item)
             }
-            (_, name) => {
-                return Err(format!(
-                    "Consumer field '{name}' typed parser is not implemented"
-                ));
+            (_, "filter") => return Err("Consumer callbacks cannot be edited".into()),
+            (Self::Payloads(value), "payloads") => {
+                Field::Plans(super::patch_plans::PlanField::Payloads(&mut value.payloads))
             }
+            (Self::PayloadDynamic(_), "payloads") => {
+                return Err("Consumer callbacks cannot be edited".into());
+            }
+            (_, name) => return Err(format!("Unknown Consumer field '{name}'")),
         })
     }
 }
