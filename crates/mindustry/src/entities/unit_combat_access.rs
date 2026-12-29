@@ -225,6 +225,7 @@ impl<'a> UnitCombatAccess<'a> {
         bullet: &crate::entities::comp::Bullet,
         frame: &crate::core::runtime_context::UnitFrameContext<'_, '_>,
         detached: Option<&Unit>,
+        detached_building: Option<&crate::world::Building>,
         detached_controller: Option<&mut crate::ai::types::ControllerState>,
     ) {
         use crate::ai::types::{ControllerState, command_target::CommandTarget};
@@ -245,7 +246,7 @@ impl<'a> UnitCombatAccess<'a> {
             let owner = world.resolve_building_ref_with_detached(
                 self.world,
                 reference,
-                &[],
+                detached_building.as_slice(),
                 detached.as_slice(),
                 &[],
             );

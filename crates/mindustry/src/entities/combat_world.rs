@@ -1610,75 +1610,10 @@ impl CombatWorld {
         mut detached_building: Option<&mut Building>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
-        let rectangle =
-            crate::arc::math::geom::Rect::new(x - radius, y - radius, radius * 2.0, radius * 2.0);
-        let targets = match team {
-            Some(team) => units.enemy_units_in_rect(world, team, rectangle, detached.as_deref()),
-            None => units.units_in_rect(world, None, rectangle, detached.as_deref()),
-        };
-        for reference in targets {
-            let unit = units.resolve_ref(world, &reference, detached.as_deref());
-            if Some(unit.team) == team
-                || !unit.check_target(air, ground)
-                || !unit.hittable(units.unit_type(unit.type_id))
-                || !unit.within(x, y, radius)
-            {
-                continue;
-            }
-            let distance = Mathf::dst(unit.x, unit.y, x, y);
-            units.damage_ref_frame(
-                world,
-                self,
-                frame,
-                &reference,
-                damage::calculate_damage(distance, radius, amount),
-                Some(1.0),
-                true,
-                detached.as_deref_mut(),
-            )?;
-            let unit = units.resolve_ref_mut(world, &reference, detached.as_deref_mut());
-            let mut displacement = Vec2::new(unit.x - x, unit.y - y);
-            let distance = displacement.len();
-            displacement.set_length(
-                (if radius > 0.0 {
-                    1.0 - distance / radius
-                } else {
-                    1.0
-                }) * 2.0
-                    / unit.mass(),
-            );
-            unit.vel.add(displacement);
-            if complete && amount >= 9999999.0 && unit.is_player() {
-                frame.fire_trigger_with_detached(
-                    world,
-                    units,
-                    crate::game::event_type::Trigger::ExclusionDeath,
-                    detached.as_deref_mut(),
-                    detached_building.as_deref_mut(),
-                )?;
-            }
-        }
-        if ground {
-            if complete {
-                let mut context = CombatContext::new(self, world, units.reborrow(), frame);
-                context.detached = detached.as_deref_mut();
-                context.detached_building = detached_building.as_deref_mut();
-                damage::complete_damage(&mut context, team, x, y, radius, amount)?;
-            } else {
-                world.timers.run(
-                    0.0,
-                    SimulationTask::Combat(CombatTask::TileExplosion {
-                        team,
-                        source: None,
-                        x: World::to_tile(x),
-                        y: World::to_tile(y),
-                        radius: radius / 8.0,
-                        damage: amount,
-                    }),
-                );
-            }
-        }
-        Ok(())
+        let mut context = CombatContext::new(self, world, units.reborrow(), frame);
+        context.detached = detached.as_deref_mut();
+        context.detached_building = detached_building.as_deref_mut();
+        context.damage_area(team, x, y, radius, amount, complete, air, ground, false, None, 1.0)
     }
     pub fn remove_bullet(
         &mut self,

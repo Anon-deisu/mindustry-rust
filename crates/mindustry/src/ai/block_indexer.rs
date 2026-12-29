@@ -640,14 +640,33 @@ impl BlockIndexer {
         discovered: impl Fn(&Building) -> bool,
         source: Option<TeamId>,
     ) -> Option<EntityId> {
+        self.find_enemy_tile_with(
+            world, Some(team), x, y, range, core_capture, priority, predicate, discovered, source,
+            None,
+        )
+    }
+    pub fn find_enemy_tile_with(
+        &self,
+        world: &World,
+        team: Option<TeamId>,
+        x: f32,
+        y: f32,
+        range: f32,
+        core_capture: bool,
+        priority: impl Fn(&Building) -> f32,
+        predicate: impl Fn(&Building) -> bool,
+        discovered: impl Fn(&Building) -> bool,
+        source: Option<TeamId>,
+        detached: Option<&Building>,
+    ) -> Option<EntityId> {
         let mut result = None;
         let mut distance = 0.0;
         let mut last_priority = 0.0;
         for &enemy in &self.active_teams {
-            if enemy == team || (enemy == 0 && !core_capture) {
+            if Some(enemy) == team || (enemy == 0 && !core_capture) {
                 continue;
             }
-            if let Some(id) = self.find_tile(
+            if let Some(id) = self.find_tile_with(
                 world,
                 enemy,
                 x,
@@ -656,8 +675,9 @@ impl BlockIndexer {
                 |b| predicate(b) && discovered(b),
                 true,
                 source,
+                detached,
             ) {
-                let b = &world.buildings[&id];
+                let b = resolve_building(world, id, detached);
                 let current =
                     Mathf::dst(x, y, b.x, b.y) - world.resolve_block(&b.block).size as f32 * 4.0;
                 let p = priority(b);

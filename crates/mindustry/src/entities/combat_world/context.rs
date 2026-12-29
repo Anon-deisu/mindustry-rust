@@ -55,6 +55,15 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             &self.world.buildings[&id]
         }
     }
+    fn tile_building(&self, x: i32, y: i32) -> Option<&Building> {
+        let reference = self.world.tile(x, y)?.build.as_ref()?;
+        if let Some(building) = self.detached_building.as_deref() {
+            if building.reference == *reference {
+                return Some(building);
+            }
+        }
+        self.world.buildings.get(&reference.current_id())
+    }
     pub(super) fn capture_building(&self, id: EntityId) -> crate::world::BuildingRef {
         if let Some(reference) = self.hit_buildings.borrow().get(&id) {
             return reference.clone();
@@ -249,15 +258,19 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
         aim: Vec2,
     ) -> Option<Vec2> {
         if definition.collides_ground {
-            if let Some(building) = bullet.aim_tile.and_then(|tile| self.world.build_at(tile)) {
+            if let Some(id) = bullet.aim_tile.and_then(|tile| self.aim_building(tile)) {
+                let building = self.captured_building(id);
                 if building.team != bullet.team && !bullet.has_collided(building.id) {
                     return Some(Vec2::new(building.x, building.y));
                 }
             }
         }
-        if bullet.team == 0 && !definition.heals() {
+        // Healing shots search all teams for buildings, but still exclude allied units.
+        let viewer = (!definition.heals()).then_some(bullet.team);
+        if viewer == Some(0) {
             return None;
         }
+        let state = &*self.frame.state;
         let mut target = None;
         let mut closest = 0.0;
         let mut priority = -99999.0;
@@ -278,11 +291,18 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                 if unit.team == bullet.team
                     || unit.team == 0
                     || unit.dead
-                    || !unit.added
-                    || unit.hidden_in_fog
                     || !unit.targetable(ty, bullet.team)
                     || !unit.check_target(definition.collides_air, definition.collides_ground)
                     || bullet.has_collided(unit.id)
+                    || viewer.is_some_and(|team| {
+                        crate::input::command_selection_queries::unit_in_fog(
+                            unit,
+                            team,
+                            self.frame.fog,
+                            &state.rules,
+                            state.is_campaign(),
+                        )
+                    })
                 {
                     continue;
                 }
@@ -301,26 +321,29 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
         if target.is_some() || !definition.collides_ground {
             return target;
         }
-        for building in self.world.buildings.values() {
-            let block = self.world.resolve_block(&building.block);
-            if building.dead
-                || !block.targetable
-                || bullet.has_collided(building.id)
-                || !(building.team != bullet.team || definition.heals() && building.damaged())
-            {
-                continue;
-            }
-            let distance = Mathf::dst2(building.x, building.y, aim.x, aim.y);
-            if distance < definition.homing_range * definition.homing_range
-                && (target.is_none() || distance < closest || block.priority > priority)
-                && block.priority >= priority
-            {
-                target = Some(Vec2::new(building.x, building.y));
-                closest = distance;
-                priority = block.priority;
-            }
-        }
-        target
+        let id = self.world.block_indexer.find_enemy_tile_with(
+            self.world,
+            viewer,
+            aim.x,
+            aim.y,
+            definition.homing_range,
+            state.rules.core_capture,
+            |b| self.world.resolve_block(&b.block).priority,
+            |b| (b.team != bullet.team || b.damaged()) && !bullet.has_collided(b.id),
+            |b| {
+                self.frame.fog.building_is_discovered(
+                    b,
+                    viewer,
+                    self.world,
+                    &state.rules,
+                    state.is_campaign(),
+                )
+            },
+            definition.heals().then_some(bullet.team),
+            self.detached_building.as_deref(),
+        )?;
+        let building = self.captured_building(id);
+        Some(Vec2::new(building.x, building.y))
     }
     pub(super) fn damage_multiplier(&self, bullet: &mut Bullet) -> f32 {
         {
@@ -393,152 +416,176 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             definition.trail_color,
         );
     }
-    pub(super) fn splash_units(
+    // Damage.damage is shared by projectile splash, shockwaves and world explosions.
+    pub(super) fn damage_area(
         &mut self,
-        bullet: &mut Bullet,
-        definition: &BulletType,
+        team: Option<TeamId>,
         x: f32,
         y: f32,
-        multiplier: f32,
+        radius: f32,
+        damage: f32,
+        complete: bool,
+        air: bool,
+        ground: bool,
+        scaled: bool,
+        mut source: Option<&mut Bullet>,
+        armor_multiplier: f32,
     ) -> std::io::Result<()> {
         let units = &mut self.units;
-        let radius = definition.splash_damage_radius;
         let rectangle =
             crate::arc::math::geom::Rect::new(x - radius, y - radius, radius * 2.0, radius * 2.0);
-        let targets =
-            units.enemy_units_in_rect(self.world, bullet.team, rectangle, self.detached.as_deref());
+        let targets = match team {
+            Some(team) => units.enemy_units_in_rect(
+                self.world,
+                team,
+                rectangle,
+                self.detached.as_deref(),
+            ),
+            None => units.units_in_rect(self.world, None, rectangle, self.detached.as_deref()),
+        };
         for reference in targets {
             let unit = units.resolve_ref(self.world, &reference, self.detached.as_deref());
-            if unit.team == bullet.team
-                || !unit.check_target(definition.collides_air, definition.collides_ground)
+            if Some(unit.team) == team
+                || !unit.check_target(air, ground)
                 || !unit.hittable(units.unit_type(unit.type_id))
-                || !unit.within(
-                    x,
-                    y,
-                    radius
-                        + if definition.scaled_splash_damage {
-                            unit.hit_size / 2.0
-                        } else {
-                            0.0
-                        },
-                )
+                || !unit.within(x, y, radius + if scaled { unit.hit_size / 2.0 } else { 0.0 })
             {
                 continue;
             }
             let was_dead = unit.dead;
             let distance = Mathf::dst(unit.x, unit.y, x, y);
-            let type_hit_size = units.unit_type(unit.type_id).hit_size;
-            let id = reference.id();
-            let falloff_distance = if definition.scaled_splash_damage {
-                (distance - type_hit_size / 2.0).max(0.0)
+            let falloff_distance = if scaled {
+                (distance - units.unit_type(unit.type_id).hit_size / 2.0).max(0.0)
             } else {
                 distance
             };
-            let amount = damage::calculate_damage(
-                falloff_distance,
-                radius,
-                definition.splash_damage * multiplier,
-            );
+            let amount = damage::calculate_damage(falloff_distance, radius, damage);
             units.damage_ref_frame(
                 self.world,
                 self.combat,
                 self.frame,
                 &reference,
                 amount,
-                Some(definition.armor_multiplier),
+                Some(armor_multiplier),
                 true,
                 self.detached.as_deref_mut(),
             )?;
-            self.frame.fire_combat_event(
-                self.world,
-                units,
-                self.combat,
-                crate::game::event_type::UnitDamageEvent::default()
-                    .set(reference.clone(), bullet.identity.clone()),
-                self.detached.as_deref_mut(),
-                self.detached_building.as_deref_mut(),
-                Some(bullet),
-            )?;
-            units.controller_hit_ref(
-                self.world,
-                &reference,
-                bullet,
-                self.frame,
-                self.detached.as_deref(),
-                None,
-            );
-            self.combat.events.push(CombatEvent::EntityHit {
-                entity: id,
-                bullet: bullet.id,
-                damage: amount,
-                pierce_armor: false,
-                armor_multiplier: definition.armor_multiplier,
-            });
-            if !was_dead
-                && units
-                    .resolve_ref(self.world, &reference, self.detached.as_deref())
-                    .dead
-            {
+            if let Some(bullet) = source.as_deref_mut() {
+                let id = reference.id();
                 self.frame.fire_combat_event(
                     self.world,
                     units,
                     self.combat,
-                    &mut crate::game::event_type::UnitBulletDestroyEvent::new(
-                        reference.clone(),
-                        bullet.identity.clone(),
-                    ),
+                    crate::game::event_type::UnitDamageEvent::default()
+                        .set(reference.clone(), bullet.identity.clone()),
                     self.detached.as_deref_mut(),
                     self.detached_building.as_deref_mut(),
                     Some(bullet),
                 )?;
-                self.combat.events.push(CombatEvent::UnitBulletDestroyed {
-                    unit: id,
+                units.controller_hit_ref(
+                    self.world,
+                    &reference,
+                    bullet,
+                    self.frame,
+                    self.detached.as_deref(),
+                    self.detached_building.as_deref(),
+                    None,
+                );
+                self.combat.events.push(CombatEvent::EntityHit {
+                    entity: id,
                     bullet: bullet.id,
+                    damage: amount,
+                    pierce_armor: false,
+                    armor_multiplier,
                 });
+                if !was_dead
+                    && units
+                        .resolve_ref(self.world, &reference, self.detached.as_deref())
+                        .dead
+                {
+                    self.frame.fire_combat_event(
+                        self.world,
+                        units,
+                        self.combat,
+                        &mut crate::game::event_type::UnitBulletDestroyEvent::new(
+                            reference.clone(),
+                            bullet.identity.clone(),
+                        ),
+                        self.detached.as_deref_mut(),
+                        self.detached_building.as_deref_mut(),
+                        Some(bullet),
+                    )?;
+                    self.combat.events.push(CombatEvent::UnitBulletDestroyed {
+                        unit: id,
+                        bullet: bullet.id,
+                    });
+                }
             }
             let unit = units.resolve_ref_mut(self.world, &reference, self.detached.as_deref_mut());
             let mut displacement = Vec2::new(unit.x - x, unit.y - y);
             let length = displacement.len();
-            displacement.set_length(
-                (if radius > 0.0 {
-                    1.0 - length / radius
-                } else {
-                    1.0
-                }) * 2.0
-                    / unit.mass(),
-            );
+            let factor = if radius > 0.0 { 1.0 - length / radius } else { 1.0 };
+            displacement.set_length(factor * 2.0 / unit.mass());
             unit.vel.add(displacement);
+            if complete && damage >= 9_999_999.0 && unit.is_player() {
+                self.frame.fire_trigger_with_detached(
+                    self.world,
+                    units,
+                    crate::game::event_type::Trigger::ExclusionDeath,
+                    self.detached.as_deref_mut(),
+                    self.detached_building.as_deref_mut(),
+                )?;
+            }
         }
-        if definition.status != 0 {
-            let targets = units.enemy_units_in_rect(
-                self.world,
-                bullet.team,
-                rectangle,
-                self.detached.as_deref(),
-            );
-            for reference in targets {
-                let unit = units.resolve_ref(self.world, &reference, self.detached.as_deref());
-                if unit.team == bullet.team
-                    || !unit.check_target(definition.collides_air, definition.collides_ground)
-                    || !unit.hittable(units.unit_type(unit.type_id))
-                    || !unit.within(x, y, radius)
-                {
-                    continue;
-                }
-                if Mathf::chance(&mut self.world.rng, definition.status_chance as f64) {
-                    units.apply_status_ref(
-                        self.world,
-                        &reference,
-                        definition.status,
-                        definition.status_duration,
-                        self.frame.state.rules.wave_team,
-                        self.detached.as_deref_mut(),
-                        self.frame,
-                    );
-                }
+        if ground {
+            let amount = damage * source.as_ref().map_or(1.0, |bullet| {
+                self.combat.bullet_types[bullet.type_id as usize].building_damage_multiplier
+            });
+            if complete {
+                damage::complete_damage(self, team, x, y, radius, amount)?;
+            } else {
+                self.world.timers.run(
+                    0.0,
+                    SimulationTask::Combat(CombatTask::TileExplosion {
+                        team,
+                        source: source.map(|bullet| bullet.identity.clone()),
+                        x: World::to_tile(x),
+                        y: World::to_tile(y),
+                        radius: radius / 8.0,
+                        damage: amount,
+                    }),
+                );
             }
         }
         Ok(())
+    }
+    fn splash_status(&mut self, team: TeamId, definition: &BulletType, x: f32, y: f32) {
+        let units = &mut self.units;
+        let radius = definition.splash_damage_radius;
+        let rectangle =
+            crate::arc::math::geom::Rect::new(x - radius, y - radius, radius * 2.0, radius * 2.0);
+        let targets = units.enemy_units_in_rect(self.world, team, rectangle, self.detached.as_deref());
+        for reference in targets {
+            let unit = units.resolve_ref(self.world, &reference, self.detached.as_deref());
+            if unit.team == team
+                || !unit.check_target(definition.collides_air, definition.collides_ground)
+                || !unit.hittable(units.unit_type(unit.type_id))
+                || !unit.within(x, y, radius)
+            {
+                continue;
+            }
+            if Mathf::chance(&mut self.world.rng, definition.status_chance as f64) {
+                units.apply_status_ref(
+                    self.world,
+                    &reference,
+                    definition.status,
+                    definition.status_duration,
+                    self.frame.state.rules.wave_team,
+                    self.detached.as_deref_mut(),
+                    self.frame,
+                );
+            }
+        }
     }
     pub(super) fn frags(
         &mut self,
@@ -743,74 +790,64 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
         }
         if definition.splash_damage_radius > 0.0 && !bullet.absorbed {
             let multiplier = self.damage_multiplier(bullet);
-            self.splash_units(bullet, definition, x, y, multiplier)?;
-            let amount =
-                definition.splash_damage * multiplier * definition.building_damage_multiplier;
-            if definition.collides_ground {
-                if definition.splash_damage_pierce {
-                    damage::complete_damage(
-                        self,
-                        Some(bullet.team),
-                        x,
-                        y,
-                        definition.splash_damage_radius,
-                        amount,
-                    )?;
-                } else {
-                    self.world.timers.run(
-                        0.0,
-                        SimulationTask::Combat(CombatTask::TileExplosion {
-                            team: Some(bullet.team),
-                            source: Some(bullet.identity.clone()),
-                            x: World::to_tile(x),
-                            y: World::to_tile(y),
-                            radius: definition.splash_damage_radius / 8.0,
-                            damage: amount,
-                        }),
-                    );
-                }
+            self.damage_area(
+                Some(bullet.team),
+                x,
+                y,
+                definition.splash_damage_radius,
+                definition.splash_damage * multiplier,
+                definition.splash_damage_pierce,
+                definition.collides_air,
+                definition.collides_ground,
+                definition.scaled_splash_damage,
+                Some(bullet),
+                definition.armor_multiplier,
+            )?;
+            if definition.status != 0 {
+                self.splash_status(bullet.team, definition, x, y);
             }
             if definition.heals() {
-                let candidates = self.world.block_indexer.each_block(
+                let candidates = self.world.block_indexer.each_block_with(
                     self.world,
                     Some(bullet.team),
                     x,
                     y,
                     definition.splash_damage_radius,
+                    self.detached_building.as_deref(),
                     Building::damaged,
                 );
                 for id in candidates {
-                    let building = &self.world.buildings[&id];
+                    let building = self.captured_building(id);
+                    let reference = building.object_ref();
+                    let (bx, by, block) = (building.x, building.y, building.block.clone());
+                    let amount = definition.heal_percent / 100.0 * building.max_health
+                        + definition.heal_amount;
                     self.frame.emit_effect_data(
                         &self.world.timers,
                         &definition.heal_effect,
-                        building.x,
-                        building.y,
+                        bx,
+                        by,
                         0.0,
                         definition.heal_color,
-                        Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData {
-                            block: building.block.clone(),
-                        })),
+                        Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData { block })),
                         None,
                         None,
                     );
-                    let reference = building.object_ref();
-                    let amount = definition.heal_percent / 100.0 * building.max_health
-                        + definition.heal_amount;
                     self.heal_building_reference(&reference, amount)?;
                 }
             }
             if definition.make_fire {
-                let candidates = self.world.block_indexer.each_block(
+                let candidates = self.world.block_indexer.each_block_with(
                     self.world,
                     None,
                     x,
                     y,
                     definition.splash_damage_radius,
+                    self.detached_building.as_deref(),
                     |building| building.team != bullet.team,
                 );
                 for id in candidates {
-                    let building = &self.world.buildings[&id];
+                    let building = self.captured_building(id);
                     let (fx, fy) = (building.x, building.y);
                     self.create_fire(fx, fy);
                 }
@@ -936,7 +973,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         }
     }
     fn building_at(&self, x: i32, y: i32) -> Option<BulletBuilding> {
-        let building = self.world.build(x, y)?;
+        let building = self.tile_building(x, y)?;
         self.capture_building(building.id);
         let block = self.world.resolve_block(&building.block);
         Some(BulletBuilding {
@@ -2206,6 +2243,7 @@ impl crate::entities::damage_laser::LineDamageContext for CombatContext<'_, '_, 
             bullet,
             self.frame,
             self.detached.as_deref(),
+            self.detached_building.as_deref(),
             None,
         );
         self.combat.events.push(CombatEvent::UnitCollision {
@@ -2442,8 +2480,7 @@ impl crate::entities::lightning::LightningContext for CombatContext<'_, '_, '_, 
         self.world.rng.range(range)
     }
     fn insulated_enemy(&self, team: TeamId, x: i32, y: i32) -> bool {
-        self.world
-            .build(x, y)
+        self.tile_building(x, y)
             .is_some_and(|b| b.team != team && self.world.resolve_block(&b.block).insulated)
     }
     fn nearby_enemy_units(
@@ -2493,7 +2530,7 @@ impl damage::TileDamageWorld for CombatContext<'_, '_, '_, '_> {
         self.world.height()
     }
     fn building_at(&self, x: i32, y: i32) -> Option<damage::ExplosionBuilding> {
-        let b = self.world.build(x, y)?;
+        let b = self.tile_building(x, y)?;
         self.capture_building(b.id);
         Some(damage::ExplosionBuilding {
             id: b.id,
