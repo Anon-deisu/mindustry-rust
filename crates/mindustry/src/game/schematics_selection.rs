@@ -6,7 +6,7 @@ use crate::{
     entities::units::build_plan::{BuildPlan, BuildPlanRef},
     input::placement::Placement,
     io::type_io::Object,
-    world::{Block, BlockStore, Building, build::BuildEnvironment, meta::BlockFlag},
+    world::{Block, BlockStore, Building, build::BuildEnvironment},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -160,7 +160,7 @@ fn visible(block: &Block, environment: &BuildEnvironment<'_>) -> bool {
         &environment.state.rules,
         Some(environment.visibility),
         environment.advanced_launch_pad_unlocked,
-    ) || block.flags.contains(&BlockFlag::Core)
+    ) || Schematic::is_core(block)
 }
 fn real_block<'a>(world: &'a World, building: &Building) -> &'a Block {
     let block = world

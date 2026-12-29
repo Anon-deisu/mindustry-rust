@@ -1,5 +1,10 @@
 // Source: core/src/mindustry/game/Schematic.java
-use crate::{ctype::ContentRef, io::type_io::Object, type_::ItemSeq, world::BlockStore};
+use crate::{
+    ctype::ContentRef,
+    io::type_io::Object,
+    type_::ItemSeq,
+    world::{Block, BlockStore},
+};
 use std::{
     collections::HashMap,
     io,
@@ -77,16 +82,21 @@ impl Schematic {
         }
         requirements
     }
-    pub fn has_core(&self, is_core: impl Fn(&ContentRef) -> bool) -> bool {
-        self.tiles.iter().any(|tile| is_core(&tile.block))
+    // CoreBlock instances include the anonymous subclasses in Blocks.java.
+    // BlockFlag.core is an index hint, not a test of the block's type.
+    pub(crate) fn is_core(block: &Block) -> bool {
+        block.subclass.as_deref() == Some("CoreBlock")
     }
-    pub fn find_core(
-        &self,
-        is_core: impl Fn(&ContentRef) -> bool,
-    ) -> Result<ContentRef, &'static str> {
+    pub(crate) fn core_tile(&self, blocks: &BlockStore) -> Option<&Stile> {
         self.tiles
             .iter()
-            .find(|tile| is_core(&tile.block))
+            .find(|tile| Self::is_core(blocks.resolve(&tile.block)))
+    }
+    pub fn has_core(&self, blocks: &BlockStore) -> bool {
+        self.core_tile(blocks).is_some()
+    }
+    pub fn find_core(&self, blocks: &BlockStore) -> Result<ContentRef, &'static str> {
+        self.core_tile(blocks)
             .map(|tile| tile.block.clone())
             .ok_or("Schematic is missing a core!")
     }

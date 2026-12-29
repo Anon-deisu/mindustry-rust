@@ -16,7 +16,6 @@ use crate::{
         Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE, rgba},
     },
-    world::meta::BlockFlag,
 };
 use std::{io, rc::Rc};
 
@@ -214,13 +213,7 @@ impl LaunchLoadoutDialog {
     ) -> io::Result<()> {
         let selected = self.selected.as_ref().unwrap().borrow();
         let core = selected
-            .find_core(|reference| {
-                view.logic
-                    .world
-                    .resolve_block(reference)
-                    .flags
-                    .contains(&BlockFlag::Core)
-            })
+            .find_core(&view.logic.world.blocks)
             .map_err(io::Error::other)?;
         self.last_capacity =
             (view.planets.all[self.from.unwrap().planet as usize].launch_capacity_multiplier

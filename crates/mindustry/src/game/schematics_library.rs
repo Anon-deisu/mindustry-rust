@@ -1,16 +1,13 @@
 // Source: core/src/mindustry/game/Schematics.java
 //! The canonical user collection and launch-loadout index; rendering owns its preview buffers.
-use super::{SchematicBlockKind, SchematicHandle, Schematics};
+use super::{Schematic, SchematicBlockKind, SchematicHandle, Schematics};
 use crate::{
     TilePosition,
     content::{ContentRegistry, Loadouts},
     core::World,
     ctype::{ContentRef, ContentValue},
     entities::UnitWorld,
-    world::{
-        Block, BlockStore, Building, BuildingRef,
-        meta::{BlockFlag, BuildVisibility},
-    },
+    world::{Block, BlockStore, Building, BuildingRef, meta::BuildVisibility},
 };
 use std::{
     cell::RefCell,
@@ -327,14 +324,7 @@ impl SchematicsLibrary {
         context: &SchematicLibraryContext<'_>,
     ) {
         let value = schematic.borrow();
-        let is_core = |block: &ContentRef| {
-            context
-                .blocks
-                .resolve(block)
-                .flags
-                .contains(&BlockFlag::Core)
-        };
-        let Some(core) = value.tiles.iter().find(|tile| is_core(&tile.block)) else {
+        let Some(core) = value.core_tile(context.blocks) else {
             return;
         };
         let max_size = Self::get_max_launch_size(context.blocks.resolve(&core.block));
@@ -349,7 +339,7 @@ impl SchematicsLibrary {
                 || value
                     .tiles
                     .iter()
-                    .filter(|tile| is_core(&tile.block))
+                    .filter(|tile| Schematic::is_core(context.blocks.resolve(&tile.block)))
                     .count()
                     > 1)
         {

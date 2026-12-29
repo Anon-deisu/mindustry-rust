@@ -8,6 +8,7 @@
 // Source: core/src/mindustry/io/SaveVersion.java
 // Source: core/src/mindustry/net/NetworkIO.java
 // Source: core/src/mindustry/core/Logic.java
+// Source: core/src/mindustry/game/SectorInfo.java
 use super::{
     ContentRegistry, ErekirTechTree, Planets, SectorPresets, SerpuloTechTree, TechTree,
     TechTreeContext, tech_tree::TechNodeSaveContext,
@@ -608,22 +609,12 @@ pub fn prepare_campaign_slices(
     let planet = &mut planets[key.planet as usize];
     let sector = &mut planet.sectors[key.id as usize];
     let preset_name = sector.preset.map(|id| presets[id as usize].name.as_str());
-    let team_buildings = logic
-        .state
-        .teams
-        .get(logic.state.rules.default_team)
-        .unwrap()
-        .buildings();
-    let launch_pad_efficiencies = team_buildings.iter().filter_map(|id| {
-        let building = &logic.world.buildings[id];
-        logic
-            .world
-            .logistics
-            .definitions
-            .get(&building.block.object_id())
-            .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::LaunchPad(_)))
-            .then_some(building.efficiency)
-    });
+    let launch_pad_efficiencies = logic
+        .world
+        .block_indexer
+        .flagged(logic.state.rules.default_team, crate::world::meta::BlockFlag::LaunchPad)
+        .iter()
+        .map(|id| logic.world.buildings[id].efficiency);
     sector.info.prepare(
         &logic.state,
         &logic.world,

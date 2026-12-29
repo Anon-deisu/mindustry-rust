@@ -8,7 +8,7 @@ use crate::{
     ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess, units::build_plan::BuildPlan},
     io::type_io::Object,
-    world::{BlockStore, TILE_SIZE, build::Build, meta::BlockFlag},
+    world::{BlockStore, TILE_SIZE, build::Build},
 };
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -160,14 +160,7 @@ impl Schematics {
         ) -> Result<(), E>,
     ) -> Result<(), E> {
         let core = schematic
-            .tiles
-            .iter()
-            .find(|tile| {
-                world
-                    .resolve_block(&tile.block)
-                    .flags
-                    .contains(&BlockFlag::Core)
-            })
+            .core_tile(&world.blocks)
             .expect("Loadout schematic has no core tile!");
         let (ox, oy) = (x - core.x as i32, y - core.y as i32);
         let mut tiles: Vec<_> = schematic.tiles.iter().collect();
@@ -183,7 +176,7 @@ impl Schematics {
                 continue;
             }
             let block = world.resolve_block(&tile.block);
-            if check && !block.flags.contains(&BlockFlag::Core) {
+            if check && !Schematic::is_core(block) {
                 let (size, offset) = (block.size, block.size_offset);
                 for dx in 0..size {
                     for dy in 0..size {
@@ -208,6 +201,16 @@ impl Schematics {
                 frame,
             )? {
                 configure(world, combat, access, frame, building, &tile.config)?;
+            }
+            // Map generation defers proximity updates. A freshly configured
+            // CoreBuild must already be visible to the next loadout and team.
+            if let Some(core) = world.build(x, y)
+                && Schematic::is_core(world.resolve_block(&core.block))
+            {
+                frame
+                    .state
+                    .teams
+                    .register_core(core.team, core.object_ref(), &frame.state.rules);
             }
         }
         Ok(())
