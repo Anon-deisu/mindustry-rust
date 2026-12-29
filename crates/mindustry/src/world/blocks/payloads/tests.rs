@@ -405,3 +405,134 @@ fn legacy_router_read_keeps_revision_one_fields_on_an_existing_building() {
         assert!(input.is_empty());
     });
 }
+
+#[test]
+fn assembler_snapshot_updates_inventory_in_place_and_keeps_module_links() {
+    use crate::{
+        io::{
+            building_sync::read_building_sync, map_io::MapEntityContext,
+            save_version::ContentHeader,
+        },
+        world::blocks::units::UnitAssembler,
+    };
+    with_frame(|world, units, _, frame| {
+        let mut block = Block::new(1, "assembler");
+        let assembler = UnitAssembler::new(&mut block);
+        let holder = install(
+            world,
+            block,
+            BlockClass::UnitAssembler,
+            PayloadDefinition::Units(UnitDefinition::Assembler(assembler)),
+        );
+        let mut module_block = Block::new(2, "module");
+        let config = UnitAssemblerModule::new(&mut module_block);
+        let module = install(
+            world,
+            module_block,
+            BlockClass::UnitAssemblerModule,
+            PayloadDefinition::Units(UnitDefinition::AssemblerModule(config)),
+        );
+        let Some(PayloadState::Units(UnitState::Assembler(state))) =
+            world.payloads.states.get_mut(&holder.id())
+        else {
+            unreachable!()
+        };
+        state.modules.push(module.clone());
+        state.current_tier = 1;
+        state.warmup = 0.875;
+        state.read_units.push(11);
+        state.when_synced_units.push(12);
+        let inventory = state.blocks.clone();
+        state.blocks.add(
+            PayloadContent::Block(world.buildings[&holder.id()].block.clone()),
+            2,
+        );
+        let Some(PayloadState::Units(UnitState::AssemblerModule(state))) =
+            world.payloads.states.get_mut(&module.id())
+        else {
+            unreachable!()
+        };
+        state.link = Some(holder.clone());
+        state.last_change = 53;
+        let mut registry = crate::content::ContentRegistry::new();
+        for name in ["air", "assembler", "module"] {
+            registry
+                .register(crate::ctype::ContentType::Block, name)
+                .unwrap();
+        }
+        let header = ContentHeader {
+            entries: vec![],
+            mapped: None,
+        };
+        let rules = &frame.state.rules;
+        let mut entities = MapEntityContext {
+            units,
+            rules,
+            header: &header,
+            time: world.time,
+            read_buildings: None,
+        };
+        for id in [holder.id(), module.id()] {
+            let mut bytes = Vec::new();
+            world.buildings[&id].write_base(&mut bytes, false).unwrap();
+            // PayloadBlockBuild: offset, rotation, no incoming payload.
+            for v in [1.0f32, 2.0, 90.0] {
+                bytes.extend(v.to_be_bytes());
+            }
+            bytes.push(0);
+            if id == holder.id() {
+                // UnitAssemblerBuild revision 1: progress, drone IDs, blocks, command position.
+                bytes.extend(0.625f32.to_be_bytes());
+                bytes.push(1);
+                bytes.extend(91i32.to_be_bytes());
+                bytes.extend((-1i16).to_be_bytes());
+                bytes.push(crate::ctype::ContentType::Block as u8);
+                bytes.extend(2i16.to_be_bytes());
+                bytes.extend(3i32.to_be_bytes());
+                bytes.extend(24f32.to_be_bytes());
+                bytes.extend(56f32.to_be_bytes());
+            }
+            let mut input = bytes.as_slice();
+            read_building_sync(
+                &mut input,
+                world,
+                &registry,
+                &header,
+                rules,
+                id,
+                Some(&mut entities),
+            )
+            .unwrap();
+            assert!(input.is_empty());
+        }
+        let PayloadState::Units(UnitState::Assembler(state)) = &world.payloads.states[&holder.id()]
+        else {
+            unreachable!()
+        };
+        assert_eq!(state.modules, [module.clone()]);
+        assert_eq!((state.current_tier, state.warmup), (1, 0.875));
+        assert_eq!(state.read_units, [91]);
+        assert!(state.when_synced_units.is_empty());
+        assert_eq!(state.progress, 0.625);
+        assert!(inventory.ptr_eq(&state.blocks));
+        assert_eq!(inventory.total(), 3);
+        assert_eq!(
+            *state.command_position.as_ref().unwrap().borrow(),
+            Vec2::new(24.0, 56.0)
+        );
+        assert_eq!(
+            inventory.get(&PayloadContent::Block(
+                world.buildings[&module.id()].block.clone()
+            )),
+            3
+        );
+        let PayloadState::Units(UnitState::AssemblerModule(state)) =
+            &world.payloads.states[&module.id()]
+        else {
+            unreachable!()
+        };
+        assert_eq!(state.link.as_ref(), Some(&holder));
+        assert_eq!(state.last_change, 53);
+        assert_eq!(state.payload.pay_vector, Vec2::new(1.0, 2.0));
+    });
+}
