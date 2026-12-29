@@ -21,6 +21,14 @@ const WRITE_EXTERNAL_STORAGE: &str = "android.permission.WRITE_EXTERNAL_STORAGE"
 #[link(name = "EGL")]
 unsafe extern "C" {
     fn eglGetProcAddress(name: *const c_char) -> *const c_void;
+    fn eglGetCurrentDisplay() -> *mut c_void;
+    fn eglGetCurrentContext() -> *mut c_void;
+    fn eglQueryContext(
+        display: *mut c_void,
+        context: *mut c_void,
+        attribute: i32,
+        value: *mut i32,
+    ) -> u32;
 }
 #[link(name = "dl")]
 unsafe extern "C" {
@@ -28,12 +36,31 @@ unsafe extern "C" {
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *const c_void;
 }
 
-fn gl(name: &str) -> *const c_void {
+fn gl_loader() -> fn(&str) -> *const c_void {
+    const EGL_CONTEXT_CLIENT_VERSION: i32 = 0x3098;
+    let mut version = 0;
+    unsafe {
+        eglQueryContext(
+            eglGetCurrentDisplay(),
+            eglGetCurrentContext(),
+            EGL_CONTEXT_CLIENT_VERSION,
+            &mut version,
+        );
+    }
+    if version == 2 { gl::<2> } else { gl::<3> }
+}
+
+fn gl<const VERSION: i32>(name: &str) -> *const c_void {
     // GLES exports core functions; EGL resolves per-driver extensions.
-    static GLES: OnceLock<usize> = OnceLock::new();
+    static GLES2: OnceLock<usize> = OnceLock::new();
+    static GLES3: OnceLock<usize> = OnceLock::new();
     let name = CString::new(name).unwrap();
     unsafe {
-        let handle = *GLES.get_or_init(|| dlopen(c"libGLESv3.so".as_ptr(), 2) as usize);
+        let handle = if VERSION == 2 {
+            *GLES2.get_or_init(|| dlopen(c"libGLESv2.so".as_ptr(), 2) as usize)
+        } else {
+            *GLES3.get_or_init(|| dlopen(c"libGLESv3.so".as_ptr(), 2) as usize)
+        };
         let symbol = dlsym(handle as *mut c_void, name.as_ptr());
         if symbol.is_null() {
             eglGetProcAddress(name.as_ptr())
@@ -132,7 +159,7 @@ impl AndroidLauncher {
             username: host.system_property("user.name")?,
             android_api: host.sdk_version(),
             java_version: host.system_property("java.version")?,
-            gl,
+            gl: gl_loader(),
             width: width as u32,
             height: height as u32,
             scale,
@@ -204,7 +231,7 @@ impl AndroidLauncher {
     }
 
     pub fn restore_gl(&mut self) -> io::Result<()> {
-        self.client.restore_gl(gl, 0)
+        self.client.restore_gl(gl_loader(), 0)
     }
 
     pub fn on_surface_changed(&mut self, width: i32, height: i32) -> io::Result<()> {

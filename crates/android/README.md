@@ -3,7 +3,8 @@
 This Gradle application packages `mindustry-android` as
 `libmindustry_android.so`. The existing GLSurfaceView Activity drives the
 shared `mindustry_client` on its GL thread. The application requires Android
-API 21 or newer and OpenGL ES 3.
+API 21 or newer. It requests OpenGL ES 3 and uses ES 2 if EGL cannot create
+an ES 3 context.
 
 ## Build
 

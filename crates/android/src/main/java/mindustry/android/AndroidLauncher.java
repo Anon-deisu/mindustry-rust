@@ -43,6 +43,7 @@ import java.io.StringWriter;
 import java.util.Locale;
 import javax.microedition.khronos.egl.EGL10;
 import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.egl.EGLContext;
 import javax.microedition.khronos.egl.EGLDisplay;
 import javax.microedition.khronos.opengles.GL10;
 
@@ -125,7 +126,7 @@ public final class AndroidLauncher extends Activity
                 };
             }
         };
-        surface.setEGLContextClientVersion(3);
+        surface.setEGLContextFactory(new GameContextFactory());
         surface.setEGLConfigChooser(AndroidLauncher::chooseEglConfig);
         if (Build.VERSION.SDK_INT >= 28) {
             surface.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -151,15 +152,38 @@ public final class AndroidLauncher extends Activity
         surface.requestFocus();
     }
 
+    // Source: Arc/backends/backend-android/.../surfaceview/GLSurfaceView20.java
+    private static final class GameContextFactory implements GLSurfaceView.EGLContextFactory {
+        private static final int EGL_CONTEXT_CLIENT_VERSION = 0x3098;
+        private int version = 3;
+
+        @Override
+        public EGLContext createContext(EGL10 egl, EGLDisplay display, EGLConfig config) {
+            int[] attributes = { EGL_CONTEXT_CLIENT_VERSION, version, EGL10.EGL_NONE };
+            EGLContext context = egl.eglCreateContext(display, config, EGL10.EGL_NO_CONTEXT, attributes);
+            if (version == 3 && (context == null || context == EGL10.EGL_NO_CONTEXT)) {
+                Log.w("Mindustry", "EGL error " + egl.eglGetError() + " creating GLES 3; using GLES 2");
+                version = 2;
+                return createContext(egl, display, config);
+            }
+            return context;
+        }
+
+        @Override
+        public void destroyContext(EGL10 egl, EGLDisplay display, EGLContext context) {
+            egl.eglDestroyContext(display, context);
+        }
+    }
+
     private static EGLConfig chooseEglConfig(EGL10 egl, EGLDisplay display) {
         int[] required = {
             EGL10.EGL_RED_SIZE, 4, EGL10.EGL_GREEN_SIZE, 4, EGL10.EGL_BLUE_SIZE, 4,
-            EGL10.EGL_RENDERABLE_TYPE, 0x40, EGL10.EGL_NONE // EGL_OPENGL_ES3_BIT_KHR
+            EGL10.EGL_RENDERABLE_TYPE, 4, EGL10.EGL_NONE // EGL_OPENGL_ES2_BIT
         };
         int[] count = new int[1];
         egl.eglChooseConfig(display, required, null, 0, count);
         if (count[0] == 0) {
-            throw new IllegalArgumentException("No GLES3 EGL configurations");
+            throw new IllegalArgumentException("No GLES2 EGL configurations");
         }
         EGLConfig[] configs = new EGLConfig[count[0]];
         egl.eglChooseConfig(display, required, configs, configs.length, count);
