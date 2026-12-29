@@ -615,7 +615,7 @@ impl AiContext<'_> {
             None,
         )
     }
-    fn find_target_filtered_with_detached(
+    pub(crate) fn find_target_filtered_with_detached(
         &self,
         team: TeamId,
         x: f32,

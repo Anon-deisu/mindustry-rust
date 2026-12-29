@@ -185,18 +185,20 @@ impl PrebuildAI {
             if valid {
                 let range = (definition.build_range - 20.0).min(100.0);
                 let tile = world.tile(plan.x, plan.y).unwrap();
+                let block = world.resolve_block(&tile.block);
+                let center = Vec2::new(tile.drawx(block), tile.drawy(block));
                 self.base.move_to(
                     unit,
                     definition,
                     context,
-                    Vec2::new(tile.worldx(), tile.worldy()),
+                    center,
                     range - 10.0,
                     20.0,
                     unit.is_flying(),
                     None,
                     false,
                 );
-                moving = !unit.within(tile.worldx(), tile.worldy(), range);
+                moving = !unit.within(center.x, center.y, range);
             } else {
                 unit.plans.pop_front();
                 self.last_plan = None;
@@ -387,18 +389,20 @@ impl PrebuildAI {
                 }
                 if let Some(position) = self.ore {
                     let tile = world.tile_at(position).unwrap();
+                    let block = world.resolve_block(&tile.block);
+                    let center = Vec2::new(tile.drawx(block), tile.drawy(block));
                     self.base.move_to(
                         unit,
                         definition,
                         context,
-                        Vec2::new(tile.worldx(), tile.worldy()),
+                        center,
                         definition.mine_range / 2.0,
                         20.0,
                         unit.is_flying(),
                         None,
                         false,
                     );
-                    if unit.within(tile.worldx(), tile.worldy(), definition.mine_range)
+                    if unit.within(center.x, center.y, definition.mine_range)
                         && unit.valid_mine(Some(tile), true, definition, world)
                     {
                         unit.mine_tile = Some(position);

@@ -11,7 +11,7 @@ use crate::{
     entities::{
         comp::unit_comp::Unit,
         units::{
-            ai_controller::{AIController, AITargeting},
+            ai_controller::{AIController, AITargeting, DefaultTargeting},
             unit_controller::UnitController,
             weapon_mount::WeaponTargetRef,
         },
@@ -1195,15 +1195,8 @@ impl AITargeting for CommandTargeting<'_> {
         ground: bool,
     ) -> Option<WeaponTargetRef> {
         if !self.near_attack_target(x, y, range, context, unit) {
-            return context.find_target(
-                unit.team,
-                x,
-                y,
-                range,
-                air,
-                ground,
-                definition.target_under_blocks,
-            );
+            return DefaultTargeting
+                .find_target(unit, definition, context, x, y, range, air, ground);
         }
         let target = self.attack_target?;
         target
@@ -1222,18 +1215,17 @@ impl AITargeting for CommandTargeting<'_> {
     }
 }
 
-fn closest_edge(world: &World, building: &Building, unit: &Unit) -> Option<Vec2> {
+pub(super) fn closest_edge(world: &World, building: &Building, unit: &Unit) -> Option<Vec2> {
     edges::get_edges(world.resolve_block(&building.block).size)
         .iter()
         .filter_map(|offset| world.tile(building.tile_x() + offset.x, building.tile_y() + offset.y))
         .filter(|tile| !world.solid(tile.x as i32, tile.y as i32))
-        .min_by(|a, b| {
-            Mathf::dst2(unit.x, unit.y, a.worldx(), a.worldy()).total_cmp(&Mathf::dst2(
-                unit.x,
-                unit.y,
-                b.worldx(),
-                b.worldy(),
-            ))
+        .map(|tile| {
+            let block = world.resolve_block(&tile.block);
+            Vec2::new(tile.drawx(block), tile.drawy(block))
         })
-        .map(|tile| Vec2::new(tile.worldx(), tile.worldy()))
+        .min_by(|a, b| {
+            a.dst2_xy(unit.x, unit.y)
+                .total_cmp(&b.dst2_xy(unit.x, unit.y))
+        })
 }

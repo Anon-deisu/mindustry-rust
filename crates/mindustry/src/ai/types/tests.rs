@@ -135,8 +135,7 @@ fn hold_position_rebuilds_first_reachable_plan_and_rotates_it_to_tail() {
     assert!(builder.last_plan.as_ref().unwrap().ptr_eq(&plans[2]));
 }
 
-#[test]
-fn builder_approaches_live_tile_center_not_plan_or_anchor() {
+fn offset_build_plan() -> (Logic, UnitType, Unit) {
     let mut logic = simulation();
     logic.world.resize(4, 2);
     let block = logic.world.blocks.current_mut(1);
@@ -150,6 +149,12 @@ fn builder_approaches_live_tile_center_not_plan_or_anchor() {
     let mut unit = Unit::new_loaded(3, &definition, SHARDED, UnitEntityKind::Unit);
     let plan = BuildPlan::new(2, 0, 0, logic.world.block(1));
     unit.add_build(plan, true, &definition, &logic.world);
+    (logic, definition, unit)
+}
+
+#[test]
+fn builder_approaches_live_tile_center_not_plan_or_anchor() {
+    let (mut logic, definition, mut unit) = offset_build_plan();
     let mut builder = BuilderAI::new(
         AIController::new(3, 0.0, &mut Rand::new(0)),
         false,
@@ -173,9 +178,135 @@ fn builder_approaches_live_tile_center_not_plan_or_anchor() {
 }
 
 #[test]
-fn retreat_queries_resolve_changed_team_before_tree_refresh() {
+fn prebuild_approaches_live_tile_center_and_boosts_outside_range() {
+    let (mut logic, mut definition, mut unit) = offset_build_plan();
+    definition.build_range = 38.0;
+    let mut prebuild = PrebuildAI::new(AIController::new(3, 0.0, &mut Rand::new(0)));
+    let environment = BuilderEnvironment {
+        players: &logic.players,
+        valid_place: &|_, _, _, _, _| true,
+    };
+    // The unit approaches to within 8 but boosts only beyond 18.
+    prebuild.update_movement(&mut unit, &definition, &view(&logic), &environment);
+    assert!(unit.vel.x > 0.0);
+    assert_eq!(unit.vel.y, 0.0);
+    assert_eq!(unit.elevation, 0.0);
+
+    logic.world.tiles.getn_mut(2, 0).block = logic.world.block_ref(1);
+    prebuild.update_movement(&mut unit, &definition, &view(&logic), &environment);
+    assert!(unit.vel.y > 0.0);
+    assert!(unit.elevation > 0.0);
+}
+
+#[test]
+fn prebuild_mines_only_within_live_wall_center_and_anchor_range() {
+    use crate::{
+        arc::graphics::Color,
+        type_::{Item, ItemStack},
+        world::blocks::{distribution::runtime::LogisticsState, storage::CoreBuild},
+    };
+
     let mut logic = simulation();
-    let mut support = UnitType::new(0, "support");
+    let world = &mut logic.world;
+    world.resize(6, 2);
+    world.item_count = 1;
+    world.items.push(Item::new(0, "ore", Color::WHITE));
+    let mut wall = Block::new(2, "wall-ore");
+    wall.size = 2;
+    wall.offset = 4.0;
+    wall.solid = true;
+    wall.item_drop = Some(0);
+    world.tiles.getn_mut(2, 0).block = world.blocks.declare(wall, BlockClass::Block);
+    world
+        .blocks
+        .current_mut(1)
+        .requirements
+        .push(ItemStack::new(0, 1));
+    let mut storage = Block::new(3, "core");
+    storage.has_items = true;
+    world.tiles.getn_mut(0, 0).block = world.blocks.declare(storage, BlockClass::Block);
+    let mut core = Building::new(world.block(3), SHARDED, (1, 0), 0);
+    core.set_id(1);
+    core.set_tile(world.tile(0, 0).unwrap(), world.block(3), 0);
+    core.added = true;
+    world.tiles.getn_mut(0, 0).build = Some(core.object_ref());
+    world.logistics.states.insert_for(
+        &core.reference,
+        core.tile,
+        LogisticsState::Core(CoreBuild::new(100)),
+    );
+    logic
+        .state
+        .teams
+        .register_core(SHARDED, core.object_ref(), &logic.state.rules);
+    world.buildings.insert(core.id, core);
+    let mut indexer = std::mem::take(&mut world.block_indexer);
+    indexer.world_loaded(world);
+    world.block_indexer = indexer;
+    logic
+        .state
+        .teams
+        .get(SHARDED)
+        .unwrap()
+        .plans
+        .borrow_mut()
+        .push_back(BlockPlan::new(4, 0, 0, world.block_ref(1), Object::Null).into());
+    let mut definition = UnitType::new(0, "miner");
+    definition.flying = true;
+    definition.build_speed = 1.0;
+    definition.mine_floor = false;
+    definition.mine_walls = true;
+    definition.mine_tier = 0;
+    definition.mine_range = 18.0;
+    definition.item_capacity = 10;
+    let mut unit = Unit::new_loaded(3, &definition, SHARDED, UnitEntityKind::Unit);
+    let mut prebuild = PrebuildAI::new(AIController::new(3, 0.0, &mut Rand::new(0)));
+    let environment = BuilderEnvironment {
+        players: &logic.players,
+        valid_place: &|_, _, _, _, _| true,
+    };
+    let mut context = view(&logic);
+    // Choose the plan, start mining, then let the ore search timer expire.
+    for time in [2.0, 3.0, 62.0] {
+        context.time = time;
+        prebuild.update_movement(&mut unit, &definition, &context, &environment);
+    }
+    let ore = logic.world.tile(2, 0).unwrap();
+    assert!(unit.valid_mine(Some(ore), true, &definition, &logic.world));
+    assert!(unit.vel.y > 0.0);
+    assert_eq!(unit.mine_tile, None);
+    unit.x = 4.0;
+    context.time += 1.0;
+    prebuild.update_movement(&mut unit, &definition, &context, &environment);
+    assert_eq!(unit.mine_tile, Some(ore.pos()));
+}
+
+#[test]
+fn command_edge_compares_and_returns_live_tile_centers() {
+    let mut logic = simulation();
+    logic.world.resize(3, 2);
+    let target = Building::new(logic.world.block(1), CRUX, (0, 0), 0);
+    let mut passable = Block::new(2, "passable");
+    passable.size = 2;
+    passable.offset = 4.0;
+    logic.world.tiles.getn_mut(1, 0).block =
+        logic.world.blocks.declare(passable, BlockClass::Block);
+    let mut unit = Unit::new(3, &UnitType::new(0, "ground"), SHARDED);
+    unit.x = 4.0;
+    unit.y = 2.0;
+    // East's anchor is nearer, but its offset makes north's center nearer.
+    assert_eq!(
+        command_ai::closest_edge(&logic.world, &target, &unit),
+        Some(Vec2::new(0.0, 8.0))
+    );
+    unit.x = 12.0;
+    assert_eq!(
+        command_ai::closest_edge(&logic.world, &target, &unit),
+        Some(Vec2::new(12.0, 4.0))
+    );
+}
+
+fn change_team_before_tree_refresh(logic: &mut Logic, mut support: UnitType) -> Unit {
     support.flying = true;
     support.targetable = false;
     logic.units.unit_types.insert(0, support.into());
@@ -198,6 +329,90 @@ fn retreat_queries_resolve_changed_team_before_tree_refresh() {
     // UnitWorld temporarily removes it from the live map for the controller tick.
     let mut unit = logic.units.units.remove(&3).unwrap();
     unit.team = SHARDED;
+    unit
+}
+
+#[test]
+fn targeting_queries_resolve_changed_team_before_tree_refresh() {
+    use crate::entities::units::ai_controller::{AITargeting, DefaultTargeting};
+    use command_ai::CommandTargeting;
+    use flying_ai::FlyingTargeting;
+
+    let mut logic = simulation();
+    let unit = change_team_before_tree_refresh(&mut logic, UnitType::new(0, "support"));
+    let target = Some(WeaponTargetRef::Unit(logic.units.units[&4].unit_ref()));
+    let command = CommandTargeting {
+        attack_target: None,
+        target_pos: None,
+        stances: &Default::default(),
+    };
+    let definition = logic.units.unit_type(0);
+    let context = view(&logic);
+    assert_eq!(
+        DefaultTargeting.find_target(&unit, definition, &context, 0.0, 0.0, 40.0, true, true),
+        target
+    );
+    assert_eq!(
+        command.find_main_target(&unit, definition, &context, 0.0, 0.0, 40.0, true, true),
+        target
+    );
+    for random in [true, false] {
+        logic.state.rules.random_wave_ai = random;
+        assert_eq!(
+            FlyingTargeting.find_main_target(
+                &unit,
+                definition,
+                &view(&logic),
+                0.0,
+                0.0,
+                40.0,
+                true,
+                true
+            ),
+            target
+        );
+    }
+    // No eligible main flag: each mount still searches locally.
+    logic
+        .units
+        .canonical_unit_type_mut(0)
+        .unwrap()
+        .target_flags
+        .clear();
+    let definition = logic.units.unit_type(0);
+    assert_eq!(
+        FlyingTargeting.find_target(&unit, definition, &view(&logic), 0.0, 0.0, 40.0, true, true),
+        target
+    );
+}
+
+#[test]
+fn bomber_query_resolves_changed_team_before_tree_refresh() {
+    let mut logic = simulation();
+    let mut bomber = UnitType::new(0, "bomber");
+    bomber.auto_drop_bombs = true;
+    bomber.single_target = true;
+    bomber.max_range = 50.0;
+    let mut weapon = crate::type_::Weapon::new("bomb");
+    weapon.x = 40.0;
+    bomber.weapons.push(weapon);
+    let mut bullet = crate::entities::bullet::BulletType::default();
+    bullet.range = 8.0;
+    logic.combat.bullet_types.push(bullet.into());
+    let mut unit = change_team_before_tree_refresh(&mut logic, bomber);
+    let mut base = AIController::new(3, 0.0, &mut Rand::new(0));
+    base.update_targeting(&mut unit, logic.units.unit_type(0), &view(&logic));
+    assert_eq!(
+        base.bomber_target,
+        Some(WeaponTargetRef::Unit(logic.units.units[&4].unit_ref()))
+    );
+    assert!(unit.is_shooting);
+}
+
+#[test]
+fn retreat_queries_resolve_changed_team_before_tree_refresh() {
+    let mut logic = simulation();
+    let mut unit = change_team_before_tree_refresh(&mut logic, UnitType::new(0, "support"));
     let definition = logic.units.unit_type(0);
     let context = view(&logic);
     let target = Some(WeaponTargetRef::Unit(logic.units.units[&4].unit_ref()));

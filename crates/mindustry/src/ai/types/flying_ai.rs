@@ -6,7 +6,7 @@ use crate::{
     entities::{
         comp::unit_comp::Unit,
         units::{
-            ai_controller::{AIController, AITargeting},
+            ai_controller::{AIController, AITargeting, DefaultTargeting},
             unit_controller::UnitController,
             weapon_mount::WeaponTargetRef,
         },
@@ -138,30 +138,18 @@ impl AITargeting for FlyingTargeting {
                     return Some(target);
                 }
             }
-            if let Some(target) = context.find_target(
-                unit.team,
-                x,
-                y,
-                range,
-                air,
-                ground,
-                definition.target_under_blocks,
-            ) {
+            if let Some(target) =
+                DefaultTargeting.find_target(unit, definition, context, x, y, range, air, ground)
+            {
                 return Some(target);
             }
         } else {
             for flag in &definition.target_flags {
                 match flag {
                     None => {
-                        if let Some(target) = context.find_target(
-                            unit.team,
-                            x,
-                            y,
-                            range,
-                            air,
-                            ground,
-                            definition.target_under_blocks,
-                        ) {
+                        if let Some(target) = DefaultTargeting
+                            .find_target(unit, definition, context, x, y, range, air, ground)
+                        {
                             return Some(target);
                         }
                     }
@@ -191,15 +179,7 @@ impl AITargeting for FlyingTargeting {
     ) -> Option<WeaponTargetRef> {
         let target = self.find_main_target(unit, definition, context, x, y, range, air, ground);
         if self.check_target(context, target.as_ref(), unit, x, y, range) {
-            context.find_target(
-                unit.team,
-                x,
-                y,
-                range,
-                air,
-                ground,
-                definition.target_under_blocks,
-            )
+            DefaultTargeting.find_target(unit, definition, context, x, y, range, air, ground)
         } else {
             target
         }

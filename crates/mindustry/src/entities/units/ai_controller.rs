@@ -23,7 +23,7 @@ pub trait AITargeting {
         air: bool,
         ground: bool,
     ) -> Option<WeaponTargetRef> {
-        context.find_target(
+        context.find_target_with_detached(
             unit.team,
             x,
             y,
@@ -31,6 +31,7 @@ pub trait AITargeting {
             air,
             ground,
             definition.target_under_blocks,
+            Some(unit),
         )
     }
     fn find_main_target(
@@ -302,13 +303,14 @@ impl AIController {
                             )
                         }
                     }) {
-                        self.bomber_target = context.find_target_filtered(
+                        self.bomber_target = context.find_target_filtered_with_detached(
                             unit.team,
                             unit.x,
                             unit.y,
                             unit.hit_size,
                             |candidate, _| !candidate.is_flying(),
                             |_| true,
+                            Some(unit),
                         );
                     }
                     shoot = self.bomber_target.is_some();
