@@ -425,10 +425,16 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_> {
         }
         Ok(())
     }
-    fn apply_planet_rules(&mut self, sector: SectorId, rules: &mut Rules) -> io::Result<()> {
+    fn apply_planet_rules(
+        &mut self,
+        sector: SectorId,
+        rules: &mut Rules,
+        registry: &ContentRegistry,
+    ) -> io::Result<()> {
         // PendingRules.apply runs after Logic.reset and before entities are read: state is menu.
-        self.planets.all[sector.planet as usize].apply_rules(rules, false, false, |_| {});
-        Ok(())
+        self.planets.all[sector.planet as usize]
+            .apply_rules_with_registry(rules, false, false, registry, |_| {})
+            .map_err(io::Error::other)
     }
     fn random_uuid(&mut self) -> String {
         mindustry::service::random_uuid()

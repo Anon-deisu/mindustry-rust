@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/entities/comp/UnitComp.java
 // Source: core/src/mindustry/entities/comp/EntityComp.java
 // Source: core/src/mindustry/entities/comp/SegmentComp.java
+// Source: core/src/mindustry/entities/comp/SyncComp.java
 // Source: core/src/mindustry/type/UnitType.java
 //! Canonical entity ownership and dispatch of the upstream unit components.
 use crate::arc::math::geom::{QuadTree, Rect};
@@ -800,7 +801,13 @@ impl UnitWorld {
         self.events.push(UnitEvent::Removed(unit.id));
         unit
     }
-    fn remove_body(&mut self, world: &mut World, combat: &mut CombatWorld, unit: &mut Unit) {
+    fn remove_body(
+        &mut self,
+        world: &mut World,
+        combat: &mut CombatWorld,
+        frame: Option<&mut UnitFrameContext<'_, '_>>,
+        unit: &mut Unit,
+    ) {
         self.unit_group.remove(&unit.unit_ref());
         self.sync_entities
             .remove(&super::sync_group::SyncEntity::Unit(unit.unit_ref()));
@@ -830,6 +837,26 @@ impl UnitWorld {
             controller.removed();
         }
         let definition = self.unit_type_ref(unit.type_id);
+        if let Some(frame) = frame {
+            if frame.services.net.client() {
+                frame.services.net_client.as_deref_mut().unwrap().add_removed_entity(unit.id);
+            }
+            if let Some(trail) = unit.trail.as_ref().filter(|trail| trail.size() > 0) {
+                frame.emit_effect_data(
+                    &world.timers,
+                    "trailFade",
+                    unit.x,
+                    unit.y,
+                    trail.width(),
+                    definition
+                        .trail_color
+                        .unwrap_or_else(|| crate::game::Team::get(unit.team.into()).color),
+                    Some(std::rc::Rc::new(std::cell::RefCell::new(trail.copy()))),
+                    None,
+                    None,
+                );
+            }
+        }
         let owner = unit.unit_ref();
         for mount in &mut unit.mounts {
             self.weapon_events.append(&mut mount.events);
@@ -860,6 +887,27 @@ impl UnitWorld {
         reference: &super::unit_ref::UnitRef,
         detached: Option<&mut Unit>,
     ) {
+        // Groups.clear tears down the world outside of a running simulation.
+        self.remove_ref_inner(world, combat, None, reference, detached);
+    }
+    pub fn remove_ref_with_frame(
+        &mut self,
+        world: &mut World,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: &super::unit_ref::UnitRef,
+        detached: Option<&mut Unit>,
+    ) {
+        self.remove_ref_inner(world, combat, Some(frame), reference, detached);
+    }
+    fn remove_ref_inner(
+        &mut self,
+        world: &mut World,
+        combat: &mut CombatWorld,
+        frame: Option<&mut UnitFrameContext<'_, '_>>,
+        reference: &super::unit_ref::UnitRef,
+        detached: Option<&mut Unit>,
+    ) {
         if !self
             .resolve_ref(world, reference, detached.as_deref())
             .added
@@ -868,7 +916,7 @@ impl UnitWorld {
         }
         if let Some(unit) = detached {
             if &unit.unit_ref() == reference {
-                self.remove_body(world, combat, unit);
+                self.remove_body(world, combat, frame, unit);
                 return;
             }
         }
@@ -878,13 +926,13 @@ impl UnitWorld {
             .find_map(|(&key, unit)| (unit.unit_ref() == *reference).then_some(key));
         if let Some(key) = live_key {
             let mut unit = self.units.remove(&key).unwrap();
-            self.remove_body(world, combat, &mut unit);
+            self.remove_body(world, combat, frame, &mut unit);
             self.retain_removed(unit);
         } else {
             // Another allocation can replace this ID's map entry while the
             // original draw/sync memberships still retain this Unit object.
             let mut unit = self.retired_units.remove(&reference.object_id()).unwrap();
-            self.remove_body(world, combat, &mut unit);
+            self.remove_body(world, combat, frame, &mut unit);
             self.retain_removed_with_controller(unit, None);
         }
     }
@@ -917,7 +965,7 @@ impl UnitWorld {
                 })
             },
         );
-        self.remove_ref(world, combat, reference, detached);
+        self.remove_ref_with_frame(world, combat, frame, reference, detached);
     }
     /// Units.unitSafeDeath removes without killed(), destroy(), crash damage or ability death.
     pub fn unit_safe_death_ref(
@@ -957,7 +1005,7 @@ impl UnitWorld {
             y,
             volume: definition.death_sound_volume,
         });
-        self.remove_ref(world, combat, reference, detached);
+        self.remove_ref_with_frame(world, combat, frame, reference, detached);
     }
     fn apply_leg_step(
         &mut self,
@@ -1318,7 +1366,7 @@ impl UnitWorld {
                 }
             }
             if unit.x.is_nan() || unit.y.is_nan() {
-                self.remove_body(world, combat, &mut unit);
+                self.remove_body(world, combat, Some(frame), &mut unit);
                 self.retain_removed(unit);
                 continue;
             }
@@ -1877,6 +1925,10 @@ impl UnitWorld {
         let id = unit.id;
         let def_ref = self.unit_type_ref(unit.type_id);
         let def = &*def_ref;
+        if let Some(legs) = &unit.legs {
+            legs.destroy(unit, def, world, combat, frame);
+        }
+        self.destroy_carried_payloads(world, combat, frame, unit)?;
         if !unit.added || !def.killable {
             return Ok(());
         }
@@ -1953,7 +2005,7 @@ impl UnitWorld {
         )?;
         self.events.push(UnitEvent::Destroyed(id));
         self.events.push(UnitEvent::StatisticsDestroyed {
-            unit: id,
+            unit: unit.unit_ref(),
             team: unit.team,
             type_id: unit.type_id,
         });
@@ -2048,7 +2100,7 @@ impl UnitWorld {
             }
         }
         super::unit_abilities::death_abilities(unit, self, world, combat, frame)?;
-        self.remove_body(world, combat, unit);
+        self.remove_body(world, combat, Some(frame), unit);
         Ok(())
     }
 }

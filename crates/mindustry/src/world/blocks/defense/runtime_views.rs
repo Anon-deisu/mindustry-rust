@@ -957,15 +957,50 @@ impl DefenseRuntime {
             _ => None,
         }
     }
+    /// Projectors set the period before Block.setStats displays their consumers.
+    pub fn stats_time_period(&self, reference: &crate::ctype::ContentRef) -> Option<f32> {
+        let config = self.blocks.get(&reference.object_id())?.borrow();
+        match &*config {
+            DefenseBlock::Mend(mend) => Some(mend.use_time),
+            DefenseBlock::Overdrive(overdrive) => Some(overdrive.use_time),
+            DefenseBlock::Regen(regen) => Some(regen.optional_use_time),
+            DefenseBlock::Force(force) if force.item_consumer.is_some() => Some(force.phase_use_time),
+            _ => None,
+        }
+    }
     pub fn append_stats(
         &self,
         stats: &mut crate::world::meta::Stats,
         block: &Block,
         bullets: &mut [crate::entities::bullet::BulletDefinition],
         liquids: &[crate::type_::Liquid],
-        strength_label: &str,
+        bundle: &crate::ui::Bundle,
     ) -> bool {
+        use crate::world::consumers::{Consumer, ConsumerRef};
         use crate::world::meta::{SpeedBoosterLiquids, Stat, StatUnit, StatValue};
+        let localize = |key: &str| bundle.get(key).unwrap().to_owned();
+        let items = || block.find_consumer(|c| matches!(c, Consumer::Items(_)));
+        let item_boosters = |stats: &mut crate::world::meta::Stats,
+                             consumer: &ConsumerRef,
+                             unit: String,
+                             speed_boost: f32,
+                             range_boost: f32| {
+            let consumer = consumer.borrow();
+            let Consumer::Items(items) = &*consumer else {
+                return false;
+            };
+            stats.replace(
+                Stat::BOOSTER,
+                StatValue::ItemBoosters {
+                    unit,
+                    time_period: stats.time_period,
+                    speed_boost,
+                    range_boost,
+                    stacks: items.items.clone(),
+                },
+            );
+            true
+        };
         let wall_stats = |stats: &mut crate::world::meta::Stats, wall: &Wall| {
             if wall.chance_deflect > 0.0 {
                 stats.add_value(Stat::BASE_DEFLECT_CHANCE, wall.chance_deflect);
@@ -992,16 +1027,23 @@ impl DefenseRuntime {
                     stats.add_value(Stat::SHIELD_HEALTH, wall.shield_health);
                 }
                 DefenseBlock::Mend(mend) => {
-                    stats.time_period = mend.use_time;
                     stats.add_number(
                         Stat::REPAIR_TIME,
                         mend.repair_time_seconds() as f32,
                         StatUnit::SECONDS,
                     );
                     stats.add_number(Stat::RANGE, mend.range / 8.0, StatUnit::BLOCKS);
+                    if let Some(consumer) = items() {
+                        item_boosters(
+                            stats,
+                            &consumer,
+                            format!("{{0}}{}", StatUnit::TIMES_SPEED.localized(localize)),
+                            (mend.phase_boost + mend.heal_percent) / mend.heal_percent,
+                            mend.phase_range_boost,
+                        );
+                    }
                 }
                 DefenseBlock::Overdrive(overdrive) => {
-                    stats.time_period = overdrive.use_time;
                     stats.add(
                         Stat::SPEED_INCREASE,
                         StatValue::Text(format!(
@@ -1015,11 +1057,19 @@ impl DefenseRuntime {
                         overdrive.use_time / 60.0,
                         StatUnit::SECONDS,
                     );
+                    if overdrive.has_boost {
+                        if let Some(consumer) = items() {
+                            item_boosters(
+                                stats,
+                                &consumer,
+                                "+{0}%".to_owned(),
+                                overdrive.speed_boost_phase * 100.0,
+                                overdrive.phase_range_boost,
+                            );
+                        }
+                    }
                 }
                 DefenseBlock::Force(force) => {
-                    if force.item_consumer.is_some() {
-                        stats.time_period = force.phase_use_time;
-                    }
                     stats.add_value(Stat::SHIELD_HEALTH, force.shield_health);
                     stats.add_number(Stat::RANGE, force.radius / 8.0, StatUnit::BLOCKS);
                     stats.add_number(
@@ -1032,19 +1082,41 @@ impl DefenseRuntime {
                         (force.shield_health / force.cooldown_broken_base / 60.0) as i32 as f32,
                         StatUnit::SECONDS,
                     );
+                    if force.item_consumer.as_ref().is_some_and(|consumer| {
+                        item_boosters(
+                            stats,
+                            consumer,
+                            format!("+{{0}} {}", StatUnit::SHIELD_HEALTH.localized(localize)),
+                            force.phase_shield_boost,
+                            force.phase_radius_boost,
+                        )
+                    }) {
+                        stats.add(
+                            Stat::BOOSTER,
+                            StatValue::ForceCoolants { block: block.reference() },
+                        );
+                    }
                 }
                 DefenseBlock::TargetDummy(_)
                 | DefenseBlock::Radar(_)
                 | DefenseBlock::BaseShield(_) => {}
                 DefenseBlock::ShockMine(_) => {}
                 DefenseBlock::Regen(config) => {
-                    stats.time_period = config.optional_use_time;
                     stats.add_number(
                         Stat::REPAIR_TIME,
                         config.repair_time_seconds() as f32,
                         StatUnit::SECONDS,
                     );
                     stats.add_number(Stat::RANGE, config.range as f32, StatUnit::BLOCKS);
+                    if let Some(consumer) = items() {
+                        item_boosters(
+                            stats,
+                            &consumer,
+                            format!("{{0}}{}", StatUnit::TIMES_SPEED.localized(localize)),
+                            config.optional_multiplier,
+                            0.0,
+                        );
+                    }
                 }
                 DefenseBlock::Shockwave(config) => {
                     stats.add_number(Stat::RELOAD, 60.0 / config.reload, StatUnit::PER_SECOND);
@@ -1053,7 +1125,7 @@ impl DefenseRuntime {
                 }
                 DefenseBlock::RepairTower(config) => config.append_stats(stats),
                 DefenseBlock::RepairTurret(config) => {
-                    config.append_stats(block, stats, liquids, strength_label)
+                    config.append_stats(block, stats, liquids, bundle.get("bar.strength").unwrap())
                 }
                 DefenseBlock::BuildTurret(config) => {
                     stats.add_number(Stat::SHOOT_RANGE, config.base.range / 8.0, StatUnit::BLOCKS);

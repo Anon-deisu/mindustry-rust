@@ -1,23 +1,27 @@
-// Source: reference/Mindustry/core/src/mindustry/ui/dialogs/PlanetDialog.java
-// Source: reference/Mindustry/core/src/mindustry/ui/dialogs/ResearchDialog.java
-// Source: reference/Mindustry/core/src/mindustry/ui/dialogs/LaunchLoadoutDialog.java
-// Source: reference/Mindustry/core/src/mindustry/core/Control.java
-// Source: reference/Mindustry/core/src/mindustry/core/UI.java (loadAnd)
+// Source: core/src/mindustry/ui/dialogs/PlanetDialog.java
+// Source: core/src/mindustry/ui/dialogs/ResearchDialog.java
+// Source: core/src/mindustry/ui/dialogs/LaunchLoadoutDialog.java
+// Source: core/src/mindustry/core/Control.java
+// Source: core/src/mindustry/core/Logic.java
+// Source: core/src/mindustry/core/UI.java (loadAnd)
 //! Native campaign commands borrow the application's one simulation and persistence graph.
 use mindustry::{
-    arc::settings::SettingValue,
+    arc::{events::EventListener, settings::SettingValue},
     content::{Blocks, Loadouts, Planets},
     core::{
         State,
         runtime_context::UnitFrameContext,
         sector_loader::{SectorLoadEnvironment, SectorLoader},
+        simulation_events::SimulationEvents,
     },
-    entities::UnitCombatAccess,
+    ctype::RuntimeUnlockContext,
+    entities::{UnitCombatAccess, simulation_timers::SimulationTask},
     game::event_type::{
-        PlayEvent, ResetEvent, SectorLaunchEvent, SectorLaunchLoadoutEvent, Trigger, WaveEvent,
+        GameOverEvent, PlayEvent, ResetEvent, SectorCaptureEvent, SectorLaunchEvent,
+        SectorLaunchLoadoutEvent, SectorLoseEvent, Trigger, UnlockEvent, WaveEvent,
     },
     game::saves::SaveBackend,
-    net::world_reloader::WorldReloader,
+    net::{rpc::RpcPacket, rpc_schema::RpcId, world_reloader::WorldReloader},
     type_::{ItemSeq, SectorId},
     ui::{
         LaunchUiContext, UiAction,
@@ -33,7 +37,7 @@ use mindustry::{
         BuildingRef, WorldParams,
         blocks::{
             campaign::{accelerator::AcceleratorTransition, accelerator_runtime, landing_pad},
-            distribution::runtime::{LogisticsBlock, LogisticsState},
+            distribution::runtime::LogisticsBlock,
         },
     },
 };
@@ -70,6 +74,7 @@ pub(super) struct NativeCampaignState {
     pub(super) loader: Option<SectorLoader>,
     listener: Option<SectorListener>,
     high_score: Rc<Cell<bool>>,
+    unlock_check_pending: Rc<Cell<bool>>,
 }
 
 struct RetainedSector {
@@ -80,6 +85,7 @@ struct RetainedSector {
 
 impl super::Application {
     pub(super) fn initialize_native_campaign(&mut self) -> io::Result<()> {
+        self.register_campaign_progress();
         let high_score = Rc::clone(&self.native_campaign.high_score);
         self.simulation_events
             .on(&mindustry::arc::events::EventListener::<
@@ -148,6 +154,149 @@ impl super::Application {
         Ok(())
     }
 
+    fn register_campaign_progress(&self) {
+        let tasks = self.native_app_tasks.clone();
+        self.simulation_events.on(&EventListener::<SimulationEvents, GameOverEvent>::new(
+            move |_, context, event| {
+                let winner = event.winner;
+                let team = context.players.player(context.local_player_id.unwrap()).team;
+                context.net.generated_call(
+                    RpcId::GameOver,
+                    || {
+                        context.state.stats.waves_lasted = context.state.wave;
+                        context.state.won = team == winner;
+                        context.world.timers.run(
+                            60.0 * 3.0,
+                            SimulationTask::Post(tasks.repeating(move |app| {
+                                app.show_restart_dialog(winner)
+                            })),
+                        );
+                        Ok(())
+                    },
+                    || RpcPacket::new(RpcId::GameOver, |out| out.write_u8(winner)),
+                )
+            },
+        ));
+
+        // The simulation listener cannot borrow the UI's tech tree while the
+        // world is updating. Drain the check against the live tree at app.post.
+        let pending = self.native_campaign.unlock_check_pending.clone();
+        let check = self.native_app_tasks.repeating(|app| {
+            if app.native_campaign.unlock_check_pending.get() {
+                app.check_auto_unlocks()?;
+            }
+            Ok(())
+        });
+        self.simulation_events.on(&EventListener::<SimulationEvents, UnlockEvent>::new(
+            move |_, context, _| {
+                if !context.net.client() && !pending.replace(true) {
+                    context.world.app_tasks.post(check.clone());
+                }
+                Ok(())
+            },
+        ));
+        let tasks = self.native_app_tasks.clone();
+        self.simulation_events.on(&EventListener::<SimulationEvents, SectorCaptureEvent>::new(
+            move |_, context, event| {
+                if context.net.client() {
+                    return Ok(());
+                }
+                let key = event.sector;
+                let sector = &context.planets[key.planet as usize].sectors[key.id as usize];
+                // The event precedes disabling attack mode and saving the sector.
+                context.world.app_tasks.post(tasks.repeating(move |app| {
+                    app.refresh_sector_mesh(key, true)?;
+                    app.check_auto_unlocks()
+                }));
+                if event.initial_capture
+                    && sector.preset.is_some_and(|id| context.presets[id as usize].is_last_sector)
+                {
+                    context.world.timers.run(
+                        60.0 * 2.0,
+                        SimulationTask::Post(tasks.repeating(move |app| {
+                            app.ui.campaign_complete.show(
+                                &app.planets.all[key.planet as usize],
+                                &app.saves,
+                            );
+                            Ok(())
+                        })),
+                    );
+                }
+                Ok(())
+            },
+        ));
+        let tasks = self.native_app_tasks.clone();
+        self.simulation_events.on(&EventListener::<SimulationEvents, SectorLoseEvent>::new(
+            move |_, context, event| {
+                if !context.net.client() {
+                    let key = event.sector;
+                    context.world.app_tasks.post(tasks.repeating(move |app| {
+                        app.refresh_sector_mesh(key, false)
+                    }));
+                }
+                Ok(())
+            },
+        ));
+    }
+
+    fn refresh_sector_mesh(&mut self, key: SectorId, captured: bool) -> io::Result<()> {
+        let loader = self.native_campaign.loader.as_ref().unwrap();
+        if let Some(generator) = loader.generators.get(&key.planet) {
+            let sector = &self.planets.all[key.planet as usize].sectors[key.id as usize];
+            let mut result = Ok(());
+            let reload = |planet: mindustry::ContentId| {
+                result = self.planet_renderer.reload_mesh_async(
+                    &self.planets.all[planet as usize],
+                    &self.logic.state,
+                    &self.sector_presets.all,
+                    &self.logic.world,
+                    self.logic.network_client,
+                );
+            };
+            if captured {
+                generator.on_sector_captured(sector, reload);
+            } else {
+                generator.on_sector_lost(sector, reload);
+            }
+            result?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_auto_unlocks(&mut self) -> io::Result<()> {
+        self.native_campaign.unlock_check_pending.set(true);
+        while !self.net.client() {
+            let view = CampaignView {
+                logic: &self.logic,
+                planets: &self.planets,
+                presets: &self.sector_presets,
+                tree: &self.tech_tree,
+                bundle: &self.ui.bundle,
+            };
+            // UnlockEvent re-enters Control.checkAutoUnlocks from the first
+            // node, so earlier nodes can depend on later entries in mod trees.
+            let next = self.tech_tree.all.iter().find_map(|&id| {
+                let node = self.tech_tree.get(id);
+                (node.requirements.is_empty()
+                    && !view.unlocked(&node.content)
+                    && node.parent.is_none_or(|id| view.unlocked(&self.tech_tree.get(id).content))
+                    && node.objectives.iter().all(|objective| objective.complete(&view)))
+                    .then(|| view.content(&node.content))
+            });
+            let Some(content) = next else { break };
+            let mut unlock = None;
+            content.unlock(&mut RuntimeUnlockContext {
+                state: &self.logic.state,
+                network_client: false,
+                settings: &mut self.ui.settings.settings,
+                unlocked_event: |content| unlock = Some(UnlockEvent { content }),
+            });
+            self.fire_campaign_event(&mut unlock.unwrap())?;
+        }
+        self.native_campaign.unlock_check_pending.set(false);
+        Ok(())
+    }
+
     pub(super) fn campaign_high_score(&self) -> bool {
         self.native_campaign.high_score.get()
     }
@@ -182,6 +331,9 @@ impl super::Application {
                     )?;
                     for event in &mut outcome.unlocks {
                         self.fire_campaign_event(event)?;
+                    }
+                    if !outcome.unlocks.is_empty() {
+                        self.check_auto_unlocks()?;
                     }
                     self.ui.research_dialog.refresh(
                         &CampaignView {
@@ -550,28 +702,16 @@ impl super::Application {
             .logic
             .state
             .teams
-            .get(self.logic.player_team)
+            .get(self.logic.state.rules.default_team)
             .and_then(|team| team.core())
             .cloned();
         let capacity = core.as_ref().map(|reference| {
-            let state = self
-                .logic
-                .world
-                .logistics
-                .states
-                .get_ref(reference)
-                .or_else(|| {
-                    self.logic
-                        .world
-                        .building_ref_parts(&self.logic.units)
-                        .find_payload(reference)
-                        .and_then(|payload| payload.logistics.as_deref())
-                })
-                .expect("Registered core retains its original storage state");
-            match state {
-                LogisticsState::Core(core) => core.storage_capacity,
-                _ => unreachable!("Registered core owns CoreBuild storage"),
-            }
+            mindustry::world::blocks::storage::core_lifecycle::core_state_in_world(
+                &self.logic.world,
+                &self.logic.units,
+                reference,
+            )
+            .storage_capacity
         });
         let live = core
             .as_ref()
@@ -804,10 +944,9 @@ impl super::Application {
     }
 
     fn begin_campaign_reload(&mut self, reloader: &mut WorldReloader) -> io::Result<()> {
-        if self.net.client() {
-            self.net_client.disconnect_no_reset(&mut self.net)?;
-        }
-        if reloader.begin_pre_reset(&mut self.net, &mut self.logic)? {
+        if self.with_simulation(|logic, services| {
+            reloader.begin_pre_reset_with_services(logic, services)
+        })? {
             self.reset_logic()?;
             reloader.begin_post_reset(&mut self.net)?;
         }

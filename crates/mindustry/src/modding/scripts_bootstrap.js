@@ -166,6 +166,24 @@ var Call;
         TextureWrap: textureEnum({mirroredRepeat: 0x8370, clampToEdge: 0x812f, repeat: 0x2901},
             value => ({getGLEnum: () => value}))
     });
+    // Source: core/src/mindustry/net/Packets.java:AdminAction
+    // Keep the enum instances shared with AdminRequestEvent.action.
+    const adminActionClass = "mindustry.net.Packets.AdminAction";
+    const AdminAction = {};
+    descriptors.set(adminActionClass, Object.freeze({name: adminActionClass, adaptable: false}));
+    AdminAction.all = ["kick", "ban", "trace", "wave", "switchTeam"].map((name, ordinal) => {
+        const action = Object.freeze({name: () => name, ordinal: () => ordinal, toString: () => name});
+        objectClasses.set(action, adminActionClass);
+        AdminAction[name] = action;
+        return action;
+    });
+    AdminAction.values = () => AdminAction.all.slice();
+    AdminAction.valueOf = name => {
+        const value = AdminAction.all.find(action => action.name() === name);
+        if (value === undefined) throw new Error("No such AdminAction: " + name);
+        return value;
+    };
+    packagePath(["mindustry", "net"]).Packets = {AdminAction: Object.freeze(AdminAction)};
     global.require = id => requireFrom(id, activeMod, "");
     global.importPackage = function (pkg) {
         if (pkg === null || typeof pkg !== "object") throw new TypeError("Package has no native Rust binding");
@@ -228,7 +246,7 @@ var Call;
         "displayDescription", "isOnPlanet", "unlocked", "locked", "unlockedNow",
         "unlockedHost", "unlockedNowHost", "quietUnlock", "clearUnlock"
     ]);
-    const hostMethodsFor = className => {
+    const hostMethodsFor = (className, key) => {
         if (contentClasses.has(className)) return contentMethods;
         if (className === "arc.Input") return new Set(["mouseWorldX", "mouseWorldY"]);
         if (className === "arc.Settings") return new Set(["get", "has", "put", "remove", "getBool", "getInt", "getFloat", "getString"]);
@@ -236,11 +254,24 @@ var Call;
         if (className === "mindustry.core.World") return new Set(["tile", "tileWorld", "buildWorld"]);
         if (className === "mindustry.core.ContentLoader") return new Set(["getByName", "getByID", "getById"]);
         if (className === "mindustry.gen.Player") return new Set(["unit", "team", "core", "isLocal"]);
+        if (className === "mindustry.logic.GlobalVars") return new Set([
+            "put", "get", "set", "remove", "putEntry", "putEntryOnly", "getEntries",
+            "lookupContent", "lookupLogicId", "waitVar"
+        ]);
+        if (className === "mindustry.logic.LVar") return new Set([
+            "building", "obj", "team", "bool", "num", "numOrNan", "numf", "numfWorld",
+            "numfOrNan", "numi", "setbool", "setnum", "setobj", "setconst", "setlink", "set"
+        ]);
+        if (className === "mindustry.logic.LAccess") return key === "singleton:LAccess"
+            ? new Set(["values"]) : new Set(["name", "ordinal"]);
+        if (className === "arc.struct.Seq") return new Set([
+            "get", "first", "peek", "isEmpty", "any", "toArray"
+        ]);
         if (className === "mindustry.game.Team") return new Set([
             "get", "values", "items", "core", "active", "isAlive", "isAI", "isOnlyAI",
             "needsFlowField", "activateUnitFactories", "localized", "coloredName", "compareTo"
         ]);
-        if (className === "mindustry.world.modules.ItemModule") return new Set([
+        if (className === "mindustry.world.modules.ItemModule" && key !== "singleton:ItemModule") return new Set([
             "copy", "length", "total", "any", "empty", "first", "take", "get", "has",
             "set", "add", "remove", "clear", "getFlowRate", "hasFlowItem", "stopFlow",
             "handleFlow", "undoFlow"
@@ -252,6 +283,11 @@ var Call;
         return new Set();
     };
     global.__wrapNativeReceiver = function (native, key, className) {
+        if (className === adminActionClass) {
+            const value = AdminAction.all[Number(key.slice("admin-action:".length))];
+            nativeObjects.set(value, native);
+            return value;
+        }
         const previous = nativeCache.get(String(key));
         if (previous !== undefined) {
             const existing = previous.deref();
@@ -260,6 +296,7 @@ var Call;
         const target = {};
         nativeObjects.set(target, native);
         const nativeClass = String(className);
+        const methods = hostMethodsFor(nativeClass, key);
         if (!descriptors.has(nativeClass)) {
             descriptors.set(nativeClass, Object.freeze({name: nativeClass, adaptable: false}));
         }
@@ -267,7 +304,8 @@ var Call;
         Object.defineProperty(target, Symbol.toStringTag, {value: String(className)});
         Object.defineProperty(target, "toString", {
             configurable: true,
-            value: contentClasses.has(nativeClass) || key.startsWith("team:") || key.startsWith("items:")
+            value: contentClasses.has(nativeClass) || key.startsWith("team:")
+                    || key.startsWith("items:") || key.startsWith("logic:access:")
                 ? (...args) => global.__hostCall(native, "toString", ...args)
                 : () => String(className) + "{" + String(key) + "}"
         });
@@ -275,7 +313,7 @@ var Call;
             get(object, property, receiver) {
                 if (Reflect.has(object, property)) return Reflect.get(object, property, receiver);
                 if (typeof property === "symbol") return Reflect.get(object, property, receiver);
-                if (key !== "singleton:ItemModule" && hostMethodsFor(String(className)).has(String(property))) {
+                if (methods.has(String(property))) {
                     return (...args) => global.__hostCall(native, String(property), ...args);
                 }
                 return global.__hostGet(native, String(property));
@@ -291,6 +329,32 @@ var Call;
             Object.defineProperties(target, {
                 scripts: {value: scripts},
                 getScripts: {value: () => scripts}
+            });
+        }
+        if (className === "mindustry.logic.LVar") {
+            Object.defineProperty(target, "toString", {value() {
+                const value = proxy.isobj ? String(proxy.objval) : global.__hostCall(native, "__numberText");
+                return proxy.name + ": " + value + (proxy.constant ? " [const]" : "");
+            }});
+        }
+        if (className === "arc.struct.Seq") {
+            Object.defineProperties(target, {
+                [Symbol.iterator]: {value: function* () {
+                    for (let i = 0; i < proxy.size; i++) yield proxy.get(i);
+                }},
+                each: {value(consumer) {
+                    const length = proxy.size;
+                    for (let i = 0; i < length; i++) {
+                        if (typeof consumer === "function") consumer(proxy.get(i));
+                        else consumer.get(proxy.get(i));
+                    }
+                }},
+                find: {value(predicate) {
+                    for (const value of proxy) {
+                        if (typeof predicate === "function" ? predicate(value) : predicate.get(value)) return value;
+                    }
+                    return null;
+                }}
             });
         }
         if (className === "mindustry.entities.Units") {
@@ -472,6 +536,7 @@ var Call;
     for (const [name, className] of [
         ["Vars", "mindustry.Vars"], ["Core", "arc.Core"], ["Units", "mindustry.entities.Units"],
         ["Team", "mindustry.game.Team"], ["Groups", "mindustry.gen.Groups"],
+        ["LAccess", "mindustry.logic.LAccess"], ["GlobalVars", "mindustry.logic.GlobalVars"],
         ["ContentType", "mindustry.ctype.ContentType"], ["Items", "mindustry.content.Items"],
         ["Blocks", "mindustry.content.Blocks"], ["Liquids", "mindustry.content.Liquids"],
         ["StatusEffects", "mindustry.content.StatusEffects"], ["Events", "arc.Events"],
@@ -494,6 +559,10 @@ var Call;
     Object.defineProperty(global.ItemModule, "empty", {
         get: () => global.__hostRoot("ItemModule").empty
     });
+    global.LVar = installClass("mindustry.logic.LVar", function (...args) {
+        return global.__hostCall(global.GlobalVars, "__newLVar", ...args);
+    }, false);
+    global.LVar.invalid = value => global.__hostCall(global.GlobalVars, "__invalid", value);
     // EventType is a live host receiver, not a package. Resolve its nested
     // enum only inside a runtime scope, just like the other host roots.
     Object.defineProperty(global, "Trigger", {

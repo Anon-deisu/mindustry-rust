@@ -3,11 +3,28 @@
 use crate::{
     ContentId,
     arc::graphics::Color,
-    content::{ContentRegistry, Planets, SectorPresets},
+    content::{ContentRegistry, Planets, SectorPresets, runtime_context::unlockable_content},
     core::Logic,
     ctype::{ContentKey, ContentType, ContentValue, UnlockableContent},
+    type_::TeamEntry,
     world::meta::VisibilityContext,
 };
+
+/// Team lore lives in the mutable content registry, not in the world or campaign tables.
+pub enum DatabaseContent<'a> {
+    Direct(&'a UnlockableContent),
+    Team(std::cell::Ref<'a, TeamEntry>),
+}
+impl std::ops::Deref for DatabaseContent<'_> {
+    type Target = UnlockableContent;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Direct(content) => content,
+            Self::Team(entry) => &entry.unlockable,
+        }
+    }
+}
 
 pub struct DatabaseContext<'a> {
     pub logic: &'a Logic,
@@ -21,10 +38,6 @@ pub struct DatabaseContext<'a> {
 impl DatabaseContext<'_> {
     /// ContentLoader order, not the iteration order of the runtime's unit map.
     /// Commands and stances are MappableContent, not UnlockableContent.
-    /// TeamEntries.load() has no built-in registrations in the upstream
-    /// content; mod TeamEntry definitions stay in ContentRegistry for network
-    /// and objective references and are not added to this stable-reference UI
-    /// catalog.
     pub fn keys(&self) -> Vec<ContentKey> {
         [
             ContentType::Item,
@@ -35,6 +48,7 @@ impl DatabaseContext<'_> {
             ContentType::Weather,
             ContentType::Sector,
             ContentType::Planet,
+            ContentType::Team,
         ]
         .into_iter()
         .flat_map(|content_type| {
@@ -46,19 +60,18 @@ impl DatabaseContext<'_> {
         .collect()
     }
 
-    pub fn content(&self, key: ContentKey) -> &UnlockableContent {
-        let id = key.id as usize;
-        match key.content_type {
-            ContentType::Item => &self.logic.world.items[id].unlockable,
-            ContentType::Block => &self.logic.world.blocks[id].content,
-            ContentType::Liquid => &self.logic.world.liquids[id].unlockable,
-            ContentType::Status => &self.logic.units.status_effects[id].unlockable,
-            ContentType::Unit => &self.logic.units.unit_types[&key.id].unlockable,
-            ContentType::Weather => &self.logic.weather.definitions[id].unlockable,
-            ContentType::Sector => &self.presets.all[id].unlockable,
-            ContentType::Planet => &self.planets.all[id].unlockable,
-            _ => unreachable!("Database keys refer to canonical UnlockableContent"),
+    pub fn content(&self, key: ContentKey) -> DatabaseContent<'_> {
+        if key.content_type == ContentType::Team {
+            return DatabaseContent::Team(self.registry.team_entry_ref(key.id));
         }
+        DatabaseContent::Direct(unlockable_content(
+            &self.logic.world,
+            &self.logic.units,
+            &self.logic.weather.definitions,
+            self.planets,
+            self.presets,
+            key,
+        ))
     }
 
     /// Current catalog entries bind once, before a row or callback retains them.
@@ -70,9 +83,11 @@ impl DatabaseContext<'_> {
         }
     }
 
-    pub fn content_value(&self, value: &ContentValue) -> &UnlockableContent {
+    pub fn content_value(&self, value: &ContentValue) -> DatabaseContent<'_> {
         match value {
-            ContentValue::Block(reference) => &self.logic.world.resolve_block(reference).content,
+            ContentValue::Block(reference) => {
+                DatabaseContent::Direct(&self.logic.world.resolve_block(reference).content)
+            }
             ContentValue::Other(key) => self.content(*key),
         }
     }
@@ -92,6 +107,7 @@ impl DatabaseContext<'_> {
             ContentType::Weather => self.logic.weather.definitions[id].is_hidden(),
             ContentType::Sector => self.presets.all[id].is_hidden(),
             ContentType::Planet => self.planets.all[id].is_hidden(),
+            ContentType::Team => self.registry.team_entry_ref(key.id).is_hidden(),
             _ => unreachable!("Database keys refer to canonical UnlockableContent"),
         }
     }

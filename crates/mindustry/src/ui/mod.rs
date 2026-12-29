@@ -652,17 +652,29 @@ impl Ui {
         } else if self.error_message.shown() {
             self.error_message.input(event.clone());
             Some(Vec::new())
-        } else if self.menus.shown() {
-            Some(
-                self.menus
-                    .input(event.clone(), &self.bundle)
-                    .into_iter()
-                    .map(UiAction::MenuCommand)
-                    .collect(),
-            )
+        } else if self.settings.confirming_scale() {
+            Some(self.settings.scale_confirmation_input(event))
         } else {
             None
         }
+    }
+    pub fn input_overlays(
+        &mut self,
+        event: &UiInput,
+        metrics: &impl element::TextMetrics,
+    ) -> std::io::Result<Option<Vec<UiAction>>> {
+        if let Some(actions) = self.input_overlay(event) {
+            return Ok(Some(actions));
+        }
+        if !self.menus.shown() {
+            return Ok(None);
+        }
+        let mut text_commands = Vec::new();
+        let choices = self.menus.input(event.clone(), metrics, &mut text_commands)?;
+        Ok(Some(text_commands.into_iter()
+            .map(UiAction::TextFieldCommand)
+            .chain(choices.into_iter().map(UiAction::MenuCommand))
+            .collect()))
     }
     pub fn input_editor_selection(
         &mut self,
@@ -1206,6 +1218,7 @@ impl Ui {
             || self.discord.shown
             || self.language.shown
             || self.settings.shown
+            || self.settings.confirming_scale()
             || self.paused_dialog.shown
             || self.about.shown
             || self.custom.shown()
@@ -1719,7 +1732,7 @@ impl Ui {
     ) {
         list.z = crate::graphics::Layer::MAX + 1.0;
         self.menus
-            .draw(list, &self.bundle, &self.styles, atlas, metrics);
+            .draw(list, &self.bundle, &self.styles, atlas, metrics, self.menu.platform);
     }
     pub fn show_player_color(&mut self, color: crate::arc::graphics::Color) {
         self.player_palette.show(color);
@@ -1790,7 +1803,10 @@ impl Ui {
         {
             stats
         } else {
-            let period = world.logistics.stats_time_period(reference);
+            let period = world
+                .logistics
+                .stats_time_period(reference)
+                .or_else(|| world.defense.stats_time_period(reference));
             let block = world.blocks.resolve_mut(reference);
             if let Some(period) = period {
                 block.stats.time_period = period;
@@ -1885,7 +1901,7 @@ impl Ui {
             world.resolve_block(reference),
             bullets,
             &world.liquids,
-            self.bundle.get("bar.strength").unwrap(),
+            &self.bundle,
         );
         world.blocks.resolve_mut(reference).stats = self.content_info.stats.clone();
     }
@@ -2035,8 +2051,7 @@ impl Ui {
         );
         self.content_info.set_extra_text(
             self.bundle
-                .get(&entry.lore_key())
-                .expect("TeamEntry lore key is in the bundle")
+                .resolve(&format!("@{}", entry.lore_key()))
                 .to_owned(),
         );
     }
@@ -2146,6 +2161,7 @@ impl Ui {
     ) {
         list.z = crate::graphics::Layer::MAX + 1.0;
         self.fade_in.draw(list, self.viewport);
+        self.settings.draw_scale_confirmation(list, &self.bundle, &self.styles);
         self.loading
             .draw(list, &self.bundle, &self.styles, atlas, metrics);
         self.error_message.draw(

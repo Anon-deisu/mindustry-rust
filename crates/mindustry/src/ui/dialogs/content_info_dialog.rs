@@ -2711,6 +2711,57 @@ impl ContentInfoDialog {
                 cells.push(Cell::RowBreak);
                 cells.push(Cell::Table(grid));
             }
+            StatValue::ForceCoolants { block } => {
+                let definition = world.defense.blocks[&block.object_id()].borrow();
+                let crate::world::blocks::defense::runtime::DefenseBlock::Force(force) = &*definition
+                else {
+                    unreachable!()
+                };
+                let block = world.resolve_block(block);
+                let mut table = InfoTable {
+                    gap: 10.0,
+                    margin: 5.0,
+                    ..InfoTable::default()
+                };
+                for liquid in &world.liquids {
+                    if !block.consumes_liquid(liquid.id) {
+                        continue;
+                    }
+                    let heat = 1.0 + (liquid.heat_capacity - 0.4) * 0.9;
+                    let multiplier = force.cooldown_liquid * heat;
+                    let regen = (force.cooldown_normal * multiplier - force.cooldown_normal) * 60.0;
+                    let cooldown = (force.shield_health / (force.cooldown_broken_base * multiplier)
+                        - force.shield_health / force.cooldown_broken_base)
+                        / 60.0;
+                    let mut effects = InfoTable {
+                        gap: 10.0,
+                        margin: 5.0,
+                        ..InfoTable::default()
+                    };
+                    effects.text(format!(
+                        "[lightgray]+{}",
+                        bundle.format("bar.regenerationrate", &[&auto_fixed(regen, 2)]),
+                    ));
+                    effects.text(bundle.format("ability.stat.cooldown", &[&auto_fixed(cooldown, 2)]));
+                    let mut panel = InfoTable::panel(false);
+                    panel.gap = 10.0;
+                    panel.grow_column = Some(1);
+                    panel.rows.push(vec![
+                        InfoCell::content(&liquid.unlockable, liquid.is_hidden(), 40.0),
+                        InfoCell::text(format!(
+                            "{}\n[lightgray]{}{}",
+                            liquid.localized_name,
+                            auto_fixed(force.coolant_consumption * 60.0, 2),
+                            bundle.get("unit.persecond").unwrap(),
+                        )),
+                        InfoCell::Table(effects),
+                    ]);
+                    table.table(panel);
+                }
+                cells.push(Cell::RowBreak);
+                cells.push(Cell::Table(table));
+                cells.push(Cell::RowBreak);
+            }
             StatValue::ItemBoosters {
                 unit,
                 time_period,

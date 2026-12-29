@@ -168,7 +168,7 @@ impl NativeLaunchState {
     }
     pub(super) fn draw_overlay(&self, draw: &mut DrawList, width: f32, height: f32) {
         let mut overlay_draw = DrawList::default();
-        overlay_draw.z = Layer::MAX + 0.5;
+        overlay_draw.z = Layer::MAX + 1.0;
         for overlay in &self.overlays {
             overlay_draw.reset();
             overlay_draw.color = Color {
@@ -183,6 +183,7 @@ impl NativeLaunchState {
 impl super::Application {
     pub(super) fn show_launch(&mut self, source: BuildingRef) -> io::Result<()> {
         self.ui.config.hide_config();
+        self.ui.config.plan_config.hide();
         self.ui.inventory.hide();
         self.begin_native_launch(source, true)
     }
@@ -558,19 +559,6 @@ impl super::Application {
             _ => unreachable!(),
         }
         self.draw_list.reset();
-    }
-    /// The native scene calls this after HUD/dialogs and before LoadFrag, matching
-    /// Image.toFront followed by ui.loadfrag.toFront in the source update.
-    pub(super) fn draw_native_launch_overlay(
-        &mut self,
-        delta_seconds: f32,
-        width: f32,
-        height: f32,
-    ) {
-        self.native_launch
-            .act_overlay(delta_seconds, self.logic.state.is_menu());
-        self.native_launch
-            .draw_overlay(&mut self.draw_list, width, height);
     }
 }
 fn draw_cloud(draw: &mut DrawList, cloud: AcceleratorCloud, regions: &impl RegionSource) {

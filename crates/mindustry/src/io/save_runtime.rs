@@ -110,7 +110,12 @@ pub trait SaveRuntimeHooks: MetaWriteHooks {
         registry: &ContentRegistry,
         from_save: bool,
     ) -> io::Result<()>;
-    fn apply_planet_rules(&mut self, sector: SectorId, rules: &mut Rules) -> io::Result<()>;
+    fn apply_planet_rules(
+        &mut self,
+        sector: SectorId,
+        rules: &mut Rules,
+        registry: &ContentRegistry,
+    ) -> io::Result<()>;
     fn random_uuid(&mut self) -> String;
     fn data_patch_load_event(&mut self, assets: &mut Vec<Asset>) -> io::Result<()>;
 }
@@ -572,7 +577,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
             &read_context,
             client,
             self.waves,
-            |sector, rules| self.hooks.apply_planet_rules(sector, rules),
+            |sector, rules| self.hooks.apply_planet_rules(sector, rules, self.registry),
         )?;
         region_consumed("meta", metadata.position(), region(document, "meta").len())?;
         // v11 resolves the temporary content mapper before applying its patches.
@@ -630,7 +635,7 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                 self.registry,
                 self.waves,
                 self.context_sector,
-                |sector, rules| self.hooks.apply_planet_rules(sector, rules),
+                |sector, rules| self.hooks.apply_planet_rules(sector, rules, self.registry),
             )?;
         }
         self.logic.units.rules = self.logic.state.rules.clone();

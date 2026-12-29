@@ -31,6 +31,7 @@
 // Source: core/src/mindustry/entities/comp/MechComp.java
 // Source: core/src/mindustry/entities/comp/SyncComp.java
 // Source: core/src/mindustry/entities/comp/UnitComp.java
+// Source: core/src/mindustry/entities/comp/PlayerComp.java
 // Source: core/src/mindustry/entities/units/AIController.java
 //! Generated Unit network fields, independent of the historical save layouts.
 //! In particular, @NoSerialize aimX/aimY are present, there is no revision short,
@@ -400,7 +401,15 @@ fn read_unit_sync_owned(
             reference
         }
     };
-    read_unit_sync(&reference, logic, registry, input, local_player, now_millis)?;
+    read_unit_sync(
+        &reference,
+        logic,
+        registry,
+        input,
+        local_player,
+        now_millis,
+        services,
+    )?;
     if created {
         let class = logic
             .units
@@ -451,9 +460,10 @@ pub fn read_unit_sync(
     input: &mut dyn Read,
     local_player: EntityId,
     now_millis: i64,
+    services: &mut RuntimeServices<'_>,
 ) -> io::Result<()> {
     read_unit_sync_fields(reference, logic, registry, input, local_player, now_millis)?;
-    after_unit_sync(reference, logic, local_player)
+    after_unit_sync(reference, logic, local_player, services)
 }
 
 /// UnitComp.afterSync: setType, then bind the existing controller to this Unit.
@@ -463,6 +473,7 @@ pub fn after_unit_sync(
     reference: &UnitRef,
     logic: &mut Logic,
     local_player: EntityId,
+    services: &mut RuntimeServices<'_>,
 ) -> io::Result<()> {
     let type_id = logic
         .units
@@ -485,15 +496,10 @@ pub fn after_unit_sync(
         .resolve_ref(&logic.world, reference, None)
         .controller;
     if let UnitControllerKind::Player(player) = kind {
-        let mut player = logic.players.player_mut(*player);
-        player
-            .set_unit(
-                Some(reference.clone()),
-                &mut logic.world,
-                &mut logic.units,
-                &logic.state.rules,
-            )
-            .map_err(io::Error::other)?;
+        let handle = logic.players.player(*player).reference.clone();
+        logic.with_frame(services, |world, units, _, frame| {
+            frame.set_player_unit(world, units, &handle, Some(reference.clone()))
+        })?;
     } else {
         if kind == &UnitControllerKind::Uninitialized {
             // The source's setType creates the actual type factory only when its

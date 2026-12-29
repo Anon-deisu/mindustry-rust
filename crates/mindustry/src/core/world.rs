@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/core/World.java
 // Source: core/src/mindustry/world/Tile.java
+// Source: core/src/mindustry/world/blocks/ConstructBlock.java
 use crate::{
     ContentId, EntityId, TeamId, TilePosition,
     ctype::ContentRef,
@@ -458,17 +459,22 @@ impl World {
         };
         self.build(building.tile_x() + dx, building.tile_y() + dy)
     }
+    /// Tile.solid and pathfinding dispatch checkSolid on the same live building.
+    pub fn building_solid(&self, building: &Building) -> bool {
+        if let Some(construction) = self.construction.states.get(&building.id) {
+            return construction.check_solid(&self.blocks);
+        }
+        self.defense
+            .check_solid(building)
+            .unwrap_or_else(|| building.check_solid())
+    }
     pub fn solid(&self, x: i32, y: i32) -> bool {
         self.tile(x, y).is_none_or(|tile| {
             tile.solid(
                 self.resolve_block(&tile.block),
                 self.resolve_block(&tile.floor),
-                tile.build_id().is_some_and(|id| {
-                    let building = &self.buildings[&id];
-                    self.defense
-                        .check_solid(building)
-                        .unwrap_or_else(|| building.check_solid())
-                }),
+                tile.build_id()
+                    .is_some_and(|id| self.building_solid(&self.buildings[&id])),
             )
         })
     }

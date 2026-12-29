@@ -29,13 +29,16 @@ impl Application {
         }
         let in_game = self.logic.state.is_game() && !self.ui.planet_dialog.shown;
         let editor = self.ui.editor_selection_active() && !self.ui.menu.platform.mobile;
-        let hover_enabled = in_game
+        let hud_hover = in_game
             && !self.ui.has_dialog()
-            && !self.ui.config.has_config_mouse(self.input.pointer)
             && !self.ui.inventory.has_mouse(self.input.pointer);
+        let config_hover = hud_hover && self.ui.config.has_config_mouse(self.input.pointer);
+        let hover_enabled = hud_hover && !config_hover;
         // StatValues.withTooltip registers consumption listeners only on desktop.
         let targets = if editor {
             self.ui.editor.block_tooltip_targets()
+        } else if config_hover {
+            self.ui.config.item_tooltip_targets()
         } else if in_game && !self.ui.menu.platform.mobile {
             self.ui.placement.consumption_tooltip_targets()
         } else if in_game {
@@ -45,7 +48,7 @@ impl Application {
         };
         self.ui.tooltips.sync_targets(
             targets,
-            editor || hover_enabled,
+            editor || hud_hover,
             self.native.as_ref().unwrap().renderer.font_metrics(),
         );
         let clickable = if editor {

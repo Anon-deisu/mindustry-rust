@@ -263,7 +263,7 @@ impl crate::Application {
             settings: &mut self.ui.settings.settings,
             service: self.service.as_mut(),
             achievement: mindustry::service::AchievementContext {
-                console_shown: false,
+                console_shown: self.ui.menu.console_shown,
                 username: &self.os_username,
             },
             detached_units: Vec::new(),

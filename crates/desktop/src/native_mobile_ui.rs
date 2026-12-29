@@ -1,5 +1,7 @@
 // Source: core/src/mindustry/input/{MobileInput,InputHandler}.java
 // Source: core/src/mindustry/ui/fragments/{HudFragment,PlacementFragment}.java
+// Source: core/src/mindustry/ui/fragments/ConsoleFragment.java
+// Source: core/src/mindustry/ui/fragments/MenuFragment.java
 //! Scene controls for the native mobile backend. Touch focus lives in the host;
 //! the same button cells supply hit testing, visual state and release actions.
 use super::Application;
@@ -29,9 +31,6 @@ use std::{cell::RefCell, io, rc::Rc};
 #[derive(Default)]
 pub(super) struct MobileUiState {
     visual_pressed: Option<(MobileButton, i64)>,
-    console_messages: Vec<String>,
-    console_history: Vec<String>,
-    console_scroll: usize,
     mobile_text_input: bool,
 }
 impl MobileUiState {
@@ -216,9 +215,9 @@ impl Application {
     pub(super) fn sync_native_mobile_ui(&mut self) {
         let platform = self.ui.menu.platform;
         self.ui.hud.set_mobile_platform(platform);
-        if !self.logic.state.is_game() || !self.ui.settings.settings.get_bool("console") {
+        if !self.ui.settings.settings.get_bool("console") {
             self.ui.menu.console_shown = false;
-        } else {
+        } else if self.logic.state.is_game() {
             self.ui.hud.shown = true;
         }
         let pressed = match self.mobile_button {
@@ -253,8 +252,22 @@ impl Application {
         let state = &self.logic.state;
         let handler = &self.desktop_input.handler;
         let settings = &self.ui.settings.settings;
+        if !state.is_game() && !self.ui.menu.console_shown {
+            if self.ui.menu.visible && settings.get_bool("console") {
+                let bounds = Bounds::new(
+                    left + 4.0 * scale,
+                    bottom + 49.0 * scale,
+                    60.0 * scale,
+                    60.0 * scale,
+                );
+                let mut button = Control::new(Flip, bounds, "terminal");
+                button.style = "defaulti";
+                layout.buttons.push(button);
+            }
+            return layout;
+        }
         // HudFragment is a platform preference, even with Settings.keyboard enabled.
-        if platform.ios || !handler.logic_hide_hud {
+        if state.is_game() && (platform.ios || !handler.logic_hide_hud) {
             let top = self.ui.hud.mobile_bar();
             let y = top.y;
             layout.top = Some(top);
@@ -305,6 +318,7 @@ impl Application {
             }
         }
         if let Some(native) = &self.mobile_input
+            && state.is_game()
             && self.ui.placement.mobile_toolbar_shown()
         {
             self.add_mobile_toolbar(&mut layout, &native.input);
@@ -327,10 +341,8 @@ impl Application {
                     58.0 * scale,
                 );
                 let enabled = match action {
-                    MobileButton::ConsoleUp => {
-                        self.mobile_ui.console_scroll < self.mobile_ui.console_messages.len()
-                    }
-                    MobileButton::ConsoleDown => self.mobile_ui.console_scroll > 0,
+                    MobileButton::ConsoleUp => self.console.can_scroll_up(),
+                    MobileButton::ConsoleDown => self.console.can_scroll_down(),
                     _ => true,
                 };
                 let mut button = Control::new(action, bounds, icon).enabled(enabled);
@@ -441,8 +453,11 @@ impl Application {
     }
 
     pub(super) fn mobile_hit(&self, point: [f32; 2]) -> Option<MobileButton> {
-        if !self.logic.state.is_game() || self.ui.has_dialog() {
+        if self.ui.has_dialog() {
             return None;
+        }
+        if !self.logic.state.is_game() {
+            return self.mobile_layout().hit(point);
         }
         if self.ui.hud.mobile_player_hit(point, &self.logic) {
             return Some(MobileButton::Respawn);
@@ -519,10 +534,11 @@ impl Application {
             list.nine_patch("pane", bounds.rect(), scale);
         }
         if self.ui.menu.console_shown {
-            Self::draw_console(
-                &self.mobile_ui,
-                &self.ui,
+            self.console.draw(
                 list,
+                self.ui.menu.platform,
+                styles,
+                &native.renderer,
                 native.renderer.font_metrics(),
                 size.width as f32,
                 scale,
@@ -597,12 +613,8 @@ impl Application {
                 self.mobile_ui.mobile_text_input = true;
                 self.native.as_ref().unwrap().window.set_ime_allowed(true);
             }
-            MobileButton::ConsoleUp => {
-                self.mobile_ui.console_scroll += 1;
-            }
-            MobileButton::ConsoleDown => {
-                self.mobile_ui.console_scroll -= 1;
-            }
+            MobileButton::ConsoleUp => self.console.scroll(1.0),
+            MobileButton::ConsoleDown => self.console.scroll(-1.0),
             MobileButton::ConsoleFile => {
                 let request = mindustry::ui::file_chooser::FileChooser::open(["js"])
                     .submit(&self.ui.bundle)
@@ -625,113 +637,11 @@ impl Application {
         Ok(actions)
     }
 
-    fn draw_console(
-        mobile: &MobileUiState,
-        ui: &mindustry::ui::Ui,
-        list: &mut DrawList,
-        metrics: &impl TextMetrics,
-        width: f32,
-        scale: f32,
-    ) {
-        let left = ui.menu.platform.margin_left + 4.0 * scale;
-        let text_width = width - left - ui.menu.platform.margin_right - 4.0 * scale;
-        let mut y = ui.menu.platform.margin_bottom + 68.0 * scale;
-        for message in mobile.console_messages.iter().skip(mobile.console_scroll).take(30) {
-            let height = metrics.wrapped_height(message, FontKind::Default, scale, text_width);
-            list.color = Color { a: 0.7, ..Color::BLACK };
-            list.rect(left, y - 2.0, text_width + 4.0 * scale, height + 10.0 * scale);
-            y += height;
-            list.color = WHITE;
-            list.text_wrapped(
-                message,
-                [left + 2.0 * scale, y + 4.0 * scale],
-                text_width,
-                scale,
-                align::LEFT | align::TOP,
-                FontKind::Default,
-            );
-            y += 10.0 * scale;
-        }
-    }
-
-    pub(super) fn run_mobile_console(&mut self, text: &str) -> io::Result<()> {
-        if text.replace(' ', "").is_empty() {
-            return Ok(());
-        }
-        if text == "clear" {
-            self.mobile_ui.console_messages.clear();
-            self.mobile_ui.console_history.clear();
-            self.mobile_ui.console_scroll = 0;
-            return Ok(());
-        }
-        self.mobile_ui
-            .console_messages
-            .insert(0, format!("[lightgray]> {}", text.replace('[', "[[")));
-        if self
-            .mobile_ui
-            .console_history
-            .first()
-            .is_none_or(|old| old != text)
-        {
-            self.mobile_ui.console_history.insert(0, text.to_owned());
-        }
-        self.mobile_ui.console_scroll = 0;
-        let mut scripts = match self.scripts.take() {
-            Some(scripts) => scripts,
-            None => mindustry::modding::scripts::Scripts::new().map_err(io::Error::other)?,
-        };
-        let output = (|| -> io::Result<String> {
-            if !scripts.global_loaded() {
-                let assets = self.config.assets.clone();
-                let mut host = self.console_host(scripts.event_hub());
-                scripts
-                    .load_global(&assets, &mut host)
-                    .map_err(io::Error::other)?;
-            }
-            let mut host = self.console_host(scripts.event_hub());
-            let code = format!(
-                "var unit=Vars.player.unit();var player=Vars.player;var team=Vars.player.team();var core=Vars.player.core();var items=core===null?null:core.items;var build=Vars.world.buildWorld(Core.input.mouseWorldX(),Core.input.mouseWorldY());var cursor=Vars.world.tileWorld(Core.input.mouseWorldX(),Core.input.mouseWorldY());\n{text}"
-            );
-            Ok(scripts.run_console_with_runtime(&code, &mut host))
-        })();
-        self.scripts = Some(scripts);
-        self.mobile_ui.console_messages.insert(
-            0,
-            output
-                .unwrap_or_else(|error| error.to_string())
-                .replace('[', "[["),
-        );
-        Ok(())
-    }
-
     pub(super) fn sync_mobile_console_focus(&mut self) {
         if self.mobile_ui.mobile_text_input && !self.ui.menus.editing_text() {
             self.native.as_ref().unwrap().window.set_ime_allowed(false);
             self.mobile_ui.mobile_text_input = false;
         }
-    }
-
-    fn console_host<'a>(
-        &'a mut self,
-        hub: mindustry::modding::script_host::HostEventHub,
-    ) -> mindustry::modding::script_host::GameHost<'a> {
-        let mut host = mindustry::modding::script_host::GameHost::new(
-            &mut self.logic,
-            &self.content,
-            &mut self.ui.settings.settings,
-            &self.ui.bundle,
-            Some(&mut self.net),
-            Some(self.local_player_id),
-            false,
-            hub,
-            &mut self.script_event_cursor,
-        );
-        let size = self.native.as_ref().unwrap().window.inner_size();
-        let mouse = self
-            .camera
-            .world_point(self.input.pointer, size.width, size.height);
-        host.mouse_world = Some((mouse[0], mouse[1]));
-        host
     }
 
     fn mobile_command(&mut self, command: PlacementCommand) -> io::Result<()> {

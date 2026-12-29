@@ -1,14 +1,17 @@
 // Source: core/src/mindustry/net/WorldReloader.java
+// Source: core/src/mindustry/net/Net.java:reset
+// Source: core/src/mindustry/entities/comp/PlayerComp.java:clearUnit
 use crate::{
     EntityId,
-    core::{Logic, net_server::NetServer},
+    core::{Logic, net_server::NetServer, runtime_context::RuntimeServices},
+    entities::entity_pool::EntityHandle,
     net::{Net, rpc::RpcPacket, rpc_schema::RpcId},
 };
 use std::io::{self, Write};
 
 #[derive(Default)]
 pub struct WorldReloader {
-    players: Vec<EntityId>,
+    players: Vec<EntityHandle>,
     was_server: bool,
     began: bool,
 }
@@ -20,40 +23,49 @@ impl WorldReloader {
     /// identities stay in PlayerWorld across Groups.clear, exactly like Java refs.
     pub fn begin(
         &mut self,
-        net: &mut Net,
         logic: &mut Logic,
-        reset: impl FnOnce(&mut Net, &mut Logic) -> io::Result<()>,
+        services: &mut RuntimeServices<'_>,
+        reset: impl FnOnce(&mut Logic, &mut RuntimeServices<'_>) -> io::Result<()>,
     ) -> io::Result<()> {
-        if !self.begin_pre_reset(net, logic)? {
+        if !self.begin_pre_reset_with_services(logic, services)? {
             return Ok(());
         }
-        reset(net, logic)?;
-        self.begin_post_reset(net)
+        reset(logic, services)?;
+        self.begin_post_reset(services.net)
     }
-    pub fn begin_pre_reset(&mut self, net: &mut Net, logic: &mut Logic) -> io::Result<bool> {
+    pub fn begin_pre_reset_with_services(
+        &mut self,
+        logic: &mut Logic,
+        services: &mut RuntimeServices<'_>,
+    ) -> io::Result<bool> {
         if self.began {
             return Ok(false);
         }
-        self.was_server = net.server();
+        self.was_server = services.net.server();
         if self.was_server {
-            self.players = logic
-                .players
-                .iter_group()
-                .filter(|player| !player.local)
-                .map(|player| player.id)
-                .collect();
-            for &id in &self.players {
-                logic
-                    .players
-                    .player_mut(id)
-                    .set_unit(None, &mut logic.world, &mut logic.units, &logic.state.rules)
-                    .map_err(|error| io::Error::other(error.to_string()))?;
-            }
-        } else {
-            if net.client() {
-                net.close_server()?;
-                net.disconnect()?;
-            }
+            self.players.clear();
+            logic.with_frame(services, |world, units, _, frame| {
+                let mut index = 0;
+                // Groups.player iterates the live Seq. A UnitChangeEvent listener
+                // can alter membership before the next slot is visited.
+                while index < frame.players.player_group.size() {
+                    let player = frame.players.player_group.handle_at(index);
+                    index += 1;
+                    if frame.players.resolve_handle(&player).local {
+                        continue;
+                    }
+                    self.players.push(player.clone());
+                    frame.set_player_unit(world, units, &player, None)?;
+                }
+                Ok(())
+            })?;
+        } else if services.net.client() {
+            services.net.close_server()?;
+            services
+                .net_client
+                .as_mut()
+                .unwrap()
+                .disconnect_no_reset(services.net)?;
         }
         Ok(true)
     }
@@ -72,7 +84,8 @@ impl WorldReloader {
         mut write_world: impl FnMut(&mut Logic, EntityId, &mut dyn Write) -> io::Result<()>,
     ) -> io::Result<()> {
         if self.was_server {
-            for &id in &self.players {
+            for reference in &self.players {
+                let id = reference.id();
                 let Some(connection) = net
                     .connections
                     .values()
@@ -81,15 +94,24 @@ impl WorldReloader {
                 else {
                     continue;
                 };
-                let player = logic.players.player_mut(id);
+                let player = logic.players.resolve_handle_mut(reference);
                 let admin = player.admin;
                 player
                     .reset(&mut logic.world, &mut logic.units, &logic.state.rules)
                     .map_err(|error| io::Error::other(error.to_string()))?;
                 player.admin = admin;
                 if logic.state.rules.pvp {
-                    let team = server.assign_team_with_players(logic, Some(id), &self.players)?;
-                    logic.players.player_mut(id).team = team;
+                    let players = self
+                        .players
+                        .iter()
+                        .map(EntityHandle::id)
+                        .collect::<Vec<_>>();
+                    let team = server.assign_team_with_players(logic, Some(id), &players)?;
+                    logic.players.resolve_handle_mut(reference).set_team(
+                        team,
+                        &mut logic.world,
+                        &mut logic.units,
+                    );
                 }
                 server.send_world_and_assets(net, logic, connection, |logic, player, output| {
                     write_world(logic, player, output)

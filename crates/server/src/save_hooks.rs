@@ -1,5 +1,7 @@
 // Source: server/src/mindustry/server/ServerControl.java (DataPatchLoadEvent)
 // Source: core/src/mindustry/io/SaveVersion.java (writeMeta and save events)
+// Source: core/src/mindustry/io/SaveIO.java (SaveWriteEvent, SaveLoadEvent, RulesLoadEvent)
+// Source: core/src/mindustry/core/Logic.java (reset)
 use mindustry::{
     arc::settings::Settings,
     content::{
@@ -9,10 +11,41 @@ use mindustry::{
     core::Logic,
     game::Rules,
     io::{save_runtime::SaveRuntimeHooks, save_runtime_meta::MetaWriteHooks},
-    modding::data::Asset,
+    modding::{
+        data::Asset,
+        script_host::{GameHost, HostEvent, HostHandle, HostValue},
+        scripts::Scripts,
+    },
     type_::SectorId,
 };
 use std::io;
+
+/// Server and save listeners use the running script realm, including its
+/// original Vars.state and Core.settings objects, synchronously at each event.
+pub fn dispatch_script_event(
+    scripts: &mut Scripts,
+    host: &mut GameHost<'_>,
+    class: &str,
+    flag: Option<bool>,
+) -> io::Result<()> {
+    let key = match flag {
+        Some(value) => format!("event:{class}:{value}"),
+        None => format!("event:{class}"),
+    };
+    scripts
+        .dispatch_host_event(
+            host,
+            HostEvent {
+                class: class.into(),
+                trigger: None,
+                payload: HostValue::Object(HostHandle::new(
+                    format!("mindustry.game.EventType.{class}"),
+                    key,
+                )),
+            },
+        )
+        .map_err(io::Error::other)
+}
 
 pub struct ServerSaveEventContext;
 pub struct ServerSaveEventState<'a> {
@@ -77,6 +110,7 @@ pub struct ServerSaveHooks<'a> {
     pub planets: &'a mut Planets,
     pub presets: &'a mut SectorPresets,
     pub settings: &'a mut Settings,
+    pub scripts: &'a mut Scripts,
     pub assets: &'a [Asset],
     pub bus: &'a mindustry::arc::events::Events<ServerSaveEventContext>,
     pub auto_paused: &'a mut bool,
@@ -87,6 +121,29 @@ pub struct ServerSaveHooks<'a> {
     pub simulation_events: mindustry::core::simulation_events::SimulationEventBus,
     pub player_units: &'a mut mindustry::core::runtime_context::RuntimePlayerUnitResolver,
     pub username: &'a str,
+}
+impl ServerSaveHooks<'_> {
+    fn script_event(
+        &mut self,
+        logic: &mut Logic,
+        registry: &ContentRegistry,
+        class: &str,
+        flag: Option<bool>,
+    ) -> io::Result<()> {
+        let mut cursor = 0;
+        let mut host = GameHost::new(
+            logic,
+            registry,
+            self.settings,
+            self.announcement_text.bundle,
+            Some(self.net),
+            None,
+            true,
+            self.scripts.event_hub(),
+            &mut cursor,
+        );
+        dispatch_script_event(self.scripts, &mut host, class, flag)
+    }
 }
 impl MetaWriteHooks for ServerSaveHooks<'_> {
     // SaveVersion.writeMeta: headless ? 0 : control.saves.getTotalPlaytime().
@@ -136,6 +193,7 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         _client: Option<&mut mindustry::io::save_runtime::SaveClient<'_>>,
         _resources: mindustry::io::save_runtime::MapRuntimeResources<'_>,
     ) -> io::Result<()> {
+        self.script_event(logic, registry, "WorldLoadEvent", None)?;
         self.bus.fire(
             &mut ServerSaveEventState {
                 logic,
@@ -163,8 +221,8 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
             announcements: None,
             announcement_text: Some(self.announcement_text),
             events: self.simulation_events.clone(),
-            script_runtime: None,
-            script_bundle: None,
+            script_runtime: Some(self.scripts),
+            script_bundle: Some(self.announcement_text.bundle),
             net: self.net,
             net_server: self.net_server,
             net_client: None,
@@ -196,6 +254,7 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         registry: &ContentRegistry,
         _resources: mindustry::io::save_runtime::MapRuntimeResources<'_>,
     ) -> io::Result<()> {
+        self.script_event(logic, registry, "SaveWriteEvent", None)?;
         self.bus.fire(
             &mut ServerSaveEventState {
                 logic,
@@ -217,6 +276,7 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         _client: Option<mindustry::io::save_runtime::SaveClientState>,
         _resources: mindustry::io::save_runtime::MapRuntimeResources<'_>,
     ) -> io::Result<()> {
+        self.script_event(logic, registry, "SaveLoadEvent", Some(is_map))?;
         self.bus.fire(
             &mut ServerSaveEventState {
                 logic,
@@ -237,6 +297,9 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         registry: &ContentRegistry,
         _client: Option<&mut mindustry::io::save_runtime::SaveClient<'_>>,
     ) -> io::Result<()> {
+        self.with_runtime_services(logic, registry, None, &mut |logic, services| {
+            logic.flush_script_events(services)
+        })?;
         self.bus.fire(
             &mut ServerSaveEventState {
                 logic,
@@ -256,6 +319,9 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         registry: &ContentRegistry,
         mut event: mindustry::game::StateChangeEvent,
     ) -> io::Result<()> {
+        self.with_runtime_services(logic, registry, None, &mut |logic, services| {
+            logic.flush_script_events(services)
+        })?;
         self.bus.fire(
             &mut ServerSaveEventState {
                 logic,
@@ -276,6 +342,7 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
         registry: &ContentRegistry,
         from_save: bool,
     ) -> io::Result<()> {
+        self.script_event(logic, registry, "RulesLoadEvent", Some(from_save))?;
         self.bus.fire(
             &mut ServerSaveEventState {
                 logic,
@@ -289,13 +356,17 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
             &mut ServerRulesLoadEvent { from_save },
         )
     }
-    fn apply_planet_rules(&mut self, sector: SectorId, rules: &mut Rules) -> io::Result<()> {
+    fn apply_planet_rules(
+        &mut self,
+        sector: SectorId,
+        rules: &mut Rules,
+        registry: &ContentRegistry,
+    ) -> io::Result<()> {
         // SaveVersion metadata follows Logic.reset and precedes entity loading;
         // CampaignRules' controller-reset branch is gated by state.isGame().
-        self.planets.all[sector.planet as usize].apply_rules(rules, false, false, |_| {
-            unreachable!("Save metadata is applied while the reset game is in Menu")
-        });
-        Ok(())
+        self.planets.all[sector.planet as usize]
+            .apply_rules_with_registry(rules, false, false, registry, |_| {})
+            .map_err(io::Error::other)
     }
     fn random_uuid(&mut self) -> String {
         let mut bytes = secure_uuid_bytes();

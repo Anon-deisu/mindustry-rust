@@ -202,6 +202,7 @@ pub fn write_entity_snapshots(
 }
 
 // Source: core/src/mindustry/core/NetClient.java:entitySnapshot,readSyncEntity
+// Source: core/src/mindustry/entities/comp/PlayerComp.java:afterSync
 // Source: core/src/mindustry/io/TypeIO.java:readUnitContainer
 pub fn read_entity_snapshot(
     logic: &mut Logic,
@@ -300,7 +301,14 @@ pub fn read_sync_entity(
             &logic.state.rules,
             now,
             services.player_units,
-        );
+        )
+        .and_then(|()| {
+            logic.with_frame(services, |world, units, _, frame| {
+                crate::entities::comp::player_comp::Player::after_sync(
+                    world, units, frame, &reference,
+                )
+            })
+        });
         if let Err(error) = result {
             if created {
                 logic.players.retain_pending(&reference);

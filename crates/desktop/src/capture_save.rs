@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/core/Logic.java (sectorCapture)
+// Source: core/src/mindustry/core/Control.java (GameOverEvent)
 // Source: core/src/mindustry/game/Saves.java (saveSector and SaveSlot.save)
 use crate::campaign_context::{CampaignEvents, LandingBuildings};
 use mindustry::{
@@ -6,7 +7,7 @@ use mindustry::{
         TechTree,
         runtime_context::{self, RuntimeTechSaveContext},
     },
-    core::{Logic, runtime_context::RuntimeServices},
+    core::{Logic, logic::SectorSaveReason, runtime_context::RuntimeServices},
     game::Saves,
     graphics::g3d::PlanetRenderer,
     input::InputHandler,
@@ -24,7 +25,7 @@ use std::{
 };
 
 /// Control fields not borrowed by the simulation frame. The frame supplies its
-/// original services again at the synchronous sectorCapture save call site.
+/// original services again when a sector is captured or lost.
 pub(super) struct CaptureSaveHost<'a> {
     pub saves: &'a mut Saves,
     pub landing_buildings: &'a mut LandingBuildings,
@@ -46,13 +47,22 @@ impl CaptureSaveHost<'_> {
         &mut self,
         logic: &mut Logic,
         services: &mut RuntimeServices<'_>,
+        reason: SectorSaveReason,
     ) -> io::Result<()> {
-        let key = logic.state.rules.sector.unwrap();
-        let id = self.saves.prepare_sector_save(
-            &mut services.planets[key.planet as usize].sectors[key.id as usize],
-            services.settings,
-            services.registry,
-        );
+        let id = match reason {
+            SectorSaveReason::Captured => {
+                let key = logic.state.rules.sector.unwrap();
+                self.saves.prepare_sector_save(
+                    &mut services.planets[key.planet as usize].sectors[key.id as usize],
+                    services.settings,
+                    services.registry,
+                )
+            }
+            SectorSaveReason::Lost => match self.saves.get_current() {
+                Some(slot) => slot.id,
+                None => return Ok(()),
+            },
+        };
         let request = self.saves.prepare_slot_save(id);
         save_runtime::save_file_with(&request.file, || {
             save_runtime::write_file_with(&request.file, || {
@@ -124,7 +134,9 @@ impl CaptureSaveHost<'_> {
         )?;
         self.saves
             .commit_slot_saved(request, meta, logic.state.is_game());
-        self.saves.commit_sector_save(id, services.settings);
+        if reason == SectorSaveReason::Captured {
+            self.saves.commit_sector_save(id, services.settings);
+        }
         Ok(())
     }
 }
@@ -136,6 +148,8 @@ impl crate::Application {
         }
         let size = self.native.as_ref().unwrap().window.inner_size();
         let effect_viewport = self.camera.view(size.width, size.height);
+        let mouse = self.camera.world_point(self.input.pointer, size.width, size.height);
+        self.logic.script_mouse_world = Some((mouse[0], mouse[1]));
         let (regions, minimap) = self
             .native
             .as_mut()
@@ -149,8 +163,8 @@ impl crate::Application {
                 icons: regions.content_icons,
             }),
             events: self.simulation_events.clone(),
-            script_runtime: None,
-            script_bundle: None,
+            script_runtime: self.scripts.as_mut(),
+            script_bundle: Some(&self.ui.bundle),
             net: &mut self.net,
             net_server: &mut self.net_server,
             net_client: Some(&mut self.net_client),
@@ -161,7 +175,7 @@ impl crate::Application {
             settings: &mut self.ui.settings.settings,
             service: self.service.as_mut(),
             achievement: mindustry::service::AchievementContext {
-                console_shown: false,
+                console_shown: self.ui.menu.console_shown,
                 username: &self.os_username,
             },
             regions: Some(&regions),
@@ -192,7 +206,7 @@ impl crate::Application {
         self.logic.update(
             delta,
             &mut services,
-            Some(&mut |logic, services| host.save(logic, services)),
+            Some(&mut |logic, services, reason| host.save(logic, services, reason)),
         )
     }
 }

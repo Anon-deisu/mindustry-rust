@@ -3,8 +3,10 @@ use super::{AbilityData, AbilityUnit, StatusFieldWorld};
 use crate::{
     ContentId, TeamId,
     arc::math::Angles,
+    entities::UnitWorld,
+    game::GameState,
     graphics::{
-        draw::{DrawList, TextureRegion},
+        draw::DrawList,
         drawf::Drawf,
         pal::Pal,
     },
@@ -89,11 +91,13 @@ impl UnitSpawnAbility {
     pub fn draw(
         &self,
         unit: &impl AbilityUnit,
-        can_create: bool,
         draw: &mut DrawList,
-        full_icon: &TextureRegion,
+        units: &UnitWorld,
+        game: &GameState,
     ) {
-        if can_create {
+        let spawn_type = self.unit.unwrap();
+        if units.can_create_payload_unit(game, unit.team(), spawn_type) {
+            let full_icon = units.unit_type(spawn_type).full_icon.as_ref().unwrap();
             let (ux, uy) = unit.position();
             let x = ux + Angles::trnsx_xy(unit.rotation(), self.spawn_y, -self.spawn_x);
             let y = uy + Angles::trnsy_xy(unit.rotation(), self.spawn_y, -self.spawn_x);

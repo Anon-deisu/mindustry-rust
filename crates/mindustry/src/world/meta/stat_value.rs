@@ -50,6 +50,10 @@ pub enum StatValue {
         base_reload: bool,
         liquids: SpeedBoosterLiquids,
     },
+    /// ForceProjector.setStats evaluates coolant properties against the live block.
+    ForceCoolants {
+        block: crate::ctype::ContentRef,
+    },
     UnitAbilities {
         unit: ContentId,
     },
@@ -171,7 +175,8 @@ pub enum StatValue {
 impl StatValue {
     pub fn visit_block_refs(&self, visitor: &mut dyn FnMut(&crate::ctype::ContentRef)) {
         match self {
-            Self::Boosters {
+            Self::ForceCoolants { block }
+            | Self::Boosters {
                 liquids: SpeedBoosterLiquids::Block(block),
                 ..
             }

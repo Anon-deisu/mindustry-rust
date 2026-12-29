@@ -11,7 +11,7 @@ type Callback = Box<dyn FnOnce(&mut Application) -> io::Result<()>>;
 
 /// The callback borrows the whole application only after its Logic/RuntimeServices
 /// borrow ends, still at that runnable's exact position in the application queue.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct NativeAppTasks(Rc<Cell<Option<Callback>>>);
 
 impl NativeAppTasks {

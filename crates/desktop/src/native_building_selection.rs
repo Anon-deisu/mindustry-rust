@@ -1,9 +1,12 @@
 // Source: core/src/mindustry/graphics/OverlayRenderer.java (selected block)
+// Source: core/src/mindustry/world/blocks/logic/LogicBlock.java
+// Source: core/src/mindustry/world/blocks/logic/MessageBlock.java
 use super::Application;
 use mindustry::{
     ctype::RuntimeUnlockContext,
     graphics::{Layer, building_selection, draw::RegionSource},
     ui::fragments::placement_fragment::PlacementContext,
+    world::{TILE_SIZE, blocks::logic::selection::LogicSelection},
 };
 
 impl Application {
@@ -11,6 +14,7 @@ impl Application {
     /// the building hover display; a configuration panel is not a world target.
     pub(super) fn native_world_mouse_captured(&mut self) -> bool {
         if self.performance_overlay.captures_pointer(self.input.pointer)
+            || self.native_hints.has_mouse(self.input.pointer)
             || self.ui.has_dialog()
             || (self.ui.menu.platform.mobile && self.mobile_hit(self.input.pointer).is_some())
             || self.ui.config.has_config_mouse(self.input.pointer)
@@ -47,21 +51,39 @@ impl Application {
         )
     }
 
-    pub(super) fn append_native_power_configuration(&mut self) {
+    pub(super) fn append_native_power_configuration(&mut self, pixelate: bool) {
         if !self.ui.config.is_shown() {
             return;
         }
         self.draw_list.reset();
         self.draw_list.z = Layer::OVERLAY_UI;
-        building_selection::draw_power_configure(
+        let reference = self.ui.config.selected_reference().unwrap();
+        if building_selection::draw_power_configure(
             &self.logic.world,
             &self.logic.units,
-            self.ui.config.selected_reference().unwrap(),
+            reference,
             &mut self.draw_list,
-        );
+        ) {
+            return;
+        }
+        let native = self.native.as_ref().unwrap();
+        let scale = 0.25 / (native.window.scale_factor() as f32 * self.ui_scale);
+        LogicSelection {
+            logic: &self.logic,
+            bundle: &self.ui.bundle,
+            icons: native.renderer.content_icons(),
+            pixelate,
+            measure: &|text, width| {
+                super::native_draw_group::measure_player_text(&native.renderer, text, scale, width)
+            },
+        }
+        .draw_configure(reference, &mut self.draw_list);
     }
 
-    pub(super) fn append_native_item_selection(&mut self) {
+    pub(super) fn append_native_item_selection(
+        &mut self,
+        pixelate: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let player = self.logic.players.player(self.local_player_id);
         if !player.dead(&self.logic.world, &self.logic.units) {
             let active = self.desktop_input.handler.is_placing()
@@ -89,13 +111,13 @@ impl Application {
         }
         self.draw_list.stroke = 2.0;
         if self.desktop_input.handler.block.is_some() || self.native_world_mouse_captured() {
-            return;
+            return Ok(());
         }
         let player = self.logic.players.player(self.local_player_id);
         if player.dead(&self.logic.world, &self.logic.units) {
-            return;
+            return Ok(());
         }
-        let native = self.native.as_ref().unwrap();
+        let native = self.native.as_mut().unwrap();
         let size = native.window.inner_size();
         let point = self
             .camera
@@ -107,14 +129,14 @@ impl Application {
             .and_then(|tile| tile.build.as_ref())
             .cloned()
         else {
-            return;
+            return Ok(());
         };
         let building = self
             .logic
             .world
             .resolve_building_ref(&self.logic.units, &reference, None);
         if building.team != player.team {
-            return;
+            return Ok(());
         }
         self.draw_list.reset();
         self.draw_list.z = Layer::OVERLAY_UI;
@@ -126,15 +148,45 @@ impl Application {
             || native.renderer.region("block-select"),
             &mut self.draw_list,
         ) {
-            return;
+            return Ok(());
         }
-        building_selection::draw_item_select(
+        if building_selection::draw_item_select(
             &self.logic.world,
             &self.logic.units,
             &self.logic.combat.bullet_types,
             &native.renderer,
             &reference,
             &mut self.draw_list,
-        );
+        ) {
+            return Ok(());
+        }
+        let scale = 0.25 / (native.window.scale_factor() as f32 * self.ui_scale);
+        let icon = LogicSelection {
+            logic: &self.logic,
+            bundle: &self.ui.bundle,
+            icons: native.renderer.content_icons(),
+            pixelate,
+            measure: &|text, width| {
+                super::native_draw_group::measure_player_text(&native.renderer, text, scale, width)
+            },
+        }
+        .draw_select(building, &mut self.draw_list);
+        if let Some(icon) = icon {
+            native.renderer.prepare_large_icons(&[&icon])?;
+            let icon = native.renderer.large_icon_region(&icon);
+            if native.renderer.is_found(&icon) {
+                self.draw_list.color.a = 0.5;
+                self.draw_list.sprite(
+                    icon.name,
+                    building.x,
+                    building.y,
+                    TILE_SIZE,
+                    TILE_SIZE * icon.height / icon.width,
+                    0.0,
+                );
+                self.draw_list.reset();
+            }
+        }
+        Ok(())
     }
 }

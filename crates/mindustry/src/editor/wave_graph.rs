@@ -125,6 +125,7 @@ impl WaveGraph {
     }
     pub fn set_layout(&mut self, layout: WaveGraphLayout) {
         self.layout = layout;
+        self.set_legend_scroll(self.legend_scroll);
     }
     pub fn zoom(&self) -> f32 {
         self.zoom
@@ -139,9 +140,10 @@ impl WaveGraph {
         &self.used
     }
     pub fn wants_scroll_focus(&self) -> bool {
-        self.layout
-            .bounds
-            .contains(self.pointer[0], self.pointer[1])
+        self.contains(self.pointer)
+    }
+    pub(super) fn contains(&self, [x, y]: [f32; 2]) -> bool {
+        self.layout.bounds.contains(x, y)
     }
     pub fn scroll(&mut self, amount: f32) {
         self.zoom -= amount * 2.0 / 10.0 * self.zoom;
@@ -302,9 +304,26 @@ impl WaveGraph {
         }
         None
     }
-    /// ScrollPane forwards its actual visual horizontal offset.
+    fn legend_overflow(&self) -> f32 {
+        (self.legend_units.len() as f32 * 84.0 * self.layout.scale - self.legend_pane().width)
+            .max(0.0)
+    }
+    pub(super) fn pan_from(&mut self, [x, y]: [f32; 2], delta_x: f32) {
+        if self.legend_pane().contains(x, y) && self.legend_overflow() > 0.0 {
+            self.set_legend_scroll(self.legend_scroll - delta_x);
+        } else {
+            self.pan(delta_x);
+        }
+    }
+    pub(super) fn scroll_horizontal(&mut self, amount: f32) {
+        let pane = self.legend_pane();
+        if pane.contains(self.pointer[0], self.pointer[1]) {
+            let step = pane.width.min(pane.width * 0.9 / 4.0);
+            self.set_legend_scroll(self.legend_scroll + step * amount);
+        }
+    }
     pub fn set_legend_scroll(&mut self, visual_scroll_x: f32) {
-        self.legend_scroll = visual_scroll_x;
+        self.legend_scroll = visual_scroll_x.clamp(0.0, self.legend_overflow());
     }
     pub fn cancel_touch_focus(&mut self) {
         self.pressed = None;
@@ -331,7 +350,13 @@ impl WaveGraph {
                 }
                 self.touch_up();
             }
-            UiInput::Scroll { amount } if self.wants_scroll_focus() => self.scroll(amount),
+            UiInput::Scroll { amount } if self.wants_scroll_focus() => {
+                if !self.legend_pane().contains(self.pointer[0], self.pointer[1])
+                    || self.legend_overflow() == 0.0
+                {
+                    self.scroll(amount);
+                }
+            }
             _ => return false,
         }
         self.wants_scroll_focus()

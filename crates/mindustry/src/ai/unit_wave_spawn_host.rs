@@ -13,7 +13,7 @@ use crate::{
         runtime_context::{RuntimeServices, UnitFrameContext},
     },
     entities::{
-        CombatWorld, PlayerWorld, UnitCombatAccess, UnitWorld,
+        CombatWorld, PlayerWorld, UnitCombatAccess, UnitRef, UnitWorld,
         effect::EffectSystem,
         simulation_timers::SimulationTask,
         unit_creation::UnitCreateContext,
@@ -25,7 +25,8 @@ use crate::{
 
 #[derive(Clone, Debug)]
 pub enum WaveSpawnEvent {
-    UnitSpawn { unit: EntityId },
+    UnitSpawn { unit: UnitRef },
+    Wave,
     ExclusionDeath { unit: EntityId },
 }
 
@@ -260,7 +261,7 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
                     .spawner
                     .events
                     .push(WaveSpawnEvent::UnitSpawn {
-                        unit: reference.id(),
+                        unit: reference.clone(),
                     });
                 WaveSpawner::call_spawn_effect(units, reference, context)
             },

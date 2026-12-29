@@ -28,6 +28,8 @@ struct ChatContext<'a> {
     planets: &'a mut Planets,
     presets: &'a SectorPresets,
     events: SimulationEventBus,
+    scripts: &'a mut mindustry::modding::scripts::Scripts,
+    bundle: &'a mindustry::ui::Bundle,
     username: &'a str,
     logs: &'a mut Vec<String>,
 }
@@ -40,6 +42,20 @@ impl ChatContext<'_> {
         message: &str,
         settings: &mut Settings,
     ) -> io::Result<()> {
+        let mut event = mindustry::game::event_type::PlayerChatEvent {
+            player,
+            message: message.into(),
+        };
+        mindustry::core::net_server::dispatch_player_chat_script(
+            logic,
+            net,
+            settings,
+            self.scripts,
+            self.registry,
+            self.bundle,
+            None,
+            &event,
+        )?;
         self.events.fire(
             &mut SimulationEventContext {
                 control: None,
@@ -66,10 +82,7 @@ impl ChatContext<'_> {
                 detached_units: Vec::new(),
                 detached_buildings: Vec::new(),
             },
-            &mut mindustry::game::event_type::PlayerChatEvent {
-                player,
-                message: message.into(),
-            },
+            &mut event,
         )
     }
 }
@@ -89,6 +102,8 @@ impl ServerRuntime {
             planets: &mut self.planets,
             presets: &self.sector_presets,
             events: self.simulation_events.clone(),
+            scripts: &mut self.scripts,
+            bundle: &self.script_bundle,
             username: &self.username,
             logs: &mut self.network_messages,
         };

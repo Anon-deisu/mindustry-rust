@@ -1100,7 +1100,7 @@ impl super::Application {
                     }
                 }
                 NativeUiFileRequest::ConsoleScript => {
-                    self.run_mobile_console(&std::fs::read_to_string(&files[0])?)?;
+                    self.run_console_script(&std::fs::read_to_string(&files[0])?)?;
                 }
                 NativeUiFileRequest::SchematicExport { schematic, index } => {
                     self.schematics.export_file(
@@ -1443,7 +1443,7 @@ impl super::Application {
 
     fn clear_game_research(&mut self, planet_name: Option<&str>) -> io::Result<()> {
         use mindustry::{
-            content::runtime_context::{RuntimeTechContext, unlockable_content},
+            content::runtime_context::RuntimeTechContext,
             ctype::{ContentKey, ContentType, RuntimeUnlockContext},
         };
         let planet = planet_name.map(|name| {
@@ -1488,38 +1488,23 @@ impl super::Application {
             settings: &mut self.ui.settings.settings,
             unlocked_event: |content| self.unlock_events.push(content),
         };
-        for kind in [
-            ContentType::Item,
-            ContentType::Block,
-            ContentType::Liquid,
-            ContentType::Status,
-            ContentType::Unit,
-            ContentType::Weather,
-            ContentType::Sector,
-            ContentType::Planet,
-        ] {
-            for id in 0..self.content.count(kind) {
-                let content = unlockable_content(
-                    &self.logic.world,
-                    &self.logic.units,
-                    &self.logic.weather.definitions,
-                    &self.planets,
-                    &self.sector_presets,
-                    ContentKey {
-                        content_type: kind,
-                        id: id as mindustry::ContentId,
-                    },
-                );
-                if planet.is_none_or(|id| {
-                    content
-                        .database_tabs
-                        .contains(&mindustry::ctype::ContentValue::Other(ContentKey {
-                            content_type: ContentType::Planet,
-                            id,
-                        }))
-                }) {
-                    content.clear_unlock(&mut context);
-                }
+        let visibility = super::visibility(&self.logic);
+        let database = mindustry::ui::dialogs::database_context::DatabaseContext {
+            logic: &self.logic,
+            planets: &self.planets,
+            presets: &self.sector_presets,
+            registry: &self.content,
+            visibility: &visibility,
+            advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
+        };
+        let tab = planet.map(|id| mindustry::ctype::ContentValue::Other(ContentKey {
+            content_type: ContentType::Planet,
+            id,
+        }));
+        for key in database.keys() {
+            let content = database.content(key);
+            if tab.as_ref().is_none_or(|tab| content.database_tabs.contains(tab)) {
+                content.clear_unlock(&mut context);
             }
         }
         self.ui.settings.settings.remove("unlocks");
@@ -1735,7 +1720,7 @@ impl super::Application {
             MenuCommand::SaveSchematic { name, confirmed } => {
                 self.save_mobile_schematic(name, confirmed)?;
             }
-            MenuCommand::RunConsole(text) => self.run_mobile_console(&text)?,
+            MenuCommand::RunConsole(text) => self.submit_console(&text),
             MenuCommand::MenuBuilderChoose {
                 menu_id,
                 mut result,

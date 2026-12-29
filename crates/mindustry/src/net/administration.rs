@@ -1,20 +1,21 @@
 // Source: core/src/mindustry/net/Administration.java
 // Source: core/src/mindustry/entities/comp/PlayerComp.java:uuid,sendMessage
 // Source: core/src/mindustry/net/NetConnection.java:kick
-use super::{Net, rpc::RpcPacket, rpc_schema::RpcId};
+use super::{Net, call::send_player_message};
 use crate::{
     EntityId,
     arc::{
         settings::Settings,
         util::{Interval, Time, strings::strip_colors},
     },
-    io::type_io,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
 };
+
+const MAX_NAME_HISTORY: usize = 100;
 
 #[derive(Clone, Debug)]
 pub struct TraceInfo {
@@ -259,14 +260,7 @@ impl Administration {
             ActionDecision::Allowed => Ok(true),
             ActionDecision::Denied { message, kick } => {
                 if let Some(message) = message {
-                    net.send_rpc_to(
-                        connection.unwrap(),
-                        &RpcPacket::new(RpcId::SendMessage2, |out| {
-                            type_io::write_string(out, Some(&message))?;
-                            type_io::write_string(out, None)?;
-                            out.write_i32(-1)
-                        })?,
-                    )?;
+                    send_player_message(net, connection.unwrap(), &message)?;
                 }
                 if let Some((reason, duration)) = kick {
                     let id = connection.unwrap();
@@ -393,6 +387,9 @@ impl Administration {
         info.times_joined += 1;
         if !info.names.iter().any(|value| value == name) {
             info.names.push(name.into());
+            if info.names.len() > MAX_NAME_HISTORY {
+                info.names.remove(0);
+            }
         }
         if !info.ips.iter().any(|value| value == ip) {
             info.ips.push(ip.into());
@@ -437,7 +434,9 @@ impl Administration {
         self.save();
     }
     pub fn remove_subnet_ban(&mut self, address: &str) {
-        self.subnet_bans.retain(|value| value != address);
+        if let Some(index) = self.subnet_bans.iter().position(|value| value == address) {
+            self.subnet_bans.remove(index);
+        }
         self.save();
     }
     pub fn is_subnet_banned(&self, address: &str) -> bool {

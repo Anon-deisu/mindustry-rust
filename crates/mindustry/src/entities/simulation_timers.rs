@@ -1,10 +1,12 @@
 // Source: Arc/arc-core/src/arc/util/Time.java
+// Source: core/src/mindustry/core/Logic.java
 //! Typed closures scheduled on the one simulation-wide Arc Time.run queue.
 use super::entity_pool::EntityHandle;
 use crate::{ContentId, TeamId};
 
 #[derive(Clone)]
 pub enum SimulationTask {
+    Post(super::application_tasks::ApplicationTask),
     ControlLanding(crate::core::control_landing::LandingTask),
     CoreLanding(crate::world::blocks::storage::core_lifecycle::CoreLandingTask),
     Effect(super::effect::EffectSpawn),

@@ -27,7 +27,7 @@ pub struct UnitDrawContext<'a> {
     pub rules: &'a crate::game::Rules,
     pub fog: &'a FogControl,
     pub player_team: crate::TeamId,
-    pub campaign: bool,
+    pub game: &'a crate::game::GameState,
     pub units: &'a crate::entities::UnitWorld,
     pub lod: &'a super::Lod,
     pub editor: bool,
@@ -103,7 +103,7 @@ impl UnitRenderer {
             context.player_team,
             context.fog,
             context.rules,
-            context.campaign,
+            context.game.is_campaign(),
         ) {
             return None;
         }
@@ -241,14 +241,7 @@ impl UnitRenderer {
             Self::draw_shield(unit, def, draw);
         }
         Self::draw_parts(unit, def, regions, draw, context.time);
-        Self::draw_abilities(
-            unit,
-            def,
-            draw,
-            context.animate_shields,
-            context.time,
-            regions,
-        );
+        Self::draw_abilities(unit, def, draw, context, regions);
         unit.x -= offset.x;
         unit.y -= offset.y;
         draw.reset();
@@ -1013,8 +1006,7 @@ impl UnitRenderer {
         unit: &mut Unit,
         def: &UnitType,
         draw: &mut DrawList,
-        animate_shields: bool,
-        time: f32,
+        context: &UnitDrawContext<'_>,
         regions: &impl RegionSource,
     ) {
         if !unit.added {
@@ -1034,13 +1026,16 @@ impl UnitRenderer {
                         .as_ref()
                         .expect("UnitType regions loaded before rendering"),
                     Team::get(unit.team as i32).color,
-                    time,
+                    context.time,
                 ),
+                crate::entities::abilities::Ability::UnitSpawn(spawn) => {
+                    spawn.draw(unit, draw, context.units, context.game);
+                }
                 other => other.draw(
                     unit,
                     draw,
-                    animate_shields,
-                    time,
+                    context.animate_shields,
+                    context.time,
                     regions,
                     def.shield_color
                         .unwrap_or(Team::get(unit.team as i32).color),
@@ -1200,7 +1195,7 @@ mod tests {
                 rules: &logic.state.rules,
                 fog,
                 player_team,
-                campaign: false,
+                game: &logic.state,
                 units: &logic.units,
                 lod: &super::super::Lod::default(),
                 editor: false,

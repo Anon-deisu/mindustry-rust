@@ -25,9 +25,9 @@ pub struct ModContentDialog {
 
 impl ModContentDialog {
     /// Both the details button and its grid use exactly the same visibility predicate.
-    fn owner<'a>(context: &'a DatabaseContext<'_>, key: ContentKey) -> Option<&'a str> {
+    fn owner(context: &DatabaseContext<'_>, key: ContentKey) -> Option<String> {
         match &context.content(key).minfo.origin {
-            Some(ModOrigin::Mod { name, .. }) if !context.hidden(key) => Some(name),
+            Some(ModOrigin::Mod { name, .. }) if !context.hidden(key) => Some(name.clone()),
             _ => None,
         }
     }
@@ -36,7 +36,7 @@ impl ModContentDialog {
         let mut counts = BTreeMap::new();
         for key in context.keys() {
             if let Some(name) = Self::owner(context, key) {
-                *counts.entry(name.to_owned()).or_insert(0) += 1;
+                *counts.entry(name).or_insert(0) += 1;
             }
         }
         counts
@@ -47,7 +47,7 @@ impl ModContentDialog {
         self.contents = context
             .keys()
             .into_iter()
-            .filter(|&key| Self::owner(context, key) == Some(loaded.name.as_str()))
+            .filter(|&key| Self::owner(context, key).as_deref() == Some(loaded.name.as_str()))
             .map(|key| context.bind(key))
             .collect();
         self.brightness = vec![Color::WHITE; self.contents.len()];
@@ -216,13 +216,13 @@ impl ModContentDialog {
                 0.0,
             );
             if over {
-                tooltip = Some(content.localized_name.as_str());
+                tooltip = Some(content.localized_name.clone());
             }
         }
         list.pop_clip();
         if let Some(text) = tooltip {
-            let width = metrics.width(text, FontKind::Default, s) + 20.0 * s;
-            let height = metrics.wrapped_height(text, FontKind::Default, s, width) + 12.0 * s;
+            let width = metrics.width(&text, FontKind::Default, s) + 20.0 * s;
+            let height = metrics.wrapped_height(&text, FontKind::Default, s, width) + 12.0 * s;
             let x = (self.frame.pointer[0] + 12.0 * s).min(self.frame.width - width);
             let y = (self.frame.pointer[1] + 20.0 * s).min(self.frame.height - height);
             styles.get("defaultt").drawable("up").unwrap().draw(

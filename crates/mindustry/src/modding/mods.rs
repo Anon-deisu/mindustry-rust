@@ -1296,6 +1296,12 @@ impl Mods {
         // modules and the consumer filters must see the final item/liquid set.
         world.item_count = world.items.len();
         world.liquid_count = world.liquids.len();
+        // Mods.loadContent publishes a mining stance for every mod item before
+        // ModContentLoadEvent. The current mod namespace has already been reset.
+        world
+            .unit_stances
+            .load_after_mods(registry, &world.items)
+            .map_err(io::Error::other)?;
         let mut pending_blocks = self.pending_block_ids();
         pending_blocks.extend(
             world
@@ -1383,6 +1389,7 @@ impl Mods {
             units.content_unit_count = registry.count(ContentType::Unit);
             registry.sync_internal_units(units);
         }
+        world.unit_stances.init_all();
         world.processors.registry = registry.clone();
         // Built-in content currently constructs its consumer views earlier.
         // Reapply those existing consumers at the final-content init boundary:

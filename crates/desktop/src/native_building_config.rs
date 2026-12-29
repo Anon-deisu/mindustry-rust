@@ -137,13 +137,24 @@ impl super::Application {
     }
 
     fn show_native_content_info(&mut self, value: &ContentValue) -> Result<(), Box<dyn Error>> {
-        self.ui.show_content_info(
-            &mut self.logic,
-            &self.planets,
-            &self.sector_presets,
-            value,
-            self.native.as_ref().unwrap().renderer.content_icons(),
-        )?;
+        let key = value.key();
+        if key.content_type == mindustry::ctype::ContentType::Team {
+            let entry = self.content.team_entry_ref(key.id);
+            let unlocked = entry.unlocked_rules(
+                self.logic.network_client,
+                &self.logic.state.rules.researched,
+            );
+            let patched = self.logic.state.is_game() && self.logic.state.data.borrow().is_patched(value);
+            self.ui.show_team_info(&entry, unlocked, patched);
+        } else {
+            self.ui.show_content_info(
+                &mut self.logic,
+                &self.planets,
+                &self.sector_presets,
+                value,
+                self.native.as_ref().unwrap().renderer.content_icons(),
+            )?;
+        }
         if (self.ui.database.shown || self.ui.mod_content.shown) && self.ui.content_info.shown {
             // The new modal covers the content image, firing its original
             // HandCursorListener exit even when the pointer has not moved.

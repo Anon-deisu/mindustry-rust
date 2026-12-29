@@ -4,18 +4,25 @@ use super::{
     Bundle, Styles, UiInput,
     dialogs::network_widgets::DialogFrame,
     element::{Bounds, TextMetrics, WHITE, rgba},
+    fonts::icon_code,
+    fragments::menu_fragment::MenuPlatform,
     menu_builder::{
-        MenuAssetSource, MenuBuilder, MenuResult, NodeBuilder, StreamImages, UiTree, edit_text,
+        MenuAssetSource, MenuBuilder, MenuResult, NodeBuilder, StreamImages, UiTree,
     },
 };
 use crate::{
-    arc::events::EventListener,
+    arc::{
+        events::EventListener,
+        scene::ui::text_field::{
+            TextField, TextFieldCommand, TextFieldFilter, TextFieldInput, TextFieldKey, TextFieldStyle,
+        },
+    },
     core::simulation_events::SimulationEvents,
     entities::comp::player_comp::Player,
     game::event_type::TextureStreamEvent,
     graphics::draw::{DrawList, FontKind, align},
 };
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, io, rc::Rc};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuCommand {
@@ -50,6 +57,28 @@ enum TextInputTarget {
     Console,
 }
 
+struct InputField {
+    field: TextField,
+    // Dialog construction can precede the first frame with a loaded font.
+    initial: Option<(String, i32, bool)>,
+}
+impl InputField {
+    fn new(default: String, max_length: i32, numeric: bool) -> Self {
+        let mut field = TextField::default();
+        field.set_focused(true);
+        Self { field, initial: Some((default, max_length, numeric)) }
+    }
+    fn prepare(&mut self, metrics: &impl TextMetrics) {
+        if let Some((default, max_length, numeric)) = self.initial.take() {
+            // UI.showTextInput sets the default *before* installing the filter and limit.
+            self.field.set_text(&default, metrics);
+            self.field.max_length = max_length as usize;
+            self.field.filter = numeric.then_some(TextFieldFilter::DigitsOnly);
+            self.field.set_cursor_position(default.encode_utf16().count());
+        }
+    }
+}
+
 enum RemoteDialogKind {
     Menu {
         menu_id: i32,
@@ -66,12 +95,8 @@ enum RemoteDialogKind {
         target: TextInputTarget,
         title: String,
         message: String,
-        text: String,
-        max_length: i32,
-        numeric: bool,
+        input: InputField,
         allow_empty: bool,
-        cursor: usize,
-        selected: bool,
     },
     Confirm {
         message: String,
@@ -183,6 +208,24 @@ impl Menus {
         matches!(self.dialogs.last().map(|dialog| &dialog.kind),
             Some(RemoteDialogKind::TextInput { .. }))
     }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        match &self.dialogs.last()?.kind {
+            RemoteDialogKind::Builder { tree, .. } => tree.focused_text_field_id(),
+            RemoteDialogKind::TextInput { input, .. } if input.field.focused() => {
+                Some(input.field.instance_id())
+            }
+            _ => None,
+        }
+    }
+    pub fn cancel_native_repeat(&mut self, id: u64) {
+        for dialog in &mut self.dialogs {
+            match &mut dialog.kind {
+                RemoteDialogKind::Builder { tree, .. } => tree.cancel_native_repeat(id),
+                RemoteDialogKind::TextInput { input, .. } => input.field.cancel_native_repeat(id),
+                _ => {}
+            }
+        }
+    }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
         for dialog in &mut self.dialogs {
@@ -192,6 +235,7 @@ impl Menus {
         }
     }
     fn push(&mut self, kind: RemoteDialogKind) -> u64 {
+        self.frame.pressed = None;
         let identity = self.next_identity;
         self.next_identity += 1;
         self.dialogs.push(RemoteDialog {
@@ -315,18 +359,12 @@ impl Menus {
         numeric: bool,
         allow_empty: bool,
     ) {
-        let text = default.unwrap_or_default();
-        let cursor = text.len();
         self.push(RemoteDialogKind::TextInput {
             target: TextInputTarget::Remote(text_input_id),
             title: title.unwrap_or_default(),
             message: message.unwrap_or_default(),
-            text,
-            max_length,
-            numeric,
+            input: InputField::new(default.unwrap_or_default(), max_length, numeric),
             allow_empty,
-            cursor,
-            selected: false,
         });
     }
     // InputHandler.showSchematicSave uses UI.showTextInput, not Call.textInputResult.
@@ -335,12 +373,8 @@ impl Menus {
             target: TextInputTarget::SaveSchematic,
             title: "@schematic.add".into(),
             message: "@name".into(),
-            text: String::new(),
-            max_length: 1000,
-            numeric: false,
+            input: InputField::new(String::new(), 1000, false),
             allow_empty: false,
-            cursor: 0,
-            selected: false,
         });
     }
     pub fn confirm_schematic_replace(&mut self, name: String) {
@@ -357,12 +391,8 @@ impl Menus {
             target: TextInputTarget::Console,
             title: "@keybind.console.name".into(),
             message: String::new(),
-            text: String::new(),
-            max_length: 1000,
-            numeric: false,
+            input: InputField::new(String::new(), 1000, false),
             allow_empty: false,
-            cursor: 0,
-            selected: false,
         });
     }
     pub fn open_uri(&mut self, uri: Option<String>, bundle: &Bundle) {
@@ -447,9 +477,9 @@ impl Menus {
             RemoteDialogKind::Builder { .. } => unreachable!(),
         }
     }
-    fn activate(&mut self, id: usize) -> Vec<MenuCommand> {
+    fn activate(&mut self, id: usize) -> io::Result<Vec<MenuCommand>> {
         let dialog = self.dialogs.last_mut().unwrap();
-        match &mut dialog.kind {
+        Ok(match &mut dialog.kind {
             RemoteDialogKind::Menu {
                 menu_id, follow_up, ..
             } => {
@@ -463,20 +493,24 @@ impl Menus {
                 vec![command]
             }
             RemoteDialogKind::Builder { .. } => self.cancel(),
-            RemoteDialogKind::TextInput { target, text, .. } => {
+            RemoteDialogKind::TextInput { target, input, allow_empty, .. } => {
                 if id == 0 {
-                    return self.cancel();
+                    return Ok(self.cancel());
+                }
+                let text = input.field.text().map_err(io::Error::other)?;
+                if text.is_empty() && !*allow_empty {
+                    return Ok(Vec::new());
                 }
                 let command = match *target {
                     TextInputTarget::Remote(text_input_id) => MenuCommand::TextInputResult {
                         text_input_id,
-                        text: Some(std::mem::take(text)),
+                        text: Some(text),
                     },
                     TextInputTarget::SaveSchematic => MenuCommand::SaveSchematic {
-                        name: std::mem::take(text),
+                        name: text,
                         confirmed: false,
                     },
-                    TextInputTarget::Console => MenuCommand::RunConsole(std::mem::take(text)),
+                    TextInputTarget::Console => MenuCommand::RunConsole(text),
                 };
                 self.dialogs.pop();
                 vec![command]
@@ -490,14 +524,19 @@ impl Menus {
                 self.dialogs.pop();
                 result
             }
-        }
+        })
     }
-    pub fn input(&mut self, event: UiInput, _bundle: &Bundle) -> Vec<MenuCommand> {
+    pub fn input(
+        &mut self,
+        event: UiInput,
+        metrics: &impl TextMetrics,
+        text_commands: &mut Vec<TextFieldCommand>,
+    ) -> io::Result<Vec<MenuCommand>> {
         if self.dialogs.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         if event == UiInput::KeyEscape {
-            return self.cancel();
+            return Ok(self.cancel());
         }
         match &event {
             UiInput::PointerMoved { x, y } => self.frame.pointer = [*x, *y],
@@ -519,7 +558,7 @@ impl Menus {
         }
         let dialog = self.dialogs.last_mut().unwrap();
         if let RemoteDialogKind::Builder { builder, tree } = &mut dialog.kind {
-            if let Some(mut result) = tree.input(event) {
+            if let Some(mut result) = tree.input(event, metrics, text_commands)? {
                 result.token = builder.token;
                 let id = builder.id;
                 let hide = builder.hide_on_click;
@@ -535,24 +574,33 @@ impl Menus {
                 if hide {
                     commands.extend(self.close_builder(identity, true));
                 }
-                return commands;
+                return Ok(commands);
             }
-            return Vec::new();
+            return Ok(Vec::new());
         }
         match &mut dialog.kind {
-            RemoteDialogKind::TextInput {
-                text,
-                max_length,
-                numeric,
-                allow_empty,
-                cursor,
-                selected,
-                ..
-            } => {
-                if event == UiInput::KeyEnter && (*allow_empty || !text.is_empty()) {
+            RemoteDialogKind::TextInput { input, .. } => {
+                input.prepare(metrics);
+                let field = &mut input.field;
+                if matches!(event,
+                    UiInput::KeyEnter | UiInput::KeyShiftEnter |
+                    UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. })
+                ) && field.composition.is_none() {
                     return self.activate(1);
                 }
-                edit_text(text, cursor, selected, event, *max_length, *numeric);
+                let [x, y] = self.frame.pointer;
+                if event == UiInput::PointerDown && !field.bounds.contains(x, y) {
+                    field.set_focused(false);
+                }
+                for command in field.input(&event, metrics).commands {
+                    match command {
+                        TextFieldCommand::Typed(_) => {}
+                        TextFieldCommand::TraverseFocus { .. } => {
+                            text_commands.push(TextFieldCommand::OnscreenKeyboard(false));
+                        }
+                        command => text_commands.push(command),
+                    }
+                }
             }
             RemoteDialogKind::Confirm { .. } if event == UiInput::KeyEnter => {
                 return self.activate(1);
@@ -565,7 +613,7 @@ impl Menus {
             }
             _ => {}
         }
-        Vec::new()
+        Ok(Vec::new())
     }
     pub fn draw(
         &mut self,
@@ -574,9 +622,24 @@ impl Menus {
         styles: &Styles,
         atlas: &impl MenuAssetSource,
         metrics: &impl TextMetrics,
+        platform: MenuPlatform,
     ) {
         let s = self.frame.scale;
         let frame = &self.frame;
+        let scene = Bounds::new(
+            platform.margin_left, platform.margin_bottom,
+            frame.width - platform.margin_left - platform.margin_right,
+            frame.height - platform.margin_top - platform.margin_bottom,
+        );
+        let panel = |list: &mut DrawList, width: f32, height: f32| {
+            let [left, right, top, bottom] = atlas.drawable_padding("window-empty").map(|p| p * s);
+            let x = scene.x + ((scene.width - width - left - right) / 2.0).round();
+            let y = scene.y + ((scene.height - height - top - bottom) / 2.0).round();
+            styles.get("defaultDialog").drawable("background").unwrap().draw(
+                list, Bounds::new(x, y, width + left + right, height + top + bottom), s, 1.0,
+            );
+            Bounds::new(x + left, y + bottom, width, height)
+        };
         for dialog in &mut self.dialogs {
             styles
                 .get("defaultDialog")
@@ -730,84 +793,90 @@ impl Menus {
                     }
                     list.pop_clip();
                 }
-                RemoteDialogKind::TextInput {
-                    title,
-                    message,
-                    text,
-                    allow_empty,
-                    cursor,
-                    selected,
-                    ..
-                } => {
-                    let panel = frame.center(432.0, 260.0);
-                    let field = Bounds::new(
-                        panel.x + 16.0 * s,
-                        panel.y + 90.0 * s,
-                        panel.width - 32.0 * s,
-                        50.0 * s,
+                RemoteDialogKind::TextInput { title, message, input, allow_empty, .. } => {
+                    let font = FontKind::Default;
+                    let title = bundle.resolve(title);
+                    let message = bundle.resolve(message);
+                    let title_height = metrics.wrapped_height(title, font, s, f32::INFINITY);
+                    let message_height = metrics.wrapped_height(message, font, s, f32::INFINITY);
+                    let message_width = metrics.width(message, font, s);
+                    let width = (400.0 * s).max(message_width) + 12.0 * s;
+                    let content = panel(
+                        list, width.max(metrics.width(title, font, s)),
+                        title_height + message_height + 144.0 * s,
                     );
+                    let cx = content.x + content.width / 2.0;
+                    let top = content.y + content.height;
                     list.color = rgba(0xffd37fff);
-                    list.text(
-                        bundle.resolve(title),
-                        [frame.width / 2.0, panel.y + panel.height],
-                        s,
-                        0.0,
-                        align::CENTER,
-                        FontKind::Default,
-                    );
-                    list.rect(
-                        field.x,
-                        panel.y + panel.height - 28.0 * s,
-                        field.width,
-                        4.0 * s,
-                    );
+                    list.text(title, [content.x, top - title_height / 2.0], s, 0.0, align::LEFT, font);
+                    list.rect(cx - 200.0 * s, top - title_height - 9.0 * s, 400.0 * s, 4.0 * s);
                     list.color = WHITE;
-                    list.text_wrapped(
-                        bundle.resolve(message),
-                        [frame.width / 2.0, panel.y + panel.height - 44.0 * s],
-                        field.width,
-                        s,
-                        align::CENTER | align::TOP,
-                        FontKind::Default,
+                    list.text(
+                        message, [cx - message_width / 2.0, content.y + 130.0 * s + message_height / 2.0],
+                        s, 0.0, align::LEFT, font,
                     );
-                    frame.field(list, field, text, true, true);
-                    let offset = metrics.width(&text[..*cursor], FontKind::Default, s);
-                    list.color = rgba(0xffd37fff);
-                    if *selected {
-                        list.color = rgba(0xffd37f55);
-                        list.rect(
-                            field.x + 8.0 * s,
-                            field.y + 6.0 * s,
-                            metrics.width(text, FontKind::Default, s),
-                            field.height - 12.0 * s,
-                        );
-                    } else {
-                        list.rect(
-                            field.x + 8.0 * s + offset,
-                            field.y + 6.0 * s,
-                            2.0 * s,
-                            field.height - 12.0 * s,
-                        );
-                    }
+                    input.prepare(metrics);
+                    let field = &mut input.field;
+                    field.scale = s;
+                    field.mobile = platform.mobile;
+                    field.style = TextFieldStyle::from_style(styles.get("defaultField"), atlas, s);
+                    field.set_bounds(
+                        Bounds::new(cx - 200.0 * s, content.y + 74.0 * s, 400.0 * s, 50.0 * s),
+                        metrics,
+                    );
+                    field.draw(list, metrics, 1.0);
                     for (id, label) in [(0, "@cancel"), (1, "@ok")] {
                         let b = Bounds::new(
-                            frame.width / 2.0 - 124.0 * s + id as f32 * 128.0 * s,
-                            panel.y + 12.0 * s,
+                            cx - 124.0 * s + id as f32 * 128.0 * s,
+                            content.y + 7.0 * s,
                             120.0 * s,
                             54.0 * s,
                         );
-                        let enabled = id == 0 || *allow_empty || !text.is_empty();
+                        let enabled = id == 0 || *allow_empty || !field.text_utf16().is_empty();
                         dialog.buttons.push((id, b, enabled));
                         frame.button(list, bundle, styles, id, b, label, enabled);
                     }
                 }
                 RemoteDialogKind::Confirm { message, .. } => {
-                    let panel = frame.center(500.0, 230.0);
-                    frame.label(list, bundle, message, panel);
-                    for (id, label) in [(0, "@cancel"), (1, "@ok")] {
-                        let b = frame.footer(id, 2);
-                        dialog.buttons.push((id, b, true));
-                        frame.button(list, bundle, styles, id, b, label, true);
+                    let font = FontKind::Default;
+                    let message = bundle.resolve(message);
+                    let title = bundle.resolve("@confirm");
+                    let title_height = metrics.line_height(font, s);
+                    let width = if platform.mobile { 400.0 } else { 500.0 } * s;
+                    let height = metrics.wrapped_height(message, font, s, width);
+                    let content = panel(
+                        list, (width + 14.0 * s).max(metrics.width(title, font, s)),
+                        title_height + height + 89.0 * s,
+                    );
+                    let cx = content.x + content.width / 2.0;
+                    let top = content.y + content.height;
+                    list.color = rgba(0xffd37fff);
+                    list.text(title, [cx, top - title_height / 2.0], s, 0.0, align::CENTER, font);
+                    list.rect(
+                        content.x + 4.0 * s, top - title_height - 7.0 * s,
+                        content.width - 8.0 * s, 3.0 * s,
+                    );
+                    list.color = WHITE;
+                    list.text_wrapped(
+                        message, [cx, content.y + 71.0 * s + height / 2.0],
+                        width, s, align::CENTER, font,
+                    );
+                    for (id, icon, label) in [(0, "cancel", "@cancel"), (1, "ok", "@ok")] {
+                        let button = Bounds::new(
+                            cx - 202.0 * s + id as f32 * 204.0 * s, content.y + 5.0 * s,
+                            200.0 * s, 54.0 * s,
+                        );
+                        dialog.buttons.push((id, button, true));
+                        frame.button(list, bundle, styles, id, button, "", true);
+                        let label = bundle.resolve(label);
+                        let icon = icon_code(icon).unwrap();
+                        let icon_width = atlas.glyph_min_size(icon, FontKind::Icon);
+                        let x = button.x + button.width / 2.0;
+                        let y = button.y + button.height / 2.0;
+                        super::icon_draw::centered(
+                            list, icon, [x - metrics.width(label, font, s) / 2.0 - 2.0 * s, y],
+                        );
+                        list.text(label, [x + icon_width / 2.0 + 2.0 * s, y], s, 0.0, align::CENTER, font);
                     }
                 }
             }

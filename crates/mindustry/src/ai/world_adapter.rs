@@ -5,14 +5,18 @@ use super::pathfinder::{EnemyCoreField, EnemyTarget};
 use super::{ControlPathfinder, Flowfield, PathCost, PathTileProperties, PathWorld, Pathfinder};
 use crate::{
     ContentId, TeamId,
-    core::World,
-    game::{GameState, Rules, building_events::SourceTileRef},
-    world::{Building, Tile, meta::BlockFlag},
+    core::{Logic, World},
+    game::{GameState, Rules, Team, building_events::SourceTileRef},
+    world::{
+        Building, Tile,
+        blocks::defense::runtime::DefenseRuntime,
+        meta::{BlockFlag, BlockStatus},
+    },
 };
 use std::collections::BTreeMap;
 
-/// A view into the game's real world. Status damage and polymorphic building
-/// solidity are supplied by the content/building runtime, not approximated.
+/// A view into the game's real world. The callback supplies the in-progress
+/// state of a detached building, e.g. the new state of a door being toggled.
 pub struct WorldPathAdapter<'a> {
     pub world: &'a World,
     pub rules: &'a Rules,
@@ -34,30 +38,40 @@ impl WorldPathAdapter<'_> {
         let block = self.world.resolve_block(&tile.block);
         let floor = self.world.floor(&tile.floor).unwrap();
         let floor_block = self.world.resolve_block(&tile.floor);
-        let building = tile.build.as_ref().map(|reference| {
+        let (building, building_solid) = if let Some(reference) = &tile.build {
             if let Some(building) = detached.filter(|building| building.reference == *reference) {
-                building
+                (Some(building), (self.building_solid)(building))
+            } else if let Some(building) = self
+                .world
+                .buildings
+                .get(&reference.id())
+                .filter(|building| building.reference == *reference)
+            {
+                (Some(building), self.world.building_solid(building))
             } else {
-                self.world
-                    .buildings
-                    .get(&reference.id())
-                    .filter(|building| building.reference == *reference)
-                    .unwrap_or_else(|| &self.world.retired_buildings[&reference.object_id()].build)
+                let payload = &self.world.retired_buildings[&reference.object_id()];
+                let solid = if let Some(state) = &payload.construction {
+                    state.check_solid(&self.world.blocks)
+                } else {
+                    DefenseRuntime::check_solid_state(
+                        payload.defense.as_ref().and_then(|state| state.defense.as_ref()),
+                    )
+                    .unwrap_or_else(|| payload.build.check_solid())
+                };
+                (Some(&payload.build), solid)
             }
-        });
+        } else {
+            (None, false)
+        };
         PathTileProperties {
-            solid: tile.solid(
-                block,
-                floor_block,
-                building.is_some_and(self.building_solid),
-            ),
+            solid: tile.solid(block, floor_block, building_solid),
             block_solid: block.solid,
             floor_liquid: floor.is_liquid,
             leg_solid: tile.leg_solid(block, floor_block),
             deep: block.is_air() && floor.is_deep(),
             damages: floor.damages(self.status_damage),
             team_passable: block.team_passable,
-            core: block.flags.contains(&BlockFlag::Core),
+            core: block.subclass.as_deref() == Some("CoreBlock"),
             building_health: building.map(|build| build.health),
             team: building.map_or(0, |build| build.team),
         }
@@ -101,10 +115,11 @@ impl WorldPathAdapter<'_> {
                 .into_iter()
                 .map(|id| {
                     let building = &self.world.buildings[&id];
+                    let items_any = building.items.as_ref().is_some_and(|items| items.any());
                     EnemyTarget {
                         position: building.tile_x() + building.tile_y() * self.world.tiles.width,
-                        items_any: building.items.as_ref().is_some_and(|items| items.any()),
-                        no_input: no_input(building),
+                        items_any,
+                        no_input: flag != BlockFlag::Core && !items_any && no_input(building),
                         targetable: self.world.resolve_block(&building.block).targetable,
                     }
                 })
@@ -207,6 +222,61 @@ pub struct WorldPathfinder {
     core_fields: BTreeMap<(TeamId, PathCost), EnemyCoreField>,
     tile_changes: i32,
     floor_changes: i32,
+}
+
+impl Logic {
+    /// Pathfinder's WorldLoadEvent completes the first wave paths before the
+    /// first unit update, including naval paths on maps with a liquid spawn.
+    pub(crate) fn preload_wave_paths(&mut self) {
+        let team = self.state.rules.wave_team;
+        if self.network_client
+            || !Team::get(team.into()).needs_flow_field(&self.state.rules, self.state.is_campaign())
+        {
+            return;
+        }
+        let world = &self.world;
+        let mut naval = false;
+        let positions: Vec<_> = self
+            .spawner
+            .get_spawns()
+            .iter()
+            .map(|&pos| {
+                let tile = world.tile_at(pos).unwrap();
+                naval |= world.floor(&tile.floor).unwrap().is_liquid;
+                tile.array(world.width()) as i32
+            })
+            .collect();
+        let adapter = WorldPathAdapter {
+            world,
+            rules: &self.state.rules,
+            status_damage: &|id| self.units.status_effects[id as usize].damage,
+            building_solid: &Building::check_solid,
+        };
+        let now = super::types::simulation_time_ms(self.state.tick);
+        for cost in [PathCost::Ground, PathCost::Naval] {
+            if cost == PathCost::Naval && !naval {
+                continue;
+            }
+            self.pathfinder.ensure_core_field(
+                &adapter,
+                &self.state,
+                &positions,
+                team,
+                cost,
+                now,
+                |building| {
+                    super::types::building_status(
+                        world,
+                        &self.units,
+                        &self.combat,
+                        building,
+                        &self.state,
+                    ) == BlockStatus::NoInput
+                },
+            );
+        }
+        self.pathfinder.pathfinder.update(None);
+    }
 }
 
 impl WorldPathfinder {

@@ -51,8 +51,21 @@ impl PlayerGroup {
             })
             .collect()
     }
+    /// Read the live Seq slot, including swaps made by earlier event callbacks.
+    pub fn handle_at(&self, index: usize) -> EntityHandle {
+        match self.group.index(index) {
+            SyncEntity::Player(handle) => handle,
+            _ => unreachable!(),
+        }
+    }
     pub fn contains(&self, id: EntityId) -> bool {
         self.group.get_by_id(id).is_some()
+    }
+    pub fn get_by_id(&self, id: EntityId) -> Option<EntityHandle> {
+        self.group.get_by_id(id).map(|entity| match entity {
+            SyncEntity::Player(handle) => handle,
+            _ => unreachable!(),
+        })
     }
     pub fn is_empty(&self) -> bool {
         self.group.is_empty()

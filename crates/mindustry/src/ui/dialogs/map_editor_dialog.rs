@@ -1,18 +1,19 @@
 // Source: core/src/mindustry/editor/MapEditorDialog.java
 // Source: core/src/mindustry/editor/MapView.java
 mod block_selection;
+mod map_view;
 
 use super::{
     color_picker::ColorPicker,
     map_generate_dialog::{GenerateCommand, MapGenerateDialog, button},
 };
 use crate::{
-    arc::math::Mat,
+    arc::math::Vec2,
     content::{Blocks, ContentRegistry},
     core::World,
     core::runtime_context::UnitFrameContext,
     ctype::ContentRef,
-    editor::{EditorTool, MapEditor, editor_tool::line_tiles},
+    editor::{EditorTool, MapEditor, editor_renderer::EditorRenderer, editor_tool::{line_end, line_tiles}},
     entities::{CombatWorld, UnitCombatAccess},
     game::{Rules, State},
     graphics::draw::{DrawList, FontKind, align},
@@ -21,10 +22,8 @@ use crate::{
         Bundle, Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE, rgba},
         fonts::icon_code,
-        grid_image::GridImage,
         menu_builder::MenuAssetSource,
     },
-    world::blocks::environment::EnvironmentBlock,
 };
 use block_selection::BlockSelection;
 
@@ -79,6 +78,7 @@ enum Hit {
 pub struct MapEditorDialog {
     pub shown: bool,
     pub editor: MapEditor,
+    pub renderer: EditorRenderer,
     pub generate: MapGenerateDialog,
     pub sector_generate: crate::editor::sector_generate_dialog::SectorGenerateDialog,
     pub map_load: crate::editor::map_load_dialog::MapLoadDialog,
@@ -110,6 +110,7 @@ pub struct MapEditorDialog {
     last_saved_rules: Option<Rules>,
     start: (i32, i32),
     last: (i32, i32),
+    brush_polygons: [Vec<Vec2>; MapEditor::BRUSH_SIZES.len()],
     selection: BlockSelection,
     color_block: Option<ContentRef>,
 }
@@ -118,6 +119,7 @@ impl MapEditorDialog {
         Self {
             shown: false,
             editor: MapEditor::new(stone),
+            renderer: EditorRenderer::default(),
             generate: MapGenerateDialog::default(),
             sector_generate: crate::editor::sector_generate_dialog::SectorGenerateDialog::default(),
             map_load: crate::editor::map_load_dialog::MapLoadDialog::default(),
@@ -149,6 +151,7 @@ impl MapEditorDialog {
             last_saved_rules: None,
             start: (0, 0),
             last: (0, 0),
+            brush_polygons: MapEditor::BRUSH_SIZES.map(map_view::brush_polygon),
             selection: BlockSelection::new(),
             color_block: None,
         }
@@ -225,7 +228,6 @@ impl MapEditorDialog {
     }
     pub fn center(&mut self) {
         self.offset = [0.0; 2];
-        self.zoom = 1.0;
     }
     /// MapView.act temporarily selects the eyedropper while Shift/Alt is held.
     /// Its release is independent of the right-button eraser's touchUp.
@@ -246,6 +248,10 @@ impl MapEditorDialog {
     }
     pub fn hide_completed(&mut self) {
         self.set_pick_shortcut(false);
+        self.end_temporary_tool();
+        self.drawing = false;
+        self.pressed = None;
+        self.renderer = EditorRenderer::default();
         self.selection.unfocus();
         self.editor.clear_op();
         self.shown = false;
@@ -640,24 +646,30 @@ impl MapEditorDialog {
                             )?;
                         }
                     }
-                    self.last = next;
+                    self.last = if self.tool == EditorTool::Line {
+                        line_end(self.start, next, self.mode)
+                    } else {
+                        next
+                    };
                 }
-            }
-            UiInput::Scroll { amount } => {
-                self.zoom = (self.zoom + amount / 10.0 * self.zoom).clamp(0.2, 20.0);
             }
             UiInput::KeyEscape => {
                 self.menu_shown = !self.menu_shown;
             }
-            UiInput::PointerRightDown => {
+            UiInput::PointerRightDown | UiInput::PointerMiddleDown => {
                 if !self.menu_shown
+                    && self.last_tool.is_none()
                     && self
                         .view_bounds()
                         .contains(self.pointer[0], self.pointer[1])
                     && self.hit().is_none()
                 {
                     self.last_tool = Some((self.tool, self.mode));
-                    self.tool = EditorTool::Eraser;
+                    self.tool = if matches!(event, UiInput::PointerMiddleDown) {
+                        EditorTool::Zoom
+                    } else {
+                        EditorTool::Eraser
+                    };
                     self.mode = -1;
                     return self.input(UiInput::PointerDown, world, combat, access, frame);
                 }
@@ -694,12 +706,8 @@ impl MapEditorDialog {
                 }
             }
             UiInput::PointerRightUp => {
-                if let Some((tool, mode)) = self.last_tool.take() {
-                    self.drawing = false;
-                    self.editor.flush_op();
-                    self.tool = tool;
-                    self.mode = mode;
-                    self.pressed = None;
+                if self.tool == EditorTool::Eraser {
+                    self.end_temporary_tool();
                 }
             }
             UiInput::PointerUp => {
@@ -789,112 +797,7 @@ impl MapEditorDialog {
     ) {
         list.color = rgba(0x000000ff);
         list.rect(0.0, 0.0, self.width, self.height);
-        if world.width() != 0 && world.height() != 0 {
-            let bounds = self.map_bounds(world);
-            let unit = bounds.width / world.width() as f32;
-            let mut tile_transform = Mat::new();
-            let scl = unit / crate::world::TILE_SIZE;
-            tile_transform.set_affine(
-                scl,
-                0.0,
-                bounds.x + unit / 2.0,
-                0.0,
-                scl,
-                bounds.y + unit / 2.0,
-            );
-            list.push_clip(self.view_bounds().rect());
-            let air = world.block_ref(Blocks::AIR);
-            for tile in &world.tiles {
-                let x = bounds.x + (tile.x as f32 + 0.5) * unit;
-                let y = bounds.y + (tile.y as f32 + 0.5) * unit;
-                if self.editor.show_floor {
-                    for reference in [&tile.floor, &tile.overlay] {
-                        if reference == &air {
-                            continue;
-                        }
-                        // Glyph overlays use the tile's data, not the palette icon.
-                        if reference == &tile.overlay {
-                            let definition =
-                                &world.environment.definitions.get(&reference.object_id());
-                            match definition.map(|value| value.borrow()).as_deref() {
-                                Some(EnvironmentBlock::CharacterOverlay(overlay)) => {
-                                    list.push_transform(tile_transform);
-                                    overlay.draw_base(tile, assets, list);
-                                    list.pop_transform();
-                                    continue;
-                                }
-                                Some(EnvironmentBlock::RuneOverlay(overlay)) => {
-                                    list.push_transform(tile_transform);
-                                    overlay.draw_base(
-                                        world.resolve_block(reference),
-                                        tile,
-                                        assets,
-                                        list,
-                                    );
-                                    list.pop_transform();
-                                    continue;
-                                }
-                                _ => {}
-                            }
-                        }
-                        list.color = world
-                            .environment
-                            .minimap_color(tile, reference)
-                            .map_or(WHITE, |color| rgba(color as u32));
-                        if let Some(icon) = &world.resolve_block(reference).content.full_icon {
-                            list.sprite(&icon.name, x, y, unit, unit, 0.0);
-                        }
-                    }
-                }
-                let block = world.resolve_block(&tile.block);
-                if tile.block == air
-                    || (block.synthetic() && !self.editor.show_buildings)
-                    || (!block.synthetic() && !self.editor.show_terrain)
-                {
-                    continue;
-                }
-                let building = world.build(tile.x as i32, tile.y as i32);
-                if building.is_some_and(|build| build.tile != tile.pos()) {
-                    continue;
-                }
-                let offset = block.offset / crate::world::TILE_SIZE * unit;
-                list.color = world
-                    .environment
-                    .minimap_color(tile, &tile.block)
-                    .map_or(WHITE, |color| rgba(color as u32));
-                if let Some(icon) = &block.content.full_icon {
-                    let rotation = if block.rotate {
-                        building.map_or(0.0, |build| build.rotation as f32 * 90.0)
-                    } else {
-                        0.0
-                    };
-                    list.sprite(
-                        &icon.name,
-                        x + offset,
-                        y + offset,
-                        block.size as f32 * unit,
-                        block.size as f32 * unit,
-                        rotation,
-                    );
-                }
-                if let Some(build) = building {
-                    list.color = crate::game::Team::get(build.team as i32).color;
-                    list.sprite(
-                        "block-border",
-                        x + offset,
-                        y + offset,
-                        block.size as f32 * unit,
-                        block.size as f32 * unit,
-                        0.0,
-                    );
-                }
-            }
-            if self.grid {
-                list.color = rgba(0xffffff55);
-                GridImage::new(world.width(), world.height()).draw(list, bounds);
-            }
-            list.pop_clip();
-        }
+        self.draw_map_view(list, world, assets);
         if self.menu_shown {
             styles
                 .get("defaultDialog")

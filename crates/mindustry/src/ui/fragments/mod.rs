@@ -4,11 +4,14 @@ pub mod building_bars;
 pub mod building_consumption;
 pub mod building_flow_view;
 pub mod chat_fragment;
+pub mod console_fragment;
+pub mod hints_fragment;
 pub mod hud_fragment;
 pub mod loading_fragment;
 pub mod menu_fragment;
 pub mod minimap_fragment;
 pub mod placement_fragment;
+pub mod plan_config_fragment;
 pub mod player_list_fragment;
 
 pub mod placement_flow;

@@ -3,16 +3,29 @@
 // Source: core/src/mindustry/entities/Units.java
 // Source: core/src/mindustry/ui/fragments/ConsoleFragment.java
 use super::{
-    GameHost, HostError, HostHandle, HostReference, HostValue, ItemModule, number_arg,
+    EntityHandle, GameHost, HostError, HostHandle, HostReference, HostValue, ItemModule, number_arg,
 };
 use crate::{
-    ContentId, arc::math::geom::Rect, ctype::ContentType, entities::UnitRef, game::Team,
+    ContentId,
+    arc::math::geom::Rect,
+    ctype::ContentType,
+    entities::UnitRef,
+    game::Team,
     world::{BuildingRef, TileRef},
 };
 
 impl HostHandle {
+    pub(super) fn player(&self) -> Result<&EntityHandle, HostError> {
+        match &self.reference {
+            Some(HostReference::Player(player)) => Ok(player),
+            _ => Err(HostError::new("Expected Player")),
+        }
+    }
+
     pub(super) fn team(&self) -> Result<&'static Team, HostError> {
-        let id = self.key().strip_prefix("team:")
+        let id = self
+            .key()
+            .strip_prefix("team:")
             .and_then(|id| id.parse::<u8>().ok())
             .ok_or_else(|| HostError::new("Expected Team"))?;
         Ok(Team::get(id.into()))
@@ -48,14 +61,25 @@ impl HostHandle {
 }
 
 impl GameHost<'_> {
+    pub(super) fn player_value(player: &EntityHandle) -> HostValue {
+        HostHandle::new(
+            "mindustry.gen.Player",
+            format!("player:{}", player.allocation_id()),
+        )
+        .retaining(HostReference::Player(player.clone()))
+    }
+
     pub(super) fn unit_value(unit: &UnitRef) -> HostValue {
         HostHandle::new("mindustry.gen.Unit", format!("unit:{}", unit.object_id()))
             .retaining(HostReference::Unit(unit.clone()))
     }
 
     pub(super) fn building_value(building: &BuildingRef) -> HostValue {
-        HostHandle::new("mindustry.world.Building", format!("building:{}", building.object_id()))
-            .retaining(HostReference::Building(building.clone()))
+        HostHandle::new(
+            "mindustry.world.Building",
+            format!("building:{}", building.object_id()),
+        )
+        .retaining(HostReference::Building(building.clone()))
     }
 
     pub(super) fn tile_value(tile: TileRef) -> HostValue {
@@ -64,12 +88,17 @@ impl GameHost<'_> {
     }
 
     pub(super) fn items_value(items: &ItemModule) -> HostValue {
-        HostHandle::new("mindustry.world.modules.ItemModule", format!("items:{}", items.allocation_id()))
-            .retaining(HostReference::Items(items.share()))
+        HostHandle::new(
+            "mindustry.world.modules.ItemModule",
+            format!("items:{}", items.allocation_id()),
+        )
+        .retaining(HostReference::Items(items.share()))
     }
 
     pub(super) fn empty_items(&self) -> &ItemModule {
-        self.event_hub.empty_items.get_or_init(|| ItemModule::new(self.logic.world.item_count))
+        self.event_hub
+            .empty_items
+            .get_or_init(|| ItemModule::new(self.logic.world.item_count))
     }
 
     pub(super) fn team_method(
@@ -84,20 +113,34 @@ impl GameHost<'_> {
         let campaign = state.is_campaign();
         Ok(match (name, args) {
             ("items", []) => Self::items_value(team.items(
-                teams, &self.logic.world, self.empty_items(), &self.logic.units,
+                teams,
+                &self.logic.world,
+                self.empty_items(),
+                &self.logic.units,
             )),
-            ("core", []) => teams.cores(team.id).first().map_or(HostValue::Null, Self::building_value),
+            ("core", []) => teams
+                .cores(team.id)
+                .first()
+                .map_or(HostValue::Null, Self::building_value),
             ("active", []) => HostValue::Bool(team.active(teams, rules)),
             ("isAlive", []) => HostValue::Bool(team.is_alive(teams)),
             ("isAI", []) => HostValue::Bool(team.is_ai(rules, campaign)),
             ("isOnlyAI", []) => HostValue::Bool(team.is_only_ai(
-                rules, campaign, teams.get(team.id).map_or(0, |data| data.players.len()),
+                rules,
+                campaign,
+                teams.get(team.id).map_or(0, |data| data.players.len()),
             )),
             ("needsFlowField", []) => HostValue::Bool(team.needs_flow_field(rules, campaign)),
-            ("activateUnitFactories", []) => HostValue::Bool(team.activate_unit_factories(rules, state.tick)),
+            ("activateUnitFactories", []) => {
+                HostValue::Bool(team.activate_unit_factories(rules, state.tick))
+            }
             ("localized", []) => HostValue::String(team.localized(self.bundle).to_owned()),
-            ("coloredName", []) => HostValue::String(team.colored_name(team.localized(self.bundle))),
-            ("compareTo", [other]) => HostValue::Number((team.id.cmp(&Self::team(other.clone())?) as i8).into()),
+            ("coloredName", []) => {
+                HostValue::String(team.colored_name(team.localized(self.bundle)))
+            }
+            ("compareTo", [other]) => {
+                HostValue::Number((team.id.cmp(&Self::team(other.clone())?) as i8).into())
+            }
             ("toString", []) => HostValue::String(team.name.clone()),
             _ => return Err(HostError::new(format!("No matching Team method '{name}'"))),
         })
@@ -135,12 +178,18 @@ impl GameHost<'_> {
             ("get", [value]) => return Ok(HostValue::Number(items.get(item_id(value)?).into())),
             ("has", [value]) => return Ok(HostValue::Bool(items.has(item_id(value)?))),
             ("has", [value, HostValue::Number(amount)]) => {
-                return Ok(HostValue::Bool(items.has_amount(item_id(value)?, *amount as i32)));
+                return Ok(HostValue::Bool(
+                    items.has_amount(item_id(value)?, *amount as i32),
+                ));
             }
             ("getFlowRate", [value]) => {
-                return Ok(HostValue::Number(items.get_flow_rate(item_id(value)?).into()));
+                return Ok(HostValue::Number(
+                    items.get_flow_rate(item_id(value)?).into(),
+                ));
             }
-            ("hasFlowItem", [value]) => return Ok(HostValue::Bool(items.has_flow_item(item_id(value)?))),
+            ("hasFlowItem", [value]) => {
+                return Ok(HostValue::Bool(items.has_flow_item(item_id(value)?)));
+            }
             ("stopFlow", []) => items.stop_flow(),
             ("undoFlow", [value]) => items.undo_flow(item_id(value)?),
             ("add", [HostValue::Object(other)]) => items.add_module(other.items()?),
@@ -161,9 +210,16 @@ impl GameHost<'_> {
                     let name = &self.logic.world.items[id as usize].name;
                     entries.push(format!("{name}:{amount}"));
                 });
-                return Ok(HostValue::String(format!("ItemModule{{{}}}", entries.join(","))));
+                return Ok(HostValue::String(format!(
+                    "ItemModule{{{}}}",
+                    entries.join(",")
+                )));
             }
-            _ => return Err(HostError::new(format!("No matching ItemModule method '{name}'"))),
+            _ => {
+                return Err(HostError::new(format!(
+                    "No matching ItemModule method '{name}'"
+                )));
+            }
         }
         Ok(HostValue::Undefined)
     }
@@ -207,8 +263,11 @@ impl GameHost<'_> {
                 };
                 let unit = units.resolve_ref(world, handle.unit()?, None);
                 let def = units.unit_type(unit.type_id);
-                if unit.team == DERELICT || !def.targetable(unit.has_payload())
-                    || team.is_some_and(|team| crate::io::network_io::unit_in_fog_to(self.logic, unit, team))
+                if unit.team == DERELICT
+                    || !def.targetable(unit.has_payload())
+                    || team.is_some_and(|team| {
+                        crate::io::network_io::unit_in_fog_to(self.logic, unit, team)
+                    })
                 {
                     return Ok(HostValue::Null);
                 }

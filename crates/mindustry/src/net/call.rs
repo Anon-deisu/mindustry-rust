@@ -7,7 +7,7 @@
 // Source: core/src/mindustry/world/blocks/defense/AutoDoor.java
 // Source: core/src/mindustry/world/blocks/storage/CoreBlock.java
 // Source: core/src/mindustry/core/NetClient.java
-use super::{Net, rpc::RpcPacket, rpc_schema::RpcId};
+use super::{Net, arc_net_provider::ConnectionId, rpc::RpcPacket, rpc_schema::RpcId};
 use crate::{ContentId, EntityId, TeamId, TilePosition, io::type_io};
 use std::io;
 
@@ -224,6 +224,33 @@ pub fn send_message(
             type_io::write_string(out, Some(message))
         })
     })
+}
+
+// Source: core/src/mindustry/entities/comp/PlayerComp.java:sendMessage
+/// Player.sendMessage(text) targets one remote connection and carries null
+/// unformatted text and sender, unlike the broadcast overload above.
+pub fn send_player_message(net: &mut Net, connection: ConnectionId, text: &str) -> io::Result<()> {
+    send_player_chat(net, connection, text, None, None)
+}
+
+pub fn send_player_chat(
+    net: &mut Net,
+    connection: ConnectionId,
+    text: &str,
+    unformatted: Option<&str>,
+    sender: Option<EntityId>,
+) -> io::Result<()> {
+    if net.transmits(RpcId::SendMessage2) {
+        net.send_rpc_to(
+            connection,
+            &RpcPacket::new(RpcId::SendMessage2, |out| {
+                type_io::write_string(out, Some(text))?;
+                type_io::write_string(out, unformatted)?;
+                out.write_i32(sender.unwrap_or(-1))
+            })?,
+        )?;
+    }
+    Ok(())
 }
 
 // Source: core/src/mindustry/entities/Units.java

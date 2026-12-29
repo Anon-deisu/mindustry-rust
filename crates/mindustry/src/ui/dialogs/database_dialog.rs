@@ -1,6 +1,9 @@
 // Source: core/src/mindustry/ui/dialogs/DatabaseDialog.java
 //! Ordered database presentation. Block rows retain their original content references.
-use super::{database_context::DatabaseContext, network_widgets::DialogFrame};
+use super::{
+    database_context::DatabaseContext, network_widgets::DialogFrame,
+    settings_menu_dialog::SettingsScroll,
+};
 use crate::{
     arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldStyle},
     ctype::{ContentValue, UnlockableContent},
@@ -46,7 +49,7 @@ pub struct DatabaseDialog {
     tab: Option<ContentValue>,
     sorted_contents: Vec<Category>,
     rows: Vec<Row>,
-    scroll: f32,
+    scroll: SettingsScroll,
     pressed: Option<Hit>,
     brightness: HashMap<ContentValue, f32>,
     rebuild_pending: bool,
@@ -63,7 +66,7 @@ impl Default for DatabaseDialog {
             tab: None,
             sorted_contents: Vec::new(),
             rows: Vec::new(),
-            scroll: 0.0,
+            scroll: SettingsScroll::default(),
             pressed: None,
             brightness: HashMap::new(),
             rebuild_pending: false,
@@ -149,6 +152,7 @@ impl DatabaseDialog {
     }
     fn rebuild(&mut self, context: &DatabaseContext<'_>) {
         self.rebuild_pending = false;
+        self.pressed = None;
         self.rows.clear();
         self.brightness.clear();
         let text = self.search_text.to_lowercase();
@@ -195,20 +199,29 @@ impl DatabaseDialog {
                 self.rows.extend(rows);
             }
         }
-        self.clamp_scroll();
+        self.scroll.resize(self.pane(), self.content_height());
     }
     fn cols(&self) -> usize {
         ((self.frame.width - 30.0 * self.frame.scale) / (44.0 * self.frame.scale)).clamp(1.0, 22.0)
             as usize
     }
     fn pane(&self) -> Bounds {
-        let width = (self.cols() as f32 * 38.0 + 50.0) * self.frame.scale;
+        let height = self.frame.height - 194.0 * self.frame.scale;
+        let bar = if self.content_height() > height { SettingsScroll::WIDTH } else { 0.0 };
+        let width = ((self.cols() as f32 * 38.0 + 50.0 + bar) * self.frame.scale).min(self.frame.width);
         Bounds::new(
             (self.frame.width - width) / 2.0,
             82.0 * self.frame.scale,
             width,
-            self.frame.height - 194.0 * self.frame.scale,
+            height,
         )
+    }
+    fn viewport(&self) -> Bounds {
+        let pane = self.pane();
+        Bounds {
+            width: SettingsScroll::content_width(pane, self.content_height(), self.frame.scale),
+            ..pane
+        }
     }
     fn search_bounds(&self) -> Bounds {
         let pane = self.pane();
@@ -238,26 +251,19 @@ impl DatabaseDialog {
                 .sum::<f32>()
             + 20.0 * self.frame.scale
     }
-    fn clamp_scroll(&mut self) {
-        self.scroll = self
-            .scroll
-            .clamp(0.0, (self.content_height() - self.pane().height).max(0.0));
-    }
-    fn tab_bounds(&self, index: usize) -> Bounds {
-        let pane = self.pane();
+    fn tab_bounds(&self, pane: Bounds, index: usize, top: f32) -> Bounds {
         let count = self.all_tabs.as_ref().unwrap().len();
         let cols = count.min(10);
         Bounds::new(
             pane.x
                 + (pane.width - cols as f32 * 50.0 * self.frame.scale) / 2.0
                 + (index % 10) as f32 * 50.0 * self.frame.scale,
-            pane.y + pane.height + self.scroll - (index / 10 + 1) as f32 * 50.0 * self.frame.scale,
+            top - (index / 10 + 1) as f32 * 50.0 * self.frame.scale,
             50.0 * self.frame.scale,
             50.0 * self.frame.scale,
         )
     }
-    fn content_bounds(&self, index: usize, top: f32) -> Bounds {
-        let pane = self.pane();
+    fn content_bounds(&self, pane: Bounds, index: usize, top: f32) -> Bounds {
         Bounds::new(
             pane.x
                 + 20.0 * self.frame.scale
@@ -276,20 +282,21 @@ impl DatabaseDialog {
         if self.frame.footer(0, 1).contains(x, y) {
             return Some(Hit::Close);
         }
-        if !self.pane().contains(x, y) {
+        let pane = self.viewport();
+        if !pane.contains(x, y) {
             return None;
         }
+        let mut top = pane.y + pane.height + self.scroll.offset(pane, self.content_height());
         for (index, value) in self.all_tabs.as_ref().unwrap().iter().enumerate() {
-            if self.tab_bounds(index).contains(x, y) {
+            if self.tab_bounds(pane, index, top).contains(x, y) {
                 return Some(Hit::Tab(value.clone()));
             }
         }
-        let pane = self.pane();
-        let mut top = pane.y + pane.height + self.scroll - self.tabs_height();
+        top -= self.tabs_height();
         for row in &self.rows {
             if let Row::Contents(keys) = row {
                 for (index, value) in keys.iter().enumerate() {
-                    if self.content_bounds(index, top).contains(x, y) {
+                    if self.content_bounds(pane, index, top).contains(x, y) {
                         return Some(Hit::Content(value.clone()));
                     }
                 }
@@ -340,18 +347,27 @@ impl DatabaseDialog {
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
             self.rebuild(context);
         }
+        let pane = self.pane();
+        let content = self.content_height();
         match event {
-            UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
+            UiInput::PointerMoved { x, y } => {
+                if self.scroll.drag(self.frame.pointer, [x, y], pane, content, self.frame.scale) {
+                    self.pressed = None;
+                }
+                self.frame.pointer = [x, y];
+            }
             UiInput::KeyEscape => {
+                self.scroll.release();
                 self.shown = false;
                 self.search.set_focused(false);
             }
-            UiInput::Scroll { amount } => {
-                self.scroll += amount * 40.0 * self.frame.scale;
-                self.clamp_scroll();
-            }
+            UiInput::Scroll { amount } => self.scroll.wheel(amount, pane, content),
             UiInput::PointerDown => {
-                self.pressed = self.hit();
+                self.pressed = if self.scroll.press(self.frame.pointer, pane, content, self.frame.scale) {
+                    None
+                } else {
+                    self.hit()
+                };
                 if !self
                     .search_bounds()
                     .contains(self.frame.pointer[0], self.frame.pointer[1])
@@ -360,6 +376,7 @@ impl DatabaseDialog {
                 }
             }
             UiInput::PointerUp => {
+                self.scroll.release();
                 let pressed = self.pressed.take();
                 if pressed == self.hit() {
                     match pressed {
@@ -428,14 +445,18 @@ impl DatabaseDialog {
             icon_code("zoom").unwrap(),
             [field.x - 24.0 * s, field.y + field.height / 2.0],
         );
-        self.clamp_scroll();
-        let pane = self.pane();
+        let pane = self.viewport();
+        let content = self.content_height();
+        let mut top = pane.y + pane.height + self.scroll.offset(pane, content);
         list.push_clip(pane.rect());
         let mut tooltip = None;
         for (index, value) in self.all_tabs.as_ref().unwrap().iter().enumerate() {
-            let b = self.tab_bounds(index);
-            let over = b.contains(self.frame.pointer[0], self.frame.pointer[1]);
-            let state = if self.tab.as_ref() == Some(value) {
+            let b = self.tab_bounds(pane, index, top);
+            let [x, y] = self.frame.pointer;
+            let over = pane.contains(x, y) && b.contains(x, y);
+            let state = if matches!(&self.pressed, Some(Hit::Tab(key)) if key == value) {
+                "down"
+            } else if self.tab.as_ref() == Some(value) {
                 "checked"
             } else if over {
                 "over"
@@ -472,9 +493,9 @@ impl DatabaseDialog {
                 crate::ui::icon_draw::centered_font(list, glyph, font, center);
             } else {
                 list.color = WHITE;
-                Self::draw_unlockable_icon(list, context.content_value(value), b);
+                Self::draw_unlockable_icon(list, &context.content_value(value), b);
             }
-            if over && pane.contains(self.frame.pointer[0], self.frame.pointer[1]) {
+            if over {
                 tooltip = Some(if value == &ContentValue::Other(context.sun()) {
                     bundle.resolve("@all").to_owned()
                 } else {
@@ -482,7 +503,7 @@ impl DatabaseDialog {
                 });
             }
         }
-        let mut top = pane.y + pane.height + self.scroll - self.tabs_height();
+        top -= self.tabs_height();
         let hovered = self.hit();
         for row in &self.rows {
             match row {
@@ -525,7 +546,7 @@ impl DatabaseDialog {
                 }
                 Row::Contents(keys) => {
                     for (index, value) in keys.iter().enumerate() {
-                        let b = self.content_bounds(index, top);
+                        let b = self.content_bounds(pane, index, top);
                         let unlocked = context.unlocked_value(value);
                         let over =
                             matches!(&hovered, Some(Hit::Content(hovered)) if hovered == value);
@@ -594,6 +615,7 @@ impl DatabaseDialog {
             );
         }
         list.pop_clip();
+        self.scroll.draw(list, styles, self.pane(), content, s);
         if let Some(text) = tooltip {
             let width = metrics.width(&text, FontKind::Default, s) + 20.0 * s;
             let height = metrics.wrapped_height(&text, FontKind::Default, s, width) + 12.0 * s;
@@ -623,7 +645,7 @@ impl DatabaseDialog {
         value: &ContentValue,
         b: Bounds,
     ) {
-        Self::draw_unlockable_icon(list, context.content_value(value), b);
+        Self::draw_unlockable_icon(list, &context.content_value(value), b);
     }
 
     fn draw_unlockable_icon(list: &mut DrawList, content: &UnlockableContent, b: Bounds) {

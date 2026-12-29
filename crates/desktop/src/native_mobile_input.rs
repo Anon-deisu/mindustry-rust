@@ -213,7 +213,7 @@ impl Application {
         event: &UiInput,
         event_loop: &ActiveEventLoop,
     ) -> bool {
-        if !self.logic.state.is_game() || self.ui.has_dialog() {
+        if self.ui.has_dialog() {
             return false;
         }
         match event {
@@ -246,6 +246,14 @@ impl Application {
         ) {
             self.leave_native_tooltips();
             return;
+        }
+        if self.ui.wave_info.shown {
+            self.ui.wave_info.touch_graph(
+                touch.id,
+                native_touch_phase(touch.phase),
+                point,
+                Time::nanos() as u64,
+            );
         }
         self.sync_mobile_touch_focus();
         let primary = self.input.pointer;

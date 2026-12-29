@@ -90,6 +90,7 @@ impl Inspection {
                         "shift" => KeyCode::ShiftLeft,
                         "ctrl" => KeyCode::ControlLeft,
                         "escape" => KeyCode::Escape,
+                        "f8" => KeyCode::F8,
                         "enter" => KeyCode::Enter,
                         _ => return Err(format!("Unknown inspection key {}", words[2]).into()),
                     },

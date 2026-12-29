@@ -33,7 +33,7 @@ pub enum UnitEvent {
     Killed(EntityId),
     Destroyed(EntityId),
     StatisticsDestroyed {
-        unit: EntityId,
+        unit: crate::entities::unit_ref::UnitRef,
         team: TeamId,
         type_id: ContentId,
     },

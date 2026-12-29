@@ -160,8 +160,9 @@ pub fn write_player_sync(
     )
 }
 
-/// Player.readSync: consumes local-only fields without replacing local state,
-/// records interpolation targets, then executes PlayerComp.afterSync.
+/// Player.readSync consumes local-only fields and records interpolation targets.
+/// The caller releases the PlayerWorld borrow before invoking PlayerComp.afterSync
+/// so UnitChangeEvent can observe the same live Player during the switch.
 pub fn read_player_sync(
     player: &mut Player,
     world: &mut World,
@@ -181,10 +182,7 @@ pub fn read_player_sync(
         resolver,
         PLAYER_REVISION,
         true,
-    )?;
-    player
-        .after_sync(world, units, rules)
-        .map_err(io::Error::other)
+    )
 }
 
 fn write_fields(

@@ -23,6 +23,7 @@
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/sandbox/LiquidSource.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/campaign/LaunchPad.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/campaign/LandingPad.java
+use super::plan_config_fragment::PlanConfigFragment;
 use crate::{
     ContentId, EntityId,
     arc::math::geom::Point2,
@@ -166,6 +167,8 @@ enum Hit {
 }
 
 pub struct BlockConfigFragment {
+    /// The two configuration actors share the native scene's input and camera pass.
+    pub plan_config: PlanConfigFragment,
     pub selected: Option<EntityId>,
     pub visible: bool,
     pub scale_x: f32,
@@ -196,6 +199,7 @@ pub struct BlockConfigFragment {
 impl Default for BlockConfigFragment {
     fn default() -> Self {
         Self {
+            plan_config: PlanConfigFragment::default(),
             selected: None,
             visible: false,
             scale_x: 1.0,
@@ -234,12 +238,13 @@ impl BlockConfigFragment {
             .push(BuildingConfigCommand::PlayUiSound { building, sound });
     }
     pub fn has_keyboard_focus(&self) -> bool {
-        self.is_shown()
-            && (self.dummy_focus.is_some()
-                || self
-                    .selector
-                    .as_ref()
-                    .is_some_and(ItemSelection::has_keyboard_focus))
+        self.plan_config.has_keyboard_focus()
+            || self.is_shown()
+                && (self.dummy_focus.is_some()
+                    || self
+                        .selector
+                        .as_ref()
+                        .is_some_and(ItemSelection::has_keyboard_focus))
     }
     pub fn campaign_building(&self) -> Option<&crate::world::BuildingRef> {
         self.selected.as_ref().and(self.actor_ref.as_ref())
@@ -254,6 +259,7 @@ impl BlockConfigFragment {
         }
     }
     pub fn layout_text(&mut self, metrics: &impl TextMetrics) {
+        self.plan_config.layout_text(metrics);
         if let Some(selector) = &mut self.selector {
             selector.layout_text(metrics);
         }
@@ -282,6 +288,10 @@ impl BlockConfigFragment {
         }
     }
     pub fn force_hide(&mut self) {
+        self.plan_config.force_hide();
+        self.clear_building();
+    }
+    fn clear_building(&mut self) {
         self.visible = false;
         self.selected = None;
         self.actor_building = None;
@@ -289,9 +299,13 @@ impl BlockConfigFragment {
         self.selector = None;
         self.panel = None;
         self.hiding = false;
-        self.cancel_pointer();
+        self.cancel_building_pointer();
     }
     pub fn cancel_pointer(&mut self) {
+        self.plan_config.cancel_pointer();
+        self.cancel_building_pointer();
+    }
+    fn cancel_building_pointer(&mut self) {
         self.pressed = None;
         self.dummy_focus = None;
         self.dummy_dragging = false;
@@ -978,6 +992,7 @@ impl BlockConfigFragment {
         margins: [f32; 2],
         world_to_screen: impl Fn(f32, f32) -> [f32; 2],
     ) {
+        self.plan_config.update(delta_seconds, world, scale, &world_to_screen);
         if !self.visible {
             return;
         }
@@ -987,7 +1002,7 @@ impl BlockConfigFragment {
         let target = if self.hiding { 0.0 } else { 1.0 };
         self.scale_x = self.animation_start + (target - self.animation_start) * interpolation;
         if self.hiding && progress >= 1.0 {
-            self.force_hide();
+            self.clear_building();
             return;
         }
         let Some(_) = self.selected else {
@@ -1060,18 +1075,31 @@ impl BlockConfigFragment {
         self.bounds = Bounds::new(center - width / 2.0, bottom, width, height);
     }
     pub fn has_config_mouse(&self, point: [f32; 2]) -> bool {
-        self.visible && self.scale_x != 0.0 && {
-            let point = self.actor_point(point);
-            self.bounds.contains(point[0], point[1])
+        self.plan_config.has_mouse(point)
+            || self.visible && self.scale_x != 0.0 && {
+                let point = self.actor_point(point);
+                self.bounds.contains(point[0], point[1])
+            }
+    }
+    pub fn item_tooltip_targets(&self) -> Vec<crate::arc::scene::ui::tooltip::TooltipTarget> {
+        if self.plan_config.is_shown() {
+            return self.plan_config.tooltip_targets();
         }
+        if self.is_shown() && self.scale_x > 0.0 {
+            if let Some(selector) = &self.selector {
+                return selector.tooltip_targets(self.scale_x);
+            }
+        }
+        Vec::new()
     }
     pub fn has_scroll_focus(&self, point: [f32; 2]) -> bool {
-        self.visible
-            && self.scale_x != 0.0
-            && self
-                .selector
-                .as_ref()
-                .is_some_and(|selector| selector.has_scroll_focus(self.actor_point(point)))
+        self.plan_config.has_scroll_focus(point)
+            || self.visible
+                && self.scale_x != 0.0
+                && self
+                    .selector
+                    .as_ref()
+                    .is_some_and(|selector| selector.has_scroll_focus(self.actor_point(point)))
     }
     fn actor_point(&self, point: [f32; 2]) -> [f32; 2] {
         let origin = self.bounds.x + self.bounds.width / 2.0;
@@ -1159,6 +1187,9 @@ impl BlockConfigFragment {
         world: &World,
         context: &BuildingConfigContext<'_>,
     ) -> bool {
+        if self.plan_config.consumes_pointer_down(point, left_button) {
+            return true;
+        }
         if self.selected.is_none() || self.scale_x == 0.0 {
             return false;
         }
@@ -1175,13 +1206,10 @@ impl BlockConfigFragment {
         unlocks: &impl UnlockContext,
         context: &BuildingConfigContext<'_>,
     ) -> bool {
-        let Some(id) = self.selected else {
-            return false;
-        };
         if let UiInput::PointerMoved { x, y } = event {
             self.pointer = [x, y];
         }
-        if self.scale_x == 0.0 {
+        if !self.plan_config.is_shown() && (self.selected.is_none() || self.scale_x == 0.0) {
             return false;
         }
         let keyboard = matches!(
@@ -1211,6 +1239,11 @@ impl BlockConfigFragment {
                     | UiInput::Scroll { .. }
             ) && self.has_config_mouse(self.pointer)
         };
+        if self.plan_config.is_shown() {
+            self.plan_config.input(event, self.pointer, world, unlocks, context);
+            return captured;
+        }
+        let id = self.selected.unwrap();
         let point = self.actor_point(self.pointer);
         if matches!(event, UiInput::PointerMoved { .. }) && self.dummy_dragging {
             let index = self.dummy_focus.unwrap();
@@ -1561,9 +1594,20 @@ impl BlockConfigFragment {
         bundle: &Bundle,
         styles: &Styles,
     ) {
-        if !self.visible {
-            return;
+        if self.visible {
+            self.draw_building(list, world, unlocks, context, bundle, styles);
         }
+        self.plan_config.draw(list, world, unlocks, context, bundle, styles);
+    }
+    fn draw_building(
+        &self,
+        list: &mut DrawList,
+        world: &World,
+        unlocks: &impl UnlockContext,
+        context: &BuildingConfigContext<'_>,
+        bundle: &Bundle,
+        styles: &Styles,
+    ) {
         list.z = crate::graphics::Layer::MAX + 1.0;
         let origin = self.bounds.x + self.bounds.width / 2.0;
         list.push_transform(crate::arc::math::Mat::from_values([

@@ -765,7 +765,7 @@ pub fn read_call(
                 if let Some(carrier) = carrier {
                     units.pickup_unit_payload_ref(world, combat, carrier, &target, frame)
                 } else {
-                    units.remove_ref(world, combat, &target, None);
+                    units.remove_ref_with_frame(world, combat, frame, &target, None);
                     Ok(())
                 }
             })

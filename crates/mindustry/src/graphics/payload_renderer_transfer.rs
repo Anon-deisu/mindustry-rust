@@ -43,7 +43,7 @@ impl PayloadRenderSettings<'_> {
             rules: &self.game.rules,
             fog: self.fog,
             player_team: self.player_team,
-            campaign: self.game.is_campaign(),
+            game: self.game,
             lod: self.lod,
             editor: self.game.is_editor(),
             time: self.time,

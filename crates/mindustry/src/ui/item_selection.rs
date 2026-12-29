@@ -7,6 +7,7 @@ use super::{
 };
 use crate::{
     ContentId,
+    arc::scene::ui::tooltip::{Tooltip, TooltipTarget},
     ctype::{ContentValue, UnlockContext, UnlockableContent},
     graphics::draw::{DrawList, FontKind, align},
 };
@@ -32,6 +33,7 @@ pub struct ItemSelection {
     search_anchor: Option<usize>,
     search_positions: Vec<(usize, f32)>,
     search_offset: f32,
+    tooltips: Vec<Tooltip>,
 }
 impl ItemSelection {
     pub fn new(rows: usize, columns: usize, close_select: bool) -> Self {
@@ -51,6 +53,7 @@ impl ItemSelection {
             search_anchor: None,
             search_positions: Vec::new(),
             search_offset: 0.0,
+            tooltips: Vec::new(),
         }
     }
     pub fn rebuild(
@@ -64,8 +67,39 @@ impl ItemSelection {
         self.search_cursor = 0;
         self.search_anchor = None;
         self.search_offset = 0.0;
-        let count = self.filtered(items, unlocks, planet, sun).len();
-        self.search_shown = (count / self.columns) as f32 > self.rows as f32 * 1.5;
+        self.rebuild_buttons(items, unlocks, planet, sun);
+        self.search_shown = (self.tooltips.len() / self.columns) as f32 > self.rows as f32 * 1.5;
+    }
+    fn rebuild_buttons(
+        &mut self,
+        items: &[SelectableContent<'_>],
+        unlocks: &impl UnlockContext,
+        planet: ContentId,
+        sun: ContentId,
+    ) {
+        let buttons = self
+            .visible_items(items, unlocks, planet, sun)
+            .map(|content| Tooltip::new(content.localized_name.clone()))
+            .collect();
+        self.tooltips = buttons;
+    }
+    fn visible_items<'a>(
+        &self,
+        items: &'a [SelectableContent<'a>],
+        unlocks: &'a impl UnlockContext,
+        planet: ContentId,
+        sun: ContentId,
+    ) -> impl Iterator<Item = &'a UnlockableContent> {
+        let search = self.search.to_lowercase();
+        items
+            .iter()
+            .filter(move |item| {
+                (search.is_empty() || item.content.localized_name.to_lowercase().contains(&search))
+                    && item.content.unlocked_now(unlocks)
+                    && item.content.is_on_planet(Some(planet), sun)
+                    && !item.hidden
+            })
+            .map(|item| item.content)
     }
     pub fn filtered(
         &self,
@@ -74,16 +108,8 @@ impl ItemSelection {
         planet: ContentId,
         sun: ContentId,
     ) -> Vec<ContentValue> {
-        let search = self.search.to_lowercase();
-        items
-            .iter()
-            .filter(|item| {
-                (search.is_empty() || item.content.localized_name.to_lowercase().contains(&search))
-                    && item.content.unlocked_now(unlocks)
-                    && item.content.is_on_planet(Some(planet), sun)
-                    && !item.hidden
-            })
-            .map(|item| item.content.content_value())
+        self.visible_items(items, unlocks, planet, sun)
+            .map(UnlockableContent::content_value)
             .collect()
     }
     pub fn set_bounds(&mut self, x: f32, top: f32, scale: f32, count: usize) {
@@ -247,6 +273,7 @@ impl ItemSelection {
                 }
                 self.search_positions.clear();
                 self.scroll = 0.0;
+                self.rebuild_buttons(items, unlocks, planet, sun);
             }
             UiInput::KeyBackspace if self.search_focused => {
                 if !self.erase_search_selection() && self.search_cursor > 0 {
@@ -260,6 +287,7 @@ impl ItemSelection {
                 }
                 self.search_positions.clear();
                 self.scroll = 0.0;
+                self.rebuild_buttons(items, unlocks, planet, sun);
             }
             UiInput::KeyDelete if self.search_focused => {
                 if !self.erase_search_selection() && self.search_cursor < self.search.len() {
@@ -273,6 +301,7 @@ impl ItemSelection {
                 }
                 self.search_positions.clear();
                 self.scroll = 0.0;
+                self.rebuild_buttons(items, unlocks, planet, sun);
             }
             UiInput::KeyLeft if self.search_focused => {
                 self.search_anchor = None;
@@ -303,6 +332,30 @@ impl ItemSelection {
             _ => {}
         }
         None
+    }
+    /// Each listener lives for the life of its ImageButton. Clip its hit area
+    /// to the scrolled pane before applying the parent table's opening scale.
+    pub(super) fn tooltip_targets(&self, scale_x: f32) -> Vec<TooltipTarget> {
+        let pane = self.pane();
+        let center = pane.x + pane.width / 2.0;
+        self.tooltips
+            .iter()
+            .enumerate()
+            .filter_map(|(index, tooltip)| {
+                let cell = self.cell(index);
+                let bottom = cell.y.max(pane.y);
+                let top = (cell.y + cell.height).min(pane.y + pane.height);
+                (top > bottom).then(|| TooltipTarget {
+                    tooltip: tooltip.clone(),
+                    bounds: Bounds::new(
+                        center + (cell.x - center) * scale_x,
+                        bottom,
+                        cell.width * scale_x,
+                        top - bottom,
+                    ),
+                })
+            })
+            .collect()
     }
     pub fn tooltip(
         &self,

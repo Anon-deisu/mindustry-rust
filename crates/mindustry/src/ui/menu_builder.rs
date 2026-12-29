@@ -831,7 +831,13 @@ fn format_value(value: &EntryValue) -> String {
 }
 
 use crate::{
-    arc::graphics::Color,
+    arc::{
+        graphics::Color,
+        scene::ui::text_field::{
+            TextField, TextFieldCommand, TextFieldFocusTarget, TextFieldInput, TextFieldKey,
+            TextFieldStyle, next_focus,
+        },
+    },
     graphics::draw::{DrawList, FontKind, RegionSource, TextureRegion, align},
     ui::{
         Bundle, Styles, UiInput,
@@ -1101,10 +1107,7 @@ struct TreeElement {
     context: usize,
     style: String,
     text: String,
-    cursor: usize,
-    glyph_positions: Vec<(usize, f32)>,
-    field_offset: f32,
-    selection_all: bool,
+    field: Option<Box<TextField>>,
     checked: bool,
     disabled: bool,
     slider: f32,
@@ -1291,11 +1294,8 @@ impl UiTree {
             clip: None,
             context,
             style: String::new(),
-            cursor: text.len(),
-            glyph_positions: Vec::new(),
-            field_offset: 0.0,
+            field: None,
             text,
-            selection_all: false,
             checked: node.boolean(UiKey::Checked, false),
             disabled: !in_stack && node.boolean(UiKey::Disabled, false),
             slider,
@@ -1438,6 +1438,13 @@ impl UiTree {
             return false;
         }
         self.nodes[index].children.clear();
+        // Table.clear detaches focused fields and cancels pointer focus on the old children.
+        let attached = self.attached_order();
+        if self.focused.is_some_and(|id| !attached.contains(&id)) {
+            self.focus_field(None);
+        }
+        self.pressed = self.pressed.filter(|id| attached.contains(id));
+        self.scroll_drag = self.scroll_drag.filter(|(id, ..)| attached.contains(id));
         let context = self.contexts.len();
         self.contexts.push(BuildContext::default());
         self.build_into(index, &builder.entries, context);
@@ -1451,7 +1458,13 @@ impl UiTree {
             }
         }
     }
-    fn prepare(&mut self, atlas: &impl MenuAssetSource, styles: &Styles) {
+    fn prepare(
+        &mut self,
+        atlas: &impl MenuAssetSource,
+        styles: &Styles,
+        bundle: &Bundle,
+        metrics: &impl TextMetrics,
+    ) {
         for element in &mut self.nodes {
             if element.image_dirty.replace(false) {
                 let name = element.image_name.as_ref().unwrap();
@@ -1480,6 +1493,19 @@ impl UiTree {
                     });
                 element.style_applied = applied_style.is_some();
                 element.style = applied_style.unwrap_or(default).into();
+                if element.kind == UiKey::Field {
+                    let field = element.field.get_or_insert_with(|| {
+                        Box::new(TextField::new(&element.text, metrics))
+                    });
+                    field.scale = self.scale;
+                    field.style = TextFieldStyle::from_style(styles.get(&element.style), atlas, self.scale);
+                    field.disabled = element.disabled;
+                    field.max_length = element.properties.number(UiKey::MaxLength)
+                        .map_or(1000, |length| (length as usize).min(1000));
+                    field.message_text = element.properties.string(UiKey::Hint)
+                        .map(|hint| bundle.resolve(hint).to_owned());
+                    field.prepare(metrics);
+                }
                 element.checkable_style = styles.get(&element.style).drawable("checked").is_some();
                 element.style_sizes = styles
                     .get(&element.style)
@@ -1599,13 +1625,8 @@ impl UiTree {
                 ]
             }
             UiKey::Field => {
-                let (padding, minimum) = ["background", "focusedBackground", "disabledBackground"]
-                    .into_iter()
-                    .fold((0.0_f32, 0.0_f32), |(pad, min), key| {
-                        let size = node.drawable_size(key);
-                        (pad.max(size.pad[2] + size.pad[3]), min.max(size.min[1]))
-                    });
-                [150.0 * s, (line + padding * s).max(minimum * s)]
+                let field = node.field.as_ref().unwrap();
+                [field.pref_width() * s, field.pref_height()]
             }
             UiKey::Check => {
                 let image = node.drawable_size("checkboxOff");
@@ -1824,7 +1845,7 @@ impl UiTree {
         metrics: &impl TextMetrics,
         width: f32,
     ) -> [f32; 2] {
-        self.prepare(atlas, styles);
+        self.prepare(atlas, styles, bundle, metrics);
         self.preferred(self.root, width, bundle, styles, metrics)
     }
     pub fn layout(
@@ -1835,7 +1856,7 @@ impl UiTree {
         atlas: &impl MenuAssetSource,
         metrics: &impl TextMetrics,
     ) {
-        self.prepare(atlas, styles);
+        self.prepare(atlas, styles, bundle, metrics);
         self.place(self.root, bounds, None, bundle, styles, metrics);
     }
     fn place(
@@ -1850,23 +1871,8 @@ impl UiTree {
         self.nodes[index].bounds = bounds;
         self.nodes[index].clip = clip;
         let kind = self.nodes[index].kind;
-        if kind == UiKey::Field {
-            let font = self.font(index, styles);
-            let text = &self.nodes[index].text;
-            let positions = std::iter::once((0, 0.0))
-                .chain(text.char_indices().map(|(position, ch)| {
-                    let end = position + ch.len_utf8();
-                    (end, metrics.width(&text[..end], font, self.scale))
-                }))
-                .collect();
-            self.nodes[index].glyph_positions = positions;
-            self.nodes[index].field_offset = (metrics.width(
-                &self.nodes[index].text[..self.nodes[index].cursor],
-                font,
-                self.scale,
-            ) - bounds.width
-                + 20.0 * self.scale)
-                .max(0.0);
+        if let Some(field) = &mut self.nodes[index].field {
+            field.set_bounds(bounds, metrics);
         }
         if kind == UiKey::Stack {
             for child in self.nodes[index].children.clone() {
@@ -2021,14 +2027,16 @@ impl UiTree {
         }
         self.nodes[index].checked = checked;
     }
-    fn result(&self, index: usize, result: String) -> MenuResult {
+    fn result(&self, index: usize, result: String) -> io::Result<MenuResult> {
         let mut response = MenuResult::new(Some(result));
         let context = &self.contexts[self.nodes[index].context];
         for (id, &element) in &context.ids {
             let node = &self.nodes[element];
             let value = match node.kind {
                 UiKey::Slider => Some(MenuValue::Float(node.slider)),
-                UiKey::Field => Some(MenuValue::String(node.text.clone())),
+                UiKey::Field => Some(MenuValue::String(
+                    node.field.as_ref().unwrap().text().map_err(io::Error::other)?,
+                )),
                 UiKey::Check => Some(MenuValue::Bool(node.checked)),
                 UiKey::Button | UiKey::ImageButton | UiKey::ButtonTable if node.checkable_style => {
                     Some(MenuValue::Bool(node.checked))
@@ -2039,7 +2047,7 @@ impl UiTree {
                 response.values.insert(id.clone(), value);
             }
         }
-        response
+        Ok(response)
     }
     fn inside(&self, index: usize) -> bool {
         let node = &self.nodes[index];
@@ -2098,7 +2106,48 @@ impl UiTree {
             * step)
             .clamp(min, max);
     }
-    pub fn input(&mut self, event: UiInput) -> Option<MenuResult> {
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        self.focused.map(|index| self.nodes[index].field.as_ref().unwrap().instance_id())
+    }
+    pub fn cancel_native_repeat(&mut self, id: u64) {
+        if let Some(index) = self.focused {
+            self.nodes[index].field.as_mut().unwrap().cancel_native_repeat(id);
+        }
+    }
+    fn focus_field(&mut self, next: Option<usize>) {
+        if let Some(index) = self.focused {
+            self.nodes[index].field.as_mut().unwrap().set_focused(false);
+        }
+        self.focused = next;
+        if let Some(index) = next {
+            self.nodes[index].field.as_mut().unwrap().set_focused(true);
+        }
+    }
+    fn traverse_fields(&mut self, current: usize, backwards: bool) -> bool {
+        let fields: Vec<_> = self.attached_order().into_iter().filter_map(|id| {
+            let field = self.nodes[id].field.as_ref()?;
+            Some(TextFieldFocusTarget {
+                id,
+                position: [field.bounds.x, field.bounds.y],
+                disabled: field.disabled,
+                visible: true,
+                focus_traversal: field.focus_traversal,
+            })
+        }).collect();
+        let bounds = self.nodes[current].bounds;
+        if let Some(next) = next_focus(current, [bounds.x, bounds.y], &fields, backwards) {
+            self.focus_field(Some(next));
+            true
+        } else {
+            false
+        }
+    }
+    pub fn input(
+        &mut self,
+        event: UiInput,
+        metrics: &impl TextMetrics,
+        commands: &mut Vec<TextFieldCommand>,
+    ) -> io::Result<Option<MenuResult>> {
         match event {
             UiInput::PointerMoved { x, y } => {
                 self.pointer = [x, y];
@@ -2148,30 +2197,15 @@ impl UiTree {
                         self.pressed = None;
                     }
                 }
-                if let Some(index) = self.pressed {
-                    match self.nodes[index].kind {
-                        UiKey::Field => {
-                            self.focused = Some(index);
-                            let node = &mut self.nodes[index];
-                            let x = self.pointer[0] - node.bounds.x - 8.0 * self.scale
-                                + node.field_offset;
-                            let character = node
-                                .glyph_positions
-                                .iter()
-                                .enumerate()
-                                .min_by(|a, b| (a.1.1 - x).abs().total_cmp(&(b.1.1 - x).abs()))
-                                .unwrap()
-                                .0;
-                            node.cursor = node
-                                .text
-                                .char_indices()
-                                .nth(character)
-                                .map_or(node.text.len(), |(offset, _)| offset);
-                            node.selection_all = false;
-                        }
-                        UiKey::Slider => self.slider_at_pointer(index),
-                        _ => self.focused = None,
-                    }
+                let focused = self.pressed.filter(|&index| self.nodes[index].kind == UiKey::Field);
+                self.focus_field(focused);
+                if let Some(index) = focused {
+                    let [x, y] = self.pointer;
+                    self.nodes[index].field.as_mut().unwrap()
+                        .input(&UiInput::PointerMoved { x, y }, metrics);
+                }
+                if let Some(index) = self.pressed.filter(|&index| self.nodes[index].kind == UiKey::Slider) {
+                    self.slider_at_pointer(index);
                 }
             }
             UiInput::PointerUp => {
@@ -2187,7 +2221,7 @@ impl UiTree {
                             if let Some(result) =
                                 self.nodes[index].properties.string(UiKey::Clicked)
                             {
-                                return Some(self.result(index, result.into()));
+                                return self.result(index, result.into()).map(Some);
                             }
                         }
                     }
@@ -2200,46 +2234,34 @@ impl UiTree {
                         .clamp(0.0, (node.content_size[1] - node.bounds.height).max(0.0));
                 }
             }
-            UiInput::KeyEnter => {
+            UiInput::KeyEnter | UiInput::KeyShiftEnter
+            | UiInput::TextField(TextFieldInput::KeyDown { key: TextFieldKey::Enter, .. }) => {
                 if let Some(index) = self.focused {
-                    if let Some(result) = self.nodes[index].properties.string(UiKey::Enter) {
-                        return Some(self.result(index, result.into()));
+                    let node = &self.nodes[index];
+                    if node.field.as_ref().unwrap().composition.is_none() {
+                        if let Some(result) = node.properties.string(UiKey::Enter) {
+                            return self.result(index, result.into()).map(Some);
+                        }
                     }
                 }
             }
-            UiInput::KeyTab => {
-                let fields: Vec<_> = self
-                    .attached_order()
-                    .into_iter()
-                    .filter(|&i| self.nodes[i].kind == UiKey::Field && !self.nodes[i].disabled)
-                    .collect();
-                if !fields.is_empty() {
-                    let next = self
-                        .focused
-                        .and_then(|focused| fields.iter().position(|&i| i == focused))
-                        .map_or(0, |i| (i + 1) % fields.len());
-                    self.focused = Some(fields[next]);
-                }
-            }
-            event => {
-                if let Some(index) = self.focused {
-                    let node = &mut self.nodes[index];
-                    let max = node
-                        .properties
-                        .number(UiKey::MaxLength)
-                        .map_or(1000, |v| (v as i32).min(1000));
-                    edit_text(
-                        &mut node.text,
-                        &mut node.cursor,
-                        &mut node.selection_all,
-                        event,
-                        max,
-                        false,
-                    );
+            _ => {}
+        }
+        if let Some(index) = self.focused {
+            let field = self.nodes[index].field.as_mut().unwrap();
+            for command in field.input(&event, metrics).commands {
+                match command {
+                    TextFieldCommand::Typed(_) => {}
+                    TextFieldCommand::TraverseFocus { backwards } => {
+                        if !self.traverse_fields(index, backwards) {
+                            commands.push(TextFieldCommand::OnscreenKeyboard(false));
+                        }
+                    }
+                    command => commands.push(command),
                 }
             }
         }
-        None
+        Ok(None)
     }
     fn attached_order(&self) -> Vec<usize> {
         fn walk(tree: &UiTree, index: usize, out: &mut Vec<usize>) {
@@ -2253,7 +2275,7 @@ impl UiTree {
         order
     }
     pub fn draw(
-        &self,
+        &mut self,
         list: &mut DrawList,
         bundle: &Bundle,
         styles: &Styles,
@@ -2262,7 +2284,7 @@ impl UiTree {
         self.draw_element(self.root, list, bundle, styles, metrics, WHITE);
     }
     fn draw_element(
-        &self,
+        &mut self,
         index: usize,
         list: &mut DrawList,
         bundle: &Bundle,
@@ -2418,73 +2440,7 @@ impl UiTree {
                 }
             }
             UiKey::Field => {
-                if let Some(background) = style.drawable(if node.disabled {
-                    "disabledBackground"
-                } else {
-                    "background"
-                }) {
-                    background.draw(list, b, s, color.a);
-                }
-                list.push_clip(b.rect());
-                list.color = if node.disabled {
-                    rgba(0x808080ff)
-                } else {
-                    color
-                };
-                let display = if node.text.is_empty() {
-                    node.properties
-                        .string(UiKey::Hint)
-                        .map(|hint| bundle.resolve(hint))
-                        .unwrap_or("")
-                } else {
-                    &node.text
-                };
-                let cursor_width = metrics.width(&node.text[..node.cursor], font, s);
-                let offset = (cursor_width - b.width + 20.0 * s).max(0.0);
-                if node.selection_all && self.focused == Some(index) {
-                    if let Some(selection) = style.drawable("selection") {
-                        selection.draw(
-                            list,
-                            Bounds::new(
-                                b.x + 8.0 * s - offset,
-                                b.y + 4.0 * s,
-                                metrics.width(&node.text, font, s),
-                                b.height - 8.0 * s,
-                            ),
-                            s,
-                            color.a,
-                        );
-                    }
-                }
-                list.color = if node.text.is_empty() {
-                    rgba(0x808080ff)
-                } else {
-                    color
-                };
-                list.text(
-                    display,
-                    [b.x + 8.0 * s - offset, b.y + b.height / 2.0],
-                    s,
-                    0.0,
-                    align::LEFT,
-                    font,
-                );
-                if self.focused == Some(index) {
-                    if let Some(cursor) = style.drawable("cursor") {
-                        cursor.draw(
-                            list,
-                            Bounds::new(
-                                b.x + 8.0 * s + cursor_width - offset,
-                                b.y + 6.0 * s,
-                                2.0 * s,
-                                b.height - 12.0 * s,
-                            ),
-                            s,
-                            color.a,
-                        );
-                    }
-                }
-                list.pop_clip();
+                self.nodes[index].field.as_mut().unwrap().draw(list, metrics, color.a);
             }
             UiKey::Check => {
                 let (image, checkbox) = checkbox_drawable(
@@ -2599,9 +2555,11 @@ impl UiTree {
             }
             _ => {}
         }
-        for &child in &node.children {
+        for child_index in 0..self.nodes[index].children.len() {
+            let child = self.nodes[index].children[child_index];
             self.draw_element(child, list, bundle, styles, metrics, color);
         }
+        let node = &self.nodes[index];
         if node.kind == UiKey::Pane {
             for axis in 0..2 {
                 let visible = if axis == 0 { b.width } else { b.height };
@@ -2970,83 +2928,3 @@ fn intersection(a: Bounds, b: Bounds) -> Bounds {
     )
 }
 
-pub(crate) fn edit_text(
-    text: &mut String,
-    cursor: &mut usize,
-    selection: &mut bool,
-    event: UiInput,
-    max_length: i32,
-    numeric: bool,
-) {
-    let remove_selection = |text: &mut String, cursor: &mut usize, selection: &mut bool| {
-        if *selection {
-            text.clear();
-            *cursor = 0;
-            *selection = false;
-            true
-        } else {
-            false
-        }
-    };
-    match event {
-        UiInput::Text(value) => {
-            remove_selection(text, cursor, selection);
-            let mut length = text.encode_utf16().count();
-            for ch in value
-                .chars()
-                .filter(|ch| !ch.is_control() && (!numeric || java_digit(*ch)))
-            {
-                if max_length > 0 && length + ch.len_utf16() > max_length as usize {
-                    continue;
-                }
-                text.insert(*cursor, ch);
-                *cursor += ch.len_utf8();
-                length += ch.len_utf16();
-            }
-        }
-        UiInput::KeyBackspace => {
-            if !remove_selection(text, cursor, selection) && *cursor > 0 {
-                let previous = text[..*cursor].char_indices().last().unwrap().0;
-                text.drain(previous..*cursor);
-                *cursor = previous;
-            }
-        }
-        UiInput::KeyDelete => {
-            if !remove_selection(text, cursor, selection) && *cursor < text.len() {
-                let end = *cursor + text[*cursor..].chars().next().unwrap().len_utf8();
-                text.drain(*cursor..end);
-            }
-        }
-        UiInput::KeyLeft => {
-            *selection = false;
-            if *cursor > 0 {
-                *cursor = text[..*cursor].char_indices().last().unwrap().0;
-            }
-        }
-        UiInput::KeyRight => {
-            *selection = false;
-            if *cursor < text.len() {
-                *cursor += text[*cursor..].chars().next().unwrap().len_utf8();
-            }
-        }
-        UiInput::KeyHome => {
-            *selection = false;
-            *cursor = 0;
-        }
-        UiInput::KeyEnd => {
-            *selection = false;
-            *cursor = text.len();
-        }
-        UiInput::SelectAll => *selection = true,
-        _ => {}
-    }
-}
-
-fn java_digit(character: char) -> bool {
-    // Arc's TextFieldFilter calls Character.isDigit(char), not Unicode number.
-    static DECIMAL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    character.len_utf16() == 1
-        && DECIMAL
-            .get_or_init(|| regex::Regex::new(r"^\p{Nd}$").unwrap())
-            .is_match(character.encode_utf8(&mut [0; 4]))
-}

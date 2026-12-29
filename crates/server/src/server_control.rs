@@ -7,15 +7,18 @@ use crate::{
     socket_input::SocketInput,
 };
 use mindustry::{
+    arc::events::EventListener,
     arc::settings::SettingValue,
-    core::State,
-    game::{Gamemode, Team},
+    core::{State, simulation_events::SimulationEvents},
+    game::{Gamemode, Team, event_type::GameOverEvent},
     io::SaveOptions,
 };
 use std::{
+    cell::RefCell,
     fs::{self, OpenOptions},
     io::{self, Write},
     path::PathBuf,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -27,6 +30,7 @@ pub struct ServerControl {
     pub exit: bool,
     pub last_mode: Gamemode,
     pub in_game_over_wait: bool,
+    game_overs: Rc<RefCell<Vec<mindustry::TeamId>>>,
     suggested: Option<String>,
     next_game: Option<(Instant, mindustry::maps::Map)>,
     next_settings_save: Instant,
@@ -43,12 +47,23 @@ impl ServerControl {
             .into_iter()
             .find(|mode| mode.name() == runtime.settings.get_string("lastServerMode").unwrap())
             .unwrap_or(Gamemode::Survival);
+        // Logic also delivers GameOverEvent to scripts. Listen to the real
+        // simulation bus so consuming that script queue cannot suppress a round.
+        let game_overs = Rc::new(RefCell::new(Vec::new()));
+        let winners = game_overs.clone();
+        runtime.simulation_events.on(
+            &EventListener::<SimulationEvents, GameOverEvent>::new(move |_, _, event| {
+                winners.borrow_mut().push(event.winner);
+                Ok(())
+            }),
+        );
         let mut control = Self {
             runtime,
             handler: commands::handler(),
             exit: false,
             last_mode,
             in_game_over_wait: false,
+            game_overs,
             suggested: None,
             next_game: None,
             next_settings_save: Instant::now() + Duration::from_secs(60),
@@ -83,14 +98,6 @@ impl ServerControl {
         control.toggle_socket()?;
         for message in std::mem::take(&mut control.runtime.initial_messages) {
             control.log(&message)?;
-        }
-        if control.runtime.settings.get_bool("autoUpdate") {
-            let file = control.runtime.data_directory.join("saves/autosavebe.msav");
-            if file.exists() {
-                control.runtime.load_save(&file)?;
-                control.runtime.set_state(State::Playing)?;
-                control.runtime.open_server(control.last_mode)?;
-            }
         }
         Ok(control)
     }
@@ -136,6 +143,68 @@ impl ServerControl {
         }
         Ok(())
     }
+    pub fn run_startup(&mut self, args: &[String]) -> io::Result<()> {
+        use mindustry::arc::util::command_handler::ResponseType;
+
+        if self.runtime.settings.get_bool("autoUpdate") {
+            let file = self.runtime.data_directory.join("saves/autosavebe.msav");
+            if file.exists() {
+                match self.runtime.load_save(&file) {
+                    Ok(()) => {
+                        self.log("Auto-save loaded.")?;
+                        self.runtime.set_state(State::Playing)?;
+                        self.open_server()?;
+                    }
+                    Err(error) => self.log(&format!("[E] {error}"))?,
+                }
+            }
+        }
+
+        // Java String.split(",") keeps interior empty arguments but drops
+        // trailing empty entries. Both lists are read before either is run.
+        let command_line = args.join(" ");
+        let startup = self
+            .runtime
+            .settings
+            .get_string("startCommands")
+            .unwrap()
+            .to_owned();
+        let mut commands = Vec::new();
+        for (text, is_argument) in [(command_line.as_str(), true), (startup.as_str(), false)] {
+            if text.is_empty() {
+                continue;
+            }
+            let start = commands.len();
+            commands.extend(text.split(','));
+            while commands.last() == Some(&"") {
+                commands.pop();
+            }
+            let count = commands.len() - start;
+            if is_argument {
+                self.log(&format!("Found {count} command-line arguments to parse."))?;
+            } else {
+                self.log(&format!("Found {count} startup commands."))?;
+            }
+        }
+        for line in commands {
+            let response = self.handler.parse(line);
+            let invalid = match response.response_type {
+                ResponseType::NoCommand => "noCommand",
+                ResponseType::UnknownCommand => "unknownCommand",
+                ResponseType::FewArguments => "fewArguments",
+                ResponseType::ManyArguments => "manyArguments",
+                ResponseType::Valid => {
+                    let name = response.command.unwrap().runner;
+                    let arguments = response.arguments;
+                    self.run_command(name, &arguments)?;
+                    continue;
+                }
+            };
+            self.log(&format!("[E] Invalid command argument sent: '{line}': {invalid}"))?;
+            self.log("[E] Argument usage: <command-1> <command1-args...>,<command-2> <command-2-args2...>")?;
+        }
+        Ok(())
+    }
     pub fn handle_command(&mut self, line: &str) -> io::Result<()> {
         use mindustry::arc::util::command_handler::ResponseType;
         let response = self.handler.parse(line);
@@ -172,9 +241,12 @@ impl ServerControl {
             ResponseType::Valid => response.command.unwrap().runner,
         };
         let arguments = response.arguments;
-        let result = self.execute(command, &arguments);
+        self.run_command(command, &arguments)?;
         self.suggested = None;
-        match result {
+        Ok(())
+    }
+    fn run_command(&mut self, command: &str, arguments: &[&str]) -> io::Result<()> {
+        match self.execute(command, arguments) {
             Ok(lines) => {
                 for line in lines {
                     self.log(&line)?;
@@ -240,7 +312,7 @@ impl ServerControl {
             }
             "stop" => {
                 self.runtime.network.close_server()?;
-                self.next_game = None;
+                self.cancel_play_task();
                 self.runtime.set_state(State::Menu)?;
                 output.push("Stopped server.".into());
             }
@@ -250,7 +322,7 @@ impl ServerControl {
                         "Already hosting. Type 'stop' to stop hosting first.",
                     ));
                 }
-                self.next_game = None;
+                self.cancel_play_task();
                 let mode = if args.len() > 1 {
                     Gamemode::ALL
                         .into_iter()
@@ -262,32 +334,31 @@ impl ServerControl {
                     Gamemode::Survival
                 };
                 let map = if let Some(name) = args.first() {
-                    self.runtime.maps.find(name).cloned().ok_or_else(|| {
+                    Some(self.runtime.maps.find(name).cloned().ok_or_else(|| {
                         io::Error::other(format!("No map with name '{name}' found."))
-                    })?
+                    })?)
                 } else {
-                    match self.runtime.maps.shuffled(
+                    let next = self.runtime.maps.shuffled(
                         mode,
-                        &self.runtime.logic.state.map.file,
+                        &self.runtime.logic.state.map,
                         &mut self.runtime.map_random,
-                    ) {
-                        Some(map) => {
-                            output.push(format!("Randomized next map to be {}.", map.plain_name()));
-                            map
-                        }
-                        // The source leaves the server stopped when shuffle mode
-                        // is `none`; it emits no command error.
-                        None => return Ok(output),
+                    );
+                    if let Some(map) = &next {
+                        self.log(&format!("Randomized next map to be {}.", map.plain_name()))?;
                     }
+                    next
                 };
-                output.push("Loading map...".into());
-                self.last_mode = mode;
-                self.runtime
-                    .settings
-                    .put("lastServerMode", SettingValue::String(mode.name().into()));
-                self.runtime.load_map(map, mode)?;
-                self.runtime.open_server(mode)?;
-                output.push("Map loaded.".into());
+                self.log("Loading map...")?;
+                self.runtime.reset_game()?;
+                if let Some(map) = map {
+                    self.last_mode = mode;
+                    self.runtime
+                        .settings
+                        .put("lastServerMode", SettingValue::String(mode.name().into()));
+                    self.runtime.load_map(map, mode)?;
+                    self.log("Map loaded.")?;
+                    self.open_server()?;
+                }
             }
             "maps" => {
                 let custom = args.is_empty() || matches!(args[0], "all" | "custom");
@@ -329,16 +400,16 @@ impl ServerControl {
                 }
                 output.push(format!(
                     "Map directory: {}",
-                    self.runtime.maps.custom_directory.display()
+                    std::path::absolute(&self.runtime.maps.custom_directory)?.display()
                 ));
             }
             "reloadmaps" => {
                 let before_maps = self.runtime.maps.all.len();
-                output.extend(self.runtime.maps.reload(
-                    &self.runtime.logic.world,
-                    &self.runtime.content,
-                    &self.runtime.mods,
-                )?);
+                output.extend(
+                    self.runtime
+                        .maps
+                        .reload(self.runtime.version.build, &self.runtime.mods)?,
+                );
                 let after_maps = self.runtime.maps.all.len();
                 if after_maps > before_maps {
                     output.push(format!(
@@ -370,7 +441,7 @@ impl ServerControl {
                     output.push("Status:".into());
                     output.push(format!(
                         "  Playing on map {} / Wave {}",
-                        state.map.plain_name(),
+                        commands::capitalize(&state.map.plain_name()),
                         state.wave
                     ));
                     if state.rules.waves {
@@ -401,11 +472,10 @@ impl ServerControl {
                                     io::Error::other("Server player has no NetConnection")
                                 })?;
                             output.push(format!(
-                                "    {} {} / ID: {} / IP: {}",
+                                "    {} {} / {}",
                                 if player.admin { "[A]" } else { "[P]" },
                                 player.plain_name(),
-                                connection.uuid,
-                                connection.address
+                                connection.uuid
                             ));
                         }
                     }
@@ -527,13 +597,13 @@ impl ServerControl {
                                 .map_err(io::Error::other)?;
                             let mut field = serde_json::Map::new();
                             field.insert(args[1].into(), value.clone());
-                            self.runtime.logic.state.rules =
-                                mindustry::game::Rules::from_json_base(
-                                    self.runtime.logic.state.rules.clone(),
-                                    &field.into(),
-                                    &self.runtime.content,
-                                )
+                            self.runtime
+                                .logic
+                                .state
+                                .rules
+                                .read_json_fields(&field.into(), &self.runtime.content)
                                 .map_err(io::Error::other)?;
+                            self.runtime.logic.units.rules = self.runtime.logic.state.rules.clone();
                             object.insert(args[1].into(), value);
                         }
                         _ => {
@@ -666,8 +736,7 @@ impl ServerControl {
                     .find(args[0])
                     .ok_or_else(|| io::Error::other(format!("No map '{}' found.", args[0])))?;
                 let map_name = map.plain_name();
-                let map_file = map.file.clone();
-                self.runtime.maps.next_override = Some(map_file);
+                self.runtime.maps.next_override = Some(map.clone());
                 output.push(format!("Next map set to '{}'.", map_name));
             }
             "runwave" => {
@@ -702,8 +771,8 @@ impl ServerControl {
                 self.runtime.load_save(&file)?;
                 self.runtime.logic.state.rules.sector = None;
                 self.runtime.set_state(State::Playing)?;
-                self.runtime.open_server(self.last_mode)?;
-                output.push("Save loaded.".into());
+                self.log("Save loaded.")?;
+                self.open_server()?;
             }
             "save" => {
                 self.require_game()?;
@@ -733,10 +802,15 @@ impl ServerControl {
                 }
             }
             "gameover" => {
-                self.require_game()?;
-                self.in_game_over_wait = false;
-                output.push("Core destroyed.".into());
-                self.game_over(self.runtime.logic.state.rules.wave_team)?;
+                if self.runtime.logic.state.is_menu() {
+                    return Err(io::Error::other("Not playing a map."));
+                }
+                self.log("Core destroyed.")?;
+                self.cancel_play_task();
+                self.runtime.with_runtime_services(|logic, services| {
+                    logic.fire_game_over_event(logic.state.rules.wave_team, services)
+                })?;
+                self.dispatch_logic_events()?;
             }
             "players" => {
                 let players: Vec<_> = self.runtime.logic.players.iter_group().collect();
@@ -1277,20 +1351,70 @@ impl ServerControl {
         }
         Ok(result)
     }
+    fn cancel_play_task(&mut self) {
+        self.next_game = None;
+        self.in_game_over_wait = false;
+    }
+
+    fn open_server(&mut self) -> io::Result<()> {
+        let port = self.runtime.settings.get_int("port");
+        match self.runtime.open_server() {
+            Ok(()) => self.log(&format!("Opened a server on port {port}.")),
+            Err(error) => {
+                self.runtime.set_state(State::Menu)?;
+                if error.kind() == io::ErrorKind::AddrInUse {
+                    self.log(&format!("[E] Unable to host: Port {port} already in use! Make sure no other servers are running on the same port in your network."))
+                } else {
+                    self.log(&format!("[E] {error}"))
+                }
+            }
+        }
+    }
+
+    pub fn flush_script_logs(&mut self) -> io::Result<()> {
+        for log in self.runtime.scripts.take_logs().map_err(io::Error::other)? {
+            self.log(&format!("[{}] {}: {}", log.level, log.source, log.message))?;
+        }
+        Ok(())
+    }
+
+    fn dispatch_logic_events(&mut self) -> io::Result<()> {
+        self.runtime.pump_script_events()?;
+        self.flush_script_logs()?;
+        self.runtime.script_event_cursor = 0;
+        self.runtime.logic.events.clear();
+        let winners = std::mem::take(&mut *self.game_overs.borrow_mut());
+        for winner in winners {
+            self.game_over(winner)?;
+        }
+        Ok(())
+    }
+
     fn game_over(&mut self, winner: mindustry::TeamId) -> io::Result<()> {
         if self.in_game_over_wait {
             return Ok(());
         }
+        let state = &self.runtime.logic.state;
+        let team = &Team::all()[winner as usize];
+        let result = if state.rules.waves {
+            format!("Reached wave {}", state.wave)
+        } else {
+            format!("Team {} is victorious", team.name)
+        };
+        self.log(&format!(
+            "Game over! {result} with {} players online on map {}.",
+            self.runtime.logic.players.iter_group().count(),
+            crate::commands::capitalize(&state.map.plain_name())
+        ))?;
         if let Some(map) = self.runtime.maps.next(
             self.last_mode,
-            &self.runtime.logic.state.map.file,
+            &self.runtime.logic.state.map,
             &mut self.runtime.map_random,
         ) {
-            self.log(&format!("Game over! Next map: {}.", map.plain_name()))?;
             let header = if self.runtime.logic.state.rules.pvp {
                 format!(
                     "[accent]The {} team is victorious![]\n",
-                    Team::all()[winner as usize].colored_name(&Team::all()[winner as usize].name)
+                    team.colored_name(team.localized(&self.runtime.script_bundle))
                 )
             } else {
                 "[scarlet]Game over![]\n".into()
@@ -1312,6 +1436,9 @@ impl ServerControl {
                         mindustry::net::rpc_schema::RpcId::InfoMessage,
                         |output| mindustry::io::type_io::write_string(output, Some(&message)),
                     )?)?;
+            }
+            self.runtime.logic.update_game_over(winner);
+            if self.runtime.network.server() {
                 self.runtime
                     .network
                     .send_rpc(&mindustry::net::rpc::RpcPacket::new(
@@ -1319,7 +1446,7 @@ impl ServerControl {
                         |output| output.write_u8(winner),
                     )?)?;
             }
-            self.runtime.logic.update_game_over(winner);
+            self.log(&format!("Selected next map to be {}.", map.plain_name()))?;
             self.in_game_over_wait = true;
             self.next_game = Some((
                 Instant::now()
@@ -1335,8 +1462,8 @@ impl ServerControl {
                     mindustry::net::packets::KickReason::Gameover,
                 )?;
             }
-            self.runtime.network.close_server()?;
             self.runtime.set_state(State::Menu)?;
+            self.runtime.network.close_server()?;
         }
         Ok(())
     }
@@ -1423,14 +1550,8 @@ impl ServerControl {
             }
         }
         self.runtime.update_logic(delta)?;
-        self.runtime.pump_script_events()?;
+        self.dispatch_logic_events()?;
         self.runtime.update_snapshots()?;
-        for event in std::mem::take(&mut self.runtime.logic.events) {
-            if let mindustry::core::logic::LogicEvent::GameOver { winner } = event {
-                self.game_over(winner)?;
-            }
-        }
-        self.runtime.script_event_cursor = 0;
         if let Some(error) = self.runtime.logic.logic_errors.first() {
             return Err(io::Error::other(format!(
                 "Logic processor error: {error:?}"
@@ -1451,7 +1572,7 @@ impl ServerControl {
             self.runtime
                 .network
                 .provider
-                .set_server_data(&self.runtime.host_descriptor(self.last_mode))?;
+                .set_server_data(&self.runtime.host_descriptor())?;
         }
         Ok(())
     }

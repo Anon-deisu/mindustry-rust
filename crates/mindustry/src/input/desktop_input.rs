@@ -1,7 +1,7 @@
 // Source: reference/Mindustry/core/src/mindustry/input/DesktopInput.java
 // Source: reference/Mindustry/core/src/mindustry/input/InputHandler.java
 use super::{
-    Binding, BindingValue, InputState, KeyBindings, PlaceMode, input_handler::InputHandler,
+    Binding, BindingValue, InputState, Key, KeyBindings, PlaceMode, input_handler::InputHandler,
 };
 use crate::{
     ContentId, EntityId, TilePosition,
@@ -363,7 +363,7 @@ impl DesktopInput {
         advanced_launch_pad_unlocked: bool,
         sun_id: ContentId,
         config: &mut BlockConfigFragment,
-        unlocked_event: impl FnMut(ContentValue),
+        mut unlocked_event: impl FnMut(ContentValue),
     ) -> io::Result<Vec<DesktopInputEvent>> {
         if frame.state.is_menu() {
             self.update_state(frame.state);
@@ -465,7 +465,7 @@ impl DesktopInput {
             state: frame.state,
             network_client: units.network_client,
             settings: frame.services.settings,
-            unlocked_event,
+            unlocked_event: &mut unlocked_event,
         };
         let unlocks = &unlock_context;
         let mut events = Vec::new();
@@ -628,6 +628,26 @@ impl DesktopInput {
                 }
                 if input.tap(bindings, Binding::ClearBuilding) && !player.dead(world, units) {
                     player.unit_mut(world, units).unwrap().clear_building();
+                }
+
+                // Reprioritize the existing plan under the cursor before release
+                // flushes a new line or finishes dragging the selected plan.
+                if Self::release(input, bindings, Binding::Select)
+                    && !mouse_captured
+                    && !self.moved_plan
+                {
+                    if let Some(plan) = self
+                        .handler
+                        .plan_at(player, units, world, self.cursor_x, self.cursor_y, 1)
+                        .cloned()
+                    {
+                        let plans = &mut player.unit_mut(world, units).unwrap().plans;
+                        let matching = plans.iter().position(|other| other.ptr_eq(&plan));
+                        if let Some(index) = matching {
+                            let plan = plans.remove(index).unwrap();
+                            plans.push_front(plan);
+                        }
+                    }
                 }
 
                 if !mouse_captured && input.tap(bindings, Binding::Select) {
@@ -904,27 +924,6 @@ impl DesktopInput {
                         paused,
                     )?;
                     let player = frame.players.resolve_handle_mut(player_handle);
-                    if Self::release(input, bindings, Binding::Select)
-                        && !mouse_captured
-                        && !self.moved_plan
-                    {
-                        if let Some(plan) = self
-                            .handler
-                            .plan_at(player, units, world, self.cursor_x, self.cursor_y, 1)
-                            .cloned()
-                        {
-                            if let Some(unit) = player.unit_mut(world, units) {
-                                let matching = unit
-                                    .plans
-                                    .iter()
-                                    .position(|other| other.ptr_eq(&plan));
-                                if let Some(index) = matching {
-                                    let plan = unit.plans.remove(index).unwrap();
-                                    unit.plans.push_front(plan);
-                                }
-                            }
-                        }
-                    }
                     if let Some(plan) = self.selected_plan.take() {
                         let overlaps = {
                             let plan_value = plan.borrow();
@@ -947,6 +946,36 @@ impl DesktopInput {
                                 .unwrap()
                                 .plans
                                 .retain(|other| !other.ptr_eq(&plan));
+                        }
+                        // Arc Input.ctrl() uses physical modifiers, not Binding.control.
+                        let ctrl = if cfg!(target_os = "macos") {
+                            input.pressed(Key::Sym)
+                        } else {
+                            input.pressed(Key::ControlLeft) || input.pressed(Key::ControlRight)
+                        };
+                        if ctrl {
+                            events.push(DesktopInputEvent::HideInventory);
+                            config.hide_config();
+                            config.plan_config.show_config(
+                                plan,
+                                world,
+                                &RuntimeUnlockContext {
+                                    state: frame.state,
+                                    network_client: units.network_client,
+                                    settings: frame.services.settings,
+                                    unlocked_event,
+                                },
+                                &BuildingConfigContext {
+                                    units,
+                                    game: frame.state,
+                                    visibility,
+                                    advanced_launch_pad_unlocked,
+                                    planet: frame.state.get_planet(),
+                                    sun: sun_id,
+                                },
+                            );
+                        } else {
+                            config.plan_config.hide();
                         }
                     }
                 }
@@ -1101,6 +1130,9 @@ impl DesktopInput {
         }
         self.handler
             .update_controlled_type(player, world, units, delta);
+        config
+            .plan_config
+            .validate(&self.handler.select_plans, player, world, units);
         Ok(events)
     }
 

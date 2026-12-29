@@ -1,4 +1,6 @@
 // Source: core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
+// Source: core/src/mindustry/core/Control.java (init: UI scale confirmation)
+// Source: core/src/mindustry/Vars.java (legacy UI scale)
 // Source: core/src/mindustry/ui/Elems.java (check)
 // Source: core/src/mindustry/core/UI.java (addDescTooltip)
 // Source: Arc/arc-core/src/arc/scene/ui/ScrollPane.java (vertical scrolling)
@@ -8,6 +10,7 @@
 //! The data archive methods preserve the original layout; their file chooser and campaign reset UI
 //! use the shared Arc TextField/TextArea and native command routing.
 
+use super::network_widgets::DialogFrame;
 use crate::{
     arc::{
         scene::ui::{
@@ -448,6 +451,27 @@ impl SettingTextWidget {
     }
 }
 
+struct ScaleConfirmation {
+    frame: DialogFrame,
+    ticks: f32,
+}
+impl ScaleConfirmation {
+    fn button(&self, index: usize) -> Bounds {
+        let frame = &self.frame;
+        let width = (200.0 * frame.scale).min(frame.width / 2.0);
+        Bounds::new(
+            frame.width / 2.0 + (index as f32 - 1.0) * width,
+            8.0 * frame.scale,
+            width,
+            60.0 * frame.scale,
+        )
+    }
+
+    fn hit(&self) -> Option<usize> {
+        self.frame.hits([(0, self.button(0), true), (1, self.button(1), true)])
+    }
+}
+
 pub struct SettingsMenuDialog {
     pub shown: bool,
     pub settings: Settings,
@@ -469,6 +493,7 @@ pub struct SettingsMenuDialog {
     focused_text: Option<usize>,
     text_widgets: BTreeMap<usize, SettingTextWidget>,
     last_ui_scale: i32,
+    scale_confirmation: Option<ScaleConfirmation>,
 }
 
 impl SettingsMenuDialog {
@@ -500,6 +525,7 @@ impl SettingsMenuDialog {
             focused_text: None,
             text_widgets: BTreeMap::new(),
             last_ui_scale: 100,
+            scale_confirmation: None,
         };
         result.add_settings();
         result
@@ -641,6 +667,9 @@ impl SettingsMenuDialog {
 
     /// Call after Settings::load; startup consumers receive the same effective values as the controls.
     pub fn loaded(&mut self) -> Vec<SettingsChange> {
+        if self.settings.get_int("uiscale") == 5 {
+            self.settings.put("uiscale", SettingValue::Int(100));
+        }
         self.last_ui_scale = self.settings.get_int("uiscale");
         let items: Vec<_> = [&self.game, &self.graphics, &self.sound, &self.dev]
             .iter()
@@ -692,6 +721,79 @@ impl SettingsMenuDialog {
         self.height = height;
         self.scale = scale;
         self.scroll.resize(self.pane(), self.content_height());
+        if let Some(dialog) = &mut self.scale_confirmation {
+            dialog.frame.resize(width, height, scale);
+        }
+    }
+
+    pub fn show_scale_confirmation(&mut self) {
+        let mut frame = DialogFrame::default();
+        frame.resize(self.width, self.height, self.scale);
+        self.scale_confirmation = Some(ScaleConfirmation { frame, ticks: 60.0 * 11.0 });
+    }
+
+    pub fn confirming_scale(&self) -> bool {
+        self.scale_confirmation.is_some()
+    }
+
+    fn reset_scale_and_quit(&mut self) -> UiAction {
+        self.settings.put("uiscale", SettingValue::Int(100));
+        self.settings.put("uiscalechanged", SettingValue::Bool(false));
+        self.scale_confirmation = None;
+        UiAction::Quit
+    }
+
+    pub fn update_scale_confirmation(&mut self, delta_ticks: f32) -> Option<UiAction> {
+        let dialog = self.scale_confirmation.as_mut()?;
+        if dialog.ticks <= 0.0 {
+            return Some(self.reset_scale_and_quit());
+        }
+        dialog.ticks -= delta_ticks;
+        None
+    }
+
+    pub fn scale_confirmation_input(&mut self, event: &UiInput) -> Vec<UiAction> {
+        let dialog = self.scale_confirmation.as_mut().unwrap();
+        match event {
+            UiInput::PointerMoved { x, y } => dialog.frame.pointer = [*x, *y],
+            UiInput::PointerDown => dialog.frame.pressed = dialog.hit(),
+            UiInput::PointerUp => {
+                let pressed = dialog.frame.pressed.take();
+                if let Some(button) = dialog.hit().filter(|id| pressed == Some(*id)) {
+                    if button == 0 {
+                        return vec![self.reset_scale_and_quit()];
+                    }
+                    self.scale_confirmation = None;
+                    return vec![UiAction::SettingsChanged(
+                        self.put("uiscalechanged", SettingValue::Bool(false)),
+                    )];
+                }
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    pub fn draw_scale_confirmation(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
+        let Some(dialog) = &self.scale_confirmation else {
+            return;
+        };
+        let frame = &dialog.frame;
+        frame.background(list, bundle, styles, "@confirm");
+        list.color = WHITE;
+        let seconds = (dialog.ticks / 60.0) as i32;
+        list.text_wrapped(
+            bundle.format("uiscale.reset", &[&seconds.to_string()]),
+            [frame.width / 2.0, frame.height / 2.0],
+            frame.width - 20.0 * frame.scale,
+            frame.scale,
+            align::CENTER,
+            FontKind::Default,
+        );
+        for (id, label) in ["@uiscale.cancel", "@ok"].into_iter().enumerate() {
+            frame.button(list, bundle, styles, id, dialog.button(id), label, true);
+        }
+        list.reset();
     }
     fn back_to_menu(&mut self) {
         self.page = Page::Menu;

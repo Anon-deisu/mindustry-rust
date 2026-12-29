@@ -87,7 +87,7 @@ impl CampaignView<'_> {
         self.logic
             .state
             .teams
-            .get(self.logic.player_team)
+            .get(self.logic.state.rules.default_team)
             .and_then(|team| team.core())
             .map(|reference| {
                 self.logic
@@ -271,29 +271,11 @@ pub fn spend(
     let core_reference = logic
         .state
         .teams
-        .get(logic.player_team)
+        .get(logic.state.rules.default_team)
         .and_then(|team| team.core())
         .cloned();
     let core_capacity = core_reference.as_ref().map(|reference| {
-        let state = logic
-            .world
-            .logistics
-            .states
-            .get_ref(reference)
-            .or_else(|| {
-                logic
-                    .world
-                    .building_ref_parts(&logic.units)
-                    .find_payload(reference)
-                    .and_then(|payload| payload.logistics.as_deref())
-            })
-            .expect("Registered core retains its canonical storage state");
-        match state {
-            crate::world::blocks::distribution::runtime::LogisticsState::Core(core) => {
-                core.storage_capacity
-            }
-            _ => unreachable!("Registered core has canonical CoreBuild storage state"),
-        }
+        crate::game::sector_info::core_storage_capacity(&logic.world, &logic.units, reference)
     });
     let mut used_items = vec![false; logic.world.items.len()];
     let requirements = tree.get(node_id).requirements.clone();

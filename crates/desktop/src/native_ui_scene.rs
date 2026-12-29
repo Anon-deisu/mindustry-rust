@@ -111,11 +111,11 @@ impl Application {
     }
 
     pub(super) fn input_context_ui(&mut self, event: UiInput) -> io::Result<Option<ContextInput>> {
-        if self.ui.loading.captures_input()
-            || self.ui.error_message.shown()
-            || self.ui.menus.shown()
-        {
-            return Ok(Some((self.ui.input(event), Vec::new())));
+        if let Some(actions) = self.ui.input_overlays(
+            &event,
+            self.native.as_ref().unwrap().renderer.font_metrics(),
+        )? {
+            return Ok(Some((actions, Vec::new())));
         }
         if self.ui.controls.shown {
             let renderer = &self.native.as_ref().unwrap().renderer;
@@ -361,6 +361,9 @@ impl Application {
             )));
         }
         if self.ui.wave_info.shown {
+            if matches!(&event, UiInput::Scroll { .. }) {
+                self.ui.wave_info.scroll_horizontal(self.input.scroll_event_x);
+            }
             let clipboard = self
                 .clipboard_text()
                 .map_err(|error| io::Error::other(error.to_string()))?;
@@ -760,6 +763,13 @@ impl Application {
             native.renderer.font_metrics(),
             &native.renderer,
         );
+        if self.ui.editor.shown {
+            let active = self.ui.editor_selection_active();
+            self.ui.editor.act_map_view(&self.input, &self.bindings, delta_ticks, active);
+            self.ui.editor.renderer.frame_id = self.frames;
+            self.ui.editor.renderer.fog = self.logic.state.rules.fog;
+            self.ui.editor.renderer.team = self.logic.players.player(self.local_player_id).team;
+        }
         self.ui.draw_editor(
             &mut self.draw_list,
             &self.logic.world,
@@ -767,6 +777,11 @@ impl Application {
             &native.renderer,
         );
         if self.ui.editor.shown {
+            if let Some((width, height, pixels)) = self.ui.editor.renderer.take_shadow_update() {
+                native.renderer.register_linear_rgba(
+                    mindustry::editor::editor_renderer::SHADOW_REGION, width, height, pixels,
+                )?;
+            }
             self.ui.editor.map_load.draw(
                 &mut self.draw_list,
                 &self.ui.custom.list.maps,
@@ -1131,11 +1146,29 @@ impl Application {
                 audio.play_ui("uiNotify");
             }
         }
+        // CoreBlock/Accelerator move the transition image in front of the HUD,
+        // then move LoadFrag above it. Scene actions already ran in update.
+        self.native_launch.draw_overlay(
+            &mut self.draw_list,
+            size.width as f32,
+            size.height as f32,
+        );
         self.ui.draw_overlays(
             &mut self.draw_list,
             &native.renderer,
             native.renderer.font_metrics(),
         );
+        if self.ui.menu.console_shown && !self.ui.menu.platform.mobile {
+            self.console.draw(
+                &mut self.draw_list,
+                self.ui.menu.platform,
+                &self.ui.styles,
+                &native.renderer,
+                native.renderer.font_metrics(),
+                size.width as f32,
+                native.window.scale_factor() as f32 * self.ui_scale,
+            );
+        }
         self.draw_list.z = Layer::MAX + 2.0;
         self.ui.tooltips.draw(&mut self.draw_list);
 
@@ -1359,6 +1392,9 @@ impl Application {
 
     fn draw_game_ui(&mut self) {
         if !self.logic.state.is_game() {
+            if self.ui.menu.platform.mobile && self.ui.menu.visible {
+                self.draw_native_mobile_ui();
+            }
             return;
         }
         let native_size = self.native.as_ref().unwrap().window.inner_size();
@@ -1393,6 +1429,7 @@ impl Application {
         let player = hud_player_display(&self.logic, self.local_player_id);
         self.ui
             .draw_hud(&mut self.draw_list, &self.logic, &objectives, Some(&player));
+        self.draw_native_hints();
         self.ui
             .hud
             .draw_saving(&mut self.draw_list, &self.ui.bundle, &self.saves);

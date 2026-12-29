@@ -420,6 +420,33 @@ impl UnitWorld {
         }
         Ok(())
     }
+    pub(crate) fn destroy_carried_payloads(
+        &mut self,
+        world: &mut World,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        unit: &mut Unit,
+    ) -> std::io::Result<()> {
+        if frame.state.rules.unit_payloads_explode {
+            let mut access = crate::entities::UnitCombatAccess::new(self);
+            for index in 0..unit.payloads.len() {
+                // UnitPayload inherits the empty Payload.destroyed method.
+                if let Payload::Build(payload) = &unit.payloads[index] {
+                    let reference = payload.build.object_ref();
+                    crate::world::blocks::payloads::payload_lifecycle::destroy_build_payload(
+                        world,
+                        combat,
+                        &mut access,
+                        frame,
+                        &reference,
+                        Some(unit),
+                        None,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
     pub fn remove_carried_payloads(&mut self, world: &mut World, unit: &mut Unit) {
         for mut payload in std::mem::take(&mut unit.payloads) {
             payload.remove(world);
@@ -460,9 +487,10 @@ impl UnitWorld {
         &mut self,
         world: &mut World,
         combat: &mut crate::entities::CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
         reference: &crate::entities::UnitRef,
     ) -> UnitPayload {
-        self.remove_ref(world, combat, reference, None);
+        self.remove_ref_with_frame(world, combat, frame, reference, None);
         let controller = self.take_controller_ref(world, reference);
         let (unit, _) = self.take_group_unit(reference);
         let mut payload = UnitPayload::new(unit);
@@ -486,7 +514,7 @@ impl UnitWorld {
             let player = frame.players.player(player).reference.clone();
             frame.set_player_unit(world, self, &player, None)?;
         }
-        let mut payload = self.remove_as_payload(world, combat, reference);
+        let mut payload = self.remove_as_payload(world, combat, frame, reference);
         if frame.services.net.client() {
             payload.unit.set_id(entity_group::next_id());
             if let Some(controller) = &mut payload.controller_state {
@@ -765,7 +793,7 @@ impl UnitWorld {
         {
             return Ok(());
         }
-        let mut payload = self.remove_as_payload(world, combat, reference);
+        let mut payload = self.remove_as_payload(world, combat, frame, reference);
         if let Some(ControllerState::Command(command)) = payload.controller_state.as_deref_mut() {
             if command.command == Some(crate::ai::unit_command::UnitCommand::ENTER_PAYLOAD) {
                 command.clear_commands();
@@ -829,7 +857,7 @@ impl UnitWorld {
         if target_unit.added {
             self.update_count(target_unit.team, target_unit.type_id, 1);
         }
-        let payload = self.remove_as_payload(world, combat, target);
+        let payload = self.remove_as_payload(world, combat, frame, target);
         let id = payload.unit.id;
         carrier.payloads.push(Payload::Unit(payload));
         let unit = self.resolve_ref(world, target, Some(carrier));

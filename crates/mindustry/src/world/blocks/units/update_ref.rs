@@ -1002,33 +1002,13 @@ fn update_assembler_ref(
     let building = resolve_payload_build(world, units, receiver, detached.as_deref());
     let (tile, block) = (building.tile, building.block.id());
     let rpc = crate::net::rpc_schema::RpcId::AssemblerUnitSpawned;
-    let mut event = None;
-    if frame.services.net.invokes_locally(rpc) {
-        // Call's tile argument is the real Tile reference. A picked-up building
-        // does not become a synthetic live tile receiver.
-        let target = world.build_at(tile).and_then(|building| {
-            world
-                .payloads
-                .definitions
-                .get(&building.block.object_id())
-                .is_some_and(|definition| {
-                    matches!(
-                        &*definition.borrow(),
-                        PayloadDefinition::Units(UnitDefinition::Assembler(_))
-                    )
-                })
-                .then(|| building.object_ref())
-        });
-        if let Some(target) = target {
-            event = Some(spawn_assembler_ref(
-                world,
-                units,
-                frame,
-                &target,
-                detached.as_deref_mut(),
-            )?);
-        }
-    }
+    let event = if frame.services.net.invokes_locally(rpc) {
+        UnitDefinition::assembler_unit_spawned(
+            world, units, combat, frame, Some(tile), delta, detached,
+        )?
+    } else {
+        None
+    };
     if frame.services.net.transmits(rpc) {
         let packet = crate::net::rpc::RpcPacket::new(rpc, |output| output.write_i32(tile))
             .map_err(|error| PayloadRuntimeError::Event {
@@ -1050,8 +1030,10 @@ fn update_assembler_ref(
 pub(super) fn spawn_assembler_ref(
     world: &mut World,
     units: &mut UnitWorld,
+    combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     receiver: &BuildingRef,
+    delta: f32,
     mut detached: Option<&mut Unit>,
 ) -> Result<UnitProductionEvent, PayloadRuntimeError> {
     let building = resolve_payload_build(world, units, receiver, detached.as_deref());
@@ -1124,6 +1106,10 @@ pub(super) fn spawn_assembler_ref(
     if accepted {
         let target = target.as_ref().unwrap();
         world.handle_payload_ref(target, target, payload, units, detached.as_deref_mut())?;
+        // PayloadRouter.handlePayload selects its next direction synchronously.
+        PayloadRuntime::after_handle_payload_ref(
+            world, units, combat, frame, target, delta, detached.as_deref_mut(),
+        )?;
     } else {
         add_assembled(world, units, frame, payload).map_err(|error| {
             PayloadRuntimeError::Event {

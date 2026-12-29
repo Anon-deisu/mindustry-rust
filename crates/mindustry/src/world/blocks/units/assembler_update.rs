@@ -9,7 +9,7 @@ use crate::{
         math::{Angles, Vec2},
     },
     core::World,
-    entities::unit_world::UnitWorld,
+    entities::{CombatWorld, Unit, UnitWorld},
     world::blocks::payloads::{
         Payload, PayloadContent, PayloadDefinition, PayloadRuntimeError, PayloadState,
         update::PayloadEvent,
@@ -33,8 +33,11 @@ impl UnitDefinition {
     pub fn assembler_unit_spawned(
         world: &mut World,
         units: &mut UnitWorld,
+        combat: &mut CombatWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         tile: Option<crate::TilePosition>,
+        delta: f32,
+        detached: Option<&mut Unit>,
     ) -> Result<Option<UnitProductionEvent>, PayloadRuntimeError> {
         let Some(building) = tile.and_then(|tile| world.build_at(tile)) else {
             return Ok(None);
@@ -53,7 +56,10 @@ impl UnitDefinition {
             return Ok(None);
         }
         let receiver = building.object_ref();
-        super::update_ref::spawn_assembler_ref(world, units, frame, &receiver, None).map(Some)
+        super::update_ref::spawn_assembler_ref(
+            world, units, combat, frame, &receiver, delta, detached,
+        )
+        .map(Some)
     }
     pub fn assembler_drone_spawned(
         world: &mut World,

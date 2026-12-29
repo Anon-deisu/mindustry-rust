@@ -32,23 +32,9 @@ impl ServerLauncher {
                 }
             })?;
         server.runtime.server_loaded()?;
+        server.flush_script_logs()?;
         server.log("Server loaded. Type 'help' for help.")?;
-        let mut commands = Vec::new();
-        if !args.is_empty() {
-            commands.extend(args.join(" ").split(',').map(str::to_owned));
-        }
-        let startup = server
-            .runtime
-            .settings
-            .get_string("startCommands")
-            .unwrap()
-            .to_owned();
-        if !startup.is_empty() {
-            commands.extend(startup.split(',').map(str::to_owned));
-        }
-        for command in commands {
-            server.handle_command(&command)?;
-        }
+        server.run_startup(&args)?;
         let tick = Duration::from_nanos((1.0f32 / 60.0 * 1_000_000_000.0) as u64);
         let mut target = Instant::now() + tick;
         while !server.exit {

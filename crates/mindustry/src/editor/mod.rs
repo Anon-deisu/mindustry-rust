@@ -1,4 +1,6 @@
 pub mod draw_operation;
+pub mod editor_renderer;
+mod editor_sprite_cache;
 pub mod editor_tile;
 pub mod map_editor;
 pub mod map_editor_renderer;

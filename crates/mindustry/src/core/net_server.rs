@@ -10,11 +10,16 @@ use crate::{
     },
     core::{Logic, Version},
     io::{data::Writes, type_io},
-    modding::data_asset_cache::DataAssetCache,
+    modding::{
+        data_asset_cache::DataAssetCache,
+        script_host::{GameHost, HostEvent, HostHandle, HostValue, PlayerEvent},
+        scripts::Scripts,
+    },
     net::{
         Net,
         administration::{Administration, ChatDecision, TraceInfo},
         arc_net_provider::{ConnectionId, Frame},
+        client_commands::LocalCommandMessage,
         net::{
             PACKET_ID_ASSET_REQUIREMENT_STREAM, PACKET_ID_ASSET_STREAM, PACKET_ID_TEXTURE_STREAM,
             PACKET_ID_WORLD_STREAM, now_millis,
@@ -68,6 +73,7 @@ pub struct NetServer {
     pub client_commands: crate::net::client_commands::ClientCommands,
     pub headless: bool,
     pub snapshot_sync_time: i64,
+    local_announcements: Vec<LocalCommandMessage>,
     /// Arc IntSet and IntMap share the same key table/zero-key/iteration rules.
     pub build_health_changed: IntMap<()>,
     last_block_sync: i64,
@@ -96,6 +102,7 @@ impl NetServer {
             client_commands: crate::net::client_commands::ClientCommands::new(),
             headless,
             snapshot_sync_time: 0,
+            local_announcements: Vec::new(),
             build_health_changed: IntMap::new(),
             last_block_sync: 0,
             last_health_sync: 0,
@@ -299,8 +306,9 @@ impl NetServer {
         message: &str,
         settings: &Settings,
         sync_world: impl FnMut(&mut Net, &mut Logic, ConnectionId) -> io::Result<()>,
-        local_message: impl FnMut(crate::net::client_commands::LocalCommandMessage),
+        mut local_message: impl FnMut(LocalCommandMessage),
     ) -> io::Result<bool> {
+        self.local_announcements.drain(..).for_each(&mut local_message);
         self.client_commands.execute(
             &mut self.admins,
             net,
@@ -316,10 +324,26 @@ impl NetServer {
         &mut self,
         net: &mut Net,
         logic: &Logic,
-        local_message: impl FnMut(crate::net::client_commands::LocalCommandMessage),
+        mut local_message: impl FnMut(LocalCommandMessage),
     ) -> io::Result<()> {
+        self.local_announcements.drain(..).for_each(&mut local_message);
         self.client_commands
             .update(&mut self.admins, net, logic, local_message)
+    }
+    /// Call.sendMessage also runs on the graphical host. Use the same chat and
+    /// uiChat sink as command broadcasts, before the next chat or frame update.
+    fn announce_connection(&mut self, net: &mut Net, message: &str) -> io::Result<()> {
+        crate::net::call::send_message(net, message, || {
+            if !self.headless {
+                self.local_announcements.push(LocalCommandMessage {
+                    formatted: message.to_owned(),
+                    message: None,
+                    sender: None,
+                    play_sound: true,
+                });
+            }
+            Ok(())
+        })
     }
     pub fn kick(
         &mut self,
@@ -781,9 +805,7 @@ impl NetServer {
             return Ok(());
         }
         session.borrow_mut().has_connected = true;
-        if services.settings.get_bool_or("showConnectMessages", true)
-            && services.net.transmits(RpcId::SendMessage)
-        {
+        if services.settings.get_bool_or("showConnectMessages", true) {
             let message = format!(
                 "[accent]{}[accent] has connected.",
                 logic
@@ -793,20 +815,11 @@ impl NetServer {
                     .as_deref()
                     .unwrap_or("null")
             );
-            services
-                .net
-                .send_rpc(&RpcPacket::new(RpcId::SendMessage, |out| {
-                    type_io::write_string(out, Some(&message))
-                })?)?;
+            services.net_server.announce_connection(services.net, &message)?;
         }
         let motd = services.settings.get_string_or("motd", "off");
         if !motd.eq_ignore_ascii_case("off") {
-            services.net.send_rpc_to(
-                connection,
-                &RpcPacket::new(RpcId::SendMessage, |out| {
-                    type_io::write_string(out, Some(motd))
-                })?,
-            )?;
+            crate::net::call::send_player_message(services.net, connection, motd)?;
         }
         fire_network_event(
             logic,
@@ -849,6 +862,34 @@ impl NetServer {
         network_io::pack_texture(&mut output, name, png_data)?;
         net.provider
             .send_stream(connection, PACKET_ID_TEXTURE_STREAM, output.into_inner())
+    }
+    pub fn send_texture_all(
+        &mut self,
+        net: &mut Net,
+        name: &str,
+        png_data: &[u8],
+    ) -> io::Result<()> {
+        let mut output = Writes::new(Vec::new());
+        network_io::pack_texture(&mut output, name, png_data)?;
+        let bytes = output.into_inner();
+        let connections: Vec<_> = net.provider.connections().map(|peer| peer.id).collect();
+        for connection in connections {
+            net.provider
+                .send_stream(connection, PACKET_ID_TEXTURE_STREAM, bytes.clone())?;
+        }
+        Ok(())
+    }
+    /// Removals are zero-length images on the same ordered TextureStream queue.
+    pub fn remove_texture(
+        &mut self,
+        net: &mut Net,
+        connection: ConnectionId,
+        name: &str,
+    ) -> io::Result<()> {
+        self.send_texture(net, connection, name, &[])
+    }
+    pub fn remove_texture_all(&mut self, net: &mut Net, name: &str) -> io::Result<()> {
+        self.send_texture_all(net, name, &[])
     }
     pub fn ping(&mut self, net: &mut Net, connection: ConnectionId, time: i64) -> io::Result<()> {
         net.send_rpc_to(
@@ -909,9 +950,7 @@ impl NetServer {
                 services,
                 &mut crate::game::event_type::PlayerLeave { player: player_id },
             )?;
-            if services.settings.get_bool_or("showConnectMessages", true)
-                && services.net.transmits(RpcId::SendMessage)
-            {
+            if services.settings.get_bool_or("showConnectMessages", true) {
                 let message = format!(
                     "[accent]{}[accent] has disconnected.",
                     logic
@@ -921,11 +960,7 @@ impl NetServer {
                         .as_deref()
                         .unwrap_or("null")
                 );
-                services
-                    .net
-                    .send_rpc(&RpcPacket::new(RpcId::SendMessage, |out| {
-                        type_io::write_string(out, Some(&message))
-                    })?)?;
+                services.net_server.announce_connection(services.net, &message)?;
             }
             if services.net.transmits(RpcId::PlayerDisconnect) {
                 services
@@ -1659,15 +1694,16 @@ impl NetServer {
                 "Player has sent a message above the text limit.",
             ));
         }
+        let sender = logic.players.player(player_id).reference.clone();
         let message = message.replace('\n', "");
         chat_received(net, logic, player_id, &message, settings, context)?;
         if command(self, net, logic, player_id, &message, settings, context)? {
             return Ok(None);
         }
-        let player = logic.players.player(player_id);
+        let player = logic.players.resolve_handle(&sender);
         let uuid = connection
             .map(|id| net.connections.get(&id).unwrap().uuid.clone())
-            .unwrap_or_else(|| "AAAAAAAA".into());
+            .unwrap_or_else(|| "[LOCAL]".into());
         let decision = self.admins.filter_message_for_player(
             player_id,
             &uuid,
@@ -1682,12 +1718,7 @@ impl NetServer {
             ChatDecision::Filtered => return Ok(None),
             ChatDecision::Suppressed { message, kick } => {
                 if let Some(id) = connection {
-                    net.send_rpc_to(
-                        id,
-                        &RpcPacket::new(RpcId::SendMessage, |out| {
-                            type_io::write_string(out, Some(&message))
-                        })?,
-                    )?;
+                    crate::net::call::send_player_message(net, id, &message)?;
                     if let Some((reason, duration)) = kick {
                         let (uuid, address) = {
                             let session = net.connections.get(&id).unwrap();
@@ -1700,24 +1731,26 @@ impl NetServer {
                 return Ok(None);
             }
         };
-        let formatted = format!(
-            "[coral][[{}[coral]]:[white] {}",
-            player.colored_name(),
-            message
-        );
-        let chat = ChatMessage {
-            formatted,
+        let mut chat = ChatMessage {
+            formatted: (self.client_commands.chat_formatter)(Some(player), &message),
             message,
             sender: player_id,
         };
         if !self.headless {
             local_message(net, logic, &chat, settings, context)?;
+            // The host's PlayerChatEvent can change the sender before the
+            // server formats the remote message with the same Player object.
+            chat.formatted = (self.client_commands.chat_formatter)(
+                Some(logic.players.resolve_handle(&sender)),
+                &chat.message,
+            );
+            chat.sender = sender.id();
         }
         if net.transmits(RpcId::SendMessage2) {
             net.send_rpc(&RpcPacket::new(RpcId::SendMessage2, |out| {
                 type_io::write_string(out, Some(&chat.formatted))?;
                 type_io::write_string(out, Some(&chat.message))?;
-                out.write_i32(player_id)
+                out.write_i32(chat.sender)
             })?)?;
         }
         Ok(Some(chat))
@@ -1881,85 +1914,113 @@ struct RuntimeNetworkEventDispatcher<'a, 'services> {
     services: &'a mut crate::core::runtime_context::RuntimeServices<'services>,
 }
 
+// Source: core/src/mindustry/core/NetClient.java:sendChatMessage,sendMessage
+pub fn dispatch_player_chat_script(
+    logic: &mut Logic,
+    net: &mut Net,
+    settings: &mut Settings,
+    scripts: &mut Scripts,
+    registry: &crate::content::ContentRegistry,
+    bundle: &crate::ui::Bundle,
+    local_player: Option<EntityId>,
+    event: &crate::game::event_type::PlayerChatEvent,
+) -> io::Result<()> {
+    let event = HostEvent::player(
+        logic.players.player(event.player).reference.clone(),
+        PlayerEvent::Chat(event.message.clone()),
+    );
+    let mut cursor = 0;
+    let mut host = GameHost::new(
+        logic,
+        registry,
+        settings,
+        bundle,
+        Some(net),
+        local_player,
+        local_player.is_none(),
+        scripts.event_hub(),
+        &mut cursor,
+    );
+    scripts.dispatch_host_event(&mut host, event).map_err(io::Error::other)
+}
+
 impl<E: 'static> NetworkEventDispatcher<E> for RuntimeNetworkEventDispatcher<'_, '_> {
     fn dispatch_scripts(&mut self, event: &mut E) -> io::Result<()> {
+        use crate::game::event_type as events;
+        use std::any::Any;
         let logic = &mut *self.logic;
         let services = &mut *self.services;
-        if let Some(scripts) = services.script_runtime.as_deref_mut() {
-            use std::any::Any;
-            let network_event = {
-                let event_any = event as &mut dyn Any;
-                if let Some(event) =
-                    event_any.downcast_mut::<crate::game::event_type::ConnectionEvent>()
-                {
-                    Some((
-                        crate::modding::script_host::HostEvent {
-                            class: "ConnectionEvent".into(),
-                            trigger: None,
-                            payload: crate::modding::script_host::HostValue::Object(
-                                crate::modding::script_host::HostHandle::new(
-                                    "mindustry.game.EventType.ConnectionEvent",
-                                    format!(
-                                        "event:ConnectionEvent:{}:{}",
-                                        event.connection.id(),
-                                        event.connection.allocation_id()
-                                    ),
-                                ),
-                            ),
-                        },
-                        event.connection.clone(),
-                        None,
-                    ))
-                } else if let Some(event) =
-                    event_any.downcast_mut::<crate::game::event_type::ConnectPacketEvent>()
-                {
-                    Some((
-                        crate::modding::script_host::HostEvent {
-                            class: "ConnectPacketEvent".into(),
-                            trigger: None,
-                            payload: crate::modding::script_host::HostValue::Object(
-                                crate::modding::script_host::HostHandle::new(
-                                    "mindustry.game.EventType.ConnectPacketEvent",
-                                    format!(
-                                        "event:ConnectPacketEvent:{}:{}:{}",
-                                        event.connection.id(),
-                                        event.connection.allocation_id(),
-                                        event.packet.allocation_id()
-                                    ),
-                                ),
-                            ),
-                        },
-                        event.connection.clone(),
-                        Some(event.packet.clone()),
-                    ))
-                } else {
-                    None
-                }
-            };
-            if let Some((host_event, connection, packet)) = network_event {
-                let bundle = services.script_bundle.ok_or_else(|| {
-                    io::Error::other("Script network event has no application Bundle")
-                })?;
-                let mut cursor = 0;
-                let hub = scripts.event_hub();
-                let mut host = crate::modding::script_host::GameHost::new(
-                    logic,
-                    services.registry,
-                    &mut *services.settings,
-                    bundle,
-                    Some(&mut *services.net),
-                    services.local_player_id,
-                    services.headless,
-                    hub,
-                    &mut cursor,
-                );
-                host.with_network_event(connection, packet);
-                scripts
-                    .dispatch_host_event(&mut host, host_event)
-                    .map_err(io::Error::other)?;
+        let Some(scripts) = services.script_runtime.as_deref_mut() else {
+            return Ok(());
+        };
+        let bundle = services.script_bundle.ok_or_else(|| {
+            io::Error::other("Script network event has no application Bundle")
+        })?;
+        let mut cursor = 0;
+        let mut host = GameHost::new(
+            logic,
+            services.registry,
+            &mut *services.settings,
+            bundle,
+            Some(&mut *services.net),
+            services.local_player_id,
+            services.headless,
+            scripts.event_hub(),
+            &mut cursor,
+        );
+        let event = event as &dyn Any;
+        let player = |id| host.logic.players.player(id).reference.clone();
+        let network_event = if let Some(e) = event.downcast_ref::<events::ConnectionEvent>() {
+            host.with_network_event(e.connection.clone(), None);
+            HostEvent {
+                class: "ConnectionEvent".into(),
+                trigger: None,
+                payload: HostValue::Object(HostHandle::new(
+                    "mindustry.game.EventType.ConnectionEvent",
+                    format!(
+                        "event:ConnectionEvent:{}:{}",
+                        e.connection.id(),
+                        e.connection.allocation_id()
+                    ),
+                )),
             }
-        }
-        Ok(())
+        } else if let Some(e) = event.downcast_ref::<events::ConnectPacketEvent>() {
+            host.with_network_event(e.connection.clone(), Some(e.packet.clone()));
+            HostEvent {
+                class: "ConnectPacketEvent".into(),
+                trigger: None,
+                payload: HostValue::Object(HostHandle::new(
+                    "mindustry.game.EventType.ConnectPacketEvent",
+                    format!(
+                        "event:ConnectPacketEvent:{}:{}:{}",
+                        e.connection.id(),
+                        e.connection.allocation_id(),
+                        e.packet.allocation_id()
+                    ),
+                )),
+            }
+        } else if let Some(e) = event.downcast_ref::<events::PlayerConnect>() {
+            HostEvent::player(player(e.player), PlayerEvent::Connect)
+        } else if let Some(e) = event.downcast_ref::<events::PlayerConnectionConfirmed>() {
+            HostEvent::player(player(e.player), PlayerEvent::ConnectionConfirmed)
+        } else if let Some(e) = event.downcast_ref::<events::PlayerJoin>() {
+            HostEvent::player(player(e.player), PlayerEvent::Join)
+        } else if let Some(e) = event.downcast_ref::<events::PlayerLeave>() {
+            HostEvent::player(player(e.player), PlayerEvent::Leave)
+        } else if let Some(e) = event.downcast_ref::<events::AdminRequestEvent>() {
+            HostEvent::player(
+                player(e.player),
+                PlayerEvent::AdminRequest {
+                    other: e.other.map(player),
+                    action: e.action,
+                },
+            )
+        } else {
+            unreachable!("Only network events use the server event dispatcher")
+        };
+        scripts
+            .dispatch_host_event(&mut host, network_event)
+            .map_err(io::Error::other)
     }
 
     fn dispatch_native(&mut self, event: &mut E) -> io::Result<()> {

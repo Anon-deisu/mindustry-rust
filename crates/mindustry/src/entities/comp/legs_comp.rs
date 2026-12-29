@@ -22,6 +22,68 @@ pub struct LegsComp {
     pub cur_move_offset: Vec2,
 }
 impl LegsComp {
+    pub(crate) fn destroy(
+        &self,
+        unit: &super::unit_comp::Unit,
+        def: &UnitType,
+        world: &mut crate::core::World,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) {
+        use crate::{arc::graphics::Color, entities::effect::LegDestroyData};
+
+        if !unit.added || frame.services.headless {
+            return;
+        }
+        let upper = def.leg_region.as_ref().unwrap();
+        let lower = def.leg_base_region.as_ref().unwrap();
+        let radius = upper.height / 4.0 / 1.45;
+        for (index, leg) in self.legs.iter().enumerate() {
+            let mut base = self.leg_offset(index, def);
+            base.add_xy(unit.x, unit.y);
+            let mut extension = leg.base;
+            extension.sub(leg.joint).inv().set_length(def.leg_extension);
+            let mut extended_joint = leg.joint;
+            extended_joint.add(extension);
+            for point in [base, leg.joint, leg.base] {
+                combat.dynamic_explosion(
+                    world,
+                    point.x,
+                    point.y,
+                    0.0,
+                    0.0,
+                    0.0,
+                    radius,
+                    frame.state.rules.damage_explosions,
+                    false,
+                    Some(unit.team),
+                    &def.death_explosion_effect,
+                    3.0,
+                    frame,
+                );
+            }
+            for (origin, a, b, region) in [
+                (base, base, leg.joint, upper),
+                (leg.joint, extended_joint, leg.base, lower),
+            ] {
+                frame.emit_effect_data(
+                    &world.timers,
+                    "legDestroy",
+                    origin.x,
+                    origin.y,
+                    0.0,
+                    Color::WHITE,
+                    Some(std::rc::Rc::new(LegDestroyData {
+                        a,
+                        b,
+                        region: region.clone(),
+                    })),
+                    None,
+                    None,
+                );
+            }
+        }
+    }
     pub fn default_leg_angle(&self, index: usize) -> f32 {
         self.base_rotation
             + 360.0 / self.legs.len() as f32 * index as f32

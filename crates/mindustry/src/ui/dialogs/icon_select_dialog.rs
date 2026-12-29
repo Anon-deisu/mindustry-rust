@@ -302,7 +302,8 @@ impl IconSelectDialog {
                     );
                 }
                 Icon::Content(key) => {
-                    let region = context.content(key).ui_icon.as_ref().unwrap();
+                    let content = context.content(key);
+                    let region = content.ui_icon.as_ref().unwrap();
                     let fit = (32.0 * self.frame.scale / region.width)
                         .min(32.0 * self.frame.scale / region.height);
                     list.sprite(

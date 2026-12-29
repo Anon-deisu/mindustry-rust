@@ -1,5 +1,6 @@
 // Source: server/src/mindustry/server/ServerLauncher.java
 // Source: server/src/mindustry/server/ServerControl.java
+// Source: core/src/mindustry/net/NetworkIO.java (writeServerData)
 use crate::{
     config,
     maps::{Maps, ShuffleMode},
@@ -8,7 +9,7 @@ use mindustry::{
     arc::settings::{SettingValue, Settings},
     content::{ContentRegistry, Planets, SectorPresets},
     core::{ContentLoader, Logic, Version},
-    game::{Gamemode, Rules, Waves},
+    game::{Gamemode, Waves},
     maps::Map,
     modding::{
         data::{Asset, ContentAsset, DataAssetType},
@@ -174,7 +175,7 @@ impl ServerRuntime {
         let loadouts = mindustry::content::Loadouts::load(&loader.registry, &logic.world)?;
         let mut waves = Waves::default();
         initial_messages.extend(report_mod_load(
-            mods.load_content_with_bundle_and_campaign(
+            mods.prepare_content_with_bundle_and_campaign(
                 &mut logic.world,
                 Some(&mut logic.units),
                 &mut loader.registry,
@@ -194,16 +195,6 @@ impl ServerRuntime {
                 &mut logic.weather,
             )?,
         ));
-        if mods.has_content_errors() {
-            return Err(format!(
-                "Error loading mod content:\n{}\nThe server will now exit.",
-                initial_messages.join("\n")
-            )
-            .into());
-        }
-        for log in scripts.take_logs()? {
-            initial_messages.push(format!("[{}] {}: {}", log.level, log.source, log.message));
-        }
         let mut tree = mindustry::content::runtime_context::load_tech_tree(
             &mut logic,
             &mut planets,
@@ -228,13 +219,16 @@ impl ServerRuntime {
                 &loader.registry,
             )));
         }
-        if mods.has_content_errors() {
-            return Err(format!(
-                "Error loading mod research:\n{}\nThe server will now exit.",
-                initial_messages.join("\n")
-            )
-            .into());
-        }
+        scripts.dispatch_load_event(
+            "ModContentLoadEvent", &mut logic, &loader.registry, &mut settings,
+            &script_bundle, None, None, true, &mut script_event_cursor,
+        )?;
+        initial_messages.extend(report_mod_load(mods.initialize_content(
+            &mut logic.world,
+            Some(&mut logic.units),
+            &mut loader.registry,
+            Some(&logic.combat),
+        )?));
         mindustry::content::runtime_context::initialize_progression(
             &mut logic,
             &loader.registry,
@@ -244,12 +238,33 @@ impl ServerRuntime {
             None,
             &tree,
         )?;
-        logic.load_ai_bases(&assets, &loader.registry)?;
         logic.world.processors.globals.init_logic_ids(
             &assets,
             &loader.registry,
             &logic.world.blocks,
         );
+        scripts.dispatch_load_event(
+            "ContentInitEvent", &mut logic, &loader.registry, &mut settings,
+            &script_bundle, None, None, true, &mut script_event_cursor,
+        )?;
+        let mut patch_context = mindustry::modding::data_patcher::PatchContext::from_logic(
+            &mut logic,
+            &mut loader.registry,
+            (&mut planets, &mut sector_presets),
+            true,
+        );
+        initial_messages.extend(report_mod_load(mods.load_mod_patches(&mut patch_context)));
+        for log in scripts.take_logs()? {
+            initial_messages.push(format!("[{}] {}: {}", log.level, log.source, log.message));
+        }
+        if mods.has_content_errors() || scripts.has_errored() {
+            return Err(format!(
+                "Error loading mod content:\n{}\nThe server will now exit.",
+                initial_messages.join("\n")
+            )
+            .into());
+        }
+        logic.load_ai_bases(&assets, &loader.registry)?;
         let mut maps = Maps {
             all: Vec::new(),
             shuffle: ShuffleMode::parse(settings.get_string("shufflemode").unwrap())
@@ -258,7 +273,7 @@ impl ServerRuntime {
             builtin_directory: assets.join("maps/default"),
             custom_directory: data_directory.join("maps"),
         };
-        initial_messages.extend(maps.reload(&logic.world, &loader.registry, &mods)?);
+        initial_messages.extend(maps.reload(version.build, &mods)?);
         let mut asset_cache = DataAssetCache::new(data_directory.join("asset-cache"));
         asset_cache.load()?;
         let universe = mindustry::game::Universe::new(&settings, logic.world.items.len());
@@ -268,7 +283,7 @@ impl ServerRuntime {
             &simulation_events,
         );
         mindustry::core::simulation_events::register_logic_play(&simulation_events);
-        mindustry::core::simulation_events::register_logic_block_built(&simulation_events);
+        mindustry::core::simulation_events::register_logic_building_events(&simulation_events);
         mindustry::core::simulation_events::register_logic_unlock(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
         mindustry::core::simulation_events::register_logic_unit_destroyed(&simulation_events);
@@ -320,6 +335,23 @@ impl ServerRuntime {
         Ok(runtime)
     }
     pub fn server_loaded(&mut self) -> io::Result<()> {
+        let mut host = mindustry::modding::script_host::GameHost::new(
+            &mut self.logic,
+            &self.content,
+            &mut self.settings,
+            &self.script_bundle,
+            Some(&mut self.network),
+            None,
+            true,
+            self.scripts.event_hub(),
+            &mut self.script_event_cursor,
+        );
+        crate::save_hooks::dispatch_script_event(
+            &mut self.scripts,
+            &mut host,
+            "ServerLoadEvent",
+            None,
+        )?;
         self.events.fire(
             &mut crate::save_hooks::ServerSaveEventState {
                 logic: &mut self.logic,
@@ -333,27 +365,34 @@ impl ServerRuntime {
             &mut mindustry::game::event_type::ServerLoadEvent,
         )
     }
-    pub fn host_descriptor(&self, mode: Gamemode) -> Host {
+    pub fn host_descriptor(&self) -> Host {
+        let description = self.settings.get_string("desc").unwrap();
         Host {
             name: self.settings.get_string("servername").unwrap().into(),
             address: String::new(),
             map_name: self.logic.state.map.name().into(),
-            description: self.settings.get_string("desc").unwrap().into(),
+            description: if description == "off" {
+                String::new()
+            } else {
+                description.to_owned()
+            },
             wave: self.logic.state.wave,
-            players: self.logic.players.iter_group().count() as i32,
-            player_limit: self.settings.get_int("playerlimit"),
+            players: self
+                .settings
+                .get_int_or("totalPlayers", self.logic.players.iter_group().count() as i32),
+            player_limit: Administration::get_player_limit(&self.settings, true),
             version: self.version.build,
             version_type: self.version.kind.clone(),
-            mode,
+            mode: self.logic.state.rules.mode(),
             mode_name: self.logic.state.rules.mode_name.clone(),
             ping: 0,
             port: self.settings.get_int("port"),
         }
     }
-    pub fn open_server(&mut self, mode: Gamemode) -> io::Result<()> {
+    pub fn open_server(&mut self) -> io::Result<()> {
         let port = u16::try_from(self.settings.get_int("port")).map_err(io::Error::other)?;
         self.network
-            .host(([0, 0, 0, 0], port).into(), self.host_descriptor(mode))?;
+            .host(([0, 0, 0, 0], port).into(), self.host_descriptor())?;
         Ok(())
     }
     pub fn update_network(&mut self) -> io::Result<Vec<String>> {
@@ -993,10 +1032,15 @@ impl ServerRuntime {
             )
         })
     }
+    pub fn reset_game(&mut self) -> io::Result<()> {
+        self.with_save_runtime(false, |runtime| runtime.reset_game())
+    }
     pub fn reload_map(&mut self, map: Map, mode: Gamemode) -> io::Result<()> {
         let mut reloader = mindustry::net::world_reloader::WorldReloader::new();
-        if reloader.begin_pre_reset(&mut self.network, &mut self.logic)? {
-            self.with_save_runtime(false, |runtime| runtime.reset_game())?;
+        if self.with_runtime_services(|logic, services| {
+            reloader.begin_pre_reset_with_services(logic, services)
+        })? {
+            self.reset_game()?;
             reloader.begin_post_reset(&mut self.network)?;
         }
         self.load_map(map, mode)?;
@@ -1026,9 +1070,6 @@ impl ServerRuntime {
         self.network.send_rpc(&packet)
     }
     pub fn load_map(&mut self, map: Map, mode: Gamemode) -> io::Result<()> {
-        let rules = map
-            .apply_rules(mode, &self.content, &mut self.waves)
-            .map_err(io::Error::other)?;
         self.with_save_runtime(true, |runtime| {
             runtime
                 .load_with_filter(&map.file, &mut apply_map_filters)
@@ -1051,25 +1092,45 @@ impl ServerRuntime {
                 self.logic.state.map.plain_name()
             )));
         }
-        self.logic.state.rules = rules;
+        // ServerControl applies the preset again after World.loadMap, when
+        // data patch content referenced by the map's rules is registered.
+        self.logic.state.rules = self
+            .logic
+            .state
+            .map
+            .apply_rules(mode, &self.content, &mut self.waves)
+            .map_err(io::Error::other)?;
         self.with_save_runtime(true, |runtime| {
             use mindustry::io::save_runtime::SaveRuntimeHooks;
             runtime
                 .hooks
                 .rules_load_event(runtime.logic, runtime.registry, false)
         })?;
-        self.with_runtime_services(|logic, services| logic.play(services))?;
-        self.apply_global_rules()?;
-        Ok(())
-    }
-    pub fn apply_global_rules(&mut self) -> io::Result<()> {
-        let json = mindustry::io::json_reader::parse_hjson(&fs::read_to_string(
-            self.data_directory.join("rules.hjson"),
-        )?)
-        .map_err(io::Error::other)?;
-        self.logic.state.rules =
-            Rules::from_json_base(self.logic.state.rules.clone(), &json, &self.content)
-                .map_err(io::Error::other)?;
+        let rules_file = self.data_directory.join("rules.hjson");
+        let mut rules_error = None;
+        self.with_runtime_services(|logic, services| {
+            logic.play_with(services, |logic, services| {
+                let applied = fs::read_to_string(&rules_file)
+                    .and_then(|text| {
+                        mindustry::io::json_reader::parse_hjson(&text).map_err(io::Error::other)
+                    })
+                    .and_then(|json| {
+                        logic
+                            .state
+                            .rules
+                            .read_json_fields(&json, services.registry)
+                            .map_err(io::Error::other)
+                    });
+                rules_error = applied.err();
+                logic.units.rules = logic.state.rules.clone();
+                Ok(())
+            })
+        })?;
+        if let Some(error) = rules_error {
+            self.network_messages.push(format!(
+                "[E] Error applying custom rules, proceeding without them. {error}"
+            ));
+        }
         Ok(())
     }
     pub fn save_game(
@@ -1103,6 +1164,7 @@ impl ServerRuntime {
             planets: &mut self.planets,
             presets: &mut self.sector_presets,
             settings: &mut self.settings,
+            scripts: &mut self.scripts,
             assets: &self.data_assets,
             bus: &self.events,
             auto_paused: &mut self.auto_paused,

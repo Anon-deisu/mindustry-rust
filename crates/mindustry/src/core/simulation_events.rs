@@ -2,9 +2,7 @@
 // Source: core/src/mindustry/game/EventType.java
 // Source: core/src/mindustry/entities/abilities/UnitSpawnAbility.java
 // Source: core/src/mindustry/service/GameService.java
-//! Provider for synchronous UnitCreateEvent consumers. Frame-loop and activated
-//! service registration are integrated by their owners in the Events window;
-//! this file does not replace the remaining application event dispatchers.
+//! Synchronous simulation listeners operating on the live world and entities.
 
 use std::io;
 
@@ -403,6 +401,66 @@ impl UnitFrameContext<'_, '_> {
         };
         fire(&events, &mut context)
     }
+}
+
+/// The same listeners are installed on the desktop and the dedicated server.
+/// Core cleanup retains the original CoreBuild until the application post runs.
+pub fn register_logic_building_events(events: &SimulationEventBus) {
+    use crate::{
+        entities::application_tasks::ApplicationTask,
+        game::{
+            event_type::{CoreChangeEvent, PayloadDropEvent},
+            team::Team,
+        },
+        world::blocks::distribution::runtime::LogisticsBlock,
+    };
+    register_logic_block_destroyed_ghost(events);
+    register_logic_block_built(events);
+    events.on(&EventListener::<SimulationEvents, PayloadDropEvent>::new(
+        |_, context, event| {
+            if let Some(reference) = &event.build {
+                let building = context.building(reference);
+                let (team, tile) = (building.team, building.tile_ref().clone());
+                crate::game::building_events::check_overlapping_plans(
+                    context.world, context.state, team, &tile,
+                );
+            }
+            Ok(())
+        },
+    ));
+    events.on(&EventListener::<SimulationEvents, BlockDestroyEvent>::new(
+        |_, context, event| {
+            if let Some(reference) = event.tile.building_ref(context.world) {
+                let building = context.building(reference);
+                if context.state.rules.core_destroy_clear
+                    && Team::get(i32::from(building.team))
+                        .is_ai(&context.state.rules, context.state.is_campaign())
+                    && context
+                        .world
+                        .logistics
+                        .definitions
+                        .get(&building.block.object_id())
+                        .is_some_and(|block| matches!(&*block.borrow(), LogisticsBlock::Core(_)))
+                {
+                    context
+                        .world
+                        .app_tasks
+                        .post(ApplicationTask::CoreDestroyed(reference.clone()));
+                }
+            }
+            Ok(())
+        },
+    ));
+    events.on(&EventListener::<SimulationEvents, CoreChangeEvent>::new(
+        |_, context, event| {
+            context
+                .world
+                .app_tasks
+                .post(ApplicationTask::CoreChanged(event.core.clone()));
+            Ok(())
+        },
+    ));
+    register_logic_block_destroyed_stats(events);
 }
 
 /// The two Logic BlockBuildEnd listeners retain their original registration

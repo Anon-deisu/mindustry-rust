@@ -1453,7 +1453,8 @@ impl MapObjectiveFieldEditor {
                 ],
             );
         } else {
-            let icon = context.content_value(value).ui_icon.as_ref().unwrap();
+            let content = context.content_value(value);
+            let icon = content.ui_icon.as_ref().unwrap();
             let size = 32.0 * self.frame.scale;
             let ratio = (size / icon.width).min(size / icon.height);
             let _ = assets;

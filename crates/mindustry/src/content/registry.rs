@@ -252,7 +252,7 @@ impl ContentRegistry {
         self.team_entries.borrow_mut().insert(entry.id, entry);
     }
 
-    pub(crate) fn with_team_entry_mut<R>(
+    pub fn with_team_entry_mut<R>(
         &self,
         id: ContentId,
         callback: impl FnOnce(&mut TeamEntry) -> R,
@@ -262,6 +262,11 @@ impl ContentRegistry {
 
     pub fn team_entry(&self, id: ContentId) -> Option<TeamEntry> {
         self.team_entries.borrow().get(&id).cloned()
+    }
+
+    /// A live catalog entry, including its current unlock state and loaded regions.
+    pub fn team_entry_ref(&self, id: ContentId) -> std::cell::Ref<'_, TeamEntry> {
+        std::cell::Ref::map(self.team_entries.borrow(), |entries| &entries[&id])
     }
 
     pub fn team_entries(&self) -> Vec<TeamEntry> {

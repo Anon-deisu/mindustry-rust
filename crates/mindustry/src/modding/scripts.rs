@@ -214,6 +214,25 @@ impl Scripts {
         }
         result
     }
+    /// Loading events run synchronously, between content stages rather than
+    /// through the simulation queue drained on the first frame.
+    pub fn dispatch_load_event(
+        &mut self,
+        class: &'static str,
+        logic: &mut crate::core::Logic,
+        registry: &crate::content::ContentRegistry,
+        settings: &mut crate::arc::settings::Settings,
+        bundle: &crate::ui::Bundle,
+        net: Option<&mut crate::net::Net>,
+        player: Option<crate::EntityId>,
+        headless: bool,
+        cursor: &mut usize,
+    ) -> Result<(), ScriptError> {
+        let mut host = script_host::GameHost::new(
+            logic, registry, settings, bundle, net, player, headless, self.event_hub(), cursor,
+        );
+        self.dispatch_host_event(&mut host, script_host::simple_event(class))
+    }
     pub fn dispatch_host_event(
         &mut self,
         runtime: &mut dyn HostRuntime,

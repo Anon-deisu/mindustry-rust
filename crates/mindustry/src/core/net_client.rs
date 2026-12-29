@@ -471,10 +471,10 @@ impl NetClient {
     }
     pub fn player_disconnect(&mut self, logic: &mut Logic, id: EntityId) -> io::Result<()> {
         self.add_removed_entity(id);
-        if logic.players.player_group.contains(id) {
+        if let Some(player) = logic.players.player_group.get_by_id(id) {
             logic
                 .players
-                .remove(id, &mut logic.world, &mut logic.units, &logic.state.rules)
+                .remove_handle(&player, &mut logic.world, &mut logic.units, &logic.state.rules)
                 .map_err(|error| io::Error::other(error.to_string()))?;
         }
         Ok(())
@@ -851,25 +851,7 @@ pub fn state_snapshot(
         })?;
     if wave > logic.state.wave {
         logic.state.wave = wave;
-        crate::core::runtime_context::UnitFrameContext {
-            state: &mut logic.state,
-            paths: &mut logic.pathfinder,
-            fog: &mut logic.fog,
-            players: &mut logic.players,
-            effects: &mut logic.effects,
-            spawner: &mut logic.spawner,
-            unit_physics: &mut logic.physics,
-            services,
-        }
-        .fire_combat_event(
-            &mut logic.world,
-            &mut logic.units,
-            &mut logic.combat,
-            &mut crate::game::event_type::WaveEvent,
-            None,
-            None,
-            None,
-        )?;
+        logic.fire_wave_event(services)?;
     }
     logic.state.game_over = game_over;
     logic.state.wavetime = wave_time;

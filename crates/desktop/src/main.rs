@@ -36,9 +36,11 @@ mod native_building_config;
 mod native_building_selection;
 mod native_campaign;
 mod native_command_selection;
+mod native_console;
 mod native_control;
 mod native_draw_group;
 mod native_file_dialog;
+mod native_hints;
 mod native_minimap;
 mod native_mobile_input;
 mod native_mobile_ui;
@@ -151,6 +153,7 @@ struct Application {
     mods: mindustry::modding::Mods,
     file_tree: std::rc::Rc<mindustry::core::FileTree>,
     scripts: Option<mindustry::modding::scripts::Scripts>,
+    console: mindustry::ui::fragments::console_fragment::ConsoleFragment,
     script_event_cursor: usize,
     mod_messages: Vec<String>,
     launch_id_file: PathBuf,
@@ -199,35 +202,20 @@ struct Application {
     native_launch: launch_render::NativeLaunchState,
     performance_overlay: performance_overlay::PerformanceOverlay,
     native_minimap: native_minimap::NativeMinimapState,
+    native_hints: mindustry::ui::fragments::hints_fragment::HintsFragment,
 }
 
 impl Application {
-    fn pump_script_events(&mut self) -> std::io::Result<()> {
-        let Some(mut scripts) = self.scripts.take() else {
-            return Ok(());
-        };
-        let hub = scripts.event_hub();
-        let mut host = mindustry::modding::script_host::GameHost::new(
-            &mut self.logic,
-            &self.content,
-            &mut self.ui.settings.settings,
-            &self.ui.bundle,
-            Some(&mut self.net),
-            Some(self.local_player_id),
-            false,
-            hub,
-            &mut self.script_event_cursor,
-        );
-        let size = self.native.as_ref().unwrap().window.inner_size();
-        let mouse = self
-            .camera
-            .world_point(self.input.pointer, size.width, size.height);
-        host.mouse_world = Some((mouse[0], mouse[1]));
-        let result = scripts
-            .pump_events(&mut host)
-            .map_err(std::io::Error::other);
-        self.scripts = Some(scripts);
-        result
+    fn dispatch_load_event(&mut self, class: &'static str) -> Result<(), Box<dyn Error>> {
+        if let Some(scripts) = &mut self.scripts {
+            scripts.dispatch_load_event(
+                class, &mut self.logic, &self.content, &mut self.ui.settings.settings,
+                &self.ui.bundle, Some(&mut self.net), Some(self.local_player_id), false,
+                &mut self.script_event_cursor,
+            )?;
+            native_console::append_script_logs(&mut self.console, scripts.take_logs()?);
+        }
+        Ok(())
     }
 
     async fn new(
@@ -294,6 +282,8 @@ impl Application {
                 locales.push(locale.to_owned());
             }
         }
+        // Control.init observes the previous session's flag before UI.init builds the slider.
+        let confirm_scale = settings.settings.get_bool("uiscalechanged");
         settings.loaded();
         settings.settings.defaults(
             "ip",
@@ -454,6 +444,7 @@ impl Application {
             None
         };
         let mut script_event_cursor = 0;
+        let mut console = mindustry::ui::fragments::console_fragment::ConsoleFragment::default();
         if let Some(scripts) = &mut scripts {
             let mut host = mindustry::modding::script_host::GameHost::new(
                 &mut logic,
@@ -470,9 +461,7 @@ impl Application {
             mod_messages.extend(mod_load_messages(
                 scripts.load_mods_with_runtime(&mods, &mut host)?,
             ));
-            for log in scripts.take_logs()? {
-                eprintln!("[{}] {}: {}", log.level, log.source, log.message);
-            }
+            native_console::append_script_logs(&mut console, scripts.take_logs()?);
         }
         loading
             .stage_settings("modcontent", &mut ui.settings.settings)
@@ -526,6 +515,13 @@ impl Application {
                 &mut context,
                 &loader.registry,
             )));
+        }
+        if let Some(scripts) = &mut scripts {
+            scripts.dispatch_load_event(
+                "ModContentLoadEvent", &mut logic, &loader.registry, &mut ui.settings.settings,
+                &ui.bundle, None, None, false, &mut script_event_cursor,
+            )?;
+            native_console::append_script_logs(&mut console, scripts.take_logs()?);
         }
         loading
             .stage_settings("maps", &mut ui.settings.settings)
@@ -619,7 +615,7 @@ impl Application {
         mindustry::world::blocks::campaign::landing_runtime::register_reset_listener(
             &simulation_events,
         );
-        mindustry::core::simulation_events::register_logic_block_built(&simulation_events);
+        mindustry::core::simulation_events::register_logic_building_events(&simulation_events);
         mindustry::core::simulation_events::register_logic_play(&simulation_events);
         mindustry::core::simulation_events::register_logic_unlock(&simulation_events);
         mindustry::core::simulation_events::register_logic_world_loaded(&simulation_events);
@@ -632,9 +628,12 @@ impl Application {
         simulation_events.on(&ui.menus.texture_listener());
         simulation_events.on(&ui.research_dialog.unlock_listener());
         ui.placement.flow.register(&simulation_events);
+        let native_hints = mindustry::ui::fragments::hints_fragment::HintsFragment::build(
+            &simulation_events, &ui.settings.settings, ui.menu.platform.mobile,
+        );
         let os_username = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" })?;
-        let mut campaign_events = campaign_context::CampaignEvents::default();
-        let network_state = native_network::NativeNetworkState::new(&mut campaign_events);
+        let campaign_events = campaign_context::CampaignEvents::default();
+        let network_state = native_network::NativeNetworkState::default();
         let mut application = Box::new(Self {
             config,
             version,
@@ -649,6 +648,7 @@ impl Application {
             draw_list: DrawList::new(),
             performance_overlay: performance_overlay::PerformanceOverlay::default(),
             native_minimap,
+            native_hints,
             error: None,
             pending_actions: Vec::new(),
             logic,
@@ -677,6 +677,7 @@ impl Application {
             mods,
             file_tree,
             scripts,
+            console,
             script_event_cursor,
             mod_messages,
             launch_id_file,
@@ -723,6 +724,15 @@ impl Application {
             native_launch: launch_render::NativeLaunchState::default(),
         });
         application.initialize_native_campaign()?;
+        if confirm_scale {
+            application.post_native(|app| {
+                app.post_native(|app| {
+                    app.ui.settings.show_scale_confirmation();
+                    Ok(())
+                });
+                Ok(())
+            });
+        }
 
         Ok(application)
     }
@@ -805,6 +815,7 @@ impl Application {
             &self.content,
             &self.logic.world.blocks,
         );
+        self.dispatch_load_event("ContentInitEvent")?;
         loading
             .stage_settings("saves", &mut self.ui.settings.settings)
             .await?;
@@ -857,6 +868,12 @@ impl Application {
                     )?;
                 }
             }
+        }
+        for id in 0..self.content.count(mindustry::ctype::ContentType::Team) {
+            self.content.with_team_entry_mut(id as mindustry::ContentId, |entry| {
+                entry.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
+                entry.load_icon(&renderer);
+            }).unwrap();
         }
         for planet in &mut self.planets.all {
             planet.load_services(&self.ui.bundle, Some(&self.ui.settings.settings));
@@ -975,6 +992,7 @@ impl Application {
         );
         self.apply_setting("fullscreen")?;
         self.apply_setting("linear")?;
+        self.dispatch_load_event("ClientLoadEvent")?;
         if let Some(path) = self.config.map.take() {
             self.play_map(&path, Gamemode::Survival)?;
         }
@@ -1002,6 +1020,7 @@ impl Application {
                 Ok(())
             });
         }
+        self.check_auto_unlocks()?;
         self.show_startup_mod_dependencies();
         self.logic.world.app_tasks.post(
             mindustry::entities::application_tasks::ApplicationTask::FinishLaunch {
@@ -1075,6 +1094,7 @@ impl Application {
             && state == ElementState::Pressed
             && key.is_some_and(|key| {
                 self.native_minimap_pointer_down_handled(key)
+                    || (key == Key::MouseLeft && self.native_hints.consumes_pointer_down(self.input.pointer))
                     || self.command_scene_pointer_down_handled(key)
             });
         if let Some(key) = key {
@@ -1135,7 +1155,8 @@ impl Application {
                     },
                     event_loop,
                 );
-                let scene_handled = self.command_scene_pointer_down_handled(Key::MouseLeft);
+                let scene_handled = self.native_hints.consumes_pointer_down(point)
+                    || self.command_scene_pointer_down_handled(Key::MouseLeft);
                 self.input.key_down(Key::MouseLeft);
                 self.ui_input(UiInput::PointerDown, event_loop);
                 if let Err(error) = self.native_command_pointer_button(
@@ -1227,6 +1248,9 @@ impl Application {
                 ElementState::Released => self.input.key_up(key),
                 ElementState::Pressed => {}
             }
+        }
+        if state == ElementState::Pressed && key.is_some_and(|key| self.console_action_key(key)) {
+            return;
         }
         let field_focus = self.native_text_focus();
         let modifiers = self.text_modifiers();
@@ -1410,6 +1434,10 @@ impl Application {
         self.sync_native_text_focus();
     }
     fn ui_input_inner(&mut self, event: UiInput, event_loop: &ActiveEventLoop) {
+        if let Some(actions) = self.input_console(&event) {
+            self.dispatch_ui_actions(actions, event_loop);
+            return;
+        }
         self.ui
             .prepare(self.native.as_ref().unwrap().renderer.font_metrics());
         let context = self.input_context_ui(event.clone());
@@ -1439,6 +1467,9 @@ impl Application {
             }
         }
         if let Ok(true) = self.input_native_minimap(&event) {
+            return;
+        }
+        if !self.ui.has_dialog() && self.native_hints.input(&event, self.input.pointer) {
             return;
         }
         if self.ui.menu.platform.mobile && self.input_mobile_button(&event, event_loop) {
@@ -1865,7 +1896,7 @@ impl Application {
             settings: &mut self.ui.settings.settings,
             service: self.service.as_mut(),
             achievement: mindustry::service::AchievementContext {
-                console_shown: false,
+                console_shown: self.ui.menu.console_shown,
                 username: &self.os_username,
             },
             regions: Some(&regions),
@@ -1928,7 +1959,7 @@ impl Application {
             settings: &mut self.ui.settings.settings,
             service: self.service.as_mut(),
             achievement: mindustry::service::AchievementContext {
-                console_shown: false,
+                console_shown: self.ui.menu.console_shown,
                 username: &self.os_username,
             },
             regions: Some(&regions),
@@ -2174,8 +2205,10 @@ impl Application {
         let minimap_mouse = self.native_minimap_has_mouse();
         let mobile_button =
             self.ui.menu.platform.mobile && self.mobile_hit(self.input.pointer).is_some();
-        let keyboard_captured =
-            self.ui.has_dialog() || self.ui.config.has_keyboard_focus() || self.ui.chat.shown;
+        let keyboard_captured = self.ui.has_dialog()
+            || self.ui.config.has_keyboard_focus()
+            || self.ui.chat.shown
+            || self.ui.menu.console_shown;
         let (mouse_captured, placement_shortcut_actions) = {
             let unlock = mindustry::ctype::RuntimeUnlockContext {
                 state: &self.logic.state,
@@ -2254,6 +2287,7 @@ impl Application {
                 keyboard_captured
                     || self.performance_overlay.captures_pointer(self.input.pointer)
                     || minimap_mouse
+                    || self.native_hints.has_mouse(self.input.pointer)
                     || mobile_button
                     || self.ui.placement.has_mouse(
                         self.input.pointer,
@@ -2412,7 +2446,7 @@ impl Application {
             } else {
                 self.ui.placement.has_scroll_focus(self.input.pointer)
             },
-            self.ui.chat.shown,
+            self.ui.chat.shown || self.ui.menu.console_shown,
             self.logic
                 .players
                 .player(self.local_player_id)
@@ -2752,6 +2786,7 @@ impl Application {
             .act_overlay(delta, self.logic.state.is_menu());
         self.performance_overlay.sync_settings(&self.ui.settings.settings);
         self.sync_native_ui_state();
+        self.update_console()?;
         if self.logic.state.is_game() && self.net.active() && !self.ui.menu.visible {
             let other_focus = self.ui.has_dialog()
                 || self.native_text_focus()
@@ -2826,6 +2861,9 @@ impl Application {
         );
         self.update_audio(delta);
         self.ui.update(delta);
+        if let Some(action) = self.ui.settings.update_scale_confirmation(self.logic.time.delta) {
+            self.dispatch_ui_actions(vec![action], event_loop);
+        }
         self.ui.effects.update(self.logic.time.delta);
         self.ui.update_canvas(&self.logic, delta * 60.0);
         self.ui.update_logic_dialog(&self.logic, delta * 60.0);
@@ -2866,11 +2904,13 @@ impl Application {
             );
         }
         self.update_native_launch(self.logic.time.delta)?;
+        self.update_native_hints(delta);
         let weather_alpha = self.native_launch.renderer.weather_alpha;
         let placement_keyboard_focus = self.ui.has_dialog()
             || self.native_text_focus()
             || self.ui.config.has_keyboard_focus()
-            || self.ui.chat.shown;
+            || self.ui.chat.shown
+            || self.ui.menu.console_shown;
         let native_pre = self.native.as_mut().unwrap();
         native_pre
             .renderer
@@ -3169,7 +3209,7 @@ impl Application {
                 &mut builder_plan_textures,
             )?;
             drop(native_pre);
-            self.append_native_power_configuration();
+            self.append_native_power_configuration(pixelator.is_some());
             let command_cursor =
                 self.camera
                     .world_point(self.input.pointer, size.width, size.height);
@@ -3184,7 +3224,7 @@ impl Application {
                 mindustry::arc::math::Vec2::new(command_cursor[0], command_cursor[1]),
                 self.logic.world.time,
             );
-            self.append_native_item_selection();
+            self.append_native_item_selection(pixelator.is_some())?;
             self.append_native_launch();
             // Weather callbacks are deferred in world command order. Resolve
             // them before the camera projection so their generated world-space
@@ -3327,7 +3367,7 @@ impl Application {
             }
             event_loop.exit();
         }
-        self.update_native_network(delta);
+        self.update_native_network();
         self.run_native_app_tasks()?;
         let native = self.native.as_ref().unwrap();
         native.surface.swap_buffers(&native.context)?;
@@ -3677,6 +3717,7 @@ impl ApplicationHandler for Application {
                 }
                 self.native_text_modifiers = winit::keyboard::ModifiersState::empty();
                 self.input.release_all();
+                self.native_hints.cancel_pointer();
             }
             WindowEvent::Ime(event) => {
                 use mindustry::arc::scene::ui::text_field::TextFieldInput;

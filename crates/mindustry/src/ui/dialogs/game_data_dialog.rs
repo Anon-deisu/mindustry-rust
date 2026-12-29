@@ -2,7 +2,7 @@
 //! Game-data, planet-data, and confirmation dialogs. Storage mutations are dispatched only after
 //! confirmation; the native owner reports completion before the UI leaves its pending state.
 
-use super::network_widgets::DialogFrame;
+use super::{network_widgets::DialogFrame, settings_menu_dialog::SettingsScroll};
 use crate::{
     arc::graphics::Color,
     content::Planets,
@@ -63,7 +63,7 @@ pub struct GameDataDialog {
     confirmation: Option<Confirmation>,
     message: Option<String>,
     message_is_error: bool,
-    scroll: f32,
+    scroll: SettingsScroll,
 }
 
 impl Default for GameDataDialog {
@@ -79,7 +79,7 @@ impl Default for GameDataDialog {
             confirmation: None,
             message: None,
             message_is_error: false,
-            scroll: 0.0,
+            scroll: SettingsScroll::default(),
         }
     }
 }
@@ -108,7 +108,7 @@ impl GameDataDialog {
     pub fn show(&mut self) {
         self.shown = true;
         self.page = Page::Data;
-        self.scroll = 0.0;
+        self.scroll = SettingsScroll::default();
         self.confirmation = None;
         self.message = None;
         self.frame.pressed = None;
@@ -116,7 +116,7 @@ impl GameDataDialog {
 
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.frame.resize(width, height, scale);
-        self.clamp_scroll();
+        self.scroll.resize(self.pane(), self.content_height());
     }
 
     pub fn operation_completed(&mut self, command: &GameDataCommand) {
@@ -163,12 +163,14 @@ impl GameDataDialog {
                 p.height - 92.0 * f.scale,
             );
         }
-        let width = 280.0 * f.scale;
+        let height = f.height - 150.0 * f.scale;
+        let bar = if self.content_height() > height { SettingsScroll::WIDTH } else { 0.0 };
+        let width = ((280.0 + bar) * f.scale).min(f.width);
         Bounds::new(
             (f.width - width) / 2.0,
             82.0 * f.scale,
             width,
-            f.height - 150.0 * f.scale,
+            height,
         )
     }
 
@@ -213,27 +215,26 @@ impl GameDataDialog {
         }) * self.frame.scale
     }
 
-    fn clamp_scroll(&mut self) {
-        self.scroll = self.scroll.clamp(
-            0.0,
-            (self.row_count() as f32 * self.row_height() - self.pane().height).max(0.0),
-        );
+    fn content_height(&self) -> f32 {
+        self.row_count() as f32 * self.row_height()
     }
 
     fn row(&self, index: usize) -> Bounds {
         let p = self.pane();
         let height = self.row_height();
-        let total = self.row_count() as f32 * height;
-        let top = p.y + p.height - (p.height - total).max(0.0) / 2.0 + self.scroll;
+        let total = self.content_height();
+        let width = SettingsScroll::content_width(p, total, self.frame.scale);
+        let top = p.y + p.height - (p.height - total).max(0.0) / 2.0 + self.scroll.offset(p, total);
         if self.page == Page::PlanetSelection {
+            let column = (width / 4.0).min(110.0 * self.frame.scale);
             Bounds::new(
-                p.x + (index % 4) as f32 * 112.0 * self.frame.scale,
+                p.x + (width - column * self.planets.len().min(4) as f32) / 2.0 + (index % 4) as f32 * column,
                 top - (index / 4 + 1) as f32 * height,
-                110.0 * self.frame.scale,
+                column,
                 45.0 * self.frame.scale,
             )
         } else {
-            Bounds::new(p.x, top - (index + 1) as f32 * height, p.width, height)
+            Bounds::new(p.x, top - (index + 1) as f32 * height, width, height)
         }
     }
 
@@ -313,7 +314,7 @@ impl GameDataDialog {
             Page::Planet => self.page = Page::Data,
             Page::PlanetSelection => self.page = Page::Planet,
         }
-        self.scroll = 0.0;
+        self.scroll = SettingsScroll::default();
     }
 
     fn activate(&mut self, id: usize) -> Vec<GameDataCommand> {
@@ -338,7 +339,7 @@ impl GameDataDialog {
                 ),
                 1 => {
                     self.page = Page::Planet;
-                    self.scroll = 0.0;
+                    self.scroll = SettingsScroll::default();
                 }
                 2 => self.confirm(
                     GameDataCommand::ClearSaves,
@@ -364,7 +365,7 @@ impl GameDataDialog {
             Page::Planet => match index {
                 0 => {
                     self.page = Page::PlanetSelection;
-                    self.scroll = 0.0;
+                    self.scroll = SettingsScroll::default();
                 }
                 1 => self.confirm(
                     GameDataCommand::ClearPlanetResearch {
@@ -385,15 +386,23 @@ impl GameDataDialog {
             Page::PlanetSelection => {
                 self.selected_planet = self.planets[index].name.clone();
                 self.page = Page::Planet;
-                self.scroll = 0.0;
+                self.scroll = SettingsScroll::default();
             }
         }
         Vec::new()
     }
 
     pub fn input(&mut self, input: UiInput) -> Vec<GameDataCommand> {
+        let active = self.pending.is_none() && self.confirmation.is_none() && self.message.is_none();
+        let pane = self.pane();
+        let content = self.content_height();
         match input {
-            UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
+            UiInput::PointerMoved { x, y } => {
+                if active && self.scroll.drag(self.frame.pointer, [x, y], pane, content, self.frame.scale) {
+                    self.frame.pressed = None;
+                }
+                self.frame.pointer = [x, y];
+            }
             UiInput::KeyEscape if self.pending.is_none() => self.back(),
             UiInput::KeyEnter
                 if self.pending.is_none()
@@ -401,21 +410,21 @@ impl GameDataDialog {
             {
                 return self.activate(MODAL_ACCEPT);
             }
-            UiInput::PointerDown => self.frame.pressed = self.hit(),
+            UiInput::PointerDown => {
+                self.frame.pressed = if active && self.scroll.press(self.frame.pointer, pane, content, self.frame.scale) {
+                    None
+                } else {
+                    self.hit()
+                };
+            }
             UiInput::PointerUp => {
+                self.scroll.release();
                 let pressed = self.frame.pressed.take();
                 if let Some(id) = self.hit().filter(|id| Some(*id) == pressed) {
                     return self.activate(id);
                 }
             }
-            UiInput::Scroll { amount }
-                if self.pending.is_none()
-                    && self.confirmation.is_none()
-                    && self.message.is_none() =>
-            {
-                self.scroll += amount * 40.0 * self.frame.scale;
-                self.clamp_scroll();
-            }
+            UiInput::Scroll { amount } if active => self.scroll.wheel(amount, pane, content),
             _ => {}
         }
         Vec::new()
@@ -555,6 +564,7 @@ impl GameDataDialog {
             }
         }
         list.pop_clip();
+        self.scroll.draw(list, styles, self.pane(), self.content_height(), f.scale);
         f.button(
             list,
             bundle,

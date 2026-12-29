@@ -1,12 +1,7 @@
-// Source: core/src/mindustry/maps/Maps.java (ShuffleMode)
+// Source: core/src/mindustry/maps/Maps.java (load, getNextMap, ShuffleMode)
 // Source: server/src/mindustry/server/ServerControl.java (host, maps, nextmap)
-use mindustry::{
-    arc::math::Rand, content::ContentRegistry, core::World, game::Gamemode, maps::Map,
-};
-use std::{
-    io,
-    path::{Path, PathBuf},
-};
+use mindustry::{arc::math::Rand, game::Gamemode, io::map_io::create_map, maps::Map};
+use std::{io, path::PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShuffleMode {
@@ -38,7 +33,7 @@ impl ShuffleMode {
 pub struct Maps {
     pub all: Vec<Map>,
     pub shuffle: ShuffleMode,
-    pub next_override: Option<PathBuf>,
+    pub next_override: Option<Map>,
     pub builtin_directory: PathBuf,
     pub custom_directory: PathBuf,
 }
@@ -52,31 +47,25 @@ impl Maps {
 
     pub fn reload(
         &mut self,
-        world: &World,
-        registry: &ContentRegistry,
+        build: i32,
         mods: &mindustry::modding::mods::Mods,
     ) -> io::Result<Vec<String>> {
         let mut maps = Vec::new();
         let mut errors = Vec::new();
         for name in mindustry::maps::maps::DEFAULT_MAP_NAMES {
-            let mut map = mindustry::io::map_io::read_map_info(
+            maps.push(create_map(
                 &self.builtin_directory.join(format!("{name}.msav")),
-                world,
-                registry,
-            )?;
-            map.custom = false;
-            maps.push(map);
+                false,
+                build,
+            )?);
         }
         for path in crate::runtime::files_recursive(&self.custom_directory)? {
             if path
                 .extension()
                 .is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("msav"))
             {
-                match mindustry::io::map_io::read_map_info(&path, world, registry) {
-                    Ok(mut map) => {
-                        map.custom = true;
-                        maps.push(map);
-                    }
+                match create_map(&path, true, build) {
+                    Ok(map) => maps.push(map),
                     Err(error) => errors.push(format!(
                         "Failed to load custom map file '{}': {error}",
                         path.display()
@@ -88,11 +77,8 @@ impl Maps {
             let directory = loaded.root.join("maps");
             if directory.is_dir() {
                 for file in crate::runtime::files_recursive(&directory)? {
-                    match mindustry::io::map_io::read_map_info(&file, world, registry) {
-                        Ok(mut map) => {
-                            map.custom = false;
-                            maps.push(map);
-                        }
+                    match create_map(&file, false, build) {
+                        Ok(map) => maps.push(map),
                         Err(error) => errors.push(format!(
                             "Failed to load mod map file '{}': {error}",
                             file.display()
@@ -106,38 +92,31 @@ impl Maps {
         Ok(errors)
     }
     pub fn find(&self, name: &str) -> Option<&Map> {
-        let name = mindustry::arc::util::strings::strip_colors(name).replace('_', " ");
-        self.all.iter().find(|map| {
-            map.plain_name()
-                .replace('_', " ")
-                .eq_ignore_ascii_case(&name)
-        })
+        let name = mindustry::arc::util::strings::strip_colors(name)
+            .replace('_', " ")
+            .to_lowercase();
+        self.all
+            .iter()
+            .find(|map| map.plain_name().replace('_', " ").to_lowercase() == name)
     }
-    pub fn next(&mut self, mode: Gamemode, previous: &Path, random: &mut Rand) -> Option<Map> {
-        if let Some(path) = self.next_override.take() {
-            return self.all.iter().find(|map| map.file == path).cloned();
+    pub fn next(&mut self, mode: Gamemode, previous: &Map, random: &mut Rand) -> Option<Map> {
+        // Maps.reload replaces the catalogue, not the map retained by nextmap.
+        if let Some(map) = self.next_override.take() {
+            return Some(map);
         }
         self.shuffled(mode, previous, random)
     }
-    pub fn shuffled(&self, mode: Gamemode, previous: &Path, random: &mut Rand) -> Option<Map> {
-        let custom = self.all.iter().any(|map| map.custom);
-        let mut maps: Vec<_> = self
-            .all
-            .iter()
-            .filter(|map| match self.shuffle {
-                ShuffleMode::None => false,
-                ShuffleMode::All => map.custom || self.is_builtin(map),
-                ShuffleMode::Custom => {
-                    if custom {
-                        map.custom
-                    } else {
-                        self.is_builtin(map)
-                    }
-                }
-                ShuffleMode::Builtin => self.is_builtin(map),
-            })
-            .collect();
-        for index in (1..maps.len()).rev() {
+    pub fn shuffled(&self, mode: Gamemode, previous: &Map, random: &mut Rand) -> Option<Map> {
+        let mut maps: Vec<&Map> = Vec::new();
+        if matches!(self.shuffle, ShuffleMode::All | ShuffleMode::Builtin)
+            || (self.shuffle == ShuffleMode::Custom && !self.all.iter().any(|map| map.custom))
+        {
+            maps.extend(self.all.iter().filter(|map| self.is_builtin(map)));
+        }
+        if matches!(self.shuffle, ShuffleMode::All | ShuffleMode::Custom) {
+            maps.extend(self.all.iter().filter(|map| map.custom));
+        }
+        for index in (0..maps.len()).rev() {
             let other = random.next_int_bound((index + 1) as i32) as usize;
             maps.swap(index, other);
         }
@@ -150,7 +129,7 @@ impl Maps {
                         .file_stem()
                         .and_then(|name| name.to_str())
                         .is_some_and(|name| mindustry::maps::maps::PVP_MAPS.contains(&name));
-                (map.file != previous || maps.len() == 1)
+                (map.reference() != previous.reference() || maps.len() == 1)
                     && match mode {
                         Gamemode::Survival | Gamemode::Attack | Gamemode::Sandbox => !pvp,
                         Gamemode::Pvp => map.custom || pvp,

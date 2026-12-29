@@ -55,8 +55,8 @@ pub fn on_destroyed(
     access: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     reference: &BuildingRef,
-    mut detached_unit: Option<&mut Unit>,
-    mut detached_building: Option<&mut Building>,
+    detached_unit: Option<&mut Unit>,
+    detached_building: Option<&mut Building>,
 ) -> io::Result<()> {
     let child = state(
         world,
@@ -72,24 +72,7 @@ pub fn on_destroyed(
         Payload::Unit(_) => None,
     });
     if let Some(child) = child {
-        block_unit_world::resolve_building_mut(
-            world,
-            access,
-            &child,
-            detached_unit.as_deref_mut(),
-            detached_building.as_deref_mut(),
-        )
-        .dead = true;
-        block_unit_world::on_destroyed(
-            world,
-            combat,
-            access,
-            frame,
-            &child,
-            detached_unit.as_deref_mut(),
-            detached_building.as_deref_mut(),
-        )?;
-        block_unit_world::after_destroyed(
+        destroy_build_payload(
             world,
             combat,
             access,
@@ -100,4 +83,42 @@ pub fn on_destroyed(
         )?;
     }
     Ok(())
+}
+
+/// BuildPayload.destroyed keeps the same building in its owner's payload slot.
+pub(crate) fn destroy_build_payload(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    child: &BuildingRef,
+    mut detached_unit: Option<&mut Unit>,
+    mut detached_building: Option<&mut Building>,
+) -> io::Result<()> {
+    block_unit_world::resolve_building_mut(
+        world,
+        access,
+        child,
+        detached_unit.as_deref_mut(),
+        detached_building.as_deref_mut(),
+    )
+    .dead = true;
+    block_unit_world::on_destroyed(
+        world,
+        combat,
+        access,
+        frame,
+        child,
+        detached_unit.as_deref_mut(),
+        detached_building.as_deref_mut(),
+    )?;
+    block_unit_world::after_destroyed(
+        world,
+        combat,
+        access,
+        frame,
+        child,
+        detached_unit,
+        detached_building,
+    )
 }

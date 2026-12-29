@@ -646,6 +646,7 @@ impl InputHandler {
         pointer: [f32; 2],
         events: &mut Vec<DesktopInputEvent>,
     ) -> bool {
+        config.plan_config.hide();
         let Some(id) = building else {
             events.push(DesktopInputEvent::HideInventory);
             config.hide_config();

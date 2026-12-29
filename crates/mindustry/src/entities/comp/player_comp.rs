@@ -385,39 +385,42 @@ impl Player {
         Ok(())
     }
     pub fn after_sync(
-        &mut self,
         world: &mut World,
         units: &mut UnitWorld,
-        rules: &Rules,
-    ) -> Result<(), CommandError> {
-        if self.local
-            && self.unit == self.just_switch_from
-            && self.just_switch_from.is_some()
-            && self.just_switch_to.is_some()
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        handle: &crate::entities::entity_pool::EntityHandle,
+    ) -> std::io::Result<()> {
+        let player = frame.players.resolve_handle_mut(handle);
+        if player.local
+            && player.unit == player.just_switch_from
+            && player.just_switch_from.is_some()
+            && player.just_switch_to.is_some()
         {
-            self.unit = self.just_switch_to.clone();
-            self.wrong_read_units = self.wrong_read_units.wrapping_add(1);
-            if self.wrong_read_units >= 2 {
-                self.just_switch_from = None;
-                self.wrong_read_units = 0;
+            player.unit = player.just_switch_to.clone();
+            player.wrong_read_units = player.wrong_read_units.wrapping_add(1);
+            if player.wrong_read_units >= 2 {
+                player.just_switch_from = None;
+                player.wrong_read_units = 0;
             }
         } else {
-            self.just_switch_from = None;
-            self.just_switch_to = None;
-            self.wrong_read_units = 0;
+            player.just_switch_from = None;
+            player.just_switch_to = None;
+            player.wrong_read_units = 0;
         }
 
-        let next = self.unit.clone();
-        self.unit = self.last_read_unit.clone();
-        self.set_unit(next, world, units, rules)?;
-        self.last_read_unit = self.unit.clone();
-        if let Some(reference) = &self.unit {
+        let next = std::mem::replace(&mut player.unit, player.last_read_unit.clone());
+        frame.set_player_unit(world, units, handle, next)?;
+        // UnitChangeEvent can change the controlled unit before afterSync resumes.
+        let player = frame.players.resolve_handle_mut(handle);
+        player.last_read_unit = player.unit.clone();
+        if let Some(reference) = &player.unit {
             let definition = units.unit_type_ref(units.resolve_ref(world, reference, None).type_id);
             drop(units.take_controller_ref(world, reference));
             let unit = units.resolve_ref_mut(world, reference, None);
-            unit.aim(self.mouse_x, self.mouse_y, &definition, true);
-            unit.control_weapons(self.shooting, self.shooting, &definition);
-            unit.controller = UnitControllerKind::Player(self.id);
+            unit.aim(player.mouse_x, player.mouse_y, &definition, true);
+            unit.control_weapons(player.shooting, player.shooting, &definition);
+            unit.controller = UnitControllerKind::Player(player.id);
+            unit.local = player.local;
         }
         Ok(())
     }

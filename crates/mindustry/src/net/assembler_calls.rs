@@ -1,15 +1,16 @@
 // Source: core/src/mindustry/world/blocks/units/UnitAssembler.java:307-317
 use crate::{
     core::{World, runtime_context::UnitFrameContext},
-    entities::UnitWorld,
+    entities::{CombatWorld, UnitWorld},
     net::{rpc::RpcPacket, rpc_schema::RpcId},
-    world::blocks::units::UnitDefinition,
+    world::blocks::{payloads::update::PayloadEvent, units::UnitDefinition},
 };
 use std::io;
 
 pub fn read_client(
     world: &mut World,
     units: &mut UnitWorld,
+    combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
     packet: &RpcPacket,
 ) -> io::Result<()> {
@@ -21,8 +22,14 @@ pub fn read_client(
                 UnitDefinition::assembler_drone_spawned(world, frame, tile, input.read_i32()?);
             }
             RpcId::AssemblerUnitSpawned => {
-                UnitDefinition::assembler_unit_spawned(world, units, frame, tile)
-                    .map_err(io::Error::other)?;
+                let delta = units.last_delta;
+                if let Some(event) = UnitDefinition::assembler_unit_spawned(
+                    world, units, combat, frame, tile, delta, None,
+                )
+                .map_err(io::Error::other)?
+                {
+                    world.payloads.events.push(PayloadEvent::UnitCreated(event));
+                }
             }
             _ => unreachable!(),
         }
@@ -154,14 +161,14 @@ mod tests {
         for position in [-1_i32, 3 << 16, 1, 0] {
             let mut stale = packet.clone();
             stale.data[..4].copy_from_slice(&position.to_be_bytes());
-            read_client(world, &mut logic.units, &mut frame, &stale)?;
+            read_client(world, &mut logic.units, &mut logic.combat, &mut frame, &stale)?;
         }
         let state = assembler(world);
         assert_eq!(state.progress, 0.75);
         assert_eq!(state.drone_progress, 0.5);
         assert!(state.when_synced_units.is_empty());
         assert_eq!(state.blocks.total(), 1);
-        read_client(world, &mut logic.units, &mut frame, &packet)?;
+        read_client(world, &mut logic.units, &mut logic.combat, &mut frame, &packet)?;
         Ok(logic)
     }
 

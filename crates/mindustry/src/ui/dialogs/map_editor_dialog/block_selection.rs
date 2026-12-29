@@ -284,6 +284,7 @@ impl MapEditorDialog {
     pub fn rebuild_block_selection(&mut self) {
         self.selection.rebuild = true;
         self.selection.last_block = None;
+        self.renderer = super::EditorRenderer::default();
     }
 
     fn columns(&self) -> usize {
@@ -478,7 +479,7 @@ impl MapEditorDialog {
             return Ok(None);
         }
         let [x, y] = self.pointer;
-        if matches!(event, UiInput::PointerDown | UiInput::PointerRightDown) {
+        if matches!(event, UiInput::PointerDown | UiInput::PointerRightDown | UiInput::PointerMiddleDown) {
             self.selection.unfocus();
         }
         if !matches!(

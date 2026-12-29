@@ -142,7 +142,7 @@ impl super::Application {
                 runtime_events: &self.simulation_events,
                 service: self.service.as_mut(),
                 achievement: mindustry::service::AchievementContext {
-                    console_shown: false,
+                    console_shown: self.ui.menu.console_shown,
                     username: &self.os_username,
                 },
                 blocks: &mut self.blocks,

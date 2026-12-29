@@ -1,5 +1,8 @@
 // Source: core/src/mindustry/editor/WaveInfoDialog.java
+#[path = "editor_gestures.rs"]
+pub(crate) mod editor_gestures;
 use super::{WaveGraph, WaveGraphLayout};
+use editor_gestures::EditorGestures;
 use crate::{
     ContentId, TilePosition,
     ai::WaveSpawner,
@@ -12,6 +15,7 @@ use crate::{
     entities::UnitWorld,
     game::{Rules, SpawnGroup, Team, Waves},
     graphics::draw::{DrawList, FontKind, align},
+    input::{Gesture, TouchPhase},
     ui::{
         Bundle, Styles, UiInput,
         dialogs::network_widgets::DialogFrame,
@@ -112,6 +116,7 @@ pub struct WaveInfoDialog {
     pressed: Option<Hit>,
     graph_down: Option<[f32; 2]>,
     graph_panning: bool,
+    gestures: EditorGestures,
 }
 impl Default for WaveInfoDialog {
     fn default() -> Self {
@@ -136,6 +141,7 @@ impl Default for WaveInfoDialog {
             pressed: None,
             graph_down: None,
             graph_panning: false,
+            gestures: EditorGestures::default(),
         }
     }
 }
@@ -195,6 +201,9 @@ impl WaveInfoDialog {
         self.keys.clear();
         self.shown = false;
         self.popup = None;
+        self.graph_down = None;
+        self.graph_panning = false;
+        self.gestures = EditorGestures::default();
         for f in &mut self.fields {
             f.field.set_focused(false);
         }
@@ -741,6 +750,28 @@ impl WaveInfoDialog {
         self.popup = None;
         Ok(())
     }
+    pub fn scroll_horizontal(&mut self, amount: f32) {
+        if self.popup.is_none() {
+            self.graph.scroll_horizontal(amount);
+        }
+    }
+    pub fn touch_graph(&mut self, id: u64, phase: TouchPhase, point: [f32; 2], time_ns: u64) {
+        let accepts = self.popup.is_none() && self.graph.contains(point);
+        for gesture in self.gestures.handle(id, phase, point, time_ns, accepts) {
+            match gesture {
+                Gesture::Zoom { initial_distance, distance } => {
+                    self.graph.cancel_touch_focus();
+                    self.graph.pinch_zoom(initial_distance, distance);
+                }
+                Gesture::PinchStop => self.graph.touch_up(),
+                _ => {}
+            }
+        }
+        if phase == TouchPhase::Cancel {
+            self.graph_down = None;
+            self.graph.cancel_touch_focus();
+        }
+    }
     pub fn input(
         &mut self,
         event: UiInput,
@@ -757,7 +788,7 @@ impl WaveInfoDialog {
         if let UiInput::PointerMoved { x, y } = event {
             let previous = self.frame.pointer;
             self.frame.pointer = [x, y];
-            if self.popup.is_none() {
+            if self.popup.is_none() && !self.gestures.pinching() {
                 if let Some(start) = self.graph_down {
                     if self.graph_panning
                         || (x - start[0]).abs() >= 20.0
@@ -765,7 +796,7 @@ impl WaveInfoDialog {
                     {
                         self.graph_panning = true;
                         self.graph.cancel_touch_focus();
-                        self.graph.pan(x - previous[0]);
+                        self.graph.pan_from(start, x - previous[0]);
                     }
                 }
             }

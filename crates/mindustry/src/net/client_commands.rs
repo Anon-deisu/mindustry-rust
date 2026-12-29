@@ -1,10 +1,10 @@
-// Source: core/src/mindustry/core/NetServer.java:registerCommands,VoteSession,invalidHandler
+// Source: core/src/mindustry/core/NetServer.java:registerCommands,VoteSession,chatFormatter,invalidHandler
 // Source: core/src/mindustry/entities/comp/PlayerComp.java:sendMessage,uuid
 // Source: Arc/arc-core/src/arc/util/CommandHandler.java (7445105cd2683daf5b9ac7033ebb07265d3e814d)
 // Source: Arc/arc-core/src/arc/util/Timekeeper.java (7445105cd2683daf5b9ac7033ebb07265d3e814d)
 //! Client slash commands borrow the server's Administration and canonical Logic.
 use super::{
-    Net,
+    Net, NetConnectionRef,
     administration::{Administration, ChatDecision},
     arc_net_provider::ConnectionId,
     net::now_millis,
@@ -17,12 +17,14 @@ use crate::{
     arc::{
         settings::Settings,
         util::{
-            command_handler::{Command, CommandHandler, ResponseType},
+            command_handler::{Command, CommandHandler, CommandResponse, ResponseType},
             strings::parse_int,
         },
     },
     core::Logic,
+    entities::{comp::player_comp::Player, entity_pool::EntityHandle},
     game::Team,
+    graphics::Pal,
     io::type_io,
 };
 use std::{
@@ -49,6 +51,55 @@ pub type ClientCommandRunner = Rc<
         dyn FnMut(&mut ClientCommands, &mut ClientCommandContext<'_>, &[&str]) -> io::Result<()>,
     >,
 >;
+
+pub type ChatFormatter = Box<dyn Fn(Option<&Player>, &str) -> String>;
+pub type InvalidCommandHandler = Box<
+    dyn Fn(
+        &Player,
+        &CommandResponse<'_, '_, ClientCommandRunner>,
+        &CommandHandler<ClientCommandRunner>,
+    ) -> Option<String>,
+>;
+
+fn format_chat(player: Option<&Player>, message: &str) -> String {
+    match player {
+        Some(player) => format!("[coral][[{}[coral]]:[white] {message}", player.colored_name()),
+        None => message.into(),
+    }
+}
+
+fn invalid_command(
+    _player: &Player,
+    response: &CommandResponse<'_, '_, ClientCommandRunner>,
+    commands: &CommandHandler<ClientCommandRunner>,
+) -> Option<String> {
+    match response.response_type {
+        ResponseType::UnknownCommand => Some(
+            closest(commands, response.run_command.unwrap()).map_or_else(
+                || "[scarlet]Unknown command. Check [lightgray]/help[scarlet].".into(),
+                |command| {
+                    format!(
+                        "[scarlet]Unknown command. Did you mean \"[lightgray]{}[]\"?",
+                        command.text
+                    )
+                },
+            ),
+        ),
+        ResponseType::FewArguments | ResponseType::ManyArguments => {
+            let command = response.command.unwrap();
+            let amount = if response.response_type == ResponseType::FewArguments {
+                "few"
+            } else {
+                "many"
+            };
+            Some(format!(
+                "[scarlet]Too {amount} arguments. Usage:[lightgray] {}[gray] {}",
+                command.text, command.param_text
+            ))
+        }
+        ResponseType::NoCommand | ResponseType::Valid => unreachable!(),
+    }
+}
 
 const COMMANDS: &[(&str, &str, &str)] = &[
     ("help", "[page]", "Lists all commands."),
@@ -81,10 +132,10 @@ pub struct LocalCommandMessage {
 }
 
 pub struct VoteSession {
-    pub target: EntityId,
-    /// The target's connection survives as a Java reference after disconnect.
-    /// Retain its immutable UUID while the Player stays in the canonical store.
-    pub target_uuid: String,
+    /// Like VoteSession.target and target.con, these references outlive removal
+    /// from Groups.player and do not start referring to a new player with the same ID.
+    pub target: EntityHandle,
+    pub target_connection: NetConnectionRef,
     pub voted: HashMap<String, i32>,
     pub votes: i32,
     pub deadline: Instant,
@@ -97,6 +148,10 @@ struct VoteCooldown {
 
 pub struct ClientCommands {
     pub commands: CommandHandler<ClientCommandRunner>,
+    /// The same formatter handles ordinary chat, team chat and admin chat.
+    pub chat_formatter: ChatFormatter,
+    /// Returning None consumes an invalid command without a private reply.
+    pub invalid_handler: InvalidCommandHandler,
     pub currently_kicking: Option<VoteSession>,
     /// Seconds, matching the mutable NetServer source constants.
     pub kick_duration: i32,
@@ -126,6 +181,8 @@ impl ClientCommands {
         }
         Self {
             commands,
+            chat_formatter: Box::new(format_chat),
+            invalid_handler: Box::new(invalid_command),
             currently_kicking: None,
             kick_duration: 60 * 60,
             vote_duration: 0.5 * 60.0,
@@ -157,7 +214,7 @@ impl ClientCommands {
             let vote = self.currently_kicking.as_ref().unwrap();
             let message = format!(
                 "[lightgray]Vote failed. Not enough votes to kick[orange] {}[lightgray].",
-                player_name(logic, vote.target)
+                name_of(logic.players.resolve_handle(&vote.target))
             );
             self.broadcast(net, logic, &message, local_message)?;
             self.currently_kicking = None;
@@ -181,31 +238,14 @@ impl ClientCommands {
         let response = self.commands.parse(message);
         match response.response_type {
             ResponseType::NoCommand => return Ok(false),
-            ResponseType::UnknownCommand => {
-                let message = closest(&self.commands, response.run_command.unwrap()).map_or_else(
-                    || "[scarlet]Unknown command. Check [lightgray]/help[scarlet].".into(),
-                    |command| {
-                        format!(
-                            "[scarlet]Unknown command. Did you mean \"[lightgray]{}[]\"?",
-                            command.text
-                        )
-                    },
-                );
-                self.reply(net, logic, player, &message, &mut local_message)?;
-                return Ok(true);
-            }
-            ResponseType::FewArguments | ResponseType::ManyArguments => {
-                let command = response.command.unwrap();
-                let amount = if response.response_type == ResponseType::FewArguments {
-                    "few"
-                } else {
-                    "many"
-                };
-                let message = format!(
-                    "[scarlet]Too {amount} arguments. Usage:[lightgray] {}[gray] {}",
-                    command.text, command.param_text
-                );
-                self.reply(net, logic, player, &message, &mut local_message)?;
+            ResponseType::UnknownCommand
+            | ResponseType::FewArguments
+            | ResponseType::ManyArguments => {
+                if let Some(message) =
+                    (self.invalid_handler)(logic.players.player(player), &response, &self.commands)
+                {
+                    self.reply(net, logic, player, &message, &mut local_message)?;
+                }
                 return Ok(true);
             }
             ResponseType::Valid => {}
@@ -390,10 +430,9 @@ impl ClientCommands {
             }
         };
         let formatted = format!(
-            "[#{}]<T> [coral][[{}[coral]]:[white] {}",
+            "[#{}]<T> {}",
             Team::get(i32::from(actor.team)).color,
-            actor.colored_name(),
-            message
+            (self.chat_formatter)(Some(actor), &message)
         );
         for recipient in logic
             .players
@@ -432,9 +471,9 @@ impl ClientCommands {
             );
         }
         let formatted = format!(
-            "[#ff4000ff]<A> [coral][[{}[coral]]:[white] {}",
-            actor.colored_name(),
-            message
+            "[#{}]<A> {}",
+            Pal::ADMIN_CHAT,
+            (self.chat_formatter)(Some(actor), message)
         );
         for recipient in logic
             .players
@@ -505,7 +544,7 @@ impl ClientCommands {
             let mut message = String::from("[orange]Players to kick: \n");
             for target in logic.players.iter_group().filter(|target| {
                 !target.admin
-                    && target.id != player
+                    && !target.reference.ptr_eq(&actor.reference)
                     && net
                         .connections
                         .values()
@@ -513,7 +552,7 @@ impl ClientCommands {
             }) {
                 message.push_str(&format!(
                     "[lightgray] {}[accent] (#{})\n",
-                    player_name(logic, target.id),
+                    name_of(target),
                     target.id
                 ));
             }
@@ -528,15 +567,13 @@ impl ClientCommands {
                 .players
                 .iter_group()
                 .find(|target| target.id == id)
-                .map(|target| target.id)
         } else {
             logic
                 .players
                 .iter_group()
                 .find(|target| equals_ignore_case(target.name.as_deref().unwrap(), args[0]))
-                .map(|target| target.id)
         };
-        let Some(target_id) = target else {
+        let Some(target) = target else {
             return self.reply(
                 net,
                 logic,
@@ -545,8 +582,7 @@ impl ClientCommands {
                 local_message,
             );
         };
-        let target = logic.players.player(target_id);
-        if target_id == player {
+        if target.reference.ptr_eq(&actor.reference) {
             return self.reply(
                 net,
                 logic,
@@ -608,8 +644,8 @@ impl ClientCommands {
             now + Duration::from_millis(delay_millis as u64)
         };
         let mut session = VoteSession {
-            target: target_id,
-            target_uuid: player_uuid(net, target_id).into(),
+            target: target.reference.clone(),
+            target_connection: net.connections.reference(connection_for(net, target.id)),
             voted: HashMap::new(),
             votes: 0,
             deadline,
@@ -620,8 +656,8 @@ impl ClientCommands {
             admins,
             net,
             logic,
-            session.target,
-            &session.target_uuid,
+            &session.target,
+            &session.target_connection,
             session.votes,
             local_message,
         )?;
@@ -661,7 +697,7 @@ impl ClientCommands {
                 logic,
                 &format!(
                     "[lightgray]Vote canceled by admin[orange] {}[lightgray].",
-                    player_name(logic, player)
+                    name_of(actor)
                 ),
                 local_message,
             )?;
@@ -696,7 +732,7 @@ impl ClientCommands {
                 local_message,
             );
         }
-        if vote.target == player {
+        if vote.target.ptr_eq(&actor.reference) {
             return self.reply(
                 net,
                 logic,
@@ -705,7 +741,7 @@ impl ClientCommands {
                 local_message,
             );
         }
-        if logic.players.player(vote.target).team != actor.team {
+        if logic.players.resolve_handle(&vote.target).team != actor.team {
             return self.reply(
                 net,
                 logic,
@@ -756,8 +792,9 @@ impl ClientCommands {
         local_message: &mut dyn FnMut(LocalCommandMessage),
     ) -> io::Result<bool> {
         let vote = self.currently_kicking.as_ref().unwrap();
-        let (target, uuid, votes) = (vote.target, vote.target_uuid.clone(), vote.votes);
-        self.check_pass_values(admins, net, logic, target, &uuid, votes, local_message)
+        let target = vote.target.clone();
+        let session = vote.target_connection.clone();
+        self.check_pass_values(admins, net, logic, &target, &session, vote.votes, local_message)
     }
 
     fn check_pass_values(
@@ -765,8 +802,8 @@ impl ClientCommands {
         admins: &mut Administration,
         net: &mut Net,
         logic: &Logic,
-        target: EntityId,
-        target_uuid: &str,
+        target: &EntityHandle,
+        target_connection: &NetConnectionRef,
         votes: i32,
         local_message: &mut dyn FnMut(LocalCommandMessage),
     ) -> io::Result<bool> {
@@ -775,16 +812,16 @@ impl ClientCommands {
         }
         let message = format!(
             "[orange]Vote passed.[scarlet] {}[orange] will be banned from the server for {} minutes.",
-            player_name(logic, target),
+            name_of(logic.players.resolve_handle(target)),
             self.kick_duration / 60
         );
+        self.broadcast(net, logic, &message, local_message)?;
         let connections = logic
             .players
             .iter_group()
-            .filter(|player| player_uuid(net, player.id) == target_uuid)
+            .filter(|player| player_uuid(net, player.id) == target_connection.borrow().uuid)
             .map(|player| connection_for(net, player.id))
             .collect::<Vec<_>>();
-        self.broadcast(net, logic, &message, local_message)?;
         for id in connections {
             let (kicked, uuid, address) = {
                 let connection = net.connections.get(&id).unwrap();
@@ -838,14 +875,7 @@ impl ClientCommands {
             Ok(())
         } else {
             let id = connection_for(net, player);
-            net.send_rpc_to(
-                id,
-                &RpcPacket::new(RpcId::SendMessage2, |out| {
-                    type_io::write_string(out, Some(text))?;
-                    type_io::write_string(out, unformatted)?;
-                    out.write_i32(sender.unwrap_or(-1))
-                })?,
-            )
+            super::call::send_player_chat(net, id, text, unformatted, sender)
         }
     }
 
@@ -894,20 +924,15 @@ fn record_vote(
     vote.voted.insert(ip.clone(), sign);
     format!(
         "[lightgray]{}[lightgray] has voted on kicking[orange] {}[lightgray].[accent] ({}/{})\n[lightgray]Type[orange] /vote <y/n>[] to agree.",
-        player_name(logic, player),
-        player_name(logic, vote.target),
+        name_of(logic.players.player(player)),
+        name_of(logic.players.resolve_handle(&vote.target)),
         vote.votes,
         ClientCommands::votes_required(logic)
     )
 }
 
-fn player_name(logic: &Logic, player: EntityId) -> &str {
-    logic
-        .players
-        .player(player)
-        .name
-        .as_deref()
-        .unwrap_or("null")
+fn name_of(player: &Player) -> &str {
+    player.name.as_deref().unwrap_or("null")
 }
 
 fn player_uuid(net: &Net, player: EntityId) -> String {
