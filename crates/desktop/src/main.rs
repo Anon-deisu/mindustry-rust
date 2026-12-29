@@ -404,6 +404,7 @@ impl Application {
             Some(&ui.bundle),
         )?;
         let loadouts = mindustry::content::Loadouts::load(&loader.registry, &world)?;
+        let mut waves = Waves::default();
         fs::create_dir_all(data_directory.join("saves"))?;
         fs::create_dir_all(data_directory.join("previews"))?;
         fs::create_dir_all(data_directory.join("schematics"))?;
@@ -486,6 +487,8 @@ impl Application {
                     &mut mindustry::modding::content_parser::CampaignContentOwners {
                         planets: &mut planets,
                         presets: &mut sector_presets,
+                        loadouts: &loadouts,
+                        waves: &mut waves,
                         assets: Some(&config.assets),
                         file_tree: Some(file_tree.as_ref()),
                         build: version.build,
@@ -687,7 +690,7 @@ impl Application {
             serpulo_items,
             erekir_items,
             erekir_only_items,
-            waves: Waves::default(),
+            waves,
             blocks: BlockRenderer::new(),
             debug_collision_renderer:
                 mindustry::graphics::debug_collision_renderer::DebugCollisionRenderer::default(),

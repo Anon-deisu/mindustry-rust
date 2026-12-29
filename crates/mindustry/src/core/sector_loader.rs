@@ -109,7 +109,10 @@ impl SectorLoader {
                 preset_id.map(|id| &resources.presets[id as usize]),
             );
             let default_loadout = self.generators.get(&key.planet)
-                .map(|generator| generator.default_loadout(&self.loadouts))
+                .map(|generator| {
+                    planet.generator_loadout.clone()
+                        .unwrap_or_else(|| generator.default_loadout(&self.loadouts))
+                })
                 .ok_or_else(|| io::Error::other(format!(
                     "Sector {} on planet {} has no generator or preset defined. Provide a planet generator or preset map.", key.id, planet.name)))?;
             (

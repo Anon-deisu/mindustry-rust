@@ -867,6 +867,9 @@ impl DataPatcher {
         for content in &self.after_callbacks {
             context.after_patch(content)?;
         }
+        if let Some(units) = context.units.as_deref() {
+            context.registry.sync_internal_units(units);
+        }
         Ok(report)
     }
 
@@ -1271,6 +1274,7 @@ impl DataPatcher {
             for index in added_units {
                 units.unit_types.remove(&(index as ContentId));
             }
+            context.registry.sync_internal_units(units);
         }
         if let (Some(combat), Some(count)) = (
             context.combat.as_deref_mut(),

@@ -1240,6 +1240,16 @@ impl Mods {
                                 .is_some()
                         }
                         super::data_patcher::PatchTarget::Other(key)
+                            if key.content_type == crate::ctype::ContentType::Weather =>
+                        {
+                            registry
+                                .with_weather_mut(key.id, |weather| {
+                                    weather.minfo.error = Some(error_text.clone());
+                                    weather.minfo.base_error = Some(message.clone());
+                                })
+                                .is_some()
+                        }
+                        super::data_patcher::PatchTarget::Other(key)
                             if key.content_type == crate::ctype::ContentType::Team =>
                         {
                             registry
@@ -1260,7 +1270,7 @@ impl Mods {
                     if !marked {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
-                            "Missing TeamEntry owner",
+                            format!("Missing {} owner", content.key.content_type),
                         ));
                     }
                     self.content_error(&run, Some(content.key), message.clone());
@@ -1371,6 +1381,7 @@ impl Mods {
         // It participates in the unit table, not the public logic globals.
         if let Some(units) = units {
             units.content_unit_count = registry.count(ContentType::Unit);
+            registry.sync_internal_units(units);
         }
         world.processors.registry = registry.clone();
         // Built-in content currently constructs its consumer views earlier.

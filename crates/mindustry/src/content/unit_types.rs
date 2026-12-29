@@ -256,6 +256,7 @@ impl UnitTypes {
         all.push(Self::manifold());
         all.push(Self::assembly_drone());
         all.push(support::dummy());
+        registry.set_internal_units(all.iter());
         Self { all }
     }
 

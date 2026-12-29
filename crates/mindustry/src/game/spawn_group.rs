@@ -1,4 +1,6 @@
 // Source: core/src/mindustry/game/SpawnGroup.java
+// Source: core/src/mindustry/io/versions/LegacyIO.java
+// Source: Arc/arc-core/src/arc/util/serialization/JsonValue.java
 use crate::{
     ContentId, TeamId, TilePosition, content::ContentRegistry, ctype::ContentType, type_::ItemStack,
 };
@@ -209,46 +211,68 @@ impl SpawnGroup {
         Ok(Value::Object(out))
     }
 
-    /// `resolve_unit` applies LegacyIO aliases and the internal-unit filter.
+    /// The resolver receives the current unit name, after LegacyIO.unitMap.
     pub fn from_json_with_units(
         value: &Value,
         registry: &ContentRegistry,
         mut resolve_unit: impl FnMut(&str) -> Option<ContentId>,
     ) -> Result<Self, String> {
         let object = value.as_object().ok_or("SpawnGroup must be an object")?;
+        // JsonValue.get(String) visits fields in order, ignoring case.
+        let field = |name: &str| {
+            object
+                .iter()
+                .find_map(|(key, value)| key.eq_ignore_ascii_case(name).then_some(value))
+        };
         let mut out = Self::default();
-        let unit_name = read::<String>(object, "type", "dagger".into())?;
-        out.unit_type = resolve_unit(&unit_name)
+        let unit_name = match field("type").and_then(Value::as_str).unwrap_or("dagger") {
+            "titan" => "mace",
+            "chaos-array" => "scepter",
+            "eradicator" => "reign",
+            "eruptor" => "atrax",
+            "wraith" => "flare",
+            "ghoul" => "horizon",
+            "revenant" => "zenith",
+            "lich" => "antumbra",
+            "reaper" => "eclipse",
+            "draug" => "mono",
+            "phantom" | "spirit" => "poly",
+            name => name,
+        };
+        out.unit_type = resolve_unit(unit_name)
             .or_else(|| registry.id(ContentType::Unit, "dagger"))
             .ok_or("Unit registry has no dagger")?;
-        out.begin = read(object, "begin", 0)?;
-        out.end = read(object, "end", Self::NEVER)?;
-        out.spacing = read(object, "spacing", 1)?;
-        out.max = read(object, "max", 40)?;
-        out.unit_scaling = read_float(object, "scaling", Self::NEVER as f32)?;
-        out.shields = read_float(object, "shields", 0.0)?;
-        out.shield_scaling = read_float(object, "shieldScaling", 0.0)?;
-        out.unit_amount = read(object, "amount", 1)?;
-        out.spawn = read(object, "spawn", -1)?;
-        if let Some(payloads) = object.get("payloads") {
-            let names: Vec<String> =
-                serde_json::from_value(payloads.clone()).map_err(|e| e.to_string())?;
+        let int = |name: &str, default| match field(name) {
+            None | Some(Value::Null | Value::Object(_) | Value::Array(_)) => Ok(default),
+            Some(value) => as_int(value, name),
+        };
+        out.begin = int("begin", 0)?;
+        out.end = int("end", Self::NEVER)?;
+        out.spacing = int("spacing", 1)?;
+        out.max = int("max", 40)?;
+        out.unit_scaling = read_float(field("scaling"), "scaling", Self::NEVER as f32)?;
+        out.shields = read_float(field("shields"), "shields", 0.0)?;
+        out.shield_scaling = read_float(field("shieldScaling"), "shieldScaling", 0.0)?;
+        out.unit_amount = int("amount", 1)?;
+        out.spawn = int("spawn", -1)?;
+        if let Some(payloads) = field("payloads") {
+            let names = payloads.as_array().ok_or("SpawnGroup.payloads must be an array")?;
             out.payloads = Some(
                 names
                     .iter()
+                    .filter_map(Value::as_str)
                     .filter_map(|name| registry.id(ContentType::Unit, name))
                     .collect(),
             );
         }
-        if let Some(items) = object.get("items") {
+        if let Some(items) = field("items") {
             out.items = Some(ItemStack::from_json(items, registry)?);
         }
-        if let Some(team) = object.get("team") {
-            let id: i32 = serde_json::from_value(team.clone()).map_err(|e| e.to_string())?;
-            out.team = Some(id as u8);
+        if let Some(team) = field("team") {
+            out.team = Some(as_int(team, "team")? as TeamId);
         }
-        out.effect = match object.get("effect") {
-            Some(Value::Number(number)) if number.as_i64() == Some(8) => {
+        out.effect = match field("effect") {
+            Some(value @ Value::Number(_)) if as_int(value, "effect")? == 8 => {
                 registry.id(ContentType::Status, "boss")
             }
             Some(Value::String(name)) => registry.id(ContentType::Status, name),
@@ -256,34 +280,23 @@ impl SpawnGroup {
         };
         Ok(out)
     }
-    /// Source: io/versions/LegacyIO.java unitMap and SpawnGroup.read internal-unit filter.
     pub fn from_json_runtime(
         value: &Value,
         registry: &ContentRegistry,
         units: &crate::entities::UnitWorld,
     ) -> Result<Self, String> {
         Self::from_json_with_units(value, registry, |name| {
-            let name = match name {
-                "titan" => "mace",
-                "chaos-array" => "scepter",
-                "eradicator" => "reign",
-                "eruptor" => "atrax",
-                "wraith" => "flare",
-                "ghoul" => "horizon",
-                "revenant" => "zenith",
-                "lich" => "antumbra",
-                "reaper" => "eclipse",
-                "draug" => "mono",
-                "phantom" | "spirit" => "poly",
-                name => name,
-            };
             registry
                 .id(ContentType::Unit, name)
                 .filter(|&id| !units.unit_type(id).internal)
         })
     }
     pub fn from_json(value: &Value, registry: &ContentRegistry) -> Result<Self, String> {
-        Self::from_json_with_units(value, registry, |name| registry.id(ContentType::Unit, name))
+        Self::from_json_with_units(value, registry, |name| {
+            registry
+                .id(ContentType::Unit, name)
+                .filter(|&id| !registry.unit_internal(id))
+        })
     }
 }
 
@@ -440,20 +453,21 @@ fn content_name(
         .name(kind, id)
         .ok_or_else(|| format!("Unknown {kind:?} content ID {id}"))
 }
-fn read<T: serde::de::DeserializeOwned>(
-    object: &Map<String, Value>,
-    name: &str,
-    default: T,
-) -> Result<T, String> {
-    match object.get(name) {
-        Some(value) => serde_json::from_value(value.clone()).map_err(|e| e.to_string()),
-        None => Ok(default),
+fn as_int(value: &Value, name: &str) -> Result<i32, String> {
+    match value {
+        Value::String(text) => text.parse().map_err(|error| format!("SpawnGroup.{name}: {error}")),
+        Value::Bool(value) => Ok(i32::from(*value)),
+        Value::Number(number) => Ok(match number.as_i64() {
+            Some(long) => long as i32,
+            None => number.as_f64().unwrap() as i32,
+        }),
+        _ => Err(format!("SpawnGroup.{name} is not an integer")),
     }
 }
 // Arc JsonValue.getFloat/asFloat also parses strings, including the
 // unquoted Infinity found in Serpulo sector wave definitions.
-fn read_float(object: &Map<String, Value>, name: &str, default: f32) -> Result<f32, String> {
-    match object.get(name) {
+fn read_float(value: Option<&Value>, name: &str, default: f32) -> Result<f32, String> {
+    match value {
         Some(Value::String(text)) => text
             .trim()
             .parse::<f32>()

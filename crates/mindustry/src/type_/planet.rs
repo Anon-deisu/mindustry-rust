@@ -163,6 +163,8 @@ pub struct Planet {
     pub position: Vec3,
     pub grid: Option<Arc<PlanetGrid>>,
     pub generator: Option<PlanetGeneratorKind>,
+    /// BasicGenerator.defaultLoadout when overridden by a content declaration.
+    pub generator_loadout: Option<crate::game::SchematicHandle>,
     pub mesh_loader: PlanetMeshSpec,
     pub cloud_mesh_loader: Vec<PlanetCloudSpec>,
     pub sectors: Vec<Sector>,
@@ -269,6 +271,7 @@ impl Planet {
             position: Vec3::ZERO,
             grid: None,
             generator: None,
+            generator_loadout: None,
             mesh_loader: PlanetMeshSpec::Sphere { divisions: 2 },
             cloud_mesh_loader: Vec::new(),
             sectors: Vec::new(),

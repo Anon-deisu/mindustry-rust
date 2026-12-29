@@ -55,6 +55,17 @@ impl Waves {
         Ok(self.spawns.as_deref().unwrap_or(&[]))
     }
 
+    // Source: core/src/mindustry/mod/ContentParser.java (unit waves)
+    pub fn add_all(
+        &mut self,
+        registry: &ContentRegistry,
+        groups: Vec<SpawnGroup>,
+    ) -> Result<(), String> {
+        self.get(registry)?;
+        self.spawns.get_or_insert_default().extend(groups);
+        Ok(())
+    }
+
     pub fn generate_for_sector(
         difficulty: f32,
         random: &mut Rand,

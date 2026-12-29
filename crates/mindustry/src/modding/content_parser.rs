@@ -2,7 +2,7 @@
 //! The data-asset parser declares real content before deferred field reads, so
 //! forward references resolve against the same canonical registry as gameplay.
 use super::{
-    data::ContentAsset,
+    data::{ContentAsset, DataAsset},
     data_patcher::PatchTarget,
     patch_fields::{string, Field, PatchObject},
 };
@@ -30,6 +30,8 @@ use std::sync::Arc;
 pub struct CampaignContentOwners<'a> {
     pub planets: &'a mut Planets,
     pub presets: &'a mut SectorPresets,
+    pub loadouts: &'a crate::content::Loadouts,
+    pub waves: &'a mut crate::game::Waves,
     pub assets: Option<&'a Path>,
     pub file_tree: Option<&'a crate::core::FileTree>,
     pub build: i32,
@@ -844,6 +846,17 @@ impl ContentParser {
                         let mut remaining = fields.to_vec();
                         if let Some(generator) = take_value(&mut remaining, "generator") {
                             planet.generator = parse_planet_generator(&generator)?;
+                            if let Jval::Object(properties) = &generator
+                                && let Some((_, loadout)) = properties.iter().find(|(key, _)| key == "defaultLoadout")
+                            {
+                                planet.generator_loadout = Some(parse_schematic(
+                                    loadout,
+                                    campaign.loadouts,
+                                    campaign.file_tree,
+                                    world,
+                                    registry,
+                                )?);
+                            }
                         }
                         if let Some(mesh) = take_value(&mut remaining, "mesh") {
                             planet.mesh_loader = parse_surface_mesh_loader(&mesh, registry)?;
@@ -1046,7 +1059,25 @@ impl ContentParser {
                                 world, key.id, value, registry,
                             )?;
                         }
-                        for field in fields.iter().filter(|(name, _)| name != "requirements") {
+                        if let Some((_, controller)) = fields.iter().find(|(name, _)| name == "controller")
+                            .or_else(|| fields.iter().find(|(name, _)| name == "aiController"))
+                        {
+                            Field::AiController(&mut unit.ai_controller).assign(controller, registry)?;
+                        }
+                        if let Some((_, controller)) = fields.iter().find(|(name, _)| name == "defaultController") {
+                            Field::Controller(&mut unit.controller).assign(controller, registry)?;
+                        }
+                        if let Some((_, waves)) = fields.iter().find(|(name, _)| name == "waves") {
+                            let groups = read_unit_waves(key.id, waves, registry)?;
+                            campaign
+                                .as_deref_mut()
+                                .ok_or("Unit waves require the default wave table")?
+                                .waves
+                                .add_all(registry, groups)?;
+                        }
+                        for field in fields.iter().filter(|(name, _)| {
+                            !matches!(name.as_str(), "requirements" | "controller" | "aiController" | "defaultController" | "waves")
+                        }) {
                             Self::read_fields(
                                 unit,
                                 std::slice::from_ref(field),
@@ -1689,6 +1720,70 @@ fn parse_music_names(value: Jval) -> Result<Option<Vec<String>>, String> {
             .map(Some),
         _ => Err("Planet music must be an array or null".into()),
     }
+}
+
+fn read_unit_waves(
+    unit: crate::ContentId,
+    value: &Jval,
+    registry: &ContentRegistry,
+) -> Result<Vec<crate::game::SpawnGroup>, String> {
+    let Jval::Array(values) = value else {
+        return Err("Unit waves must be an array".into());
+    };
+    values
+        .iter()
+        .map(|value| {
+            let Jval::Object(mut fields) = value.clone() else {
+                return Err("SpawnGroup must be an object".into());
+            };
+            // SpawnGroup.read delegates the stack to the calling Json instance:
+            // mod content accepts shorthand and current-mod item references.
+            let items = take_value(&mut fields, "items")
+                .map(|stack| super::patch_fields::item_stack(&stack, registry))
+                .transpose()?;
+            let mut group = crate::game::SpawnGroup::from_json(
+                &Jval::Object(fields).into_serde(),
+                registry,
+            )?;
+            group.unit_type = unit;
+            group.items = items;
+            Ok(group)
+        })
+        .collect()
+}
+
+fn parse_schematic(
+    value: &Jval,
+    loadouts: &crate::content::Loadouts,
+    file_tree: Option<&crate::core::FileTree>,
+    world: &World,
+    registry: &ContentRegistry,
+) -> Result<crate::game::SchematicHandle, String> {
+    use crate::game::{SchematicBlockKind, Schematics};
+    use std::{cell::RefCell, rc::Rc};
+
+    let name = string(value)?;
+    match name.as_str() {
+        "basicShard" => return Ok(Rc::clone(&loadouts.basic_shard)),
+        "basicFoundation" => return Ok(Rc::clone(&loadouts.basic_foundation)),
+        "basicNucleus" => return Ok(Rc::clone(&loadouts.basic_nucleus)),
+        "basicBastion" => return Ok(Rc::clone(&loadouts.basic_bastion)),
+        _ => {}
+    }
+    let kind = |block: &crate::ctype::ContentRef| SchematicBlockKind::for_block(world.resolve_block(block));
+    let building = |position| world.build_at(position).map(crate::world::Building::object_ref);
+    let schematic = if name.starts_with("bXNjaA") {
+        Schematics::read_base64(&name, registry, &world.blocks, kind, &building)
+    } else if DataAsset::valid_path(&name) {
+        let path = file_tree
+            .ok_or("Mod schematics require a file tree")?
+            .get(&format!("schematics/{name}.msch"));
+        Schematics::read_file(&path, registry, &world.blocks, kind, &building)
+    } else {
+        return Err(format!("Invalid schematic name: {name}"));
+    }
+    .map_err(|error| error.to_string())?;
+    Ok(Rc::new(RefCell::new(schematic)))
 }
 
 fn parse_planet_generator(

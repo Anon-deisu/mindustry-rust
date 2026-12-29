@@ -48,6 +48,9 @@ pub struct ContentRegistry {
     pub(crate) mod_headless: bool,
     last_added: Option<ContentKey>,
     block_membership: Vec<ContentRef>,
+    // SpawnGroup.read runs with a registry, before it has a UnitWorld.
+    // The internal flag follows the live definitions through patch/rollback.
+    internal_units: Rc<RefCell<HashSet<ContentId>>>,
     /// Mod declared weather and team entries have no owner in `World` or
     /// `UnitWorld`.  Keep those concrete objects beside the name registry so
     /// declaration and deferred field reads retain one canonical object.
@@ -75,6 +78,7 @@ impl ContentRegistry {
             mod_headless: false,
             last_added: None,
             block_membership: Vec::new(),
+            internal_units: Rc::new(RefCell::new(HashSet::new())),
             weather_definitions: RefCell::new(HashMap::new()),
             team_entries: RefCell::new(HashMap::new()),
             attributes: Rc::new(RefCell::new(AttributeRegistry::default())),
@@ -141,6 +145,20 @@ impl ContentRegistry {
     pub fn id(&self, kind: ContentType, name: &str) -> Option<ContentId> {
         self.ids[kind as usize].get(name).copied()
     }
+    pub(crate) fn set_internal_units<'a>(
+        &self,
+        units: impl Iterator<Item = &'a crate::type_::UnitType>,
+    ) {
+        let mut internal = self.internal_units.borrow_mut();
+        internal.clear();
+        internal.extend(units.filter(|unit| unit.internal).map(|unit| unit.id));
+    }
+    pub(crate) fn sync_internal_units(&self, units: &crate::entities::UnitWorld) {
+        self.set_internal_units(units.unit_types.values().map(|unit| unit.as_ref()));
+    }
+    pub(crate) fn unit_internal(&self, id: ContentId) -> bool {
+        self.internal_units.borrow().contains(&id)
+    }
     /// Publishes the actual newly declared Block in current loader membership.
     /// Its body remains uniquely owned by BlockStore, including after rollback.
     pub fn bind_block(&mut self, reference: ContentRef) {
@@ -181,6 +199,9 @@ impl ContentRegistry {
             if self.names[index].len() == key.id as usize + 1 {
                 let name = self.names[index].pop().unwrap();
                 self.ids[index].remove(&name);
+                if key.content_type == ContentType::Unit {
+                    self.internal_units.borrow_mut().remove(&key.id);
+                }
                 if key.content_type == ContentType::Weather {
                     self.weather_definitions.get_mut().remove(&key.id);
                 }

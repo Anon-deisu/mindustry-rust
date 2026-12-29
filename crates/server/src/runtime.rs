@@ -171,6 +171,8 @@ impl ServerRuntime {
                 scripts.load_mods_with_runtime(&mods, &mut host)?,
             ));
         }
+        let loadouts = mindustry::content::Loadouts::load(&loader.registry, &logic.world)?;
+        let mut waves = Waves::default();
         initial_messages.extend(report_mod_load(
             mods.load_content_with_bundle_and_campaign(
                 &mut logic.world,
@@ -181,6 +183,8 @@ impl ServerRuntime {
                     &mut mindustry::modding::content_parser::CampaignContentOwners {
                         planets: &mut planets,
                         presets: &mut sector_presets,
+                        loadouts: &loadouts,
+                        waves: &mut waves,
                         assets: Some(&assets),
                         file_tree: Some(&file_tree),
                         build: version.build,
@@ -281,7 +285,7 @@ impl ServerRuntime {
             net_server: mindustry::core::net_server::NetServer::new(admins, true),
             network: Net::new(ArcNetProvider::new()),
             maps,
-            waves: Waves::default(),
+            waves,
             version,
             data_directory,
             asset_cache,
