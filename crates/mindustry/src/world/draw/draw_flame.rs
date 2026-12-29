@@ -53,11 +53,12 @@ impl DrawFlame {
     }
 }
 impl DrawBehavior for DrawFlame {
-    fn load(&mut self, block: &mut crate::world::Block, _: &dyn RegionSource) {
+    fn load_block(&mut self, block: &mut crate::world::Block) -> Result<(), String> {
         block.emit_light = true;
         block.light_clip_size = block
             .light_clip_size
             .max((self.light_radius + self.light_sin_mag) * 2.0 * block.size as f32);
+        Ok(())
     }
     fn draw(&self, c: &DrawContext<'_>, r: &dyn RegionSource, d: &mut DrawList, random: &mut Rand) {
         if c.warmup > 0.0 && self.flame_color.a > 0.001 {

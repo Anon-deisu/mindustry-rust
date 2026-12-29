@@ -2,6 +2,7 @@
 // Source: core/src/mindustry/mod/ContentParser.java
 //! Source field names are matched to statically checked Rust references.
 use super::patch_fields::{Field, PatchObject, unlockable_field};
+use super::patch_draw::DrawField;
 use crate::{
     ctype::ContentType,
     type_::{
@@ -199,6 +200,7 @@ impl PatchObject for StatusEffect {
 impl PatchObject for UnitType {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
+            "parts" => Field::Draw(DrawField::Parts(&mut self.parts, Some(&self.unlockable.name))),
             "type" | "constructor" => Field::UnitKind(&mut self.constructor),
             "controller" => Field::Controller(&mut self.controller),
             "aiController" => Field::AiController(&mut self.ai_controller),
@@ -694,6 +696,7 @@ impl super::patch_blocks::BlockPatch for Floor {
 impl PatchObject for Weapon {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
+            "parts" => Field::Draw(DrawField::Parts(&mut self.parts, Some(&self.name))),
             "shoot" => Field::Pattern(&mut self.shoot),
             "name" => Field::Text(&mut self.name),
             "bullet" => Field::Content(&mut self.bullet, ContentType::Bullet),

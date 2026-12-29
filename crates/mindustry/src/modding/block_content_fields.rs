@@ -268,6 +268,24 @@ pub(crate) fn assign_declared(
             }
             Field::F64(target).assign(value, registry)
         }
+        Field::Pattern(target) => {
+            *target = super::patch_patterns::read_pattern(value, registry, warnings)?;
+            Ok(())
+        }
+        Field::OptionalPattern(target) => {
+            *target = Some(super::patch_patterns::read_pattern(value, registry, warnings)?);
+            Ok(())
+        }
+        Field::Patterns(target) => {
+            let Jval::Array(values) = value else {
+                return Err("Expected ShootPattern array".into());
+            };
+            *target = values
+                .iter()
+                .map(|v| super::patch_patterns::read_pattern(v, registry, warnings))
+                .collect::<Result<_, _>>()?;
+            Ok(())
+        }
         Field::SoundName(target) => {
             warnings.extend(super::patch_fields::assign_sound(
                 target,

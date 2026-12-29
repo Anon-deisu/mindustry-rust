@@ -2,7 +2,7 @@
 // Source: core/src/mindustry/world/blocks/production/*.java
 // Source: core/src/mindustry/world/blocks/heat/*.java
 mod drawer;
-pub(super) use drawer::read_drawer;
+pub(in crate::modding) use drawer::{field as drawer_field, read_drawer};
 
 use crate::{
     ContentId,

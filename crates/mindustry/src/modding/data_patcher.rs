@@ -1167,6 +1167,14 @@ impl DataPatcher {
                 });
             }
             if append {
+                if let Field::Draw(draw) = field {
+                    let values = match value {
+                        Jval::Array(values) => values.as_slice(),
+                        value => std::slice::from_ref(value),
+                    };
+                    draw.append(values, registry, &mut report.warnings)?;
+                    return Ok(None);
+                }
                 field
                     .append_with_bullets_and_combat(value, registry, bullets, combat)
                     .map(|()| None)

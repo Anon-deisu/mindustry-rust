@@ -111,8 +111,14 @@ pub trait DrawBehavior {
         Vec::new()
     }
     fn prepare(&mut self) {}
-    fn load(&mut self, _block: &mut Block, _regions: &dyn RegionSource) {
+    fn load(&mut self, block: &mut Block, _regions: &dyn RegionSource) {
+        self.load_block(block).unwrap();
+    }
+    /// Bind block-specific state even when a map patch creates the drawer
+    /// outside Renderer.load. Regions are looked up when drawing.
+    fn load_block(&mut self, _block: &mut Block) -> Result<(), String> {
         self.prepare();
+        Ok(())
     }
     fn spawn_effects(
         &self,

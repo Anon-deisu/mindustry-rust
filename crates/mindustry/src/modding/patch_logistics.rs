@@ -353,6 +353,18 @@ impl BlockPatch for LogisticsBlock {
         canonical: &'a mut Block,
         name: &str,
     ) -> Result<Field<'a>, String> {
+        if name == "drawer" {
+            if let Self::Battery(battery) = self {
+                return Ok(Field::Draw(super::patch_draw::DrawField::OptionalDrawer(
+                    &mut battery.drawer,
+                    canonical,
+                )));
+            }
+            return match self.power_generator_mut() {
+                Some(generator) => Ok(Field::drawer(&mut generator.drawer, canonical)),
+                None => canonical.field(name),
+            };
+        }
         match self {
             Self::ItemSource(v) => v.block_field(canonical, name),
             Self::ItemVoid(v) => v.block_field(canonical, name),

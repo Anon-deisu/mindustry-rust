@@ -24,6 +24,7 @@ use crate::{
         consumers::{ConsumerRef, RequirementArray, RequirementRef},
     },
 };
+use super::patch_draw::{DrawField, DrawSnapshot};
 use std::{
     collections::{BTreeMap, HashSet},
     sync::atomic::{AtomicU64, Ordering},
@@ -200,6 +201,7 @@ pub(crate) enum Field<'a> {
     Attributes(&'a mut Attributes),
     Attribute(&'a mut Attributes, usize),
     Object(&'a mut dyn PatchObject),
+    Draw(DrawField<'a>),
     Consumers(&'a mut crate::core::World, ContentRef),
     Consumer(&'a mut Option<ConsumerRef>, &'static str),
     TurretCoolant(&'a mut Option<TurretCoolant>),
@@ -280,6 +282,7 @@ pub(crate) enum Stored {
     Engines(Vec<UnitEngine>),
     Attributes(Attributes),
     Consumers(super::patch_consumers::Snapshot),
+    Draw(DrawSnapshot),
     Consumer(Option<ConsumerRef>),
     TurretCoolant(Option<TurretCoolant>),
 }
@@ -381,6 +384,7 @@ impl<'a> Field<'a> {
             resolve_bullet(value, bullets, registry, &mut combat, &mut warnings)
         };
         match self {
+            Self::Draw(draw) => draw.assign(value, registry, &mut warnings)?,
             Self::SoundName(target) => {
                 return assign_sound(target, value, registry, Some((headless, sound_assets)));
             }
@@ -546,6 +550,7 @@ impl<'a> Field<'a> {
     pub fn child(self, name: &str, registry: &ContentRegistry) -> Result<Field<'a>, String> {
         match self {
             Self::Object(object) => object.field(name),
+            Self::Draw(draw) => draw.child(name, registry),
             Self::ItemStack(stack) => stack.field(name),
             Self::LiquidStack(stack) => stack.field(name),
             Self::OutputSlot(linked, fields) => {
@@ -725,6 +730,9 @@ impl<'a> Field<'a> {
         }
     }
     pub fn nested(&self) -> bool {
+        if let Self::Draw(draw) = self {
+            return draw.nested();
+        }
         if let Self::OutputSlot(_, fields) = self {
             return fields.0.nested();
         }
@@ -772,6 +780,7 @@ impl<'a> Field<'a> {
     }
     pub fn snapshot(&self) -> Result<Stored, String> {
         Ok(match self {
+            Self::Draw(draw) => Stored::Draw(draw.snapshot()),
             Self::F32(v) => Stored::F32(**v),
             Self::Interp(v) => Stored::Interp(**v),
             Self::InterpValue(v) => Stored::InterpValue(**v),
@@ -885,6 +894,7 @@ impl<'a> Field<'a> {
             return Ok(());
         }
         match (self, previous) {
+            (Self::Draw(draw), Stored::Draw(previous)) => draw.restore(previous)?,
             (Self::F32(v), Stored::F32(p)) => *v = p,
             (Self::Interp(v), Stored::Interp(p)) => *v = p,
             (Self::InterpValue(v), Stored::InterpValue(p)) => *v = p,
@@ -987,6 +997,7 @@ impl<'a> Field<'a> {
     }
     pub fn assign(self, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
         match self {
+            Self::Draw(draw) => draw.assign(value, registry, &mut Vec::new())?,
             Self::F32(v) => *v = number(value)? as f32,
             Self::Interp(v) => *v = interpolation(value)?,
             Self::InterpValue(v) => *v = interpolation_value(value)?,
@@ -1376,6 +1387,7 @@ impl<'a> Field<'a> {
             value => std::slice::from_ref(value),
         };
         match self {
+            Self::Draw(draw) => draw.append(values, registry, &mut Vec::new())?,
             Self::ContentSet(target, kind) => target.extend(
                 values
                     .iter()
@@ -1503,7 +1515,7 @@ impl<'a> Field<'a> {
     }
 }
 
-fn index(name: &str, length: usize) -> Result<usize, String> {
+pub(super) fn index(name: &str, length: usize) -> Result<usize, String> {
     let index = name
         .parse::<i32>()
         .map_err(|_| format!("Invalid number for array access: '{name}'"))?;
@@ -2387,7 +2399,7 @@ pub(super) fn unlockable(name: &str, registry: &ContentRegistry) -> Result<Conte
     }
     Err(format!("No UnlockableContent found with name '{name}'"))
 }
-fn array(value: &Jval) -> Result<&[Jval], String> {
+pub(super) fn array(value: &Jval) -> Result<&[Jval], String> {
     match value {
         Jval::Array(values) => Ok(values),
         _ => Err("Expected array".into()),

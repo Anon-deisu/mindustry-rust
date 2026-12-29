@@ -272,6 +272,7 @@ impl BlockPatch for BaseShield {
 impl BlockPatch for RegenProjector {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "drawer" => Field::drawer(&mut self.drawer, base),
             "range" => Field::I32(&mut self.range),
             "healPercent" => Field::F32(&mut self.heal_percent),
             "optionalMultiplier" => Field::F32(&mut self.optional_multiplier),

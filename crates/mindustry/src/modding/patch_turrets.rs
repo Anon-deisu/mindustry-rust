@@ -141,7 +141,8 @@ impl BlockPatch for Turret {
             "elevation" => Field::F32(&mut self.elevation),
             "shake" => Field::F32(&mut self.shake),
             "unitSort" => Field::UnitSort(&mut self.unit_sort),
-            "drawer" | "unitFilter" | "buildingFilter" => {
+            "drawer" => Field::drawer(&mut self.drawer, canonical),
+            "unitFilter" | "buildingFilter" => {
                 return Err(format!(
                     "Turret object field '{name}' requires its typed patch provider"
                 ));

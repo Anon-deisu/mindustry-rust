@@ -34,8 +34,9 @@ impl Default for DrawPlasma {
     }
 }
 impl DrawBehavior for DrawPlasma {
-    fn load(&mut self, block: &mut crate::world::Block, _: &dyn RegionSource) {
+    fn load_block(&mut self, block: &mut crate::world::Block) -> Result<(), String> {
         block.emit_light = true;
+        Ok(())
     }
     fn draw(&self, c: &DrawContext<'_>, r: &dyn RegionSource, d: &mut DrawList, _: &mut Rand) {
         d.blend = BlendMode::Additive;

@@ -23,6 +23,7 @@ mod patch_bullets;
 mod patch_campaign;
 mod patch_consumers;
 mod patch_defense;
+mod patch_draw;
 pub(crate) mod patch_fields;
 mod patch_logistics;
 mod patch_objects;

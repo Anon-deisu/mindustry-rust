@@ -1,5 +1,7 @@
-// Source: core/src/mindustry/entities/pattern/*.java
+// Source: core/src/mindustry/mod/ContentParser.java
+// Source: core/src/mindustry/mod/DataPatcher.java
 use super::patch_fields::{Field, PatchObject};
+use crate::{content::ContentRegistry, io::json_reader::Jval};
 use crate::entities::pattern::{
     Pattern, ShootAlternate, ShootBarrel, ShootHelix, ShootMulti, ShootPattern, ShootSine,
     ShootSpread, ShootSummon,
@@ -72,10 +74,22 @@ impl PatchObject for ShootMulti {
 }
 
 pub(crate) fn construct(
-    value: &crate::io::json_reader::Jval,
-    registry: &crate::content::ContentRegistry,
+    value: &Jval,
+    registry: &ContentRegistry,
 ) -> Result<Pattern, String> {
-    use crate::io::json_reader::Jval;
+    let mut warnings = Vec::new();
+    let pattern = read_pattern(value, registry, &mut warnings)?;
+    for warning in warnings {
+        eprintln!("{warning}");
+    }
+    Ok(pattern)
+}
+
+pub(super) fn read_pattern(
+    value: &Jval,
+    registry: &ContentRegistry,
+    warnings: &mut Vec<String>,
+) -> Result<Pattern, String> {
     let Jval::Object(fields) = value else {
         return Err("ShootPattern constructor requires an object".into());
     };
@@ -85,24 +99,22 @@ pub(crate) fn construct(
         .map(|(_, value)| super::patch_fields::string(value))
         .transpose()?
         .unwrap_or_default();
-    let mut pattern = match name.as_str() {
-        "" | "ShootPattern" | "shootPattern" => Pattern::Single(ShootPattern::default()),
-        "ShootAlternate" | "shootAlternate" => Pattern::Alternate(ShootAlternate::default()),
-        "ShootBarrel" | "shootBarrel" => Pattern::Barrel(ShootBarrel::default()),
-        "ShootHelix" | "shootHelix" => Pattern::Helix(ShootHelix::default()),
-        "ShootSine" | "shootSine" => Pattern::Sine(ShootSine::default()),
-        "ShootSpread" | "shootSpread" => Pattern::Spread(ShootSpread::default()),
-        "ShootSummon" | "shootSummon" => Pattern::Summon(ShootSummon::default()),
-        "ShootMulti" | "shootMulti" => {
-            // Java's no-arg ShootMulti leaves source null until a later field
-            // read. The translated representation owns a concrete source, so
-            // use ShootPattern's default instance for that equivalent state.
-            let source = fields
+    let class = super::block_content::resolve_nested(&name, "ShootPattern", warnings, registry);
+    let mut pattern = match class {
+        "ShootPattern" => Pattern::Single(ShootPattern::default()),
+        "ShootAlternate" => Pattern::Alternate(ShootAlternate::default()),
+        "ShootBarrel" => Pattern::Barrel(ShootBarrel::default()),
+        "ShootHelix" => Pattern::Helix(ShootHelix::default()),
+        "ShootSine" => Pattern::Sine(ShootSine::default()),
+        "ShootSpread" => Pattern::Spread(ShootSpread::default()),
+        "ShootSummon" => Pattern::Summon(ShootSummon::default()),
+        "ShootMulti" => {
+            // ContentParser.checkNullFields requires a real source pattern.
+            let (_, source) = fields
                 .iter()
                 .find(|(name, _)| name == "source")
-                .map(|(_, value)| construct(value, registry))
-                .transpose()?
-                .unwrap_or_default();
+                .ok_or("'source' in ShootMulti is missing!")?;
+            let source = read_pattern(source, registry, warnings)?;
             Pattern::Multi(ShootMulti::new(source, Vec::new()))
         }
         name => {
@@ -112,14 +124,10 @@ pub(crate) fn construct(
         }
     };
     for (name, value) in fields {
-        if name == "type" || (matches!(pattern, Pattern::Multi(_)) && name == "source") {
+        if name == "type" || name == "research" || (class == "ShootMulti" && name == "source") {
             continue;
         }
-        let mut field = Field::Pattern(&mut pattern);
-        for segment in name.split('.') {
-            field = field.child(segment, registry)?;
-        }
-        field.assign(value, registry)?;
+        super::content_parser::read_property(&mut pattern, name, value, registry, warnings)?;
     }
     Ok(pattern)
 }

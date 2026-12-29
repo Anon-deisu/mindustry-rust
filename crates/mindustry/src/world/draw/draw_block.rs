@@ -240,6 +240,9 @@ impl Drawer {
     pub fn load(&mut self, block: &mut Block, regions: &dyn RegionSource) {
         self.behavior_mut().load(block, regions);
     }
+    pub(crate) fn load_block(&mut self, block: &mut Block) -> Result<(), String> {
+        self.behavior_mut().load_block(block)
+    }
     pub fn draw(
         &self,
         context: &DrawContext<'_>,

@@ -168,6 +168,10 @@ fn read_fields(
 impl PatchObject for BulletType {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
         Ok(match name {
+            "parts" => Field::Draw(super::patch_draw::DrawField::Parts(
+                &mut self.parts,
+                Some("null"),
+            )),
             "lifetime" => Field::F32(&mut self.lifetime),
             "speed" => Field::F32(&mut self.speed),
             "damage" => Field::F32(&mut self.damage),

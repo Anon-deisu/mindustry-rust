@@ -317,7 +317,7 @@ impl DrawBehavior for DrawTurret {
             sprite(d, &r.region(&top), c.x, c.y, rotation);
         }
     }
-    fn load(&mut self, b: &mut Block, _: &dyn RegionSource) {
+    fn load_block(&mut self, b: &mut Block) -> Result<(), String> {
         for part in self
             .parts
             .iter_mut()
@@ -326,6 +326,7 @@ impl DrawBehavior for DrawTurret {
             part.turret_shading = true;
             part.load(&b.name);
         }
+        Ok(())
     }
     fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
         let mut icons = vec![self.base(b, r), self.preview(b, r)];

@@ -44,6 +44,7 @@ impl BlockPatch for ProductionBlock {
 impl BlockPatch for GenericCrafter {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "drawer" => Field::drawer(&mut self.drawer, base),
             "outputItem" | "outputItems" => {
                 let single = Field::OptionalItemStack(&mut self.output_item);
                 let array = Field::OptionalItemStacks(&mut self.output_items);
@@ -122,6 +123,7 @@ impl BlockPatch for HeatProducer {
 impl BlockPatch for HeatConductor {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "drawer" => Field::drawer(&mut self.drawer, base),
             "visualMaxHeat" => Field::F32(&mut self.visual_max_heat),
             "splitHeat" => Field::Bool(&mut self.split_heat),
             _ => return base.field(name),
@@ -232,6 +234,7 @@ impl BlockPatch for WallCrafter {
 impl BlockPatch for Pump {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "drawer" => Field::drawer(&mut self.drawer, base),
             "pumpAmount" => Field::F32(&mut self.pump_amount),
             "consumeTime" => Field::F32(&mut self.consume_time),
             "warmupSpeed" => Field::F32(&mut self.warmup_speed),
@@ -266,6 +269,7 @@ impl BlockPatch for Fracker {
 impl BlockPatch for Separator {
     fn block_field<'a>(&'a mut self, base: &'a mut Block, name: &str) -> Result<Field<'a>, String> {
         Ok(match name {
+            "drawer" => Field::drawer(&mut self.drawer, base),
             "results" => Field::OptionalItemStacks(&mut self.results),
             "craftTime" => Field::F32(&mut self.craft_time),
             _ => return base.field(name),

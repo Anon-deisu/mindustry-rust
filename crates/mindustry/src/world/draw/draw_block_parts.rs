@@ -75,10 +75,11 @@ impl DrawBehavior for DrawBlockParts {
             );
         }
     }
-    fn load(&mut self, b: &mut Block, _: &dyn RegionSource) {
+    fn load_block(&mut self, b: &mut Block) -> Result<(), String> {
         for part in &mut self.parts {
             part.load(&b.name);
         }
+        Ok(())
     }
     fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
         let name = format!("{}-preview", b.name);

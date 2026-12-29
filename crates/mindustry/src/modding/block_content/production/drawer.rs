@@ -161,7 +161,7 @@ macro_rules! drawers {
             }))
         }
 
-        fn field<'a>(kind: &'a mut DrawerKind, name: &str) -> Result<Option<Field<'a>>, String> {
+        pub(in crate::modding) fn field<'a>(kind: &'a mut DrawerKind, name: &str) -> Result<Option<Field<'a>>, String> {
             Ok(Some(match (kind, name) {
                 $($(
                     (DrawerKind::$kind(draw), $name) => Field::$ty(&mut draw.$member $(, $content)?),

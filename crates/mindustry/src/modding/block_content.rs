@@ -7,7 +7,7 @@ mod logic;
 mod logistics;
 mod payloads;
 mod power;
-mod production;
+pub(super) mod production;
 mod storage;
 #[cfg(test)]
 mod tests;

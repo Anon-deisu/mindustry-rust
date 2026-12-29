@@ -1,5 +1,11 @@
 // Source: core/src/mindustry/mod/ContentParser.java (DrawPart, PartProgress, parseProgressOp)
-// Source: core/src/mindustry/entities/part/*.java
+// Source: core/src/mindustry/entities/part/DrawPart.java
+// Source: core/src/mindustry/entities/part/RegionPart.java
+// Source: core/src/mindustry/entities/part/ShapePart.java
+// Source: core/src/mindustry/entities/part/HaloPart.java
+// Source: core/src/mindustry/entities/part/HoverPart.java
+// Source: core/src/mindustry/entities/part/FlarePart.java
+// Source: core/src/mindustry/entities/part/EffectSpawnerPart.java
 use crate::{
     arc::math::Interp,
     content::ContentRegistry,
@@ -12,6 +18,7 @@ use crate::{
     io::json_reader::Jval,
     modding::{
         block_content_fields::assign_declared,
+        patch_draw::DrawField,
         patch_fields::{Field, number, string, unlockable},
     },
 };
@@ -29,7 +36,7 @@ pub(crate) fn read_parts(
     Ok(parts)
 }
 
-pub(super) fn read_ammo_parts(
+pub(in crate::modding) fn read_ammo_parts(
     value: &Jval,
     registry: &ContentRegistry,
     warnings: &mut Vec<String>,
@@ -42,12 +49,7 @@ pub(super) fn read_ammo_parts(
         if name.eq_ignore_ascii_case("add") && matches!(value, Jval::Bool(true)) {
             continue;
         }
-        let key = unlockable(name, registry)?;
-        let content = if key.content_type == ContentType::Block {
-            ContentValue::Block(registry.block_reference(key.id))
-        } else {
-            ContentValue::Other(key)
-        };
+        let content = ammo_content(name, registry)?;
         // Map values are DrawPart[], not Seq<DrawPart>: only the map itself can merge.
         let parts = array(value)?
             .iter()
@@ -58,7 +60,19 @@ pub(super) fn read_ammo_parts(
     Ok(result)
 }
 
-pub(super) fn read_blending(value: &Jval) -> Result<BlendMode, String> {
+pub(in crate::modding) fn ammo_content(
+    name: &str,
+    registry: &ContentRegistry,
+) -> Result<ContentValue, String> {
+    let key = unlockable(name, registry)?;
+    Ok(if key.content_type == ContentType::Block {
+        ContentValue::Block(registry.block_reference(key.id))
+    } else {
+        ContentValue::Other(key)
+    })
+}
+
+pub(in crate::modding) fn read_blending(value: &Jval) -> Result<BlendMode, String> {
     match string(value)?.as_str() {
         "normal" => Ok(BlendMode::Normal),
         "additive" => Ok(BlendMode::Additive),
@@ -101,7 +115,7 @@ fn read_seq<T>(
     Ok(())
 }
 
-fn read_part(
+pub(in crate::modding) fn read_part(
     value: &Jval,
     registry: &ContentRegistry,
     warnings: &mut Vec<String>,
@@ -129,16 +143,7 @@ fn read_part(
             continue;
         }
         let name = name.as_str();
-        if let Some(target) = progress_field(&mut part.kind, name) {
-            *target = read_progress(value, registry)?;
-            continue;
-        }
-        let field = match (&mut part.kind, name) {
-            (_, "turretShading") => Field::Bool(&mut part.turret_shading),
-            (_, "under") => Field::Bool(&mut part.under),
-            (_, "weaponIndex") => Field::I32(&mut part.weapon_index),
-            (_, "recoilIndex") => Field::I32(&mut part.recoil_index),
-
+        match (&mut part.kind, name) {
             (Region(p), "children") => {
                 read_seq(&mut p.children, value, |v| read_part(v, registry, warnings))?;
                 continue;
@@ -147,176 +152,186 @@ fn read_part(
                 read_seq(&mut p.moves, value, |v| read_move(v, registry, warnings))?;
                 continue;
             }
-            (Region(p), "blending") => {
-                p.blending = read_blending(value)?;
-                continue;
-            }
-            (Region(p), "regions" | "outlines") => {
-                let regions = array(value)?.iter().map(string).collect::<Result<_, _>>()?;
-                if name == "regions" {
-                    p.regions = regions;
-                } else {
-                    p.outlines = regions;
-                }
-                continue;
-            }
             (Region(_), "childParam") => {
                 return Err("RegionPart.childParam is per-draw scratch state".into());
             }
-            (Region(p), "suffix") => Field::Text(&mut p.suffix),
-            (Region(p), "name") => Field::OptionalText(&mut p.name),
-            (Region(p), "heat") => Field::Text(&mut p.heat),
-            (Region(p), "light") => Field::Text(&mut p.light),
-            (Region(p), "mirror") => Field::Bool(&mut p.mirror),
-            (Region(p), "outline") => Field::Bool(&mut p.outline),
-            (Region(p), "replaceOutline") => Field::Bool(&mut p.replace_outline),
-            (Region(p), "drawRegion") => Field::Bool(&mut p.draw_region),
-            (Region(p), "heatLight") => Field::Bool(&mut p.heat_light),
-            (Region(p), "clampProgress") => Field::Bool(&mut p.clamp_progress),
-            (Region(p), "layer") => Field::F32(&mut p.layer),
-            (Region(p), "layerOffset") => Field::F32(&mut p.layer_offset),
-            (Region(p), "heatLayerOffset") => Field::F32(&mut p.heat_layer_offset),
-            (Region(p), "turretHeatLayer") => Field::F32(&mut p.turret_heat_layer),
-            (Region(p), "outlineLayerOffset") => Field::F32(&mut p.outline_layer_offset),
-            (Region(p), "x") => Field::F32(&mut p.x),
-            (Region(p), "y") => Field::F32(&mut p.y),
-            (Region(p), "xScl") => Field::F32(&mut p.x_scl),
-            (Region(p), "yScl") => Field::F32(&mut p.y_scl),
-            (Region(p), "rotation") => Field::F32(&mut p.rotation),
-            (Region(p), "originX") => Field::F32(&mut p.origin_x),
-            (Region(p), "originY") => Field::F32(&mut p.origin_y),
-            (Region(p), "moveX") => Field::F32(&mut p.move_x),
-            (Region(p), "moveY") => Field::F32(&mut p.move_y),
-            (Region(p), "growX") => Field::F32(&mut p.grow_x),
-            (Region(p), "growY") => Field::F32(&mut p.grow_y),
-            (Region(p), "moveRot") => Field::F32(&mut p.move_rot),
-            (Region(p), "heatLightOpacity") => Field::F32(&mut p.heat_light_opacity),
-            (Region(p), "color") => Field::Color(p.color.get_or_insert_default()),
-            (Region(p), "colorTo") => Field::Color(p.color_to.get_or_insert_default()),
-            (Region(p), "mixColor") => Field::Color(p.mix_color.get_or_insert_default()),
-            (Region(p), "mixColorTo") => Field::Color(p.mix_color_to.get_or_insert_default()),
-            (Region(p), "heatColor") => Field::Color(&mut p.heat_color),
-
-            (Shape(p), "circle") => Field::Bool(&mut p.circle),
-            (Shape(p), "hollow") => Field::Bool(&mut p.hollow),
-            (Shape(p), "sides") => Field::I32(&mut p.sides),
-            (Shape(p), "radius") => Field::F32(&mut p.radius),
-            (Shape(p), "radiusTo") => Field::F32(&mut p.radius_to),
-            (Shape(p), "stroke") => Field::F32(&mut p.stroke),
-            (Shape(p), "strokeTo") => Field::F32(&mut p.stroke_to),
-            (Shape(p), "x") => Field::F32(&mut p.x),
-            (Shape(p), "y") => Field::F32(&mut p.y),
-            (Shape(p), "rotation") => Field::F32(&mut p.rotation),
-            (Shape(p), "moveX") => Field::F32(&mut p.move_x),
-            (Shape(p), "moveY") => Field::F32(&mut p.move_y),
-            (Shape(p), "moveRot") => Field::F32(&mut p.move_rot),
-            (Shape(p), "rotateSpeed") => Field::F32(&mut p.rotate_speed),
-            (Shape(p), "color") => Field::Color(p.color.get_or_insert_default()),
-            (Shape(p), "colorTo") => Field::Color(p.color_to.get_or_insert_default()),
-            (Shape(p), "mirror") => Field::Bool(&mut p.mirror),
-            (Shape(p), "clampProgress") => Field::Bool(&mut p.clamp_progress),
-            (Shape(p), "layer") => Field::F32(&mut p.layer),
-            (Shape(p), "layerOffset") => Field::F32(&mut p.layer_offset),
-
-            (Halo(p), "hollow") => Field::Bool(&mut p.hollow),
-            (Halo(p), "tri") => Field::Bool(&mut p.tri),
-            (Halo(p), "shapes") => Field::I32(&mut p.shapes),
-            (Halo(p), "sides") => Field::I32(&mut p.sides),
-            (Halo(p), "radius") => Field::F32(&mut p.radius),
-            (Halo(p), "radiusTo") => Field::F32(&mut p.radius_to),
-            (Halo(p), "stroke") => Field::F32(&mut p.stroke),
-            (Halo(p), "strokeTo") => Field::F32(&mut p.stroke_to),
-            (Halo(p), "triLength") => Field::F32(&mut p.tri_length),
-            (Halo(p), "triLengthTo") => Field::F32(&mut p.tri_length_to),
-            (Halo(p), "haloRadius") => Field::F32(&mut p.halo_radius),
-            (Halo(p), "haloRadiusTo") => Field::F32(&mut p.halo_radius_to),
-            (Halo(p), "x") => Field::F32(&mut p.x),
-            (Halo(p), "y") => Field::F32(&mut p.y),
-            (Halo(p), "shapeRotation") => Field::F32(&mut p.shape_rotation),
-            (Halo(p), "moveX") => Field::F32(&mut p.move_x),
-            (Halo(p), "moveY") => Field::F32(&mut p.move_y),
-            (Halo(p), "shapeMoveRot") => Field::F32(&mut p.shape_move_rot),
-            (Halo(p), "haloRotateSpeed") => Field::F32(&mut p.halo_rotate_speed),
-            (Halo(p), "haloRotation") => Field::F32(&mut p.halo_rotation),
-            (Halo(p), "rotateSpeed") => Field::F32(&mut p.rotate_speed),
-            (Halo(p), "color") => Field::Color(p.color.get_or_insert_default()),
-            (Halo(p), "colorTo") => Field::Color(p.color_to.get_or_insert_default()),
-            (Halo(p), "mirror") => Field::Bool(&mut p.mirror),
-            (Halo(p), "clampProgress") => Field::Bool(&mut p.clamp_progress),
-            (Halo(p), "layer") => Field::F32(&mut p.layer),
-            (Halo(p), "layerOffset") => Field::F32(&mut p.layer_offset),
-
-            (Hover(p), "radius") => Field::F32(&mut p.radius),
-            (Hover(p), "x") => Field::F32(&mut p.x),
-            (Hover(p), "y") => Field::F32(&mut p.y),
-            (Hover(p), "rotation") => Field::F32(&mut p.rotation),
-            (Hover(p), "phase") => Field::F32(&mut p.phase),
-            (Hover(p), "stroke") => Field::F32(&mut p.stroke),
-            (Hover(p), "minStroke") => Field::F32(&mut p.min_stroke),
-            (Hover(p), "circles") => Field::I32(&mut p.circles),
-            (Hover(p), "sides") => Field::I32(&mut p.sides),
-            (Hover(p), "color") => Field::Color(&mut p.color),
-            (Hover(p), "mirror") => Field::Bool(&mut p.mirror),
-            (Hover(p), "layer") => Field::F32(&mut p.layer),
-            (Hover(p), "layerOffset") => Field::F32(&mut p.layer_offset),
-
-            (Flare(p), "sides") => Field::I32(&mut p.sides),
-            (Flare(p), "radius") => Field::F32(&mut p.radius),
-            (Flare(p), "radiusTo") => Field::F32(&mut p.radius_to),
-            (Flare(p), "stroke") => Field::F32(&mut p.stroke),
-            (Flare(p), "innerScl") => Field::F32(&mut p.inner_scl),
-            (Flare(p), "innerRadScl") => Field::F32(&mut p.inner_rad_scl),
-            (Flare(p), "x") => Field::F32(&mut p.x),
-            (Flare(p), "y") => Field::F32(&mut p.y),
-            (Flare(p), "rotation") => Field::F32(&mut p.rotation),
-            (Flare(p), "rotMove") => Field::F32(&mut p.rot_move),
-            (Flare(p), "spinSpeed") => Field::F32(&mut p.spin_speed),
-            (Flare(p), "followRotation") => Field::Bool(&mut p.follow_rotation),
-            (Flare(p), "color1") => Field::Color(&mut p.color1),
-            (Flare(p), "color2") => Field::Color(&mut p.color2),
-            (Flare(p), "clampProgress") => Field::Bool(&mut p.clamp_progress),
-            (Flare(p), "layer") => Field::F32(&mut p.layer),
-
-            (EffectSpawner(p), "x") => Field::F32(&mut p.x),
-            (EffectSpawner(p), "y") => Field::F32(&mut p.y),
-            (EffectSpawner(p), "width") => Field::F32(&mut p.width),
-            (EffectSpawner(p), "height") => Field::F32(&mut p.height),
-            (EffectSpawner(p), "rotation") => Field::F32(&mut p.rotation),
-            (EffectSpawner(p), "mirror") => Field::Bool(&mut p.mirror),
-            (EffectSpawner(p), "effectRot") => Field::F32(&mut p.effect_rot),
-            (EffectSpawner(p), "effectRandRot") => Field::F32(&mut p.effect_rand_rot),
-            (EffectSpawner(p), "effectInterval") => Field::F32(&mut p.effect_interval),
-            (EffectSpawner(p), "effectIntervalFrom") => Field::F32(&mut p.effect_interval_from),
-            (EffectSpawner(p), "effectChance") => Field::F32(&mut p.effect_chance),
-            (EffectSpawner(p), "effect") => Field::EffectName(&mut p.effect),
-            (EffectSpawner(p), "effectColor") => Field::Color(&mut p.effect_color),
-            (EffectSpawner(p), "useProgress") => Field::Bool(&mut p.use_progress),
-            (EffectSpawner(p), "debugDraw") => Field::Bool(&mut p.debug_draw),
-            (EffectSpawner(p), "effectIntervalState") => Field::F32Cell(&p.effect_interval_state),
-            _ => {
-                warnings.push(format!("Unknown field '{name}' for class '{class}'"));
-                continue;
+            _ => {}
+        }
+        let Some(field) = part_field(&mut part, name, None) else {
+            warnings.push(format!("Unknown field '{name}' for class '{class}'"));
+            continue;
+        };
+        let field = match field {
+            Field::OptionalColor(color) if !matches!(value, Jval::Null) => {
+                Field::Color(color.get_or_insert_default())
             }
+            field => field,
         };
         assign_declared(field, value, registry, warnings)?;
     }
     Ok(part)
 }
 
-fn progress_field<'a>(kind: &'a mut PartKind, name: &str) -> Option<&'a mut PartProgress> {
-    match (kind, name) {
-        (PartKind::Region(p), "progress") => Some(&mut p.progress),
-        (PartKind::Region(p), "growProgress") => Some(&mut p.grow_progress),
-        (PartKind::Region(p), "heatProgress") => Some(&mut p.heat_progress),
-        (PartKind::Shape(p), "progress") => Some(&mut p.progress),
-        (PartKind::Halo(p), "progress") => Some(&mut p.progress),
-        (PartKind::Flare(p), "progress") => Some(&mut p.progress),
-        (PartKind::EffectSpawner(p), "progress") => Some(&mut p.progress),
-        _ => None,
-    }
+/// Both constructor parsing and DataPatcher.resolve address the same fields.
+/// Looking up a nullable color must not construct a new Color for a snapshot.
+pub(in crate::modding) fn part_field<'a>(
+    part: &'a mut DrawPart,
+    name: &str,
+    parent: Option<&'a str>,
+) -> Option<Field<'a>> {
+    use PartKind::*;
+    Some(match (&mut part.kind, name) {
+        (_, "turretShading") => Field::Bool(&mut part.turret_shading),
+        (_, "under") => Field::Bool(&mut part.under),
+        (_, "weaponIndex") => Field::I32(&mut part.weapon_index),
+        (_, "recoilIndex") => Field::I32(&mut part.recoil_index),
+        (Region(p), "progress") => Field::Draw(DrawField::Progress(&mut p.progress)),
+        (Region(p), "growProgress") => Field::Draw(DrawField::Progress(&mut p.grow_progress)),
+        (Region(p), "heatProgress") => Field::Draw(DrawField::Progress(&mut p.heat_progress)),
+        (Region(p), "children") => Field::Draw(DrawField::Parts(&mut p.children, parent)),
+        (Region(p), "moves") => Field::Draw(DrawField::Moves(&mut p.moves)),
+        (Region(p), "blending") => Field::Draw(DrawField::Blending(&mut p.blending)),
+        (Region(p), "regions") => Field::Draw(DrawField::Regions(&mut p.regions)),
+        (Region(p), "outlines") => Field::Draw(DrawField::Regions(&mut p.outlines)),
+        (Region(p), "suffix") => Field::Text(&mut p.suffix),
+        (Region(p), "name") => Field::OptionalText(&mut p.name),
+        (Region(p), "heat") => Field::Text(&mut p.heat),
+        (Region(p), "light") => Field::Text(&mut p.light),
+        (Region(p), "mirror") => Field::Bool(&mut p.mirror),
+        (Region(p), "outline") => Field::Bool(&mut p.outline),
+        (Region(p), "replaceOutline") => Field::Bool(&mut p.replace_outline),
+        (Region(p), "drawRegion") => Field::Bool(&mut p.draw_region),
+        (Region(p), "heatLight") => Field::Bool(&mut p.heat_light),
+        (Region(p), "clampProgress") => Field::Bool(&mut p.clamp_progress),
+        (Region(p), "layer") => Field::F32(&mut p.layer),
+        (Region(p), "layerOffset") => Field::F32(&mut p.layer_offset),
+        (Region(p), "heatLayerOffset") => Field::F32(&mut p.heat_layer_offset),
+        (Region(p), "turretHeatLayer") => Field::F32(&mut p.turret_heat_layer),
+        (Region(p), "outlineLayerOffset") => Field::F32(&mut p.outline_layer_offset),
+        (Region(p), "x") => Field::F32(&mut p.x),
+        (Region(p), "y") => Field::F32(&mut p.y),
+        (Region(p), "xScl") => Field::F32(&mut p.x_scl),
+        (Region(p), "yScl") => Field::F32(&mut p.y_scl),
+        (Region(p), "rotation") => Field::F32(&mut p.rotation),
+        (Region(p), "originX") => Field::F32(&mut p.origin_x),
+        (Region(p), "originY") => Field::F32(&mut p.origin_y),
+        (Region(p), "moveX") => Field::F32(&mut p.move_x),
+        (Region(p), "moveY") => Field::F32(&mut p.move_y),
+        (Region(p), "growX") => Field::F32(&mut p.grow_x),
+        (Region(p), "growY") => Field::F32(&mut p.grow_y),
+        (Region(p), "moveRot") => Field::F32(&mut p.move_rot),
+        (Region(p), "heatLightOpacity") => Field::F32(&mut p.heat_light_opacity),
+        (Region(p), "color") => Field::OptionalColor(&mut p.color),
+        (Region(p), "colorTo") => Field::OptionalColor(&mut p.color_to),
+        (Region(p), "mixColor") => Field::OptionalColor(&mut p.mix_color),
+        (Region(p), "mixColorTo") => Field::OptionalColor(&mut p.mix_color_to),
+        (Region(p), "heatColor") => Field::Color(&mut p.heat_color),
+
+        (Shape(p), "progress") => Field::Draw(DrawField::Progress(&mut p.progress)),
+        (Shape(p), "circle") => Field::Bool(&mut p.circle),
+        (Shape(p), "hollow") => Field::Bool(&mut p.hollow),
+        (Shape(p), "sides") => Field::I32(&mut p.sides),
+        (Shape(p), "radius") => Field::F32(&mut p.radius),
+        (Shape(p), "radiusTo") => Field::F32(&mut p.radius_to),
+        (Shape(p), "stroke") => Field::F32(&mut p.stroke),
+        (Shape(p), "strokeTo") => Field::F32(&mut p.stroke_to),
+        (Shape(p), "x") => Field::F32(&mut p.x),
+        (Shape(p), "y") => Field::F32(&mut p.y),
+        (Shape(p), "rotation") => Field::F32(&mut p.rotation),
+        (Shape(p), "moveX") => Field::F32(&mut p.move_x),
+        (Shape(p), "moveY") => Field::F32(&mut p.move_y),
+        (Shape(p), "moveRot") => Field::F32(&mut p.move_rot),
+        (Shape(p), "rotateSpeed") => Field::F32(&mut p.rotate_speed),
+        (Shape(p), "color") => Field::OptionalColor(&mut p.color),
+        (Shape(p), "colorTo") => Field::OptionalColor(&mut p.color_to),
+        (Shape(p), "mirror") => Field::Bool(&mut p.mirror),
+        (Shape(p), "clampProgress") => Field::Bool(&mut p.clamp_progress),
+        (Shape(p), "layer") => Field::F32(&mut p.layer),
+        (Shape(p), "layerOffset") => Field::F32(&mut p.layer_offset),
+
+        (Halo(p), "progress") => Field::Draw(DrawField::Progress(&mut p.progress)),
+        (Halo(p), "hollow") => Field::Bool(&mut p.hollow),
+        (Halo(p), "tri") => Field::Bool(&mut p.tri),
+        (Halo(p), "shapes") => Field::I32(&mut p.shapes),
+        (Halo(p), "sides") => Field::I32(&mut p.sides),
+        (Halo(p), "radius") => Field::F32(&mut p.radius),
+        (Halo(p), "radiusTo") => Field::F32(&mut p.radius_to),
+        (Halo(p), "stroke") => Field::F32(&mut p.stroke),
+        (Halo(p), "strokeTo") => Field::F32(&mut p.stroke_to),
+        (Halo(p), "triLength") => Field::F32(&mut p.tri_length),
+        (Halo(p), "triLengthTo") => Field::F32(&mut p.tri_length_to),
+        (Halo(p), "haloRadius") => Field::F32(&mut p.halo_radius),
+        (Halo(p), "haloRadiusTo") => Field::F32(&mut p.halo_radius_to),
+        (Halo(p), "x") => Field::F32(&mut p.x),
+        (Halo(p), "y") => Field::F32(&mut p.y),
+        (Halo(p), "shapeRotation") => Field::F32(&mut p.shape_rotation),
+        (Halo(p), "moveX") => Field::F32(&mut p.move_x),
+        (Halo(p), "moveY") => Field::F32(&mut p.move_y),
+        (Halo(p), "shapeMoveRot") => Field::F32(&mut p.shape_move_rot),
+        (Halo(p), "haloRotateSpeed") => Field::F32(&mut p.halo_rotate_speed),
+        (Halo(p), "haloRotation") => Field::F32(&mut p.halo_rotation),
+        (Halo(p), "rotateSpeed") => Field::F32(&mut p.rotate_speed),
+        (Halo(p), "color") => Field::OptionalColor(&mut p.color),
+        (Halo(p), "colorTo") => Field::OptionalColor(&mut p.color_to),
+        (Halo(p), "mirror") => Field::Bool(&mut p.mirror),
+        (Halo(p), "clampProgress") => Field::Bool(&mut p.clamp_progress),
+        (Halo(p), "layer") => Field::F32(&mut p.layer),
+        (Halo(p), "layerOffset") => Field::F32(&mut p.layer_offset),
+
+        (Hover(p), "radius") => Field::F32(&mut p.radius),
+        (Hover(p), "x") => Field::F32(&mut p.x),
+        (Hover(p), "y") => Field::F32(&mut p.y),
+        (Hover(p), "rotation") => Field::F32(&mut p.rotation),
+        (Hover(p), "phase") => Field::F32(&mut p.phase),
+        (Hover(p), "stroke") => Field::F32(&mut p.stroke),
+        (Hover(p), "minStroke") => Field::F32(&mut p.min_stroke),
+        (Hover(p), "circles") => Field::I32(&mut p.circles),
+        (Hover(p), "sides") => Field::I32(&mut p.sides),
+        (Hover(p), "color") => Field::Color(&mut p.color),
+        (Hover(p), "mirror") => Field::Bool(&mut p.mirror),
+        (Hover(p), "layer") => Field::F32(&mut p.layer),
+        (Hover(p), "layerOffset") => Field::F32(&mut p.layer_offset),
+
+        (Flare(p), "progress") => Field::Draw(DrawField::Progress(&mut p.progress)),
+        (Flare(p), "sides") => Field::I32(&mut p.sides),
+        (Flare(p), "radius") => Field::F32(&mut p.radius),
+        (Flare(p), "radiusTo") => Field::F32(&mut p.radius_to),
+        (Flare(p), "stroke") => Field::F32(&mut p.stroke),
+        (Flare(p), "innerScl") => Field::F32(&mut p.inner_scl),
+        (Flare(p), "innerRadScl") => Field::F32(&mut p.inner_rad_scl),
+        (Flare(p), "x") => Field::F32(&mut p.x),
+        (Flare(p), "y") => Field::F32(&mut p.y),
+        (Flare(p), "rotation") => Field::F32(&mut p.rotation),
+        (Flare(p), "rotMove") => Field::F32(&mut p.rot_move),
+        (Flare(p), "spinSpeed") => Field::F32(&mut p.spin_speed),
+        (Flare(p), "followRotation") => Field::Bool(&mut p.follow_rotation),
+        (Flare(p), "color1") => Field::Color(&mut p.color1),
+        (Flare(p), "color2") => Field::Color(&mut p.color2),
+        (Flare(p), "clampProgress") => Field::Bool(&mut p.clamp_progress),
+        (Flare(p), "layer") => Field::F32(&mut p.layer),
+
+        (EffectSpawner(p), "progress") => Field::Draw(DrawField::Progress(&mut p.progress)),
+        (EffectSpawner(p), "x") => Field::F32(&mut p.x),
+        (EffectSpawner(p), "y") => Field::F32(&mut p.y),
+        (EffectSpawner(p), "width") => Field::F32(&mut p.width),
+        (EffectSpawner(p), "height") => Field::F32(&mut p.height),
+        (EffectSpawner(p), "rotation") => Field::F32(&mut p.rotation),
+        (EffectSpawner(p), "mirror") => Field::Bool(&mut p.mirror),
+        (EffectSpawner(p), "effectRot") => Field::F32(&mut p.effect_rot),
+        (EffectSpawner(p), "effectRandRot") => Field::F32(&mut p.effect_rand_rot),
+        (EffectSpawner(p), "effectInterval") => Field::F32(&mut p.effect_interval),
+        (EffectSpawner(p), "effectIntervalFrom") => Field::F32(&mut p.effect_interval_from),
+        (EffectSpawner(p), "effectChance") => Field::F32(&mut p.effect_chance),
+        (EffectSpawner(p), "effect") => Field::EffectName(&mut p.effect),
+        (EffectSpawner(p), "effectColor") => Field::Color(&mut p.effect_color),
+        (EffectSpawner(p), "useProgress") => Field::Bool(&mut p.use_progress),
+        (EffectSpawner(p), "debugDraw") => Field::Bool(&mut p.debug_draw),
+        (EffectSpawner(p), "effectIntervalState") => Field::F32Cell(&p.effect_interval_state),
+        _ => return None,
+    })
 }
 
-fn read_move(
+pub(in crate::modding) fn read_move(
     value: &Jval,
     registry: &ContentRegistry,
     warnings: &mut Vec<String>,
@@ -334,29 +349,37 @@ fn read_move(
     }
     let mut movement = PartMove::default();
     for (name, value) in fields {
-        let field = match name.as_str() {
-            "progress" => {
-                movement.progress = read_progress(value, registry)?;
-                continue;
-            }
-            "x" => Field::F32(&mut movement.x),
-            "y" => Field::F32(&mut movement.y),
-            "gx" => Field::F32(&mut movement.gx),
-            "gy" => Field::F32(&mut movement.gy),
-            "rot" => Field::F32(&mut movement.rot),
-            // PartMove uses Arc Json.readFields, not ContentParser.readFields.
-            _ => continue,
-        };
-        assign_declared(field, value, registry, warnings)?;
+        // PartMove uses Arc Json.readFields, not ContentParser.readFields.
+        if let Some(field) = move_field(&mut movement, name) {
+            assign_declared(field, value, registry, warnings)?;
+        }
     }
     Ok(movement)
+}
+
+pub(in crate::modding) fn move_field<'a>(
+    movement: &'a mut PartMove,
+    name: &str,
+) -> Option<Field<'a>> {
+    Some(match name {
+        "progress" => Field::Draw(DrawField::Progress(&mut movement.progress)),
+        "x" => Field::F32(&mut movement.x),
+        "y" => Field::F32(&mut movement.y),
+        "gx" => Field::F32(&mut movement.gx),
+        "gy" => Field::F32(&mut movement.gy),
+        "rot" => Field::F32(&mut movement.rot),
+        _ => return None,
+    })
 }
 
 fn operation(value: &Jval) -> Option<&Jval> {
     get(value, "operation").or_else(|| get(value, "op"))
 }
 
-fn read_progress(value: &Jval, registry: &ContentRegistry) -> Result<PartProgress, String> {
+pub(in crate::modding) fn read_progress(
+    value: &Jval,
+    registry: &ContentRegistry,
+) -> Result<PartProgress, String> {
     let name = match value {
         Jval::Number(_) => return Ok(PartProgress::constant(number(value)? as f32)),
         Jval::String(name) => name,
