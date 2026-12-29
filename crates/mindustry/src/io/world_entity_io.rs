@@ -1,6 +1,8 @@
 // Source: core/src/mindustry/io/SaveVersion.java
 // Source: core/src/mindustry/io/versions/LegacySaveVersion2.java
 // Source: core/src/mindustry/io/versions/ShortChunkSaveVersion.java
+// Source: annotations/src/main/java/mindustry/annotations/entity/EntityProcess.java
+// Source: core/src/mindustry/content/UnitTypes.java
 //! Shared entity-region writing and canonical installation for saves and NetworkIO.
 //! Entity fields continue to use entity_save/world_entity_save; this module owns
 //! no parallel entity store and does not retain a decoded region after installation.
@@ -173,7 +175,6 @@ pub fn install_entities(
     let mut tile_registrations = BTreeMap::new();
     for record in decoded.records {
         let bytes = record.data;
-        let mut chunk = Reads::new(bytes.as_slice());
         let saved_class = record.class;
         let class = if let Some(name) = mapping.get(&(saved_class as i16)) {
             match class_named(logic, registry, name) {
@@ -194,18 +195,26 @@ pub fn install_entities(
         if skipped_legacy_class(class) || unsupported_class {
             continue;
         }
+        // The source skips len - 1 bytes for a missing provider; in particular,
+        // it never reads a network ID out of a removed class's opaque payload.
+        let mut chunk = Reads::new(bytes.as_slice());
+        let saved_id = if decoded.version >= 6 {
+            Some(chunk.read_i32()?)
+        } else {
+            None
+        };
         let entity = if matches!(class, 10 | 13 | 14 | 15) {
             DecodedEntity::World(world_entity_save::read_entity_with_id(
                 &mut chunk,
                 class,
-                record.id,
+                saved_id,
                 &mut logic.world,
                 &mut logic.weather,
                 &mut |kind, id| header.map_id(registry, kind, id),
             )?)
         } else {
             let fresh_id = entity_group::next_id();
-            let id = if let Some(id) = record.id {
+            let id = if let Some(id) = saved_id {
                 entity_group::check_next_id(id);
                 id
             } else {
@@ -244,15 +253,12 @@ pub fn install_entities(
             }
         }
         let id = entity.id();
-        if used.insert(id) {
-            install_entity(logic, entity, services)?;
-        } else if decoded.reassign_duplicate_ids {
+        // ShortChunkSaveVersion adds immediately, even for repeated IDs.
+        // Only the 32-bit chunk format defers duplicates for reassignment.
+        if decoded.version >= 10 && !used.insert(id) {
             reassign.push(entity);
         } else {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "legacy save contains two distinct entities with the same network ID",
-            ));
+            install_entity(logic, entity, services)?;
         }
     }
     for mut entity in reassign {
@@ -272,7 +278,7 @@ pub fn install_entities(
             _ => unreachable!(),
         }
     }
-    if decoded.after_read_all {
+    if decoded.version >= 6 {
         let group = logic.units.unit_group.clone();
         group.begin_update();
         while let Some(reference) = group.next_update() {
@@ -288,6 +294,21 @@ pub fn install_entities(
                     .put_controller_ref(&mut logic.world, &reference, controller);
             }
         }
+        // Versions 6–9 traverse Groups.build. From version 10 the original
+        // save context holds the exact objects created while reading the map.
+        let group_buildings: Vec<_>;
+        let read_buildings = if decoded.version < 10 {
+            group_buildings = logic
+                .world
+                .building_group
+                .copy()
+                .into_iter()
+                .map(|id| logic.world.buildings[&id].object_ref())
+                .collect();
+            group_buildings.as_slice()
+        } else {
+            read_buildings
+        };
         let mut processors = std::mem::take(&mut logic.world.processors);
         let result = processors.after_read_building_refs(
             &mut logic.world,
@@ -337,44 +358,53 @@ fn install_entity(
 }
 
 fn class_named(logic: &Logic, registry: &ContentRegistry, name: &str) -> Option<u8> {
-    if let Some(id) = registry.id(ContentType::Unit, name) {
-        return logic
-            .units
-            .unit_types
-            .get(&id)
-            .and_then(|unit| unit_class(unit).ok());
-    }
+    // EntityProcess registers generated names, their camelToKebab forms and
+    // every @EntityDef field, including fields with no live UnitType (missile).
     match name {
-        "UnitEntity" => Some(3),
-        "MechUnit" => Some(4),
-        "PayloadUnit" => Some(5),
-        "WaterMoveUnit" => Some(20),
-        "LegsUnit" => Some(24),
-        "BlockUnitUnit" => Some(2),
-        "BuildingTetherPayloadUnit" => Some(36),
-        "TimedKillUnit" => Some(39),
-        "TankUnit" => Some(43),
-        "ElevationMoveUnit" => Some(45),
-        "CrawlUnit" => Some(46),
-        "TargetDummyUnit" => Some(49),
-        "UnitEntityLegacyAlpha" => Some(0),
-        "UnitEntityLegacyBeta" => Some(30),
-        "UnitEntityLegacyGamma" => Some(31),
-        "UnitEntityLegacyMono" => Some(16),
-        "UnitEntityLegacyPoly" => Some(18),
-        "MechUnitLegacyNova" => Some(17),
-        "MechUnitLegacyPulsar" => Some(19),
-        "MechUnitLegacyQuasar" => Some(32),
-        "LegsUnitLegacySpiroct" => Some(21),
-        "LegsUnitLegacyArkyid" => Some(29),
-        "LegsUnitLegacyToxopid" => Some(33),
-        "PayloadUnitLegacyQuad" => Some(23),
-        "PayloadUnitLegacyOct" => Some(26),
-        "Fire" => Some(10),
-        "Puddle" => Some(13),
-        "WeatherState" => Some(14),
-        "LaunchPayload" => Some(15),
-        _ => None,
+        "UnitEntity" | "unit-entity" | "flare" | "eclipse" | "horizon" | "zenith" | "antumbra"
+        | "avert" | "obviate" => Some(3),
+        "MechUnit" | "mech-unit" | "mace" | "dagger" | "crawler" | "fortress" | "scepter"
+        | "reign" | "vela" => Some(4),
+        "PayloadUnit" | "payload-unit" | "mega" | "evoke" | "incite" | "emanate" | "quell"
+        | "disrupt" => Some(5),
+        "UnitWaterMove" | "unit-water-move" | "risso" | "minke" | "bryde" | "sei" | "omura"
+        | "retusa" | "oxynoe" | "cyerce" | "aegires" | "navanax" => Some(20),
+        "LegsUnit" | "legs-unit" | "corvus" | "atrax" | "merui" | "cleroi" | "anthicus"
+        | "tecta" | "collaris" => Some(24),
+        "BlockUnitUnit" | "block-unit-unit" | "block" => Some(2),
+        "BuildingTetherPayloadUnit" | "building-tether-payload-unit" | "manifold"
+        | "assemblyDrone" | "assembly-drone" => Some(36),
+        "TimedKillUnit" | "timed-kill-unit" | "missile" => Some(39),
+        "TankUnit" | "tank-unit" | "stell" | "locus" | "precept" | "vanquish" | "conquer" => {
+            Some(43)
+        }
+        "ElevationMoveUnit" | "elevation-move-unit" | "elude" => Some(45),
+        "CrawlUnit" | "crawl-unit" | "latum" | "renale" => Some(46),
+        "TargetDummyUnit" | "target-dummy-unit" | "dummy" => Some(49),
+        "UnitEntityLegacyAlpha" | "unit-entity-legacy-alpha" | "alpha" => Some(0),
+        "UnitEntityLegacyBeta" | "unit-entity-legacy-beta" | "beta" => Some(30),
+        "UnitEntityLegacyGamma" | "unit-entity-legacy-gamma" | "gamma" => Some(31),
+        "UnitEntityLegacyMono" | "unit-entity-legacy-mono" | "mono" => Some(16),
+        "UnitEntityLegacyPoly" | "unit-entity-legacy-poly" | "poly" => Some(18),
+        "MechUnitLegacyNova" | "mech-unit-legacy-nova" | "nova" => Some(17),
+        "MechUnitLegacyPulsar" | "mech-unit-legacy-pulsar" | "pulsar" => Some(19),
+        "MechUnitLegacyQuasar" | "mech-unit-legacy-quasar" | "quasar" => Some(32),
+        "LegsUnitLegacySpiroct" | "legs-unit-legacy-spiroct" | "spiroct" => Some(21),
+        "LegsUnitLegacyArkyid" | "legs-unit-legacy-arkyid" | "arkyid" => Some(29),
+        "LegsUnitLegacyToxopid" | "legs-unit-legacy-toxopid" | "toxopid" => Some(33),
+        "PayloadUnitLegacyQuad" | "payload-unit-legacy-quad" | "quad" => Some(23),
+        "PayloadUnitLegacyOct" | "payload-unit-legacy-oct" | "oct" => Some(26),
+        "Fire" | "fire" => Some(10),
+        "Puddle" | "puddle" => Some(13),
+        "WeatherState" | "weather-state" => Some(14),
+        "LaunchPayload" | "launch-payload" => Some(15),
+        _ => registry.id(ContentType::Unit, name).and_then(|id| {
+            logic
+                .units
+                .unit_types
+                .get(&id)
+                .and_then(|unit| unit_class(unit).ok())
+        }),
     }
 }
 

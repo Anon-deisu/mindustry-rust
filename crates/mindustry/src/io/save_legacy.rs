@@ -15,10 +15,8 @@
 // Source: core/src/mindustry/io/versions/Save11.java
 // Source: core/src/mindustry/io/versions/Save12.java
 // Source: core/src/mindustry/io/versions/Save13.java
-// Entity-region implementations and inheritance at Mindustry 19a0f40.
 use super::save_version::WireBlockPlan;
 use super::{data::Reads, save_file_reader::skip_legacy_short_chunk, save_version, type_io};
-use crate::EntityId;
 use std::{
     collections::BTreeMap,
     io::{self, Read},
@@ -27,11 +25,10 @@ use std::{
 /// Wire records awaiting installation into the canonical entity groups.
 #[derive(Clone, Debug)]
 pub struct EntityRegion {
+    pub version: i32,
     pub mapping: BTreeMap<i16, String>,
     pub teams: Vec<TeamPlanRow>,
     pub records: Vec<EntityRecord>,
-    pub reassign_duplicate_ids: bool,
-    pub after_read_all: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -45,9 +42,8 @@ pub struct TeamPlanRow {
 #[derive(Clone, Debug)]
 pub struct EntityRecord {
     pub class: u8,
-    /// Save4 and Save5 allocate IDs when creating entities instead of reading IDs.
-    pub id: Option<EntityId>,
-    /// The entity's revision and fields, without its chunk length, class, or ID.
+    /// The provider must be resolved before reading any other bytes, including
+    /// the network ID present from version 6 onwards.
     pub data: Vec<u8>,
 }
 
@@ -62,11 +58,10 @@ pub fn read_entities<R: Read>(input: &mut Reads<R>, version: i32) -> io::Result<
             };
             skip_legacy_entities(input)?;
             Ok(EntityRegion {
+                version,
                 mapping: BTreeMap::new(),
                 teams,
                 records: Vec::new(),
-                reassign_duplicate_ids: false,
-                after_read_all: false,
             })
         }
         4..=13 => {
@@ -94,23 +89,16 @@ pub fn read_entities<R: Read>(input: &mut Reads<R>, version: i32) -> io::Result<
                 let bytes = input.read_bytes(length)?;
                 let mut chunk = Reads::new(bytes.as_slice());
                 let class = chunk.read_u8()?;
-                let id = if version >= 6 {
-                    Some(chunk.read_i32()?)
-                } else {
-                    None
-                };
                 records.push(EntityRecord {
                     class,
-                    id,
                     data: chunk.into_inner().to_vec(),
                 });
             }
             Ok(EntityRegion {
+                version,
                 mapping,
                 teams,
                 records,
-                reassign_duplicate_ids: version >= 10,
-                after_read_all: version >= 6,
             })
         }
         _ => Err(io::Error::new(
