@@ -2,9 +2,12 @@
 use super::HeatBlock;
 use crate::world::blocks::production::{
     CrafterModifiers, GenericCrafter, GenericCrafterBuild, ProductionBlock, ProductionContext,
-    approach, read_f32,
+    read_f32,
 };
-use crate::world::{Block, Definition};
+use crate::{
+    arc::math::Mathf,
+    world::{Block, Building, Definition},
+};
 use std::io::{Read, Write};
 
 pub struct HeatProducer {
@@ -29,6 +32,15 @@ impl HeatProducer {
             heat_output: 10.0,
             warmup_rate: 0.15,
         }
+    }
+    pub(crate) fn update_heat(&self, heat: f32, building: &Building, delta: f32) -> f32 {
+        // HeatProducer passes its local delta to approachDelta, which also applies Time.delta.
+        Mathf::approach_delta(
+            heat,
+            self.heat_output * building.efficiency,
+            self.warmup_rate * building.delta(delta),
+            delta,
+        )
     }
 }
 pub struct HeatProducerBuild {
@@ -57,11 +69,7 @@ impl HeatProducerBuild {
             unreachable!()
         };
         self.heat_output = block.heat_output;
-        self.heat = approach(
-            self.heat,
-            block.heat_output * self.crafter.base.efficiency,
-            block.warmup_rate * self.crafter.base.delta(delta),
-        );
+        self.heat = block.update_heat(self.heat, &self.crafter.base, delta);
         Ok(())
     }
     pub fn write_state(&self, block: &HeatProducer, write: &mut impl Write) -> std::io::Result<()> {

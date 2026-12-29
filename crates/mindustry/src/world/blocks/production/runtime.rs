@@ -4,6 +4,7 @@
 // Source: core/src/mindustry/world/blocks/production/Pump.java
 // Source: core/src/mindustry/world/blocks/production/Separator.java
 // Source: core/src/mindustry/world/blocks/heat/HeatConductor.java
+// Source: core/src/mindustry/world/blocks/heat/HeatProducer.java
 use super::{
     AttributeCrafter, BeamDrill, BeamDrillBuild, BeamDrillState, BuildingLease, BurstDrill,
     BurstDrillBuild, CrafterModifiers, Drill, DrillBuild, Fracker, FrackerBuild, GenericCrafter,
@@ -1798,11 +1799,7 @@ impl ProductionRuntime {
                         unreachable!()
                     };
                     let state = world.production.heat_states.get_mut(&id).unwrap();
-                    state.heat = super::approach(
-                        state.heat,
-                        heat.heat_output * build.base.efficiency,
-                        heat.warmup_rate * build.base.delta(delta),
-                    );
+                    state.heat = heat.update_heat(state.heat, &build.base, delta);
                 }
                 let GenericCrafterBuild {
                     base,
