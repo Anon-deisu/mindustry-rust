@@ -225,6 +225,11 @@ impl AndroidLauncher {
     }
 
     pub fn on_destroy(&mut self, now_ns: u64) -> io::Result<()> {
+        // An Activity destroyed while already stopped can have queued this
+        // event after GLSurfaceView detached EGL from the render thread.
+        if unsafe { eglGetCurrentContext().is_null() } {
+            self.client.release_gl();
+        }
         self.on_pause(now_ns)?;
         self.state = ActivityState::Disposed;
         self.client.dispose()
