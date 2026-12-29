@@ -458,8 +458,8 @@ impl crate::entities::abilities::spawn_death_ability::SpawnDeathWorld
         team: TeamId,
         x: f32,
         y: f32,
-    ) -> std::io::Result<EntityId> {
-        self.units.spawn(
+    ) -> std::io::Result<super::UnitRef> {
+        self.units.spawn_ref(
             unit_type,
             team,
             x,
@@ -471,8 +471,8 @@ impl crate::entities::abilities::spawn_death_ability::SpawnDeathWorld
             },
         )
     }
-    fn set_unit_rotation(&mut self, id: EntityId, rotation: f32) {
-        self.units.units.get_mut(&id).unwrap().rotation = rotation;
+    fn set_unit_rotation(&mut self, unit: &super::UnitRef, rotation: f32) {
+        self.units.resolve_ref_mut(self.world, unit, None).rotation = rotation;
     }
 }
 

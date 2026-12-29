@@ -1,8 +1,9 @@
 // Source: core/src/mindustry/entities/abilities/SpawnDeathAbility.java
 use super::{AbilityData, AbilityUnit};
 use crate::{
-    ContentId, EntityId, TeamId,
+    ContentId, TeamId,
     arc::math::{Mathf, Vec2},
+    entities::UnitRef,
 };
 
 pub trait SpawnDeathWorld {
@@ -16,8 +17,8 @@ pub trait SpawnDeathWorld {
         team: TeamId,
         x: f32,
         y: f32,
-    ) -> std::io::Result<EntityId>;
-    fn set_unit_rotation(&mut self, unit: EntityId, rotation: f32);
+    ) -> std::io::Result<UnitRef>;
+    fn set_unit_rotation(&mut self, unit: &UnitRef, rotation: f32);
 }
 
 #[derive(Clone, Debug)]
@@ -75,7 +76,7 @@ impl SpawnDeathAbility {
                 } else {
                     unit.rotation() + world.random_signed(5.0)
                 };
-                world.set_unit_rotation(spawned, rotation);
+                world.set_unit_rotation(&spawned, rotation);
             }
         }
         Ok(())
