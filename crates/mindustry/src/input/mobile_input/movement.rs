@@ -287,16 +287,7 @@ impl MobileInput {
                     .view(ctx.world, ctx.units, ctx.combat, None);
                 Some(if ty.weapons.iter().any(|weapon| weapon.predict_target) {
                     let bullet = &ctx.combat.bullet_types[ty.weapons[0].bullet as usize];
-                    Predict::intercept_moving(
-                        Vec2::new(unit.x, unit.y),
-                        Vec2::new(unit.delta_x, unit.delta_y),
-                        target.position,
-                        target.delta,
-                        Vec2::ZERO,
-                        bullet.keep_velocity,
-                        bullet.speed,
-                        delta,
-                    )
+                    Predict::intercept_bullet(unit, &target, bullet, delta)
                 } else {
                     self.movement_scratch = target.position;
                     target.position
