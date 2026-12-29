@@ -539,6 +539,9 @@ impl EntityReader<'_> {
         class: u8,
         id: EntityId,
     ) -> io::Result<(Unit, Option<ControllerState>)> {
+        // Generated constructor order: crawlTime, resupplyTime, then readController timers.
+        let kind = class_kind(class)?;
+        let movement = Unit::new_move_components(kind, &self.world.blocks, self.random);
         let resupply_time = self.random.random_max(10.0);
         let mut input = Reads::new(input);
         let revision = input.read_i16()?;
@@ -627,7 +630,8 @@ impl EntityReader<'_> {
                 )
             })?
             .clone();
-        let mut unit = Unit::new_loaded(id, &def, value.team, class_kind(class)?);
+        let mut unit = Unit::new_loaded(id, &def, value.team, kind);
+        (unit.crawl, unit.water_move) = movement;
         unit.generated_class = Some(class);
         unit.resupply_time = resupply_time;
         unit.base_rotation = value.base_rotation;
@@ -807,9 +811,11 @@ impl EntityReader<'_> {
         def: &UnitType,
         saved: SavedController,
     ) -> io::Result<Option<ControllerState>> {
-        // UnitComp.afterRead resets non-keepState controllers to the type's normal factory.
-        unit.controller =
-            crate::entities::units::unit_controller::assign_kind(def, unit.team, &self.units.rules);
+        // UnitComp.afterRead calls controller.unit(self()) before retaining saved AI.
+        let bind = |mut state: ControllerState, unit: &Unit| {
+            state.bind_sync_unit(unit, def, &self.units.rules);
+            Some(state)
+        };
         Ok(match saved {
             SavedController::Command {
                 base,
@@ -820,25 +826,24 @@ impl EntityReader<'_> {
                 queue,
                 stances,
             } => {
-                let mut ai = CommandAI::new(base, def);
+                let mut ai = CommandAI::new_uninitialized(base);
                 ai.target_pos = target;
                 ai.setup_last_pos();
                 ai.command = command;
                 ai.command_queue = queue;
-                ai.init(def);
                 ai.attack_target = attack;
                 ai.read_attack_target = read_attack_target;
                 for id in stances {
                     ai.set_stance(&self.world.unit_stances.all[id as usize]);
                 }
                 unit.controller = UnitControllerKind::Command;
-                Some(ControllerState::Command(ai))
+                bind(ControllerState::Command(ai), unit)
             }
             SavedController::Logic(base, pos) => {
                 let mut ai = crate::ai::types::LogicAI::new(base);
                 ai.controller = self.world.build_at(pos).map(|build| build.object_ref());
                 unit.controller = UnitControllerKind::Logic(ai.controller.clone());
-                Some(ControllerState::Logic(ai))
+                bind(ControllerState::Logic(ai), unit)
             }
             SavedController::Discarded(_base) => Some(
                 crate::ai::types::AiRuntime::loaded_controller(
@@ -943,4 +948,114 @@ pub fn write_status<W: Write>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        content::Blocks,
+        core::Logic,
+        game::team::SHARDED,
+        world::{Block, BlockClass, BlockStore, Building},
+    };
+
+    #[test]
+    fn loaded_crawl_and_naval_units_bind_saved_controllers_before_add() -> io::Result<()> {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        for id in 1..=Blocks::WATER {
+            blocks.declare(Block::new(id, format!("block-{id}")), BlockClass::Block);
+        }
+        let mut logic = Logic::new(World::new(blocks, 0, 0), vec![], 1);
+        let world = &mut logic.world;
+        world.resize(1, 1);
+        let processor = Building::new(world.block(1), SHARDED, (0, 0), 0);
+        let owner = processor.object_ref();
+        world.tiles.getn_mut(0, 0).build = Some(owner.clone());
+        world.buildings.insert(processor.id, processor);
+
+        // The saved class, not the remapped type's current constructor, selects movement.
+        let mut registry = ContentRegistry::new();
+        registry.register(ContentType::Unit, "unit").unwrap();
+        registry.register(ContentType::UnitCommand, "move").unwrap();
+        registry
+            .register(ContentType::UnitCommand, "repair")
+            .unwrap();
+        let def = UnitType::new(0, "unit");
+        let mut unit = Unit::new(7, &def, SHARDED);
+        let mut source = Rand::new(1);
+        let mut runtime = crate::ai::types::AiRuntime::default();
+        let command = runtime.command_mut(&mut unit, &def, 0.0, &mut source);
+        command.command = Some(UnitCommand::REPAIR);
+        command.target_pos = Some(Vec2::new(8.0, 16.0));
+        let writer = EntityWriter {
+            world,
+            units: &logic.units,
+            registry: &registry,
+            fog: false,
+        };
+        let mut bytes = Vec::new();
+        unit.generated_class = Some(46);
+        writer.write_unit(&mut bytes, &unit, runtime.controllers.get(&unit.id))?;
+        let mut ship = Unit::new(8, &def, SHARDED);
+        ship.generated_class = Some(20);
+        runtime.logic_mut(&mut ship, owner.clone(), 0.0, &mut source);
+        let mut payload = UnitPayload::new(ship);
+        payload.controller_state = runtime.controllers.remove(&8).map(Box::new);
+        writer.write_payload(&mut bytes, Some(&Payload::Unit(payload)))?;
+
+        logic.units.unit_types.insert(0, def.into());
+        let mut input = bytes.as_slice();
+        let mut reader = EntityReader {
+            world,
+            units: &mut logic.units,
+            power_graphs: &mut vec![],
+            registry: &registry,
+            header: &ContentHeader {
+                entries: vec![],
+                mapped: None,
+            },
+            random: &mut Rand::new(42),
+            time: 20.0,
+        };
+        let mut expected = Rand::new(42);
+        let (unit, Some(ControllerState::Command(ai))) = reader.read_unit(&mut input, 46, 17)?
+        else {
+            panic!("saved CommandAI must survive afterRead")
+        };
+        assert_eq!(
+            unit.crawl.as_ref().unwrap().crawl_time,
+            expected.random_max(100.0)
+        );
+        assert_eq!(unit.resupply_time, expected.random_max(10.0));
+        assert_eq!(
+            ai.base.timers,
+            AIController::new(17, 20.0, &mut expected).timers
+        );
+        assert_eq!(ai.base.bound_object, Some(unit.object_id));
+        assert_eq!(ai.base.unit_id, Some(17));
+        assert_eq!(ai.command, Some(UnitCommand::REPAIR));
+        assert_eq!(ai.last_target_pos, Some(Vec2::new(8.0, 16.0)));
+
+        let Some(Payload::Unit(payload)) = reader.read_payload(&mut input)? else {
+            panic!("saved naval payload must remain a unit")
+        };
+        let Some(ControllerState::Logic(ai)) = payload.controller_state.as_deref() else {
+            panic!("saved LogicAI must survive afterRead")
+        };
+        let unit = payload.unit;
+        let water = unit.water_move.as_ref().unwrap();
+        assert_eq!((water.tleft.length, water.tright.length), (1, 1));
+        assert_eq!(unit.resupply_time, expected.random_max(10.0));
+        assert_eq!(
+            ai.base.timers,
+            AIController::new(unit.id, 20.0, &mut expected).timers
+        );
+        assert_eq!(ai.base.bound_object, Some(unit.object_id));
+        assert_eq!(ai.base.unit_id, Some(unit.id));
+        assert_eq!(ai.controller, Some(owner));
+        assert_eq!(*reader.random, expected);
+        Ok(())
+    }
 }

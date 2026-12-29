@@ -489,17 +489,29 @@ impl Unit {
     }
     /// Generated subclass field initializers, before controller setup and created().
     pub fn initialize_move_components(&mut self, world: &mut crate::core::World) {
+        (self.crawl, self.water_move) =
+            Self::new_move_components(self.entity_kind, &world.blocks, &mut world.rng);
+    }
+    pub(crate) fn new_move_components(
+        kind: crate::type_::UnitEntityKind,
+        blocks: &crate::world::BlockStore,
+        random: &mut Rand,
+    ) -> (
+        Option<super::crawl_comp::CrawlComp>,
+        Option<super::water_move_comp::WaterMoveComp>,
+    ) {
         use crate::type_::UnitEntityKind;
-        if matches!(
-            self.entity_kind,
-            UnitEntityKind::Crawl | UnitEntityKind::WaterCrawl
-        ) {
-            self.crawl = Some(super::crawl_comp::CrawlComp::new(&mut world.rng));
-        }
-        if self.entity_kind == UnitEntityKind::WaterMove {
-            self.water_move = Some(super::water_move_comp::WaterMoveComp::new(
-                world.block(crate::content::Blocks::WATER).map_color,
-            ));
+        match kind {
+            UnitEntityKind::Crawl | UnitEntityKind::WaterCrawl => {
+                (Some(super::crawl_comp::CrawlComp::new(random)), None)
+            }
+            UnitEntityKind::WaterMove => (
+                None,
+                Some(super::water_move_comp::WaterMoveComp::new(
+                    blocks.current(crate::content::Blocks::WATER).map_color,
+                )),
+            ),
+            _ => (None, None),
         }
     }
     pub fn set_type(&mut self, def: &UnitType) {
