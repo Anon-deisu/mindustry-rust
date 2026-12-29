@@ -91,7 +91,7 @@ impl<K: Copy + Eq, T: ItemWorldView<K> + ?Sized> TransportWorldView<K> for T {
         ItemWorldView::kind(self, position)
     }
     fn nearby(&self, position: K, direction: i32) -> Option<K> {
-        ItemWorldView::nearby(self, position, direction)
+        ItemWorldView::side(self, position, direction)
     }
     fn facing_direction(&self, source: K, destination: K) -> i32 {
         ItemWorldView::facing_direction(self, source, destination)
@@ -108,7 +108,10 @@ pub trait ItemWorldView<K: Copy + Eq = TilePosition> {
     }
     fn block(&self, reference: &crate::ctype::ContentRef) -> &Block;
     fn kind(&self, position: K) -> TransportKind;
+    /// Building.nearby(rotation): a single tile, with no direction wrapping.
     fn nearby(&self, position: K, direction: i32) -> Option<K>;
+    /// Building.front/back/left/right: offset beyond the block's footprint.
+    fn side(&self, position: K, direction: i32) -> Option<K>;
     fn proximity(&self, position: K) -> Vec<K>;
     /// Tile.relativeTo from the facing edge: -1 for non-adjacent tiles, including self.
     fn facing_direction(&self, source: K, destination: K) -> i32;

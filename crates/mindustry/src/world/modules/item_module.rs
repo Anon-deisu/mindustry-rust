@@ -139,7 +139,7 @@ impl ItemModule {
             }
             if data.items[index] > 0 {
                 data.items[index] -= 1;
-                data.total -= 1;
+                data.total = data.total.wrapping_sub(1);
                 data.take_rotation = index + 1;
                 return Some(index as ContentId);
             }
@@ -148,13 +148,13 @@ impl ItemModule {
     }
     pub fn set(&mut self, item: ContentId, amount: i32) {
         let mut data = self.data.borrow_mut();
-        data.total += amount - data.items[item as usize];
+        data.total = data.total.wrapping_add(amount.wrapping_sub(data.items[item as usize]));
         data.items[item as usize] = amount;
     }
     pub fn add(&mut self, item: ContentId, amount: i32) {
         let mut data = self.data.borrow_mut();
-        data.items[item as usize] += amount;
-        data.total += amount;
+        data.items[item as usize] = data.items[item as usize].wrapping_add(amount);
+        data.total = data.total.wrapping_add(amount);
         if let Some(flow) = &mut data.flow {
             flow.add(item as usize, amount as f32);
         }
@@ -180,8 +180,8 @@ impl ItemModule {
     pub fn remove(&mut self, item: ContentId, amount: i32) {
         let mut data = self.data.borrow_mut();
         let amount = amount.min(data.items[item as usize]);
-        data.items[item as usize] -= amount;
-        data.total -= amount;
+        data.items[item as usize] = data.items[item as usize].wrapping_sub(amount);
+        data.total = data.total.wrapping_sub(amount);
     }
     pub fn remove_stacks(&mut self, stacks: &[ItemStack]) {
         for stack in stacks {
@@ -238,7 +238,7 @@ impl ItemModule {
                 map(saved_id).filter(|id| *id >= 0 && (*id as usize) < data.items.len())
             {
                 data.items[id as usize] = amount;
-                data.total += amount;
+                data.total = data.total.wrapping_add(amount);
             }
         }
         Ok(())

@@ -1519,7 +1519,9 @@ impl LiquidWorldView for World {
         &self.logistics
     }
     fn nearby(&self, position: TilePosition, direction: i32) -> Option<TilePosition> {
-        World::nearby(self, position, direction).map(|b| b.tile)
+        let [x, y] =
+            super::generic_proximity::adjacent_position(self.build_at(position)?, direction)?;
+        self.build(x, y).map(|building| building.tile)
     }
     fn relative_direction(&self, source: TilePosition, destination: TilePosition) -> i32 {
         let a = self.build_at(source).unwrap();
@@ -1819,6 +1821,11 @@ pub(crate) fn power_production_of(world: &World, building: &Building) -> f32 {
 }
 
 pub(crate) fn requested_power_of(world: &World, building: &Building) -> f32 {
+    if let Some(demand) = ProductionRuntime::requested_power(world, building, || {
+        world_power_payload(world, &building.reference)
+    }) {
+        return demand;
+    }
     if matches!(
         world
             .defense

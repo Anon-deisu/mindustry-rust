@@ -77,7 +77,7 @@ impl DuctBuild {
             && build.items.as_ref().unwrap().total() == 0
             && if config.armored {
                 (block.rotate
-                    && world.nearby(source, from.rotation) == Some(position)
+                    && world.side(source, from.rotation) == Some(position)
                     && block.has_items
                     && block.is_duct)
                     || facing == build.rotation

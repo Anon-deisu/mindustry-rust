@@ -2,7 +2,7 @@
 use super::runtime::{LogisticsBlock, LogisticsState};
 use crate::{
     ContentId, TilePosition,
-    arc::math::geom::Point2,
+    arc::math::{Mathf, geom::Point2},
     core::World,
     ctype::ContentRef,
     world::{Block, Building, BuildingRef, TILE_SIZE, Tile, edges, meta::BlockGroup},
@@ -352,10 +352,11 @@ impl ItemBridgeBuild {
             self.was_moved = self.moved;
             self.moved = false;
         }
-        self.time_speed = approach(
+        self.time_speed = Mathf::approach_delta(
             self.time_speed,
             if self.was_moved { 1.0 } else { 0.0 },
-            delta / 60.0,
+            1.0 / 60.0,
+            delta,
         );
         self.time += self.time_speed * world.build_at(position).unwrap().delta(delta);
         let mut i = 0;
@@ -375,10 +376,11 @@ impl ItemBridgeBuild {
             if !incoming.contains(&position) {
                 incoming.push(position);
             }
-            self.warmup = approach(
+            self.warmup = Mathf::approach_delta(
                 self.warmup,
                 world.build_at(position).unwrap().efficiency,
-                delta / 30.0,
+                1.0 / 30.0,
+                delta,
             );
             Some(self.link)
         } else {
@@ -419,14 +421,6 @@ fn relative(world: &World, receiver: &Building, target: TilePosition) -> i32 {
     let tile = world.resolve_tile(receiver.tile_ref());
     let point = Point2::unpack(target);
     tile.absolute_relative_to(point.x, point.y, world.resolve_block(&tile.block).size) as i32
-}
-
-fn approach(value: f32, target: f32, amount: f32) -> f32 {
-    if value < target {
-        (value + amount).min(target)
-    } else {
-        (value - amount).max(target)
-    }
 }
 
 /// Read access for links whose stored wire/save representation is a tile position.

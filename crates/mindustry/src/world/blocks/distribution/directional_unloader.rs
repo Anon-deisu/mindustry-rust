@@ -1,8 +1,6 @@
 // Source: core/src/mindustry/world/blocks/distribution/DirectionalUnloader.java
 use super::{
-    runtime::LogisticsState,
-    stack_refs, state_refs,
-    transfer_refs::{self, TransferView},
+    generic_proximity::side_ref, runtime::LogisticsState, stack_refs, state_refs, transfer_refs,
 };
 use crate::{
     ContentId,
@@ -78,21 +76,8 @@ impl DirectionalUnloaderBuild {
         let rotation = build.rotation;
         self.unload_timer += build.edelta(delta);
         if self.unload_timer >= config.speed {
-            let (front, back) = {
-                let view = TransferView::new(
-                    world,
-                    access,
-                    detached_unit.as_deref(),
-                    detached_building.as_deref(),
-                );
-                let current = view.capture(receiver);
-                (
-                    view.nearby_key(current, rotation)
-                        .map(|key| view.reference(key)),
-                    view.nearby_key(current, (rotation + 2) % 4)
-                        .map(|key| view.reference(key)),
-                )
-            };
+            let front = side_ref(world, build, rotation);
+            let back = side_ref(world, build, rotation + 2);
             if let (Some(front), Some(back)) = (front, back) {
                 let source = resolve_building(
                     world,

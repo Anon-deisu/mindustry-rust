@@ -85,8 +85,8 @@ impl OverflowDuctBuild {
             world.building(id).team == b.team && world.accept_item(id, position, item, item_context)
         };
         if config.invert {
-            let left = world.nearby(position, (rotation + 1) % 4);
-            let right = world.nearby(position, (rotation + 3) % 4);
+            let left = world.side(position, rotation + 1);
+            let right = world.side(position, rotation + 3);
             match (left.is_some_and(accepts), right.is_some_and(accepts)) {
                 (true, false) => return left,
                 (false, true) => return right,
@@ -94,7 +94,7 @@ impl OverflowDuctBuild {
                 (false, false) => {}
             }
         }
-        let front = world.nearby(position, rotation);
+        let front = world.side(position, rotation);
         if front.is_some_and(accepts) {
             return front;
         }

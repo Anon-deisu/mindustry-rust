@@ -1,9 +1,9 @@
 // Source: core/src/mindustry/world/blocks/distribution/ChainedBuilding.java
-use super::{ConveyorBuild, runtime::LogisticsState};
+use super::{ConveyorBuild, generic_proximity::adjacent_position, runtime::LogisticsState};
 use crate::{
     core::World,
     entities::UnitWorld,
-    world::{Building, BuildingRef},
+    world::BuildingRef,
 };
 
 /// A building whose next endpoint is used by chained placement.
@@ -34,7 +34,7 @@ impl ChainedBuilding for crate::world::blocks::liquid::ConduitBuild {
         receiver: &BuildingRef,
     ) -> Option<BuildingRef> {
         let building = world.resolve_building_ref(units, receiver, None);
-        let [x, y] = adjacent_position(building)?;
+        let [x, y] = adjacent_position(building, building.rotation)?;
         let neighbor = world.tile(x, y)?;
         let next = neighbor.build.as_ref()?;
         matches!(state(world, units, next), Some(LogisticsState::Conduit(_))).then(|| next.clone())
@@ -81,18 +81,6 @@ pub(crate) fn next(
     }
 }
 
-/// Tile.nearby(rotation), in the same east/north/west/south rotation order.
-pub(crate) fn adjacent_position(building: &Building) -> Option<[i32; 2]> {
-    let (dx, dy) = match building.rotation {
-        0 => (1, 0),
-        1 => (0, 1),
-        2 => (-1, 0),
-        3 => (0, -1),
-        _ => return None,
-    };
-    Some([building.tile_x() + dx, building.tile_y() + dy])
-}
-
 #[cfg(test)]
 mod tests {
     use super::{adjacent_position, conveyor_next, is_chain_state};
@@ -107,7 +95,7 @@ mod tests {
 
         for (rotation, position) in expected.into_iter().enumerate() {
             building.rotation = rotation as i32;
-            assert_eq!(adjacent_position(&building), Some(position));
+            assert_eq!(adjacent_position(&building, building.rotation), Some(position));
         }
     }
 

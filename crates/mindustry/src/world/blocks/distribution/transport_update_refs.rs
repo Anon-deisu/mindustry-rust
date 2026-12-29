@@ -16,10 +16,12 @@
 //! End canonical state borrows before synchronous destination callbacks.
 use super::super::{
     Duct, DuctRouterBuild, ItemWorldView, Junction, Router, RouterControl, TransportKind,
+    generic_proximity::{adjacent_ref, side_ref},
     runtime::LogisticsState, state_refs, transfer_refs,
 };
 use super::LogisticsBlock;
 use crate::{
+    arc::math::Mathf,
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, UnitCombatAccess},
     world::{Building, BuildingRef, Definition, blocks::defense::block_unit_world},
@@ -50,8 +52,8 @@ fn overflow_target(
             && transfer_refs::accept_item_ref(world, access, frame, other, source, item, None, None)
     };
     if invert {
-        let left = nearby(world, access, source, (rotation + 1) % 4);
-        let right = nearby(world, access, source, (rotation + 3) % 4);
+        let left = side_ref(world, body, rotation + 1);
+        let right = side_ref(world, body, rotation + 3);
         match (
             left.as_ref().is_some_and(accepts),
             right.as_ref().is_some_and(accepts),
@@ -62,7 +64,7 @@ fn overflow_target(
             (false, false) => {}
         }
     }
-    let front = nearby(world, access, source, rotation);
+    let front = side_ref(world, body, rotation);
     if front.as_ref().is_some_and(accepts) {
         return front;
     }
@@ -74,7 +76,7 @@ fn overflow_target(
         if direction == rotation {
             continue;
         }
-        if let Some(other) = nearby(world, access, source, direction) {
+        if let Some(other) = adjacent_ref(world, body, direction) {
             if accepts(&other) {
                 return Some(other);
             }
@@ -300,14 +302,6 @@ pub fn routing_duct(
     Ok(())
 }
 
-fn approach(value: f32, target: f32, amount: f32) -> f32 {
-    if value < target {
-        (value + amount).min(target)
-    } else {
-        (value - amount).max(target)
-    }
-}
-
 pub fn conveyor(
     world: &mut World,
     combat: &mut CombatWorld,
@@ -332,7 +326,7 @@ pub fn conveyor(
             };
             state.min_item = 1.0;
             state.mid = 0;
-            if state.len == 0 && (body.time_scale - 1.0).abs() <= 0.000001 {
+            if state.len == 0 && Mathf::equal(body.time_scale, 1.0) {
                 state.clog_heat = 0.0;
                 body.sleep(delta);
                 true
@@ -356,7 +350,7 @@ pub fn conveyor(
         else {
             unreachable!()
         };
-        1.0 - (ITEM_SPACE - next_state.min_item).max(0.0)
+        1.0 - Mathf::max(ITEM_SPACE - next_state.min_item, 0.0)
     } else {
         1.0
     };
@@ -373,7 +367,7 @@ pub fn conveyor(
             } else {
                 state.ys[i + 1]
             } - ITEM_SPACE;
-            let movement = (next_pos - state.ys[i]).max(0.0).min(moved);
+            let movement = Mathf::clamp_range(next_pos - state.ys[i], 0.0, moved);
             state.ys[i] += movement;
             if state.ys[i] > next_max {
                 state.ys[i] = next_max;
@@ -381,7 +375,7 @@ pub fn conveyor(
             if state.ys[i] > 0.5 && i > 0 {
                 state.mid = i - 1;
             }
-            state.xs[i] = approach(state.xs[i], 0.0, moved * 2.0);
+            state.xs[i] = Mathf::approach(state.xs[i], 0.0, moved * 2.0);
             (state.ys[i] >= 1.0, state.ids[i], state.next.clone())
         };
         let mut passed = false;
@@ -463,7 +457,7 @@ pub fn conveyor(
             unreachable!()
         };
         if state.min_item < ITEM_SPACE + if state.blend_bits == 1 { 0.3 } else { 0.0 } {
-            state.clog_heat = approach(state.clog_heat, 1.0, delta / 60.0);
+            state.clog_heat = Mathf::approach_delta(state.clog_heat, 1.0, 1.0 / 60.0, delta);
         } else {
             state.clog_heat = 0.0;
         }
@@ -525,7 +519,7 @@ fn router_target(
             crate::arc::math::Angles::angle_between(body.x, body.y, control.aim_x, control.aim_y);
         let direction = (((angle + 45.0) / 90.0) as i32).rem_euclid(4);
         return if control.shooting {
-            nearby(world, access, source, direction).filter(|other| {
+            adjacent_ref(world, body, direction).filter(|other| {
                 transfer_refs::accept_item_ref(
                     world, access, frame, other, source, item, None, None,
                 )
@@ -677,7 +671,7 @@ pub fn stack_conveyor(
     };
 
     use super::super::stack_conveyor::StackConveyorState;
-    use crate::arc::{graphics::Color, math::Mathf};
+    use crate::arc::graphics::Color;
     state_refs::with_build_state(world, access, source, None, None, |body, state| {
         let LogisticsState::StackConveyor(state) = state.unwrap() else {
             unreachable!()
@@ -709,12 +703,8 @@ pub fn stack_conveyor(
         loop {
             let item = stack_state(world, access, source).last_item;
             let moved = if let Some(item) = item.filter(|_| !config().output_router) {
-                let destination = nearby(
-                    world,
-                    access,
-                    source,
-                    building(world, access, source).rotation,
-                );
+                let body = building(world, access, source);
+                let destination = side_ref(world, body, body.rotation);
                 if let Some(destination) = destination.filter(|other| {
                     building(world, access, other).team == building(world, access, source).team
                         && transfer_refs::accept_item_ref(
@@ -781,7 +771,7 @@ pub fn stack_conveyor(
             || body.items.as_ref().unwrap().total()
                 >= world.resolve_block(&body.block).item_capacity
         {
-            let destination = nearby(world, access, source, body.rotation);
+            let destination = side_ref(world, body, body.rotation);
             if let Some(destination) = destination.filter(|other| {
                 building(world, access, other).team == building(world, access, source).team
                     && matches!(state_refs::state(world, access, other, None, None), Some(LogisticsState::StackConveyor(state)) if state.link == -1)
@@ -854,7 +844,6 @@ pub fn item_bridge(
         })
     };
 
-    use crate::arc::math::Mathf;
     let time = world.time;
     if block_unit_world::resolve_building_mut(world, access, source, None, None).timer(
         config().timer_check_moved as usize,
@@ -868,10 +857,11 @@ pub fn item_bridge(
     let scaled_delta = building(world, access, source).delta(delta);
     {
         let state = bridge_state_mut(world, access, source);
-        state.time_speed = Mathf::approach(
+        state.time_speed = Mathf::approach_delta(
             state.time_speed,
             if state.was_moved { 1.0 } else { 0.0 },
-            delta / 60.0,
+            1.0 / 60.0,
+            delta,
         );
         state.time += state.time_speed * scaled_delta;
     }
@@ -931,7 +921,7 @@ pub fn item_bridge(
     let efficiency = building(world, access, source).efficiency;
     {
         let state = bridge_state_mut(world, access, source);
-        state.warmup = Mathf::approach(state.warmup, efficiency, delta / 30.0);
+        state.warmup = Mathf::approach_delta(state.warmup, efficiency, 1.0 / 30.0, delta);
     }
     if matches!(
         state_refs::state(world, access, source, None, None),
@@ -1111,14 +1101,10 @@ pub fn duct_bridge(
         .unwrap()
         .any()
     {
-        let item = building(world, access, source)
-            .items
-            .as_ref()
-            .unwrap()
-            .first()
-            .unwrap();
-        if let Some(other) = nearby(world, access, source, rotation).filter(|other| {
-            building(world, access, other).team == building(world, access, source).team
+        let body = building(world, access, source);
+        let item = body.items.as_ref().unwrap().first().unwrap();
+        if let Some(other) = side_ref(world, body, rotation).filter(|other| {
+            building(world, access, other).team == body.team
                 && transfer_refs::accept_item_ref(
                     world, access, frame, other, source, item, None, None,
                 )
@@ -1185,8 +1171,8 @@ pub fn directional_unloader(
     }
     let body = building(world, access, source);
     let (rotation, team) = (body.rotation, body.team);
-    let front = nearby(world, access, source, rotation);
-    let back = nearby(world, access, source, (rotation + 2) % 4);
+    let front = side_ref(world, body, rotation);
+    let back = side_ref(world, body, rotation + 2);
     if let (Some(front), Some(back)) = (front, back) {
         if building(world, access, &back).items.is_some()
             && building(world, access, &front).team == team
@@ -1463,16 +1449,6 @@ fn building<'a>(
 ) -> &'a Building {
     block_unit_world::resolve_building(world, access, source, None, None)
 }
-fn nearby(
-    world: &World,
-    access: &UnitCombatAccess<'_>,
-    source: &BuildingRef,
-    direction: i32,
-) -> Option<BuildingRef> {
-    let view = transfer_refs::TransferView::new(world, access, None, None);
-    view.nearby(view.capture(source), direction)
-        .map(|key| view.reference(key))
-}
 
 pub fn duct_junction(
     world: &mut World,
@@ -1507,9 +1483,9 @@ pub fn duct_junction(
             }
         };
         if let Some(item) = pending {
-            if let Some(destination) = nearby(world, access, source, direction as i32) {
-                if building(world, access, &destination).team
-                    == building(world, access, source).team
+            let body = building(world, access, source);
+            if let Some(destination) = adjacent_ref(world, body, direction as i32) {
+                if building(world, access, &destination).team == body.team
                     && transfer_refs::accept_item_ref(
                         world,
                         access,
@@ -1581,14 +1557,10 @@ pub fn duct(
         (state.current, state.next.is_some(), state.progress)
     };
     if let (Some(item), true) = (current, has_next) {
+        let body = building(world, access, source);
         if progress >= 1.0 - 1.0 / config().speed
-            && let Some(destination) = nearby(
-                world,
-                access,
-                source,
-                building(world, access, source).rotation,
-            )
-            && building(world, access, &destination).team == building(world, access, source).team
+            && let Some(destination) = side_ref(world, body, body.rotation)
+            && building(world, access, &destination).team == body.team
             && transfer_refs::accept_item_ref(
                 world,
                 access,
@@ -1680,11 +1652,11 @@ pub fn junction(
             if item == -1 {
                 continue;
             }
-            if let Some(target) = nearby(world, access, source, direction as i32) {
+            let body = building(world, access, source);
+            if let Some(target) = adjacent_ref(world, body, direction as i32) {
                 if transfer_refs::accept_item_ref(
                     world, access, frame, &target, source, item, None, None,
-                ) && building(world, access, &target).team
-                    == building(world, access, source).team
+                ) && building(world, access, &target).team == body.team
                 {
                     transfer_refs::handle_item_ref(
                         world, combat, access, frame, &target, source, item, None, None,

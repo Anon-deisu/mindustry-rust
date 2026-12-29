@@ -5,6 +5,7 @@
 
 use super::{
     ItemWorldView, TransportKind,
+    generic_proximity::{adjacent_ref, side_ref},
     item_bridge::BridgeWorldView,
     runtime::{LogisticsBlock, LogisticsState},
 };
@@ -104,18 +105,8 @@ impl<'a, 'units> TransferView<'a, 'units> {
             .map(|reference| self.capture(&reference))
     }
     pub fn nearby_key(&self, key: RefKey, direction: i32) -> Option<RefKey> {
-        let building = self.building(key);
-        let size = self.world.resolve_block(&building.block).size;
-        let (dx, dy) = match direction.rem_euclid(4) {
-            0 => (size / 2 + 1, 0),
-            1 => (0, size / 2 + 1),
-            2 => (-(size + 1) / 2, 0),
-            _ => (0, -(size + 1) / 2),
-        };
-        self.world
-            .tile(building.tile_x() + dx, building.tile_y() + dy)
-            .and_then(|tile| tile.build.as_ref())
-            .map(|reference| self.capture(reference))
+        adjacent_ref(self.world, self.building(key), direction)
+            .map(|reference| self.capture(&reference))
     }
     pub fn relative_direction(&self, source: RefKey, destination: RefKey) -> i32 {
         let source = self.world.resolve_tile(self.building(source).tile_ref());
@@ -167,6 +158,10 @@ impl ItemWorldView<RefKey> for TransferView<'_, '_> {
     }
     fn nearby(&self, key: RefKey, direction: i32) -> Option<RefKey> {
         self.nearby_key(key, direction)
+    }
+    fn side(&self, key: RefKey, direction: i32) -> Option<RefKey> {
+        side_ref(self.world, self.building(key), direction)
+            .map(|reference| self.capture(&reference))
     }
     fn relative_direction(&self, source: RefKey, destination: RefKey) -> i32 {
         TransferView::relative_direction(self, source, destination)

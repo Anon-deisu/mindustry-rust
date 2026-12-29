@@ -1,3 +1,4 @@
+// Source: core/src/mindustry/entities/comp/BuildingComp.java
 // Source: core/src/mindustry/world/blocks/distribution/Duct.java
 // Source: core/src/mindustry/world/blocks/distribution/Conveyor.java
 // Source: core/src/mindustry/world/blocks/liquid/Conduit.java
@@ -14,7 +15,25 @@ use crate::{
     },
 };
 
-fn nearby(world: &World, building: &Building, rotation: i32) -> Option<BuildingRef> {
+/// Tile.nearby(rotation) and Building.nearby(rotation) always move one tile.
+pub(super) fn adjacent_position(building: &Building, rotation: i32) -> Option<[i32; 2]> {
+    let (dx, dy) = match rotation {
+        0 => (1, 0),
+        1 => (0, 1),
+        2 => (-1, 0),
+        3 => (0, -1),
+        _ => return None,
+    };
+    Some([building.tile_x() + dx, building.tile_y() + dy])
+}
+
+pub(super) fn adjacent_ref(world: &World, building: &Building, rotation: i32) -> Option<BuildingRef> {
+    let [x, y] = adjacent_position(building, rotation)?;
+    world.tile(x, y)?.build.clone()
+}
+
+/// Building.front/back/left/right use the same distance on both axes.
+pub(super) fn side_ref(world: &World, building: &Building, rotation: i32) -> Option<BuildingRef> {
     let distance = world.resolve_block(&building.block).size / 2 + 1;
     let [x, y] = autotiler::direction(rotation);
     let (dx, dy) = (x * distance, y * distance);
@@ -42,8 +61,8 @@ pub fn on_proximity_update(
         frame.recache_building(world, building);
     }
     let bits = autotiler::build_blending_ref(world, access, building, building.rotation);
-    let next = nearby(world, building, building.rotation);
-    let previous = nearby(world, building, building.rotation + 2);
+    let next = side_ref(world, building, building.rotation);
+    let previous = side_ref(world, building, building.rotation + 2);
     let connected = |reference: &BuildingRef| {
         let other = resolve_building(world, access, reference, None, None);
         other.team == building.team

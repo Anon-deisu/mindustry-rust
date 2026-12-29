@@ -5,6 +5,7 @@
 // Source: core/src/mindustry/world/blocks/production/Separator.java
 // Source: core/src/mindustry/world/blocks/heat/HeatConductor.java
 // Source: core/src/mindustry/world/blocks/heat/HeatProducer.java
+// Source: core/src/mindustry/world/consumers/ConsumePower.java
 use super::{
     AttributeCrafter, BeamDrill, BeamDrillBuild, BeamDrillState, BuildingLease, BurstDrill,
     BurstDrillBuild, CrafterModifiers, Drill, DrillBuild, Fracker, FrackerBuild, GenericCrafter,
@@ -679,6 +680,47 @@ impl ProductionRuntime {
         self.production_consumption(building, &state.state, state.heat.as_ref(), base, env_attrs)
             .0
             .should_consume
+    }
+
+    /// ConsumePower.requestedPower calls the concrete building's shouldConsume
+    /// at graph-update time, not its previous efficiency or enabled flag.
+    pub(crate) fn requested_power<'a>(
+        world: &World,
+        building: &Building,
+        payload: impl FnOnce() -> Option<&'a super::super::payloads::BuildPayload>,
+    ) -> Option<f32> {
+        let runtime = &world.production;
+        runtime.blocks.get(&building.block.object_id())?;
+        let block = world.resolve_block(&building.block);
+        let power = block.cons_power.as_ref().unwrap().power();
+        if power.buffered {
+            return Some(power.requested_power(building, false));
+        }
+        let env = &world.logistics.power_environment.attributes;
+        let live = world
+            .buildings
+            .get(&building.id)
+            .is_some_and(|owner| owner.reference == building.reference);
+        let should_consume = if !live && let Some(payload) = payload() {
+            runtime.payload_should_consume(
+                building,
+                payload.production.as_deref().unwrap(),
+                block,
+                env,
+            )
+        } else {
+            runtime
+                .production_consumption(
+                    building,
+                    &runtime.states[&building.id],
+                    runtime.heat_states.get(&building.id),
+                    block,
+                    env,
+                )
+                .0
+                .should_consume
+        };
+        Some(power.requested_power(building, should_consume))
     }
 
     // Building.updateConsumption precedes every production updateTile. Use

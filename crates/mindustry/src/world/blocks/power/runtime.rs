@@ -177,6 +177,24 @@ impl super::PowerWorld for ReferencePowerWorld<'_, '_> {
     }
     fn requested_power(&self, reference: &BuildingRef) -> f32 {
         let building = self.building(reference);
+        if let Some(demand) = super::super::production::ProductionRuntime::requested_power(
+            self.world,
+            building,
+            || {
+                self.detached_unit
+                    .as_deref()
+                    .and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference))
+                    .or_else(|| {
+                        crate::world::blocks::defense::block_unit_world::building_ref_parts(
+                            self.world,
+                            self.access,
+                        )
+                        .find_payload(reference)
+                    })
+            },
+        ) {
+            return demand;
+        }
         if self
             .world
             .defense

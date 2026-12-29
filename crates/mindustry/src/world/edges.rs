@@ -1,6 +1,16 @@
 // Source: core/src/mindustry/world/Edges.java
 use super::Tiles;
-use crate::arc::math::geom::Point2;
+use crate::arc::math::{Mathf, Vec2, geom::{Geometry, Point2}};
+use std::sync::LazyLock;
+
+const MAX_RADIUS: usize = 12;
+static POLYGONS: LazyLock<[Vec<Vec2>; MAX_RADIUS * 2]> =
+    LazyLock::new(|| std::array::from_fn(|i| Geometry::pixel_circle((i + 1) as f32 / 2.0)));
+
+pub fn get_pixel_polygon(radius: f32) -> &'static [Vec2] {
+    assert!((1.0..=MAX_RADIUS as f32).contains(&radius));
+    &POLYGONS[(radius * 2.0) as usize - 1]
+}
 
 /// Edge order is counter-clockwise by Arc Mathf.angle, starting at +X.
 pub fn get_edges(size: i32) -> Vec<Point2> {
@@ -16,12 +26,7 @@ pub fn get_edges(size: i32) -> Vec<Point2> {
         edges.push(Point2::new(top, bot + j + 1));
     }
     edges.sort_by(|a, b| {
-        let angle = |p: &Point2| {
-            (p.y as f32)
-                .atan2(p.x as f32)
-                .to_degrees()
-                .rem_euclid(360.0)
-        };
+        let angle = |p: &Point2| Mathf::angle(p.x as f32, p.y as f32);
         angle(a).total_cmp(&angle(b))
     });
     edges

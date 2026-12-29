@@ -1,5 +1,8 @@
 // Source: core/src/mindustry/world/blocks/distribution/StackConveyor.java
-use super::runtime::{LogisticsBlock, LogisticsState};
+use super::{
+    generic_proximity::{adjacent_position, side_ref},
+    runtime::{LogisticsBlock, LogisticsState},
+};
 use crate::{
     ContentId, TilePosition,
     arc::{
@@ -188,7 +191,7 @@ impl StackConveyor {
         let output_router = config.output_router;
         drop(definition);
         let straight = Self::build_blending_ref(world, access, receiver)[0] == 0;
-        let back = Self::end_ref(world, building, rotation + 2);
+        let back = side_ref(world, building, rotation + 2);
         if straight
             && Self::connects_ref(world, access, receiver, 0)
             && (!Self::connects_ref(world, access, receiver, 2)
@@ -217,7 +220,7 @@ impl StackConveyor {
             current.state = StackConveyorState::Unload;
         }
         let building = resolve_building(world, access, receiver, None, None);
-        let front = Self::end_ref(world, building, rotation);
+        let front = side_ref(world, building, rotation);
         if !output_router
             && !front
                 .as_ref()
@@ -264,7 +267,7 @@ impl StackConveyor {
             for other_ref in &resolve_building(world, access, receiver, None, None).proximity {
                 if Self::state_ref(world, access, other_ref).is_some() {
                     let other = resolve_building(world, access, other_ref, None, None);
-                    if Self::end_ref(world, other, other.rotation).as_ref() == Some(receiver) {
+                    if side_ref(world, other, other.rotation).as_ref() == Some(receiver) {
                         next = StackConveyorState::Move;
                         break;
                     }
@@ -371,18 +374,6 @@ impl StackConveyor {
             }
         }
         bits
-    }
-    fn end_ref(
-        world: &World,
-        building: &Building,
-        direction: i32,
-    ) -> Option<crate::world::BuildingRef> {
-        let [dx, dy] = autotiler::direction(direction);
-        let distance = world.resolve_block(&building.block).size / 2 + 1;
-        world.current_build_ref(crate::arc::math::geom::Point2::pack(
-            building.tile_x() + dx * distance,
-            building.tile_y() + dy * distance,
-        ))
     }
     fn tile_team(
         world: &World,
@@ -541,11 +532,7 @@ impl StackConveyorBuild {
         self.state == StackConveyorState::Load
             && (!items.any() || items.has(item))
             && items.total() < world.block(&building.block).item_capacity
-            && crate::world::blocks::distribution::TransportWorldView::nearby(
-                world,
-                position,
-                building.rotation,
-            ) != Some(source)
+            && world.side(position, building.rotation) != Some(source)
     }
     pub fn accepts_stack_item(&self, building: &Building, item: ContentId) -> bool {
         let items = building.items.as_ref().unwrap();
@@ -557,8 +544,7 @@ impl StackConveyorBuild {
         item: ContentId,
         effect: impl FnOnce(&Building),
     ) {
-        let poof = building.items.as_ref().unwrap().empty();
-        if poof {
+        if building.items.as_ref().unwrap().empty() && building.tile_ref_opt().is_some() {
             self.link = building.tile;
             effect(building);
         }
@@ -575,8 +561,7 @@ impl StackConveyorBuild {
         if amount <= 0 {
             return;
         }
-        let poof = building.items.as_ref().unwrap().empty();
-        if poof {
+        if building.items.as_ref().unwrap().empty() && building.tile_ref_opt().is_some() {
             self.link = building.tile;
             effect(building);
         }
@@ -648,16 +633,9 @@ impl StackConveyorBuild {
             for i in 1..4 {
                 let direction = (building.rotation - i).rem_euclid(4);
                 if self.blend_proximity & (1 << i) != 0
-                    && crate::world::blocks::distribution::TransportWorldView::nearby(
-                        world,
-                        building.tile,
-                        direction,
-                    )
-                    .is_some_and(|p| {
-                        !world
-                            .resolve_block(&world.build_at(p).unwrap().block)
-                            .square_sprite
-                    })
+                    && adjacent_position(building, direction)
+                        .and_then(|[x, y]| world.build(x, y))
+                        .is_some_and(|near| !world.resolve_block(&near.block).square_sprite)
                 {
                     let [dx, dy] = autotiler::direction(direction);
                     super::render::sliced(
