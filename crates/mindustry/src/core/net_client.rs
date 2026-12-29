@@ -39,7 +39,7 @@ pub type ClientPacketHandler =
     Rc<dyn Fn(&mut NetClient, &mut Logic, &mut Net, Option<&str>) -> io::Result<()>>;
 pub type ClientPacketHandlers = Rc<RefCell<Vec<ClientPacketHandler>>>;
 /// All binary listeners receive the same byte array, which they may retain or mutate.
-pub type ClientBinaryPacketContents = Rc<RefCell<Vec<u8>>>;
+pub type ClientBinaryPacketContents = mindustry_jvm_host::PacketBytes;
 pub type ClientBinaryPacketHandler =
     Rc<dyn Fn(&mut NetClient, &mut Logic, &mut Net, &ClientBinaryPacketContents) -> io::Result<()>>;
 pub type ClientBinaryPacketHandlers = Rc<RefCell<Vec<ClientBinaryPacketHandler>>>;
@@ -140,7 +140,7 @@ impl NetClient {
         packet_type: &str,
         contents: Vec<u8>,
     ) -> io::Result<()> {
-        self.client_binary_packet_ref(logic, net, packet_type, &Rc::new(RefCell::new(contents)))
+        self.client_binary_packet_ref(logic, net, packet_type, &ClientBinaryPacketContents::new(contents))
     }
     pub fn client_binary_packet_ref(
         &mut self,

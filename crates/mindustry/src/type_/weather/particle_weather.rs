@@ -5,6 +5,7 @@ use crate::{
     arc::{graphics::Color, math::Vec2},
     graphics::draw::{RegionSource, TextureRegion},
 };
+use std::cell::OnceCell;
 
 #[derive(Clone, Debug)]
 pub struct ParticleWeather {
@@ -37,6 +38,8 @@ pub struct ParticleWeather {
     pub noise_layer_scl_m: f32,
     pub noise_layer_color_m: f32,
     pub noise_path: String,
+    /// Asset key of the Texture retained by drawOver, independent of noisePath.
+    pub noise: OnceCell<String>,
 }
 impl Default for ParticleWeather {
     fn default() -> Self {
@@ -70,6 +73,7 @@ impl Default for ParticleWeather {
             noise_layer_scl_m: 0.99,
             noise_layer_color_m: 1.0,
             noise_path: "noiseAlpha".into(),
+            noise: OnceCell::new(),
         }
     }
 }
@@ -81,8 +85,21 @@ impl ParticleWeather {
     }
     pub fn load(&mut self, atlas: &dyn RegionSource) -> Option<String> {
         self.region = Some(atlas.region(&self.particle_region));
-        self.draw_noise
-            .then(|| format!("sprites/{}.png", self.noise_path))
+        self.draw_noise.then(|| self.noise_asset())
+    }
+    pub fn noise_asset(&self) -> String {
+        format!("sprites/{}.png", self.noise_path)
+    }
+    pub fn bind_noise<E>(&self, load: impl FnOnce(&str) -> Result<(), E>) -> Result<&str, E> {
+        if let Some(path) = self.noise.get() {
+            // A restored patch can refer to a texture from an earlier GL context.
+            load(path)?;
+            return Ok(path);
+        }
+        let path = self.noise_asset();
+        load(&path)?;
+        self.noise.set(path).unwrap();
+        Ok(self.noise.get().unwrap())
     }
     pub fn update(
         &self,

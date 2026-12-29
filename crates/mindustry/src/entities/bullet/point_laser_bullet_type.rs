@@ -129,10 +129,10 @@ impl PointLaserBulletType {
         self.update_trail(bullet, time, delta, headless);
         self.update_trail_effects(bullet, context, time, delta);
         self.update_bullet_interval(bullet, context, time)?;
-        if bullet.timer(0, self.damage_interval, time) {
+        if bullet.interval_get(0, self.damage_interval, time) {
             damage_laser::collide_point(context, bullet, &self.base, bullet.aim_x, bullet.aim_y)?;
         }
-        if bullet.timer(1, self.beam_effect_interval, time) {
+        if bullet.interval_get(1, self.beam_effect_interval, time) {
             context.point_laser_effect(
                 &self.beam_effect,
                 bullet.aim_x,
@@ -202,7 +202,7 @@ impl PointLaserBulletType {
         time: f32,
     ) -> io::Result<()> {
         if let Some(id) = self.interval_bullet {
-            if bullet.time >= self.interval_delay && bullet.timer(2, self.bullet_interval, time) {
+            if bullet.time >= self.interval_delay && bullet.interval_get(2, self.bullet_interval, time) {
                 let rotation = bullet.rotation();
                 for i in 0..self.interval_bullets {
                     let angle = rotation

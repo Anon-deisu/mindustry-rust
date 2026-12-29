@@ -11,7 +11,7 @@ use crate::{
     core::Logic,
     graphics::{
         Drawf, Pal,
-        draw::{DrawList, FontKind, RegionSource, TextureRegion, align},
+        draw::{DrawList, FontKind, TextureRegion, align},
     },
     ui::{
         Bundle, UiAction, UiInput,
@@ -19,6 +19,8 @@ use crate::{
         element::{Bounds, TextMetrics, WHITE, alpha, lerp_color},
         fonts::icon_code,
         format::format_time,
+        int_format::IntFormat,
+        menu_builder::MenuAssetSource,
     },
     world::blocks::payloads::Payload,
 };
@@ -133,6 +135,50 @@ pub struct HudPlayerDisplay<'a> {
     pub has_payloads: bool,
 }
 
+// IntFormat's one-argument overload supplies a converted String. Only the
+// two-argument overload supplies Integer values to the locale formatter.
+struct HudFormats {
+    wave: IntFormat,
+    capped: IntFormat,
+    enemy: IntFormat,
+    enemies: IntFormat,
+    enemy_core: IntFormat,
+    enemy_cores: IntFormat,
+    waiting: IntFormat,
+    fps: IntFormat,
+    memory: IntFormat,
+    memory_native: IntFormat,
+    ping: IntFormat,
+    tps: IntFormat,
+}
+
+impl Default for HudFormats {
+    fn default() -> Self {
+        Self {
+            wave: IntFormat::new("wave"),
+            capped: IntFormat::new("wave.cap"),
+            enemy: IntFormat::new("wave.enemy"),
+            enemies: IntFormat::new("wave.enemies"),
+            enemy_core: IntFormat::new("wave.enemycore"),
+            enemy_cores: IntFormat::new("wave.enemycores"),
+            waiting: IntFormat::with_converter("wave.waiting", |seconds| {
+                let minutes = seconds / 60;
+                let rest = seconds % 60;
+                if minutes > 0 {
+                    format!("{minutes}:{rest:02}")
+                } else {
+                    rest.to_string()
+                }
+            }),
+            fps: IntFormat::new("fps"),
+            memory: IntFormat::new("memory"),
+            memory_native: IntFormat::new("memory2"),
+            ping: IntFormat::new("ping"),
+            tps: IntFormat::new("tps"),
+        }
+    }
+}
+
 pub struct HudFragment {
     pub shown: bool,
     pub logic_hide_hud: bool,
@@ -151,6 +197,7 @@ pub struct HudFragment {
     pub editor_blocks: EditorBlocks,
     core_info: core_info::CoreInfo,
     status_info: status_info::StatusInfo,
+    formats: HudFormats,
     wave_height: f32,
     hud_text: String,
     show_hud_text: bool,
@@ -187,6 +234,7 @@ impl Default for HudFragment {
             editor_blocks: EditorBlocks::default(),
             core_info: core_info::CoreInfo::default(),
             status_info: status_info::StatusInfo::default(),
+            formats: HudFormats::default(),
             wave_height: 84.0,
             hud_text: String::new(),
             show_hud_text: false,
@@ -282,7 +330,7 @@ impl HudFragment {
     }
     /// `objective_texts` are qualified/non-hidden objective text after UI.formatIcons.
     pub fn status_text(
-        &self,
+        &mut self,
         logic: &Logic,
         player_team: crate::TeamId,
         bundle: &Bundle,
@@ -325,14 +373,11 @@ impl HudFragment {
                 .map(|team| state.teams.cores(*team).len())
                 .sum::<usize>()
                 .max(1);
-            result.push_str(&bundle.format(
-                if count > 1 {
-                    "wave.enemycores"
-                } else {
-                    "wave.enemycore"
-                },
-                &[&count.to_string()],
-            ));
+            result.push_str(if count > 1 {
+                self.formats.enemy_cores.get(count as i32, bundle)
+            } else {
+                self.formats.enemy_core.get(count as i32, bundle)
+            });
             return result;
         }
         if state.after_game_over && state.is_campaign() {
@@ -346,38 +391,24 @@ impl HudFragment {
             return result;
         }
         if state.rules.win_wave > 1 && state.rules.win_wave >= state.wave {
-            result.push_str(&bundle.format(
-                "wave.cap",
-                &[&state.wave.to_string(), &state.rules.win_wave.to_string()],
-            ));
+            result.push_str(self.formats.capped.get_two(state.wave, state.rules.win_wave, bundle));
         } else {
-            result.push_str(&bundle.format("wave", &[&state.wave.to_string()]));
+            result.push_str(self.formats.wave.get(state.wave, bundle));
         }
         result.push('\n');
         if state.enemies > 0 {
-            result.push_str(&bundle.format(
-                if state.enemies == 1 {
-                    "wave.enemy"
-                } else {
-                    "wave.enemies"
-                },
-                &[&state.enemies.to_string()],
-            ));
+            result.push_str(if state.enemies == 1 {
+                self.formats.enemy.get(state.enemies, bundle)
+            } else {
+                self.formats.enemies.get(state.enemies, bundle)
+            });
             result.push('\n');
         }
         if state.rules.wave_timer {
             if logic.is_waiting_wave() {
                 result.push_str(bundle.get("wave.waveInProgress").unwrap());
             } else {
-                let seconds = (state.wavetime / 60.0) as i32;
-                let minutes = seconds / 60;
-                let rest = seconds % 60;
-                let value = if minutes > 0 {
-                    format!("{minutes}:{}{rest}", if rest < 10 { "0" } else { "" })
-                } else {
-                    rest.to_string()
-                };
-                result.push_str(&bundle.format("wave.waiting", &[&value]));
+                result.push_str(self.formats.waiting.get((state.wavetime / 60.0) as i32, bundle));
             }
         } else if state.enemies == 0 {
             result.push_str(bundle.get("waiting").unwrap());
@@ -519,7 +550,7 @@ impl HudFragment {
         objective_texts: &[String],
         player: &HudPlayerDisplay<'_>,
         metrics: &impl TextMetrics,
-        atlas: &impl RegionSource,
+        atlas: &impl MenuAssetSource,
     ) {
         if logic.state.is_menu() {
             self.near_alpha = 0.0;
@@ -532,9 +563,13 @@ impl HudFragment {
             let enabled = self.can_skip_wave(logic);
             let status = self.status_text(logic, local.team, bundle, objective_texts);
             let text = label_text(bundle, &status);
-            let width = (if enabled { 133.0 } else { 183.0 }) * self.scale;
+            // makeStatusTable keeps wavepane's right inset, while the other
+            // margins are explicit. The label may extend over a disabled skip.
+            let right = atlas.drawable_padding("wavepane")[1];
+            let pad = if enabled { 8.0 } else { -42.0 };
+            let width = ((289.0 - 136.0 - right - pad) * self.scale).round();
             let text_height = metrics.wrapped_height(text, FontKind::Default, self.scale, width);
-            self.wave_height = (text_height + 20.0 * self.scale).max(84.0 * self.scale);
+            self.wave_height = (text_height + 20.0 * self.scale).max(84.0 * self.scale).round();
             let skip = self.skip_bounds();
             // The skip button is sent to the back. The disabled label's
             // negative right padding lets it extend over the empty button.
@@ -658,6 +693,20 @@ impl HudFragment {
                 self.scale,
             );
         }
+        list.reset();
+    }
+
+    /// The first four children of hudGroup precede the minimap, hints,
+    /// configuration tables and overlaymarker (including the wave pane).
+    pub fn draw_pause_state(
+        &self,
+        list: &mut DrawList,
+        logic: &Logic,
+        bundle: &Bundle,
+        metrics: &impl TextMetrics,
+    ) {
+        list.z = crate::graphics::Layer::MAX + 1.0;
+        list.reset();
         if self.shown()
             && logic.state.is_paused()
             && !self.waiting_for_players

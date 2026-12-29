@@ -31,6 +31,6 @@ pub use rts_ai::{RtsAI, RtsContext, RtsError};
 pub use unit_command::UnitCommand;
 pub use unit_group::{UnitGroup, UnitGroupRef};
 pub use unit_stance::{StanceBits, UnitStance, UnitStanceEntry, UnitStances};
-pub use unit_wave_spawn_host::{UnitWaveSpawnHost, WaveFrame, WaveSpawnEvent, WaveVisualTask};
+pub use unit_wave_spawn_host::{UnitWaveSpawnHost, WaveFrame, WaveVisualTask};
 pub use wave_spawner::{WaveSpawnHost, WaveSpawner, WaveTask};
 pub use world_adapter::{WorldPathAdapter, WorldPathfinder};

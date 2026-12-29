@@ -269,7 +269,9 @@ struct Application {
 
 impl Application {
     fn dispatch_load_event(&mut self, class: &'static str) -> Result<(), Box<dyn Error>> {
-        let actions = self.mods.fire_java_event(class, None)?;
+        let actions = self.mods.with_java_logic(&self.logic, &self.net, || {
+            self.mods.fire_java_event(class, None)
+        })?;
         self.net_server
             .apply_java_actions(&mut self.net, &self.logic, actions)?;
         if let Some(scripts) = &mut self.scripts {
@@ -457,6 +459,9 @@ impl Application {
         let mindustry::core::content_loader::BaseContent {
             world,
             statuses,
+            combat,
+            unit_types,
+            loadouts,
             mut planets,
             serpulo_items,
             erekir_items,
@@ -483,7 +488,6 @@ impl Application {
             version.build,
             Some(&ui.bundle),
         )?;
-        let loadouts = mindustry::content::Loadouts::load(&loader.registry, &world)?;
         let mut waves = Waves::default();
         fs::create_dir_all(data_directory.join("saves"))?;
         fs::create_dir_all(data_directory.join("previews"))?;
@@ -509,23 +513,8 @@ impl Application {
             loader.registry.count(mindustry::ctype::ContentType::Unit),
         );
         logic.weather.definitions = loader.weather_defs;
-        mindustry::content::Bullets::load(&mut logic.combat);
-        let units = mindustry::content::UnitTypes::load(
-            &loader.registry,
-            &mut logic.combat,
-            &logic.world.liquids,
-        );
-        logic.units.unit_types = units
-            .all
-            .into_iter()
-            .map(|unit| (unit.id, std::sync::Arc::new(unit)))
-            .collect();
-        mindustry::content::Blocks::load_turrets(
-            &mut logic.world,
-            &mut logic.combat,
-            &mut logic.units,
-            &mut loader.registry,
-        )?;
+        logic.combat = combat;
+        logic.units.unit_types = unit_types;
         // Base research costs and Erekir damage are fixed before scripts and mod declarations.
         let visual_effects = effects::VisualEffects::new(&mut logic);
         let mut tech_tree = mindustry::content::runtime_context::load_tech_tree(
@@ -738,6 +727,10 @@ impl Application {
         let campaign_events = campaign_context::CampaignEvents::default();
         let network_state = native_network::NativeNetworkState::default();
         let desktop_input = mindustry::input::DesktopInput::new(ui.menu.platform.mobile);
+        ui.placement.register_command_events(
+            &simulation_events,
+            desktop_input.handler.command_units.clone(),
+        );
         let mut application = Box::new(Self {
             config,
             version,
@@ -925,6 +918,14 @@ impl Application {
             &mindustry::ui::dialogs::color_picker::hue_rgba(),
         )?;
         loading.stage_renderer("ui", self, Some(&mut renderer)).await?;
+        if let Some(scripts) = &mut self.scripts {
+            let mut host = mindustry::modding::script_host::GameHost::new(
+                &mut self.logic, &self.content, &mut self.planets.all,
+                &mut self.ui.settings.settings, &self.ui.bundle, Some(&mut self.net),
+                Some(self.local_player_id), false, scripts.event_hub(), &mut self.script_event_cursor,
+            ).with_net_server(&mut self.net_server);
+            scripts.load_ui_icons(&mut host)?;
+        }
         self.initialize_native_ui()?;
         loading.stage_renderer("contentinit", self, Some(&mut renderer)).await?;
         self.mod_messages
@@ -1100,10 +1101,12 @@ impl Application {
         self.ui.custom.list.maps.sort_by(mindustry::maps::Map::compare_to);
         // NetServer.init registers slash commands before ClientLauncher
         // invokes each Mod.init and then publishes ClientLoadEvent.
-        let commands = self.net_server.register_java_client_commands(&self.mods)?;
+        let commands = self.mods.with_java_logic(&self.logic, &self.net, || {
+            self.net_server.register_java_client_commands(&self.mods)
+        })?;
         self.net_server
             .apply_java_actions(&mut self.net, &self.logic, commands)?;
-        let actions = self.mods.init()?;
+        let actions = self.mods.with_java_logic(&self.logic, &self.net, || self.mods.init())?;
         self.net_server
             .apply_java_actions(&mut self.net, &self.logic, actions)?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -2554,7 +2557,7 @@ impl Application {
         let control = &mut self.logic.world.processors.client_control;
         control.mobile = self.ui.menu.platform.mobile;
     }
-    fn update_audio(&mut self, delta: f32) {
+    fn update_audio(&mut self) {
         self.keep_editor_audio_silent();
         let mut sound = self.sound.control.borrow_mut();
         let Some(audio) = &self.audio else {
@@ -2613,7 +2616,7 @@ impl Application {
             &self.logic.state,
             &mut sound,
         );
-        audio.update(delta);
+        audio.update();
     }
     fn redraw(
         &mut self,
@@ -2788,7 +2791,7 @@ impl Application {
             self.camera.y,
             audio_delta,
         );
-        self.update_audio(delta);
+        self.update_audio();
         if self.logic.state.is_menu() {
             self.with_simulation(|logic, services| logic.update_menu_time(services))?;
         }
@@ -2799,7 +2802,7 @@ impl Application {
         }
         self.ui.effects.update(self.logic.time.delta);
         self.ui.update_canvas(&self.logic, delta * 60.0);
-        self.ui.update_logic_dialog(&self.logic, delta * 60.0);
+        self.ui.update_logic_dialog(&self.logic, self.logic.time.delta);
         if self.logic.state.is_game() && !self.logic.state.is_paused() {
             self.native_minimap.update_indicators(self.logic.time.delta);
         }

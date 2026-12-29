@@ -49,19 +49,6 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             absorb_lasers: block.absorb_lasers,
         }
     }
-    fn indexed_building(&self, id: EntityId) -> &Building {
-        if let Some(building) = self.detached_building.as_deref().filter(|b| b.id == id) {
-            building
-        } else {
-            &self.world.buildings[&id]
-        }
-    }
-    fn indexed_refs(&self, candidates: Vec<EntityId>) -> Vec<BuildingRef> {
-        candidates
-            .into_iter()
-            .map(|id| self.indexed_building(id).object_ref())
-            .collect()
-    }
     pub(in crate::entities) fn tile_building(&self, x: i32, y: i32) -> Option<&Building> {
         let reference = self.world.tile(x, y)?.build.as_ref()?;
         Some(self.building_reference(reference))
@@ -283,7 +270,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
         if target.is_some() || !definition.collides_ground {
             return target;
         }
-        let id = self.world.block_indexer.find_enemy_tile_with(
+        let reference = self.world.block_indexer.find_enemy_tile_with(
             self.world,
             viewer,
             aim.x,
@@ -304,7 +291,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             definition.heals().then_some(bullet.team),
             self.detached_building.as_deref(),
         )?;
-        let building = self.indexed_building(id);
+        let building = self.building_reference(&reference);
         Some(Vec2::new(building.x, building.y))
     }
     pub(super) fn damage_multiplier(&self, bullet: &Bullet) -> f32 {
@@ -363,7 +350,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
     ) -> std::io::Result<()> {
         if let Some(id) = definition.interval_bullet {
             if bullet.time >= definition.interval_delay
-                && bullet.timer(2, definition.bullet_interval, self.world.time)
+                && bullet.interval_get(2, definition.bullet_interval, self.world.time)
             {
                 let rotation = bullet.rotation();
                 for i in 0..definition.interval_bullets {
@@ -760,7 +747,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                     self.detached_building.as_deref(),
                     Building::damaged,
                 );
-                for reference in self.indexed_refs(candidates) {
+                for reference in candidates {
                     let building = self.building_reference(&reference);
                     let (bx, by, block) = (building.x, building.y, building.block.clone());
                     let amount = definition.heal_percent / 100.0 * building.max_health
@@ -789,7 +776,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                     self.detached_building.as_deref(),
                     |building| building.team != bullet.team,
                 );
-                for reference in self.indexed_refs(candidates) {
+                for reference in candidates {
                     let building = self.building_reference(&reference);
                     self.create_fire(building.tile_ref_opt().cloned())?;
                 }
@@ -1588,11 +1575,9 @@ impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, 
         )
     }
     fn emp_buildings(&self, x: f32, y: f32, radius: f32) -> Vec<BuildingRef> {
-        let candidates = self
-            .world
+        self.world
             .block_indexer
-            .all_buildings_with(self.world, x, y, radius, self.detached_building.as_deref());
-        self.indexed_refs(candidates)
+            .all_buildings_with(self.world, x, y, radius, self.detached_building.as_deref())
     }
     fn emp_building(
         &self,
@@ -1732,11 +1717,12 @@ impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, 
                 let position = Vec2::new(building.x, building.y);
                 let definition = self.frame.effects.find_or_register(name).unwrap();
                 let rotation = if definition.follow_parent && definition.rot_with_parent {
-                    crate::world::blocks::units::repair_turret_parent::rotation(
+                    crate::world::blocks::rot_block::rotation(
                         self.world,
                         self.units.world,
                         &reference,
                         self.detached.as_deref(),
+                        self.detached_building.as_deref(),
                     )
                 } else {
                     None
@@ -1953,7 +1939,7 @@ impl crate::entities::damage_suppression::SuppressionContext for CombatContext<'
         y: f32,
         range: f32,
     ) -> Vec<Self::Building> {
-        self.indexed_refs(self.world.block_indexer.each_block_with(
+        self.world.block_indexer.each_block_with(
             self.world,
             None,
             x,
@@ -1961,7 +1947,7 @@ impl crate::entities::damage_suppression::SuppressionContext for CombatContext<'
             range,
             self.detached_building.as_deref(),
             |building| building.team != team,
-        ))
+        )
     }
     fn building(
         &self,

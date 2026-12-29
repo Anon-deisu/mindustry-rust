@@ -4,7 +4,7 @@ use super::{
     filters::{Filter, FilterKind, OreFilter, ScatterFilter},
 };
 use crate::{
-    arc::math::Rand,
+    arc::{files::name_without_extension, math::Rand},
     content::{Blocks, ContentRegistry},
     core::World,
     entities::UnitWorld,
@@ -145,12 +145,7 @@ impl ShuffleMode {
     }
 
     fn valid(mode: Gamemode, map: &Map) -> bool {
-        let pvp = !map.custom
-            && map
-                .file
-                .file_stem()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| PVP_MAPS.contains(&name));
+        let pvp = !map.custom && PVP_MAPS.contains(&name_without_extension(&map.file).as_str());
         match mode {
             Gamemode::Survival | Gamemode::Attack | Gamemode::Sandbox => !pvp,
             Gamemode::Pvp => map.custom || pvp,
@@ -167,15 +162,37 @@ pub fn load(
     workshop: &[PathBuf],
     mods: &Mods,
     build: i32,
+    report: impl FnMut(String),
+) -> io::Result<Vec<Map>> {
+    load_with_builtins(
+        &default_map_files(builtin_directory),
+        custom_directory,
+        workshop,
+        mods,
+        build,
+        report,
+    )
+}
+
+pub fn default_map_files(directory: &Path) -> Vec<PathBuf> {
+    DEFAULT_MAP_NAMES
+        .into_iter()
+        .map(|name| directory.join(format!("{name}.msav")))
+        .collect()
+}
+
+/// MapFixer supplies maps/** instead of the usual maps/default catalogue.
+pub fn load_with_builtins(
+    builtin_files: &[PathBuf],
+    custom_directory: &Path,
+    workshop: &[PathBuf],
+    mods: &Mods,
+    build: i32,
     mut report: impl FnMut(String),
 ) -> io::Result<Vec<Map>> {
     let mut maps = Vec::new();
-    for name in DEFAULT_MAP_NAMES {
-        maps.push(create_map(
-            &builtin_directory.join(format!("{name}.msav")),
-            false,
-            build,
-        )?);
+    for file in builtin_files {
+        maps.push(create_map(file, false, build)?);
     }
     let mut load = |file: &Path, custom: bool, source: &str| match create_map(file, custom, build) {
         Ok(map) => Some(map),

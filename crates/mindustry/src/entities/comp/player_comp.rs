@@ -52,6 +52,7 @@ pub struct Player {
     pub name: Option<String>,
     pub color: Color,
     pub locale: String,
+    pub timers: [f32; 6],
     pub death_timer: f32,
     pub last_text: String,
     pub text_fade_time: f32,
@@ -106,6 +107,7 @@ impl Player {
             name: Some("frog".into()),
             color: Color::new(0.0, 0.0, 0.0, 0.0),
             locale: "en".into(),
+            timers: [0.0; 6],
             death_timer: 0.0,
             last_text: String::new(),
             text_fade_time: 0.0,
@@ -136,6 +138,9 @@ impl Player {
             just_switch_from: None,
             just_switch_to: None,
         }
+    }
+    pub fn timer(&mut self, index: usize, interval: f32, time: f32) -> bool {
+        super::timer_comp::timer(&mut self.timers, index, interval, time)
     }
     pub fn unit_id(&self) -> Option<EntityId> {
         self.unit.as_ref().map(UnitRef::id)
@@ -224,9 +229,8 @@ impl Player {
         self.unit(world, units).is_none_or(|unit| !unit.is_valid())
     }
     pub fn is_builder(&self, world: &World, units: &UnitWorld) -> bool {
-        self.unit(world, units).is_some_and(|unit| {
-            units.unit_type(unit.type_id).build_speed > 0.0 && unit.build_speed_multiplier > 0.0
-        })
+        self.unit(world, units)
+            .is_some_and(|unit| unit.can_build(units.unit_type(unit.type_id)))
     }
     pub fn core<'a>(
         &self,

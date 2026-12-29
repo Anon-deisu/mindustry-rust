@@ -26,7 +26,6 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
 };
 
 pub struct ServerRuntime {
@@ -81,21 +80,23 @@ impl ServerRuntime {
         assets: PathBuf,
         crash: &mut mindustry::net::crash_handler::CrashHandler,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::initialize_inner(data_directory, assets, crash, None)
+        Self::initialize_inner(data_directory, assets, crash, None, None)
     }
     pub fn initialize_for_tools(
         data_directory: PathBuf,
         assets: PathBuf,
         bundle: mindustry::ui::Bundle,
+        builtin_files: Option<Vec<PathBuf>>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut crash = mindustry::net::crash_handler::CrashHandler::new(data_directory.clone(), true);
-        Self::initialize_inner(data_directory, assets, &mut crash, Some(bundle))
+        Self::initialize_inner(data_directory, assets, &mut crash, Some(bundle), builtin_files)
     }
     fn initialize_inner(
         data_directory: PathBuf,
         assets: PathBuf,
         crash: &mut mindustry::net::crash_handler::CrashHandler,
         tool_bundle: Option<mindustry::ui::Bundle>,
+        builtin_files: Option<Vec<PathBuf>>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let graphics = Rc::new(mindustry::arc::mock_graphics::MockGraphics::default());
         let tools = tool_bundle.is_some();
@@ -142,6 +143,18 @@ impl ServerRuntime {
         let mut script_bundle = tool_bundle.unwrap_or_default();
         script_bundle.set_default_locale(&mindustry::ui::bundle::system_locale());
         initial_messages.extend(report_mod_load(mods.load_bundles(&mut script_bundle)));
+        let mut maps = Maps {
+            all: Vec::new(),
+            rotation: Default::default(),
+            builtin_files: builtin_files.unwrap_or_else(|| {
+                mindustry::maps::maps::default_map_files(&assets.join("maps/default"))
+            }),
+            custom_directory: data_directory.join("maps"),
+        };
+        // HeadlessSetup calls Vars.init (including Maps.load) before createBaseContent.
+        if tools {
+            initial_messages.extend(maps.reload(version.build, &mods)?);
+        }
         mindustry::ui::Ui::load_colors();
         let icons = mindustry::ui::fonts::ContentIcons::load_headless(&fs::read_to_string(
             file_tree.get("icons/icons.properties"),
@@ -171,29 +184,14 @@ impl ServerRuntime {
         );
         logic.units.headless = true;
         logic.weather.definitions = loader.weather_defs;
-        mindustry::content::Bullets::load(&mut logic.combat);
-        let units = mindustry::content::UnitTypes::load(
-            &loader.registry,
-            &mut logic.combat,
-            &logic.world.liquids,
-        );
-        logic.units.unit_types = units
-            .all
-            .into_iter()
-            .map(|unit| (unit.id, Arc::new(unit)))
-            .collect();
-        mindustry::content::Blocks::load_turrets(
-            &mut logic.world,
-            &mut logic.combat,
-            &mut logic.units,
-            &mut loader.registry,
-        )?;
+        logic.combat = base.combat;
+        logic.units.unit_types = base.unit_types;
         mindustry::content::Fx::load(&mut logic.effects);
         logic.world.processors.globals.logic_fx = logic.effects.logic_fx.clone();
         mindustry::content::UnitTypes::load_effects(&mut logic.effects);
         mindustry::content::Blocks::load_effects(&mut logic.effects, &logic.world.liquids);
         // Base research costs and Erekir damage are fixed before scripts and mod declarations.
-        let loadouts = mindustry::content::Loadouts::load(&loader.registry, &logic.world)?;
+        let loadouts = base.loadouts;
         let mut tree = mindustry::content::runtime_context::load_tech_tree(
             &mut logic,
             &mut planets,
@@ -325,14 +323,8 @@ impl ServerRuntime {
         }
         if !tools {
             logic.load_ai_bases(&assets, &loader.registry, &planets, &sector_presets)?;
+            initial_messages.extend(maps.reload(version.build, &mods)?);
         }
-        let mut maps = Maps {
-            all: Vec::new(),
-            rotation: Default::default(),
-            builtin_directory: assets.join("maps/default"),
-            custom_directory: data_directory.join("maps"),
-        };
-        initial_messages.extend(maps.reload(version.build, &mods)?);
         let mut asset_cache = DataAssetCache::new(data_directory.join("asset-cache"));
         asset_cache.load()?;
         let universe = mindustry::game::Universe::new(&settings, logic.world.items.len());
@@ -1090,15 +1082,22 @@ impl ServerRuntime {
     pub fn load_save(&mut self, file: &Path) -> io::Result<()> {
         self.with_save_runtime(false, |runtime| runtime.load_file(file))
     }
-    pub fn load_editor_map(&mut self, file: &Path) -> io::Result<()> {
-        self.with_save_runtime(false, |runtime| runtime.load_editor_file(file))
+    pub fn load_editor_map(&mut self, index: usize) -> io::Result<()> {
+        self.with_save_runtime(false, |runtime| {
+            let maps = runtime.maps;
+            runtime.load_editor_file(&maps[index].file)
+        })
     }
-    pub fn write_editor_map(&mut self, map: &Map) -> io::Result<()> {
+    pub fn write_editor_map(&mut self, index: usize) -> io::Result<()> {
         use mindustry::game::saves::SaveBackend;
-        self.with_save_runtime(false, |runtime| runtime.write(&map.file, &mindustry::io::SaveOptions {
-            embed_assets: true,
-            extra_tags: Some(map.tags.iter().map(|(k, v)| (k.clone(), v.clone())).collect()),
-        }))
+        self.with_save_runtime(false, |runtime| {
+            let maps = runtime.maps;
+            let map = &maps[index];
+            runtime.write(&map.file, &mindustry::io::SaveOptions {
+                embed_assets: true,
+                extra_tags: Some(map.tags.iter().map(|(k, v)| (k.clone(), v.clone())).collect()),
+            })
+        })
     }
     fn with_save_runtime<T>(
         &mut self,
@@ -1338,7 +1337,12 @@ fn apply_map_filters(
                     world,
                     &mut *access.world,
                     combat,
-                    &mut logic.weather,
+                    mindustry::core::logic::ScriptFrame {
+                        weather: &mut logic.weather,
+                        time: &logic.time,
+                        events: &mut logic.events,
+                        mouse_world: logic.script_mouse_world,
+                    },
                     frame,
                     1.0,
                 )

@@ -75,7 +75,7 @@ impl super::Application {
         &mut self,
         event: UiInput,
     ) -> io::Result<Vec<mindustry::ui::UiAction>> {
-        let mut actions = Vec::new();
+        let actions;
         let dialog = &mut self.ui.editor.info_rules;
         if dialog.has_content_child() {
             let response = dialog.input_content_parts(
@@ -92,12 +92,13 @@ impl super::Application {
                 self.ui.show_info(message);
             }
         } else {
-            dialog.input_with_reset(
+            actions = dialog.input_with_reset(
                 event,
                 &mut self.logic.state.rules,
                 mindustry::game::Rules::default,
                 &self.ui.bundle,
-            );
+                self.native.as_ref().unwrap().renderer.font_metrics(),
+            )?;
             dialog.open_content_child_parts(&mut self.logic.state.rules, &self.logic.world.items);
             if let Some(id) = dialog.take_planet_choice() {
                 dialog

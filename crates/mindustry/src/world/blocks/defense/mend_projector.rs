@@ -1,14 +1,13 @@
 // Source: core/src/mindustry/world/blocks/defense/MendProjector.java
 use super::{lerp_delta, read_f32};
 use crate::{
-    EntityId,
     arc::{
         graphics::Color,
         math::{Mathf, Rand},
     },
-    graphics::draw::{DrawList, Primitive, TextureRegion},
+    graphics::draw::{DrawList, TextureRegion},
     world::{
-        Block, Building,
+        Block, Building, BuildingRef,
         meta::{BlockFlag, BlockGroup, env},
     },
 };
@@ -69,15 +68,9 @@ impl MendProjector {
 pub trait MendContext {
     fn check_suppression(&mut self, building: &Building) -> bool;
     fn timer(&mut self, building: &mut Building, timer: i32, interval: f32) -> bool;
-    fn time(&self) -> f32;
     fn consume(&mut self, building: &mut Building);
-    fn nearby_buildings(&mut self, building: &Building, range: f32) -> Vec<EntityId>;
-    fn building(&self, id: EntityId) -> &Building;
-    fn is_heal_suppressed(&self, id: EntityId) -> bool;
-    fn heal(&mut self, id: EntityId, amount: f32);
-    fn health_changed(&mut self, building: &Building);
-    fn recently_healed(&mut self, id: EntityId);
-    fn heal_effect(&mut self, owner: &Building, id: EntityId, color: Color);
+    fn nearby_damaged(&self, building: &Building, range: f32) -> Vec<BuildingRef>;
+    fn heal(&mut self, owner: &mut Building, target: &BuildingRef, percent: f32, color: Color);
     fn mend_sound(&mut self, building: &Building, name: String, volume: f32);
 }
 
@@ -105,7 +98,7 @@ impl MendBuild {
         block.range + self.phase_heat * block.phase_range_boost
     }
     pub fn progress(&self, block: &MendProjector) -> f32 {
-        (self.charge / block.reload).clamp(0.0, 1.0)
+        Mathf::clamp(self.charge / block.reload)
     }
     pub fn update_tile(
         &mut self,
@@ -142,44 +135,16 @@ impl MendBuild {
         if self.charge >= definition.with_mend(|config| config.reload) && can_heal {
             let range = definition.with_mend(|config| self.real_range(config));
             self.charge = 0.0;
-            let mut any = false;
-            for id in context.nearby_buildings(&self.base, range) {
-                if id == self.base.id {
-                    if self.base.damaged() {
-                        let (heal_percent, phase_boost) = definition
-                            .with_mend(|config| (config.heal_percent, config.phase_boost));
-                        let amount = self.base.max_health
-                            * (heal_percent + self.phase_heat * phase_boost)
-                            / 100.0
-                            * self.base.efficiency;
-                        self.base.heal(amount);
-                        context.health_changed(&self.base);
-                        self.base.last_heal_time = context.time();
-                        context.heal_effect(
-                            &self.base,
-                            id,
-                            definition.with_mend(|config| config.base_color),
-                        );
-                        any = true;
-                    }
-                    continue;
-                }
-                let other = context.building(id);
-                if other.damaged() && !context.is_heal_suppressed(id) {
-                    let (heal_percent, phase_boost) =
-                        definition.with_mend(|config| (config.heal_percent, config.phase_boost));
-                    let amount = other.max_health * (heal_percent + self.phase_heat * phase_boost)
-                        / 100.0
-                        * self.base.efficiency;
-                    context.heal(id, amount);
-                    context.recently_healed(id);
-                    context.heal_effect(
-                        &self.base,
-                        id,
-                        definition.with_mend(|config| config.base_color),
-                    );
-                    any = true;
-                }
+            let targets = context.nearby_damaged(&self.base, range);
+            let any = !targets.is_empty();
+            for target in targets {
+                let (percent, color) = definition.with_mend(|config| {
+                    (
+                        config.heal_percent + self.phase_heat * config.phase_boost,
+                        config.base_color,
+                    )
+                });
+                context.heal(&mut self.base, &target, percent, color);
             }
             if any {
                 let (name, volume) = definition
@@ -232,27 +197,11 @@ impl MendBuild {
         draw.color = color;
         draw.color.a =
             heat * Mathf::absin(time, 50.0 / std::f32::consts::TAU, 1.0) * 0.5 * lod_alpha;
-        draw.sprite(
-            &top.name,
-            building.x,
-            building.y,
-            top.width * top.scale,
-            top.height * top.scale,
-            0.0,
-        );
+        crate::world::draw::sprite(draw, top, building.x, building.y, 0.0);
         draw.color.a = lod_alpha;
-        let radius = (1.0 + (1.0 - f) * base.size as f32 * 4.0).min(base.size as f32 * 4.0);
-        let (x, y) = (building.x, building.y);
-        draw.push(Primitive::Polyline {
-            points: vec![
-                [x - radius, y - radius],
-                [x + radius, y - radius],
-                [x + radius, y + radius],
-                [x - radius, y + radius],
-            ],
-            stroke: (2.0 * f + 0.2) * heat,
-            closed: true,
-        });
+        draw.stroke = (2.0 * f + 0.2) * heat;
+        let radius = Mathf::min(1.0 + (1.0 - f) * base.size as f32 * 4.0, base.size as f32 * 4.0);
+        crate::graphics::drawf::axis_square(draw, building.x, building.y, radius);
         draw.reset();
     }
     pub fn write_state(&self, write: &mut impl Write) -> std::io::Result<()> {

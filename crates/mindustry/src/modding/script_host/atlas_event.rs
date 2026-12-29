@@ -312,6 +312,25 @@ impl Pixmap {
             "getHeight" => self.field(host, "height"),
             "getGLFormat" | "getGLInternalFormat" => Ok(Number(0x1908 as f64)),
             "getGLType" => Ok(Number(0x1401 as f64)),
+            "__getBytes" | "__putBytes" => {
+                let start = number_arg(args, 0)? as i32 as usize;
+                let end = number_arg(args, 1)? as i32 as usize;
+                self.with(host, |image| {
+                    let slice = image.pixels.get_mut(start..end)
+                        .ok_or_else(|| HostError::new("Pixmap byte range out of bounds"))?;
+                    if name == "__getBytes" {
+                        return Ok(HostValue::Array(slice.iter()
+                            .map(|&byte| Number((byte as i8).into())).collect()));
+                    }
+                    let Some(HostValue::Array(bytes)) = args.get(2) else {
+                        return Err(HostError::new("Expected byte[]"));
+                    };
+                    for (index, byte) in slice.iter_mut().enumerate() {
+                        *byte = number_arg(bytes, index)? as i32 as u8;
+                    }
+                    Ok(Undefined)
+                })?
+            }
             "dispose" | "isDisposed" => {
                 let mut owned;
                 let image = match self {
@@ -346,12 +365,12 @@ impl Pixmap {
                 owned(copy)
             }),
             "outline" => {
-                let color = Color::rgba8888(rgba(&args[0])?);
+                let color = Color::rgba8888(rgba(args.first().ok_or_else(|| HostError::new("Expected RGBA color"))?)?);
                 let radius = number_arg(args, 1)? as i32;
                 self.with(host, |image| owned(image.outline(color, radius)))
             }
             "fill" => {
-                let color = rgba(&args[0])?.to_be_bytes();
+                let color = rgba(args.first().ok_or_else(|| HostError::new("Expected RGBA color"))?)?.to_be_bytes();
                 self.with(host, |image| {
                     for pixel in image.pixels.chunks_exact_mut(4) {
                         pixel.copy_from_slice(&color);

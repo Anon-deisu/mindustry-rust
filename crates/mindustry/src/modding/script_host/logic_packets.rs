@@ -92,7 +92,7 @@ impl GameHost<'_> {
         }
     }
 
-    fn packet_object(value: &HostValue) -> Result<Object, HostError> {
+    pub(super) fn packet_object(value: &HostValue) -> Result<Object, HostError> {
         use HostValue::{Array, Number};
         Ok(match value {
             HostValue::Null => Object::Null,

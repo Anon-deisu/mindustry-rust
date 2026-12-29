@@ -3,6 +3,7 @@ package mindustry.ai;
 import mindustry.ctype.*;
 
 public class UnitStance extends MappableContent {
+    public static UnitStance stop, holdFire, pursueTarget, patrol, ram, boost, holdPosition, mineAuto;
     public boolean toggle;
     public String icon;
     public arc.struct.Seq<UnitCommand> incompatibleCommands;

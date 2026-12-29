@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/mod/Mods.java (loadContent)
 // Source: core/src/mindustry/core/ContentLoader.java (handleContent, handleMappableContent)
 mod catalog;
+mod statics;
 use super::{LoadedMod, Mods, before_network};
 use crate::{
     arc::{graphics::Color, settings::Settings},
@@ -106,6 +107,12 @@ impl Mods {
             ],
         )?;
         self.sync_java_content(world, units.as_deref(), registry, campaign, combat)?;
+        statics::bind(
+            &provider.0.host,
+            units.is_some(),
+            campaign.is_some(),
+            combat,
+        )?;
         let settings = campaign.map(|owners| owners.settings);
         let result = self.each_class(|host, instance, loaded| {
             if loaded.meta.hidden {

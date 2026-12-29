@@ -11,7 +11,7 @@ use mindustry::{
     },
     type_::weather::{
         WeatherKind,
-        render::{self, WeatherView},
+        render::{self, WeatherDrawLayer, WeatherView},
     },
 };
 
@@ -63,28 +63,11 @@ impl Renderer {
                 WorldDrawKind::WeatherLayer { state, layer } => (state, layer),
             };
             let state = weather.resolve(&state);
-            // Weather definitions can be patched after startup (editor/mod
-            // reload). Resolve a newly selected noise asset at the draw site;
-            // an absent optional texture disables only the noise layer while
-            // retaining particle/rain geometry.
-            let mut definition = weather.definitions[state.weather as usize].clone();
-            if let WeatherKind::Particle(particle) = &mut definition.kind {
-                if particle.draw_noise {
-                    let path = format!("sprites/{}.png", particle.noise_path);
-                    if self.environment.loaded_texture_size(&path).is_none()
-                        && files.get(&path).is_file()
-                    {
-                        self.preload_weather_noise(&path, files)?;
-                    }
-                    if self.environment.loaded_texture_size(&path).is_none() {
-                        particle.draw_noise = false;
-                    }
-                }
-            }
-            let definition = &definition;
-            let noise_size = match &definition.kind {
-                WeatherKind::Particle(particle) if particle.draw_noise => {
-                    self.weather_texture_size(&format!("sprites/{}.png", particle.noise_path))
+            let definition = &weather.definitions[state.weather as usize];
+            let noise_size = match (&definition.kind, layer) {
+                (WeatherKind::Particle(particle), WeatherDrawLayer::Over) if particle.draw_noise => {
+                    let path = particle.bind_noise(|path| self.preload_weather_noise(path, files))?;
+                    self.weather_texture_size(path)
                 }
                 _ => [1.0, 1.0],
             };

@@ -7,7 +7,9 @@ use crate::{
     arc::{
         graphics::Color,
         math::{Mathf, geom::{Intersector, Vec2}},
-        scene::ui::text_field::{TextField, TextFieldCommand, TextFieldStyle},
+        scene::ui::text_field::{
+            TextField, TextFieldCommand, TextFieldFocusTarget, TextFieldStyle, next_focus,
+        },
     },
     graphics::{
         Pal,
@@ -139,6 +141,7 @@ pub struct LCanvas {
     screen: [f32; 2],
     scale: f32,
     pointer: [f32; 2],
+    touched: bool,
     pressed: Option<Hit>,
     focused: Option<(StatementId, usize)>,
     selection: Option<Selection>,
@@ -166,6 +169,7 @@ impl Default for LCanvas {
             screen: [0.0; 2],
             scale: 1.0,
             pointer: [0.0; 2],
+            touched: false,
             pressed: None,
             focused: None,
             selection: None,
@@ -295,42 +299,25 @@ impl LCanvas {
         (!commands.is_empty()).then_some(CanvasAction::TextField(commands))
     }
     fn traverse(&mut self, backwards: bool) -> bool {
+        let current = self.focused.unwrap();
+        let origin = self.editors[&current].bounds;
         let fields: Vec<_> = self
-            .statements
+            .editors
             .iter()
-            .flat_map(|element| {
-                self.fields(&element.statement)
-                    .into_iter()
-                    .filter(|field| !field.button && field.choices.is_empty())
-                    .map(move |field| (element.id, field.index))
+            .map(|(&id, field)| TextFieldFocusTarget {
+                id,
+                position: [field.bounds.x, field.bounds.y],
+                visible: true,
+                disabled: field.disabled,
+                focus_traversal: field.focus_traversal,
             })
             .collect();
-        if fields.len() <= 1 {
+        let Some(next) = next_focus(current, [origin.x, origin.y], &fields, backwards) else {
             return false;
-        }
-        let next = match self.focused {
-            Some(key) => {
-                let index = fields.iter().position(|field| *field == key).unwrap();
-                if backwards {
-                    (index + fields.len() - 1) % fields.len()
-                } else {
-                    (index + 1) % fields.len()
-                }
-            }
-            None => {
-                if backwards {
-                    fields.len() - 1
-                } else {
-                    0
-                }
-            }
         };
-        for field in self.editors.values_mut() {
-            field.set_focused(false);
-        }
-        self.focused = Some(fields[next]);
-        let field = self.editors.get_mut(&fields[next]).unwrap();
-        field.set_focused(true);
+        self.editors.get_mut(&current).unwrap().set_focused(false);
+        self.focused = Some(next);
+        self.editors.get_mut(&next).unwrap().set_focused(true);
         true
     }
     pub fn can_add(&self) -> bool {
@@ -405,6 +392,7 @@ impl LCanvas {
         self.clear_interaction();
     }
     fn clear_interaction(&mut self) {
+        self.touched = false;
         self.pressed = None;
         self.focused = None;
         self.selection = None;
@@ -684,6 +672,16 @@ impl LCanvas {
             self.dragging.as_mut().unwrap().insert = insert;
         }
     }
+    /// LCanvas.act queries Core.input, including presses on empty pane space
+    /// and the dialog footer, rather than just drags captured by a statement.
+    pub(crate) fn observe_pointer(&mut self, event: &UiInput) {
+        match event {
+            UiInput::PointerMoved { x, y } => self.pointer = [*x, *y],
+            UiInput::PointerDown => self.touched = true,
+            UiInput::PointerUp => self.touched = false,
+            _ => {}
+        }
+    }
     pub fn update(&mut self, delta_ticks: f32) {
         let lanes = self.jump_lanes();
         let portrait = self.screen[0] < self.screen[1];
@@ -702,7 +700,7 @@ impl LCanvas {
             } * self.scale;
             element.jump_height = Mathf::lerp(target, element.jump_height, Mathf::pow(0.9, delta_ticks));
         }
-        if self.dragging.is_some() || self.connecting.is_some() {
+        if self.touched {
             let distance = (self.pointer[1] - self.bounds.y).min(self.screen[1] - self.pointer[1]);
             if distance < 100.0 * self.scale {
                 self.scroll += (self.screen[1] / 2.0 - self.pointer[1]).signum()
@@ -779,7 +777,7 @@ impl LCanvas {
                 }
             }
             UiInput::PointerMiddleDown => {
-                if self.can_add() && let Some(Hit::Header(id)) = self.hit()
+                if let Some(Hit::Header(id)) = self.hit()
                     && let Err(error) = self.copy(id)
                 {
                     return Some(CanvasAction::TextError(error.to_string()));
@@ -967,11 +965,7 @@ impl LCanvas {
             );
             for (position, icon) in ["cancel", "copy", "add"].iter().enumerate() {
                 let bounds = self.header_button(*card, position);
-                list.color = if position > 0 && !self.can_add() {
-                    Pal::GRAY
-                } else {
-                    styles.get("logici").color("imageUpColor").unwrap()
-                };
+                list.color = styles.get("logici").color("imageUpColor").unwrap();
                 crate::ui::icon_draw::centered(
                     list,
                     icon_code(icon).unwrap(),
@@ -1013,7 +1007,9 @@ impl LCanvas {
                             if matches!(element.statement.opcode.as_str(),
                                 "control" | "setrule" | "message" | "cutscene" | "effect" | "fetch")
                             {
-                                list.text_wrapped(label, center, bounds.width, self.scale,
+                                let margin = if matches!(element.statement.opcode.as_str(),
+                                    "setrule" | "effect" | "fetch") { 5.0 * self.scale } else { 0.0 };
+                                list.text_wrapped(label, center, bounds.width - 2.0 * margin, self.scale,
                                     align::CENTER, FontKind::Default);
                             } else {
                                 list.text(label, center, self.scale, 0.0, align::CENTER, FontKind::Default);

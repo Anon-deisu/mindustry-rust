@@ -4,10 +4,11 @@
 // Source: Arc/arc-core/src/arc/Events.java
 // Source: Arc/arc-core/src/arc/util/CommandHandler.java
 mod messages;
+mod packets;
 use super::{ClientCommandContext, ClientCommandRunner, ClientCommands, LocalCommandMessage, name_of};
 use crate::{
     core::Logic,
-    entities::{PlayerWorld, comp::player_comp::Player},
+    entities::{PlayerWorld, Unit, UnitWorld, comp::player_comp::Player},
     game::event_type::Trigger,
     modding::{
         Mods,
@@ -27,25 +28,32 @@ pub(super) struct JavaCommands {
 /// exists. Triggers are enum keys in Events.run, not event class names.
 pub(crate) enum JavaEvent<'a> {
     Simple(&'a str),
-    Player(&'a str, &'a Player, &'a Logic),
-    PlayerChat(&'a Player, &'a str, &'a Logic),
+    Player(&'a str, &'a Player),
+    PlayerChat(&'a Player, &'a str),
     SaveLoad(bool),
     Trigger(Trigger),
-    Simulation(&'a mindustry_jvm_host::PendingEvent, bool),
 }
 
-fn player_ref(player: &Player, logic: &Logic, net: &Net) -> PlayerRef {
+pub(crate) fn player_ref(player: &Player, logic: &Logic, net: &Net) -> PlayerRef {
     let unit = player.unit(&logic.world, &logic.units);
+    player_ref_parts(player, unit, &logic.units, net)
+}
+
+pub(crate) fn player_ref_parts(
+    player: &Player, unit: Option<&Unit>, units: &UnitWorld, net: &Net,
+) -> PlayerRef {
     PlayerRef {
         identity: player.reference.allocation_id(),
         id: player.id,
         team: player.team.into(),
         unit: unit.map(|unit| crate::modding::java_mod::simulation::unit_ref(
-            unit, logic.units.unit_type(unit.type_id),
+            unit, units.unit_type(unit.type_id),
         )),
         dead: unit.is_none_or(|unit| !unit.is_valid()),
-        builder: player.is_builder(&logic.world, &logic.units),
-        display_ammo: player.display_ammo(&logic.world, &logic.units),
+        builder: unit.is_some_and(|u| {
+            units.unit_type(u.type_id).build_speed > 0.0 && u.build_speed_multiplier > 0.0
+        }),
+        display_ammo: unit.is_some_and(|u| u.entity_kind == crate::type_::UnitEntityKind::Block),
         connection: player.con.as_ref().map(|connection| {
             let con = connection.borrow();
             PlayerConnection {
@@ -128,22 +136,38 @@ impl ClientCommands {
         std::mem::take(&mut self.java.server_actions)
     }
 
-    pub(crate) fn java_event(&self, event: JavaEvent<'_>, net: &Net) -> io::Result<Vec<HostAction>> {
+    pub(crate) fn java_frame(
+        &self,
+        context: &crate::core::simulation_events::SimulationEventContext<'_>,
+        trigger: Option<Trigger>,
+        call: impl FnOnce(&JavaModProvider) -> Result<Vec<HostAction>, String>,
+    ) -> io::Result<Vec<HostAction>> {
         let Some(provider) = &self.java.provider else {
             return Ok(Vec::new());
         };
-        match event {
+        if trigger.is_some_and(|t| !provider.has_trigger(t.name())) {
+            return Ok(Vec::new());
+        }
+        provider.with_simulation(context, || call(provider)).map_err(io::Error::other)
+    }
+
+    pub(crate) fn java_event(
+        &self, event: JavaEvent<'_>, net: &Net, logic: &Logic,
+    ) -> io::Result<Vec<HostAction>> {
+        let Some(provider) = &self.java.provider else {
+            return Ok(Vec::new());
+        };
+        provider.with_logic(logic, net, || match event {
             JavaEvent::Simple(name) => provider.fire_event(name, None),
-            JavaEvent::Player(name, player, logic) => {
+            JavaEvent::Player(name, player) => {
                 provider.fire_event(name, Some(&player_ref(player, logic, net)))
             }
-            JavaEvent::PlayerChat(player, message, logic) => {
+            JavaEvent::PlayerChat(player, message) => {
                 provider.fire_player_chat(&player_ref(player, logic, net), message)
             }
             JavaEvent::SaveLoad(is_map) => provider.fire_save_load(is_map),
             JavaEvent::Trigger(trigger) => provider.fire_trigger(trigger.name()),
-            JavaEvent::Simulation(event, before) => provider.fire_simulation(event, before),
-        }
+        })
         .map_err(io::Error::other)
     }
 
@@ -173,8 +197,10 @@ impl ClientCommands {
                             let player = player_ref(
                                 context.logic.players.resolve_handle(context.player), context.logic, context.net,
                             );
-                            let actions = commands.java.provider.as_ref().unwrap()
-                                .run_client_command(callback, args, &player)
+                            let provider = commands.java.provider.as_ref().unwrap();
+                            let actions = provider.with_logic(context.logic, context.net, || {
+                                provider.run_client_command(callback, args, &player)
+                            })
                                 .map_err(io::Error::other)?;
                             commands.apply_java_actions(
                                 context.net, &context.logic.players, actions, context.local_message,
@@ -190,6 +216,9 @@ impl ClientCommands {
                 HostAction::Log { level, text } => java_log(&level, &text),
                 HostAction::SendMessage { text } => {
                     self.broadcast(net, &text, local_message)?;
+                }
+                HostAction::CustomPacket { target, reliable, key, data } => {
+                    packets::send(net, players, target, reliable, key.as_deref(), data)?;
                 }
                 HostAction::Chat { target, sender, message } => {
                     self.java_chat(net, players, target, sender, message, local_message)?;

@@ -16708,10 +16708,10 @@ impl Blocks {
 }
 impl Blocks {
     /// Registers concrete turret ammunition in the same combat definition store used by units.
-    pub fn load_turrets(
+    pub(crate) fn load_turrets(
         world: &mut crate::core::World,
         combat: &mut CombatWorld,
-        units: &mut crate::entities::UnitWorld,
+        units: &mut crate::content::UnitTypes,
         registry: &mut ContentRegistry,
     ) -> Result<(), DuplicateContentName> {
         let missile_ids = crate::content::block_missiles::register_names(registry)?;
@@ -27086,7 +27086,7 @@ impl Blocks {
                                 combat,
                                 registry,
                             );
-                            units.unit_types.insert(unit.id, std::sync::Arc::new(unit));
+                            units.all.push(unit);
                             missile_ids.scathe_missile
                         });
                         let BulletDefinition::Base(bullet) =
@@ -27152,7 +27152,7 @@ impl Blocks {
                                 combat,
                                 registry,
                             );
-                            units.unit_types.insert(unit.id, std::sync::Arc::new(unit));
+                            units.all.push(unit);
                             missile_ids.scathe_missile_phase
                         });
                         let BulletDefinition::Base(bullet) =
@@ -27213,13 +27213,11 @@ impl Blocks {
                     }
                     {
                         let value = Some({
-                            for unit in crate::content::block_missiles::load_scathe_missile_surge(
+                            units.all.extend(crate::content::block_missiles::load_scathe_missile_surge(
                                 &missile_ids,
                                 combat,
                                 registry,
-                            ) {
-                                units.unit_types.insert(unit.id, std::sync::Arc::new(unit));
-                            }
+                            ));
                             missile_ids.scathe_missile_surge
                         });
                         let BulletDefinition::Base(bullet) =
@@ -28226,8 +28224,7 @@ impl Blocks {
         }
         // Scathe declares four UnitTypes during Blocks.load, before scripts
         // can query TeamData or resize a team's per-type counts.
-        units.content_unit_count = registry.count(ContentType::Unit);
-        registry.sync_internal_units(units);
+        registry.set_internal_units(units.all.iter());
         Ok(())
     }
 }

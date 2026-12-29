@@ -94,9 +94,13 @@ impl Renderer {
         mem::swap(renderer.environment_renderers(), self.environment_renderers());
         for definition in &weather.definitions {
             if let WeatherKind::Particle(particle) = &definition.kind {
-                let path = format!("sprites/{}.png", particle.noise_path);
-                if particle.draw_noise && self.environment.loaded_texture_size(&path).is_some() {
-                    renderer.preload_weather_noise(&path, files)?;
+                if let Some(path) = particle.noise.get() {
+                    renderer.preload_weather_noise(path, files)?;
+                } else if particle.draw_noise {
+                    let path = particle.noise_asset();
+                    if self.environment.loaded_texture_size(&path).is_some() {
+                        renderer.preload_weather_noise(&path, files)?;
+                    }
                 }
             }
         }

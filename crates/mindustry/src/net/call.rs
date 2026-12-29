@@ -391,14 +391,14 @@ pub fn complete_objective_parts(
     world: &mut crate::core::World,
     units: &mut crate::entities::UnitWorld,
     combat: &mut crate::entities::CombatWorld,
-    weather: &mut crate::entities::WeatherWorld,
+    scripts: crate::core::logic::ScriptFrame<'_>,
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     index: i32,
     delta: f32,
 ) -> io::Result<Option<crate::logic::LogicError>> {
     let error = if frame.services.net.invokes_locally(RpcId::CompleteObjective) {
         crate::game::objective_runtime::complete_objective_body(
-            world, units, combat, weather, frame, index, delta,
+            world, units, combat, scripts, frame, index, delta,
         )?
     } else {
         None

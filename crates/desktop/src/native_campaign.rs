@@ -1249,7 +1249,14 @@ impl super::Application {
                             &mut mindustry::entities::UnitCombatAccess::new(&mut logic.units),
                             &mut frame, registry, default_team, wave_team, |filter, world, combat, access, frame| {
                             mindustry::world::blocks::logic::runtime::LogicRuntime::run_map_filter(
-                                filter, world, &mut *access.world, combat, &mut logic.weather, frame, 1.0,
+                                filter, world, &mut *access.world, combat,
+                                mindustry::core::logic::ScriptFrame {
+                                    weather: &mut logic.weather,
+                                    time: &logic.time,
+                                    events: &mut logic.events,
+                                    mouse_world: logic.script_mouse_world,
+                                },
+                                frame, 1.0,
                             ).map(|_| ()).map_err(|error| error.to_string())
                         }).map_err(io::Error::other)
                     })

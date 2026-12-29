@@ -14,7 +14,7 @@ use std::{io, path::PathBuf};
 pub struct Maps {
     pub all: Vec<Map>,
     pub rotation: MapRotation,
-    pub builtin_directory: PathBuf,
+    pub builtin_files: Vec<PathBuf>,
     pub custom_directory: PathBuf,
 }
 impl Maps {
@@ -24,8 +24,8 @@ impl Maps {
         mods: &mindustry::modding::mods::Mods,
     ) -> io::Result<Vec<String>> {
         let mut errors = Vec::new();
-        self.all = mindustry::maps::maps::load(
-            &self.builtin_directory,
+        self.all = mindustry::maps::maps::load_with_builtins(
+            &self.builtin_files,
             &self.custom_directory,
             &[],
             mods,

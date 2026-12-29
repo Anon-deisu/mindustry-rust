@@ -90,7 +90,7 @@ impl PatchObject for ParticleWeather {
             "noiseLayerColorM" => Field::F32(&mut self.noise_layer_color_m),
             "noisePath" => Field::Text(&mut self.noise_path),
             "region" => Field::TextureRegion(&mut self.region),
-            "noise" => return Err(format!("Unmapped ParticleWeather field '{name}'")),
+            "noise" => Field::Meta(MetaField::WeatherNoise(&mut self.noise)),
             _ => return Err(format!("Unknown ParticleWeather field '{name}'")),
         })
     }
@@ -344,6 +344,7 @@ impl PatchObject for UnitType {
             "trailLength" => Field::I32(&mut self.trail_length),
             "flowfieldPathType" => Field::I32(&mut self.flowfield_path_type),
             "pathCostId" => Field::I32(&mut self.path_cost_id),
+            "pathCost" => Field::Meta(MetaField::PathCost(&mut self.path_cost)),
             "allowChangeCommands" => Field::Bool(&mut self.allow_change_commands),
             "outlineRadius" => Field::I32(&mut self.outline_radius),
             "outlines" => Field::Bool(&mut self.outlines),
@@ -464,7 +465,7 @@ impl PatchObject for UnitType {
             "segmentCellRegions" => Field::TextureRegions(&mut self.segment_cell_regions),
             "segmentOutlineRegions" => Field::TextureRegions(&mut self.segment_outline_regions),
             "treadRegions" => Field::TextureRegionRows(&mut self.tread_regions),
-            "pathCost" | "sample" => return Err(format!("Unmapped UnitType field '{name}'")),
+            "sample" => return Err(format!("Unmapped UnitType field '{name}'")),
             _ => return unlockable_field(&mut self.unlockable, name),
         })
     }

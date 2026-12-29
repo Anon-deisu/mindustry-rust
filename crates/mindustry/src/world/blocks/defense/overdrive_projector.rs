@@ -1,14 +1,13 @@
 // Source: core/src/mindustry/world/blocks/defense/OverdriveProjector.java
 use super::{lerp_delta, read_f32};
 use crate::{
-    EntityId,
     arc::{
         graphics::Color,
         math::{Mathf, Rand},
     },
     graphics::draw::{DrawList, Primitive, TextureRegion},
     world::{
-        Block, Building,
+        Block, Building, BuildingRef,
         meta::{BlockGroup, env},
     },
 };
@@ -57,8 +56,8 @@ impl OverdriveProjector {
 }
 
 pub trait OverdriveContext {
-    fn nearby_overdrivable_buildings(&mut self, building: &Building, range: f32) -> Vec<EntityId>;
-    fn apply_boost(&mut self, id: EntityId, intensity: f32, duration: f32);
+    fn nearby_overdrivable_buildings(&self, building: &Building, range: f32) -> Vec<BuildingRef>;
+    fn apply_boost(&mut self, target: &BuildingRef, intensity: f32, duration: f32);
     fn consume(&mut self, building: &mut Building);
 }
 
@@ -112,13 +111,13 @@ impl OverdriveBuild {
         if self.charge >= definition.with_overdrive(|config| config.reload) {
             let range = definition.with_overdrive(|config| self.real_range(config));
             self.charge = 0.0;
-            for id in context.nearby_overdrivable_buildings(&self.base, range) {
+            for target in context.nearby_overdrivable_buildings(&self.base, range) {
                 let (boost, duration) = definition
                     .with_overdrive(|config| (self.real_boost(config), config.reload + 1.0));
-                if id == self.base.id {
+                if target == self.base.reference {
                     self.base.apply_boost(boost, duration, true);
                 } else {
-                    context.apply_boost(id, boost, duration);
+                    context.apply_boost(&target, boost, duration);
                 }
             }
         }
@@ -174,18 +173,11 @@ impl OverdriveBuild {
         draw.color = color;
         draw.color.a =
             heat * Mathf::absin(time, 50.0 / std::f32::consts::TAU, 1.0) * 0.5 * lod_alpha;
-        draw.sprite(
-            &top.name,
-            building.x,
-            building.y,
-            top.width * top.scale,
-            top.height * top.scale,
-            0.0,
-        );
+        crate::world::draw::sprite(draw, top, building.x, building.y, 0.0);
         draw.color.a = lod_alpha;
-        let size = base.size as f32 * 8.0;
-        let r = ((2.0 - f * 2.0).clamp(0.0, 1.0) * size / 2.0 - f - 0.2).max(0.0);
-        let w = (0.5 - f).clamp(0.0, 1.0) * size;
+        let size = base.size as f32;
+        let r = Mathf::max(0.0, Mathf::clamp(2.0 - f * 2.0) * size * 8.0 / 2.0 - f - 0.2);
+        let w = Mathf::clamp(0.5 - f) * size * 8.0;
         let mut points = Vec::with_capacity(8);
         for [dx, dy] in [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]] {
             points.push([building.x + dx * r + dy * w, building.y + dy * r - dx * w]);

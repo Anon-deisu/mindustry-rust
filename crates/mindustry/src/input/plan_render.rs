@@ -773,12 +773,12 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
         if valid || !self.context.state.rules.place_range_check {
             return;
         }
-        let Some(id) = Build::enemy_overlap(self.context, block, self.player.team, plan.x, plan.y)
+        let Some(reference) = Build::enemy_overlap(self.context, block, self.player.team, plan.x, plan.y)
         else {
             return;
         };
         let world = self.context.world;
-        let blocker = &world.buildings[&id];
+        let blocker = reference.placed(&world.buildings);
         if !blocker.was_visible {
             return;
         }

@@ -750,6 +750,7 @@ impl LogicDialog {
         bundle: &Bundle,
         metrics: &impl TextMetrics,
     ) -> Option<LogicDialogAction> {
+        self.canvas.observe_pointer(&event);
         if self.field_color.shown {
             if let Some(color) = self.field_color.input(event) {
                 let (statement, field) = self.color_target.take().unwrap();

@@ -239,6 +239,7 @@ impl BaseDialogSounds {
             ui.canvas.shown,
             ui.content_info.shown,
             ui.custom.play.shown,
+            ui.custom.play.help_shown(),
             ui.database.shown,
             ui.difficulty_guide.shown,
             ui.editor_maps.map_info_shown(),

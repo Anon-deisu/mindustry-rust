@@ -2,23 +2,24 @@
 // Team.data(), state.teams.get() and the active/present Seq entries refer to
 // one TeamData. A script can keep that object, its Seq or a type bucket.
 use super::{
-    GameHost, HostError, HostHandle, HostReference, HostValue, network_host, number_arg,
+    GameHost, HostError, HostHandle, HostReference, HostValue, bool_value, network_host, number_arg,
     number_value, rules,
 };
 use crate::{
     ContentId, TeamId,
     ctype::{ContentRef, ContentType},
     game::{
-        TeamData, TeamRules, Teams,
+        BlockPlan, BlockPlanRef, TeamData, TeamRules, Teams,
         teams::{TeamHandle, UnitBuckets},
     },
 };
-use std::rc::Rc;
+use std::{collections::VecDeque, rc::Rc};
 
 #[derive(Clone, Debug)]
 pub(super) enum TeamBinding {
     Teams(TeamHandle<Teams>, Part),
     Rules(TeamHandle<TeamRules>, Option<TeamId>),
+    Plan(BlockPlanRef),
 }
 
 #[derive(Clone, Debug)]
@@ -31,6 +32,8 @@ pub(super) enum Part {
     Cores(TeamId),
     Units(TeamId),
     Players(TeamId),
+    Plans(TeamId),
+    BuildingTypes(TeamId),
     Buildings(TeamId, Option<ContentRef>),
     Enemies(TeamId, TeamHandle<Vec<TeamId>>),
     Counts(TeamId, TeamHandle<Vec<i32>>),
@@ -42,6 +45,8 @@ fn group(owner: &TeamHandle<Teams>, part: Part) -> HostValue {
     let class = match &part {
         Root => "mindustry.game.Teams",
         Data(_) => "mindustry.game.Teams.TeamData",
+        Plans(_) => "arc.struct.Queue",
+        BuildingTypes(_) => "arc.struct.ObjectMap",
         Enemies(..) => "mindustry.game.Team[]",
         Counts(..) => "int[]",
         Types(_, _, None) => "arc.struct.Seq[]",
@@ -56,6 +61,8 @@ fn group(owner: &TeamHandle<Teams>, part: Part) -> HostValue {
         Cores(team) => format!("cores:{team}"),
         Units(team) => format!("units:{team}"),
         Players(team) => format!("players:{team}"),
+        Plans(team) => format!("plans:{team}"),
+        BuildingTypes(team) => format!("building-types:{team}"),
         Buildings(team, None) => format!("buildings:{team}"),
         Buildings(team, Some(block)) => format!("buildings:{team}:{}", block.object_id()),
         Enemies(team, array) => format!("enemies:{team}:{:p}", Rc::as_ptr(array)),
@@ -74,6 +81,77 @@ fn rule(owner: &TeamHandle<TeamRules>, team: Option<TeamId>) -> HostValue {
     };
     HostHandle::new(class, format!("team-rules:{:p}:{team:?}", Rc::as_ptr(owner)))
         .retaining(HostReference::TeamData(TeamBinding::Rules(owner.clone(), team)))
+}
+
+fn plan(reference: &BlockPlanRef) -> HostValue {
+    HostHandle::new("mindustry.game.Teams.BlockPlan", format!("block-plan:{}", reference.allocation_id()))
+        .retaining(HostReference::TeamData(TeamBinding::Plan(reference.clone())))
+}
+
+pub(super) fn new_plan(args: &[HostValue]) -> Result<HostValue, HostError> {
+    let [_, _, _, HostValue::Object(block), config] = args else {
+        return Err(HostError::new("Expected BlockPlan(x, y, rotation, block, config)"));
+    };
+    let entry = BlockPlan::new(
+        number_arg(args, 0)? as i32,
+        number_arg(args, 1)? as i32,
+        number_arg(args, 2)? as i32 as i16,
+        block.block()?.clone(),
+        GameHost::packet_object(config)?,
+    );
+    Ok(plan(&entry.into()))
+}
+
+// Source: Arc/arc-core/src/arc/struct/Queue.java
+fn plans(
+    queue: &mut VecDeque<BlockPlanRef>,
+    name: &str,
+    args: &[HostValue],
+) -> Result<HostValue, HostError> {
+    let empty = || HostError::new("Queue is empty.");
+    let bounds = || HostError::new("Block plan index out of bounds");
+    Ok(match (name, args) {
+        ("size", []) => HostValue::Number(queue.len() as f64),
+        ("isEmpty", []) => HostValue::Bool(queue.is_empty()),
+        ("first", []) => plan(queue.front().ok_or_else(empty)?),
+        ("last", []) => plan(queue.back().ok_or_else(empty)?),
+        ("get", [_]) => plan(queue.get(number_arg(args, 0)? as i32 as usize).ok_or_else(bounds)?),
+        ("removeFirst", []) => plan(&queue.pop_front().ok_or_else(empty)?),
+        ("removeLast", []) => plan(&queue.pop_back().ok_or_else(empty)?),
+        ("removeIndex", [_]) => {
+            let i = number_arg(args, 0)? as i32 as usize;
+            plan(&queue.remove(i).ok_or_else(bounds)?)
+        }
+        ("add" | "addLast" | "addFirst", [HostValue::Object(handle)]) => {
+            let Some(HostReference::TeamData(TeamBinding::Plan(entry))) = &handle.reference else {
+                return Err(HostError::new("Expected BlockPlan"));
+            };
+            if name == "addFirst" {
+                queue.push_front(entry.clone());
+            } else {
+                queue.push_back(entry.clone());
+            }
+            HostValue::Undefined
+        }
+        ("clear", []) => {
+            queue.clear();
+            HostValue::Undefined
+        }
+        ("ensureCapacity", [_]) => {
+            let additional = number_arg(args, 0)? as i32;
+            if additional > 0 {
+                queue.reserve(additional as usize);
+            }
+            HostValue::Undefined
+        }
+        ("shrink", []) | ("toArray", []) => {
+            if name == "shrink" {
+                queue.shrink_to_fit();
+            }
+            HostValue::Array(queue.iter().map(plan).collect())
+        }
+        _ => return Err(HostError::new(format!("Unknown Queue member '{name}'"))),
+    })
 }
 
 fn object(args: &[HostValue], index: usize) -> Result<&HostHandle, HostError> {
@@ -212,6 +290,20 @@ impl GameHost<'_> {
 
 impl TeamBinding {
     pub(super) fn get(&self, host: &mut GameHost<'_>, name: &str) -> Result<HostValue, HostError> {
+        if let Self::Plan(reference) = self {
+            let plan = reference.borrow();
+            return Ok(match name {
+                "x" => HostValue::Number(plan.x.into()),
+                "y" => HostValue::Number(plan.y.into()),
+                "rotation" => HostValue::Number(plan.rotation.into()),
+                "block" => GameHost::block_value(&plan.block),
+                "config" => plan.config.as_deref().map_or(HostValue::Null, |value| {
+                    GameHost::packet_value(&host.logic.world, value)
+                }),
+                "removed" => HostValue::Bool(plan.removed),
+                _ => return Err(HostError::new(format!("Unknown BlockPlan field '{name}'"))),
+            });
+        }
         if let Self::Rules(owner, Some(id)) = self {
             let previous = owner.borrow();
             let table = previous.as_ref().unwrap_or(&host.logic.state.rules.teams);
@@ -227,6 +319,13 @@ impl TeamBinding {
         value: HostValue,
     ) -> Result<(), HostError> {
         match self {
+            Self::Plan(reference) => {
+                if name != "removed" {
+                    return Err(HostError::new(format!("Cannot write BlockPlan field '{name}'")));
+                }
+                reference.borrow_mut().removed = bool_value(value)?;
+                Ok(())
+            }
             Self::Rules(owner, Some(id)) => {
                 let mut previous = owner.borrow_mut();
                 let table = previous.as_mut().unwrap_or(&mut host.logic.state.rules.teams);
@@ -294,7 +393,7 @@ impl TeamBinding {
             host.logic.refresh_team_stats();
             return Ok(HostValue::Undefined);
         }
-        let logic = &mut *host.logic;
+        let logic = &mut host.logic;
         let mut previous = owner.borrow_mut();
         let teams = previous.as_mut().unwrap_or(&mut logic.state.teams);
         let rules = &logic.state.rules;
@@ -387,6 +486,27 @@ impl TeamBinding {
             Cores(id) => seq(teams.cores(*id), true, GameHost::building_value, name, args),
             Units(id) => seq(&teams.get_mut(*id).units, false, GameHost::unit_value, name, args),
             Players(id) => seq(&teams.get_mut(*id).players, false, GameHost::player_value, name, args),
+            Plans(id) => plans(&mut teams.data(*id).plans.borrow_mut(), name, args),
+            BuildingTypes(id) => {
+                let index = teams.data(*id).building_index.borrow();
+                let by_type = &index.building_types;
+                Ok(match (name, args) {
+                    ("size", []) => HostValue::Number(by_type.len() as f64),
+                    ("isEmpty", []) => HostValue::Bool(by_type.is_empty()),
+                    ("containsKey", [HostValue::Object(block)]) => {
+                        HostValue::Bool(by_type.contains_key(block.block()?))
+                    }
+                    ("get", [HostValue::Object(block)]) => {
+                        let block = block.block()?;
+                        if by_type.contains_key(block) {
+                            group(owner, Buildings(*id, Some(block.clone())))
+                        } else {
+                            HostValue::Null
+                        }
+                    }
+                    _ => return Err(HostError::new(format!("Unknown buildingTypes member '{name}'"))),
+                })
+            }
             Buildings(id, None) => {
                 seq(&teams.get_mut(*id).buildings(), false, GameHost::building_value, name, args)
             }
@@ -440,6 +560,8 @@ fn data_member(
         ("coreEnemies", []) => group(owner, Enemies(id, data.enemy_owner.handle())),
         ("units", []) => group(owner, Units(id)),
         ("players", []) => group(owner, Players(id)),
+        ("plans", []) => group(owner, Plans(id)),
+        ("buildingTypes", []) => group(owner, BuildingTypes(id)),
         ("buildings", []) => group(owner, Buildings(id, None)),
         ("getBuildings", [HostValue::Object(block)]) => {
             let block = block.block()?;

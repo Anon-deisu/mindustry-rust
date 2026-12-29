@@ -95,67 +95,11 @@ pub fn draw_weather(
     if weather_alpha <= 0.0001 || !draw_weather || !show_weather {
         return;
     }
-    let alpha = weather_alpha * state.opacity * weather.opacity_multiplier;
-    draw.z = Layer::WEATHER;
-    draw.color.a = alpha;
-    match &weather.kind {
-        WeatherKind::Base => {}
-        WeatherKind::Particle(particles) => {
-            let wind = particles.wind(state.intensity, state.wind_vector);
-            if particles.draw_noise {
-                let mut speed = 1.0;
-                let mut scale = 1.0;
-                let mut opacity = 1.0;
-                let mut offset = 0.0;
-                // ParticleWeather's source computes a multiplied `col` but
-                // passes noiseColor unchanged. Keep that observable behavior.
-                for _ in 0..particles.noise_layers {
-                    noise.push(noise_layer(
-                        &format!("sprites/{}.png", particles.noise_path),
-                        noise_texture_size,
-                        particles.noise_color,
-                        particles.noise_scale * scale,
-                        state.opacity * opacity * weather.opacity_multiplier,
-                        speed
-                            * if particles.use_wind_vector {
-                                1.0
-                            } else {
-                                particles.base_speed
-                            },
-                        state.intensity,
-                        wind,
-                        offset,
-                        view,
-                    ));
-                    speed *= particles.noise_layer_speed_m;
-                    opacity *= particles.noise_layer_alpha_m;
-                    scale *= particles.noise_layer_scl_m;
-                    offset += 0.29;
-                }
-            }
-            if particles.draw_particles {
-                draw_particles(
-                    particles,
-                    particles
-                        .region
-                        .as_ref()
-                        .expect("Weather.load runs before drawing"),
-                    state,
-                    wind,
-                    view,
-                    draw,
-                );
-            }
-        }
-        WeatherKind::Rain(rain) => draw_rain(rain, state.intensity, view, draw),
+    for layer in [WeatherDrawLayer::Over, WeatherDrawLayer::Under] {
+        draw_weather_layer(
+            weather, state, world, view, weather_alpha, noise_texture_size, layer, draw, noise,
+        );
     }
-    draw.reset();
-    draw.z = Layer::DEBRIS;
-    draw.color.a = alpha;
-    if let WeatherKind::Rain(rain) = &weather.kind {
-        draw_splashes(rain, state, world, view, draw);
-    }
-    draw.reset();
 }
 
 pub fn draw_weather_layer(
@@ -180,12 +124,30 @@ pub fn draw_weather_layer(
                 WeatherKind::Particle(particles) => {
                     let wind = particles.wind(state.intensity, state.wind_vector);
                     if particles.draw_noise {
-                        let mut speed = 1.0; let mut scale = 1.0; let mut opacity = 1.0; let mut offset = 0.0;
+                        let texture = particles.noise.get_or_init(|| particles.noise_asset());
+                        let mut speed = 1.0;
+                        let mut scale = 1.0;
+                        let mut opacity = 1.0;
+                        let mut offset = 0.0;
+                        // ParticleWeather multiplies a temporary color, but
+                        // passes noiseColor itself to every drawNoise call.
                         for _ in 0..particles.noise_layers {
-                            noise.push(noise_layer(&format!("sprites/{}.png", particles.noise_path), noise_texture_size, particles.noise_color,
-                                particles.noise_scale * scale, state.opacity * opacity * weather.opacity_multiplier,
-                                speed * if particles.use_wind_vector { 1.0 } else { particles.base_speed }, state.intensity, wind, offset, view));
-                            speed *= particles.noise_layer_speed_m; opacity *= particles.noise_layer_alpha_m; scale *= particles.noise_layer_scl_m; offset += 0.29;
+                            noise.push(noise_layer(
+                                texture,
+                                noise_texture_size,
+                                particles.noise_color,
+                                particles.noise_scale * scale,
+                                state.opacity * opacity * weather.opacity_multiplier,
+                                speed * if particles.use_wind_vector { 1.0 } else { particles.base_speed },
+                                state.intensity,
+                                wind,
+                                offset,
+                                view,
+                            ));
+                            speed *= particles.noise_layer_speed_m;
+                            opacity *= particles.noise_layer_alpha_m;
+                            scale *= particles.noise_layer_scl_m;
+                            offset += 0.29;
                         }
                     }
                     if particles.draw_particles {

@@ -1,16 +1,18 @@
 // Source: core/src/mindustry/ui/dialogs/CustomRulesDialog.java (weatherDialog)
+use super::custom_rules_dialog::fields::RuleFields;
 use crate::ui::{
-    Bundle, Styles, UiInput,
-    element::{Bounds, WHITE},
+    Bundle, Styles, UiAction, UiInput,
+    element::{Bounds, TextMetrics, WHITE},
     fonts::icon_code,
+    menu_builder::MenuAssetSource,
 };
 use crate::{
     ContentId,
-    arc::math::Rand,
+    arc::{math::Rand, scene::ui::text_field::TextFieldStyle, util::strings},
     graphics::draw::{DrawList, FontKind, align},
     type_::{Weather, weather::WeatherEntry},
 };
-use std::collections::BTreeMap;
+use std::io;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Field {
@@ -62,8 +64,7 @@ pub struct WeatherDialog {
     scroll: f32,
     pointer: [f32; 2],
     pressed: Option<Hit>,
-    focused: Option<(usize, Field)>,
-    buffers: BTreeMap<(usize, Field), String>,
+    editors: RuleFields<(usize, Field)>,
 }
 impl Default for WeatherDialog {
     fn default() -> Self {
@@ -76,8 +77,7 @@ impl Default for WeatherDialog {
             scroll: 0.0,
             pointer: [0.0; 2],
             pressed: None,
-            focused: None,
-            buffers: BTreeMap::new(),
+            editors: RuleFields::new(),
         }
     }
 }
@@ -90,15 +90,30 @@ impl WeatherDialog {
     }
     fn rebuild(&mut self, entries: &mut Vec<WeatherEntry>) {
         entries.retain(|entry| entry.weather.is_some());
-        self.buffers.clear();
-        self.focused = None;
+        self.pressed = None;
+        self.editors = RuleFields::new();
         for (index, entry) in entries.iter().enumerate() {
             for field in Field::ALL {
-                let value = field.get(entry);
-                self.buffers.insert(
+                self.editors.add_validated(
                     (index, field),
-                    crate::arc::util::strings::auto_fixed(value, 2),
+                    strings::auto_fixed(field.get(entry), 2),
+                    |text| strings::parse_float(text, f32::NEG_INFINITY) >= 0.0,
                 );
+            }
+        }
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        if self.shown && !self.adding { self.editors.focused_id() } else { None }
+    }
+    pub fn cancel_native_repeat(&mut self, id: u64) {
+        self.editors.cancel_native_repeat(id);
+    }
+    fn layout_fields(&mut self, entries: &[WeatherEntry]) {
+        self.editors.begin_layout();
+        for (index, entry) in entries.iter().enumerate() {
+            for field in Field::ALL {
+                let bounds = self.field(index, field);
+                self.editors.place((index, field), bounds, entry.always, self.scale);
             }
         }
     }
@@ -217,36 +232,43 @@ impl WeatherDialog {
         }
         None
     }
-    fn edit(&mut self, entries: &mut [WeatherEntry]) {
-        let (index, field) = self.focused.unwrap();
-        let value = crate::arc::util::strings::parse_float(
-            &self.buffers[&(index, field)],
-            f32::NEG_INFINITY,
-        );
-        field.set(&mut entries[index], value);
-    }
     pub fn input(
         &mut self,
         event: UiInput,
         entries: &mut Vec<WeatherEntry>,
         weather: &[Weather],
         random: &mut Rand,
-    ) -> bool {
+        metrics: &impl TextMetrics,
+        actions: &mut Vec<UiAction>,
+    ) -> io::Result<bool> {
+        if let UiInput::PointerMoved { x, y } = event {
+            self.pointer = [x, y];
+        }
+        if matches!(event, UiInput::PointerDown) {
+            self.pressed = self.hit(entries, weather);
+        }
+        if !self.adding {
+            if self.editors.needs_layout(&event) {
+                self.layout_fields(entries);
+            }
+            let target = match self.pressed {
+                Some(Hit::Field(index, field)) => Some((index, field)),
+                _ => None,
+            };
+            if let Some(((index, field), text)) = self.editors.input(
+                &event, self.pointer, target, metrics, actions,
+            )? {
+                field.set(&mut entries[index], strings::parse_float(&text, f32::NEG_INFINITY));
+                return Ok(true);
+            }
+        }
         match event {
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => {
                 if self.adding {
                     self.adding = false;
                 } else {
                     self.shown = false;
                 }
-            }
-            UiInput::PointerDown => {
-                self.pressed = self.hit(entries, weather);
-                self.focused = match self.pressed {
-                    Some(Hit::Field(index, field)) => Some((index, field)),
-                    _ => None,
-                };
             }
             UiInput::PointerUp => {
                 let pressed = self.pressed.take();
@@ -269,33 +291,20 @@ impl WeatherDialog {
                             ));
                             self.adding = false;
                             self.rebuild(entries);
-                            return true;
+                            return Ok(true);
                         }
                         Some(Hit::Delete(index)) => {
                             entries.remove(index);
                             self.rebuild(entries);
-                            return true;
+                            return Ok(true);
                         }
                         Some(Hit::Always(index)) => {
                             entries[index].always = !entries[index].always;
-                            return true;
+                            return Ok(true);
                         }
                         _ => {}
                     }
                 }
-            }
-            UiInput::Text(text) if self.focused.is_some() => {
-                self.buffers
-                    .get_mut(&self.focused.unwrap())
-                    .unwrap()
-                    .extend(text.chars().filter(|c| !c.is_control()));
-                self.edit(entries);
-                return true;
-            }
-            UiInput::KeyBackspace if self.focused.is_some() => {
-                self.buffers.get_mut(&self.focused.unwrap()).unwrap().pop();
-                self.edit(entries);
-                return true;
             }
             UiInput::Scroll { amount } if !self.adding => {
                 let height = entries.len().div_ceil(self.columns()) as f32 * 198.0 * self.scale;
@@ -304,16 +313,21 @@ impl WeatherDialog {
             }
             _ => {}
         }
-        false
+        Ok(false)
     }
     pub fn draw(
-        &self,
+        &mut self,
         list: &mut DrawList,
         entries: &[WeatherEntry],
         weather: &[Weather],
         bundle: &Bundle,
         styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+        mobile: bool,
     ) {
+        self.layout_fields(entries);
+        let style = TextFieldStyle::from_style(styles.get("defaultField"), assets, self.scale);
         styles
             .get("defaultDialog")
             .drawable("stageBackground")
@@ -379,32 +393,7 @@ impl WeatherDialog {
             );
             for field in Field::ALL {
                 let b = self.field(index, field);
-                let text = &self.buffers[&(index, field)];
-                let valid = crate::arc::util::strings::parse_float(text, f32::NEG_INFINITY) >= 0.0;
-                styles
-                    .get("defaultField")
-                    .drawable(if entry.always {
-                        "disabledBackground"
-                    } else if valid {
-                        "background"
-                    } else {
-                        "invalidBackground"
-                    })
-                    .unwrap()
-                    .draw(list, b, self.scale, 1.0);
-                list.color = if entry.always {
-                    crate::arc::graphics::Color::GRAY
-                } else {
-                    WHITE
-                };
-                list.text(
-                    text,
-                    [b.x + 4.0 * self.scale, b.y + 20.0 * self.scale],
-                    self.scale,
-                    0.0,
-                    align::LEFT,
-                    FontKind::Default,
-                );
+                self.editors.draw((index, field), list, &style, metrics, mobile, None);
                 if field as usize % 2 == 0 {
                     list.color = WHITE;
                     list.text(

@@ -75,12 +75,12 @@ impl EnergyFieldWorld for UnitAbilityContext<'_, '_, '_> {
             }
         }
         if hit_buildings && target_ground {
-            for id in self
+            for reference in self
                 .world
                 .block_indexer
                 .all_buildings(self.world, x, y, range)
             {
-                let building = &self.world.buildings[&id];
+                let building = reference.placed(&self.world.buildings);
                 let block = self.world.resolve_block(&building.block);
                 if (building.team != crate::game::team::DERELICT
                     || self.frame.state.rules.core_capture)

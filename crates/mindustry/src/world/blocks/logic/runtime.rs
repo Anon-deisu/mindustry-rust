@@ -22,7 +22,7 @@ use crate::world::blocks::payloads::PayloadExtraState;
 use crate::{
     ContentId, EntityId, TeamId,
     content::ContentRegistry,
-    core::{World, runtime_context::UnitFrameContext},
+    core::{World, logic::ScriptFrame, runtime_context::UnitFrameContext},
     ctype::{ContentRef, ContentType},
     entities::unit_world::UnitWorld,
     game::{GameState, Rules, Team},
@@ -76,9 +76,8 @@ pub struct LogicRuntime {
     pub rules: Rules,
     pub delta: f32,
     pub unit_timeouts: HashMap<EntityId, f32>,
-    /// During the unit and payload passes this slot owns Logic.weather. A
-    /// carried world processor reads and mutates that same weather group.
-    pub(crate) payload_weather: crate::entities::WeatherWorld,
+    /// The enclosing unit/payload pass lends its script frame to carried processors.
+    pub(crate) payload_scripts: crate::core::logic::PayloadScriptFrame,
     pub displays: Vec<EntityId>,
     /// Client presentation state written by privileged cutscene instructions.
     pub cutscene: LogicCutsceneState,
@@ -154,7 +153,7 @@ impl Default for LogicRuntime {
             rules: Rules::default(),
             delta: 1.0,
             unit_timeouts: HashMap::new(),
-            payload_weather: Default::default(),
+            payload_scripts: Default::default(),
             displays: Vec::new(),
             cutscene: LogicCutsceneState::default(),
             audio: None,
@@ -194,7 +193,7 @@ impl LogicRuntime {
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut crate::entities::CombatWorld,
-        weather: &mut crate::entities::WeatherWorld,
+        scripts: ScriptFrame<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
     ) -> Result<Option<crate::logic::LExecutor>, crate::logic::LogicError> {
@@ -218,7 +217,7 @@ impl LogicRuntime {
                 runtime: &mut runtime,
                 globals: &globals,
                 current: None,
-                weather,
+                scripts,
             };
             filter.apply(&globals, &mut host, delta)
         };
@@ -513,8 +512,8 @@ impl LogicRuntime {
     ) {
         self.registry = registry.clone();
         if let Some(units) = units {
-            // Base content publishes names before UnitTypes.load. Withdraw only
-            // provisional unit bindings, never a same-named sensor or block.
+            // Mods can mark a previously public unit internal. Withdraw only
+            // its old binding, never a same-named sensor or block.
             for unit in units.unit_types.values().filter(|unit| unit.internal) {
                 let symbol = format!("@{}", unit.name);
                 let value = LogicObject::Content {
@@ -533,7 +532,7 @@ impl LogicRuntime {
         }
         self.globals
             .register_content(registry, blocks, items, liquids, |kind, id| match kind {
-                ContentType::Unit => units.is_none_or(|units| !units.unit_type(id).internal),
+                ContentType::Unit => !registry.unit_internal(id),
                 ContentType::Block => blocks[id as usize].legacy.is_none(),
                 _ => true,
             });
@@ -633,7 +632,7 @@ impl LogicRuntime {
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut crate::entities::CombatWorld,
-        weather: &mut crate::entities::WeatherWorld,
+        mut scripts: ScriptFrame<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
     ) -> Result<(), LogicExecutionError> {
@@ -647,7 +646,7 @@ impl LogicRuntime {
         self.begin_update(world, units, frame.state);
         let ids: Vec<_> = self.states.keys().copied().collect();
         for id in ids {
-            self.update_one(world, units, combat, weather, frame, id, delta)?;
+            self.update_one(world, units, combat, scripts.reborrow(), frame, id, delta)?;
         }
         Ok(())
     }
@@ -656,7 +655,7 @@ impl LogicRuntime {
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut crate::entities::CombatWorld,
-        weather: &mut crate::entities::WeatherWorld,
+        scripts: ScriptFrame<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
         id: EntityId,
         delta: f32,
@@ -686,7 +685,7 @@ impl LogicRuntime {
         };
         let building_reference = world.buildings[&id].object_ref();
         let result = self.run_processor(
-            world, units, combat, weather, frame, &building_reference, &mut processor, delta,
+            world, units, combat, scripts, frame, &building_reference, &mut processor, delta,
         );
         if world
             .buildings
@@ -725,12 +724,12 @@ impl LogicRuntime {
             unreachable!()
         };
         let mut runtime = std::mem::take(&mut world.processors);
-        let mut weather = std::mem::take(&mut runtime.payload_weather);
+        let mut scripts = std::mem::take(&mut runtime.payload_scripts);
         runtime.delta = delta;
         let result = runtime.run_processor(
-            world, units, combat, &mut weather, frame, receiver, processor, delta,
+            world, units, combat, scripts.borrow(), frame, receiver, processor, delta,
         );
-        runtime.payload_weather = weather;
+        runtime.payload_scripts = scripts;
         world.processors = runtime;
         world
             .building_ref_parts_mut(units)
@@ -745,7 +744,7 @@ impl LogicRuntime {
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut crate::entities::CombatWorld,
-        weather: &mut crate::entities::WeatherWorld,
+        scripts: ScriptFrame<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
         building_reference: &BuildingRef,
         processor: &mut LogicBuild,
@@ -796,7 +795,7 @@ impl LogicRuntime {
             runtime: self,
             globals: &globals,
             current: Some(current),
-            weather,
+            scripts,
         };
         // Definition and Building borrows end before running any instruction.
         // The post-instruction edelta reads the same original Building object.
@@ -903,8 +902,7 @@ pub struct WorldLogicHost<'a, 'frame, 'services> {
     pub runtime: &'a mut LogicRuntime,
     pub globals: &'a GlobalVars,
     pub current: Option<ProcessorView>,
-    /// Processors, filters and objective scripts all use Logic's weather group.
-    pub weather: &'a mut crate::entities::WeatherWorld,
+    pub scripts: ScriptFrame<'a>,
 }
 
 /// Applies the authoritative body of `LExecutor.logicExplosion` at the
@@ -1278,24 +1276,28 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         let x = x.borrow().numf_world() + self.world.rng.range(0.01);
         let y = y.borrow().numf_world() + self.world.rng.range(0.01);
         let rotation = rotation.borrow().numf();
-        let mut context = crate::entities::unit_creation::UnitCreateContext {
-            world: self.world,
-            frame: self.frame,
-        };
-        let reference = self
-            .units
-            .spawn_ref(id, team, x, y, rotation, &mut context)?;
-        if effect.borrow().bool() {
-            crate::ai::WaveSpawner::spawn_effect(
-                self.units,
-                self.combat,
-                &reference,
-                &mut context,
-            )?;
-        } else {
-            crate::ai::WaveSpawner::fire_unit_spawn(self.units, &reference, &mut context)?;
-        }
-        Ok(Some(LogicObject::Unit(reference)))
+        std::mem::swap(&mut self.world.processors, self.runtime);
+        let result = (|| -> std::io::Result<_> {
+            let mut context = crate::entities::unit_creation::UnitCreateContext {
+                world: self.world,
+                frame: self.frame,
+            };
+            let reference = self
+                .units
+                .spawn_ref(id, team, x, y, rotation, &mut context)?;
+            if effect.borrow().bool() {
+                crate::ai::WaveSpawner::spawn_effect(
+                    self.units, self.combat, &mut self.scripts, &reference, &mut context,
+                )?;
+            } else {
+                crate::ai::WaveSpawner::fire_unit_spawn(
+                    self.units, self.combat, &mut self.scripts, &reference, &mut context,
+                )?;
+            }
+            Ok(Some(LogicObject::Unit(reference)))
+        })();
+        std::mem::swap(&mut self.world.processors, self.runtime);
+        result.map_err(Into::into)
     }
     fn weather_sense(
         &mut self,
@@ -1306,7 +1308,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             Some(LogicObject::Content { kind, id })
                 if *kind == ContentType::Weather as u8 && *id >= 0 =>
             {
-                self.weather.is_active(*id)
+                self.scripts.weather.is_active(*id)
             }
             _ => false,
         };
@@ -1324,7 +1326,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             return Ok(());
         }
         let enabled = state.borrow().bool();
-        if let Some(instance) = self.weather.instance_mut(id) {
+        if let Some(instance) = self.scripts.weather.instance_mut(id) {
             if enabled || instance.life > WeatherState::FADE_TIME {
                 instance.life = WeatherState::FADE_TIME;
             }
@@ -1340,7 +1342,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 wind.x,
                 wind.y,
                 || {
-                    self.weather
+                    self.scripts.weather
                         .create_weather(self.world, id, 1.0, duration, wind);
                     Ok(())
                 },
@@ -2259,6 +2261,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 self.units,
                 &self.frame.state.rules,
                 crate::ai::WaveFrame {
+                    scripts: self.scripts.reborrow(),
                     combat: self.combat,
                     paths: self.frame.paths,
                     fog: self.frame.fog,
@@ -2302,6 +2305,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     self.world,
                     self.units,
                     self.combat,
+                    self.scripts.reborrow(),
                     self.frame,
                 )?;
             }
@@ -4103,7 +4107,12 @@ mod tests {
             &mut logic.world,
             &mut logic.units,
             &mut logic.combat,
-            &mut logic.weather,
+            crate::core::logic::ScriptFrame {
+                weather: &mut logic.weather,
+                time: &logic.time,
+                events: &mut logic.events,
+                mouse_world: logic.script_mouse_world,
+            },
             &mut frame,
             1.0,
         )

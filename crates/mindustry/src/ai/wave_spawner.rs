@@ -69,8 +69,6 @@ pub fn core_command_position(
 pub struct WaveSpawner {
     spawns: Vec<TilePosition>,
     spawning: bool,
-    /// Script callbacks collected while a processor or a spawn group owns the frame.
-    pub events: Vec<super::WaveSpawnEvent>,
 }
 
 #[derive(Clone, Copy, Debug)]

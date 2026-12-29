@@ -506,15 +506,6 @@ impl RegenContext for LeafRuntimeContext<'_, '_, '_, '_> {
                 Some(building),
                 |_| true,
             )
-            .into_iter()
-            .map(|id| {
-                if id == building.id {
-                    building.object_ref()
-                } else {
-                    self.core.world.buildings[&id].object_ref()
-                }
-            })
-            .collect()
     }
     fn target(&self, reference: &BuildingRef, source: &Building) -> RegenTarget {
         let building =

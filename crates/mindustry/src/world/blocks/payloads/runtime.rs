@@ -265,9 +265,8 @@ impl PayloadRuntime {
         }
     }
 
-    /// UnitBlock subclasses use their concrete shouldConsume override for
-    /// ambient loops. Falling back to Building.should_consume() keeps a unit
-    /// factory audible while it has no plan or is already carrying a payload.
+    /// BuildingComp.shouldAmbientSound delegates to the concrete shouldConsume,
+    /// including loaders and constructors given an ambient loop by a mod.
     pub fn ambient_volume(
         &self,
         world: &World,
@@ -275,10 +274,6 @@ impl PayloadRuntime {
         units: &UnitWorld,
         game: &GameState,
     ) -> Option<f32> {
-        let definition = self.definitions.get(&building.block.object_id())?.borrow();
-        let PayloadDefinition::Units(_) = &*definition else {
-            return None;
-        };
         let state = self.states.get(&building.id)?;
         Some(if self.payload_should_consume(world, building, state, units, game) {
             world.resolve_block(&building.block).ambient_sound_volume * building.efficiency

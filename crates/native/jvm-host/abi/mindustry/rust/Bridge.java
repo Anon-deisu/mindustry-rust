@@ -52,7 +52,11 @@ public final class Bridge {
         Vars.serverCacheFile = Vars.dataDirectory.child("server_list.json");
         Vars.mods = new Mods(loader);
         Vars.content = new mindustry.core.ContentLoader();
+        Vars.state = new mindustry.core.GameState();
+        Vars.world = new mindustry.core.World();
+        Vars.player = null;
         Vars.netServer = null;
+        Vars.netClient = null;
         ServerControl.instance = null;
     }
 
@@ -85,7 +89,10 @@ public final class Bridge {
 
     public void seed(CommandHandler handler, String[] metadata, boolean client) {
         handler.seed(metadata);
-        if (client && Vars.netServer == null) Vars.netServer = new NetServer(handler);
+        if (client && Vars.netServer == null) {
+            Vars.netServer = new NetServer(handler);
+            if (!Vars.headless) Vars.netClient = new mindustry.core.NetClient();
+        }
     }
 
     public void init(Mod mod, CommandHandler handler) {
@@ -105,6 +112,8 @@ public final class Bridge {
     public static native void remove(boolean client, String text);
     public static native void prefix(boolean client, String prefix);
     public static native void sendMessage(String text);
+    public static native void packetChanged(boolean server, boolean binary, String type, arc.struct.Seq<?> handlers);
+    public static native void packet(NetConnection target, boolean server, boolean reliable, String type, String text, byte[] bytes);
     public static native void chat(Object target, Player from, String text, String raw, boolean format);
     public static native void announce(NetConnection target, String text);
     public static native void infoMessage(NetConnection target, String text);
@@ -120,4 +129,6 @@ public final class Bridge {
     public static native void fire(Object type, Object event);
     public static native void clearEvents();
     public static native void declareContent(Object content);
+    public static native mindustry.world.Tile tile(int x, int y);
+    public static native boolean worldQuery(int kind, int x, int y);
 }

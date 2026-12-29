@@ -6,6 +6,7 @@ use super::*;
 pub(super) struct BusState {
     pub(super) id: i32,
     pub(super) valid: bool,
+    pub(super) filter: Arc<FilterControl>,
     pub(super) policy: SourcePolicy,
     pub(super) instances: Vec<VoiceInfo>,
     current: i32,
@@ -20,6 +21,7 @@ impl BusState {
         Self {
             id: 0,
             valid,
+            filter: Arc::new(FilterControl::new()),
             policy: SourcePolicy::default(),
             instances: Vec::new(),
             current: 0,
@@ -30,7 +32,7 @@ impl BusState {
         }
     }
 
-    fn current(&self) -> Option<&VoiceInfo> {
+    pub(super) fn current(&self) -> Option<&VoiceInfo> {
         self.instances.last().filter(|v| v.id == self.current)
     }
 }
@@ -94,6 +96,11 @@ impl NativeMixer {
         let state = &mut self.buses[bus.0];
         state.current = info.id;
         state.instances.push(info);
+        // A replay creates a fresh native filter instance. Its default
+        // wet value is one until setupFilters explicitly sets it to zero.
+        if state.filter.installed() {
+            self.output.as_ref().unwrap().wet(&state.filter, 1.0, 0.0);
+        }
         state.volume = if volume < 0.0 { 1.0 } else { volume };
         state.pitch = if pitch <= 0.0 { 1.0 } else { pitch };
         state.pan = pan;
@@ -154,11 +161,11 @@ impl NativeMixer {
             let state = &mut self.buses[bus.0];
             let voice = state.instances.iter_mut().find(|v| v.id == id).unwrap();
             if voice.paused() != paused {
-                voice.pause(paused);
+                voice.pause(paused, self.output.as_ref().unwrap().frame());
                 self.apply_bus(bus);
             }
         } else if let Some(voice) = self.voices.get_mut(&id) {
-            voice.info.pause(paused);
+            voice.info.pause(paused, self.output.as_ref().unwrap().frame());
             voice.apply_mix(&self.buses);
         }
     }
@@ -166,11 +173,13 @@ impl NativeMixer {
     /// Audio's application listener applies Soloud.pauseAll on mobile.
     #[cfg(any(target_os = "android", target_os = "ios"))]
     pub(crate) fn pause_all(&mut self, paused: bool) {
+        let Some(output) = &self.output else { return };
+        let frame = output.frame();
         for bus in self.buses.iter_mut().flat_map(|b| &mut b.instances) {
-            bus.pause(paused);
+            bus.pause(paused, frame);
         }
         for voice in self.voices.values_mut() {
-            voice.info.pause(paused);
+            voice.info.pause(paused, frame);
             voice.apply_mix(&self.buses);
         }
     }
@@ -251,6 +260,7 @@ impl NativeMixer {
         }
         let looping = Arc::new(AtomicBool::new(looping));
         let pan_control = Arc::new(PanControl::new(pan));
+        let filter = bus.map(|bus| Arc::clone(&self.buses[bus.0].filter));
         let samples: Box<dyn Source<Item = f32> + Send> = match source {
             MapAudioSource::Sound(id) => {
                 if !self.sounds[&id].valid() {
@@ -272,7 +282,7 @@ impl NativeMixer {
                 Box::new(SoundSamples::new(
                     samples,
                     Arc::clone(&pan_control),
-                    (bus == Some(self.routes.sound)).then(|| Arc::clone(&self.filter)),
+                    filter,
                 ))
             }
             MapAudioSource::Music(id) => {
@@ -284,6 +294,7 @@ impl NativeMixer {
                     media.clone(),
                     Arc::clone(&looping),
                     Arc::clone(&pan_control),
+                    filter,
                 ))
             }
         };
@@ -295,7 +306,7 @@ impl NativeMixer {
             info,
             source,
             bus,
-            sink: Sink::try_new(&self.output.as_ref().unwrap().1)
+            sink: Sink::try_new(&self.output.as_ref().unwrap().handle)
                 .expect("audio output mixer disconnected"),
             looping,
             pan_control,

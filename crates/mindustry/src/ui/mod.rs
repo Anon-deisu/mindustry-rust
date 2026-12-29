@@ -48,6 +48,7 @@ pub enum UiAction {
     Quit,
     Discord,
     ModContentError,
+    ShowInfo(String),
     Custom(u64),
     Trigger(crate::game::event_type::Trigger),
     OpenUri(String),
@@ -1128,7 +1129,6 @@ impl Ui {
         self.custom.play.mobile = self.menu.platform.mobile;
         self.custom.list.mobile = self.menu.platform.mobile;
         self.editor_maps.list.mobile = self.menu.platform.mobile;
-        self.custom.play.mobile = self.menu.platform.mobile;
         self.custom.resize(width, height, scale);
         self.editor.mobile = self.menu.platform.mobile;
         self.editor.resize(width, height, scale);
@@ -1383,21 +1383,19 @@ impl Ui {
                 }
                 return Ok(response.actions);
             }
-            self.game_rules
-                .input(event, rules, &logic.state.rules, &self.bundle);
+            let mut actions = self.game_rules
+                .input(event, rules, &logic.state.rules, &self.bundle, metrics)?;
             self.game_rules.open_content_child(rules, logic);
             if let Some(id) = self.game_rules.take_planet_choice() {
-                return Ok(vec![UiAction::RulesPlanet(id)]);
+                actions.push(UiAction::RulesPlanet(id));
             }
             if !self.game_rules.shown {
-                return Ok(vec![UiAction::ApplyGameRules]);
+                actions.push(UiAction::ApplyGameRules);
             }
-            return Ok(self
-                .game_rules
-                .take_clipboard_command()
-                .map(UiAction::RulesClipboard)
-                .into_iter()
-                .collect());
+            if let Some(command) = self.game_rules.take_clipboard_command() {
+                actions.push(UiAction::RulesClipboard(command));
+            }
+            return Ok(actions);
         }
         if self.custom.play.custom_rules.has_content_child() {
             let response = self
@@ -1581,7 +1579,7 @@ impl Ui {
         objective_texts: &[String],
         player: &fragments::hud_fragment::HudPlayerDisplay<'_>,
         metrics: &impl element::TextMetrics,
-        atlas: &impl crate::graphics::draw::RegionSource,
+        atlas: &impl menu_builder::MenuAssetSource,
     ) {
         self.hud
             .draw(list, logic, &self.bundle, objective_texts, player, metrics, atlas);
@@ -1772,6 +1770,9 @@ impl Ui {
         if self.custom.list.shown {
             self.custom.list.act(delta_seconds);
         }
+        if self.custom.play.shown {
+            self.custom.play.act(delta_seconds);
+        }
         if self.editor_maps.list.shown {
             self.editor_maps.list.act(delta_seconds);
         }
@@ -1791,7 +1792,7 @@ impl Ui {
         self.campaign_complete.update(delta_seconds);
         self.research_dialog.update(delta_seconds);
         self.loading.update(delta_seconds);
-        self.logic_dialog.update(delta_seconds * 60.0);
+        self.logic_dialog.update(delta_ticks);
         self.chat.update(delta_seconds * 60.0);
         self.pending_actions.extend(
             self.join
@@ -2254,6 +2255,9 @@ impl Ui {
                 self.game_rules_value.as_ref().unwrap(),
                 &self.bundle,
                 &self.styles,
+                metrics,
+                assets,
+                self.menu.platform.mobile,
             );
         }
         if self.settings.shown {
@@ -2277,9 +2281,6 @@ impl Ui {
         }
         if self.bans.shown {
             self.bans.draw(list, &self.bundle, &self.styles);
-        }
-        if self.players.shown {
-            self.players.draw(list, &self.bundle, &self.styles);
         }
         if self.traces.shown {
             self.traces.draw(list, &self.bundle, &self.styles);

@@ -224,6 +224,58 @@ var Call;
         toString() { return "[" + this.items.join(", ") + "]"; }
     }, false);
     global.Seq = Seq;
+    // Source: core/src/mindustry/entities/comp/PosComp.java
+    function bindPosition(target, native) {
+        for (const method of ["getX", "getY", "tileX", "tileY", "tileOn", "buildOn", "blockOn", "floorOn", "onSolid"]) {
+            Object.defineProperty(target, method, {value: () => global.__hostCall(native, method)});
+        }
+        for (const method of ["set", "trns"]) {
+            Object.defineProperty(target, method, {value(x, y) {
+                if (arguments.length === 1) {
+                    const point = x;
+                    if (point[Symbol.toStringTag] === "mindustry.world.Tile") {
+                        x = point.drawx();
+                        y = point.drawy();
+                    } else if (nativeObjects.has(point) && point[Symbol.toStringTag] === "arc.math.geom.Vec2"
+                            || !nativeObjects.has(point) && typeof point.getX !== "function") {
+                        x = point.x;
+                        y = point.y;
+                    } else {
+                        x = point.getX();
+                        y = point.getY();
+                    }
+                }
+                return global.__hostCall(native, method, x, y);
+            }});
+        }
+    }
+    // Source: core/src/mindustry/entities/comp/TimerComp.java, arc/util/Interval.java
+    function bindTimer(target, native) {
+        const call = (method, ...args) => global.__hostCall(native, method, ...args);
+        // Rhino exposes the public Interval field and timer(index, interval)
+        // under the same name. Both use the allocation's original slots.
+        const timer = (...args) => args.length === 0 ? timer : call("timer", ...args);
+        timer.get = (...args) => args.length === 1
+            ? call("__timerGet", 0, args[0]) : call("__timerGet", ...args);
+        timer.check = (index, interval) => call("__timerCheck", index, interval);
+        timer.reset = (index, interval) => call("__timerReset", index, interval);
+        timer.clear = () => call("__timerClear");
+        timer.getTime = index => call("__timerGetTime", index);
+        let times;
+        timer.getTimes = () => times ??= new Proxy(new Array(call("__timerLength")).fill(0), {
+            get(array, key, receiver) {
+                if (typeof key === "string" && /^-?[0-9]+$/.test(key)) return call("__timerSlot", Number(key));
+                return Reflect.get(array, key, receiver);
+            },
+            set(array, key, value) {
+                if (typeof key !== "string" || !/^-?[0-9]+$/.test(key)) return false;
+                call("__timerSlot", Number(key), value);
+                return true;
+            }
+        });
+        Object.defineProperty(target, "timer", {value: timer});
+    }
+
     // Source: core/src/mindustry/entities/EntityGroup.java
     // One scratch result per native group, even if the JS receiver is collected.
     const groupIntersections = new Map();
@@ -448,7 +500,7 @@ var Call;
                 this._tint = null;
                 this._glyph = null;
                 this.region = null;
-                if (region !== null) this.setRegion(copy ? region.getRegion() : region);
+                if (arguments.length !== 0) this.setRegion(copy ? region.getRegion() : region);
             }
             getRegion() { return this.region; }
             setRegion(region) {
@@ -508,9 +560,11 @@ var Call;
         }
         textureIconsLoaded = true;
     }
+    let glyphNames;
     function loadIconCodes() {
         if (own(Icon, "icons")) return;
         const codes = global.__hostRoot("__iconCodes");
+        glyphNames = codes.map(entry => entry[0]);
         Icon.icons = new IconMap();
         Iconc.codes = new IconMap();
         Iconc.codeToName = new IconMap();
@@ -522,15 +576,13 @@ var Call;
             Icon[name] = Icon[name + "Small"] = null;
         }
     }
-    let iconsLoaded = false;
-    function loadIcons() {
-        if (iconsLoaded) return;
+    // UI.loadSync populates the same Icon.icons map that early scripts
+    // can already hold. The generated list is independent of Iconc.codes.
+    global.__loadUiIcons = Icon.load = function () {
+        loadIconCodes();
         const atlas = global.Core.atlas;
-        // Icon.load runs at UI.loadSync, after mods.loadScripts. The native
-        // renderer publishes both glyph sizes in the shared client atlas.
-        if (atlas === null || !atlas.has("font-icon-" + Iconc.codes.keys().next().value)) return;
-        for (const name of Iconc.codes.keys()) {
-            for (const field of [name, name + "Small"]) {
+        for (const name of glyphNames) {
+            for (const field of [name + "Small", name]) {
                 const region = atlas.find("font-icon-" + field);
                 const drawable = new TextureRegionDrawable(region);
                 drawable._glyph = {name: field, width: region.width, height: region.height};
@@ -538,11 +590,11 @@ var Call;
                 drawable.setMinWidth(size);
                 drawable.setMinHeight(size);
                 Icon[field] = drawable;
-                Icon.icons.set(field, drawable);
             }
+            Icon.icons.set(name, Icon[name]);
+            Icon.icons.set(name + "Small", Icon[name + "Small"]);
         }
-        iconsLoaded = true;
-    }
+    };
     let errorDrawable;
     function uiIcon(name, def) {
         const icons = global.Icon.icons;
@@ -554,10 +606,7 @@ var Call;
         const name = cls.__hostClass.name.split(".").pop();
         global[name] = packages.mindustry.gen[name] = new Proxy(cls, {
             get(target, property, receiver) {
-                if (property !== "prototype" && property !== "__hostClass") {
-                    loadIconCodes();
-                    if (target === Icon) loadIcons();
-                }
+                if (property !== "prototype" && property !== "__hostClass") loadIconCodes();
                 if (target === Iconc && !textureIconsLoaded && typeof property === "string"
                     && !Reflect.has(target, property)) loadTextureIcons();
                 return Reflect.get(target, property, receiver);
@@ -837,19 +886,47 @@ var Call;
         if (Array.isArray(value)) return [arrayClasses.get(value) || "Object[]", value.map(encodeLogicData)];
         return value;
     }
+    const BlockPlan = installClass("mindustry.game.Teams.BlockPlan", function (x, y, rotation, block, config) {
+        return global.__hostCall(global.__hostRoot("BlockPlan"), "new", x, y, rotation, block, encodeLogicData(config));
+    }, false);
+    global.Teams = packages.mindustry.game.Teams;
+    const GameState = global.GameState = packagePath(["mindustry", "core", "GameState"]);
+    Object.defineProperty(GameState, "State", {get: () => global.__hostRoot("GameState.State")});
     global.__dispatchLogicData = function (player, channel, raw) {
         const handlers = logicDataHandlers.get(channel);
         if (handlers === undefined) return;
         const value = decodeLogicData(raw);
         for (const handler of handlers) consume(handler, player, value);
     };
-    global.__dispatchCustomPacket = function (player, type, binary, contents) {
-        const handlers = (player === null ? clientPacketHandlers : serverPacketHandlers)[+binary].get(type);
-        if (handlers === undefined) return;
-        for (const handler of handlers) {
-            if (player === null) consume(handler, contents);
-            else consume(handler, player, contents);
+    function packetHandlers(native, binary, type) {
+        const handlers = new Seq();
+        const ids = new Map();
+        const changed = () => {
+            for (const [handler, id] of ids) {
+                if (!handlers.items.includes(handler)) {
+                    ids.delete(handler);
+                    global.__releaseHostCallback(id);
+                }
+            }
+            const callbacks = handlers.items.map(handler => {
+                if (!ids.has(handler)) ids.set(handler, global.__registerHostCallback(handler, "get"));
+                return ids.get(handler);
+            });
+            global.__hostCall(native, "__packetHandlers", binary, type, callbacks);
+        };
+        for (const method of ["add", "addAll", "remove", "clear", "set", "insert", "swap", "reverse"]) {
+            Object.defineProperty(handlers, method, {value(...args) {
+                const result = Seq.prototype[method].apply(this, args);
+                changed();
+                return result;
+            }});
         }
+        return handlers;
+    }
+    global.__dispatchCustomPacket = function (id, player, contents) {
+        const handler = eventCallbacks.get(id).value;
+        if (player === null) consume(handler, contents);
+        else consume(handler, player, contents);
     };
     global.__installScriptModules = function (values) {
         records.clear();
@@ -918,6 +995,172 @@ var Call;
     }, false);
     Pixmap.blend = (src, dst) => global.__hostCall(global.__hostRoot("Pixmap"), "blend", src, dst);
     Pixmap.empty = pixel => global.__hostCall(global.__hostRoot("Pixmap"), "empty", pixel);
+    // Pixmap.pixels is a direct buffer, not a copy. Slices and duplicates have
+    // their own positions but all address the original RGBA page.
+    const byteOrder = name => Object.freeze({toString: () => name});
+    const ByteOrder = packagePath(["java", "nio"]).ByteOrder = Object.freeze({
+        BIG_ENDIAN: byteOrder("BIG_ENDIAN"), LITTLE_ENDIAN: byteOrder("LITTLE_ENDIAN"),
+        nativeOrder: () => new Uint8Array(new Uint16Array([1]).buffer)[0]
+            ? ByteOrder.LITTLE_ENDIAN : ByteOrder.BIG_ENDIAN
+    });
+    const bufferRange = (offset, length, size) => {
+        if (offset < 0 || length < 0 || offset + length > size)
+            throw new RangeError("Buffer index out of bounds");
+    };
+    class PixmapBuffer {
+        constructor(owner, offset, size, readOnly = false) {
+            this.owner = owner;
+            this.offset = offset;
+            this.capacityValue = this.limitValue = size;
+            this.positionValue = 0;
+            this.markValue = -1;
+            this.orderValue = ByteOrder.BIG_ENDIAN;
+            this.readOnly = readOnly;
+        }
+        isDirect() { return true; }
+        isReadOnly() { return this.readOnly; }
+        hasArray() { return false; }
+        capacity() { return this.capacityValue; }
+        remaining() { return this.limitValue - this.positionValue; }
+        hasRemaining() { return this.positionValue < this.limitValue; }
+        mark() { this.markValue = this.positionValue; return this; }
+        reset() {
+            if (this.markValue < 0) throw new Error("InvalidMarkException");
+            this.positionValue = this.markValue;
+            return this;
+        }
+        rewind() { this.positionValue = 0; this.markValue = -1; return this; }
+        flip() { this.limitValue = this.positionValue; return this.rewind(); }
+        clear() { this.limitValue = this.capacityValue; return this.rewind(); }
+        position(value) {
+            if (value === undefined) return this.positionValue;
+            value |= 0;
+            bufferRange(value, 0, this.limitValue);
+            if (this.markValue > value) this.markValue = -1;
+            this.positionValue = value;
+            return this;
+        }
+        limit(value) {
+            if (value === undefined) return this.limitValue;
+            value |= 0;
+            bufferRange(value, 0, this.capacityValue);
+            if (this.markValue > value) this.markValue = -1;
+            this.positionValue = Math.min(value, this.positionValue);
+            this.limitValue = value;
+            return this;
+        }
+        order(value) {
+            if (value === undefined) return this.orderValue;
+            this.orderValue = value;
+            return this;
+        }
+        duplicate() {
+            const view = new PixmapBuffer(this.owner, this.offset, this.capacityValue, this.readOnly);
+            view.markValue = this.markValue;
+            view.positionValue = this.positionValue;
+            view.limitValue = this.limitValue;
+            return view;
+        }
+        asReadOnlyBuffer() {
+            const view = this.duplicate();
+            view.readOnly = true;
+            return view;
+        }
+        slice(index = this.positionValue, length = this.remaining()) {
+            bufferRange(index, length, this.limitValue);
+            return new PixmapBuffer(this.owner, this.offset + index, length, this.readOnly);
+        }
+        compact() {
+            const length = this.remaining();
+            this.write(0, this.read(this.positionValue, length));
+            return this.clear().position(length);
+        }
+        read(at, count) {
+            bufferRange(at, count, this.limitValue);
+            const start = this.offset + at;
+            return global.__hostCall(this.owner, "__getBytes", start, start + count);
+        }
+        write(at, data) {
+            if (this.readOnly) throw new Error("ReadOnlyBufferException");
+            bufferRange(at, data.length, this.limitValue);
+            const start = this.offset + at;
+            global.__hostCall(this.owner, "__putBytes", start, start + data.length, data);
+        }
+        get(...args) {
+            const absolute = typeof args[0] === "number";
+            const at = absolute ? args.shift() | 0 : this.positionValue;
+            if (args.length === 0) {
+                const value = this.read(at, 1)[0];
+                if (!absolute) this.positionValue++;
+                return value;
+            }
+            const [dst, off = 0, len = dst.length] = args;
+            bufferRange(off, len, dst.length);
+            const data = this.read(at, len);
+            for (let i = 0; i < len; i++) dst[off + i] = data[i];
+            if (!absolute) this.positionValue += len;
+            return this;
+        }
+        put(...args) {
+            const absolute = args.length > 1 && typeof args[0] === "number";
+            const at = absolute ? args.shift() | 0 : this.positionValue;
+            let data;
+            if (typeof args[0] === "number") data = [args[0]];
+            else if (args[0] instanceof PixmapBuffer) {
+                const [src, off = src.position(), len = src.remaining()] = args;
+                if (!absolute && src === this) throw new Error("Source is this buffer");
+                data = src.read(off, len);
+            } else {
+                const [src, off = 0, len = src.length] = args;
+                bufferRange(off, len, src.length);
+                data = Array.from(src.slice(off, off + len));
+            }
+            this.write(at, data);
+            if (!absolute) {
+                this.positionValue += data.length;
+                if (args[0] instanceof PixmapBuffer) args[0].positionValue += data.length;
+            }
+            return this;
+        }
+    }
+    packagePath(["java", "nio"]).ByteBuffer = PixmapBuffer;
+    for (const [suffix, type, count] of [
+        ["Short", "Int16", 2], ["Char", "Uint16", 2], ["Int", "Int32", 4],
+        ["Float", "Float32", 4], ["Double", "Float64", 8], ["Long", "BigInt64", 8]
+    ]) {
+        PixmapBuffer.prototype["get" + suffix] = function (index) {
+            const at = index === undefined ? this.positionValue : index | 0;
+            const bytes = new Uint8Array(this.read(at, count));
+            const value = new DataView(bytes.buffer)["get" + type](0, this.orderValue === ByteOrder.LITTLE_ENDIAN);
+            if (index === undefined) this.positionValue += count;
+            return Number(value);
+        };
+        PixmapBuffer.prototype["put" + suffix] = function (...args) {
+            const at = args.length === 1 ? this.positionValue : args[0] | 0;
+            const bytes = new Uint8Array(count);
+            const value = args[args.length - 1];
+            new DataView(bytes.buffer)["set" + type](0, suffix === "Long" ? BigInt(value) : value,
+                this.orderValue === ByteOrder.LITTLE_ENDIAN);
+            this.write(at, Array.from(bytes));
+            if (args.length === 1) this.positionValue += count;
+            return this;
+        };
+    }
+    const pixmapFormats = {};
+    pixmapFormats.all = [
+        ["alpha", 0x1401, 0x1906], ["intensity", 0x1401, 0x1906], ["luminanceAlpha", 0x1401, 0x190A],
+        ["rgb565", 0x8363, 0x1907], ["rgba4444", 0x8033, 0x1908],
+        ["rgb888", 0x1401, 0x1907], ["rgba8888", 0x1401, 0x1908]
+    ].map(([name, glType, glFormat], index) => pixmapFormats[name] = Object.freeze({
+        name: () => name, ordinal: () => index, toString: () => name, glType, glFormat
+    }));
+    pixmapFormats.values = () => pixmapFormats.all.slice();
+    pixmapFormats.valueOf = name => {
+        const value = pixmapFormats.all.find(format => format.name() === name);
+        if (value === undefined) throw new Error("No such Pixmap.Format: " + name);
+        return value;
+    };
+    Pixmap.Format = Object.freeze(pixmapFormats);
     const PixmapRegion = global.PixmapRegion = installClass("arc.graphics.g2d.PixmapRegion", class {
         constructor(...args) { this.set(...args); }
         set(pixmap, x = 0, y = 0, width = pixmap.width, height = pixmap.height) {
@@ -938,6 +1181,26 @@ var Call;
         }
     }, false);
     const pixmapRegion = image => image instanceof PixmapRegion ? image : new PixmapRegion(image);
+
+    // Source: Arc/arc-core/src/arc/Application.java
+    const Application = packagePath(["arc"]).Application = {};
+    const applicationTypeClass = "arc.Application.ApplicationType";
+    const ApplicationType = Application.ApplicationType = {};
+    descriptors.set(applicationTypeClass, Object.freeze({name: applicationTypeClass, adaptable: false}));
+    const appTypes = ["android", "desktop", "headless", "web", "iOS"].map((name, ordinal) => {
+        const type = Object.freeze({name: () => name, ordinal: () => ordinal, toString: () => name});
+        objectClasses.set(type, applicationTypeClass);
+        ApplicationType[name] = type;
+        return type;
+    });
+    ApplicationType.values = () => appTypes.slice();
+    ApplicationType.valueOf = name => {
+        const type = appTypes.find(value => value.name() === name);
+        if (type === undefined) throw new Error("No such ApplicationType: " + name);
+        return type;
+    };
+    Object.freeze(ApplicationType);
+    Object.freeze(Application);
 
     // Source: core/src/mindustry/net/Packets.java:AdminAction
     // Keep the enum instances shared with AdminRequestEvent.action.
@@ -1266,7 +1529,8 @@ var Call;
             : new Set(["cpy", "rgba", "toFloatBits", "set", "mul", "mulA", "lerp", "add", "sub", "inv"]);
         if (key.startsWith("cache-layer:shader:")) return new Set([
             "bind", "apply", "textureName", "hasUniform", "setUniformi", "setUniformf",
-            "dispose", "isDisposed"
+            "getUniformLocation", "fetchUniformLocation", "isCompiled", "getLog",
+            "getVertexShaderSource", "getFragmentShaderSource", "dispose", "isDisposed"
         ]);
         if (className === "arc.graphics.Cubemap") return key === "graphics:Cubemap"
             ? new Set(["new"]) : new Set(["getDepth", "getTextureObjectHandle", "bind", "dispose"]);
@@ -1311,7 +1575,9 @@ var Call;
             "remove", "toggle", "getBool", "getInt", "getLong", "getFloat", "getString",
             "getBytes", "keys", "keySize"
         ]);
-        if (className === "arc.util.I18NBundle") return new Set(["get", "has"]);
+        if (className === "arc.util.I18NBundle") return new Set([
+            "get", "has", "getOrNull", "getNotNull", "format", "formatString", "formatFloat"
+        ]);
         if (className === "mindustry.core.World") return new Set([
             "width", "height", "unitWidth", "unitHeight", "isInvalidMap", "isGenerating",
             "setGenerating", "conv", "unconv", "toTile", "tile", "tileBuilding", "rawTile",
@@ -1325,7 +1591,9 @@ var Call;
         if (key.startsWith("content-names:")) return new Set(["get", "containsKey", "isEmpty", "notEmpty"]);
         if (className === "mindustry.gen.Player") return new Set([
             "unit", "team", "core", "isLocal", "plainName", "coloredName", "sendMessage",
-            "sendUnformatted", "kick", "uuid", "usid", "ip"
+            "sendUnformatted", "kick", "uuid", "usid", "ip", "isAdded", "isRemote",
+            "isBuilder", "isPinging", "dead", "displayAmmo", "clipSize", "bestCore", "closestCore",
+            "isValidController", "isLogicControllable"
         ]);
         if (className === "mindustry.gen.Bullet") return new Set(["isAdded", "rotation"]);
         if (className === "mindustry.type.ItemStack" && !key.startsWith("itemstack:"))
@@ -1384,6 +1652,19 @@ var Call;
             "active", "hasCore", "isAlive", "noCores", "core", "hasAI", "getClustered"
         ]);
         if (className === "mindustry.game.Rules.TeamRules") return new Set(["get"]);
+        if (className === "mindustry.core.GameState") return new Set([
+            "boss", "hasSpawns", "isCampaign", "hasSector", "getSector", "getPlanet", "isEditor",
+            "isPaused", "isPlaying", "isGame", "isMenu", "is", "getState"
+        ]);
+        if (className === "mindustry.core.GameState.State") return key === "singleton:GameState.State"
+            ? new Set(["values", "valueOf"]) : new Set(["name", "ordinal"]);
+        if (className === "arc.struct.Queue" && key.startsWith("teams:")) return new Set([
+            "get", "first", "last", "isEmpty", "add", "addFirst", "addLast", "removeFirst",
+            "removeLast", "removeIndex", "clear", "ensureCapacity", "shrink"
+        ]);
+        if (className === "arc.struct.ObjectMap" && key.startsWith("teams:")) return new Set([
+            "get", "containsKey", "isEmpty"
+        ]);
         if (className === "mindustry.game.Rules") return new Set([
             "mode", "hasEnv", "buildRadius", "unitBuildSpeed", "unitCost", "unitDamage", "unitHealth",
             "unitCrashDamage", "unitMineSpeed", "blockHealth", "blockDamage", "buildSpeed", "isBanned",
@@ -1407,6 +1688,55 @@ var Call;
         ]);
         return new Set();
     };
+    // Rhino exposes Java byte[] as a fixed-length, signed, mutable array.
+    // A view can outlive packet delivery; it never caches a second byte store.
+    const packetArrays = new WeakSet();
+    function packetArray(native, offset, length) {
+        const index = property => typeof property === "string" && /^(0|[1-9]\d*)$/.test(property);
+        const bound = n => n < 0 ? Math.max(0, length + n) : Math.min(length, n);
+        const target = Object.create(Int8Array.prototype);
+        Object.defineProperties(target, {
+            length: {value: length}, byteLength: {value: length}, byteOffset: {value: offset},
+            [Symbol.toStringTag]: {value: "byte[]"},
+            [Symbol.iterator]: {value: Array.prototype.values},
+            subarray: {value(start = 0, end = length) {
+                const from = bound(start | 0);
+                return packetArray(native, offset + from, Math.max(0, bound(end | 0) - from));
+            }},
+            set: {value(items, start = 0) {
+                const source = Int8Array.from(items);
+                if (start < 0 || start + source.length > length) throw new RangeError("byte[] index out of bounds");
+                for (let i = 0; i < source.length; i++) this[start + i] = source[i];
+            }}
+        });
+        return new Proxy(target, {
+            get(object, property, receiver) {
+                if (index(property)) {
+                    if (+property >= length) return undefined;
+                    return global.__hostGet(native, String(offset + +property));
+                }
+                if (Object.prototype.hasOwnProperty.call(object, property)) return Reflect.get(object, property, receiver);
+                if (["fill", "reverse", "copyWithin", "entries", "keys", "values"].includes(property))
+                    return Array.prototype[property];
+                if (property === "sort") return function (compare) {
+                    this.set(Int8Array.from(this).sort(compare));
+                    return this;
+                };
+                if (property === "buffer") return Int8Array.from(receiver).buffer;
+                if (typeof property === "string" && property !== "constructor" && typeof Int8Array.prototype[property] === "function")
+                    return (...args) => Int8Array.from(receiver)[property](...args);
+                return Reflect.get(object, property, receiver);
+            },
+            has(object, property) {
+                return index(property) ? +property < length : Reflect.has(object, property);
+            },
+            set(object, property, value) {
+                if (!index(property) || +property >= length) throw new RangeError("byte[] index out of bounds");
+                global.__hostSet(native, String(offset + +property), Number(value) << 24 >> 24);
+                return true;
+            }
+        });
+    }
     global.__wrapNativeReceiver = function (native, key, className) {
         if (className === adminActionClass) {
             const value = AdminAction.all[Number(key.slice("admin-action:".length))];
@@ -1417,6 +1747,14 @@ var Call;
         if (previous !== undefined) {
             const existing = previous.deref();
             if (existing !== undefined) return playlistAliases.get(existing)?.deref() ?? existing;
+        }
+        if (className === "byte[]") {
+            const bytes = packetArray(native, 0, global.__hostGet(native, "length"));
+            packetArrays.add(bytes);
+            nativeObjects.set(bytes, native);
+            objectClasses.set(bytes, className);
+            nativeCache.set(String(key), new WeakRef(bytes));
+            return bytes;
         }
         const target = {};
         nativeObjects.set(target, native);
@@ -1432,7 +1770,7 @@ var Call;
             value: key.startsWith("content:") || key.startsWith("content-type:") || key.startsWith("team:")
                     || key.startsWith("items:") || key.startsWith("logic:access:") || key.startsWith("dataassettype:")
                     || key.startsWith("menu-result:") || key.startsWith("menu-values:")
-                    || key.startsWith("gamemode:") || key.startsWith("stack:")
+                    || key.startsWith("gamemode:") || key.startsWith("game-state:") || key.startsWith("stack:")
                     || key.startsWith("kick-reason:")
                     || key.startsWith("audio:sound:") || key.startsWith("audio:music:")
                     || key.startsWith("audio:file:") || key.startsWith("audio:container:")
@@ -1472,6 +1810,26 @@ var Call;
                     return setter;
                 }
                 if (methods.has(String(property))) {
+                    if (nativeClass === "arc.util.I18NBundle") {
+                        // Preserve numeric arguments for the receiving bundle's NumberFormat.
+                        const argument = value => value === null || typeof value === "number"
+                            ? value : String(value);
+                        return (...args) => {
+                            if (args.length && args[0] !== null) args[0] = String(args[0]);
+                            if (property === "get" && args.length === 2 && args[1] !== null)
+                                args[1] = String(args[1]);
+                            if (property === "format" || property === "formatString") {
+                                if (args.length === 2 && Array.isArray(args[1]))
+                                    args[1] = Array.from(args[1], argument);
+                                else for (let i = 1; i < args.length; i++) args[i] = argument(args[i]);
+                            }
+                            if (property === "formatFloat") {
+                                for (let i = 1; i < args.length; i++)
+                                    if (typeof args[i] === "string") args[i] = Number(args[i]);
+                            }
+                            return global.__hostCall(native, property, ...args);
+                        };
+                    }
                     if (nativeClass === "mindustry.core.UI" && property === "getIcon") return uiIcon;
                     if (nativeClass === "mindustry.core.UI") {
                         const strings = ["showInfoText", "showSmall", "showText", "showInfoPopup"].includes(property)
@@ -1612,7 +1970,9 @@ var Call;
                     if ((className === "mindustry.gen.Call" && property.includes("BinaryPacket")) ||
                             (className === "mindustry.core.NetServer" && property === "sendTexture")) {
                         return (...args) => {
-                            args[args.length - 1] = Array.from(args[args.length - 1]);
+                            const last = args.length - 1;
+                            if (className !== "mindustry.gen.Call" || !packetArrays.has(args[last]))
+                                args[last] = Array.from(args[last]);
                             return global.__hostCall(native, property, ...args);
                         };
                     }
@@ -1671,6 +2031,19 @@ var Call;
             });
         }
         if (className === "arc.Application") {
+            const getType = () => appTypes[global.__hostCall(native, "getType")];
+            Object.defineProperties(target, {
+                getType: {value: getType},
+                isDesktop: {value: () => getType() === ApplicationType.desktop},
+                isHeadless: {value: () => getType() === ApplicationType.headless},
+                isAndroid: {value: () => getType() === ApplicationType.android},
+                isIOS: {value: () => getType() === ApplicationType.iOS},
+                isWeb: {value: () => getType() === ApplicationType.web},
+                isMobile: {value() {
+                    const type = getType();
+                    return type === ApplicationType.android || type === ApplicationType.iOS;
+                }}
+            });
             Object.defineProperty(target, "post", {value(runnable) {
                 const id = global.__registerHostCallback(runnable, "run");
                 try { global.__hostCall(native, "post", id); }
@@ -1715,9 +2088,7 @@ var Call;
             }});
         }
         if (key.startsWith("cache-layer:object:") || key.startsWith("cache-layer:shader:")) {
-            const type = nativeClass === "mindustry.graphics.Shaders.SpaceShader"
-                ? global.Shaders.SurfaceShader : classes.get(nativeClass);
-            Object.setPrototypeOf(target, type.prototype);
+            Object.setPrototypeOf(target, classes.get(nativeClass).prototype);
             if (key.startsWith("cache-layer:shader:")) {
                 Object.defineProperty(target, "setUniformf", {value(name, ...values) {
                     if (values.length === 1 && typeof values[0] === "object") {
@@ -1818,7 +2189,9 @@ var Call;
             const maps = className === "mindustry.core.NetClient" ? clientPacketHandlers : serverPacketHandlers;
             const handlers = (binary, type) => {
                 const map = maps[+binary];
-                if (!map.has(type)) map.set(type, new Seq());
+                if (type == null) throw new TypeError("Packet type is required");
+                type = String(type);
+                if (!map.has(type)) map.set(type, packetHandlers(native, binary, type));
                 return map.get(type);
             };
             Object.defineProperties(target, {
@@ -1927,12 +2300,77 @@ var Call;
             Object.defineProperty(target, "toString", {value: () =>
                 "TeamData{cores=" + proxy.cores + ", team=" + proxy.team + "}"});
         }
+        if (key.startsWith("block-plan:")) {
+            Object.setPrototypeOf(target, BlockPlan.prototype);
+            Object.defineProperties(target, {
+                config: {value: decodeLogicData(global.__hostGet(native, "config"))},
+                toString: {value: () => "BlockPlan{x=" + proxy.x + ", y=" + proxy.y +
+                    ", rotation=" + proxy.rotation + ", block=" + proxy.block + ", config=" + proxy.config + "}"}
+            });
+        }
+        if (className === "arc.struct.Queue" && key.startsWith("teams:")) {
+            const indexOf = value => {
+                const predicate = typeof value === "function" || objectClasses.get(value) === "arc.func.Boolf";
+                for (let i = 0; i < proxy.size; i++) {
+                    const item = proxy.get(i);
+                    if (predicate ? consume(value, item) : item === value) return i;
+                }
+                return -1;
+            };
+            const iterator = () => {
+                let i = 0;
+                return {
+                    hasNext: () => i < proxy.size,
+                    next: () => proxy.get(i++),
+                    remove: () => { proxy.removeIndex(--i); },
+                    reset: () => { i = 0; }
+                };
+            };
+            Object.defineProperties(target, {
+                [Symbol.iterator]: {value: function* () {
+                    for (let i = 0; i < proxy.size; i++) yield proxy.get(i);
+                }},
+                iterator: {value: iterator},
+                each: {value: callback => { for (const value of proxy) consume(callback, value); }},
+                find: {value: callback => {
+                    for (const value of proxy) if (consume(callback, value)) return value;
+                    return null;
+                }},
+                contains: {value: value => indexOf(value) !== -1},
+                indexOf: {value: indexOf},
+                remove: {value: value => {
+                    const index = indexOf(value);
+                    if (index === -1) return false;
+                    proxy.removeIndex(index);
+                    return true;
+                }},
+                toArray: {value: () => global.__hostCall(native, "toArray")},
+                toString: {value: () => "[" + Array.from(proxy, String).join(", ") + "]"}
+            });
+        }
         if (className === "arc.graphics.Pixmap" && key !== "atlas:Pixmap") {
             Object.setPrototypeOf(target, Pixmap.prototype);
-            Object.defineProperty(target, "toString", {value: () =>
-                "Pixmap:" + proxy.width + "x" + proxy.height});
+            let pixels;
+            Object.defineProperties(target, {
+                toString: {value: () => "Pixmap:" + proxy.width + "x" + proxy.height},
+                pixels: {get: () => pixels ??= new PixmapBuffer(proxy, 0, proxy.width * proxy.height * 4)},
+                getPixels: {value: () => {
+                    if (proxy.isDisposed()) throw new Error("Pixmap already disposed");
+                    return proxy.pixels;
+                }}
+            });
         }
         if (key.startsWith("group:")) bindGroup(target, proxy, native, key);
+        if (key.startsWith("unit:") || key.startsWith("building:") || key.startsWith("player:")
+                || key.startsWith("bullet:") || key.startsWith("entity:")) {
+            bindPosition(target, native);
+        }
+        if (key.startsWith("building:") || key.startsWith("unit:")) {
+            Object.defineProperty(target, "isAdded", {value: () => global.__hostCall(native, "isAdded")});
+        }
+        if (key.startsWith("player:") || key.startsWith("building:") || key.startsWith("bullet:")) {
+            bindTimer(target, native);
+        }
         if (key.startsWith("entity:") || key.startsWith("player:") || key.startsWith("bullet:")
                 || key.startsWith("updater:")) {
             Object.defineProperty(target, "toString", {value: () =>
@@ -2085,6 +2523,13 @@ var Call;
             Object.defineProperty(target, "contentType", {
                 get: () => global.__hostGet(native, "contentType")
             });
+            if (nativeClass === "mindustry.ai.UnitCommand" || nativeClass === "mindustry.ai.UnitStance") {
+                Object.defineProperty(target, "getIcon", {value() {
+                    const icon = global.__hostCall(native, "getIcon");
+                    return typeof icon === "string" ? global.Icon.icons.get(icon, global.Icon.cancel)
+                        : new TextureRegionDrawable(icon.uiIcon);
+                }});
+            }
         }
         nativeObjects.set(proxy, native);
         objectClasses.set(proxy, nativeClass);
@@ -2215,7 +2660,15 @@ var Call;
     installClass("mindustry.graphics.Shaders.SurfaceShader", function (...args) {
         return global.__hostCall(global.__hostRoot("Shaders"), "newSurfaceShader", ...args);
     }, false);
+    installClass("mindustry.graphics.Shaders.SpaceShader", function (...args) {
+        return global.__hostCall(global.__hostRoot("Shaders"), "newSpaceShader", ...args);
+    }, false);
+    installClass("mindustry.graphics.Shaders.LoadShader", function (...args) {
+        return global.__hostCall(global.__hostRoot("Shaders"), "newLoadShader", ...args);
+    }, false);
     Object.setPrototypeOf(Shaders.SurfaceShader.prototype, Shader.prototype);
+    Object.setPrototypeOf(Shaders.SpaceShader.prototype, Shaders.SurfaceShader.prototype);
+    Object.setPrototypeOf(Shaders.LoadShader.prototype, Shader.prototype);
     for (const key of ["water", "mud", "tar", "slag", "arkycite", "cryofluid", "space", "caustics", "screenspace"]) {
         Object.defineProperty(Shaders, key, {enumerable: true, get: () => global.__hostRoot("Shaders")[key]});
     }

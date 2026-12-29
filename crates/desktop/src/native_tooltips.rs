@@ -100,6 +100,16 @@ impl Application {
                 && !self.ui.menus.shown())
             .map(|dialog| dialog.tooltip_targets().to_vec());
         let ban_dialog = banned.is_some();
+        let rules = [
+            &self.ui.editor.info_rules,
+            &self.ui.game_rules,
+            &self.ui.custom.play.custom_rules,
+        ]
+        .into_iter()
+        .find(|rules| rules.shown)
+        .filter(|_| !self.ui.loading.captures_input()
+            && !self.ui.error_message.shown()
+            && !self.ui.menus.shown());
         let wave_info = self.ui.wave_info.shown
             && !self.ui.menu.platform.mobile
             && !self.ui.loading.captures_input()
@@ -119,6 +129,8 @@ impl Application {
             self.ui.wave_info.tooltip_targets().to_vec()
         } else if let Some(targets) = banned {
             targets
+        } else if let Some(rules) = rules {
+            rules.tooltip_targets().to_vec()
         } else if menu {
             vec![self.ui.menu.discord_tooltip_target()]
         } else if saves && self.ui.save_dialog.shown {
@@ -177,7 +189,8 @@ impl Application {
         self.ui.tooltips.sync_targets(
             targets,
             map_assets || menu || saves || map_list || paused || campaign || network_dialog || content_dialog || preferences
-                || schematics || generator || locale_icons || logic_dialog || editor || hud_hover || ban_dialog || wave_info,
+                || schematics || generator || locale_icons || logic_dialog || editor || hud_hover || ban_dialog || wave_info
+                || rules.is_some(),
             self.native.as_ref().unwrap().renderer.font_metrics(),
         );
         let clickable = if editor {

@@ -8,7 +8,7 @@ use crate::{
     entities::{CombatWorld, UnitCombatAccess, UnitRef, UnitWorld, combat_world::CombatEvent},
     game::{GameState, Teams, fog_control::FogControl, team::DERELICT},
     world::{
-        Block, TILE_SIZE,
+        Block, BuildingRef, TILE_SIZE,
         blocks::{
             construct_block::{ConstructBlock, ConstructRuntime},
             construction_lifecycle,
@@ -400,7 +400,7 @@ impl Build {
         team: TeamId,
         x: i32,
         y: i32,
-    ) -> Option<EntityId> {
+    ) -> Option<BuildingRef> {
         let world = context.world;
         let rules = &context.state.rules;
         world.block_indexer.find_enemy_tile(
@@ -868,12 +868,12 @@ mod tests {
         fog.ensure_team(1)
             .static_data
             .set_range(8 + 7 * 16, 9 + 7 * 16);
-        assert_eq!(overlap(&fog), Some(1));
+        assert_eq!(overlap(&fog), Some(world.buildings[&1].object_ref()));
         // Only one corner of the larger, higher-priority block is visible.
         // Its center is outside the range, but its hitbox reaches the cursor.
         fog.ensure_team(1)
             .static_data
             .set_range(10 + 6 * 16, 11 + 6 * 16);
-        assert_eq!(overlap(&fog), Some(2));
+        assert_eq!(overlap(&fog), Some(world.buildings[&2].object_ref()));
     }
 }

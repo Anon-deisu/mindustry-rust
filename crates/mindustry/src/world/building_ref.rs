@@ -73,7 +73,19 @@ impl BuildingRef {
     /// A live index entry denotes this placed building, not another object
     /// that may have held the same entity ID.
     pub(crate) fn placed<'a>(&self, buildings: &'a BTreeMap<EntityId, Building>) -> &'a Building {
-        buildings.get(&self.id()).filter(|b| b.reference == *self).unwrap()
+        buildings
+            .get(&self.id())
+            .filter(|building| building.reference == *self)
+            .unwrap()
+    }
+    pub(crate) fn placed_mut<'a>(
+        &self,
+        buildings: &'a mut BTreeMap<EntityId, Building>,
+    ) -> &'a mut Building {
+        buildings
+            .get_mut(&self.id())
+            .filter(|building| building.reference == *self)
+            .unwrap()
     }
     /// TextureHolder writes Building.pos() at save time, including a building
     /// that has moved as a payload since a marker captured its reference.

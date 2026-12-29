@@ -84,6 +84,49 @@ public class Seq<T> implements Iterable<T>, Eachable<T> {
         if (index >= size) throw new IndexOutOfBoundsException(index + " >= " + size);
         return items[index];
     }
+    public void set(int index, T value) {
+        if (index >= size) throw new IndexOutOfBoundsException(index + " >= " + size);
+        items[index] = value;
+    }
+    public void set(Seq<? extends T> values) {
+        if (this != values) { clear(); addAll(values); }
+    }
+    public void set(T[] values) { clear(); addAll(values); }
+    public void insert(int index, T value) {
+        if (index > size) throw new IndexOutOfBoundsException(index + " > " + size);
+        if (size == items.length) items = Arrays.copyOf(items, Math.max(8, (int)(size * 1.75f)));
+        if (ordered) System.arraycopy(items, index, items, index + 1, size - index);
+        else items[size] = items[index];
+        items[index] = value;
+        size++;
+    }
+    public void swap(int first, int second) {
+        T tmp = get(first);
+        items[first] = get(second);
+        items[second] = tmp;
+    }
+    public boolean remove(T value) { return remove(value, false); }
+    public boolean remove(T value, boolean identity) {
+        int index = indexOf(value, identity);
+        if (index < 0) return false;
+        remove(index);
+        return true;
+    }
+    public boolean remove(Boolf<T> test) {
+        int index = indexOf(test);
+        if (index < 0) return false;
+        remove(index);
+        return true;
+    }
+    public T remove(int index) {
+        T value = get(index);
+        size--;
+        if (ordered) System.arraycopy(items, index + 1, items, index, size - index);
+        else items[index] = items[size];
+        items[size] = null;
+        return value;
+    }
+    public T pop() { return remove(size - 1); }
     public void each(Cons<? super T> action) {
         for (int i = 0; i < size; i++) action.get(items[i]);
     }
@@ -108,5 +151,15 @@ public class Seq<T> implements Iterable<T>, Eachable<T> {
         System.arraycopy(items, 0, result, 0, size);
         return result;
     }
-    public Iterator<T> iterator() { return Arrays.asList(items).subList(0, size).iterator(); }
+    public Iterator<T> iterator() {
+        return new Iterator<T>() {
+            int index;
+            public boolean hasNext() { return index < size; }
+            public T next() {
+                if (!hasNext()) throw new java.util.NoSuchElementException(String.valueOf(index));
+                return items[index++];
+            }
+            public void remove() { Seq.this.remove(--index); }
+        };
+    }
 }

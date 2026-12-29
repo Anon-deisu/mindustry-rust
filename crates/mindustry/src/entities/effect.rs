@@ -104,8 +104,8 @@ pub(crate) fn strong_position_parent(
         );
         return Some(ParentTransform {
             position: Vec2::new(building.x, building.y),
-            rotation: crate::world::blocks::units::repair_turret_parent::rotation(
-                world, units, reference, detached,
+            rotation: crate::world::blocks::rot_block::rotation(
+                world, units, reference, detached, None,
             ),
         });
     }
@@ -492,6 +492,14 @@ impl EffectSystem {
                     .find(|state| state.identity.ptr_eq(handle))
             })
             .unwrap()
+    }
+    pub(crate) fn resolve_mut(&mut self, handle: &EntityHandle) -> &mut EffectState {
+        self.states.get_mut(handle).or_else(|| {
+            self.retired.iter_mut()
+                .chain(self.free_states.iter_mut())
+                .chain(self.overflow.iter_mut())
+                .find(|state| state.identity.ptr_eq(handle))
+        }).unwrap()
     }
     pub fn new(draw_entities: crate::entities::draw_group::DrawGroup) -> Self {
         Self {

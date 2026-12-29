@@ -1598,11 +1598,7 @@ impl TurretContext<'_, '_, '_> {
                 },
                 None,
             )
-            .map(|id| {
-                TurretTargetId::Entity(WeaponTargetRef::Building(
-                    self.world.buildings[&id].object_ref(),
-                ))
-            })
+            .map(|reference| TurretTargetId::Entity(WeaponTargetRef::Building(reference)))
     }
 }
 
@@ -1907,11 +1903,7 @@ impl TurretBuild {
                     None,
                     Some(building),
                 )
-                .map(|id| {
-                    TurretTargetId::Entity(WeaponTargetRef::Building(
-                        context.world.buildings[&id].object_ref(),
-                    ))
-                });
+                .map(|reference| TurretTargetId::Entity(WeaponTargetRef::Building(reference)));
         }
     }
     fn update_tile(

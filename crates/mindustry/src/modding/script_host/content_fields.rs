@@ -116,7 +116,7 @@ impl Member {
     ) -> Result<R, HostError> {
         let name = self.path[0].as_str();
         let registry = host.registry;
-        let logic = &mut *host.logic;
+        let logic = &mut host.logic;
         let effects = &logic.effects;
         let field = |mut value: Field<'_>| {
             for child in &self.path[1..] {

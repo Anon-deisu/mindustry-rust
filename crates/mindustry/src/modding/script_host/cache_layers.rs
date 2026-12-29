@@ -3,7 +3,9 @@
 use super::{
     GameHost, HostError, HostEventHub, HostHandle, HostReference, HostValue, number_arg, string_arg,
 };
-use crate::graphics::cache_layer::{CacheLayer, CacheShader, CacheShaderSource, SurfaceShader};
+use crate::graphics::cache_layer::{
+    CacheLayer, CacheShader, CacheShaderClass, CacheShaderSource, SurfaceShader,
+};
 use std::rc::Rc;
 
 pub(super) type Loader = Box<dyn Fn(CacheShaderSource) -> Result<Rc<dyn CacheShader>, String>>;
@@ -68,15 +70,14 @@ impl GameHost<'_> {
             return HostValue::Null;
         }
         let class = match kind {
-            SurfaceShader::Space => "mindustry.graphics.Shaders.SpaceShader",
-            SurfaceShader::Screenspace => "arc.graphics.gl.Shader",
-            SurfaceShader::Custom(_)
-                if !self.logic.world.cache_layers.shader_programs[&kind].is_surface() =>
-            {
-                "arc.graphics.gl.Shader"
+            SurfaceShader::Space => CacheShaderClass::Space,
+            SurfaceShader::Screenspace => CacheShaderClass::Load,
+            SurfaceShader::Custom(_) => {
+                self.logic.world.cache_layers.shader_programs[&kind].class()
             }
-            _ => "mindustry.graphics.Shaders.SurfaceShader",
-        };
+            _ => CacheShaderClass::Surface,
+        }
+        .class_name();
         HostHandle::new(class, format!("cache-layer:shader:{kind:?}"))
             .retaining(HostReference::CacheShader(kind))
     }
@@ -159,6 +160,15 @@ impl GameHost<'_> {
         }
         if object.key() == "cache-layer:Shaders" {
             let source = match (name, args) {
+                ("newLoadShader", [HostValue::String(fragment), HostValue::String(vertex)]) => {
+                    CacheShaderSource::Load {
+                        fragment: fragment.clone(),
+                        vertex: vertex.clone(),
+                    }
+                }
+                ("newSpaceShader", [HostValue::String(name)]) => {
+                    CacheShaderSource::Space(name.clone())
+                }
                 ("newSurfaceShader", [HostValue::String(name)]) => {
                     CacheShaderSource::Surface(name.clone())
                 }
@@ -243,7 +253,11 @@ impl GameHost<'_> {
             "dispose" => shader.dispose(),
             _ if shader.is_disposed() => return Err(HostError::new("Shader has been disposed")),
             "bind" => shader.bind(),
-            "apply" => {
+            "isCompiled" => return Ok(HostValue::Bool(shader.is_compiled())),
+            "getLog" => return Ok(HostValue::String(shader.log())),
+            "getVertexShaderSource" => return Ok(HostValue::String(shader.source(false))),
+            "getFragmentShaderSource" => return Ok(HostValue::String(shader.source(true))),
+            "apply" if shader.class().is_surface() => {
                 let (view, extent) = self.graphics_view()?;
                 shader.apply(
                     [view.x, view.y, view.width, view.height],
@@ -251,7 +265,8 @@ impl GameHost<'_> {
                     self.logic.time.time,
                 );
             }
-            "textureName" if shader.is_surface() => {
+            "apply" => {} // Shader.apply has an empty implementation in Arc.
+            "textureName" if shader.class().is_surface() => {
                 let texture = if kind == SurfaceShader::Caustics {
                     "caustics"
                 } else {
@@ -259,9 +274,28 @@ impl GameHost<'_> {
                 };
                 return Ok(HostValue::String(texture.into()));
             }
-            "hasUniform" => return Ok(HostValue::Bool(shader.has_uniform(string_arg(args, 0)?))),
-            "setUniformf" | "setUniformi" if (2..=5).contains(&args.len()) => {
+            "hasUniform" | "getUniformLocation" | "fetchUniformLocation" => {
                 let uniform = string_arg(args, 0)?;
+                let location = shader.uniform_location(uniform);
+                if name == "hasUniform" {
+                    return Ok(HostValue::Bool(location >= 0));
+                }
+                if name == "fetchUniformLocation"
+                    && location < 0
+                    && matches!(args.get(1), Some(HostValue::Bool(true)))
+                {
+                    return Err(HostError::new(format!(
+                        "no uniform with name '{uniform}' in shader"
+                    )));
+                }
+                return Ok(HostValue::Number(location.into()));
+            }
+            "setUniformf" | "setUniformi" if (2..=5).contains(&args.len()) => {
+                let uniform = match &args[0] {
+                    HostValue::String(name) => shader.uniform_location(name),
+                    HostValue::Number(location) => *location as i32,
+                    _ => return Err(HostError::new("Expected uniform name or location")),
+                };
                 let numbers = (1..args.len()).map(|i| number_arg(args, i));
                 if name == "setUniformf" {
                     let values = numbers

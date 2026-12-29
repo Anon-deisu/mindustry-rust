@@ -62,7 +62,7 @@ pub type ServerBinaryPacketHandler = Rc<
         &mut Logic,
         &mut crate::core::runtime_context::RuntimeServices<'a>,
         &crate::entities::entity_pool::EntityHandle,
-        &Rc<RefCell<Vec<u8>>>,
+        &mindustry_jvm_host::PacketBytes,
     ) -> io::Result<()>,
 >;
 pub type ClientLogicDataHandler = Rc<
@@ -202,7 +202,7 @@ impl NetServer {
         services: &mut crate::core::runtime_context::RuntimeServices<'_>,
         player: &crate::entities::entity_pool::EntityHandle,
         packet_type: &str,
-        contents: &Rc<RefCell<Vec<u8>>>,
+        contents: &mindustry_jvm_host::PacketBytes,
     ) -> io::Result<()> {
         let handlers = services
             .net_server
@@ -419,24 +419,34 @@ impl NetServer {
     pub(crate) fn dispatch_java_event(
         &mut self,
         net: &mut Net,
-        players: &PlayerWorld,
+        logic: &Logic,
         event: JavaEvent<'_>,
     ) -> io::Result<()> {
-        let actions = self.client_commands.java_event(event, net)?;
-        self.apply_java_player_actions(net, players, actions)
+        let actions = self.client_commands.java_event(event, net, logic)?;
+        self.apply_java_player_actions(net, &logic.players, actions)
+    }
+
+    pub(crate) fn dispatch_java_frame(
+        &mut self,
+        context: &mut crate::core::simulation_events::SimulationEventContext<'_>,
+        trigger: Option<events::Trigger>,
+        call: impl FnOnce(&crate::modding::java_mod::JavaModProvider) -> Result<Vec<HostAction>, String>,
+    ) -> io::Result<()> {
+        let actions = self.client_commands.java_frame(context, trigger, call)?;
+        self.apply_java_player_actions(context.net, context.players, actions)
     }
 
     pub fn fire_java_event(&mut self, net: &mut Net, logic: &Logic, name: &str) -> io::Result<()> {
-        self.dispatch_java_event(net, &logic.players, JavaEvent::Simple(name))
+        self.dispatch_java_event(net, logic, JavaEvent::Simple(name))
     }
 
     pub fn fire_java_trigger(
         &mut self,
         net: &mut Net,
-        players: &PlayerWorld,
+        logic: &Logic,
         trigger: events::Trigger,
     ) -> io::Result<()> {
-        self.dispatch_java_event(net, players, JavaEvent::Trigger(trigger))
+        self.dispatch_java_event(net, logic, JavaEvent::Trigger(trigger))
     }
 
     pub fn fire_java_player_chat(
@@ -448,13 +458,13 @@ impl NetServer {
     ) -> io::Result<()> {
         self.dispatch_java_event(
             net,
-            &logic.players,
-            JavaEvent::PlayerChat(logic.players.resolve_handle(player), message, logic),
+            logic,
+            JavaEvent::PlayerChat(logic.players.resolve_handle(player), message),
         )
     }
 
     pub fn fire_java_save_load(&mut self, net: &mut Net, logic: &Logic, is_map: bool) -> io::Result<()> {
-        self.dispatch_java_event(net, &logic.players, JavaEvent::SaveLoad(is_map))
+        self.dispatch_java_event(net, logic, JavaEvent::SaveLoad(is_map))
     }
 
     pub fn handle_client_command(
@@ -2230,8 +2240,8 @@ impl<E: 'static> NetworkEventDispatcher<E> for RuntimeNetworkEventDispatcher<'_,
         if let Some((name, player)) = player_event {
             self.services.net_server.dispatch_java_event(
                 self.services.net,
-                &logic.players,
-                JavaEvent::Player(name, logic.players.resolve_handle(player), logic),
+                logic,
+                JavaEvent::Player(name, logic.players.resolve_handle(player)),
             )?;
         }
         let mut frame = crate::core::runtime_context::UnitFrameContext {

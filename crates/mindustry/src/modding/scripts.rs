@@ -91,6 +91,15 @@ impl Scripts {
     pub fn global_loaded(&self) -> bool {
         self.global_loaded
     }
+    /// UI.loadSync publishes the generated glyphs after mods.loadScripts.
+    pub fn load_ui_icons(&mut self, runtime: &mut dyn HostRuntime) -> Result<(), ScriptError> {
+        let result = script_host::with_runtime(runtime, || {
+            call_global(&mut self.context, "__loadUiIcons", &[]).map(|_| ())
+        })
+        .map_err(|error| script_error("Icon.load", error));
+        self.context.clear_kept_objects();
+        result
+    }
     fn eval_global(&mut self, assets: &Path) -> Result<(), ScriptError> {
         self.event_hub.set_icon_source(assets);
         let path = assets.join("scripts/global.js");
@@ -124,6 +133,9 @@ impl Scripts {
     }
     pub fn event_hub(&self) -> HostEventHub {
         self.event_hub.clone()
+    }
+    pub(crate) fn packet_handlers(&self) -> mindustry_jvm_host::PacketHandlers {
+        self.event_hub.packet_handlers.borrow().clone()
     }
     pub fn register_function(
         &mut self,
@@ -250,11 +262,11 @@ impl Scripts {
         &mut self,
         runtime: &mut dyn HostRuntime,
         player: Option<&crate::entities::entity_pool::EntityHandle>,
-        packet_type: &str,
-        contents: crate::net::custom_packet_calls::PacketContents<'_>,
+        callback: u64,
+        contents: mindustry_jvm_host::ReceivedPacket<'_>,
     ) -> Result<(), ScriptError> {
         let result = script_host::with_runtime(runtime, || {
-            script_host::packets::dispatch_packet(&mut self.context, player, packet_type, contents)
+            script_host::packets::dispatch_packet(&mut self.context, player, callback, contents)
         })
         .map_err(|error| script_error("packet", error));
         self.context.clear_kept_objects();
@@ -416,6 +428,9 @@ impl Scripts {
         // keep script execution behind the same switch as Java mod entrypoints.
         if mods.skip_mod_code() {
             return Ok(ModLoadReport::default());
+        }
+        if let Some(provider) = mods.java_provider() {
+            self.event_hub.packet_handlers.replace(provider.packet_handlers());
         }
         self.install_modules(mods)?;
         let mut report = ModLoadReport::default();

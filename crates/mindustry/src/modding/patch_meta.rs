@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/world/Block.java
+// Source: core/src/mindustry/type/{UnitType,weather/ParticleWeather}.java
 // Source: core/src/mindustry/mod/{ContentParser,DataPatcher}.java
 // Source: arc-core/src/arc/struct/EnumSet.java
 use super::{
@@ -6,6 +7,7 @@ use super::{
     patch_fields::{Field, array, index, integer, string},
 };
 use crate::{
+    ai::control_pathfinder::ControlPathCost,
     content::ContentRegistry,
     graphics::building_cache_layer::BuildingCacheLayer,
     io::json_reader::Jval,
@@ -16,6 +18,7 @@ use crate::{
         meta::{BlockFlag, BlockGroup, BuildVisibility},
     },
 };
+use std::cell::OnceCell;
 
 pub(crate) enum FlagField {
     Set,
@@ -25,6 +28,8 @@ pub(crate) enum FlagField {
 }
 
 pub(crate) enum MetaField<'a> {
+    PathCost(&'a mut Option<ControlPathCost>),
+    WeatherNoise(&'a mut OnceCell<String>),
     Keybind(&'a mut Option<crate::input::Binding>),
     LastBridge(&'a mut Option<crate::world::BuildingRef>),
     CacheLayer(&'a mut i32),
@@ -37,6 +42,8 @@ pub(crate) enum MetaField<'a> {
 
 #[derive(Clone)]
 pub(crate) enum MetaSnapshot {
+    PathCost(Option<ControlPathCost>),
+    WeatherNoise(OnceCell<String>),
     Keybind(Option<crate::input::Binding>),
     LastBridge(Option<crate::world::BuildingRef>),
     CacheLayer(i32),
@@ -65,11 +72,18 @@ fn indices(block: &mut Block) -> &mut BlockFlagIndices {
 
 impl<'a> MetaField<'a> {
     pub(super) fn nested(&self) -> bool {
-        matches!(self, Self::Flags(_, FlagField::Set | FlagField::Array))
+        match self {
+            Self::PathCost(v) => v.is_some(),
+            Self::WeatherNoise(v) => v.get().is_some(),
+            Self::Flags(_, FlagField::Set | FlagField::Array) => true,
+            _ => false,
+        }
     }
 
     pub(super) fn child(self, name: &str) -> Result<Field<'a>, String> {
         let (block, path) = match self {
+            Self::PathCost(_) => return Err("PathCost lambdas cannot be edited".into()),
+            Self::WeatherNoise(_) => return Err("arc.graphics.Texture cannot be edited".into()),
             Self::Flags(block, FlagField::Set) => (
                 block,
                 match name {
@@ -91,6 +105,8 @@ impl<'a> MetaField<'a> {
     pub(super) fn snapshot(&self) -> MetaSnapshot {
         use MetaSnapshot as S;
         match self {
+            Self::PathCost(v) => S::PathCost(**v),
+            Self::WeatherNoise(v) => S::WeatherNoise((**v).clone()),
             Self::Keybind(v) => S::Keybind(**v),
             Self::LastBridge(v) => S::LastBridge((**v).clone()),
             Self::CacheLayer(v) => S::CacheLayer(**v),
@@ -105,6 +121,8 @@ impl<'a> MetaField<'a> {
     pub(super) fn restore(self, previous: MetaSnapshot) -> Result<(), String> {
         use MetaSnapshot as S;
         match (self, previous) {
+            (Self::PathCost(v), S::PathCost(p)) => *v = p,
+            (Self::WeatherNoise(v), S::WeatherNoise(p)) => *v = p,
             (Self::Keybind(v), S::Keybind(p)) => *v = p,
             (Self::LastBridge(v), S::LastBridge(p)) => *v = p,
             (Self::CacheLayer(v), S::CacheLayer(p)) => *v = p,
@@ -113,13 +131,21 @@ impl<'a> MetaField<'a> {
             (Self::Group(v), S::Group(p)) => *v = p,
             (Self::Visibility(v), S::Visibility(p)) => *v = p,
             (Self::Flags(block, _), S::Flags(p)) => block.flag_indices = p,
-            _ => return Err("Reset record does not match the block metadata field".into()),
+            _ => return Err("Reset record does not match the metadata field".into()),
         }
         Ok(())
     }
 
     pub(super) fn assign(self, value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
         match self {
+            // The next UnitType.afterPatch or ParticleWeather.drawOver selects
+            // the replacement. Neither runtime object has a JSON constructor.
+            Self::PathCost(v) if matches!(value, Jval::Null) => *v = None,
+            Self::PathCost(_) => return Err("Cannot create PathCost from JSON".into()),
+            Self::WeatherNoise(v) if matches!(value, Jval::Null) => {
+                v.take();
+            }
+            Self::WeatherNoise(_) => return Err("Cannot create arc.graphics.Texture from JSON".into()),
             // Both slots are nullable; Arc KeyBind is outside canParse and
             // an ItemBridgeBuild cannot be constructed without its block.
             Self::Keybind(v) if matches!(value, Jval::Null) => *v = None,

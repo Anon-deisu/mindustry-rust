@@ -11,6 +11,7 @@ use crate::{
     },
     net::{Net, arc_net_provider::ConnectionId, rpc::RpcPacket, rpc_schema::RpcId},
 };
+use mindustry_jvm_host::{PacketBytes, PacketListener, ReceivedPacket};
 use std::{cell::RefCell, io, rc::Rc};
 
 #[derive(Clone, Copy)]
@@ -116,12 +117,10 @@ impl CustomPacket {
                         logic, services.net, key, text,
                     )?;
                 }
-                dispatch_script(logic, services, |scripts, host| {
-                    scripts.dispatch_packet(host, player, key, PacketContents::Text(text))
-                })
+                dispatch_mod_packet(logic, services, player, key, ReceivedPacket::Text(text))
             }
             Payload::Binary(bytes) => {
-                let bytes = Rc::new(RefCell::new(bytes));
+                let bytes = PacketBytes::new(bytes);
                 if let Some(player) = player {
                     NetServer::server_binary_packet(logic, services, player, key, &bytes)?;
                 } else {
@@ -129,12 +128,41 @@ impl CustomPacket {
                         logic, services.net, key, &bytes,
                     )?;
                 }
-                dispatch_script(logic, services, |scripts, host| {
-                    scripts.dispatch_packet(host, player, key, PacketContents::Binary(&bytes.borrow()))
-                })
+                dispatch_mod_packet(logic, services, player, key, ReceivedPacket::Binary(&bytes))
             }
         }
     }
+}
+
+fn dispatch_mod_packet(
+    logic: &mut Logic,
+    services: &mut RuntimeServices<'_>,
+    player: Option<&EntityHandle>,
+    key: &str,
+    packet: ReceivedPacket<'_>,
+) -> io::Result<()> {
+    let registry = services.net_server.client_commands.java_packet_handlers()
+        .or_else(|| services.script_runtime.as_deref().map(Scripts::packet_handlers));
+    let binary = matches!(packet, ReceivedPacket::Binary(_));
+    let Some(list) = registry.and_then(|registry| registry.registered(player.is_some(), binary, key)) else {
+        return Ok(());
+    };
+    let mut index = 0;
+    while let Some(listener) = list.get(index) {
+        index += 1;
+        match listener {
+            PacketListener::Script(id) => dispatch_script(logic, services, |scripts, host| {
+                scripts.dispatch_packet(host, player, id, packet)
+            })?,
+            PacketListener::Java(listener) => {
+                let actions = services.net_server.client_commands.java_packet(
+                    &listener, logic, services.net, player, packet,
+                )?;
+                services.net_server.apply_java_actions(services.net, logic, actions)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn dispatch_script(

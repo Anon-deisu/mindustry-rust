@@ -15,16 +15,23 @@ impl Application {
     /// Mouse ownership of the actual native scene actors. This is shared with
     /// the building hover display; a configuration panel is not a world target.
     pub(super) fn native_world_mouse_captured(&mut self) -> bool {
-        if self.performance_overlay.captures_pointer(self.input.pointer)
-            || self.console_field_contains(self.input.pointer)
-            || self.ui.chat.field_contains(self.input.pointer)
-            || self.native_hints.has_mouse(self.input.pointer)
-            || self.desktop_controls.has_mouse(self.input.pointer)
+        self.native_world_mouse_captured_at(self.input.pointer)
+    }
+
+    /// Scene.hasMouse(screenX, screenY) tests the event's own finger, which
+    /// need not be the cursor returned by Core.input.mouseX/Y.
+    pub(super) fn native_world_mouse_captured_at(&mut self, point: [f32; 2]) -> bool {
+        if self.performance_overlay.captures_pointer(point)
+            || self.native_minimap_contains(point)
+            || self.console_field_contains(point)
+            || self.ui.chat.field_contains(point)
+            || self.native_hints.has_mouse(point)
+            || self.desktop_controls.has_mouse(point)
             || self.ui.has_dialog()
-            || (self.ui.menu.platform.mobile && self.mobile_hit(self.input.pointer).is_some())
-            || self.ui.config.has_config_mouse(self.input.pointer)
-            || self.ui.inventory.has_mouse(self.input.pointer)
-            || self.ui.hud.has_mouse(self.input.pointer, &self.logic)
+            || (self.ui.menu.platform.mobile && self.mobile_hit(point).is_some())
+            || self.ui.config.has_config_mouse(point)
+            || self.ui.inventory.has_mouse(point)
+            || self.ui.hud.has_mouse(point, &self.logic)
         {
             return true;
         }
@@ -50,7 +57,7 @@ impl Application {
             sun_id: mindustry::content::Planets::SUN,
         };
         self.ui.placement.has_mouse(
-            self.input.pointer,
+            point,
             self.desktop_input.handler.block().as_ref(),
             &context,
         )

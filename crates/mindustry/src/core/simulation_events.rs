@@ -358,14 +358,18 @@ impl UnitFrameContext<'_, '_> {
         detached_units: Vec<&mut Unit>,
         detached_building: Option<&mut Building>,
     ) -> io::Result<()> {
-        self.services.net_server.fire_java_trigger(self.services.net, self.players, trigger)?;
         self.with_event_context(
             world,
             units,
             None,
             detached_units,
             detached_building.into_iter().collect(),
-            |events, context, _| events.fire_trigger(context, trigger),
+            |events, context, server| {
+                server.dispatch_java_frame(context, Some(trigger), |provider| {
+                    provider.fire_trigger(trigger.name())
+                })?;
+                events.fire_trigger(context, trigger)
+            },
         )
     }
 
@@ -418,13 +422,12 @@ fn fire_with_java<E: 'static>(
     server: &mut crate::core::net_server::NetServer,
     event: &mut E,
 ) -> io::Result<()> {
-    use crate::net::client_commands::JavaEvent;
     let Some(pending) = server.client_commands.prepare_java_simulation(context, event)? else {
         return events.fire(context, event);
     };
-    server.dispatch_java_event(context.net, context.players, JavaEvent::Simulation(&pending, true))?;
+    server.dispatch_java_frame(context, None, |provider| provider.fire_simulation(&pending, true))?;
     events.fire(context, event)?;
-    server.dispatch_java_event(context.net, context.players, JavaEvent::Simulation(&pending, false))
+    server.dispatch_java_frame(context, None, |provider| provider.fire_simulation(&pending, false))
 }
 
 /// The same listeners are installed on the desktop and the dedicated server.

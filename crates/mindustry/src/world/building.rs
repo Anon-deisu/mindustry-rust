@@ -4,7 +4,7 @@ use super::{
     consumers::{ConsumerContext, ConsumptionInputs, ConsumptionPass, ConsumptionState},
     modules::{BlockModule, ItemModule, LiquidModule, PowerModule},
 };
-use crate::{ContentId, EntityId, TeamId, TilePosition, ctype::ContentRef};
+use crate::{ContentId, EntityId, TeamId, TilePosition, arc::math::Mathf, ctype::ContentRef};
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -220,22 +220,26 @@ impl Building {
         self.health < self.max_health - 0.001
     }
     pub fn heal(&mut self, amount: f32) {
-        self.health = (self.health + amount).min(self.max_health);
+        self.health = Mathf::min(self.health + amount, self.max_health);
+        // HealthComp.clampHealth explicitly assigns zero after the Java min.
+        if self.health.is_nan() {
+            self.health = 0.0;
+        }
     }
     pub fn apply_boost(&mut self, intensity: f32, duration: f32, can_overdrive: bool) {
         if !can_overdrive {
             return;
         }
         if intensity >= self.time_scale - 0.001 {
-            self.time_scale_duration = self.time_scale_duration.max(duration);
+            self.time_scale_duration = Mathf::max(self.time_scale_duration, duration);
         }
-        self.time_scale = self.time_scale.max(intensity);
+        self.time_scale = Mathf::max(self.time_scale, intensity);
     }
     pub fn apply_slowdown(&mut self, intensity: f32, duration: f32) {
         if intensity <= self.time_scale + 0.001 {
-            self.time_scale_duration = self.time_scale_duration.max(duration);
+            self.time_scale_duration = Mathf::max(self.time_scale_duration, duration);
         }
-        self.time_scale = self.time_scale.min(intensity);
+        self.time_scale = Mathf::min(self.time_scale, intensity);
     }
     pub fn update_time_scale(&mut self, delta: f32) {
         self.time_scale_duration -= delta;

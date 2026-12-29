@@ -256,6 +256,7 @@ impl super::Application {
                 self.post_network_info_once("joininfo", "@join.info");
             }
             UiAction::ModContentError => self.ui.show_info("@mod.noerrorplay"),
+            UiAction::ShowInfo(text) => self.ui.show_info(text),
             UiAction::PauseCommand(PauseCommand::HostServer) => {
                 self.ui.host.set_color(self.logic.players.player(self.local_player_id).color);
                 self.ui.host.show();

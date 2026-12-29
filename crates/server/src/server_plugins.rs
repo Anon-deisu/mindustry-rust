@@ -23,18 +23,24 @@ impl ServerControl {
                 description: command.description.clone(),
             })
             .collect::<Vec<_>>();
-        let actions = self.runtime.mods.register_server_commands(&commands)
+        let actions = self.runtime.mods.with_java_logic(&self.runtime.logic, &self.runtime.network, || {
+            self.runtime.mods.register_server_commands(&commands)
+        })
             .map_err(io::Error::other)?;
         self.apply_plugin_actions(actions)
     }
 
     pub(crate) fn init_plugins(&mut self) -> io::Result<()> {
-        let actions = self.runtime.mods.init().map_err(io::Error::other)?;
+        let actions = self.runtime.mods.with_java_logic(&self.runtime.logic, &self.runtime.network, || {
+            self.runtime.mods.init()
+        }).map_err(io::Error::other)?;
         self.apply_plugin_actions(actions)
     }
 
     pub(crate) fn plugins_server_loaded(&mut self) -> io::Result<()> {
-        let actions = self.runtime.mods.fire_java_event("ServerLoadEvent", None)
+        let actions = self.runtime.mods.with_java_logic(&self.runtime.logic, &self.runtime.network, || {
+            self.runtime.mods.fire_java_event("ServerLoadEvent", None)
+        })
             .map_err(io::Error::other)?;
         self.apply_plugin_actions(actions)
     }
@@ -42,8 +48,9 @@ impl ServerControl {
     pub(crate) fn init_net_server(&mut self) -> io::Result<()> {
         // NetServer's constructor registers its built-ins. Its ApplicationListener
         // init follows ServerLauncher.init, after Mod.init and ServerLoadEvent.
-        let actions = self.runtime.net_server
-            .register_java_client_commands(&self.runtime.mods)
+        let actions = self.runtime.mods.with_java_logic(&self.runtime.logic, &self.runtime.network, || {
+            self.runtime.net_server.register_java_client_commands(&self.runtime.mods)
+        })
             .map_err(io::Error::other)?;
         self.apply_plugin_actions(actions)
     }
@@ -53,7 +60,9 @@ impl ServerControl {
         callback: CallbackId,
         args: &[&str],
     ) -> io::Result<()> {
-        let actions = self.runtime.mods.run_server_command(callback, args)
+        let actions = self.runtime.mods.with_java_logic(&self.runtime.logic, &self.runtime.network, || {
+            self.runtime.mods.run_server_command(callback, args)
+        })
             .map_err(io::Error::other)?;
         self.apply_plugin_actions(actions)
     }

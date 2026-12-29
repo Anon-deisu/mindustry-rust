@@ -113,6 +113,15 @@ impl World {
             .unwrap()
     }
 
+    pub(crate) fn launch_payload_ref_mut(&mut self, reference: &EntityHandle) -> &mut LaunchPayload {
+        self.logistics
+            .launch_payloads
+            .iter_mut()
+            .chain(self.logistics.retired_launch_payloads.iter_mut())
+            .find(|payload| payload.identity.ptr_eq(reference))
+            .unwrap()
+    }
+
     pub fn update_launch_pad(
         &mut self,
         position: TilePosition,

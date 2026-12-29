@@ -299,12 +299,11 @@ impl Application {
         }
     }
 
-    fn mobile_has_mouse(&mut self) -> bool {
+    fn mobile_has_mouse(&mut self, point: [f32; 2]) -> bool {
         !self.logic.state.is_game()
             || self.ui.menu.visible
             || self.ui.chat.shown
-            || self.native_minimap_has_mouse()
-            || self.native_world_mouse_captured()
+            || self.native_world_mouse_captured_at(point)
     }
 
     /// Android, iOS, winit touchscreens and -testMobile feed the same live
@@ -344,7 +343,9 @@ impl Application {
         }
         let minimap = !mouse && self.touch_native_minimap(event)?;
         let mobile = self.mobile_input.is_some();
-        let scene = minimap || !mobile || (phase == TouchPhase::Down && self.mobile_has_mouse());
+        let scene = minimap
+            || !mobile
+            || (phase == TouchPhase::Down && self.mobile_has_mouse(position));
         let world = self.touch_focus.world(event, scene);
         if pointer != 0 {
             self.input.pointer = previous;
@@ -385,7 +386,8 @@ impl Application {
             }
         }
         if world && self.mobile_input.is_some() {
-            let events = self.with_mobile_context(|mobile, ctx| mobile.touch(event, ctx))?;
+            let events =
+                self.with_mobile_context(position, |mobile, ctx| mobile.touch(event, ctx))?;
             self.handle_input_events(events, event_loop)?;
         }
         Ok(())
@@ -397,13 +399,14 @@ impl Application {
         delta_ticks: f32,
         event_loop: &dyn ApplicationEventLoop,
     ) -> Result<(), Box<dyn Error>> {
-        let events =
-            self.with_mobile_context(|mobile, ctx| mobile.update(now_ns, delta_ticks, ctx))?;
+        let events = self.with_mobile_context(self.input.pointer, |mobile, ctx| {
+            mobile.update(now_ns, delta_ticks, ctx)
+        })?;
         Ok(self.handle_input_events(events, event_loop)?)
     }
 
     pub(super) fn mobile_action(&mut self, action: MobileAction) -> io::Result<()> {
-        self.with_mobile_context(|mobile, ctx| mobile.action(action, ctx))
+        self.with_mobile_context(self.input.pointer, |mobile, ctx| mobile.action(action, ctx))
     }
 
     /// Input events, UI buttons and frame updates all borrow the same game
@@ -411,13 +414,14 @@ impl Application {
     /// event, including multiple native events arriving between redraws.
     fn with_mobile_context<R>(
         &mut self,
+        pointer: [f32; 2],
         run: impl FnOnce(&mut MobileInput, &mut MobileContext<'_, '_, '_>) -> io::Result<R>,
     ) -> io::Result<R> {
         let has_field =
             self.native_text_focus() || self.ui.config.has_keyboard_focus() || self.ui.chat.shown;
         let has_dialog = self.ui.has_dialog();
         let scene = MobileScene {
-            has_mouse: self.mobile_has_mouse(),
+            has_mouse: self.mobile_has_mouse(pointer),
             has_field,
             has_keyboard: has_field || has_dialog || self.ui.minimapfrag.shown(),
             has_dialog,

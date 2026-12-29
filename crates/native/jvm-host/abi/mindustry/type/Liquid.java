@@ -12,7 +12,7 @@ public class Liquid extends UnlockableContent {
     public Color color, gasColor = Color.lightGray.cpy(), barColor, lightColor = Color.clear.cpy();
     public float flammability, temperature = 0.5f, heatCapacity = 0.5f, viscosity = 0.5f;
     public float explosiveness, particleSpacing = 60f, boilPoint = 2f;
-    public StatusEffect effect;
+    public StatusEffect effect = mindustry.content.StatusEffects.none;
 
     public Liquid(String name, Color color) {
         super(name);
@@ -23,5 +23,6 @@ public class Liquid extends UnlockableContent {
     @Override public ContentType getContentType() { return ContentType.liquid; }
     @Override public String toString() { return localizedName; }
     public boolean isHidden() { return hidden; }
+    public boolean canExtinguish() { return flammability < 0.1f && temperature <= 0.5f; }
     public Color barColor() { return barColor == null ? color : barColor; }
 }

@@ -10,6 +10,7 @@ use crate::{
     content::StatusEffects,
     core::{
         World,
+        logic::{LogicEvent, ScriptFrame},
         runtime_context::{RuntimeServices, UnitFrameContext},
     },
     entities::{
@@ -22,13 +23,6 @@ use crate::{
     net::{rpc::RpcPacket, rpc_schema::RpcId},
     world::{Building, command_building::CommandPositionRef},
 };
-
-#[derive(Clone, Debug)]
-pub enum WaveSpawnEvent {
-    UnitSpawn { unit: UnitRef },
-    Wave,
-    ExclusionDeath { unit: EntityId },
-}
 
 #[derive(Clone, Copy, Debug)]
 pub enum WaveVisualTask {
@@ -50,6 +44,7 @@ impl WaveSpawner {
     pub fn spawn_effect(
         units: &mut UnitWorld,
         combat: &mut CombatWorld,
+        scripts: &mut ScriptFrame<'_>,
         reference: &UnitRef,
         context: &mut UnitCreateContext<'_, '_, '_>,
     ) -> std::io::Result<()> {
@@ -71,30 +66,37 @@ impl WaveSpawner {
             60.0,
             None,
         )?;
-        Self::fire_unit_spawn(units, reference, context)?;
+        Self::fire_unit_spawn(units, combat, scripts, reference, context)?;
         Self::call_spawn_effect(units, reference, context)
     }
 
     pub(crate) fn fire_unit_spawn(
         units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        scripts: &mut ScriptFrame<'_>,
         reference: &UnitRef,
         context: &mut UnitCreateContext<'_, '_, '_>,
     ) -> std::io::Result<()> {
-        let definition =
-            units.unit_type_ref(units.resolve_ref(context.world, reference, None).type_id);
-        units.with_unit_ref_mut(context.world, reference, |unit, world| {
-            unit.unloaded(&definition, &mut world.rng);
-        });
+        {
+            let definition =
+                units.unit_type_ref(units.resolve_ref(context.world, reference, None).type_id);
+            units.with_unit_ref_mut(context.world, reference, |unit, world| {
+                unit.unloaded(&definition, &mut world.rng);
+            });
+        }
         let mut event = UnitSpawnEvent {
             unit: reference.clone(),
         };
         context
             .frame
             .fire_event(context.world, units, &mut event, None, None)?;
-        context.frame.spawner.events.push(WaveSpawnEvent::UnitSpawn {
-            unit: reference.clone(),
-        });
-        Ok(())
+        scripts.fire(
+            context.world,
+            units,
+            combat,
+            context.frame,
+            LogicEvent::UnitSpawn { unit: reference.clone() },
+        )
     }
 
     /// Call.spawnEffect reads the unit after UnitSpawnEvent listeners run.
@@ -164,6 +166,7 @@ impl WaveSpawner {
 
 /// The wave-spawn runtime uses the same UnitWorld as combat and simulation.
 pub struct WaveFrame<'a, 'services> {
+    pub scripts: ScriptFrame<'a>,
     pub combat: &'a mut CombatWorld,
     pub paths: &'a mut WorldPathfinder,
     pub fog: &'a mut FogControl,
@@ -276,7 +279,9 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
                 world,
                 frame: &mut frame,
             },
-            &mut WaveSpawner::spawn_effect,
+            &mut |units, combat, unit, context| {
+                WaveSpawner::spawn_effect(units, combat, &mut self.frame.scripts, unit, context)
+            },
         )
     }
 }

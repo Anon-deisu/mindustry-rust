@@ -4,7 +4,7 @@
 // Source: Arc/arc-core/src/arc/util/Timekeeper.java (7445105cd2683daf5b9ac7033ebb07265d3e814d)
 //! Client slash commands borrow the server's Administration and canonical Logic.
 mod java_commands;
-pub(crate) use java_commands::JavaEvent;
+pub(crate) use java_commands::{JavaEvent, player_ref, player_ref_parts};
 
 use super::{
     Net,

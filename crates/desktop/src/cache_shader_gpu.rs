@@ -4,7 +4,7 @@ use super::surface_gpu::SurfaceGpu;
 use crate::gl_profiler as glow;
 use mindustry::{
     core::FileTree,
-    graphics::cache_layer::{CacheShader, CacheShaderSource, SurfaceShader},
+    graphics::cache_layer::{CacheShader, CacheShaderClass, CacheShaderSource, SurfaceShader},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -20,8 +20,7 @@ pub(crate) struct NativeCacheShader {
     program: Cell<Option<glow::Program>>,
     texture: Cell<Option<glow::Texture>>,
     builtin: Option<SurfaceShader>,
-    surface: bool,
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    class: CacheShaderClass,
     source: (String, String, Option<PathBuf>),
 }
 
@@ -42,34 +41,57 @@ impl NativeCacheShader {
                 }
             }
         }
-        let (vertex, fragment, surface) = match source {
+        let read = |base: &str, extension: &str| {
+            std::fs::read_to_string(files.get(&format!("shaders/{base}.{extension}")))
+        };
+        let (vertex, fragment, class) = match source {
             CacheShaderSource::Raw {
                 vertex,
                 fragment,
                 surface,
-            } => (vertex, fragment, surface),
+            } => (
+                vertex,
+                fragment,
+                if surface {
+                    CacheShaderClass::Surface
+                } else {
+                    CacheShaderClass::Shader
+                },
+            ),
+            CacheShaderSource::Load { fragment, vertex } => (
+                read(&vertex, "vert")?,
+                read(&fragment, "frag")?,
+                CacheShaderClass::Load,
+            ),
             source => {
-                let name = match source {
-                    CacheShaderSource::Builtin(kind) => SurfaceShader::BUILTINS
-                        .iter()
-                        .find(|(shader, _)| *shader == kind)
-                        .unwrap()
-                        .1
-                        .to_owned(),
-                    CacheShaderSource::Surface(name) => name,
+                let (fragment, class) = match source {
+                    CacheShaderSource::Builtin(kind) => {
+                        let (_, name) = SurfaceShader::BUILTINS
+                            .iter()
+                            .find(|(shader, _)| *shader == kind)
+                            .unwrap();
+                        let class = match kind {
+                            SurfaceShader::Screenspace => CacheShaderClass::Load,
+                            SurfaceShader::Space => CacheShaderClass::Space,
+                            _ => CacheShaderClass::Surface,
+                        };
+                        (read(name, "frag")?, class)
+                    }
+                    CacheShaderSource::Surface(name) => {
+                        (read(&name, "frag")?, CacheShaderClass::Surface)
+                    }
+                    CacheShaderSource::Space(name) => {
+                        (read(&name, "frag")?, CacheShaderClass::Space)
+                    }
                     _ => unreachable!(),
                 };
-                (
-                    std::fs::read_to_string(files.get("shaders/screenspace.vert"))?,
-                    std::fs::read_to_string(files.get(&format!("shaders/{name}.frag")))?,
-                    builtin != Some(SurfaceShader::Screenspace),
-                )
+                (read("screenspace", "vert")?, fragment, class)
             }
         };
-        let texture = surface.then(|| {
-            files.get(match builtin {
-                Some(SurfaceShader::Space) => "sprites/space.png",
-                Some(SurfaceShader::Caustics) => "sprites/caustics.png",
+        let texture = class.is_surface().then(|| {
+            files.get(match (class, builtin) {
+                (CacheShaderClass::Space, _) => "sprites/space.png",
+                (_, Some(SurfaceShader::Caustics)) => "sprites/caustics.png",
                 _ => "sprites/noise.png",
             })
         });
@@ -78,26 +100,20 @@ impl NativeCacheShader {
             program: Cell::new(None),
             texture: Cell::new(None),
             builtin,
-            surface,
-            #[cfg(any(target_os = "android", target_os = "ios"))]
-            source: (vertex.clone(), fragment.clone(), texture.clone()),
+            class,
+            source: (vertex, fragment, texture),
         });
-        shader.compile(gl, &vertex, &fragment, texture.as_ref())?;
+        shader.compile(gl)?;
         Ok(shader)
     }
 
-    fn compile(
-        self: &Rc<Self>,
-        gl: &Rc<glow::Context>,
-        vertex: &str,
-        fragment: &str,
-        texture: Option<&PathBuf>,
-    ) -> Result<(), Box<dyn Error>> {
+    fn compile(self: &Rc<Self>, gl: &Rc<glow::Context>) -> Result<(), Box<dyn Error>> {
+        let (vertex, fragment, texture) = &self.source;
         let program = crate::planet_gpu::program(gl, vertex, fragment, true)?;
         self.program.set(Some(program));
-        let space = self.builtin == Some(SurfaceShader::Space);
+        let space = self.class == CacheShaderClass::Space;
         if let Some(path) = texture
-            && (space || self.has_uniform("u_noise"))
+            && (space || self.uniform_location("u_noise") >= 0)
         {
             self.texture
                 .set(Some(SurfaceGpu::load_texture(gl, path, true, space)?));
@@ -122,8 +138,7 @@ impl NativeCacheShader {
             shader.gl.replace(Rc::downgrade(gl));
             shader.program.set(None);
             shader.texture.set(None);
-            let (vertex, fragment, texture) = &shader.source;
-            shader.compile(gl, vertex, fragment, texture.as_ref())?;
+            shader.compile(gl)?;
         }
         Ok(())
     }
@@ -139,19 +154,20 @@ impl CacheShader for NativeCacheShader {
     }
 
     fn apply(&self, [x, y, w, h]: [f32; 4], extent: [u32; 2], time: f32) {
-        if !self.surface {
+        if !self.class.is_surface() {
             return;
         }
-        let space = self.builtin == Some(SurfaceShader::Space);
+        let space = self.class == CacheShaderClass::Space;
+        let set = |name, values: &[f32]| self.set_uniform_f(self.uniform_location(name), values);
         if space {
-            self.set_uniform_f("u_campos", &[x, y]);
-            self.set_uniform_f("u_ccampos", &[x, y]);
-            self.set_uniform_f("u_resolution", &[extent[0] as f32, extent[1] as f32]);
+            set("u_campos", &[x, y]);
+            set("u_ccampos", &[x, y]);
+            set("u_resolution", &[extent[0] as f32, extent[1] as f32]);
         } else {
-            self.set_uniform_f("u_campos", &[x - w / 2.0, y - h / 2.0]);
-            self.set_uniform_f("u_resolution", &[w, h]);
+            set("u_campos", &[x - w / 2.0, y - h / 2.0]);
+            set("u_resolution", &[w, h]);
         }
-        self.set_uniform_f("u_time", &[time]);
+        set("u_time", &[time]);
         if let Some(texture) = self.texture.get() {
             let gl = self.context();
             unsafe {
@@ -159,22 +175,51 @@ impl CacheShader for NativeCacheShader {
                 gl.bind_texture(glow::TEXTURE_2D, Some(texture));
                 gl.active_texture(glow::TEXTURE0);
             }
-            self.set_uniform_i(if space { "u_stars" } else { "u_noise" }, &[1]);
+            let sampler = self.uniform_location(if space { "u_stars" } else { "u_noise" });
+            self.set_uniform_i(sampler, &[1]);
         }
     }
 
-    fn has_uniform(&self, name: &str) -> bool {
+    fn class(&self) -> CacheShaderClass {
+        self.class
+    }
+
+    fn is_compiled(&self) -> bool {
+        unsafe {
+            self.context()
+                .get_program_link_status(self.program.get().unwrap())
+        }
+    }
+
+    fn log(&self) -> String {
+        unsafe {
+            self.context()
+                .get_program_info_log(self.program.get().unwrap())
+        }
+    }
+
+    fn source(&self, fragment: bool) -> String {
+        let gl = self.context();
+        let source = if fragment {
+            &self.source.1
+        } else {
+            &self.source.0
+        };
+        glow::preprocess_shader(source, fragment, gl.version(), gl.gl30())
+    }
+
+    fn uniform_location(&self, name: &str) -> i32 {
         unsafe {
             self.context()
                 .get_uniform_location(self.program.get().unwrap(), name)
-                .is_some()
+                .map_or(-1, |location| location.0 as i32)
         }
     }
 
-    fn set_uniform_f(&self, name: &str, values: &[f32]) {
+    fn set_uniform_f(&self, location: i32, values: &[f32]) {
         let gl = self.context();
+        let loc = Some(glow::NativeUniformLocation(location as u32));
         unsafe {
-            let loc = gl.get_uniform_location(self.program.get().unwrap(), name);
             match *values {
                 [a] => gl.uniform_1_f32(loc.as_ref(), a),
                 [a, b] => gl.uniform_2_f32(loc.as_ref(), a, b),
@@ -185,10 +230,10 @@ impl CacheShader for NativeCacheShader {
         }
     }
 
-    fn set_uniform_i(&self, name: &str, values: &[i32]) {
+    fn set_uniform_i(&self, location: i32, values: &[i32]) {
         let gl = self.context();
+        let loc = Some(glow::NativeUniformLocation(location as u32));
         unsafe {
-            let loc = gl.get_uniform_location(self.program.get().unwrap(), name);
             match *values {
                 [a] => gl.uniform_1_i32(loc.as_ref(), a),
                 [a, b] => gl.uniform_2_i32(loc.as_ref(), a, b),
@@ -197,10 +242,6 @@ impl CacheShader for NativeCacheShader {
                 _ => unreachable!(),
             }
         }
-    }
-
-    fn is_surface(&self) -> bool {
-        self.surface
     }
 
     fn is_disposed(&self) -> bool {
@@ -212,6 +253,7 @@ impl CacheShader for NativeCacheShader {
             gl.cache_shaders.borrow_mut().remove(&program);
             if !gl.is_lost() {
                 unsafe {
+                    gl.use_program(None);
                     gl.delete_program(program);
                     if let Some(texture) = self.texture.take() {
                         gl.delete_texture(texture);

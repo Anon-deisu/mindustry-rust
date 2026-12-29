@@ -476,6 +476,7 @@ fn load_api(env: &mut JNIEnv, loader: &JObject) -> JniResult<[GlobalRef; 5]> {
     let plugin = load_class(env, loader, "mindustry.mod.Plugin")?;
     let packer = load_class(env, loader, "mindustry.graphics.MultiPacker")?;
     crate::callbacks::bind(env, &bridge)?;
+    crate::game_view::bind(env, &bridge)?;
     Ok([bridge, handler, player, plugin, packer])
 }
 

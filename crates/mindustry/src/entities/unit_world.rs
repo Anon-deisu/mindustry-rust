@@ -923,6 +923,7 @@ impl UnitWorld {
         combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'frame, 'services>,
         delta: f32,
+        editor: bool,
         mut builder_hook: impl FnMut(
             &mut Unit,
             &mut Self,
@@ -946,7 +947,7 @@ impl UnitWorld {
         while let Some(reference) = group.next_update() {
             let (mut unit, mut occupied_lookup) = self.take_group_unit(&reference);
             unit.movement_delta = delta;
-            if frame.state.rules.editor && !unit.is_player() && !unit.spawned_by_core {
+            if editor && !unit.is_player() && !unit.spawned_by_core {
                 self.restore_updated_unit(unit, occupied_lookup);
                 continue;
             }
@@ -1974,11 +1975,13 @@ mod tests {
             unit_physics: &mut logic.physics,
             services: &mut services,
         };
+        let editor = frame.state.is_editor();
         units.update_with_hooks(
             world,
             &mut logic.combat,
             &mut frame,
             1.0,
+            editor,
             |_, _, _, _, _, _| Ok(()),
             crate::ai::types::AiRuntime::update_one,
         )?;

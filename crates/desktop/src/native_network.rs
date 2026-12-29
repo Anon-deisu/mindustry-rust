@@ -2727,16 +2727,13 @@ fn receive_client_rpc(
         RpcId::CompleteObjective => {
             let index = packet.read(|input| input.read_i32())?;
             let delta = logic.time.delta;
-            let error = context.with_weather_frame(
-                client,
-                logic,
-                net,
-                |world, units, combat, weather, frame| {
+            let error = context.with_services(client, logic, net, |logic, services| {
+                logic.with_script_frame(services, |world, units, combat, scripts, frame| {
                     mindustry::game::objective_runtime::complete_objective_body(
-                        world, units, combat, weather, frame, index, delta,
+                        world, units, combat, scripts, frame, index, delta,
                     )
-                },
-            )?;
+                })
+            })?;
             if let Some(error) = error {
                 crate::native_log::error!("[ObjectiveScript] {error}");
             }

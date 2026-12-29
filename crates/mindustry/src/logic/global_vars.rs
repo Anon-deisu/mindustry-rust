@@ -616,7 +616,12 @@ mod tests {
             &mut logic.world,
             &mut logic.units,
             &mut logic.combat,
-            &mut logic.weather,
+            crate::core::logic::ScriptFrame {
+                weather: &mut logic.weather,
+                time: &logic.time,
+                events: &mut logic.events,
+                mouse_world: logic.script_mouse_world,
+            },
             &mut frame,
             1.0,
         )

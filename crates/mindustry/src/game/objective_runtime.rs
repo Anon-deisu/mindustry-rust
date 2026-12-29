@@ -3,9 +3,9 @@
 use super::{GameState, GameStats, MapObjectiveUpdateContext};
 use crate::{
     ContentId, TeamId,
-    core::{World, simulation_events::UnitFrameContext},
+    core::{World, logic::ScriptFrame, simulation_events::UnitFrameContext},
     ctype::{ContentRef, ContentType, ContentValue},
-    entities::{CombatWorld, UnitWorld, WeatherWorld},
+    entities::{CombatWorld, UnitWorld},
     logic::{LExecutor, LogicError},
 };
 use std::{collections::HashSet, io};
@@ -20,7 +20,7 @@ pub fn update_map_objectives(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
-    weather: &mut WeatherWorld,
+    scripts: ScriptFrame<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     delta: f32,
 ) -> io::Result<Vec<ObjectiveRuntimeEvent>> {
@@ -31,7 +31,7 @@ pub fn update_map_objectives(
         world,
         units,
         combat,
-        weather,
+        scripts,
         frame,
         delta,
         events: Vec::new(),
@@ -44,7 +44,7 @@ struct RuntimeContext<'a, 'frame, 'services> {
     world: &'a mut World,
     units: &'a mut UnitWorld,
     combat: &'a mut CombatWorld,
-    weather: &'a mut WeatherWorld,
+    scripts: ScriptFrame<'a>,
     frame: &'a mut UnitFrameContext<'frame, 'services>,
     delta: f32,
     events: Vec<ObjectiveRuntimeEvent>,
@@ -59,7 +59,7 @@ impl MapObjectiveUpdateContext for RuntimeContext<'_, '_, '_> {
                 ContentType::Liquid => &self.world.liquids[key.id as usize].unlockable,
                 ContentType::Unit => &self.units.unit_type(key.id).unlockable,
                 ContentType::Status => &self.units.status_effects[key.id as usize].unlockable,
-                ContentType::Weather => &self.weather.definitions[key.id as usize].unlockable,
+                ContentType::Weather => &self.scripts.weather.definitions[key.id as usize].unlockable,
                 ContentType::Planet => &self.frame.services.planets[key.id as usize].unlockable,
                 ContentType::Sector => &self.frame.services.presets[key.id as usize].unlockable,
                 ContentType::Team => {
@@ -146,7 +146,7 @@ impl MapObjectiveUpdateContext for RuntimeContext<'_, '_, '_> {
             self.world,
             self.units,
             self.combat,
-            self.weather,
+            self.scripts.reborrow(),
             self.frame,
             index,
             self.delta,
@@ -165,7 +165,7 @@ pub fn complete_objective_body(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
-    weather: &mut WeatherWorld,
+    scripts: ScriptFrame<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     index: i32,
     delta: f32,
@@ -191,14 +191,14 @@ pub fn complete_objective_body(
     };
     // The synchronous script may replace Rules/its membership. No RefCell
     // borrow crosses this callback; reference retains the original done object.
-    run_objective_script(world, units, combat, weather, frame, code.as_deref(), delta)
+    run_objective_script(world, units, combat, scripts, frame, code.as_deref(), delta)
 }
 
 fn run_objective_script(
     world: &mut World,
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
-    weather: &mut WeatherWorld,
+    scripts: ScriptFrame<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     script: Option<&str>,
     delta: f32,
@@ -219,7 +219,7 @@ fn run_objective_script(
         globals: &globals,
         current: None,
         frame,
-        weather,
+        scripts,
     };
     let result = LExecutor::run_logic_script(code, 100_000, false, &globals, &mut host, delta);
     world.processors = runtime;

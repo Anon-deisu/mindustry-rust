@@ -47,7 +47,7 @@ impl CustomGameDialog {
         metrics: &impl TextMetrics,
     ) -> std::io::Result<Vec<UiAction>> {
         if self.play.shown {
-            let actions = self.play.input(event, bundle);
+            let actions = self.play.input(event, bundle, metrics)?;
             if actions
                 .iter()
                 .any(|action| matches!(action, UiAction::PlayMap { .. }))
@@ -79,7 +79,7 @@ impl CustomGameDialog {
                 .draw(list, bundle, styles, metrics, assets, platform);
         }
         if self.play.shown {
-            self.play.draw(list, bundle, styles);
+            self.play.draw(list, bundle, styles, metrics, assets, platform);
         }
     }
 }

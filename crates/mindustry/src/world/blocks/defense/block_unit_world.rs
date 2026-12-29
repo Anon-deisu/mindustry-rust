@@ -149,11 +149,18 @@ pub fn health_changed(
 ) {
     let mut indexer = std::mem::take(&mut world.block_indexer);
     let building = resolve_building(world, units, reference, detached_unit, detached_building);
+    notify_health_changed(&mut indexer, frame, building);
+    world.block_indexer = indexer;
+}
+pub(super) fn notify_health_changed(
+    indexer: &mut crate::ai::BlockIndexer,
+    frame: &mut UnitFrameContext<'_, '_>,
+    building: &Building,
+) {
     if frame.services.net.server() {
         frame.services.net_server.build_health_update(building);
     }
     indexer.notify_health_changed(building);
-    world.block_indexer = indexer;
 }
 pub fn heal_building_ref(
     world: &mut World,
@@ -172,12 +179,7 @@ pub fn heal_building_ref(
         detached_unit.as_deref_mut(),
         detached_building.as_deref_mut(),
     );
-    building.health += amount;
-    building.health = Mathf::min(building.health, building.max_health);
-    // HealthComp.clampHealth explicitly assigns zero after the Java min.
-    if building.health.is_nan() {
-        building.health = 0.0;
-    }
+    building.heal(amount);
     health_changed(
         world,
         units,

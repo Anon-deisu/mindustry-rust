@@ -35,8 +35,8 @@ pub(super) struct VoiceInfo {
     pub(super) protected: bool,
     group: i32,
     priority: f32,
-    started: Instant,
-    paused_at: Option<Instant>,
+    started: u64,
+    paused_at: Option<u64>,
 }
 
 impl VoiceInfo {
@@ -52,18 +52,18 @@ impl VoiceInfo {
         self.paused_at.is_some()
     }
 
-    pub(super) fn pause(&mut self, paused: bool) {
+    pub(super) fn pause(&mut self, paused: bool, frame: u64) {
         if paused {
-            self.paused_at.get_or_insert_with(Instant::now);
+            self.paused_at.get_or_insert(frame);
         } else if let Some(at) = self.paused_at.take() {
-            self.started += at.elapsed();
+            self.started += frame - at;
         }
     }
 
     // SoLoud uses mStreamTime, not mStreamPosition. A seek, pitch change
     // or pause of the parent bus must not reset the instance's playing time.
-    fn elapsed(&self, now: Instant) -> f64 {
-        self.paused_at.unwrap_or(now).duration_since(self.started).as_secs_f64()
+    fn elapsed(&self, frame: u64, rate: u32) -> f64 {
+        (self.paused_at.unwrap_or(frame) - self.started) as f64 / f64::from(rate)
     }
 }
 
@@ -84,7 +84,8 @@ impl NativeMixer {
             slots[voice.slot()] = Some(voice);
         }
 
-        let now = Instant::now();
+        let output = self.output.as_ref().unwrap();
+        let frame = output.frame();
         let mut same_count = 0;
         let mut oldest = None;
         let mut oldest_index = u32::MAX;
@@ -106,7 +107,7 @@ impl NativeMixer {
             if policy.max_concurrent > 0 && voice.group == policy.group {
                 same_count += 1;
                 if !voice.protected && voice.index() < oldest_index
-                    && voice.elapsed(now) >= f64::from(policy.min_interrupt)
+                    && voice.elapsed(frame, output.rate) >= f64::from(policy.min_interrupt)
                 {
                     oldest_index = voice.index();
                     oldest = Some((slot, Some(voice.id)));
@@ -159,7 +160,7 @@ impl NativeMixer {
             protected: matches!(source, PlaybackSource::Bus(_)),
             group: policy.group,
             priority: policy.priority,
-            started: Instant::now(),
+            started: self.output.as_ref().unwrap().frame(),
             paused_at: None,
         })
     }

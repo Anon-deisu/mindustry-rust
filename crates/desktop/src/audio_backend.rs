@@ -38,9 +38,10 @@ use std::{
     rc::Rc,
     sync::{
         Arc, RwLock,
-        atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering},
+        mpsc,
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 type AudioResult<T> = Result<T, Box<dyn Error>>;
@@ -509,11 +510,15 @@ struct FilterControl {
 impl FilterControl {
     fn new() -> Self {
         Self {
-            frequency: AtomicU32::new(500.0_f32.to_bits()),
+            frequency: AtomicU32::new(0),
             resonance: AtomicU32::new(1.0_f32.to_bits()),
             wet: AtomicU32::new(0),
         }
     }
+    fn installed(&self) -> bool {
+        self.frequency.load(Ordering::Acquire) != 0
+    }
+
     fn wet(&self) -> f32 {
         f32::from_bits(self.wet.load(Ordering::Relaxed))
     }
@@ -525,15 +530,60 @@ struct BiquadState {
     z2: f32,
 }
 
+struct BusLowpass {
+    filter: Arc<FilterControl>,
+    states: Vec<BiquadState>,
+    coefficients: [f32; 5],
+    frequency: u32,
+    resonance: u32,
+}
+
+impl BusLowpass {
+    fn new(filter: Arc<FilterControl>, channels: usize) -> Self {
+        Self {
+            filter,
+            states: vec![BiquadState::default(); channels],
+            coefficients: [0.0; 5],
+            frequency: 0,
+            resonance: 0,
+        }
+    }
+
+    fn apply(&mut self, sample: f32, channel: usize, rate: u32) -> f32 {
+        let frequency = self.filter.frequency.load(Ordering::Acquire);
+        if frequency == 0 {
+            return sample;
+        }
+        let resonance = self.filter.resonance.load(Ordering::Relaxed);
+        if frequency != self.frequency || resonance != self.resonance {
+            self.frequency = frequency;
+            self.resonance = resonance;
+            let omega = 2.0 * std::f32::consts::PI * f32::from_bits(frequency) / rate as f32;
+            let alpha = omega.sin() / (2.0 * f32::from_bits(resonance));
+            let cosine = omega.cos();
+            let inverse_a0 = 1.0 / (1.0 + alpha);
+            self.coefficients = [
+                (1.0 - cosine) * 0.5 * inverse_a0,
+                (1.0 - cosine) * inverse_a0,
+                (1.0 - cosine) * 0.5 * inverse_a0,
+                -2.0 * cosine * inverse_a0,
+                (1.0 - alpha) * inverse_a0,
+            ];
+        }
+        let [b0, b1, b2, a1, a2] = self.coefficients;
+        let state = &mut self.states[channel];
+        let filtered = b0 * sample + state.z1;
+        state.z1 = b1 * sample - a1 * filtered + state.z2;
+        state.z2 = b2 * sample - a2 * filtered;
+        sample + (filtered - sample) * self.filter.wet()
+    }
+}
+
 struct SoundSamples {
     samples: Box<dyn Source<Item = f32> + Send>,
     cursor: usize,
     pan: Arc<PanControl>,
-    filter: Option<Arc<FilterControl>>,
-    states: [BiquadState; 2],
-    coefficients: [f32; 5],
-    frequency: u32,
-    resonance: u32,
+    lowpass: Option<BusLowpass>,
 }
 
 impl SoundSamples {
@@ -546,11 +596,7 @@ impl SoundSamples {
             samples,
             cursor: 0,
             pan,
-            filter,
-            states: [BiquadState::default(); 2],
-            coefficients: [0.0; 5],
-            frequency: 0,
-            resonance: 0,
+            lowpass: filter.map(|filter| BusLowpass::new(filter, 2)),
         }
     }
 }
@@ -561,31 +607,8 @@ impl Iterator for SoundSamples {
         let channel = self.cursor % 2;
         let mut sample = self.samples.next()?;
         self.cursor += 1;
-        if let Some(filter) = &self.filter {
-            let frequency = filter.frequency.load(Ordering::Relaxed);
-            let resonance = filter.resonance.load(Ordering::Relaxed);
-            if frequency != self.frequency || resonance != self.resonance {
-                self.frequency = frequency;
-                self.resonance = resonance;
-                let omega = 2.0 * std::f32::consts::PI * f32::from_bits(frequency)
-                    / self.samples.sample_rate() as f32;
-                let alpha = omega.sin() / (2.0 * f32::from_bits(resonance));
-                let cosine = omega.cos();
-                let inverse_a0 = 1.0 / (1.0 + alpha);
-                self.coefficients = [
-                    (1.0 - cosine) * 0.5 * inverse_a0,
-                    (1.0 - cosine) * inverse_a0,
-                    (1.0 - cosine) * 0.5 * inverse_a0,
-                    -2.0 * cosine * inverse_a0,
-                    (1.0 - alpha) * inverse_a0,
-                ];
-            }
-            let [b0, b1, b2, a1, a2] = self.coefficients;
-            let state = &mut self.states[channel];
-            let filtered = b0 * sample + state.z1;
-            state.z1 = b1 * sample - a1 * filtered + state.z2;
-            state.z2 = b2 * sample - a2 * filtered;
-            sample += (filtered - sample) * filter.wet();
+        if let Some(lowpass) = &mut self.lowpass {
+            sample = lowpass.apply(sample, channel, self.samples.sample_rate());
         }
         let gain = if channel == 0 {
             &self.pan.left
@@ -617,12 +640,16 @@ struct MusicStream {
     looping: Arc<AtomicBool>,
     pan: Arc<PanControl>,
     channel: u16,
+    lowpass: Option<BusLowpass>,
 }
 
 impl MusicStream {
-    fn new(media: Media, looping: Arc<AtomicBool>, pan: Arc<PanControl>) -> Self {
+    fn new(
+        media: Media, looping: Arc<AtomicBool>, pan: Arc<PanControl>, filter: Option<Arc<FilterControl>>,
+    ) -> Self {
         let decoder = media.decode().expect("music asset was validated when loaded");
         Self {
+            lowpass: filter.map(|filter| BusLowpass::new(filter, decoder.channels() as usize)),
             media,
             decoder,
             looping,
@@ -644,9 +671,13 @@ impl Iterator for MusicStream {
             }
             None => return None,
         };
+        let mut sample = sample as f32 / 32768.0;
+        if let Some(lowpass) = &mut self.lowpass {
+            sample = lowpass.apply(sample, self.channel as usize, self.decoder.sample_rate());
+        }
         let gain = if self.channel == 0 { &self.pan.left } else { &self.pan.right };
         self.channel = (self.channel + 1) % self.decoder.channels();
-        Some(sample as f32 / 32768.0 * f32::from_bits(gain.load(Ordering::Relaxed)))
+        Some(sample * f32::from_bits(gain.load(Ordering::Relaxed)))
     }
 }
 
@@ -686,10 +717,56 @@ impl Source for MusicStream {
 }
 
 struct FilterFade {
+    filter: Arc<FilterControl>,
+    start: u64,
+    duration: u64,
     from: f32,
     target: f32,
-    elapsed: f32,
-    duration: f32,
+}
+
+impl FilterFade {
+    fn advance(&self, now: u64) -> bool {
+        let elapsed = now - self.start;
+        let active = elapsed < self.duration;
+        let value = if active {
+            self.from + (self.target - self.from) * (elapsed as f32 / self.duration as f32)
+        } else {
+            self.target
+        };
+        self.filter.wet.store(value.to_bits(), Ordering::Relaxed);
+        active
+    }
+}
+
+/// SoLoud advances mStreamTime on the device, even when the main thread is
+/// blocked loading a map. Rodio's periodic source runs in that same callback
+/// and does not create a playable instance or consume a voice slot.
+struct DeviceOutput {
+    _stream: OutputStream,
+    handle: OutputStreamHandle,
+    frames: Arc<AtomicU64>,
+    rate: u32,
+    automation: mpsc::Sender<FilterFade>,
+}
+
+impl DeviceOutput {
+    fn frame(&self) -> u64 {
+        self.frames.load(Ordering::Relaxed)
+    }
+
+    fn wet(&self, filter: &Arc<FilterControl>, target: f32, seconds: f32) {
+        let from = filter.wet();
+        if seconds > 0.0 && from == target {
+            return;
+        }
+        self.automation.send(FilterFade {
+            filter: Arc::clone(filter),
+            start: self.frame(),
+            duration: (seconds * self.rate as f32) as u64,
+            from,
+            target,
+        }).unwrap();
+    }
 }
 
 struct BuildingAmbientSnapshot {
@@ -776,7 +853,7 @@ pub type NativeAudio = Rc<std::cell::RefCell<NativeMixer>>;
 
 pub struct NativeMixer {
     // OutputStream owns the device callback and must outlive every sink.
-    output: Option<(OutputStream, OutputStreamHandle)>,
+    output: Option<DeviceOutput>,
     file_tree: Rc<FileTree>,
     has_ordered_mods: bool,
     sounds: BTreeMap<SoundId, SoundAsset>,
@@ -793,8 +870,6 @@ pub struct NativeMixer {
     voices: BTreeMap<i32, Voice>,
     play_index: u32,
     next_auto_group: i32,
-    filter: Arc<FilterControl>,
-    filter_fade: Option<FilterFade>,
     routes: AudioRoutes,
     buses: Vec<BusState>,
     pub sfx_volume: f32,
@@ -1058,7 +1133,7 @@ impl NativeMixer {
             .map(String::as_str)
     }
 
-    fn open_output() -> AudioResult<(OutputStream, OutputStreamHandle)> {
+    fn open_output() -> AudioResult<DeviceOutput> {
         let device = rodio::cpal::default_host()
             .default_output_device()
             .ok_or_else(|| std::io::Error::new(
@@ -1069,9 +1144,25 @@ impl NativeMixer {
         let name = device.name()?;
         let sample_rate = config.sample_rate().0;
         let channels = config.channels();
-        let output = OutputStream::try_from_device_config(&device, config)?;
+        let (stream, handle) = OutputStream::try_from_device_config(&device, config)?;
+        let frames = Arc::new(AtomicU64::new(0));
+        let clock = Arc::clone(&frames);
+        let (automation, updates) = mpsc::channel::<FilterFade>();
+        let mut fades: Vec<FilterFade> = Vec::new();
+        let mut frame = 0;
+        let pulse = rodio::source::Zero::<f32>::new(channels, sample_rate);
+        handle.play_raw(pulse.periodic_access(Duration::from_millis(1), move |_| {
+            clock.store(frame, Ordering::Relaxed);
+            while let Ok(update) = updates.try_recv() {
+                fades.retain(|fade| !Arc::ptr_eq(&fade.filter, &update.filter));
+                fades.push(update);
+            }
+            fades.retain(|fade| fade.advance(frame));
+            // periodic_access rounds its period down to whole frames.
+            frame += u64::from(sample_rate / 1000);
+        }))?;
         crate::native_log::info!("[Audio] CPAL output: {name} / {sample_rate} Hz / {channels} channels");
-        Ok(output)
+        Ok(DeviceOutput { _stream: stream, handle, frames, rate: sample_rate, automation })
     }
 
     /// ClientLauncher queues generated Sounds/Musics before loading scripts.
@@ -1112,8 +1203,6 @@ impl NativeMixer {
             voices: BTreeMap::new(),
             play_index: 0,
             next_auto_group: -4,
-            filter: Arc::new(FilterControl::new()),
-            filter_fade: None,
             routes: settings.routes,
             buses: (0..3).map(|_| BusState::new(initialized)).collect(),
             sfx_volume: settings.sfx_volume,
@@ -1132,6 +1221,8 @@ impl NativeMixer {
         for bus in [AudioBus::SOUND, AudioBus::MUSIC, AudioBus::UI] {
             audio.play_bus(bus);
         }
+        // SoundControl constructor installs its filter on the original soundBus.
+        audio.setup_lowpass_filter(500.0, 1.0);
         // AssetsProcess leaves these two unloaded sentinel objects unregistered.
         audio.sound_names.insert("none".into(), -1);
         audio.sound_names.insert("unset".into(), -2);
@@ -1331,20 +1422,9 @@ impl NativeMixer {
                 return None;
             }
             let block = world.resolve_block(&building.block);
-            let volume = world.production.ambient_volume(world, building, &game.env_attrs)
-                .or_else(|| world.defense.repair_turret_ambient_volume(building, block))
-                .or_else(|| world.defense.force_projector_ambient_volume(building, block))
-                .or_else(|| world.defense.regen_projector_ambient_volume(building, block))
-                .or_else(|| world.cargo.ambient_volume(world, building))
-                .or_else(|| world.payloads.ambient_volume(world, building, units, game))
-                .or_else(|| mindustry::world::blocks::distribution::runtime::LogisticsRuntime::ambient_volume(world, building))
-                .unwrap_or_else(|| {
-                    if building.should_consume() {
-                        block.ambient_sound_volume * building.efficiency
-                    } else {
-                        0.0
-                    }
-                });
+            let volume = mindustry::audio::ambient_source::building_volume(
+                world, units, game, building, block,
+            );
             Some((building.x, building.y, volume, self.sound_id(&block.ambient_sound)))
         };
         sources.retain(|(reference, source)| {
@@ -1384,8 +1464,8 @@ impl NativeMixer {
         }
     }
 
-    /// Advance device-side filter automation and release completed voices.
-    pub fn update(&mut self, delta_seconds: f32) {
+    /// Publish finished lazy loads and release completed voices.
+    pub fn update(&mut self) {
         let mut completed = Vec::new();
         for (&id, asset) in &mut self.sounds {
             let Some(load) = &asset.loading else {
@@ -1424,17 +1504,6 @@ impl NativeMixer {
             );
         }
         self.voices.retain(|_, voice| !voice.sink.empty());
-        if let Some(fade) = &mut self.filter_fade {
-            fade.elapsed += delta_seconds;
-            let progress = (fade.elapsed / fade.duration).clamp(0.0, 1.0);
-            self.filter.wet.store(
-                (fade.from + (fade.target - fade.from) * progress).to_bits(),
-                Ordering::Relaxed,
-            );
-            if progress >= 1.0 {
-                self.filter_fade = None;
-            }
-        }
     }
 
     pub(crate) fn sync_dialog_sounds(&mut self, ui: &mindustry::ui::Ui) {
@@ -1706,22 +1775,26 @@ impl MusicBackend for NativeMixer {
         self.pause_voice(self.buses[self.routes.sound.0].id, paused);
     }
     fn setup_lowpass_filter(&mut self, frequency: f32, resonance: f32) {
-        self.filter
-            .frequency
-            .store(frequency.to_bits(), Ordering::Relaxed);
-        self.filter
-            .resonance
-            .store(resonance.to_bits(), Ordering::Relaxed);
-        self.filter.wet.store(0, Ordering::Relaxed);
-        self.filter_fade = None;
+        let Some(output) = &self.output else { return };
+        let bus = &self.buses[self.routes.sound.0];
+        if !bus.valid {
+            return;
+        }
+        bus.filter.resonance.store(resonance.to_bits(), Ordering::Relaxed);
+        bus.filter.frequency.store(frequency.to_bits(), Ordering::Release);
+        if bus.current().is_some_and(|v| v.id == bus.id) {
+            output.wet(&bus.filter, 0.0, 0.0);
+        }
     }
+
     fn fade_lowpass_wet(&mut self, wet: f32, seconds: f32) {
-        self.filter_fade = Some(FilterFade {
-            from: self.filter.wet(),
-            target: wet,
-            elapsed: 0.0,
-            duration: seconds,
-        });
+        let id = self.buses[self.routes.sound.0].id;
+        if let Some(bus) = self.bus_for_id(id) {
+            let bus = &self.buses[bus.0];
+            if bus.current().is_some_and(|v| v.id == id) && bus.filter.installed() {
+                self.output.as_ref().unwrap().wet(&bus.filter, wet, seconds);
+            }
+        }
     }
     fn random_chance(&mut self, chance: f64) -> bool {
         chance >= 1.0 || (Mathf::random_range(0.0, 1.0) as f64) < chance

@@ -314,6 +314,9 @@ impl super::Application {
                 self.ui.editor.processors.cancel_native_repeat(old);
                 self.ui.editor.info.cancel_native_repeat(old);
                 self.ui.cancel_banned_repeat(old);
+                self.ui.editor.info_rules.cancel_native_repeat(old);
+                self.ui.game_rules.cancel_native_repeat(old);
+                self.ui.custom.play.custom_rules.cancel_native_repeat(old);
                 self.ui.editor.cancel_native_repeat(old);
                 self.ui.hud.editor_blocks.cancel_native_repeat(old);
                 self.ui.chat.cancel_native_repeat(old);
@@ -446,6 +449,11 @@ impl super::Application {
         }
         if let Some(dialog) = ui.active_banned_content() {
             return dialog.focused_text_field_id();
+        }
+        for rules in [&ui.editor.info_rules, &ui.game_rules, &ui.custom.play.custom_rules] {
+            if rules.shown {
+                return rules.focused_text_field_id();
+            }
         }
         if ui.custom.list.shown && !ui.custom.play.shown {
             return ui.custom.list.focused_text_field_id();

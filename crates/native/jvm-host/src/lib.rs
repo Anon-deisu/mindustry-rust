@@ -5,6 +5,7 @@
 //! An instance number denotes a Java object, not its mod's display name.
 
 mod callbacks;
+mod game_view;
 mod java_content;
 mod java_player;
 mod simulation;
@@ -14,7 +15,11 @@ mod vm;
 pub use vm::{android_locale, android_time_zone, bind_android};
 
 pub use java_content::{ContentDeclaration, FieldValue};
+pub use game_view::{GameField, GameView, WorldQuery};
 pub use callbacks::{ChatMessage, MenuCall, MessageTarget};
+pub use callbacks::java_packets::{
+    JavaPacketHandler, PacketBytes, PacketHandlers, PacketList, PacketListener, ReceivedPacket, SendPacket,
+};
 pub use java_player::PlayerConnection;
 pub use simulation::{BlockRef, BuildingRef, ConfigValue, PendingEvent, SimulationEvent, TeamRef, TileRef, UnitRef};
 pub use java_sprites::{SpriteImage, SpritePacker, SpriteRegion};
@@ -108,6 +113,12 @@ pub enum HostAction {
     },
     SendMessage {
         text: String,
+    },
+    CustomPacket {
+        target: Option<MessageTarget>,
+        reliable: bool,
+        key: Option<String>,
+        data: SendPacket,
     },
     Chat {
         target: MessageTarget,
@@ -249,6 +260,7 @@ impl JavaHost {
                 "(Lmindustry/mod/Mod;)V",
                 &[object.as_obj().into()],
             )?;
+            self.packet_handlers().unload(env, instance)?;
             self.registry.borrow_mut().unload(instance);
             self.mods.borrow_mut().remove(&instance);
             // Closing a mod's class loader does not remove loaded content;
@@ -544,6 +556,10 @@ impl JavaHost {
 
     pub fn fire_trigger(&self, name: &str) -> io::Result<Vec<HostAction>> {
         self.dispatch(name, Payload::Trigger)
+    }
+
+    pub fn has_trigger(&self, name: &str) -> bool {
+        self.registry.borrow().listeners.iter().any(|entry| entry.name.as_deref() == Some(name))
     }
 
     fn dispatch(&self, name: &str, payload: Payload<'_>) -> io::Result<Vec<HostAction>> {

@@ -5,6 +5,8 @@
 //! Only a synchronous game-thread entry can access the active host.
 #[path = "java_messages.rs"]
 mod java_messages;
+#[path = "java_packets.rs"]
+pub(crate) mod java_packets;
 pub use java_messages::{ChatMessage, MenuCall, MessageTarget};
 use crate::{CallbackId, CommandInfo, HostAction, java_content, vm::string};
 use jni::{
@@ -56,6 +58,7 @@ pub(crate) struct Registry {
     pub commands: HashMap<CallbackId, Command>,
     pub players: HashMap<usize, PlayerReceiver>,
     pub listeners: Vec<Listener>,
+    pub packets: java_packets::PacketHandlers,
 }
 
 pub(crate) struct PlayerReceiver {
@@ -349,5 +352,6 @@ pub fn bind(env: &mut JNIEnv, class: &GlobalRef) -> JniResult<()> {
         fn_ptr,
     });
     env.register_native_methods(class, &methods)?;
-    java_messages::bind(env, class)
+    java_messages::bind(env, class)?;
+    java_packets::bind(env, class)
 }

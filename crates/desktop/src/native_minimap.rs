@@ -109,6 +109,9 @@ impl Application {
             && self.ui.settings.settings.get_bool("minimap")
     }
     pub(super) fn native_minimap_has_mouse(&self) -> bool {
+        self.native_minimap_contains(self.input.pointer)
+    }
+    pub(super) fn native_minimap_contains(&self, point: [f32; 2]) -> bool {
         if !self.logic.state.is_game() {
             return false;
         }
@@ -118,7 +121,7 @@ impl Application {
         let (_, scale, _, _) = self.minimap_screen();
         self.mini_visible()
             && Minimap::bounds(self.mini_screen(), scale)
-                .contains(self.input.pointer[0], self.input.pointer[1])
+                .contains(point[0], point[1])
     }
     pub(super) fn native_minimap_pointer_down_handled(&self, button: Key) -> bool {
         if !self.logic.state.is_game() {

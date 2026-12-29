@@ -382,7 +382,7 @@ impl DefenseRuntime {
             );
             Self::draw_projector_targets(
                 world,
-                targets.into_iter().map(|id| &world.buildings[&id]),
+                targets.into_iter().map(|reference| reference.placed(&world.buildings)),
                 color,
                 regions,
                 draw,
@@ -892,7 +892,7 @@ impl DefenseRuntime {
                 DefenseBlock::Mend(config),
                 Some(DefenseState::Mend { charge, .. }),
                 LAccess::Progress,
-            ) => Some((charge / config.reload).clamp(0.0, 1.0) as f64),
+            ) => Some(crate::arc::math::Mathf::clamp(charge / config.reload) as f64),
             (DefenseBlock::RepairTower(config), _, LAccess::Range) => {
                 Some((config.range / 8.0) as f64)
             }

@@ -556,7 +556,12 @@ impl super::Application {
                                     world,
                                     &mut *access.world,
                                     combat,
-                                    &mut logic.weather,
+                                    mindustry::core::logic::ScriptFrame {
+                                        weather: &mut logic.weather,
+                                        time: &logic.time,
+                                        events: &mut logic.events,
+                                        mouse_world: logic.script_mouse_world,
+                                    },
                                     frame,
                                     1.0,
                                 )

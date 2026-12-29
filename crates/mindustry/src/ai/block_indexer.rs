@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/ai/BlockIndexer.java
 use crate::{
-    ContentId, EntityId, TeamId, TilePosition,
+    ContentId, TeamId, TilePosition,
     arc::math::{Mathf, Rect, geom::QuadTree},
     core::World,
     ctype::ContentRef,
@@ -628,7 +628,7 @@ impl BlockIndexer {
         y: f32,
         range: f32,
         predicate: impl Fn(&Building) -> bool,
-    ) -> Vec<EntityId> {
+    ) -> Vec<BuildingRef> {
         self.each_block_with(world, team, x, y, range, None, predicate)
     }
     pub fn each_block_with(
@@ -640,7 +640,7 @@ impl BlockIndexer {
         range: f32,
         detached: Option<&Building>,
         predicate: impl Fn(&Building) -> bool,
-    ) -> Vec<EntityId> {
+    ) -> Vec<BuildingRef> {
         let candidates = if let Some(team) = team {
             self.query_team_with(
                 world,
@@ -670,7 +670,6 @@ impl BlockIndexer {
                     && predicate(b)
                     && !block.privileged
             })
-            .map(|reference| reference.id())
             .collect()
     }
     pub fn each_block_rect(
@@ -679,7 +678,7 @@ impl BlockIndexer {
         team: TeamId,
         rect: Rect,
         predicate: impl Fn(&Building) -> bool,
-    ) -> Vec<EntityId> {
+    ) -> Vec<BuildingRef> {
         self.each_block_rect_with(world, team, rect, None, predicate)
     }
     pub fn each_block_rect_with(
@@ -689,17 +688,16 @@ impl BlockIndexer {
         rect: Rect,
         detached: Option<&Building>,
         predicate: impl Fn(&Building) -> bool,
-    ) -> Vec<EntityId> {
+    ) -> Vec<BuildingRef> {
         self.query_team_with(world, team, rect, detached)
             .into_iter()
             .filter(|reference| {
                 let b = resolve_building(world, reference, detached);
                 predicate(b) && !world.resolve_block(&b.block).privileged
             })
-            .map(|reference| reference.id())
             .collect()
     }
-    pub fn all_buildings(&self, world: &World, x: f32, y: f32, range: f32) -> Vec<EntityId> {
+    pub fn all_buildings(&self, world: &World, x: f32, y: f32, range: f32) -> Vec<BuildingRef> {
         self.all_buildings_with(world, x, y, range, None)
     }
     pub fn all_buildings_with(
@@ -709,7 +707,7 @@ impl BlockIndexer {
         y: f32,
         range: f32,
         detached: Option<&Building>,
-    ) -> Vec<EntityId> {
+    ) -> Vec<BuildingRef> {
         self.active_teams
             .iter()
             .flat_map(|&team| {
@@ -730,7 +728,6 @@ impl BlockIndexer {
                     range + world.resolve_block(&b.block).size as f32 * 4.0,
                 )
             })
-            .map(|reference| reference.id())
             .collect()
     }
     pub fn find_tile(
@@ -743,7 +740,7 @@ impl BlockIndexer {
         predicate: impl Fn(&Building) -> bool,
         use_priority: bool,
         source: Option<TeamId>,
-    ) -> Option<EntityId> {
+    ) -> Option<BuildingRef> {
         self.find_tile_with(
             world,
             team,
@@ -757,21 +754,6 @@ impl BlockIndexer {
         )
     }
     pub fn find_tile_with(
-        &self,
-        world: &World,
-        team: TeamId,
-        x: f32,
-        y: f32,
-        range: f32,
-        predicate: impl Fn(&Building) -> bool,
-        use_priority: bool,
-        source: Option<TeamId>,
-        detached: Option<&Building>,
-    ) -> Option<EntityId> {
-        self.find_tile_ref(world, team, x, y, range, predicate, use_priority, source, detached)
-            .map(|reference| reference.id())
-    }
-    fn find_tile_ref(
         &self,
         world: &World,
         team: TeamId,
@@ -822,7 +804,7 @@ impl BlockIndexer {
         predicate: impl Fn(&Building) -> bool,
         discovered: impl Fn(&Building) -> bool,
         source: Option<TeamId>,
-    ) -> Option<EntityId> {
+    ) -> Option<BuildingRef> {
         self.find_enemy_tile_with(
             world, Some(team), x, y, range, core_capture, priority, predicate, discovered, source,
             None,
@@ -841,15 +823,14 @@ impl BlockIndexer {
         discovered: impl Fn(&Building) -> bool,
         source: Option<TeamId>,
         detached: Option<&Building>,
-    ) -> Option<EntityId> {
+    ) -> Option<BuildingRef> {
         let mut result = None;
         let mut distance = 0.0;
-        let mut last_priority = 0.0;
         for &enemy in &self.active_teams {
             if Some(enemy) == team || (enemy == 0 && !core_capture) {
                 continue;
             }
-            if let Some(candidate) = self.find_tile_ref(
+            if let Some(candidate) = self.find_tile_with(
                 world,
                 enemy,
                 x,
@@ -863,14 +844,13 @@ impl BlockIndexer {
                 let b = resolve_building(world, &candidate, detached);
                 let current =
                     Mathf::dst(x, y, b.x, b.y) - world.resolve_block(&b.block).size as f32 * 4.0;
-                let p = priority(b);
-                if result.is_none()
-                    || (current < distance && p >= last_priority)
-                    || p > last_priority
-                {
-                    result = Some(candidate.id());
+                if result.as_ref().is_none_or(|target| {
+                    let other = resolve_building(world, target, detached);
+                    (current < distance && priority(b) >= priority(other))
+                        || priority(b) > priority(other)
+                }) {
+                    result = Some(candidate);
                     distance = current;
-                    last_priority = p;
                 }
             }
         }

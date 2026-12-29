@@ -14,5 +14,9 @@ public class Vars {
     public static Mods mods;
     public static mindustry.core.Platform platform;
     public static mindustry.core.ContentLoader content;
+    public static mindustry.core.GameState state;
+    public static mindustry.core.World world;
+    public static mindustry.gen.Player player;
     public static NetServer netServer;
+    public static mindustry.core.NetClient netClient;
 }

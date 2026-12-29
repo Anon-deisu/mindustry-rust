@@ -10,9 +10,18 @@ pub fn timer(times: &mut [f32], index: usize, interval: f32, time: f32) -> bool 
     if interval.is_infinite() {
         return false;
     }
-    let triggered = time - times[index] >= interval || time < times[index];
+    interval_get(times, index, interval, time)
+}
+
+/// Reading the public Interval directly does not pass TimerComp's infinity test.
+pub(crate) fn interval_get(times: &mut [f32], index: usize, interval: f32, time: f32) -> bool {
+    let triggered = interval_check(times, index, interval, time);
     if triggered {
         times[index] = time;
     }
     triggered
+}
+
+pub(crate) fn interval_check(times: &[f32], index: usize, interval: f32, time: f32) -> bool {
+    time - times[index] >= interval || time < times[index]
 }

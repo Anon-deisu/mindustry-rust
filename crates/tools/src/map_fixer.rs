@@ -1,13 +1,14 @@
 // Source: tools/src/mindustry/tools/MapFixer.java
 use crate::{Result, files, headless_setup::HeadlessSetup};
 use mindustry::{
-    arc::{math::Mathf, util::log},
+    arc::{
+        math::Mathf,
+        util::{floating_decimal::float_to_java_string, log},
+    },
     content::{Blocks, Planets},
     ctype::ContentType,
     game::{MapObjectiveKind, Team, team::SHARDED},
-    io::map_io,
     logic::{LInstruction, LogicObject},
-    maps::Map,
     world::blocks::logic::runtime::LogicState,
 };
 use mindustry_server::ServerRuntime;
@@ -16,36 +17,29 @@ use std::path::Path;
 pub fn fix_maps(assets: &Path) -> Result<()> {
     log::set_use_colors(false);
     let assets = std::path::absolute(assets)?;
-    let paths = files(&assets.join("maps"))?;
+    // Replace defaultMapNames and useDefaultFolder before HeadlessSetup runs Vars.init.
+    let root = assets.join("maps");
+    let mut paths = files(&root)?;
+    paths.retain(|path| {
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("msav"))
+    });
     let HeadlessSetup {
         mut runtime,
         mut editor,
-    } = HeadlessSetup::setup(&assets)?;
-    // MapFixer replaces Maps.defaultMapNames and disables useDefaultFolder,
-    // so hidden and planet-specific maps participate in SaveIO map resolution.
-    let mut maps = Vec::new();
-    for path in paths {
-        if path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("msav"))
-        {
-            maps.push(map_io::create_map(&path, false, runtime.version.build)?);
-        }
-    }
-    runtime.maps.builtin_directory = assets.join("maps");
-    runtime
-        .maps
-        .all
-        .retain(|map| !map.file.starts_with(&runtime.maps.builtin_directory));
-    runtime.maps.all.extend(maps.iter().cloned());
-    runtime.maps.all.sort_by(Map::compare_to);
-    for mut map in maps {
+    } = HeadlessSetup::setup_with_maps(&assets, Some(paths))?;
+    // Visit in the original file walk order, not the sorted catalogue order.
+    for i in 0..runtime.maps.builtin_files.len() {
+        let path = &runtime.maps.builtin_files[i];
+        let Some(index) = runtime.maps.all.iter().position(|map| map.file == *path) else {
+            continue;
+        };
         let Some(preset) = runtime.sector_presets.all.iter().find(|preset| {
             preset
                 .generator
                 .as_ref()
                 .and_then(|generator| generator.map.as_ref())
-                .is_some_and(|source| source.file == map.file)
+                .is_some_and(|source| source.file == *path)
         }) else {
             continue;
         };
@@ -58,19 +52,22 @@ pub fn fix_maps(assets: &Path) -> Result<()> {
         let target_name = if preset.require_unlock {
             preset.localized_name.clone()
         } else {
-            map.file.file_stem().unwrap().to_str().unwrap().to_owned()
+            path.file_stem().unwrap().to_str().unwrap().to_owned()
         };
-        let hidden = map
-            .file
-            .strip_prefix(&runtime.maps.builtin_directory)?
+        let hidden = path
+            .strip_prefix(&root)?
             .components()
             .any(|part| part.as_os_str() == "hidden");
-        editor.begin_edit_map(&map, runtime.logic.world.block_ref(Blocks::STONE), false);
-        let loaded = runtime.load_editor_map(&map.file);
+        editor.begin_edit_map(
+            &runtime.maps.all[index],
+            runtime.logic.world.block_ref(Blocks::STONE),
+            false,
+        );
+        let loaded = runtime.load_editor_map(index);
         editor.end_load();
         loaded?;
-        if fix_map(&mut runtime, &mut map, target_name, hidden) {
-            runtime.write_editor_map(&map)?;
+        if fix_map(&mut runtime, index, target_name, hidden) {
+            runtime.write_editor_map(index)?;
         }
         // HeadlessSetup has no frame loop to collect the previous map's grid.
         runtime.logic.collect_retired();
@@ -78,20 +75,21 @@ pub fn fix_maps(assets: &Path) -> Result<()> {
     Ok(())
 }
 
-fn fix_map(runtime: &mut ServerRuntime, map: &mut Map, target: String, hidden: bool) -> bool {
-    let name = map.name().to_owned();
+fn fix_map(runtime: &mut ServerRuntime, index: usize, target: String, hidden: bool) -> bool {
+    let map = &mut runtime.maps.all[index];
+    let name = map.localized(&runtime.script_bundle).name().to_owned();
     let logic = &mut runtime.logic;
     let rules = &mut logic.state.rules;
     let mut changed = false;
     let blocks = |set: &std::collections::HashSet<mindustry::ctype::ContentRef>| {
         set.iter()
-            .map(|reference| logic.world.resolve_block(reference).name.as_str())
+            .map(|reference| logic.world.blocks.resolve(reference).name.as_str())
             .collect::<Vec<_>>()
             .join(", ")
     };
     if !rules.banned_blocks.is_empty() {
-        eprintln!(
-            "{name}: Banned blocks found: [{}]",
+        log::warn!(
+            "{name}: Banned blocks found: {{{}}}",
             blocks(&rules.banned_blocks)
         );
         if hidden {
@@ -106,27 +104,29 @@ fn fix_map(runtime: &mut ServerRuntime, map: &mut Map, target: String, hidden: b
             .map(|id| logic.units.unit_type(*id).name.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        eprintln!("{name}: Banned units found: [{names}]");
+        log::warn!("{name}: Banned units found: {{{names}}}");
         if hidden {
             rules.banned_units.clear();
             changed = true;
         }
     }
     if rules.infinite_resources {
-        eprintln!("{name}: infinite resources enabled!");
+        log::warn!("{name}: infinite resources enabled!");
         rules.infinite_resources = false;
         changed = true;
     }
     if rules.instant_build {
-        eprintln!("{name}: instant building enabled!");
+        log::warn!("{name}: instant building enabled!");
         rules.instant_build = false;
         changed = true;
     }
     let cost = rules.unit_cost(SHARDED);
     let speed = rules.unit_build_speed(SHARDED);
     if !Mathf::equal(cost, 1.0) || !Mathf::equal(speed, 1.0) {
-        eprintln!(
-            "{name}: unit build speed/cost multipliers are not 1! (Values for cost | build speed: {cost} | {speed})"
+        log::warn!(
+            "{name}: unit build speed/cost multipliers are not 1! (Values for cost | build speed: {} | {})",
+            float_to_java_string(cost),
+            float_to_java_string(speed),
         );
     }
     let mut unlocalized = Vec::new();
@@ -155,18 +155,10 @@ fn fix_map(runtime: &mut ServerRuntime, map: &mut Map, target: String, hidden: b
         }
     }
     if !unlocalized.is_empty() {
-        eprintln!("{name}: Unlocalized objectives: {}", unlocalized.join(", "));
+        log::warn!("{name}: Unlocalized objectives: {}", unlocalized.join(", "));
     }
     if !typos.is_empty() {
-        eprintln!("{name}: Typo in objective: {}", typos.join(", "));
-    }
-    if !rules.revealed_blocks.is_empty() {
-        println!(
-            "{name}: Clearing revealed blocks: [{}]",
-            blocks(&rules.revealed_blocks)
-        );
-        rules.revealed_blocks.clear();
-        changed = true;
+        log::warn!("{name}: Typo in objective: {}", typos.join(", "));
     }
     let processor = logic.world.block_ref(Blocks::WORLD_PROCESSOR);
     let teams = &mut logic.state.teams;
@@ -202,7 +194,7 @@ fn fix_map(runtime: &mut ServerRuntime, map: &mut Map, target: String, hidden: b
                     _ => format!("{object:?}"),
                 };
                 if !text.starts_with('@') {
-                    println!("{name}: suspicious processor print: {text}");
+                    log::info!("{name}: suspicious processor print: {text}");
                     prints = true;
                 }
             }
@@ -224,17 +216,31 @@ fn fix_map(runtime: &mut ServerRuntime, map: &mut Map, target: String, hidden: b
         }
     }
     if logic.state.wave > 1 {
-        eprintln!("{name}: Wave is {}, but should be 1.", logic.state.wave);
+        log::warn!("{name}: Wave is {}, but should be 1.", logic.state.wave);
         logic.state.wave = 1;
         changed = true;
     }
+    if !rules.revealed_blocks.is_empty() {
+        log::info!(
+            "{name}: Clearing revealed blocks: {{{}}}",
+            blocks(&rules.revealed_blocks)
+        );
+        rules.revealed_blocks.clear();
+        changed = true;
+    }
     if name != target {
-        println!("Changed name: '{name}' -> '{target}'");
+        log::info!("Changed name: '{name}' -> '{target}'");
+        if logic.state.map.reference() == map.reference() {
+            logic.state.map.tags.insert("name".into(), target.clone());
+        }
         map.tags.insert("name".into(), target);
         changed = true;
     }
     if hidden && !rules.attack_mode && rules.win_wave <= 1 {
-        eprintln!("{name}: Attack mode not enabled.");
+        log::warn!(
+            "{}: Attack mode not enabled.",
+            map.localized(&runtime.script_bundle).name(),
+        );
         rules.attack_mode = true;
         changed = true;
     }

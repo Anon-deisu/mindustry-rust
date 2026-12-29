@@ -217,6 +217,9 @@ impl Bullet {
     pub fn timer(&mut self, index: usize, interval: f32, time: f32) -> bool {
         super::timer_comp::timer(&mut self.timers, index, interval, time)
     }
+    pub(crate) fn interval_get(&mut self, index: usize, interval: f32, time: f32) -> bool {
+        super::timer_comp::interval_get(&mut self.timers, index, interval, time)
+    }
     pub fn add(
         &mut self,
         definition: &BulletType,

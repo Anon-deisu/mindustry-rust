@@ -54,7 +54,7 @@ pub enum MenuCall {
 impl Registry {
     /// Both the receiver and the optional sender are checked against the same
     /// live JNI references. A retained disconnected object is not a broadcast.
-    fn message_target(&self, env: &JNIEnv, object: &JObject) -> JniResult<Option<MessageTarget>> {
+    pub(super) fn message_target(&self, env: &JNIEnv, object: &JObject) -> JniResult<Option<MessageTarget>> {
         if object.is_null() {
             return Ok(Some(MessageTarget::Broadcast));
         }

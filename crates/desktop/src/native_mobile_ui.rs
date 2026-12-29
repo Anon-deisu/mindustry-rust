@@ -163,17 +163,32 @@ impl Control {
     }
 }
 
+// MobileInput.buildUI goes to the back of hudGroup. The mobile HUD
+// buttons, placement toolbar and root console belong to separate actors.
+pub(super) enum MobileLayer {
+    Input,
+    Hud,
+    Toolbar,
+    Console,
+}
+
 #[derive(Default)]
-struct MobileLayout {
+pub(super) struct MobileLayout {
     top: Option<Bounds>,
     schematic: Option<Bounds>,
     bottom_inset: Option<Bounds>,
-    buttons: Vec<Control>,
+    input: Vec<Control>,
+    hud: Vec<Control>,
+    toolbar: Vec<Control>,
+    console: Vec<Control>,
 }
 impl MobileLayout {
     fn hit(&self, [x, y]: [f32; 2]) -> Option<MobileButton> {
-        self.buttons
+        self.input
             .iter()
+            .chain(&self.hud)
+            .chain(&self.toolbar)
+            .chain(&self.console)
             .rev()
             .find(|cell| cell.bounds.contains(x, y))
             .map(|cell| cell.action)
@@ -198,7 +213,7 @@ impl MobileLayout {
                 50.0 * scale,
                 50.0 * scale,
             );
-            self.buttons
+            self.input
                 .push(Control::new(button, bounds, icon).enabled(index != 0 || can_save));
         }
     }
@@ -246,7 +261,7 @@ impl Application {
         );
     }
 
-    fn mobile_layout(&self) -> MobileLayout {
+    pub(super) fn mobile_layout(&self) -> MobileLayout {
         use MobileButton::{ChatOrLibrary, Flip, Input, Menu, PauseOrPlayers, Schematics};
         let mut layout = MobileLayout::default();
         let window = &self.native.as_ref().unwrap().window;
@@ -267,7 +282,7 @@ impl Application {
                 );
                 let mut button = Control::new(Flip, bounds, "terminal");
                 button.style = "defaulti";
-                layout.buttons.push(button);
+                layout.hud.push(button);
             }
             return layout;
         }
@@ -316,7 +331,7 @@ impl Application {
                     65.0 * scale,
                     65.0 * scale,
                 );
-                layout.buttons.push(
+                layout.hud.push(
                     Control::new(action, bounds, icon)
                         .enabled(action != PauseOrPlayers || can_pause),
                 );
@@ -352,7 +367,7 @@ impl Application {
                 };
                 let mut button = Control::new(action, bounds, icon).enabled(enabled);
                 button.style = "cleari";
-                layout.buttons.push(button);
+                layout.console.push(button);
             }
             return layout;
         }
@@ -384,7 +399,7 @@ impl Application {
             };
             let mut stop = Control::new(Input(MobileAction::Cancel), cell(0.0), "cancel");
             stop.style = "cleari";
-            layout.buttons.push(stop);
+            layout.input.push(stop);
             let mut pause = Control::new(
                 Input(MobileAction::Pause),
                 cell(1.0),
@@ -392,7 +407,7 @@ impl Application {
             );
             pause.style = "clearTogglei";
             pause.checked = !handler.is_building;
-            layout.buttons.push(pause);
+            layout.input.push(pause);
         }
         if !(state.is_editor() && settings.get_bool("editor-blocks-shown")) {
             let row = |index: f32| {
@@ -404,14 +419,14 @@ impl Application {
                 )
             };
             if !handler.logic_hide_hud {
-                layout.buttons.push(
+                layout.input.push(
                     Control::new(Input(MobileAction::Command), row(0.0), "units")
                         .toggle(handler.command_mode)
                         .label("@command"),
                 );
             }
             if handler.command_mode {
-                layout.buttons.push(
+                layout.input.push(
                     Control::new(Input(MobileAction::Queue), row(1.0), "rightOpen")
                         .toggle(mobile.queue_command_mode)
                         .label("@command.queue"),
@@ -429,10 +444,10 @@ impl Application {
         let button = |index, action, icon| {
             Control::new(MobileButton::Input(action), self.ui.placement.toolbar_bounds(index), icon)
         };
-        layout.buttons.push(
+        layout.toolbar.push(
             button(0, MobileAction::Break, "hammer").toggle(mobile.mode == PlaceMode::Breaking),
         );
-        layout.buttons.push(
+        layout.toolbar.push(
             button(1, MobileAction::Diagonal, "diagonal")
                 .toggle(self.ui.settings.settings.get_bool("swapdiagonal")),
         );
@@ -445,11 +460,11 @@ impl Application {
         if arrow {
             rotate.rotation = handler.rotation as f32 * 90.0;
         }
-        layout.buttons.push(rotate);
+        layout.toolbar.push(rotate);
         let repair = mobile.schematic_mode || mobile.rebuild_mode;
         if !handler.select_plans.is_empty() || repair {
             let player = self.logic.players.player(self.local_player_id);
-            layout.buttons.push(
+            layout.toolbar.push(
                 button(3, MobileAction::Confirm, if repair { "wrench" } else { "ok" })
                     .toggle(mobile.rebuild_mode)
                     .enabled(!player.dead(&self.logic.world, &self.logic.units)),
@@ -481,76 +496,91 @@ impl Application {
         })
     }
 
-    pub(super) fn draw_native_mobile_ui(&mut self) {
-        let layout = self.mobile_layout();
+    pub(super) fn draw_mobile_layer(&mut self, layout: &MobileLayout, layer: MobileLayer) {
         let native = self.native.as_ref().unwrap();
         let scale = native.window.scale_factor() as f32 * self.ui_scale;
-        let size = native.window.inner_size();
         let list = &mut self.draw_list;
         let styles = &self.ui.styles;
         list.z = Layer::MAX + 1.0;
         list.reset();
-        if let Some(top) = layout.top {
-            let margin = self.ui.menu.platform.margin_top;
-            if margin > 0.0 {
-                list.nine_patch(
-                    "pane-right",
-                    [top.x, top.y + top.height, top.width, margin],
+        let buttons = match layer {
+            MobileLayer::Input => {
+                if let Some(bounds) = layout.bottom_inset {
+                    styles.drawables["black6"].draw(list, bounds, scale, 1.0);
+                }
+                if let Some(bounds) = layout.schematic {
+                    list.color = WHITE;
+                    list.nine_patch("pane", bounds.rect(), scale);
+                }
+                &layout.input
+            }
+            MobileLayer::Hud => {
+                if self.logic.state.is_game() {
+                    let top = self.ui.hud.mobile_bar();
+                    let margin = self.ui.menu.platform.margin_top;
+                    if margin > 0.0 {
+                        list.nine_patch(
+                            "pane-right",
+                            [top.x, top.y + top.height, top.width, margin],
+                            scale,
+                        );
+                    }
+                    let size = native.window.inner_size();
+                    let state = &self.logic.state;
+                    if size.height > size.width
+                        && state.is_paused()
+                        && self.ui.hud.shown
+                        && !self.ui.hud.waiting_for_players
+                    {
+                        // Arc Table's 20px label with padTop(-40) has a zero
+                        // height row. Its center is 20px above the safe edge.
+                        list.color = WHITE;
+                        list.text(
+                            self.ui.bundle.resolve(if state.game_over && state.is_campaign() {
+                                "@sector.curlost"
+                            } else {
+                                "@paused"
+                            }),
+                            [top.x + top.width * 0.5, top.y + top.height + 20.0 * scale],
+                            scale,
+                            0.0,
+                            align::CENTER,
+                            FontKind::Outline,
+                        );
+                    }
+                    if layout.top.is_some() {
+                        styles.drawables["black6"].draw(list, top, scale, 1.0);
+                        list.color = Pal::GRAY;
+                        list.rect(
+                            top.x + top.width - 4.0 * scale,
+                            top.y,
+                            4.0 * scale,
+                            top.height,
+                        );
+                    }
+                    // Only the button group observes logicHideHud. Its inset
+                    // and horizontal separator are siblings of the group.
+                    list.color = Pal::GRAY;
+                    list.rect(top.x, top.y - 4.0 * scale, top.width, 4.0 * scale);
+                }
+                &layout.hud
+            }
+            MobileLayer::Toolbar => &layout.toolbar,
+            MobileLayer::Console => {
+                self.ui.menu.console.borrow_mut().draw(
+                    list,
+                    self.ui.menu.platform,
+                    styles,
+                    &native.renderer,
+                    native.renderer.font_metrics(),
+                    native.window.inner_size().width as f32,
                     scale,
                 );
+                &layout.console
             }
-            styles.drawables["black6"].draw(list, top, scale, 1.0);
-            list.color = Pal::GRAY;
-            list.rect(
-                top.x + top.width - 4.0 * scale,
-                top.y,
-                4.0 * scale,
-                top.height,
-            );
-            list.rect(top.x, top.y - 4.0 * scale, top.width, 4.0 * scale);
-            let state = &self.logic.state;
-            if size.height > size.width
-                && state.is_paused()
-                && self.ui.hud.shown
-                && !self.ui.hud.waiting_for_players
-            {
-                list.color = WHITE;
-                list.text(
-                    self.ui
-                        .bundle
-                        .resolve(if state.game_over && state.is_campaign() {
-                            "@sector.curlost"
-                        } else {
-                            "@paused"
-                        }),
-                    [top.x + top.width * 0.5, top.y + top.height - 10.0 * scale],
-                    scale,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Outline,
-                );
-            }
-        }
-        if let Some(bounds) = layout.bottom_inset {
-            styles.drawables["black6"].draw(list, bounds, scale, 1.0);
-        }
-        if let Some(bounds) = layout.schematic {
-            list.color = WHITE;
-            list.nine_patch("pane", bounds.rect(), scale);
-        }
-        if self.ui.menu.console_shown() {
-            self.ui.menu.console.borrow_mut().draw(
-                list,
-                self.ui.menu.platform,
-                styles,
-                &native.renderer,
-                native.renderer.font_metrics(),
-                size.width as f32,
-                scale,
-            );
-        }
+        };
         let recent = self.mobile_ui.pressed();
-        for button in layout.buttons {
+        for button in buttons {
             let pressed = recent == Some(button.action)
                 || self.mobile_button == Some(button.action)
                     && button
@@ -635,7 +665,11 @@ impl Application {
                 audio.borrow_mut().play_ui("uiButton");
             }
         }
-        self.sync_native_mobile_ui();
+        // Unit-type clicks already fire unitCommandChange synchronously.
+        // Stances and command checks are sampled by the next Scene.act.
+        if !matches!(button, MobileButton::Placement(_)) {
+            self.sync_native_mobile_ui();
+        }
         Ok(actions)
     }
 

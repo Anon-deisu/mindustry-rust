@@ -10,7 +10,10 @@
 //! Scene-thread views of Application's canonical game, campaign, and content owners.
 //! Commands leave this module without being executed; presentation owns no game state.
 
-use super::Application;
+use super::{
+    Application,
+    native_mobile_ui::{MobileLayer, MobileLayout},
+};
 use mindustry::{
     arc::math::Mat,
     core::Logic,
@@ -125,6 +128,9 @@ impl Application {
             && let Some(owner) = self.ui.active_loadout_owner()
         {
             self.ui.loadout_mut(owner).scroll_horizontal(self.input.scroll_event_x);
+        }
+        if matches!(event, UiInput::Scroll { .. }) && self.ui.custom.play.help_shown() {
+            self.ui.custom.play.scroll_help_horizontal(self.input.scroll_event_x);
         }
         if self.ui.chat.shown && !self.ui.menu.visible && !self.ui.has_dialog() {
             let renderer = &self.native.as_ref().unwrap().renderer;
@@ -781,9 +787,9 @@ impl Application {
         };
         self.update_campaign_editor(delta_ticks)?;
         let scene = self.prepare_campaign_scene(delta_ticks);
+        let mobile = self.ui.menu.platform.mobile.then(|| self.mobile_layout());
         if scene.is_none() {
-            self.draw_game_ui(delta_ticks)?;
-            self.draw_native_minimap()?;
+            self.draw_game_ui(delta_ticks, mobile.as_ref())?;
         }
         self.sync_native_tooltips();
 
@@ -805,8 +811,16 @@ impl Application {
         self.draw_list.reset();
         if scene.is_none() {
             self.ui.draw_menu(&mut self.draw_list, renderer.font_metrics(), renderer);
-            if self.ui.menu.platform.mobile && self.ui.menu.visible && !self.logic.state.is_game() {
-                self.draw_native_mobile_ui();
+            // ChatFragment.build adds itself directly to the scene root,
+            // above hudGroup (including the map and players), below dialogs.
+            self.ui.draw_chat(&mut self.draw_list, renderer.font_metrics());
+            if let Some(layout) = &mobile {
+                if self.ui.menu.visible && !self.logic.state.is_game() {
+                    self.draw_mobile_layer(layout, MobileLayer::Hud);
+                }
+                if self.ui.menu.console_shown() {
+                    self.draw_mobile_layer(layout, MobileLayer::Console);
+                }
             }
         }
         let native = self.native.as_mut().unwrap();
@@ -897,6 +911,9 @@ impl Application {
                 &self.logic.state.rules,
                 &self.ui.bundle,
                 &self.ui.styles,
+                native.renderer.font_metrics(),
+                &native.renderer,
+                self.ui.menu.platform.mobile,
             );
             self.ui.editor.info_rules.draw_content(
                 &mut self.draw_list,
@@ -1213,8 +1230,6 @@ impl Application {
                 &mut self.draw_list, &self.ui.bundle, &self.ui.styles,
             );
         }
-        self.ui
-            .draw_chat(&mut self.draw_list, native.renderer.font_metrics());
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let Some((_, dialog)) = &mut self.workshop.dialog {
             let size = native.window.inner_size();
@@ -1293,6 +1308,28 @@ impl Application {
         }
         self.draw_list.z = Layer::MAX + 2.0;
         self.ui.tooltips.draw(&mut self.draw_list);
+
+        // IOSLauncher.didFinishLaunching: a scene table brought to front,
+        // with the standard wrapping Label (left aligned, vertically centred).
+        #[cfg(target_os = "ios")]
+        if self.platform.landscape_overlay.get() {
+            use mindustry::graphics::draw::{FontKind, align};
+            let scale = native.window.scale_factor() as f32 * self.ui_scale;
+            let bounds = Bounds::new(0.0, 0.0, size.width as f32, size.height as f32);
+            let z = self.draw_list.z;
+            self.draw_list.z = Layer::MAX + 4.0;
+            self.ui.styles.drawables["black9"].draw(&mut self.draw_list, bounds, scale, 1.0);
+            self.draw_list.reset();
+            self.draw_list.text_wrapped(
+                "Rotate the device to landscape orientation to use the editor.",
+                [0.0, bounds.height / 2.0],
+                bounds.width,
+                scale,
+                align::LEFT,
+                FontKind::Default,
+            );
+            self.draw_list.z = z;
+        }
 
         native
             .renderer
@@ -1498,12 +1535,69 @@ impl Application {
         result
     }
 
-    fn draw_game_ui(&mut self, delta_ticks: f32) -> Result<(), Box<dyn Error>> {
+    fn draw_game_ui(
+        &mut self,
+        delta_ticks: f32,
+        mobile: Option<&MobileLayout>,
+    ) -> Result<(), Box<dyn Error>> {
         if !self.logic.state.is_game() {
             self.desktop_controls = Default::default();
             return Ok(());
         }
+        // InputHandler.added puts the backend controls at the back, but
+        // inserts inventory, configuration and plan configuration immediately
+        // before HudFragment's overlaymarker.
         self.draw_desktop_controls(delta_ticks);
+        if let Some(layout) = mobile {
+            self.draw_mobile_layer(layout, MobileLayer::Input);
+        }
+        self.ui.hud.draw_pause_state(
+            &mut self.draw_list,
+            &self.logic,
+            &self.ui.bundle,
+            self.native.as_ref().unwrap().renderer.font_metrics(),
+        );
+        if !self.ui.minimapfrag.shown() {
+            self.draw_native_minimap()?;
+        }
+        self.draw_native_hints();
+        let visibility = super::visibility(&self.logic);
+        let advanced = super::advanced_launch_unlocked(&self.logic);
+        self.ui.inventory.draw(
+            &mut self.draw_list,
+            &self.logic.world,
+            &self.logic.units,
+            self.logic.players.player(self.local_player_id),
+            &self.logic.state,
+            &self.ui.bundle,
+        );
+        let unlock = mindustry::ctype::RuntimeUnlockContext {
+            state: &self.logic.state,
+            network_client: self.logic.network_client,
+            settings: &mut self.ui.settings.settings,
+            unlocked_event: |key| self.unlock_events.push(key),
+        };
+        self.ui
+            .config
+            .layout_text(self.native.as_ref().unwrap().renderer.font_metrics());
+        self.ui.config.draw(
+            &mut self.draw_list,
+            &self.logic.world,
+            &unlock,
+            &mindustry::ui::fragments::block_config_fragment::BuildingConfigContext {
+                units: &self.logic.units,
+                game: &self.logic.state,
+                visibility: &visibility,
+                advanced_launch_pad_unlocked: advanced,
+                planet: self.logic.state.get_planet(),
+                sun: mindustry::content::Planets::SUN,
+            },
+            &self.ui.bundle,
+            &self.ui.styles,
+        );
+        if let Some(layout) = mobile {
+            self.draw_mobile_layer(layout, MobileLayer::Hud);
+        }
         let native_size = self.native.as_ref().unwrap().window.inner_size();
         let cursor =
             self.camera
@@ -1543,7 +1637,6 @@ impl Application {
             renderer.font_metrics(),
             renderer,
         );
-        self.draw_native_hints();
         self.draw_editor_blocks();
         let renderer = &self.native.as_ref().unwrap().renderer;
         if self.ui.hud.shown() && self.ui.settings.settings.get_bool("fps") {
@@ -1569,8 +1662,6 @@ impl Application {
         self.ui
             .hud
             .draw_saving(&mut self.draw_list, &self.ui.bundle, &self.saves);
-        let visibility = super::visibility(&self.logic);
-        let advanced = super::advanced_launch_unlocked(&self.logic);
         let unlock = mindustry::ctype::RuntimeUnlockContext {
             state: &self.logic.state,
             network_client: self.logic.network_client,
@@ -1626,34 +1717,14 @@ impl Application {
             .width,
             self.native.as_ref().unwrap().renderer.content_icons(),
         );
-        self.ui
-            .config
-            .layout_text(self.native.as_ref().unwrap().renderer.font_metrics());
-        self.ui.config.draw(
-            &mut self.draw_list,
-            &self.logic.world,
-            &unlock,
-            &mindustry::ui::fragments::block_config_fragment::BuildingConfigContext {
-                units: &self.logic.units,
-                game: &self.logic.state,
-                visibility: &visibility,
-                advanced_launch_pad_unlocked: advanced,
-                planet: self.logic.state.get_planet(),
-                sun: mindustry::content::Planets::SUN,
-            },
-            &self.ui.bundle,
-            &self.ui.styles,
-        );
-        self.ui.inventory.draw(
-            &mut self.draw_list,
-            &self.logic.world,
-            &self.logic.units,
-            self.logic.players.player(self.local_player_id),
-            &self.logic.state,
-            &self.ui.bundle,
-        );
-        if self.ui.menu.platform.mobile {
-            self.draw_native_mobile_ui();
+        if let Some(layout) = mobile {
+            self.draw_mobile_layer(layout, MobileLayer::Toolbar);
+        }
+        if self.ui.minimapfrag.shown() {
+            self.draw_native_minimap()?;
+        }
+        if self.ui.players.shown {
+            self.ui.players.draw(&mut self.draw_list, &self.ui.bundle, &self.ui.styles);
         }
         Ok(())
     }

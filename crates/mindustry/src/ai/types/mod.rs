@@ -636,7 +636,7 @@ impl AiContext<'_> {
                 |building| self.building_discovered(building, team),
                 None,
             )
-            .map(|id| WeaponTargetRef::Building(self.world.buildings[&id].object_ref()))
+            .map(WeaponTargetRef::Building)
     }
     pub fn closest_ally(
         &self,

@@ -29,7 +29,7 @@ use crate::{
         modules::ItemModule,
     },
 };
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashSet, rc::Rc};
 
 /// Keep the selected plan's exact config until PlacementContext releases World.
 pub struct PlacementPick {
@@ -133,7 +133,7 @@ struct CommandCell {
     action: PlacementCommand,
     bounds: Bounds,
     count: usize,
-    checked: bool,
+    visual_pressed_until: i64,
 }
 
 /// PlacementFragment.commandTable. Coordinates are relative to the table;
@@ -141,43 +141,53 @@ struct CommandCell {
 #[derive(Default)]
 struct CommandPanel {
     cells: Vec<CommandCell>,
-    available: std::collections::HashSet<PlacementCommand>,
+    available: HashSet<PlacementCommand>,
+    prev_active_types: Vec<ContentId>,
+    active: HashSet<PlacementCommand>,
     height: f32,
     divider: Option<f32>,
     pressed: Option<PlacementCommand>,
     focus: Option<(Key, PlacementCommand)>,
     shortcuts: Vec<(Binding, PlacementCommand)>,
-    active_stances: Vec<bool>,
     desktop: bool,
     tooltips: std::collections::HashMap<PlacementCommand, Tooltip>,
 }
 impl CommandPanel {
-    fn update(&mut self, handler: &InputHandler, logic: &Logic) {
+    fn refresh(
+        &mut self,
+        selected: &[UnitRef],
+        world: &crate::core::World,
+        units: &crate::entities::UnitWorld,
+        rebuild: bool,
+    ) {
         use crate::ai::types::ControllerState;
         use std::collections::BTreeMap;
 
-        let selected = handler.command_units.borrow();
-        let world = &logic.world;
-        let units = &logic.units;
         let mut counts = BTreeMap::<ContentId, usize>::new();
         let mut commands = Vec::new();
         let mut stances = Vec::new();
-        let mut active_commands = vec![false; world.unit_commands.len()];
+        // Trigger.unitCommandChange rebuilds the widgets immediately, but the
+        // active bits, which also drive clicks, are sampled only in u.update.
+        if !rebuild {
+            self.active.clear();
+        }
         let mut stance_bits = None;
         let mut unit_stances = Vec::new();
         for reference in selected.iter() {
             let unit = units.resolve_ref(world, reference, None);
             *counts.entry(unit.type_id).or_default() += 1;
             if let Some(ControllerState::Command(ai)) = units.controller_ref(world, reference) {
-                let command = ai.current_command() as usize;
-                active_commands[command] = true;
+                let command = ai.current_command();
+                if !rebuild {
+                    self.active.insert(PlacementCommand::Command(command));
+                }
                 // Both Java Bits sets are allocated for all unit stances.
                 // set(Bits) replaces the whole set, including unset high IDs.
                 stance_bits = Some(&ai.stances);
                 unit_stances.clear();
                 units.unit_type(unit.type_id).get_unit_stances(
                     unit,
-                    Some(&world.unit_commands[command]),
+                    Some(&world.unit_commands[command as usize]),
                     world,
                     &mut unit_stances,
                 );
@@ -196,41 +206,46 @@ impl CommandPanel {
                 }
             }
         }
-        let active_stances: Vec<_> = (0..world.unit_stances.all.len())
-            .map(|id| stance_bits.is_some_and(|bits| bits.get(id as ContentId)))
-            .collect();
-        // The Java table rebuilds on changes to the three sets, not to their
-        // order. Reordering a control group must not move stance buttons or
-        // replace the listeners of a still-active press.
-        let available = counts
-            .keys()
-            .copied()
-            .map(PlacementCommand::Unit)
-            .chain(commands.iter().copied().map(PlacementCommand::Command))
-            .chain(stances.iter().copied().map(PlacementCommand::Stance))
-            .collect();
-        if self.available == available && !selected.is_empty() {
-            for cell in &mut self.cells {
-                match cell.action {
-                    PlacementCommand::Unit(id) => cell.count = counts[&id],
-                    PlacementCommand::Command(id) => cell.checked = active_commands[id as usize],
-                    PlacementCommand::Stance(id) => cell.checked = active_stances[id as usize],
+        if !rebuild && let Some(bits) = stance_bits {
+            for id in 0..world.unit_stances.all.len() as ContentId {
+                if bits.get(id) {
+                    self.active.insert(PlacementCommand::Stance(id));
                 }
             }
-            self.active_stances = active_stances;
-            return;
         }
-        self.available = available;
+        // Reordering a group via keyboard is not an explicit selection event.
+        // Its widgets stay in place until one of the three sets changes.
+        let available: HashSet<_> = commands
+            .iter()
+            .copied()
+            .map(PlacementCommand::Command)
+            .chain(stances.iter().copied().map(PlacementCommand::Stance))
+            .collect();
+        if !rebuild {
+            if !selected.is_empty()
+                && self.available == available
+                && counts.keys().eq(&self.prev_active_types)
+            {
+                for cell in &mut self.cells {
+                    if let PlacementCommand::Unit(id) = cell.action {
+                        cell.count = *counts.entry(id).or_default();
+                    }
+                }
+                return;
+            }
+            self.prev_active_types = counts.keys().copied().collect();
+        }
         self.cells.clear();
         self.divider = None;
-        self.shortcuts.clear();
         self.focus = None;
+        self.pressed = None;
         self.tooltips.clear();
         if selected.is_empty() {
-            self.active_stances.clear();
             self.height = 74.0;
             return;
         }
+        self.available = available;
+        self.shortcuts.clear();
         // Keybinds apply even if the only available command or stance is
         // hidden by the original size > 1 button-row condition.
         for &id in &stances {
@@ -245,19 +260,14 @@ impl CommandPanel {
         }
         let mut bottom = 4.0;
         if stances.len() > 1 {
-            bottom = self.add_buttons(&stances, PlacementCommand::Stance, &active_stances, bottom);
+            bottom = self.add_buttons(&stances, PlacementCommand::Stance, bottom);
             if commands.len() > 1 {
                 self.divider = Some(bottom + 7.0);
                 bottom += 17.0;
             }
         }
         if commands.len() > 1 {
-            bottom = self.add_buttons(
-                &commands,
-                PlacementCommand::Command,
-                &active_commands,
-                bottom,
-            );
+            bottom = self.add_buttons(&commands, PlacementCommand::Command, bottom);
         }
         let rows = counts.len().div_ceil(7);
         for (index, (id, count)) in counts.into_iter().enumerate() {
@@ -270,17 +280,15 @@ impl CommandPanel {
                     32.0,
                 ),
                 count,
-                checked: false,
+                visual_pressed_until: 0,
             });
         }
         self.height = bottom + rows as f32 * 40.0 + 34.0;
-        self.active_stances = active_stances;
     }
     fn add_buttons(
         &mut self,
         ids: &[ContentId],
         action: fn(ContentId) -> PlacementCommand,
-        active: &[bool],
         bottom: f32,
     ) -> f32 {
         let rows = ids.len().div_ceil(6);
@@ -294,7 +302,7 @@ impl CommandPanel {
                     50.0,
                 ),
                 count: 0,
-                checked: active[id as usize],
+                visual_pressed_until: 0,
             });
         }
         bottom + rows as f32 * 50.0 + 4.0
@@ -385,9 +393,9 @@ impl CommandPanel {
                     logic.world.unit_stances.all[id as usize].get_icon(&logic.world.items)
                 }
             };
-            let state = if pressed {
+            let state = if pressed || cell.visual_pressed_until > crate::arc::util::Time::millis() {
                 "down"
-            } else if cell.checked {
+            } else if self.active.contains(&cell.action) {
                 "checked"
             } else if hovered {
                 "over"
@@ -451,7 +459,8 @@ pub struct PlacementFragment {
     shown: bool,
     margin_right: f32,
     margin_bottom: f32,
-    command_panel: Option<CommandPanel>,
+    command_panel: Rc<RefCell<CommandPanel>>,
+    show_commands: bool,
 }
 impl Default for PlacementFragment {
     fn default() -> Self {
@@ -482,11 +491,28 @@ impl Default for PlacementFragment {
             shown: true,
             margin_right: 0.0,
             margin_bottom: 0.0,
-            command_panel: None,
+            command_panel: Default::default(),
+            show_commands: false,
         }
     }
 }
 impl PlacementFragment {
+    pub fn register_command_events(
+        &self,
+        events: &crate::core::simulation_events::SimulationEventBus,
+        selected: crate::input::CommandSelection,
+    ) {
+        let panel = self.command_panel.clone();
+        events.run(crate::game::event_type::Trigger::UnitCommandChange, move |_, context| {
+            panel.borrow_mut().refresh(
+                &selected.borrow(),
+                context.world,
+                context.units.world,
+                true,
+            );
+            Ok(())
+        });
+    }
     pub(crate) fn set_margins(&mut self, platform: super::menu_fragment::MenuPlatform) {
         self.margin_right = platform.margin_right;
         self.margin_bottom = platform.margin_bottom;
@@ -503,31 +529,34 @@ impl PlacementFragment {
         self.mobile_input = mobile_input;
         self.shown = shown;
         self.set_margins(platform);
-        if shown && handler.command_mode {
-            let panel = self.command_panel.get_or_insert_with(CommandPanel::default);
+        self.show_commands = shown && handler.command_mode;
+        if self.show_commands {
+            let mut panel = self.command_panel.borrow_mut();
             panel.desktop = !platform.mobile;
             panel.pressed = pressed;
-            panel.update(handler, logic);
+            panel.refresh(&handler.command_units.borrow(), &logic.world, &logic.units, false);
         } else {
-            self.command_panel = None;
+            self.command_panel.borrow_mut().focus = None;
         }
-        if !shown || self.command_panel.is_some() {
+        if !shown || self.show_commands {
             self.menu_hover_block = None;
             self.pressed = None;
             self.scroll_gesture = None;
         }
     }
     pub fn command_at(&self, [x, y]: [f32; 2]) -> Option<PlacementCommand> {
-        let panel = self.command_panel.as_ref()?;
+        if !self.show_commands {
+            return None;
+        }
         let frame = self.frame();
-        panel
+        self.command_panel.borrow()
             .cells
             .iter()
             .find(|cell| cell.screen_bounds(frame, self.scale).contains(x, y))
             .map(|cell| cell.action)
     }
     pub fn command_panel_contains(&self, point: [f32; 2]) -> bool {
-        self.command_panel.is_some() && self.frame().contains(point[0], point[1])
+        self.show_commands && self.frame().contains(point[0], point[1])
     }
     pub fn command_button_at(&self, button: Key, point: [f32; 2]) -> Option<PlacementCommand> {
         self.command_at(point).filter(|action| {
@@ -540,6 +569,9 @@ impl PlacementFragment {
         event: &UiInput,
         point: [f32; 2],
     ) -> Option<(PlacementCommand, bool)> {
+        if !self.show_commands {
+            return None;
+        }
         let (button, down) = match event {
             UiInput::PointerDown => (Key::MouseLeft, true),
             UiInput::PointerUp => (Key::MouseLeft, false),
@@ -548,9 +580,13 @@ impl PlacementFragment {
             _ => return None,
         };
         let target = self.command_button_at(button, point);
-        let panel = self.command_panel.as_mut()?;
+        let mut panel = self.command_panel.borrow_mut();
         if down {
             panel.focus = target.map(|action| (button, action));
+            if let Some(action @ (PlacementCommand::Command(_) | PlacementCommand::Stance(_))) = target {
+                let cell = panel.cells.iter_mut().find(|cell| cell.action == action).unwrap();
+                cell.visual_pressed_until = crate::arc::util::Time::millis() + 100;
+            }
             return None;
         }
         let (pressed, action) = panel.focus?;
@@ -565,23 +601,25 @@ impl PlacementFragment {
         input: &InputState,
         bindings: &KeyBindings,
     ) -> Vec<PlacementCommand> {
-        self.command_panel
+        if !self.show_commands {
+            return Vec::new();
+        }
+        self.command_panel.borrow().shortcuts
             .iter()
-            .flat_map(|panel| panel.shortcuts.iter())
             .filter_map(|&(key, command)| input.tap(bindings, key).then_some(command))
             .collect()
     }
     pub fn mobile_toolbar_shown(&self) -> bool {
-        self.shown && self.mobile_input && self.command_panel.is_none()
+        self.shown && self.mobile_input && !self.show_commands
     }
     /// Arc's mobile Tooltip retains its listener while held. Preserve that
     /// identity across the selection's count and checked-state updates.
     pub fn command_tooltip_targets(&mut self, logic: &Logic, bundle: &Bundle) -> Vec<TooltipTarget> {
-        let frame = self.frame();
-        let Some(panel) = &mut self.command_panel else {
+        if !self.show_commands {
             return Vec::new();
-        };
-        panel.tooltips.retain(|action, _| panel.cells.iter().any(|cell| cell.action == *action));
+        }
+        let frame = self.frame();
+        let panel = &mut *self.command_panel.borrow_mut();
         let mut targets = Vec::new();
         for cell in &panel.cells {
             if !panel.desktop && matches!(cell.action, PlacementCommand::Unit(_)) {
@@ -605,7 +643,7 @@ impl PlacementFragment {
         targets
     }
     pub fn stance_checked(&self, id: ContentId) -> bool {
-        self.command_panel.as_ref().unwrap().active_stances[id as usize]
+        self.command_panel.borrow().active.contains(&PlacementCommand::Stance(id))
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.width = width;
@@ -623,6 +661,8 @@ impl PlacementFragment {
         self.unit_bars.clear();
         self.building_bars.clear();
         self.building_consumption.clear();
+        *self.command_panel.borrow_mut() = CommandPanel::default();
+        self.show_commands = false;
     }
     pub fn reset(&mut self) {
         self.selected_blocks = std::array::from_fn(|_| None);
@@ -630,10 +670,9 @@ impl PlacementFragment {
     pub fn cancel_pointer(&mut self) {
         self.pressed = None;
         self.scroll_gesture = None;
-        if let Some(panel) = &mut self.command_panel {
-            panel.pressed = None;
-            panel.focus = None;
-        }
+        let mut panel = self.command_panel.borrow_mut();
+        panel.pressed = None;
+        panel.focus = None;
     }
     pub fn by_category<U: UnlockContext>(
         &self,
@@ -732,7 +771,7 @@ impl PlacementFragment {
         selected: &mut Option<ContentRef>,
         context: &PlacementContext<'_, U>,
     ) -> bool {
-        if keyboard_captured || !self.shown || self.command_panel.is_some() {
+        if keyboard_captured || !self.shown || self.show_commands {
             return false;
         }
         for (index, binding) in BLOCK_SELECT.into_iter().enumerate() {
@@ -983,10 +1022,11 @@ impl PlacementFragment {
         } else {
             302.0
         }) * self.scale;
-        let height = self
-            .command_panel
-            .as_ref()
-            .map_or(250.0, |panel| panel.height);
+        let height = if self.show_commands {
+            self.command_panel.borrow().height
+        } else {
+            250.0
+        };
         Bounds::new(
             self.width - self.margin_right - width,
             self.margin_bottom,
@@ -1008,7 +1048,7 @@ impl PlacementFragment {
         )
     }
     fn desktop_toolbar_count(&self, campaign: bool) -> usize {
-        if self.mobile_input || self.command_panel.is_some() {
+        if self.mobile_input || self.show_commands {
             0
         } else if campaign {
             4
@@ -1110,7 +1150,7 @@ impl PlacementFragment {
     /// The block ScrollPane requests scroll focus on enter; its update clears
     /// that focus as soon as the hovered actor is outside this pane.
     pub fn has_scroll_focus(&self, point: [f32; 2]) -> bool {
-        self.shown && self.command_panel.is_none() && self.grid().contains(point[0], point[1])
+        self.shown && !self.show_commands && self.grid().contains(point[0], point[1])
     }
     fn category_bounds(&self, index: usize) -> Bounds {
         Bounds::new(
@@ -1744,7 +1784,7 @@ impl PlacementFragment {
                 }
             }
         }
-        if self.command_panel.is_some() {
+        if self.show_commands {
             return None;
         }
         for (index, category) in self.categories().into_iter().enumerate() {
@@ -1807,7 +1847,7 @@ impl PlacementFragment {
                 self.update_menu_hover(context);
             }
             UiInput::PointerDown => {
-                self.pressed = if self.shown && self.command_panel.is_none() && self.press_grid() {
+                self.pressed = if self.shown && !self.show_commands && self.press_grid() {
                     None
                 } else {
                     self.hit(selected.as_ref(), context)
@@ -1937,8 +1977,10 @@ impl PlacementFragment {
             4.0 * self.scale,
         );
         list.color = WHITE;
-        if let Some(panel) = &self.command_panel {
-            panel.draw(list, frame, self.scale, context.logic, bundle, styles, self.pointer);
+        if self.show_commands {
+            self.command_panel.borrow().draw(
+                list, frame, self.scale, context.logic, bundle, styles, self.pointer,
+            );
             list.reset();
             return;
         }
@@ -2313,12 +2355,12 @@ mod mobile_tests {
         let hit = [first[1].bounds.x + 1.0, first[1].bounds.y + 1.0];
         assert_eq!(panel.command_at(hit), Some(PlacementCommand::Stance(UnitStance::HOLD_FIRE)));
         assert!(!panel.stance_checked(UnitStance::HOLD_FIRE));
-        assert_eq!(panel.command_panel.as_ref().unwrap().cells.last().unwrap().count, 2);
+        assert_eq!(panel.command_panel.borrow().cells.last().unwrap().count, 2);
         handler.command_units.borrow_mut().remove(1);
         panel.set_mobile_input(true, true, platform, &handler, &logic, None);
         let next = panel.command_tooltip_targets(&logic, &bundle);
         assert!(first[1].tooltip.same_listener(&next[1].tooltip));
         assert!(panel.stance_checked(UnitStance::HOLD_FIRE));
-        assert_eq!(panel.command_panel.as_ref().unwrap().cells.last().unwrap().count, 1);
+        assert_eq!(panel.command_panel.borrow().cells.last().unwrap().count, 1);
     }
 }

@@ -432,35 +432,16 @@ impl GameHost<'_> {
         let HostValue::Object(object) = value else {
             return Err(HostError::new("Expected Position"));
         };
-        let logic = &*self.logic;
+        if object.is_position() {
+            return Ok(self.with_position(object, |pos| pos.position()));
+        }
         Ok(match &object.reference {
-            Some(HostReference::Unit(reference)) => {
-                let unit = logic.units.resolve_ref(&logic.world, reference, None);
-                Vec2::new(unit.x, unit.y)
-            }
-            Some(HostReference::Building(reference)) => {
-                let build = logic
-                    .world
-                    .resolve_building_ref(&logic.units, reference, None);
-                Vec2::new(build.x, build.y)
-            }
-            Some(HostReference::Player(reference)) => {
-                let player = logic.players.resolve_handle(reference);
-                Vec2::new(player.x, player.y)
-            }
             Some(HostReference::Tile(reference)) => {
-                let tile = logic.world.resolve_tile(reference);
-                Vec2::new(tile.worldx(), tile.worldy())
-            }
-            Some(HostReference::EventObject(EventObject::Bullet(reference))) => {
-                let bullet = logic.combat.captured_bullet_ref(reference);
-                Vec2::new(bullet.x, bullet.y)
+                let tile = self.logic.world.resolve_tile(reference);
+                let block = self.logic.world.resolve_block(&tile.block);
+                Vec2::new(tile.drawx(block), tile.drawy(block))
             }
             Some(HostReference::EventObject(EventObject::Position(position))) => *position.borrow(),
-            Some(HostReference::Entity(entity)) => Vec2::new(
-                number_value(self.grouped_field(entity, "x")?)? as f32,
-                number_value(self.grouped_field(entity, "y")?)? as f32,
-            ),
             _ => return Err(HostError::new("Expected Position")),
         })
     }
@@ -593,7 +574,7 @@ impl GameHost<'_> {
             Some(data) => (Some(data), None),
             None => self.fx_data(data, is_script_effect(&self.logic.effects.definitions[&id]))?,
         };
-        let logic = &mut *self.logic;
+        let logic = &mut self.logic;
         logic.effects.create(
             EffectSpawn {
                 effect: id,

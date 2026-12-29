@@ -314,7 +314,7 @@ impl Context {
 
 /// Arc shaders and mod overrides start with ES 2.0 syntax. Only GL30 changes
 /// the input/output names and texture calls. Attribute slots are bound at link.
-fn preprocess_shader(source: &str, fragment: bool, version: &Version, gl30: bool) -> String {
+pub(super) fn preprocess_shader(source: &str, fragment: bool, version: &Version, gl30: bool) -> String {
     let embedded = version.is_embedded;
     let glsl = match (embedded, gl30, version.major, version.minor) {
         (true, false, _, _) => "100",

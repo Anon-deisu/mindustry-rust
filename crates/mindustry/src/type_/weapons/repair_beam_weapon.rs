@@ -150,7 +150,7 @@ impl RepairBeamWeapon {
                 false,
                 None,
             )
-            .map(|id| building_target(&world.buildings[&id], world))
+            .map(|reference| building_target(reference.placed(&world.buildings), world))
     }
     pub fn resolve_target(
         &self,

@@ -199,6 +199,12 @@ impl JavaModProvider {
         if event.is::<WaveEvent>() {
             return host.prepare_simulation("WaveEvent", || Ok(SimulationEvent::Marker));
         }
+        if event.is::<WorldLoadBeginEvent>() {
+            return host.prepare_simulation("WorldLoadBeginEvent", || Ok(SimulationEvent::Marker));
+        }
+        if event.is::<WorldLoadEndEvent>() {
+            return host.prepare_simulation("WorldLoadEndEvent", || Ok(SimulationEvent::Marker));
+        }
         if let Some(event) = event.downcast_ref::<GameOverEvent>() {
             return host.prepare_simulation("GameOverEvent", || {
                 Ok(SimulationEvent::GameOver(event.winner.into()))

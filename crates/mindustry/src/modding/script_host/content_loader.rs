@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/core/ContentLoader.java
 // Source: core/src/mindustry/ctype/ContentType.java
 // Source: core/src/mindustry/content/{Blocks,Bullets,Items,Liquids,Planets,SectorPresets,StatusEffects,UnitTypes,Weathers}.java
-// Source: core/src/mindustry/ai/{UnitCommand,UnitStance}.java
+// Source: core/src/mindustry/ai/{UnitCommand,UnitStance,ItemUnitStance}.java
 // Source: Arc/arc-core/src/arc/struct/{ObjectMap,Seq}.java
 use super::{GameHost, HostError, HostValue, content_type_arg, number_arg, string_arg};
 use crate::{
@@ -87,6 +87,15 @@ impl GameHost<'_> {
             ("isModded", []) => HostValue::Bool(content.is_modded()),
             ("isPatchContent", []) => HostValue::Bool(content.is_patch_content()),
             ("hasErrored", []) => HostValue::Bool(content.has_errored()),
+            // Ordinary commands share the generated Icon.icons entry. The
+            // ItemUnitStance override wraps the current item's uiIcon instead.
+            ("getIcon", []) if kind == ContentType::UnitCommand => {
+                HostValue::String(world.unit_commands[index].icon.clone())
+            }
+            ("getIcon", []) => match world.unit_stances.all[index].as_item() {
+                Some(stance) => self.catalog_value(ContentType::Item, stance.item),
+                None => HostValue::String(world.unit_stances.all[index].icon.clone()),
+            },
             ("getEmoji", []) => HostValue::String(icon.to_string()),
             ("toString", []) if kind == ContentType::UnitCommand => {
                 HostValue::String(world.unit_commands[index].to_string())

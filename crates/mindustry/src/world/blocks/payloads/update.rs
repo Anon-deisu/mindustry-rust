@@ -667,9 +667,9 @@ impl PayloadRuntime {
             .is_some_and(|b| b.reference == *receiver)
         {
             let mut processors = std::mem::take(&mut world.processors);
-            let mut weather = std::mem::take(&mut processors.payload_weather);
-            let result = processors.update_one(world, units, combat, &mut weather, frame, id, delta);
-            processors.payload_weather = weather;
+            let mut scripts = std::mem::take(&mut processors.payload_scripts);
+            let result = processors.update_one(world, units, combat, scripts.borrow(), frame, id, delta);
+            processors.payload_scripts = scripts;
             world.processors = processors;
             return result;
         }

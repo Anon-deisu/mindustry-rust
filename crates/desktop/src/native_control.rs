@@ -274,7 +274,7 @@ impl crate::Application {
     pub(super) fn fire_native_control(&mut self, hosting: bool) -> io::Result<()> {
         // Control uses its own event context instead of UnitFrameContext.
         if !hosting {
-            self.net_server.fire_java_trigger(&mut self.net, &self.logic.players, Trigger::NewGame)?;
+            self.net_server.fire_java_trigger(&mut self.net, &self.logic, Trigger::NewGame)?;
         }
         let size = self.native.as_ref().unwrap().window.inner_size();
         let viewport = self.camera.view(size.width, size.height);

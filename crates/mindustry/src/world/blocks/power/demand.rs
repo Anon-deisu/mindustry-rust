@@ -130,7 +130,7 @@ pub(crate) fn logistics_should_consume(
     }
 }
 
-fn defense_demand(
+pub(crate) fn defense_demand(
     world: &World,
     building: &Building,
     payload: Option<&BuildPayload>,

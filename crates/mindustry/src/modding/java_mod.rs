@@ -4,6 +4,7 @@
 //! The JNI host owns Java class loaders and global references. Mods owns their
 //! game lifetime and the ordered callbacks into the Rust command registries.
 mod content;
+mod game_view;
 pub(crate) mod simulation;
 
 use super::{LoadedMod, Mods};
@@ -40,7 +41,7 @@ fn before_network(actions: Vec<HostAction>) -> io::Result<()> {
             HostAction::Log { level, text } => java_log(&level, &text),
             HostAction::SendMessage { text } => log::info!("{text}"),
             // These @Remote overloads have no local body and no clients before init.
-            HostAction::Chat { .. } | HostAction::Menu { .. } => continue,
+            HostAction::Chat { .. } | HostAction::Menu { .. } | HostAction::CustomPacket { .. } => continue,
             other => {
                 return Err(io::Error::other(format!(
                     "No command or player owner for {other:?}"
@@ -59,6 +60,7 @@ struct Binding {
 
 struct Provider {
     host: JavaHost,
+    game: RefCell<game_view::Identities>,
     bindings: RefCell<Vec<Binding>>,
 }
 
@@ -102,6 +104,7 @@ impl JavaModProvider {
         host.bind_teams(crate::game::Team::all().iter().map(simulation::team_ref))?;
         Ok(Self(Rc::new(Provider {
             host,
+            game: RefCell::default(),
             bindings: RefCell::new(Vec::new()),
         })))
     }
@@ -214,6 +217,21 @@ impl JavaModProvider {
             .host
             .release_player(identity)
             .map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn packet_handlers(&self) -> mindustry_jvm_host::PacketHandlers {
+        self.0.host.packet_handlers()
+    }
+
+    pub(crate) fn call_packet(
+        &self,
+        handler: &mindustry_jvm_host::JavaPacketHandler,
+        player: Option<&PlayerRef>,
+        packet: mindustry_jvm_host::ReceivedPacket<'_>,
+    ) -> Result<Vec<HostAction>, String> {
+        let actions = self.0.host.call_packet(handler, player, packet).map_err(|e| e.to_string())?;
+        self.remember(&actions);
+        Ok(actions)
     }
 }
 

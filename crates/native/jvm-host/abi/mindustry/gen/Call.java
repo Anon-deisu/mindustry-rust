@@ -7,6 +7,43 @@ import mindustry.net.NetConnection;
 import mindustry.rust.Bridge;
 
 public class Call {
+    public static void serverPacketReliable(String type, String contents) {
+        Bridge.packet(null, true, true, type, contents, null);
+    }
+    public static void clientPacketReliable(String type, String contents) {
+        Bridge.packet(null, false, true, type, contents, null);
+    }
+    public static void clientPacketReliable(NetConnection con, String type, String contents) {
+        Bridge.packet(Objects.requireNonNull(con), false, true, type, contents, null);
+    }
+    public static void serverPacketUnreliable(String type, String contents) {
+        Bridge.packet(null, true, false, type, contents, null);
+    }
+    public static void clientPacketUnreliable(String type, String contents) {
+        Bridge.packet(null, false, false, type, contents, null);
+    }
+    public static void clientPacketUnreliable(NetConnection con, String type, String contents) {
+        Bridge.packet(Objects.requireNonNull(con), false, false, type, contents, null);
+    }
+    public static void serverBinaryPacketReliable(String type, byte[] contents) {
+        Bridge.packet(null, true, true, type, null, Objects.requireNonNull(contents));
+    }
+    public static void clientBinaryPacketReliable(String type, byte[] contents) {
+        Bridge.packet(null, false, true, type, null, Objects.requireNonNull(contents));
+    }
+    public static void clientBinaryPacketReliable(NetConnection con, String type, byte[] contents) {
+        Bridge.packet(Objects.requireNonNull(con), false, true, type, null, Objects.requireNonNull(contents));
+    }
+    public static void serverBinaryPacketUnreliable(String type, byte[] contents) {
+        Bridge.packet(null, true, false, type, null, Objects.requireNonNull(contents));
+    }
+    public static void clientBinaryPacketUnreliable(String type, byte[] contents) {
+        Bridge.packet(null, false, false, type, null, Objects.requireNonNull(contents));
+    }
+    public static void clientBinaryPacketUnreliable(NetConnection con, String type, byte[] contents) {
+        Bridge.packet(Objects.requireNonNull(con), false, false, type, null, Objects.requireNonNull(contents));
+    }
+
     public static void sendMessage(String text) { Bridge.sendMessage(text); }
     public static void sendMessage(String text, String raw, Player sender) {
         Bridge.chat(null, sender, text, raw, false);

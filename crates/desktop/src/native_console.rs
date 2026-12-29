@@ -120,7 +120,9 @@ impl Application {
                 scripts.event_hub().bind_ui_notifications(&self.ui);
                 self.install_console_cubemap_loader(&scripts.event_hub());
                 let assets = self.config.assets.clone();
-                scripts.load_global(&assets, &mut self.script_host(scripts.event_hub()))?;
+                let mut host = self.script_host(scripts.event_hub());
+                scripts.load_global(&assets, &mut host)?;
+                scripts.load_ui_icons(&mut host)?;
                 mindustry::modding::script_host::register_simulation_events(
                     &self.simulation_events,
                     scripts.event_hub(),

@@ -122,7 +122,7 @@ impl HudFragment {
     }
 
     pub fn draw_fps(
-        &self,
+        &mut self,
         list: &mut DrawList,
         bundle: &Bundle,
         metrics: &impl TextMetrics,
@@ -137,9 +137,8 @@ impl HudFragment {
         let x = skip.x + skip.width + margin;
         let mut top = skip.y + skip.height - margin;
         list.color = WHITE;
-        let mut row = |key: &str, args: &[&str]| {
-            let text = bundle.format(key, args);
-            let height = metrics.wrapped_height(&text, FontKind::Outline, self.scale, 0.0);
+        let mut row = |text: &str| {
+            let height = metrics.wrapped_height(text, FontKind::Outline, self.scale, 0.0);
             list.text(
                 text,
                 [x, top - height / 2.0],
@@ -150,16 +149,19 @@ impl HudFragment {
             );
             top -= height;
         };
-        row("fps", &[&fps.to_string()]);
-        let mb = |bytes: u64| (bytes / 1024 / 1024).to_string();
+        let formats = &mut self.formats;
+        row(formats.fps.get(fps, bundle));
+        let mb = |bytes: u64| (bytes / 1024 / 1024) as i32;
         match memory {
-            Some(HudMemory::Single(bytes)) => row("memory", &[&mb(bytes)]),
-            Some(HudMemory::Android { java, native }) => row("memory2", &[&mb(java), &mb(native)]),
+            Some(HudMemory::Single(bytes)) => row(formats.memory.get(mb(bytes), bundle)),
+            Some(HudMemory::Android { java, native }) => {
+                row(formats.memory_native.get_two(mb(java), mb(native), bundle))
+            }
             None => {}
         }
         if let Some((ping, tps)) = network {
-            row("ping", &[&ping.to_string()]);
-            row("tps", &[&(if tps == -1 { 60 } else { tps }).to_string()]);
+            row(formats.ping.get(ping, bundle));
+            row(formats.tps.get(if tps == -1 { 60 } else { tps }, bundle));
         }
         list.reset();
     }

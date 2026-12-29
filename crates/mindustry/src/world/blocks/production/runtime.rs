@@ -902,12 +902,7 @@ impl ProductionRuntime {
                 building.efficiency > 0.01
                     && building.items.as_ref().unwrap().total() < block.item_capacity
             }
-            _ => {
-                use crate::world::meta::BlockStatus;
-                Self::building_status(world, building, 0.0, env_attrs).is_some_and(|status| {
-                    !matches!(status, BlockStatus::LogicDisable | BlockStatus::NoOutput)
-                })
-            }
+            _ => self.production_should_consume(building, block, env_attrs),
         };
         Some(if should {
             block.ambient_sound_volume * scale

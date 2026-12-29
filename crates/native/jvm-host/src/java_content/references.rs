@@ -191,6 +191,28 @@ fn write_fields(
 }
 
 impl crate::JavaHost {
+    /// Built-in Java fields and Vars.content must return the very same object.
+    pub fn bind_static_content(
+        &self,
+        class_name: &str,
+        kind: i32,
+        fields: &[(&str, i16)],
+    ) -> std::io::Result<()> {
+        self.vm.call(|env| {
+            let loader = loader(env, &self.vm.bridge)?;
+            let owner = class(env, &loader, class_name)?;
+            let refs = self.content_refs.borrow();
+            for &(key, id) in fields {
+                let content = refs
+                    .lookup(kind, id)
+                    .ok_or(Error::NullPtr("built-in content"))?;
+                let field = env.get_static_field_id(&owner, key, signature(kind))?;
+                env.set_static_field(&owner, field, content.as_obj().into())?;
+            }
+            Ok(())
+        })
+    }
+
     /// SaveVersion builds a reference table, not a table of reusable ordinals:
     /// v11 can install new patches between the header and the map region.
     pub fn set_content_mapper(

@@ -65,6 +65,8 @@ pub enum PlatformRequest {
 #[derive(Clone)]
 pub(crate) struct PlatformServices {
     pub(crate) cache: PathBuf,
+    #[cfg(target_os = "ios")]
+    pub(crate) landscape_overlay: Rc<Cell<bool>>,
     requests: Rc<RefCell<Vec<PlatformRequest>>>,
     clipboard: Rc<dyn Clipboard>,
 }
@@ -104,6 +106,8 @@ impl MobileClientHost {
     pub fn new(config: MobileConfig) -> io::Result<Self> {
         let platform = PlatformServices {
             cache: config.cache,
+            #[cfg(target_os = "ios")]
+            landscape_overlay: Rc::default(),
             requests: Rc::default(),
             clipboard: config.clipboard,
         };
@@ -187,6 +191,18 @@ impl MobileClientHost {
         Ok(())
     }
 
+    /// The Android GL thread can process a final destroy event after
+    /// GLSurfaceView has already detached its EGL context.
+    #[cfg(target_os = "android")]
+    pub fn release_gl(&self) {
+        self.display.gl.borrow().mark_lost();
+    }
+
+    #[cfg(target_os = "ios")]
+    pub fn set_landscape_overlay(&self, visible: bool) {
+        self.display.platform.landscape_overlay.set(visible);
+    }
+
     pub fn restore_gl(
         &mut self,
         load: fn(&str) -> *const c_void,
@@ -260,7 +276,9 @@ impl MobileClientHost {
             app.change_window_focus(false)?;
             app.performance_overlay.cancel_pointer(&mut app.ui.settings.settings);
             app.performance_overlay.reset_frames();
-            app.pause_graphics();
+            if !self.display.gl.borrow().is_lost() {
+                app.pause_graphics();
+            }
             if let Some(audio) = &app.audio {
                 audio.borrow_mut().pause_all(true);
             }

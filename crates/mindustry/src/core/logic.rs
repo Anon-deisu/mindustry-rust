@@ -10,6 +10,10 @@
 // Source: core/src/mindustry/entities/comp/UnitComp.java
 // Source: server/src/mindustry/server/ServerControl.java
 //! The authoritative game loop and the two application delta providers.
+mod script_frame;
+pub use script_frame::{ScriptFrame, ScriptLogic};
+pub(crate) use script_frame::PayloadScriptFrame;
+
 use super::{
     PerfCounter, PerfCounters,
     World,
@@ -18,7 +22,7 @@ use super::{
 use crate::{
     EntityId, TeamId,
     ai::{
-        UnitWaveSpawnHost, WaveFrame, WaveSpawnEvent, WaveSpawnHost, WaveSpawner, WorldPathAdapter,
+        UnitWaveSpawnHost, WaveFrame, WaveSpawnHost, WaveSpawner, WorldPathAdapter,
         WorldPathfinder,
     },
     asyncs::{PhysicsProcess, UnitPhysicsContext},
@@ -192,41 +196,9 @@ impl Logic {
         self.events.clear();
     }
 
-    /// Dispatch events while the originating state is still live. Nested entity
-    /// updates enqueue on the same list until their Logic borrow is available.
+    /// Dispatch events while the originating state is still live.
     pub fn flush_script_events(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
-        self.events.append(&mut self.world.script_events);
-        if services.script_runtime.is_none() {
-            return Ok(());
-        }
-        self.with_script_host(services, |scripts, host| scripts.pump_events(host))
-    }
-
-    fn with_script_host(
-        &mut self,
-        services: &mut RuntimeServices<'_>,
-        dispatch: impl FnOnce(
-            &mut crate::modding::scripts::Scripts,
-            &mut crate::modding::script_host::GameHost<'_>,
-        ) -> Result<(), crate::modding::scripts::ScriptError>,
-    ) -> io::Result<()> {
-        let scripts = services.script_runtime.as_deref_mut().unwrap();
-        let mut consumed = 0;
-        let mut host = crate::modding::script_host::GameHost::new(
-            self,
-            services.registry,
-            services.planets,
-            services.settings,
-            services.script_bundle.unwrap(),
-            Some(services.net),
-            services.local_player_id,
-            services.headless,
-            scripts.event_hub(),
-            &mut consumed,
-        ).with_net_server(services.net_server);
-        let result = dispatch(scripts, &mut host);
-        self.events.drain(..consumed);
-        result.map_err(io::Error::other)
+        ScriptLogic::from(self).flush_script_events(services)
     }
 
     pub fn fire_logic_trigger(
@@ -647,10 +619,21 @@ impl Logic {
         world: &mut World,
         units: &mut UnitWorld,
         combat: &mut CombatWorld,
+        scripts: ScriptFrame<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
         Self::advance_wave(frame.state, frame.services);
-        frame.spawner.events.push(WaveSpawnEvent::Wave);
+        Self::fire_wave_event_parts(world, units, combat, scripts, frame)
+    }
+
+    fn fire_wave_event_parts(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        mut scripts: ScriptFrame<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> io::Result<()> {
+        scripts.fire(world, units, combat, frame, LogicEvent::Wave)?;
         frame.fire_combat_event(
             world,
             units,
@@ -678,6 +661,12 @@ impl Logic {
             &mut self.units,
             &self.state.rules,
             WaveFrame {
+                scripts: ScriptFrame {
+                    weather: &mut self.weather,
+                    time: &self.time,
+                    events: &mut self.events,
+                    mouse_world: self.script_mouse_world,
+                },
                 combat: &mut self.combat,
                 paths: &mut self.pathfinder,
                 fog: &mut self.fog,
@@ -693,42 +682,11 @@ impl Logic {
     }
 
     pub fn fire_wave_event(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
-        self.dispatch_wave_events(services)?;
-        self.queue_script_event(LogicEvent::Wave);
-        self.flush_script_events(services)?;
-        self.with_frame(services, |world, units, combat, frame| {
-            frame.fire_combat_event(
-                world,
-                units,
-                combat,
-                &mut crate::game::event_type::WaveEvent,
-                None,
-                None,
-                None,
-            )
-        })
+        self.with_script_frame(services, Self::fire_wave_event_parts)
     }
 
     pub fn skip_wave(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
         self.run_wave(services)
-    }
-
-    fn dispatch_wave_events(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
-        for event in std::mem::take(&mut self.spawner.events) {
-            match event {
-                WaveSpawnEvent::UnitSpawn { unit } => {
-                    self.queue_script_event(LogicEvent::UnitSpawn { unit });
-                }
-                WaveSpawnEvent::Wave => {
-                    self.queue_script_event(LogicEvent::Wave);
-                    self.flush_script_events(services)?;
-                }
-                WaveSpawnEvent::ExclusionDeath { .. } => {
-                    self.queue_script_event(LogicEvent::Trigger(Trigger::ExclusionDeath));
-                }
-            }
-        }
-        self.flush_script_events(services)
     }
 
     /// One complete update for callers without a surrounding application loop.
@@ -900,7 +858,12 @@ impl Logic {
                     &mut self.world,
                     &mut self.units,
                     &mut self.combat,
-                    &mut self.weather,
+                    ScriptFrame {
+                        weather: &mut self.weather,
+                        time: &self.time,
+                        events: &mut self.events,
+                        mouse_world: self.script_mouse_world,
+                    },
                     &mut frame,
                     delta,
                 )?;
@@ -932,6 +895,9 @@ impl Logic {
                 .env_attrs
                 .get(crate::world::meta::Attribute::HEAT);
 
+            // Logic.updateEntities chooses its group filters once, before any
+            // entity callback can change Rules.editor for the next pass.
+            let editor = self.state.is_editor();
             self.perf.begin(PerfCounter::EntityUpdate);
             self.perf.begin(PerfCounter::EntityMisc);
             self.update_pooling();
@@ -963,29 +929,29 @@ impl Logic {
                 |id| effect_parent(&self.world, &self.units, &self.combat, id),
                 &self.world.entity_free_queue,
             );
-            if !self.state.is_editor() {
+            if !editor {
                 self.update_all_entities(delta, services)?;
             }
 
             self.perf.end(PerfCounter::EntityMisc);
             self.perf.begin(PerfCounter::UnitUpdate);
             self.refresh_pathfinder();
-            self.update_units(delta, services)?;
+            self.update_units(delta, editor, services)?;
             self.dispatch_environment_triggers(services)?;
             self.perf.end(PerfCounter::UnitUpdate);
 
             self.perf.begin(PerfCounter::PowerUpdate);
-            if !self.state.is_editor() {
+            if !editor {
                 self.update_power_graphs(delta);
             }
             self.perf.end(PerfCounter::PowerUpdate);
             self.perf.begin(PerfCounter::BuildingUpdate);
-            if !self.state.is_editor() {
+            if !editor {
                 self.update_buildings(delta, services)?;
             }
             self.perf.end(PerfCounter::BuildingUpdate);
             self.perf.begin(PerfCounter::BulletUpdate);
-            if !self.state.is_editor() {
+            if !editor {
                 let mut frame = UnitFrameContext {
                     state: &mut self.state,
                     paths: &mut self.pathfinder,
@@ -1207,7 +1173,7 @@ impl Logic {
         match task {
             ApplicationTask::Runnable(runnable) => runnable(),
             ApplicationTask::Script(id) => {
-                self.with_script_host(services, |scripts, host| {
+                ScriptLogic::from(&mut *self).with_script_host(services, |scripts, host| {
                     scripts.dispatch_posted_runnable(host, id)?;
                     scripts.pump_events(host)
                 })?;
@@ -1316,6 +1282,22 @@ impl Logic {
             &mut UnitFrameContext<'_, '_>,
         ) -> io::Result<T>,
     ) -> io::Result<T> {
+        self.with_script_frame(services, |world, units, combat, scripts, frame| {
+            run(world, units, combat, scripts.weather, frame)
+        })
+    }
+
+    pub fn with_script_frame<T>(
+        &mut self,
+        services: &mut RuntimeServices<'_>,
+        run: impl FnOnce(
+            &mut World,
+            &mut UnitWorld,
+            &mut CombatWorld,
+            ScriptFrame<'_>,
+            &mut UnitFrameContext<'_, '_>,
+        ) -> io::Result<T>,
+    ) -> io::Result<T> {
         let mut frame = UnitFrameContext {
             state: &mut self.state,
             paths: &mut self.pathfinder,
@@ -1326,7 +1308,18 @@ impl Logic {
             unit_physics: &mut self.physics,
             services,
         };
-        run(&mut self.world, &mut self.units, &mut self.combat, &self.weather, &mut frame)
+        run(
+            &mut self.world,
+            &mut self.units,
+            &mut self.combat,
+            ScriptFrame {
+                weather: &mut self.weather,
+                time: &self.time,
+                events: &mut self.events,
+                mouse_world: self.script_mouse_world,
+            },
+            &mut frame,
+        )
     }
 
     fn update_pooling(&mut self) {
@@ -1363,7 +1356,12 @@ impl Logic {
         advanced_launch_pad_unlocked_for(&self.world, &self.state, self.network_client)
     }
 
-    fn update_units(&mut self, delta: f32, services: &mut RuntimeServices<'_>) -> io::Result<()> {
+    fn update_units(
+        &mut self,
+        delta: f32,
+        editor: bool,
+        services: &mut RuntimeServices<'_>,
+    ) -> io::Result<()> {
         let mut runtime = std::mem::take(&mut self.units.ai);
         runtime.prepare_frame(&self.world, &self.units, &self.state, &self.pathfinder);
         self.units.ai = runtime;
@@ -1377,12 +1375,18 @@ impl Logic {
             unit_physics: &mut self.physics,
             services,
         };
-        std::mem::swap(&mut self.weather, &mut self.world.processors.payload_weather);
+        self.world.processors.payload_scripts.exchange(
+            &mut self.weather,
+            &mut self.time,
+            &mut self.events,
+            &mut self.script_mouse_world,
+        );
         let result = self.units.update_with_hooks(
             &mut self.world,
             &mut self.combat,
             &mut frame,
             delta,
+            editor,
             |unit, units, world, combat, frame, delta| {
                 let definition = units.unit_type_ref(unit.type_id);
                 unit.update_build_logic(
@@ -1406,7 +1410,12 @@ impl Logic {
                 }
             },
         );
-        std::mem::swap(&mut self.weather, &mut self.world.processors.payload_weather);
+        self.world.processors.payload_scripts.exchange(
+            &mut self.weather,
+            &mut self.time,
+            &mut self.events,
+            &mut self.script_mouse_world,
+        );
         result?;
         Ok(())
     }
@@ -1552,9 +1561,6 @@ impl Logic {
     }
 
     fn dispatch_environment_triggers(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
-        if !self.spawner.events.is_empty() {
-            self.dispatch_wave_events(services)?;
-        }
         if !self.world.script_events.is_empty() || !self.events.is_empty() {
             self.flush_script_events(services)?;
         }
@@ -1787,7 +1793,12 @@ impl Logic {
                         unit_physics: &mut self.physics,
                         services,
                     };
-                    std::mem::swap(&mut self.weather, &mut self.world.processors.payload_weather);
+                    self.world.processors.payload_scripts.exchange(
+                        &mut self.weather,
+                        &mut self.time,
+                        &mut self.events,
+                        &mut self.script_mouse_world,
+                    );
                     let result = crate::world::blocks::payloads::PayloadRuntime::update_one_ref(
                         &mut self.world,
                         &mut self.units,
@@ -1797,7 +1808,12 @@ impl Logic {
                         delta,
                         None,
                     );
-                    std::mem::swap(&mut self.weather, &mut self.world.processors.payload_weather);
+                    self.world.processors.payload_scripts.exchange(
+                        &mut self.weather,
+                        &mut self.time,
+                        &mut self.events,
+                        &mut self.script_mouse_world,
+                    );
                     result.map_err(io::Error::other)?;
                 }
             } else {
@@ -1862,15 +1878,17 @@ impl Logic {
                             &mut self.world,
                             &mut self.units,
                             &mut self.combat,
-                            &mut self.weather,
+                            ScriptFrame {
+                                weather: &mut self.weather,
+                                time: &self.time,
+                                events: &mut self.events,
+                                mouse_world: self.script_mouse_world,
+                            },
                             &mut frame,
                             id,
                             delta,
                         );
                         self.world.processors = processors;
-                        if !self.spawner.events.is_empty() {
-                            self.dispatch_wave_events(services)?;
-                        }
                         result.map_err(io::Error::other)?;
                     } else {
                         let mut frame = UnitFrameContext {
@@ -2245,27 +2263,13 @@ pub fn effect_parent(
     if let Some(building) = world.buildings.get(&id) {
         return Some(ParentTransform {
             position: Vec2::new(building.x, building.y),
-            rotation: crate::world::blocks::units::repair_turret_parent::rotation(
+            rotation: crate::world::blocks::rot_block::rotation(
                 world,
                 units,
                 &building.reference,
                 None,
-            )
-            .or_else(|| {
-                if let Some(crate::world::blocks::defense::runtime::DefenseState::BuildTurret(
-                    state,
-                )) = world.defense.states.get(&id)
-                {
-                    Some(units.resolve_ref(world, &state.unit, None).rotation)
-                } else {
-                    world
-                        .defense
-                        .turrets
-                        .build_rotation(id, building)
-                        .or_else(|| world.logistics.build_rotation(building))
-                        .or_else(|| world.payloads.build_rotation(building))
-                }
-            }),
+                None,
+            ),
         });
     }
     combat.bullets.get(&id).map(|bullet| ParentTransform {

@@ -6,12 +6,12 @@ use super::{
     runtime::{DefenseBlock, DefenseEvent},
 };
 use crate::{
-    EntityId, TeamId,
+    TeamId,
     arc::{graphics::Color, math::Mathf},
     core::{World, runtime_context::UnitFrameContext},
     entities::{CombatWorld, UnitWorld, entity_pool::EntityHandle},
     world::{
-        Building, Definition,
+        Building, BuildingRef, Definition,
         consumers::{ConsumerContext, ConsumptionState},
     },
 };
@@ -227,9 +227,6 @@ pub(super) struct RuntimeContext<'a, 'frame, 'services> {
     pub(super) events: &'a mut Vec<DefenseEvent>,
 }
 impl MendContext for RuntimeContext<'_, '_, '_> {
-    fn time(&self) -> f32 {
-        self.world.time
-    }
     fn check_suppression(&mut self, building: &Building) -> bool {
         super::leaf_context::check_suppression(self.world, self.frame, building, self.delta)
     }
@@ -245,7 +242,7 @@ impl MendContext for RuntimeContext<'_, '_, '_> {
             },
         );
     }
-    fn nearby_buildings(&mut self, building: &Building, range: f32) -> Vec<EntityId> {
+    fn nearby_damaged(&self, building: &Building, range: f32) -> Vec<BuildingRef> {
         self.world.block_indexer.each_block_with(
             self.world,
             Some(building.team),
@@ -253,46 +250,38 @@ impl MendContext for RuntimeContext<'_, '_, '_> {
             building.y,
             range,
             Some(building),
-            |_| true,
+            |other| {
+                other.damaged()
+                    && !other.is_heal_suppressed(
+                        self.world.resolve_block(&other.block).suppressable,
+                        self.world.time,
+                    )
+            },
         )
     }
-    fn building(&self, id: EntityId) -> &Building {
-        &self.world.buildings[&id]
-    }
-    fn is_heal_suppressed(&self, id: EntityId) -> bool {
-        let building = &self.world.buildings[&id];
-        building.is_heal_suppressed(
-            self.world.resolve_block(&building.block).suppressable,
-            self.world.time,
-        )
-    }
-    fn heal(&mut self, id: EntityId, amount: f32) {
-        let building = self.world.buildings.get_mut(&id).unwrap();
-        building.heal(amount);
-        self.world.block_indexer.notify_health_changed(building);
-    }
-    fn health_changed(&mut self, building: &Building) {
-        self.world.block_indexer.notify_health_changed(building);
-    }
-    fn recently_healed(&mut self, id: EntityId) {
-        self.world.buildings.get_mut(&id).unwrap().last_heal_time = self.world.time;
-    }
-    fn heal_effect(&mut self, owner: &Building, id: EntityId, color: Color) {
-        let building = if id == owner.id {
+    fn heal(&mut self, owner: &mut Building, target: &BuildingRef, percent: f32, color: Color) {
+        let efficiency = owner.efficiency;
+        let building = if target == &owner.reference {
             owner
         } else {
-            &self.world.buildings[&id]
+            target.placed_mut(&mut self.world.buildings)
         };
+        building.heal(building.max_health * percent / 100.0 * efficiency);
+        super::block_unit_world::notify_health_changed(
+            &mut self.world.block_indexer,
+            self.frame,
+            building,
+        );
+        building.last_heal_time = self.world.time;
+        let (x, y, block) = (building.x, building.y, building.block.clone());
         self.frame.emit_effect_data(
             &self.world.timers,
             "healBlockFull",
-            building.x,
-            building.y,
-            self.world.resolve_block(&building.block).size as f32,
+            x,
+            y,
+            self.world.resolve_block(&block).size as f32,
             color,
-            Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData {
-                block: building.block.clone(),
-            })),
+            Some(std::rc::Rc::new(crate::entities::effect::BlockEffectData { block })),
             None,
             None,
         );
@@ -308,7 +297,7 @@ impl MendContext for RuntimeContext<'_, '_, '_> {
     }
 }
 impl OverdriveContext for RuntimeContext<'_, '_, '_> {
-    fn nearby_overdrivable_buildings(&mut self, building: &Building, range: f32) -> Vec<EntityId> {
+    fn nearby_overdrivable_buildings(&self, building: &Building, range: f32) -> Vec<BuildingRef> {
         self.world.block_indexer.each_block_with(
             self.world,
             Some(building.team),
@@ -319,11 +308,9 @@ impl OverdriveContext for RuntimeContext<'_, '_, '_> {
             |other| self.world.resolve_block(&other.block).can_overdrive,
         )
     }
-    fn apply_boost(&mut self, id: EntityId, intensity: f32, duration: f32) {
-        self.world
-            .buildings
-            .get_mut(&id)
-            .unwrap()
+    fn apply_boost(&mut self, target: &BuildingRef, intensity: f32, duration: f32) {
+        target
+            .placed_mut(&mut self.world.buildings)
             .apply_boost(intensity, duration, true);
     }
     fn consume(&mut self, building: &mut Building) {

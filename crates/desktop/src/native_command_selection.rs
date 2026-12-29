@@ -7,10 +7,7 @@ use mindustry::{
     core::runtime_context::UnitFrameContext,
     ctype::RuntimeUnlockContext,
     input::Key,
-    ui::{
-        UiInput,
-        fragments::placement_fragment::{PlacementCommand, PlacementContext},
-    },
+    ui::{UiInput, fragments::placement_fragment::PlacementContext},
 };
 use std::{
     collections::HashSet,
@@ -83,12 +80,11 @@ impl super::Application {
         if let Some((action, remove_type)) =
             self.ui.placement.command_click(event, self.input.pointer)
         {
+            if let Some(audio) = &mut self.audio {
+                audio.borrow_mut().play_ui("uiButton");
+            }
             if let Err(error) = self.apply_placement_command(action, remove_type) {
                 self.ui.show_error_message(error.to_string());
-            } else if !matches!(action, PlacementCommand::Unit(_))
-                && let Some(audio) = &mut self.audio
-            {
-                audio.borrow_mut().play_ui("uiButton");
             }
             return true;
         }

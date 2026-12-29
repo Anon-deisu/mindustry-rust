@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/Block.java (drawPlace, drawPlaceText)
 // Source: core/src/mindustry/world/blocks/{defense,distribution,logic,payloads,power,storage,units}
 use crate::{
-    EntityId, TeamId,
+    TeamId,
     arc::{
         graphics::Color,
         math::geom::{Geometry, Rect},
@@ -18,7 +18,7 @@ use crate::{
     },
     ui::Bundle,
     world::{
-        Block, Building, TILE_SIZE,
+        Block, Building, BuildingRef, TILE_SIZE,
         blocks::{
             defense::runtime::{DefenseBlock, DefenseRuntime},
             distribution::runtime::LogisticsBlock,
@@ -326,14 +326,14 @@ impl BlockPlacement<'_> {
 
     fn highlight(
         &self,
-        buildings: Vec<EntityId>,
+        buildings: Vec<BuildingRef>,
         color: Color,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
         DefenseRuntime::draw_projector_targets(
             self.world,
-            buildings.into_iter().map(|id| &self.world.buildings[&id]),
+            buildings.into_iter().map(|reference| reference.placed(&self.world.buildings)),
             color,
             regions,
             draw,

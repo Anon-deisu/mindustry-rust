@@ -5,6 +5,11 @@ use std::{ops::Index, rc::Rc};
 pub enum CacheShaderSource {
     Builtin(SurfaceShader),
     Surface(String),
+    Space(String),
+    Load {
+        fragment: String,
+        vertex: String,
+    },
     Raw {
         vertex: String,
         fragment: String,
@@ -12,15 +17,41 @@ pub enum CacheShaderSource {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CacheShaderClass {
+    Shader,
+    Load,
+    Surface,
+    Space,
+}
+
+impl CacheShaderClass {
+    pub fn class_name(self) -> &'static str {
+        match self {
+            Self::Shader => "arc.graphics.gl.Shader",
+            Self::Load => "mindustry.graphics.Shaders.LoadShader",
+            Self::Surface => "mindustry.graphics.Shaders.SurfaceShader",
+            Self::Space => "mindustry.graphics.Shaders.SpaceShader",
+        }
+    }
+
+    pub fn is_surface(self) -> bool {
+        matches!(self, Self::Surface | Self::Space)
+    }
+}
+
 /// Shader objects are compiled by the current GL host at construction, not
 /// deferred until a map containing the modded floor is first rendered.
 pub trait CacheShader {
     fn bind(&self);
     fn apply(&self, camera: [f32; 4], extent: [u32; 2], time: f32);
-    fn has_uniform(&self, name: &str) -> bool;
-    fn set_uniform_f(&self, name: &str, values: &[f32]);
-    fn set_uniform_i(&self, name: &str, values: &[i32]);
-    fn is_surface(&self) -> bool;
+    fn class(&self) -> CacheShaderClass;
+    fn is_compiled(&self) -> bool;
+    fn log(&self) -> String;
+    fn source(&self, fragment: bool) -> String;
+    fn uniform_location(&self, name: &str) -> i32;
+    fn set_uniform_f(&self, location: i32, values: &[f32]);
+    fn set_uniform_i(&self, location: i32, values: &[i32]);
     fn is_disposed(&self) -> bool;
     fn dispose(&self);
 }
