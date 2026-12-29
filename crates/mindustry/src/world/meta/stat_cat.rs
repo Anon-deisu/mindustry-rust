@@ -38,6 +38,11 @@ impl StatCat {
         lookup(&format!("category.{}", self.name))
     }
 }
+impl std::fmt::Display for StatCat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
 impl Ord for StatCat {
     fn cmp(&self, other: &Self) -> Ordering {
         self.id.cmp(&other.id)

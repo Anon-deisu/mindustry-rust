@@ -545,6 +545,11 @@ impl Stat {
         format!("stat.{}.info", self.name.to_lowercase())
     }
 }
+impl std::fmt::Display for Stat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
 impl Ord for Stat {
     fn cmp(&self, other: &Self) -> Ordering {
         self.id.cmp(&other.id)

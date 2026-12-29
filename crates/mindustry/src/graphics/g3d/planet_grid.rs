@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/graphics/g3d/PlanetGrid.java
-use crate::arc::math::Vec3;
+use crate::arc::{math::Vec3, util::floating_decimal::float_to_java_string};
 use std::sync::{Arc, Mutex, OnceLock};
 
 const X: f32 = -0.525731112119133606;
@@ -66,7 +66,14 @@ impl Ptile {
 }
 impl std::fmt::Display for Ptile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Ptile{{{} {:?}}}", self.id, self.v)
+        write!(
+            f,
+            "Ptile{{id={} ({},{},{})}}",
+            self.id,
+            float_to_java_string(self.v.x),
+            float_to_java_string(self.v.y),
+            float_to_java_string(self.v.z)
+        )
     }
 }
 

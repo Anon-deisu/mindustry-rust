@@ -6,6 +6,11 @@ pub struct Attribute {
     pub id: usize,
     pub name: String,
 }
+impl std::fmt::Display for Attribute {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
 impl Attribute {
     pub const HEAT: usize = 0;
     pub const SPORES: usize = 1;
@@ -44,7 +49,8 @@ impl AttributeRegistry {
         &self.all[id]
     }
     pub fn get(&self, name: &str) -> &Attribute {
-        &self.all[self.map[name]]
+        self.get_or_null(name)
+            .unwrap_or_else(|| panic!("Unknown Attribute type: {name}"))
     }
     pub fn get_or_null(&self, name: &str) -> Option<&Attribute> {
         self.map.get(name).map(|&id| &self.all[id])

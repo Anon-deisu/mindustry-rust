@@ -38,11 +38,10 @@ impl Default for BranchTreeLayout {
             gap_between_nodes: 10.0,
             size_of_level: Vec::new(),
             bounds_left: f32::MAX,
-            // Initialize max bounds below every valid coordinate.  A tiny
-            // positive value clips layouts whose nodes are entirely left of 0.
-            bounds_right: f32::MIN,
+            // Java Float.MIN_VALUE is the smallest positive subnormal.
+            bounds_right: f32::from_bits(1),
             bounds_top: f32::MAX,
-            bounds_bottom: f32::MIN,
+            bounds_bottom: f32::from_bits(1),
         }
     }
 }
