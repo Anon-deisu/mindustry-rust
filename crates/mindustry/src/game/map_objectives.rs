@@ -265,6 +265,8 @@ pub struct MapObjective {
     pub flags_removed: Vec<String>,
     pub markers: Vec<ObjectiveMarker>,
     pub parents: Vec<ObjectiveRef>,
+    /// Temporary links built by MapObjective.child, consumed by flatten.
+    children: Vec<ObjectiveRef>,
     pub editor_x: i32,
     pub editor_y: i32,
     completed: bool,
@@ -281,6 +283,7 @@ impl MapObjective {
             flags_removed: Vec::new(),
             markers: Vec::new(),
             parents: Vec::with_capacity(2),
+            children: Vec::with_capacity(2),
             editor_x: -999,
             editor_y: -999,
             completed: false,
@@ -332,6 +335,48 @@ impl ObjectiveRef {
     pub fn borrow_mut(&self) -> RefMut<'_, MapObjective> {
         self.0.body.borrow_mut()
     }
+    pub fn child(self, child: ObjectiveRef) -> Self {
+        child.borrow_mut().parents.push(self.clone());
+        self.borrow_mut().children.push(child);
+        self
+    }
+    pub fn parent(self, parent: ObjectiveRef) -> Self {
+        self.borrow_mut().parents.push(parent);
+        self
+    }
+    pub fn details(self, details: Option<String>) -> Self {
+        self.borrow_mut().details = details;
+        self
+    }
+    pub fn flags_added(self, flags: Vec<String>) -> Self {
+        self.borrow_mut().flags_added = flags;
+        self
+    }
+    pub fn flags_removed(self, flags: Vec<String>) -> Self {
+        self.borrow_mut().flags_removed = flags;
+        self
+    }
+    pub fn markers(self, markers: Vec<ObjectiveMarker>) -> Self {
+        self.borrow_mut().markers = markers;
+        self
+    }
+    pub fn dependency_finished(&self) -> bool {
+        {
+            let objective = self.borrow();
+            if objective.dep_finished {
+                return true;
+            }
+            if objective.parents.iter().any(|parent| !parent.borrow().completed) {
+                return false;
+            }
+        }
+        self.borrow_mut().dep_finished = true;
+        true
+    }
+    pub fn qualified(&self) -> bool {
+        let completed = self.borrow().completed;
+        !completed && self.dependency_finished()
+    }
 }
 impl fmt::Debug for ObjectiveRef {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -353,7 +398,7 @@ impl Hash for ObjectiveRef {
     }
 }
 
-/// Collect unreachable parent-reference cycles at a scene/frame boundary.
+/// Collect unreachable parent/child cycles at a scene/frame boundary.
 /// All objective borrows must have ended before this call. Membership, dialog
 /// queries and callback captures root their original objects by owning handles.
 pub fn collect_map_objectives() {
@@ -373,13 +418,12 @@ pub fn collect_map_objectives() {
     let edges = objects
         .iter()
         .map(|object| {
-            object
-                .body
-                .borrow()
-                .parents
+            let body = object.body.borrow();
+            body.parents
                 .iter()
-                .map(|parent| {
-                    let index = indices[&parent.object_id()];
+                .chain(&body.children)
+                .map(|linked| {
+                    let index = indices[&linked.object_id()];
                     incoming[index] += 1;
                     index
                 })
@@ -396,16 +440,18 @@ pub fn collect_map_objectives() {
         }
     }
     while let Some(index) = pending.pop() {
-        for &parent in &edges[index] {
-            if !reachable[parent] {
-                reachable[parent] = true;
-                pending.push(parent);
+        for &linked in &edges[index] {
+            if !reachable[linked] {
+                reachable[linked] = true;
+                pending.push(linked);
             }
         }
     }
     for (index, object) in objects.iter().enumerate() {
         if !reachable[index] {
-            object.body.borrow_mut().parents.clear();
+            let mut body = object.body.borrow_mut();
+            body.parents.clear();
+            body.children.clear();
         }
     }
     drop(objects);
@@ -476,6 +522,7 @@ impl Clone for MapObjectives {
                     flags_removed: source.flags_removed.clone(),
                     markers: source.markers.clone(),
                     parents: Vec::new(),
+                    children: Vec::new(),
                     editor_x: source.editor_x,
                     editor_y: source.editor_y,
                     completed: source.completed,
@@ -546,55 +593,37 @@ impl MapObjectives {
         self.add_ref(ObjectiveRef::new(objective))
     }
     pub fn add_ref(&mut self, objective: ObjectiveRef) -> usize {
+        for child in &objective.borrow().children {
+            self.add_ref(child.clone());
+        }
+        objective.borrow_mut().children.clear();
         self.membership.add_ref(objective)
     }
     pub fn clear(&mut self) {
         self.membership.clear();
     }
-    pub fn qualified(&mut self, index: usize) -> bool {
-        let reference = self.membership.get_ref(index as i32).unwrap();
-        Self::qualified_ref(&reference)
+    pub fn qualified(&self, index: usize) -> bool {
+        self.membership.get_ref(index as i32).unwrap().qualified()
     }
-    fn qualified_ref(reference: &ObjectiveRef) -> bool {
-        let parents = {
-            let objective = reference.borrow();
-            if objective.completed {
-                return false;
+    /// Seq.each consults the current length and qualification at each step.
+    /// A completion callback can change either before the next item is visited.
+    pub fn running_refs(&self) -> impl Iterator<Item = (usize, ObjectiveRef)> + '_ {
+        let mut cursor = 0;
+        std::iter::from_fn(move || loop {
+            let index = cursor;
+            let reference = self.membership.get_ref(index as i32)?;
+            cursor += 1;
+            if reference.qualified() {
+                return Some((index, reference));
             }
-            if objective.dep_finished {
-                return true;
-            }
-            objective.parents.clone()
-        };
-        // Release the receiver borrow before reading parents: self-parent and
-        // repeated references are legal, and are not a topological recursion.
-        if parents.iter().all(|parent| parent.borrow().completed) {
-            reference.borrow_mut().dep_finished = true;
-            true
-        } else {
-            false
-        }
+        })
     }
-    pub fn any(&mut self) -> bool {
+    pub fn any(&self) -> bool {
         // Seq.count visits every objective, including qualification's cached flag.
-        let mut count = 0;
-        let mut cursor = 0;
-        while cursor < self.membership.len() {
-            count += i32::from(self.qualified(cursor));
-            cursor += 1;
-        }
-        count > 0
+        self.running_refs().count() > 0
     }
-    pub fn running(&mut self) -> Vec<usize> {
-        let mut running = Vec::new();
-        let mut cursor = 0;
-        while cursor < self.membership.len() {
-            if self.qualified(cursor) {
-                running.push(cursor);
-            }
-            cursor += 1;
-        }
-        running
+    pub fn running(&self) -> Vec<usize> {
+        self.running_refs().map(|(index, _)| index).collect()
     }
     pub fn update(
         &mut self,
@@ -602,20 +631,15 @@ impl MapObjectives {
         delta: f32,
         client: bool,
     ) -> std::io::Result<()> {
-        let mut cursor = 0;
-        while cursor < self.membership.len() {
-            let reference = self.membership.get_ref(cursor as i32).unwrap();
-            if Self::qualified_ref(&reference) {
-                let complete = reference.borrow_mut().kind.update(context, delta);
-                if complete && !client {
-                    let index = self
-                        .membership
-                        .index_of(&reference)
-                        .map_or(-1, |index| index as i32);
-                    context.complete_objective(index)?;
-                }
+        for (_, reference) in self.running_refs() {
+            let complete = reference.borrow_mut().kind.update(context, delta);
+            if complete && !client {
+                let index = self
+                    .membership
+                    .index_of(&reference)
+                    .map_or(-1, |index| index as i32);
+                context.complete_objective(index)?;
             }
-            cursor += 1;
         }
         Ok(())
     }

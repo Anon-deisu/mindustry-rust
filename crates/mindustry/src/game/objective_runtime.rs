@@ -127,7 +127,7 @@ impl MapObjectiveUpdateContext for RuntimeContext<'_, '_, '_> {
             .iter()
             .any(|reference| {
                 let unit = self.units.resolve_ref(self.world, reference, None);
-                if unit.controller != crate::entities::units::UnitControllerKind::Command {
+                if !crate::input::command_selection_queries::is_commandable_unit(unit) {
                     return false;
                 }
                 let crate::ai::types::ControllerState::Command(command) =
