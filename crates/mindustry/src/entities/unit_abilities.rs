@@ -302,6 +302,7 @@ impl AbilityWorld for UnitAbilityContext<'_, '_, '_> {
             Some(ShieldEffectData::Block(block)) => {
                 Some(std::rc::Rc::new(BlockEffectData { block }))
             }
+            Some(ShieldEffectData::Integer(value)) => Some(std::rc::Rc::new(value)),
             Some(data) => Some(std::rc::Rc::new(data)),
             None => parent.map(|reference| std::rc::Rc::new(reference) as EffectData),
         };

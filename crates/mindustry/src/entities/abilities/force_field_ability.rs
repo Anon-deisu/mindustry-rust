@@ -74,10 +74,6 @@ impl ForceFieldAbility {
             ..Self::default()
         }
     }
-    pub fn scaled_max(&self, _unit: &impl AbilityUnit, _world: &impl AbilityWorld) -> f32 {
-        // Force fields scale the damage taken, not the stored shield or its regen cap.
-        self.max
-    }
     pub fn created(&self, unit: &mut impl AbilityUnit, _world: &impl AbilityWorld) {
         // ForceFieldAbility.created uses the configured maximum directly. The
         // campaign unit-health rule only scales damage received by the shield;
@@ -108,7 +104,7 @@ impl ForceFieldAbility {
             );
             world.sound(&self.break_sound, x, y, 1.0, 1.0);
         }
-        if unit.shield() < self.scaled_max(unit, world) {
+        if unit.shield() < self.max {
             unit.set_shield(unit.shield() + delta * self.regen);
         }
         self.was_broken = unit.shield() <= 0.0;
@@ -162,16 +158,14 @@ impl ForceFieldAbility {
                 self.radius,
                 world.unit_shield_color(unit),
                 None,
-                Some(ShieldEffectData::ForceField {
-                    sides: self.sides,
-                    rotation: self.rotation,
-                }),
+                // Death passes the boxed side count, not the ability used on cooldown.
+                Some(ShieldEffectData::Integer(self.sides)),
             );
             world.sound(&self.break_sound, x, y, 1.0, 1.0);
         }
     }
-    pub fn shield_fraction(&self, unit: &impl AbilityUnit, world: &impl AbilityWorld) -> f32 {
-        unit.shield() / self.scaled_max(unit, world)
+    pub fn shield_fraction(&self, unit: &impl AbilityUnit, _world: &impl AbilityWorld) -> f32 {
+        unit.shield() / self.max
     }
     pub fn draw(
         &self,
