@@ -40,7 +40,7 @@ impl Default for DesktopConfig {
             gl: None,
             gl_trace: false,
             samples: 0,
-            assets: default_assets_path(),
+            assets: mindustry::core::file_tree::default_assets_path(),
             locale: None,
             visible: true,
             frame_limit: None,
@@ -54,24 +54,6 @@ impl Default for DesktopConfig {
     }
 }
 
-/// Resolve the default asset root from the executable location when a release
-/// package contains the documented `assets/` sibling directory.  Development
-/// builds still use the repository's `target/assets` staging directory.
-fn default_assets_path() -> PathBuf {
-    if let Ok(executable) = std::env::current_exe() {
-        if let Some(directory) = executable.parent() {
-            let bundled = directory.join("assets");
-            if bundled.is_dir() {
-                return bundled;
-            }
-            let development = directory.join("../assets");
-            if development.is_dir() {
-                return development;
-            }
-        }
-    }
-    PathBuf::from("target/assets")
-}
 impl DesktopConfig {
     pub fn resolved_data_directory(&self) -> PathBuf {
         self.data_directory.clone().unwrap_or_else(|| {

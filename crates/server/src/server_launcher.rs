@@ -24,11 +24,8 @@ impl ServerLauncher {
     ) -> Result<(), Box<dyn std::error::Error>> {
         server_log::launcher();
         let mut graphics = crate::headless_clock::HeadlessClock::new();
-        let assets = match std::env::var_os("MINDUSTRY_ASSETS") {
-            Some(path) => PathBuf::from(path),
-            None => PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../reference/Mindustry/core/assets"),
-        };
+        let assets = std::env::var_os("MINDUSTRY_ASSETS")
+            .map_or_else(mindustry::core::file_tree::default_assets_path, PathBuf::from);
         let runtime = ServerRuntime::initialize_for_launch(PathBuf::from("config"), assets, crash)?;
         let server = control.insert(ServerControl::new(runtime)?);
         server.post(ServerTask::Startup(args));

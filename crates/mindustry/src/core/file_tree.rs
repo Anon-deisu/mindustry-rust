@@ -8,6 +8,25 @@ use std::{
     rc::Rc,
 };
 
+/// Resolve the default asset root from the executable location when a release
+/// package contains the documented `assets/` sibling directory. Development
+/// builds use the repository's `target/assets` staging directory.
+pub fn default_assets_path() -> PathBuf {
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(directory) = executable.parent() {
+            let bundled = directory.join("assets");
+            if bundled.is_dir() {
+                return bundled;
+            }
+            let development = directory.join("../assets");
+            if development.is_dir() {
+                return development;
+            }
+        }
+    }
+    PathBuf::from("target/assets")
+}
+
 #[derive(Debug)]
 struct Sounds {
     paths: BTreeMap<String, String>,
