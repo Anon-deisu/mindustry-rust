@@ -612,13 +612,6 @@ impl DesktopClientContext<'_> {
         raw: Option<String>,
         sender: Option<EntityId>,
     ) -> io::Result<()> {
-        let sender = sender.filter(|id| {
-            logic
-                .players
-                .players
-                .get(id)
-                .is_some_and(|player| player.added)
-        });
         let mut event = sender
             .zip(raw.as_ref())
             .map(|(player, message)| PlayerChatEvent {
@@ -2249,6 +2242,42 @@ fn receive_input_rpc(
     )
 }
 
+// Source: core/src/mindustry/io/TypeIO.java:559 (readEntity)
+fn read_player(input: &mut Reads<&[u8]>, logic: &Logic) -> io::Result<Option<EntityId>> {
+    match logic.world.sync_entities.get_by_id(input.read_i32()?) {
+        Some(mindustry::entities::sync_group::SyncEntity::Player(player)) => Ok(Some(player.id())),
+        None => Ok(None),
+        Some(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Groups.sync entity is not a Player",
+        )),
+    }
+}
+
+fn receive_location_ping(
+    logic: &mut Logic,
+    local_player: EntityId,
+    packet: &RpcPacket,
+) -> io::Result<()> {
+    let (actor, x, y, text) = packet.read(|input| {
+        Ok((
+            read_player(input, logic)?,
+            input.read_f32()?,
+            input.read_f32()?,
+            type_io::read_string(input)?,
+        ))
+    })?;
+    mindustry::core::net_client::ping_location(
+        logic,
+        actor,
+        Some(local_player),
+        x,
+        y,
+        text.as_deref(),
+    );
+    Ok(())
+}
+
 fn receive_client_rpc(
     client: &mut NetClient,
     logic: &mut Logic,
@@ -2966,24 +2995,7 @@ fn receive_client_rpc(
             context.camera.x = x;
             context.camera.y = y;
         }
-        RpcId::PingLocation => {
-            let (actor, x, y, text) = packet.read(|input| {
-                Ok((
-                    input.read_i32()?,
-                    input.read_f32()?,
-                    input.read_f32()?,
-                    type_io::read_string(input)?,
-                ))
-            })?;
-            mindustry::core::net_client::ping_location(
-                logic,
-                (actor != -1).then_some(actor),
-                Some(*context.local_player),
-                x,
-                y,
-                text.as_deref(),
-            );
-        }
+        RpcId::PingLocation => receive_location_ping(logic, *context.local_player, &packet)?,
         RpcId::SendMessage => {
             context.message(
                 client,
@@ -2999,17 +3011,10 @@ fn receive_client_rpc(
                 Ok((
                     type_io::read_string(input)?,
                     type_io::read_string(input)?,
-                    input.read_i32()?,
+                    read_player(input, logic)?,
                 ))
             })?;
-            context.message(
-                client,
-                logic,
-                net,
-                formatted,
-                raw,
-                (sender != -1).then_some(sender),
-            )?;
+            context.message(client, logic, net, formatted, raw, sender)?;
         }
         RpcId::SetHudText
         | RpcId::SetHudTextReliable
@@ -3241,4 +3246,41 @@ fn format_bytes(bytes: i32) -> String {
         bytes as f64 / 1000.0,
         ['k', 'M', 'G', 'T', 'P', 'E'][unit]
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mindustry::{
+        core::World,
+        world::{Block, BlockClass, BlockStore},
+    };
+
+    #[test]
+    fn forwarded_ping_resolves_player_at_delivery() -> io::Result<()> {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 0);
+        let local = logic.players.create();
+        let peer = logic.players.create();
+        let packet = location_packet(Some(peer), 12.0, 34.0, Some(&"🌐".repeat(21)))?;
+
+        receive_location_ping(&mut logic, local, &packet)?;
+        assert_eq!(logic.players.player(peer).ping_time, 0.0);
+
+        logic.players.add(peer);
+        receive_location_ping(&mut logic, local, &packet)?;
+        let player = logic.players.player(peer);
+        assert_eq!(
+            (player.ping_x, player.ping_y, player.ping_time),
+            (12.0, 34.0, 1.0)
+        );
+        assert_eq!(player.ping_text, Some(format!("{}...", "🌐".repeat(20))));
+
+        NetClient::new().player_disconnect(&mut logic, peer)?;
+        logic.players.player_mut(peer).ping_time = 0.0;
+        receive_location_ping(&mut logic, local, &packet)?;
+        assert_eq!(logic.players.player(peer).ping_time, 0.0);
+        Ok(())
+    }
 }
