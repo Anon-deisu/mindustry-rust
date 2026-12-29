@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/graphics/Shaders.java
 // Source: core/src/mindustry/core/Renderer.java
+// Source: core/src/mindustry/graphics/EnvRenderers.java (Draw.blit(Shaders.caustics))
 // Source: core/assets/shaders/shield.frag
 // Source: core/assets/shaders/buildbeam.frag
 // Source: core/assets/shaders/{water,mud,cryofluid,tar,slag,arkycite,space}.frag
@@ -89,7 +90,7 @@ impl SurfaceGpu {
             for parameter in [glow::TEXTURE_WRAP_S, glow::TEXTURE_WRAP_T] {
                 gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, glow::CLAMP_TO_EDGE as i32);
             }
-            Ok(Self {
+            let mut surface = Self {
                 framebuffer: gl.create_framebuffer()?,
                 texture,
                 size: [0, 0],
@@ -97,7 +98,10 @@ impl SurfaceGpu {
                 vertices,
                 floors,
                 passes,
-            })
+            };
+            surface.resize(gl, [2, 2])?;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            Ok(surface)
         }
     }
 
@@ -169,48 +173,67 @@ impl SurfaceGpu {
         Ok(texture)
     }
 
-    pub(super) fn begin(
+    pub(super) fn resize(
         &mut self,
         gl: &glow::Context,
         extent: [u32; 2],
     ) -> Result<(), Box<dyn Error>> {
+        if extent == self.size {
+            return Ok(());
+        }
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.framebuffer));
-            if extent != self.size {
-                gl.bind_texture(glow::TEXTURE_2D, Some(self.texture));
-                gl.tex_image_2d(
-                    glow::TEXTURE_2D,
-                    0,
-                    glow::RGBA8 as i32,
-                    extent[0] as i32,
-                    extent[1] as i32,
-                    0,
-                    glow::RGBA,
-                    glow::UNSIGNED_BYTE,
-                    glow::PixelUnpackData::Slice(None),
-                );
-                gl.framebuffer_texture_2d(
-                    glow::FRAMEBUFFER,
-                    glow::COLOR_ATTACHMENT0,
-                    glow::TEXTURE_2D,
-                    Some(self.texture),
-                    0,
-                );
-                let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
-                if status != glow::FRAMEBUFFER_COMPLETE {
-                    return Err(
-                        format!("Surface effect framebuffer incomplete: {status:#x}").into(),
-                    );
-                }
-                self.size = extent;
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.texture));
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8 as i32,
+                extent[0] as i32,
+                extent[1] as i32,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(None),
+            );
+            gl.framebuffer_texture_2d(
+                glow::FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(self.texture),
+                0,
+            );
+            let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+            if status != glow::FRAMEBUFFER_COMPLETE {
+                return Err(format!("Surface effect framebuffer incomplete: {status:#x}").into());
             }
-            gl.viewport(0, 0, extent[0] as i32, extent[1] as i32);
+            self.size = extent;
+        }
+        Ok(())
+    }
+
+    pub(super) fn begin(&self, gl: &glow::Context) {
+        unsafe {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.framebuffer));
+            gl.viewport(0, 0, self.size[0] as i32, self.size[1] as i32);
             gl.disable(glow::SCISSOR_TEST);
             gl.disable(glow::DEPTH_TEST);
             gl.clear_color(0., 0., 0., 0.);
             gl.clear(glow::COLOR_BUFFER_BIT);
         }
-        Ok(())
+    }
+
+    /// Draw.blit(Shaders.caustics) keeps the caller's additive blending and
+    /// current framebuffer/viewport, unlike the effect-buffer compositing pass.
+    pub(super) fn caustics(&self, gl: &glow::Context, camera: [f32; 4], time: f32) {
+        let shader = &self.floors[&SurfaceShader::Caustics];
+        shader.bind();
+        shader.apply(camera, self.size, time);
+        unsafe {
+            gl.bind_vertex_array(Some(self.vao));
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.texture));
+            gl.draw_arrays(glow::TRIANGLES, 0, 6);
+        }
     }
 
     pub(super) fn blit(

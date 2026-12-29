@@ -538,7 +538,7 @@ impl Renderer {
         let fog = crate::fog_gpu::FogGpu::new(&gl, files)?;
         let light = crate::light_gpu::LightGpu::new(&gl, files)?;
         let pixelator = pixelator_gpu::PixelatorGpu::new(&gl, files)?;
-        let environment = env_renderers_gpu::EnvironmentGpu::new(&gl, assets, files)?;
+        let environment = env_renderers_gpu::EnvironmentGpu::new(&gl, assets)?;
         let surface = surface_gpu::SurfaceGpu::new(&gl, files)?;
         let construction = crate::construct_gpu::ConstructGpu::new(&gl, files)?;
         let planets = crate::planet_gpu::PlanetGpu::new(&gl, assets, files)?;
@@ -863,6 +863,9 @@ impl Renderer {
         if let Some((frame, _)) = fog {
             self.fog.prepare(&self.gl, frame)?;
         }
+        if self.surface_animate && self.surface_camera.is_some() {
+            self.surface.resize(&self.gl, [width, height])?;
+        }
         let mut target = screenshot.map(|buffer| buffer.framebuffer);
         let mut extent = screenshot.map_or([width, height], |buffer| buffer.size);
         // The camera projects into graphics pixels. The primary target may
@@ -1025,7 +1028,7 @@ impl Renderer {
             // Complete earlier sorted callbacks (darkness and bloom) before
             // switching to the shared effect buffer for the next draw range.
             if surface_layer != command_surface {
-                self.surface.begin(&self.gl, surface_buffer_extent)?;
+                self.surface.begin(&self.gl);
                 surface_layer = command_surface;
                 unsafe {
                     self.gl.use_program(Some(self.program));
@@ -2220,7 +2223,7 @@ impl Renderer {
                 self.quad(points, *uv, texture, command.color);
             }
             Primitive::Caustics { camera, time } => {
-                self.environment.caustics(&self.gl, *camera, *time);
+                self.surface.caustics(&self.gl, *camera, *time);
                 unsafe {
                     self.gl.use_program(Some(self.program));
                     self.gl.bind_vertex_array(Some(self.vao));
