@@ -95,6 +95,25 @@ impl Building {
     }
 
     pub fn new(block: &Block, team: TeamId, content_counts: (usize, usize), graph_id: i32) -> Self {
+        let health = block.health as f32;
+        Self::with_modules(block, team, content_counts, graph_id, health, health, block.timers as usize)
+    }
+
+    /// CachedTile.changeBuild allocates the modules but skips Building.create.
+    /// HealthComp and TimerComp therefore keep their generated field defaults.
+    pub(super) fn cached(block: &Block, content_counts: (usize, usize), graph_id: i32) -> Self {
+        Self::with_modules(block, crate::game::team::DERELICT, content_counts, graph_id, 0.0, 1.0, 6)
+    }
+
+    fn with_modules(
+        block: &Block,
+        team: TeamId,
+        content_counts: (usize, usize),
+        graph_id: i32,
+        health: f32,
+        max_health: f32,
+        timers: usize,
+    ) -> Self {
         let object_id = NEXT_BUILDING_OBJECT.fetch_add(1, Ordering::Relaxed);
         Self {
             id: 0,
@@ -106,8 +125,8 @@ impl Building {
             team,
             x: 0.0,
             y: 0.0,
-            health: block.health as f32,
-            max_health: block.health as f32,
+            health,
+            max_health,
             dead: false,
             added: false,
             proximity: Vec::new(),
@@ -138,7 +157,7 @@ impl Building {
             update_group: None,
             sleep_time: 0.0,
             dump_accum: 0.0,
-            timers: vec![0.0; block.timers as usize],
+            timers: vec![0.0; timers],
         }
     }
     pub fn object_ref(&self) -> super::building_ref::BuildingRef {

@@ -13,7 +13,7 @@ use crate::{
     },
     content::Blocks,
     core::World,
-    world::Tile,
+    world::CachedTile,
 };
 
 pub struct MenuRenderer {
@@ -58,6 +58,7 @@ impl MenuRenderer {
         result
     }
     fn generate_terrain(&mut self, world: &mut World, random: &mut Rand) {
+        world.set_generating(true);
         world.resize(self.width, self.height);
         let mut ores = vec![
             Blocks::ORE_COPPER,
@@ -179,20 +180,19 @@ impl MenuRenderer {
                         wall = Blocks::SPORE_WALL;
                     }
                 }
-                let tile = Tile::with_blocks(
-                    x,
-                    y,
-                    world.block_ref(floor),
-                    world.block_ref(ore),
-                    world.block_ref(wall),
-                );
-                world.tiles.set(x, y, tile);
+                let mut tile = CachedTile::new(world.block_ref(Blocks::AIR));
+                tile.set_coordinates(x, y);
+                tile.floor = world.block_ref(floor);
+                tile.set_block(world.block(wall), (world.item_count, world.liquid_count));
+                tile.overlay = world.block_ref(ore);
+                tile.install(world);
                 if wall != Blocks::AIR {
                     let index = (((self.height - 1 - y) * self.width + x) * 4) as usize;
                     self.shadow_pixels[index + 3] = 255;
                 }
             }
         }
+        world.set_generating(false);
     }
     /// Called after generated edge regions have been uploaded for this world.
     pub fn cache(&mut self, world: &World, regions: &impl RegionSource) {

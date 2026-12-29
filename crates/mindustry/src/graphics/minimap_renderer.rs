@@ -269,16 +269,29 @@ fn real_block<'a>(context: &'a MinimapWorld<'_>, tile: &Tile) -> &'a Block {
     }
 }
 
-/// Every vanilla Block.minimapColor override; zero is the source method's
-/// explicit "use MapIO.colorFor" sentinel, never an invented image color.
-pub fn block_minimap_color(world: &World, tile: &Tile, block: &crate::ctype::ContentRef) -> u32 {
+/// Non-synthetic overrides also work on MapIO's detached CachedTile; its
+/// temporary building is not a member of the active world's entity store.
+pub(crate) fn environment_minimap_color(
+    world: &World,
+    tile: &Tile,
+    block: &crate::ctype::ContentRef,
+) -> Option<u32> {
     if let Some(color) = world.environment.minimap_color(tile, block) {
-        return color as u32;
+        return Some(color as u32);
     }
     if let Some(definition) = world.environment.definitions.get(&block.object_id()) {
         if let EnvironmentBlock::Cliff(cliff) = &*definition.borrow() {
-            return cliff.minimap_color(world.resolve_block(&tile.floor).map_color);
+            return Some(cliff.minimap_color(world.resolve_block(&tile.floor).map_color));
         }
+    }
+    None
+}
+
+/// Every vanilla Block.minimapColor override; zero is the source method's
+/// explicit "use MapIO.colorFor" sentinel, never an invented image color.
+pub fn block_minimap_color(world: &World, tile: &Tile, block: &crate::ctype::ContentRef) -> u32 {
+    if let Some(color) = environment_minimap_color(world, tile, block) {
+        return color;
     }
     if block != &tile.block {
         return 0;

@@ -20,7 +20,7 @@ use crate::{
     ctype::{ContentRef, ContentType},
     entities::{CombatWorld, UnitCombatAccess},
     graphics::{
-        minimap_renderer::{block_minimap_color, map_color_for},
+        minimap_renderer::{block_minimap_color, environment_minimap_color, map_color_for},
         unit_icons::RgbaImage,
     },
     maps::Map,
@@ -128,7 +128,6 @@ struct PreviewContext<'a> {
     map: &'a mut Map,
     pixels: Option<&'a mut PreviewPixels>,
     cached: CachedTile,
-    team: crate::TeamId,
 }
 
 impl<'a> PreviewContext<'a> {
@@ -138,7 +137,6 @@ impl<'a> PreviewContext<'a> {
             map,
             pixels,
             cached: CachedTile::new(world.block_ref(Blocks::AIR)),
-            team: crate::game::team::DERELICT,
         }
     }
 }
@@ -190,12 +188,13 @@ impl MapContext for PreviewContext<'_> {
         block: &ContentRef,
         _: BlockRead,
     ) -> io::Result<()> {
-        // The override initializes the new building from this.team() before
-        // replacing this.build. The previous team persists across static tiles.
-        self.cached.block = block.clone();
+        self.cached.set_preview_block(
+            self.world.resolve_block(block),
+            (self.world.item_count, self.world.liquid_count),
+        );
         if let Some(pixels) = self.pixels.as_mut() {
             let air = self.world.block_ref(Blocks::AIR);
-            let color = map_color_for(self.world, block, &air, &air, self.team);
+            let color = map_color_for(self.world, block, &air, &air, self.cached.team());
             if color != 255 {
                 let x = tile.x();
                 let y = self.map.height - 1 - tile.y();
@@ -220,8 +219,9 @@ impl MapContext for PreviewContext<'_> {
         let y = self.map.height - 1 - tile.y as i32;
         let block = self.world.resolve_block(&tile.block);
         if !block.synthetic() && tile.block.id() != Blocks::AIR {
-            let color = block_minimap_color(self.world, tile, &tile.block);
-            if color != 0 {
+            if let Some(color) = environment_minimap_color(self.world, tile, &tile.block)
+                && color != 0
+            {
                 preview_set(&mut pixels.walls, x, y, color);
             }
         } else {
@@ -231,8 +231,9 @@ impl MapContext for PreviewContext<'_> {
             })?;
             if !*overlay && tile.block.id() == Blocks::AIR {
                 let floor = self.world.block_ref(pixels.floor_ids[tile.array(self.map.width)]);
-                let color = block_minimap_color(self.world, tile, &floor);
-                if color != 0 {
+                if let Some(color) = environment_minimap_color(self.world, tile, &floor)
+                    && color != 0
+                {
                     preview_set(&mut pixels.floors, x, y, color);
                 }
             }
@@ -242,19 +243,18 @@ impl MapContext for PreviewContext<'_> {
 
     fn read_building<R: Read>(
         &mut self,
-        tile: &TileRef,
+        _: &TileRef,
         input: &mut Reads<R>,
         map: &MapInput<'_>,
         length: i32,
         revision: i8,
     ) -> io::Result<()> {
-        let block = self.world.resolve_block(&self.cached.block);
+        let build = self.cached.building_mut().unwrap();
+        let block = self.world.resolve_block(&build.block);
         let counts = (self.world.item_count, self.world.liquid_count);
-        let mut build = Building::new(block, self.team, counts, 0);
-        build.bind_tile_ref(tile.clone());
         let start = input.position();
         if map.version <= 3 {
-            read_legacy_base(&mut build, input, map.header, map.registry)?;
+            read_legacy_base(build, input, map.header, map.registry)?;
         } else {
             build.read_base_mapped(
                 input,
@@ -265,7 +265,6 @@ impl MapContext for PreviewContext<'_> {
                 |id| map.header.map_id(map.registry, ContentType::Liquid, id),
             )?;
         }
-        self.team = build.team;
         if let Some(legacy) = &block.legacy {
             legacy.read_saved(input, revision as u8)?;
         }
@@ -278,9 +277,12 @@ impl MapContext for PreviewContext<'_> {
 
     fn on_read_building(&mut self) {
         // Called even when a removed provider's entire chunk was skipped.
-        let block = self.world.resolve_block(&self.cached.block);
+        let Some(build) = self.cached.building() else {
+            return;
+        };
         if let Some(pixels) = self.pixels.as_mut() {
-            let color = crate::game::Team::get(i32::from(self.team)).color.rgba();
+            let block = self.world.resolve_block(&self.cached.block);
+            let color = crate::game::Team::get(i32::from(build.team)).color.rgba();
             let offset = -(block.size - 1) / 2;
             let x = self.cached.x as i32;
             let y = self.map.height - 1 - self.cached.y as i32;
@@ -291,10 +293,10 @@ impl MapContext for PreviewContext<'_> {
             }
         }
         if matches!(
-            self.world.logistics.definition(&self.cached.block).as_deref(),
+            self.world.logistics.definition(&build.block).as_deref(),
             Some(LogisticsBlock::Core(_))
         ) {
-            self.map.teams.insert(i32::from(self.team));
+            self.map.teams.insert(i32::from(build.team));
         }
     }
 }
