@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/mindustry", "crates/desktop", "crates/server", "crates/android", "crates/ios", "crates/native/freetype-sys", "crates/native/jvm-host"]
+members = ["crates/mindustry", "crates/desktop", "crates/server", "crates/android", "crates/ios", "crates/native/freetype-sys", "crates/native/jvm-host", "crates/tools"]
 resolver = "3"
 
 [workspace.package]

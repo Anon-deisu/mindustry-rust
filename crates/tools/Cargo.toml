@@ -1,0 +1,15 @@
+[package]
+name = "mindustry-tools"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Asset and campaign map tools for the Rust Mindustry port"
+
+[dependencies]
+mindustry.workspace = true
+mindustry-server = { path = "../server" }
+image.workspace = true
+serde_json.workspace = true
+regex.workspace = true

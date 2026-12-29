@@ -2270,6 +2270,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mindustry-tools"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "mindustry",
+ "mindustry-server",
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
