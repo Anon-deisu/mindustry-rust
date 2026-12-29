@@ -401,7 +401,8 @@ impl Saves {
         }
         let mut remaps = Vec::new();
         let mut remapped = HashSet::new();
-        for slot in &mut self.saves {
+        for index in 0..self.saves.len() {
+            let slot = &self.saves[index];
             let Some(source) = slot.sector() else {
                 continue;
             };
@@ -434,6 +435,12 @@ impl Saves {
                     .directory
                     .join(format!("sector-{name}-{}.msav", destination.id));
                 if slot.file != file {
+                    let preset = planets[destination.planet as usize].sectors[destination.id as usize]
+                        .preset
+                        .map_or("null", |id| presets[id as usize].name.as_str());
+                    crate::arc::util::log::info!(
+                        "Remapping sector: {} -> {} ({preset})", source.id, destination.id
+                    );
                     let source_name = registry.name(ContentType::Planet, source.planet).unwrap();
                     let info = settings.get_json_with(
                         &format!("{source_name}-s-{}-info", source.id),
@@ -460,14 +467,29 @@ impl Saves {
                             });
                             remapped.insert(destination);
                         }
-                        Err(error) => report.failures.push((slot.file.clone(), error.to_string())),
+                        Err(error) => report.failures.push((
+                            slot.file.clone(),
+                            format!(
+                                "Failed to move sector files when remapping: {} -> {}: {error}",
+                                source.id, destination.id
+                            ),
+                        )),
                     }
                 }
                 planets[destination.planet as usize].sectors[destination.id as usize].save =
                     Some(slot.id);
-                slot.meta.as_mut().unwrap().rules.sector = Some(destination);
+                self.saves[index].meta.as_mut().unwrap().rules.sector = Some(destination);
             } else {
-                planets[source.planet as usize].sectors[source.id as usize].save = Some(slot.id);
+                let planet = &mut planets[source.planet as usize];
+                let sector = &planet.sectors[source.id as usize];
+                if let Some(previous) = sector.save {
+                    let name = sector.name(planet, sector.preset.map(|id| &presets[id as usize]));
+                    crate::arc::util::log::warn!(
+                        "Sector {}#{} ({name}) has two corresponding saves: {} and {}",
+                        planet.name, source.id, self.slot(previous).file.display(), slot.file.display()
+                    );
+                }
+                planet.sectors[source.id as usize].save = Some(slot.id);
             }
         }
         for remap in remaps {
@@ -490,7 +512,13 @@ impl Saves {
             target.save = Some(remap.slot);
             match fs::rename(&remap.temp, &remap.file) {
                 Ok(()) => self.slot_mut(remap.slot).file = remap.file,
-                Err(error) => report.failures.push((remap.temp, error.to_string())),
+                Err(error) => report.failures.push((
+                    remap.temp,
+                    format!(
+                        "Failed to move back sector files when remapping: {} -> {}: {error}",
+                        remap.source.id, remap.destination.id
+                    ),
+                )),
             }
             if !remapped.contains(&remap.source) {
                 let name = registry
