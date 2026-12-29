@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/world/blocks/production/Drill.java
+// Source: core/src/mindustry/world/blocks/production/BeamDrill.java
 // Source: core/src/mindustry/world/blocks/production/BurstDrill.java
 // Source: core/src/mindustry/world/blocks/production/SolidPump.java
 // Source: core/src/mindustry/world/blocks/production/Incinerator.java
@@ -785,31 +786,42 @@ fn draw_beam(
             );
             if state.boost_warmup < 0.99 {
                 draw.color.a = 1.0 - state.boost_warmup;
-                Drawf::laser_edge(
+                let edge = beam_region(regions, name, "-beam-end", "drill-laser-end");
+                Drawf::laser_full(
                     draw,
                     &beam_region(regions, name, "-beam", "drill-laser"),
-                    &beam_region(regions, name, "-beam-end", "drill-laser-end"),
+                    &edge,
+                    &edge,
                     sx,
                     sy,
                     lx,
                     ly,
                     width,
                     lod,
+                    false,
+                    true,
                 );
             }
             if state.boost_warmup > 0.001 {
                 draw.color.a = state.boost_warmup;
-                Drawf::laser_edge(
+                let edge = beam_region(regions, name, "-beam-boost-end", "drill-laser-boost-end");
+                Drawf::laser_full(
                     draw,
                     &beam_region(regions, name, "-beam-boost", "drill-laser-boost"),
-                    &beam_region(regions, name, "-beam-boost-end", "drill-laser-boost-end"),
+                    &edge,
+                    &edge,
                     sx,
                     sy,
                     lx,
                     ly,
                     width,
                     lod,
+                    false,
+                    true,
                 );
+            }
+            if state.warmup > 0.001 {
+                Drawf::light_line(draw, sx, sy, lx, ly, 30.0, Color::ORANGE, 0.3 * state.warmup);
             }
         }
         draw.color = Color::WHITE;
