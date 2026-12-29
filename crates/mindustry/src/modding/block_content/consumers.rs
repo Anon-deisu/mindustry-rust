@@ -170,7 +170,7 @@ pub(in crate::modding) fn read_coolant(
     Ok(TurretCoolant::from_consumer(ConsumerRef::new(consumer)))
 }
 
-pub(super) fn read_concrete(
+pub(in crate::modding) fn read_concrete(
     class: &'static str,
     value: &Jval,
     registry: &ContentRegistry,

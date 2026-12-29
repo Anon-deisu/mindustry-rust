@@ -16,7 +16,7 @@ use crate::{
         payloads::{PayloadDefinition, PayloadRuntime},
         units::UnitDefinition,
     },
-    world::meta::AttributeRegistry,
+    world::{consumers::ConsumerRef, meta::AttributeRegistry},
 };
 use std::{cell::Cell, collections::HashSet, rc::Rc};
 
@@ -213,17 +213,14 @@ impl<'a> PatchContext<'a> {
             PatchTarget::Block(reference) => {
                 if let Some((first, rest)) = path.split_first() {
                     super::patch_blocks::with_field(self.world, reference, first, |mut field| {
-                        // Nested coolant edits address the same consumer retained
-                        // by Block. Only a constructor replaces the field itself.
+                        // Nested edits write through the consumer held by the
+                        // block; a constructor replaces only the named slot.
                         if !rest.is_empty()
-                            && let Field::TurretCoolant(Some(coolant)) = field
+                            && let Some(consumer) = field.consumer_ref()
                         {
-                            let mut consumer = coolant.consumer().borrow_mut();
-                            let mut member = Field::Object(&mut *consumer);
-                            for part in rest {
-                                member = member.child(part, registry)?;
-                            }
-                            return operation(member);
+                            return super::patch_consumers::with_field(
+                                consumer, rest, registry, operation,
+                            );
                         }
                         for part in rest {
                             field = field.child(part, registry)?;
@@ -287,11 +284,15 @@ impl<'a> PatchContext<'a> {
         path: &[String],
         registry: &ContentRegistry,
         mut resolved_requirement: impl FnMut(PatchTarget, Vec<String>, Stored),
-    ) -> Result<(PatchTarget, Vec<String>, Vec<PatchTarget>), String> {
+    ) -> Result<ResolvedField, String> {
         let mut local = Vec::new();
         let mut visited = Vec::new();
+        let mut receiver = PatchReceiver::Content(target.clone());
         for part in path {
             let (next, reset) = self.with_field(&target, &local, registry, |field| {
+                if let Some(consumer) = field.consumer_ref() {
+                    receiver = PatchReceiver::Consumer(consumer.clone());
+                }
                 let reset = if field.requirement_entry() {
                     Some(field.snapshot()?)
                 } else {
@@ -307,12 +308,13 @@ impl<'a> PatchContext<'a> {
             }
             if let Some(next) = next {
                 target = next;
+                receiver = PatchReceiver::Content(target.clone());
                 local.clear();
                 visited.push(target.clone());
             }
             local.push(part.clone());
         }
-        Ok((target, local, visited))
+        Ok(ResolvedField { target, path: local, visited, receiver })
     }
     fn after_patch(&mut self, target: &PatchTarget) -> Result<(), String> {
         if let PatchTarget::Block(reference) = target {
@@ -458,8 +460,23 @@ fn after_patch_block_consumers(
     }
 }
 
+// ConsumeGenerator.afterPatch rebinds filterItem/filterLiquid from the current
+// builder. Reset nested edits on their original receiver, not its replacement.
+#[derive(Clone, Hash, Eq, PartialEq)]
+enum PatchReceiver {
+    Content(PatchTarget),
+    Consumer(ConsumerRef),
+}
+
+struct ResolvedField {
+    target: PatchTarget,
+    path: Vec<String>,
+    visited: Vec<PatchTarget>,
+    receiver: PatchReceiver,
+}
+
 struct PatchRecord {
-    content: PatchTarget,
+    receiver: PatchReceiver,
     path: Vec<String>,
     previous: Stored,
 }
@@ -480,7 +497,7 @@ pub struct PatchReport {
 pub struct DataPatcher {
     applied: bool,
     records: Vec<PatchRecord>,
-    recorded: HashSet<(PatchTarget, Vec<String>)>,
+    recorded: HashSet<(PatchReceiver, Vec<String>)>,
     recorded_requirement_fields: HashSet<RequirementFieldIdentity>,
     used_patches: HashSet<PatchTarget>,
     after_callbacks: Vec<PatchTarget>,
@@ -513,11 +530,11 @@ impl DataPatcher {
         field: &str,
         previous: Stored,
     ) {
-        let content = PatchTarget::Other(ContentKey { content_type, id });
+        let receiver = PatchReceiver::Content(PatchTarget::Other(ContentKey { content_type, id }));
         let path = vec![field.to_owned()];
-        if self.recorded.insert((content.clone(), path.clone())) {
+        if self.recorded.insert((receiver.clone(), path.clone())) {
             self.records.push(PatchRecord {
-                content,
+                receiver,
                 path,
                 previous,
             });
@@ -950,10 +967,10 @@ impl DataPatcher {
         if append {
             path.pop();
         }
-        let (target, path, visited) = context
+        let ResolvedField { target, path, visited, receiver } = context
             .canonical_path(target, &path, registry, |content, path, previous| {
                 self.records.push(PatchRecord {
-                    content,
+                    receiver: PatchReceiver::Content(content),
                     path,
                     previous,
                 });
@@ -1007,14 +1024,14 @@ impl DataPatcher {
             let parent_path = path[..path.len() - 1].to_vec();
             if !self
                 .recorded
-                .contains(&(target.clone(), parent_path.clone()))
+                .contains(&(receiver.clone(), parent_path.clone()))
             {
                 let previous = context.with_field(&target, &parent_path, registry, |field| {
                     Ok(field.requirement_parent_snapshot().unwrap())
                 })?;
-                self.recorded.insert((target.clone(), parent_path.clone()));
+                self.recorded.insert((receiver.clone(), parent_path.clone()));
                 self.records.push(PatchRecord {
-                    content: target.clone(),
+                    receiver: receiver.clone(),
                     path: parent_path,
                     previous,
                 });
@@ -1068,7 +1085,7 @@ impl DataPatcher {
                 // the source does not deduplicate these as reflected fields.
                 true
             } else {
-                !self.recorded.contains(&(target.clone(), path.clone()))
+                !self.recorded.contains(&(receiver.clone(), path.clone()))
             };
             if record {
                 // The original array '+' branch records copyArray before
@@ -1090,10 +1107,10 @@ impl DataPatcher {
                 if let Some(identity) = requirement_field {
                     self.recorded_requirement_fields.insert(identity);
                 } else if !field.requirement_entry() {
-                    self.recorded.insert((target.clone(), path.clone()));
+                    self.recorded.insert((receiver.clone(), path.clone()));
                 }
                 self.records.push(PatchRecord {
-                    content: target.clone(),
+                    receiver,
                     path: path.clone(),
                     previous,
                 });
@@ -1203,11 +1220,16 @@ impl DataPatcher {
             if record.previous.restore_requirement_receiver() {
                 continue;
             }
-            if let Err(error) =
-                context.with_field(&record.content, &record.path, &reset_registry, |field| {
-                    field.restore(record.previous, &reset_registry)
-                })
-            {
+            let restore = |field: Field<'_>| field.restore(record.previous, &reset_registry);
+            let result = match record.receiver {
+                PatchReceiver::Content(target) => {
+                    context.with_field(&target, &record.path, &reset_registry, restore)
+                }
+                PatchReceiver::Consumer(consumer) => super::patch_consumers::with_field(
+                    &consumer, &record.path[1..], &reset_registry, restore,
+                ),
+            };
+            if let Err(error) = result {
                 eprintln!("Failed to un-apply patch: {error}");
             }
         }

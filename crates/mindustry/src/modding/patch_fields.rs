@@ -21,7 +21,7 @@ use crate::{
         blocks::{Attributes, payloads::PayloadContent},
         blocks::defense::turrets::TurretCoolant,
         meta::BlockFlag,
-        consumers::{RequirementArray, RequirementRef},
+        consumers::{ConsumerRef, RequirementArray, RequirementRef},
     },
 };
 use std::{
@@ -199,6 +199,7 @@ pub(crate) enum Field<'a> {
     Attribute(&'a mut Attributes, usize),
     Object(&'a mut dyn PatchObject),
     Consumers(&'a mut crate::core::World, ContentRef),
+    Consumer(&'a mut Option<ConsumerRef>, &'static str),
     TurretCoolant(&'a mut Option<TurretCoolant>),
 }
 
@@ -275,6 +276,7 @@ pub(crate) enum Stored {
     Engines(Vec<UnitEngine>),
     Attributes(Attributes),
     Consumers(super::patch_consumers::Snapshot),
+    Consumer(Option<ConsumerRef>),
     TurretCoolant(Option<TurretCoolant>),
 }
 
@@ -317,6 +319,14 @@ impl Stored {
 }
 
 impl<'a> Field<'a> {
+    pub(crate) fn consumer_ref(&self) -> Option<&ConsumerRef> {
+        match self {
+            Self::Consumer(Some(consumer), _) => Some(consumer),
+            Self::TurretCoolant(Some(coolant)) => Some(coolant.consumer()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn requirement_field_identity(&self) -> Option<RequirementFieldIdentity> {
         match self {
             Self::RequiredItemField(stack, member) => Some(RequirementFieldIdentity {
@@ -690,6 +700,7 @@ impl<'a> Field<'a> {
                 | Self::Colors(_)
                 | Self::OptionalColor(Some(_))
                 | Self::OptionalPattern(Some(_))
+                | Self::Consumer(Some(_), _)
                 | Self::TurretCoolant(Some(_))
                 | Self::Weapons(_)
                 | Self::Patterns(_)
@@ -820,6 +831,7 @@ impl<'a> Field<'a> {
             Self::Consumers(world, reference) => {
                 Stored::Consumers(super::patch_consumers::snapshot(world, reference))
             }
+            Self::Consumer(value, _) => Stored::Consumer((**value).clone()),
             Self::TurretCoolant(value) => Stored::TurretCoolant((**value).clone()),
             Self::Object(_) => {
                 return Err(
@@ -926,6 +938,7 @@ impl<'a> Field<'a> {
             (Self::Consumers(world, reference), Stored::Consumers(previous)) => {
                 super::patch_consumers::restore(world, &reference, previous, registry)
             }
+            (Self::Consumer(value, _), Stored::Consumer(previous)) => *value = previous,
             (Self::TurretCoolant(value), Stored::TurretCoolant(previous)) => *value = previous,
             _ => return Err("Patch reset record no longer matches the live typed field".into()),
         }
@@ -1289,6 +1302,14 @@ impl<'a> Field<'a> {
                 );
             }
             Self::Consumers(world,reference) => super::patch_consumers::apply(world,&reference,value,registry)?,
+            Self::Consumer(target, class) => {
+                *target = match value {
+                    Jval::Null => None,
+                    _ => Some(ConsumerRef::new(super::block_content::consumers::read_concrete(
+                        class, value, registry,
+                    )?)),
+                };
+            }
             Self::TurretCoolant(target) => {
                 *target = match value {
                     Jval::Null => None,

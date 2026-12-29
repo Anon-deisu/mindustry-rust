@@ -220,6 +220,8 @@ impl BlockPatch for ForceProjector {
             "cooldownBrokenBase" => Field::F32(&mut self.cooldown_broken_base),
             "coolantConsumption" => Field::F32(&mut self.coolant_consumption),
             "consumeCoolant" => Field::Bool(&mut self.consume_coolant),
+            "itemConsumer" => Field::Consumer(&mut self.item_consumer, "Consume"),
+            "coolantConsumer" => Field::Consumer(&mut self.coolant_consumer, "Consume"),
             "crashDamageMultiplier" => Field::F32(&mut self.crash_damage_multiplier),
             "breakSound" => Field::SoundName(&mut self.break_sound),
             "hitSound" => Field::SoundName(&mut self.hit_sound),

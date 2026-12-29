@@ -338,6 +338,8 @@ inherited_fields!(ConsumeGenerator, generator,
     "generateEffectRange" => F32(generate_effect_range),
     "baseLightRadius" => F32(base_light_radius),
     "explodeOnFull" => Bool(explode_on_full),
+    "filterItem" => Consumer(filter_item, "ConsumeItemFilter"),
+    "filterLiquid" => Consumer(filter_liquid, "ConsumeLiquidFilter"),
     "itemDurationMultipliers" => ContentFloatMap(item_duration_multipliers, ContentType::Item),
 );
 inherited_fields!(crate::world::blocks::power::HeaterGenerator, consumer,

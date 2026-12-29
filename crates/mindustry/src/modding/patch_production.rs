@@ -222,6 +222,7 @@ impl BlockPatch for WallCrafter {
             "output" => Field::Content(&mut self.output, ContentType::Item),
             "boostItemUseTime" => Field::F32(&mut self.boost_item_use_time),
             "itemBoostIntensity" => Field::F32(&mut self.item_boost_intensity),
+            "itemConsumer" => Field::Consumer(&mut self.item_consumer, "Consume"),
             "hasLiquidBooster" => Field::Bool(&mut self.has_liquid_booster),
             _ => return base.field(name),
         })

@@ -74,6 +74,20 @@ pub(crate) fn apply(
     Ok(())
 }
 
+pub(crate) fn with_field<R>(
+    receiver: &ConsumerRef,
+    path: &[String],
+    registry: &ContentRegistry,
+    operation: impl FnOnce(Field<'_>) -> Result<R, String>,
+) -> Result<R, String> {
+    let mut consumer = receiver.borrow_mut();
+    let mut field = Field::Object(&mut *consumer);
+    for part in path {
+        field = field.child(part, registry)?;
+    }
+    operation(field)
+}
+
 /// Preserve BaseTurret's virtual reinitializeConsumers before the base arrays
 /// are rebuilt. Coolant is the same original consumer, even after a patch has
 /// removed it from consumeBuilder.
