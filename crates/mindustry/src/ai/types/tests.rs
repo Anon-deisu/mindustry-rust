@@ -387,6 +387,60 @@ fn targeting_queries_resolve_changed_team_before_tree_refresh() {
 }
 
 #[test]
+fn missile_and_suicide_queries_resolve_changed_team_before_tree_refresh() {
+    let mut logic = simulation();
+    let mut decoy = UnitType::new(2, "decoy");
+    decoy.target_priority = 1.0;
+    let mut projectile = Unit::new_loaded(5, &decoy, CRUX, UnitEntityKind::TimedKill);
+    projectile.added = true;
+    let projectile_target = Some(WeaponTargetRef::Unit(projectile.unit_ref()));
+    logic.units.unit_types.insert(2, decoy.into());
+    logic.units.unit_group.add(projectile.unit_ref());
+    logic.units.units.insert(5, projectile);
+
+    let mut attacker = UnitType::new(0, "attacker");
+    attacker.max_range = 40.0;
+    attacker
+        .weapons
+        .push(crate::type_::Weapon::new("explosion"));
+    let mut bullet = crate::entities::bullet::BulletType::default();
+    bullet.range = 40.0;
+    logic.combat.bullet_types.push(bullet.into());
+    let mut unit = change_team_before_tree_refresh(&mut logic, attacker);
+    // Patching the constructor does not make the existing enemy a TimedKillc.
+    logic.units.canonical_unit_type_mut(1).unwrap().constructor = UnitEntityKind::TimedKill;
+    let target = Some(WeaponTargetRef::Unit(logic.units.units[&4].unit_ref()));
+    let definition = logic.units.unit_type(0);
+    let context = view(&logic);
+    let mut missile = MissileAI::new(unit.id, context.time);
+    missile.update_targeting(&mut unit, definition, &context);
+    assert_eq!(missile.base.target, target);
+    assert_eq!(unit.mounts[0].target, target);
+
+    let mut suicide = SuicideAI::new(AIController::new(unit.id, 0.0, &mut Rand::new(0)));
+    suicide.update_unit(&mut unit, definition, &context);
+    assert_eq!(suicide.base.target, projectile_target);
+    assert!(unit.is_rotate && unit.is_shooting);
+}
+
+#[test]
+fn missile_acceleration_uses_loaded_entity_kind() {
+    let logic = simulation();
+    let mut definition = UnitType::new(0, "missile");
+    definition.speed = 8.0;
+    definition.accel = 2.0;
+    definition.missile_accel_time = 20.0;
+    let mut unit = Unit::new_loaded(3, &definition, SHARDED, UnitEntityKind::TimedKill);
+    unit.time = 10.0;
+    // At 225 degrees Vec2.trns and the degree-based lookup hit different table entries.
+    unit.rotation = 225.0;
+    MissileAI::new(unit.id, 0.0).update_movement(&mut unit, &definition, &view(&logic));
+    let mut expected = Vec2::ZERO;
+    expected.trns(225.0, 2.0);
+    assert_eq!(unit.vel, expected);
+}
+
+#[test]
 fn bomber_query_resolves_changed_team_before_tree_refresh() {
     let mut logic = simulation();
     let mut bomber = UnitType::new(0, "bomber");

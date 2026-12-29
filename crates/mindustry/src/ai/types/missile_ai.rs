@@ -50,7 +50,7 @@ impl MissileAI {
         definition: &UnitType,
         context: &AiContext<'_>,
     ) {
-        let time = if definition.constructor == UnitEntityKind::TimedKill {
+        let time = if unit.entity_kind == UnitEntityKind::TimedKill {
             unit.time
         } else {
             1_000_000.0
@@ -76,14 +76,9 @@ impl MissileAI {
             } else {
                 (time / definition.missile_accel_time).min(1.0).powi(2)
             };
-        unit.move_at(
-            Vec2::new(
-                Angles::trnsx(unit.rotation, speed),
-                Angles::trnsy(unit.rotation, speed),
-            ),
-            definition.accel,
-            context.delta,
-        );
+        let mut movement = Vec2::ZERO;
+        movement.trns(unit.rotation, speed);
+        unit.move_at(movement, definition.accel, context.delta);
         if let Some(building) = context.world.build_world(unit.x, unit.y) {
             if definition.target_ground
                 && building.team != unit.team
@@ -123,20 +118,20 @@ impl AITargeting for MissileTargeting {
             } else {
                 None
             };
-        context.find_target_filtered(
+        context.find_target_filtered_with_detached(
             unit.team,
             x,
             y,
             range,
-            |target, definition| {
-                target.check_target(air, ground)
-                    && definition.constructor != UnitEntityKind::TimedKill
+            |target, _| {
+                target.check_target(air, ground) && target.entity_kind != UnitEntityKind::TimedKill
             },
             |building| {
                 ground
                     && (!context.world.resolve_block(&building.block).under_bullets
                         || Some(&building.object_ref()) == aimed_building.as_ref())
             },
+            Some(unit),
         )
     }
 }

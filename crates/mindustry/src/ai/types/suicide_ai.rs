@@ -32,7 +32,7 @@ impl SuicideAI {
             self.base.target = None;
         }
         if self.base.retarget(context.time) {
-            self.base.target = context.find_target_filtered(
+            self.base.target = context.find_target_filtered_with_detached(
                 unit.team,
                 unit.x,
                 unit.y,
@@ -55,6 +55,7 @@ impl SuicideAI {
                                 )
                             })
                 },
+                Some(unit),
             );
         }
         let core = context.closest_enemy_core(unit);
@@ -76,13 +77,8 @@ impl SuicideAI {
             let target =
                 context.target_with_detached(self.base.target.as_ref().unwrap(), Some(unit));
             rotate = true;
-            shoot = unit.within(
-                target.position.x,
-                target.position.y,
-                context.combat.bullet_types[definition.weapons[0].bullet as usize].range
-                    + target.hit_size / 2.0,
-            );
-            let obstacle = if let WeaponTargetRef::Building(reference) = &target.reference {
+            let (obstacle, radius) = if let WeaponTargetRef::Building(reference) = &target.reference
+            {
                 let building = context.world.resolve_building_ref_with_detached(
                     context.units,
                     reference,
@@ -91,7 +87,7 @@ impl SuicideAI {
                     &[],
                 );
                 let block = context.world.resolve_block(&building.block);
-                !context
+                let obstacle = !context
                     .world
                     .logistics
                     .definitions
@@ -102,10 +98,16 @@ impl SuicideAI {
                     && matches!(
                         block.group,
                         BlockGroup::Walls | BlockGroup::Liquids | BlockGroup::Transportation
-                    )
+                    );
+                (obstacle, block.size as f32 * crate::world::TILE_SIZE / 2.0)
             } else {
-                false
+                (false, target.hit_size / 2.0)
             };
+            shoot = unit.within(
+                target.position.x,
+                target.position.y,
+                context.combat.bullet_types[definition.weapons[0].bullet as usize].range + radius,
+            );
             if !obstacle {
                 let mut blocked_by_block = false;
                 let (tx, ty) = context.target_tile(&target, unit);
