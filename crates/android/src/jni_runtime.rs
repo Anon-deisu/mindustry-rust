@@ -3,30 +3,21 @@
 //! owner thread. Java never owns a raw Rust pointer.
 
 use crate::{
-    AndroidClient, AndroidLauncher, JniAndroidHost,
-    android_input::android_key,
-    android_launcher::{CONFIGURATION, ContentUri, IntentData, Touch},
-    jni_host::{optional_string, string},
+    android_input::{Touch, android_key},
+    android_launcher::{AndroidLauncher, ContentUri, IntentData},
+    jni_host::{JniAndroidHost, optional_string, string},
 };
 use jni::{
     JNIEnv, JavaVM, NativeMethod,
     errors::Result as JniResult,
-    objects::{JIntArray, JObject, JObjectArray, JString},
-    sys::{JNI_ERR, JNI_VERSION_1_6, jboolean, jfloat, jint, jlong},
+    objects::{JClass, JIntArray, JObject, JObjectArray, JString},
+    sys::{JNI_ERR, JNI_VERSION_1_6, jboolean, jfloat, jint, jlong, jobject},
 };
 use mindustry::input::Key;
-use std::{any::Any, cell::RefCell, io, sync::Mutex};
-
-/// Construct the game client with the current EGL context. The same instance
-/// supplies every MobileContext and renders the resulting world.
-pub trait AndroidApplication: AndroidClient + Sized + 'static {
-    fn create(env: &mut JNIEnv, activity: &JObject) -> io::Result<Self>;
-}
-
-type Launcher<C> = AndroidLauncher<JniAndroidHost<C>>;
+use std::{cell::RefCell, io, sync::Mutex};
 
 thread_local! {
-    static LAUNCHER: RefCell<Option<Box<dyn Any>>> = const { RefCell::new(None) };
+    static LAUNCHER: RefCell<Option<AndroidLauncher>> = const { RefCell::new(None) };
 }
 
 // The UI thread needs a synchronous key-consumption answer. Only a snapshot
@@ -43,20 +34,19 @@ fn callback(mut env: JNIEnv, run: impl FnOnce(&mut JNIEnv) -> io::Result<()>) {
     }
 }
 
-fn dispatch<C: AndroidApplication>(
-    env: JNIEnv,
-    run: impl FnOnce(&mut Launcher<C>, &mut JNIEnv) -> io::Result<()>,
-) {
+fn dispatch(env: JNIEnv, run: impl FnOnce(&mut AndroidLauncher, &mut JNIEnv) -> io::Result<()>) {
     callback(env, |env| {
-        LAUNCHER.with_borrow_mut(|slot| {
-            // All callbacks are registered together for the same C.
-            let launcher = slot
-                .as_mut()
-                .unwrap()
-                .downcast_mut::<Launcher<C>>()
-                .unwrap();
-            run(launcher, env)
-        })
+        LAUNCHER.with_borrow_mut(|slot| run(slot.as_mut().unwrap(), env))
+    });
+}
+
+extern "system" fn uncaught(env: JNIEnv, _: JClass, message: JString, trace: JString) {
+    callback(env, |env| {
+        mindustry_client::log_native_crash(
+            string(env, message.into()).map_err(io::Error::other)?,
+            string(env, trace.into()).map_err(io::Error::other)?,
+        );
+        Ok(())
     });
 }
 
@@ -87,61 +77,40 @@ fn intent_data(env: &mut JNIEnv, uri: &JObject) -> JniResult<IntentData> {
     })
 }
 
-extern "system" fn configuration(_: JNIEnv, _: JObject) -> jint {
-    i32::from(CONFIGURATION.immersive)
-        | i32::from(CONFIGURATION.hide_status_bar) << 1
-        | i32::from(CONFIGURATION.use_gl30) << 2
-}
-
-extern "system" fn create<C: AndroidApplication>(
-    env: JNIEnv,
-    activity: JObject,
-    uri: JObject,
-    width: jint,
-    height: jint,
-    gl30: jboolean,
-) {
+extern "system" fn create(env: JNIEnv, activity: JObject, uri: JObject, width: jint, height: jint) {
     callback(env, |env| {
         let intent = (!uri.is_null())
             .then(|| intent_data(env, &uri))
             .transpose()
             .map_err(io::Error::other)?;
-        let client = C::create(env, &activity)?;
-        let host = JniAndroidHost::new(env, &activity, client).map_err(io::Error::other)?;
-        let mut launcher = AndroidLauncher::new(host);
-        launcher.on_create(intent, gl30 != 0)?;
-        launcher.on_surface_changed(width, height)?;
-        LAUNCHER.set(Some(Box::new(launcher)));
+        let host = JniAndroidHost::new(env, &activity).map_err(io::Error::other)?;
+        let launcher = AndroidLauncher::new(host, intent, width, height)?;
+        LAUNCHER.set(Some(launcher));
         Ok(())
     });
 }
 
-extern "system" fn resize<C: AndroidApplication>(env: JNIEnv, _: JObject, w: jint, h: jint) {
-    dispatch::<C>(env, |app, _| app.on_surface_changed(w, h));
+extern "system" fn resize(env: JNIEnv, _: JObject, w: jint, h: jint) {
+    dispatch(env, |app, _| app.on_surface_changed(w, h));
 }
 
-extern "system" fn restore_gl<C: AndroidApplication>(env: JNIEnv, _: JObject, gl30: jboolean) {
-    dispatch::<C>(env, |app, _| app.host.client.restore_gl(gl30 != 0));
+extern "system" fn restore_gl(env: JNIEnv, _: JObject) {
+    dispatch(env, |app, _| app.restore_gl());
 }
 
-extern "system" fn frame<C: AndroidApplication>(env: JNIEnv, _: JObject, time: jlong) {
-    dispatch::<C>(env, |app, _| {
+extern "system" fn frame(env: JNIEnv, _: JObject, time: jlong) {
+    dispatch(env, |app, _| {
         app.on_frame(time as u64)?;
         if app.accepts_input() {
-            let snapshot = Key::ALL.map(|key| app.host.client.catch_key(key));
+            let snapshot = Key::ALL.map(|key| app.client.catch_key(key));
             *CAUGHT_KEYS.lock().unwrap() = snapshot;
         }
         Ok(())
     });
 }
 
-extern "system" fn focus<C: AndroidApplication>(
-    env: JNIEnv,
-    _: JObject,
-    focused: jboolean,
-    time: jlong,
-) {
-    dispatch::<C>(env, |app, _| {
+extern "system" fn focus(env: JNIEnv, _: JObject, focused: jboolean, time: jlong) {
+    dispatch(env, |app, _| {
         app.on_focus_changed(focused != 0, time as u64)
     });
     if focused == 0 {
@@ -149,65 +118,85 @@ extern "system" fn focus<C: AndroidApplication>(
     }
 }
 
-extern "system" fn pause<C: AndroidApplication>(env: JNIEnv, _: JObject, time: jlong) {
-    dispatch::<C>(env, |app, _| app.on_pause(time as u64));
+extern "system" fn pause(env: JNIEnv, _: JObject, time: jlong) {
+    dispatch(env, |app, _| app.on_pause(time as u64));
     CAUGHT_KEYS.lock().unwrap().fill(false);
 }
 
-extern "system" fn resume<C: AndroidApplication>(env: JNIEnv, _: JObject) {
-    dispatch::<C>(env, |app, _| app.on_resume());
+extern "system" fn resume(env: JNIEnv, _: JObject) {
+    dispatch(env, |app, _| app.on_resume());
 }
 
-extern "system" fn destroy<C: AndroidApplication>(env: JNIEnv, _: JObject, time: jlong) {
-    dispatch::<C>(env, |app, _| app.on_destroy(time as u64));
+extern "system" fn destroy(env: JNIEnv, _: JObject, time: jlong) {
+    dispatch(env, |app, _| app.on_destroy(time as u64));
     LAUNCHER.set(None);
     CAUGHT_KEYS.lock().unwrap().fill(false);
 }
 
-extern "system" fn touch<C: AndroidApplication>(
+extern "system" fn touch(
     env: JNIEnv,
     _: JObject,
     action: jint,
     pointer: jint,
+    buttons: jint,
     x: jfloat,
     y: jfloat,
     time: jlong,
 ) {
-    dispatch::<C>(env, |app, _| {
+    dispatch(env, |app, _| {
         if let Some(touch) = Touch::from_motion(action, pointer, x, y, time as u64) {
-            app.on_touch(touch);
+            app.on_touch(touch, buttons);
         }
         Ok(())
     });
 }
 
-extern "system" fn key<C: AndroidApplication>(
-    env: JNIEnv,
-    _: JObject,
-    code: jint,
-    down: jboolean,
-    alt: jboolean,
-) {
-    dispatch::<C>(env, |app, _| {
+extern "system" fn hover(env: JNIEnv, _: JObject, x: jint, y: jint) {
+    dispatch(env, |app, _| {
+        app.on_hover(x, y);
+        Ok(())
+    });
+}
+
+extern "system" fn scroll(env: JNIEnv, _: JObject, horizontal: jfloat, vertical: jfloat) {
+    dispatch(env, |app, _| {
+        app.on_scroll(horizontal, vertical);
+        Ok(())
+    });
+}
+
+extern "system" fn key(env: JNIEnv, _: JObject, code: jint, down: jboolean, alt: jboolean) {
+    dispatch(env, |app, _| {
         app.on_key(code, down != 0, alt != 0);
         Ok(())
     });
 }
 
-extern "system" fn text<C: AndroidApplication>(env: JNIEnv, _: JObject, value: JString) {
-    dispatch::<C>(env, |app, env| {
+extern "system" fn text(env: JNIEnv, _: JObject, value: JString) {
+    dispatch(env, |app, env| {
         app.on_text(string(env, value.into()).map_err(io::Error::other)?);
         Ok(())
     });
 }
 
-extern "system" fn intent<C: AndroidApplication>(env: JNIEnv, _: JObject, uri: JObject) {
-    dispatch::<C>(env, |app, env| {
+extern "system" fn text_input_result(env: JNIEnv, _: JObject, value: JString) {
+    dispatch(env, |app, env| {
+        let result = (!value.is_null())
+            .then(|| string(env, value.into()))
+            .transpose()
+            .map_err(io::Error::other)?;
+        app.on_text_input_result(result);
+        Ok(())
+    });
+}
+
+extern "system" fn intent(env: JNIEnv, _: JObject, uri: JObject) {
+    dispatch(env, |app, env| {
         app.on_new_intent(intent_data(env, &uri).map_err(io::Error::other)?)
     });
 }
 
-extern "system" fn documents<C: AndroidApplication>(
+extern "system" fn documents(
     env: JNIEnv,
     _: JObject,
     request: jint,
@@ -215,7 +204,7 @@ extern "system" fn documents<C: AndroidApplication>(
     data: JObject,
     clip: JObjectArray,
 ) {
-    dispatch::<C>(env, |app, env| {
+    dispatch(env, |app, env| {
         let uri = (!data.is_null())
             .then(|| content_uri(env, &data))
             .transpose()
@@ -240,13 +229,8 @@ extern "system" fn documents<C: AndroidApplication>(
     });
 }
 
-extern "system" fn permissions<C: AndroidApplication>(
-    env: JNIEnv,
-    _: JObject,
-    request: jint,
-    results: JIntArray,
-) {
-    dispatch::<C>(env, |app, env| {
+extern "system" fn permissions(env: JNIEnv, _: JObject, request: jint, results: JIntArray) {
+    dispatch(env, |app, env| {
         let count = env.get_array_length(&results).map_err(io::Error::other)?;
         let mut values = vec![0; count as usize];
         env.get_int_array_region(&results, 0, &mut values)
@@ -259,7 +243,28 @@ extern "system" fn permissions<C: AndroidApplication>(
     });
 }
 
-fn register<C: AndroidApplication>(env: &mut JNIEnv) -> JniResult<()> {
+extern "system" fn load_jar(
+    mut env: JNIEnv,
+    activity: JObject,
+    jar: JString,
+    parent: JObject,
+) -> jobject {
+    let path = string(&mut env, jar.into()).map_err(io::Error::other);
+    match path.and_then(|path| {
+        crate::jni_host::load_jar(&mut env, &activity, std::path::Path::new(&path), &parent)
+    }) {
+        Ok(loader) => loader.into_raw(),
+        Err(error) => {
+            if !env.exception_check().unwrap() {
+                env.throw_new("java/io/IOException", error.to_string())
+                    .unwrap();
+            }
+            std::ptr::null_mut()
+        }
+    }
+}
+
+fn register(env: &mut JNIEnv) -> JniResult<()> {
     macro_rules! method {
         ($name:literal, $sig:literal, $callback:expr) => {
             NativeMethod {
@@ -272,48 +277,51 @@ fn register<C: AndroidApplication>(env: &mut JNIEnv) -> JniResult<()> {
     env.register_native_methods(
         "mindustry/android/AndroidLauncher",
         &[
-            method!("nativeConfiguration", "()I", configuration),
+            method!(
+                "nativeCrash",
+                "(Ljava/lang/String;Ljava/lang/String;)V",
+                uncaught
+            ),
+            method!(
+                "loadJar",
+                "(Ljava/lang/String;Ljava/lang/ClassLoader;)Ljava/lang/ClassLoader;",
+                load_jar
+            ),
             method!("nativeCatchKey", "(IZ)Z", catch_key),
-            method!("nativeCreate", "(Landroid/net/Uri;IIZ)V", create::<C>),
-            method!("nativeRestoreGl", "(Z)V", restore_gl::<C>),
-            method!("nativeResize", "(II)V", resize::<C>),
-            method!("nativeFrame", "(J)V", frame::<C>),
-            method!("nativeFocus", "(ZJ)V", focus::<C>),
-            method!("nativePause", "(J)V", pause::<C>),
-            method!("nativeResume", "()V", resume::<C>),
-            method!("nativeDestroy", "(J)V", destroy::<C>),
-            method!("nativeTouch", "(IIFFJ)V", touch::<C>),
-            method!("nativeKey", "(IZZ)V", key::<C>),
-            method!("nativeText", "(Ljava/lang/String;)V", text::<C>),
-            method!("nativeIntent", "(Landroid/net/Uri;)V", intent::<C>),
+            method!("nativeCreate", "(Landroid/net/Uri;II)V", create),
+            method!("nativeRestoreGl", "()V", restore_gl),
+            method!("nativeResize", "(II)V", resize),
+            method!("nativeFrame", "(J)V", frame),
+            method!("nativeFocus", "(ZJ)V", focus),
+            method!("nativePause", "(J)V", pause),
+            method!("nativeResume", "()V", resume),
+            method!("nativeDestroy", "(J)V", destroy),
+            method!("nativeTouch", "(IIIFFJ)V", touch),
+            method!("nativeHover", "(II)V", hover),
+            method!("nativeScroll", "(FF)V", scroll),
+            method!("nativeKey", "(IZZ)V", key),
+            method!("nativeText", "(Ljava/lang/String;)V", text),
+            method!(
+                "nativeTextInputResult",
+                "(Ljava/lang/String;)V",
+                text_input_result
+            ),
+            method!("nativeIntent", "(Landroid/net/Uri;)V", intent),
             method!(
                 "nativeDocuments",
                 "(IZLandroid/net/Uri;[Landroid/net/Uri;)V",
-                documents::<C>
+                documents
             ),
-            method!("nativePermissions", "(I[I)V", permissions::<C>),
+            method!("nativePermissions", "(I[I)V", permissions),
         ],
     )
 }
 
 /// JNI_OnLoad runs in the application's class loader, before Activity.onCreate.
-pub fn on_load<C: AndroidApplication>(vm: JavaVM) -> jint {
-    match vm.get_env().and_then(|mut env| register::<C>(&mut env)) {
+#[unsafe(no_mangle)]
+pub extern "system" fn JNI_OnLoad(vm: JavaVM, _: *mut std::ffi::c_void) -> jint {
+    match vm.get_env().and_then(|mut env| register(&mut env)) {
         Ok(()) => JNI_VERSION_1_6,
         Err(_) => JNI_ERR,
     }
-}
-
-/// The game's Android cdylib supplies the concrete AndroidApplication type.
-#[macro_export]
-macro_rules! android_main {
-    ($client:ty) => {
-        #[unsafe(no_mangle)]
-        pub extern "system" fn JNI_OnLoad(
-            vm: $crate::jni::JavaVM,
-            _: *mut std::ffi::c_void,
-        ) -> $crate::jni::sys::jint {
-            $crate::jni_runtime::on_load::<$client>(vm)
-        }
-    };
 }

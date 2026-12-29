@@ -1,0 +1,62 @@
+// Source: android/build.gradle
+plugins {
+    id 'com.android.application' version '9.1.0'
+}
+
+def workspace = file('../..')
+def assetsDir = file(providers.gradleProperty('mindustryAssets').getOrElse('../../target/assets'))
+def abis = providers.gradleProperty('mindustryAbis')
+    .getOrElse('arm64-v8a,armeabi-v7a,x86_64,x86').split(',') as List
+
+android {
+    namespace = 'mindustry.android'
+    compileSdk = 36
+    defaultConfig {
+        applicationId = 'org.mindustryrust.game'
+        minSdk = 21
+        targetSdk = 36
+        versionCode = 1
+        versionName = '0.1.0'
+        ndk { abiFilters.addAll(abis) }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    sourceSets {
+        main {
+            java.srcDir('../native/jvm-host/abi')
+            res.srcDirs = ['../../reference/Mindustry/android/res']
+            assets.srcDirs = [assetsDir]
+        }
+        debug.jniLibs.srcDir(layout.buildDirectory.dir('rust/debug'))
+        release.jniLibs.srcDir(layout.buildDirectory.dir('rust/release'))
+    }
+    buildTypes {
+        release {
+            proguardFiles('consumer-rules.pro')
+        }
+    }
+}
+
+// GLSurfaceView owns EGL. Package the same Rust client as the desktop binary,
+// not a second NativeActivity entrypoint. Cargo tracks the workspace inputs.
+['debug', 'release'].each { profile ->
+    def output = layout.buildDirectory.dir("rust/${profile}").get().asFile
+    def invocation = ['cargo', 'ndk', '--platform', '21', '-o', output.absolutePath]
+    abis.each { abi -> invocation.addAll(['-t', abi]) }
+    invocation.addAll(['build', '--locked', '-p', 'mindustry-android'])
+    if (profile == 'release') invocation.add('--release')
+    def cargo = tasks.register("cargo${profile.capitalize()}", Exec) {
+        workingDir workspace
+        commandLine invocation
+        doFirst {
+            if (!new File(assetsDir, 'bundles/bundle.properties').isFile()) {
+                throw new GradleException("Stage the Mindustry assets in ${assetsDir} first.")
+            }
+        }
+    }
+    tasks.matching { it.name == "pre${profile.capitalize()}Build" }.configureEach {
+        dependsOn cargo
+    }
+}

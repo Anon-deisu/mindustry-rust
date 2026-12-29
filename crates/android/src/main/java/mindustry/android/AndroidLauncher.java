@@ -1,16 +1,26 @@
 package mindustry.android;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
 import android.opengl.GLSurfaceView;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.telephony.TelephonyManager;
+import android.text.Editable;
+import android.text.InputFilter;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.util.Log;
+import android.view.DisplayCutout;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -20,65 +30,75 @@ import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
 import dalvik.system.DexClassLoader;
-import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.HashMap;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.util.Locale;
 import javax.microedition.khronos.egl.EGL10;
 import javax.microedition.khronos.egl.EGLConfig;
-import javax.microedition.khronos.egl.EGLContext;
 import javax.microedition.khronos.egl.EGLDisplay;
 import javax.microedition.khronos.opengles.GL10;
 
 /** The Android UI thread owns the Activity; all game callbacks run on its GL thread. */
 public final class AndroidLauncher extends Activity
-        implements GLSurfaceView.Renderer, View.OnTouchListener, View.OnKeyListener {
+        implements GLSurfaceView.Renderer, View.OnTouchListener, View.OnGenericMotionListener, View.OnKeyListener,
+                   mindustry.rust.Bridge.JarFactory {
     static {
         System.loadLibrary("mindustry_android");
+        Thread.UncaughtExceptionHandler handler = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+            StringWriter trace = new StringWriter();
+            error.printStackTrace(new PrintWriter(trace));
+            nativeCrash(error.toString(), trace.toString());
+            if (handler != null) {
+                handler.uncaughtException(thread, error);
+            } else {
+                Log.e("Mindustry", "Uncaught client exception", error);
+                System.exit(1);
+            }
+        });
     }
 
-    private native int nativeConfiguration();
+    private static native void nativeCrash(String message, String trace);
     private native boolean nativeCatchKey(int code, boolean alt);
-    private native void nativeCreate(Uri launch, int width, int height, boolean gl30);
-    private native void nativeRestoreGl(boolean gl30);
+    private native void nativeCreate(Uri launch, int width, int height);
+    private native void nativeRestoreGl();
     private native void nativeResize(int width, int height);
     private native void nativeFrame(long nowNs);
     private native void nativeFocus(boolean focused, long nowNs);
     private native void nativePause(long nowNs);
     private native void nativeResume();
     private native void nativeDestroy(long nowNs);
-    private native void nativeTouch(int action, int id, float x, float y, long nowNs);
+    private native void nativeTouch(int action, int id, int buttons, float x, float y, long nowNs);
+    private native void nativeHover(int x, int y);
+    private native void nativeScroll(float horizontal, float vertical);
     private native void nativeKey(int code, boolean down, boolean alt);
     private native void nativeText(String text);
+    private native void nativeTextInputResult(String text);
     private native void nativeIntent(Uri uri);
     private native void nativeDocuments(int request, boolean ok, Uri data, Uri[] clip);
     private native void nativePermissions(int request, int[] grants);
 
     private GLSurfaceView surface;
-    private int configuration;
+    private volatile int[] cutoutInsets = new int[4];
     private int nextRequest = 43;
     // Only the GL thread reads or writes these once the renderer is attached.
-    private boolean created, running, gl30;
+    private boolean created, running;
     private Uri launchUri;
-    private final HashMap<String, ClassLoader> loaders = new HashMap<>();
 
     @Override
     protected void onCreate(Bundle state) {
-        Thread.UncaughtExceptionHandler handler = Thread.getDefaultUncaughtExceptionHandler();
-        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
-            Log.e("Mindustry", "Uncaught client exception", error);
-            if (handler != null) handler.uncaughtException(thread, error);
-            else System.exit(1);
-        });
         super.onCreate(state);
         launchUri = takeIntentData(getIntent());
-        configuration = nativeConfiguration();
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        if ((configuration & 2) != 0) {
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        }
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         applyImmersiveMode();
         surface = new GLSurfaceView(this) {
             @Override
@@ -105,33 +125,26 @@ public final class AndroidLauncher extends Activity
                 };
             }
         };
-        surface.setEGLContextClientVersion(2);
+        surface.setEGLContextClientVersion(3);
         surface.setEGLConfigChooser(AndroidLauncher::chooseEglConfig);
-        if ((configuration & 4) != 0) {
-            surface.setEGLContextFactory(new GLSurfaceView.EGLContextFactory() {
-                @Override
-                public EGLContext createContext(EGL10 egl, EGLDisplay display, EGLConfig config) {
-                    int[] attributes = {0x3098, 3, EGL10.EGL_NONE};
-                    EGLContext context = egl.eglCreateContext(
-                        display, config, EGL10.EGL_NO_CONTEXT, attributes);
-                    int result = egl.eglGetError();
-                    if (result == EGL10.EGL_SUCCESS && context != null && context != EGL10.EGL_NO_CONTEXT) {
-                        return context;
-                    }
-                    attributes[1] = 2;
-                    return egl.eglCreateContext(
-                        display, config, EGL10.EGL_NO_CONTEXT, attributes);
-                }
-
-                @Override
-                public void destroyContext(EGL10 egl, EGLDisplay display, EGLContext context) {
-                    egl.eglDestroyContext(display, context);
-                }
+        if (Build.VERSION.SDK_INT >= 28) {
+            surface.setOnApplyWindowInsetsListener((view, insets) -> {
+                DisplayCutout cutout = insets.getDisplayCutout();
+                cutoutInsets = cutout == null ? new int[4] : new int[] {
+                    cutout.getSafeInsetLeft(), cutout.getSafeInsetRight(),
+                    cutout.getSafeInsetTop(), cutout.getSafeInsetBottom()
+                };
+                int width = view.getWidth(), height = view.getHeight();
+                surface.queueEvent(() -> {
+                    if (created && running && width > 0 && height > 0) nativeResize(width, height);
+                });
+                return view.onApplyWindowInsets(insets);
             });
         }
         surface.setPreserveEGLContextOnPause(true);
         surface.setRenderer(this);
         surface.setOnTouchListener(this);
+        surface.setOnGenericMotionListener(this);
         surface.setOnKeyListener(this);
         surface.setFocusableInTouchMode(true);
         setContentView(surface);
@@ -141,12 +154,12 @@ public final class AndroidLauncher extends Activity
     private static EGLConfig chooseEglConfig(EGL10 egl, EGLDisplay display) {
         int[] required = {
             EGL10.EGL_RED_SIZE, 4, EGL10.EGL_GREEN_SIZE, 4, EGL10.EGL_BLUE_SIZE, 4,
-            EGL10.EGL_RENDERABLE_TYPE, 4, EGL10.EGL_NONE
+            EGL10.EGL_RENDERABLE_TYPE, 0x40, EGL10.EGL_NONE // EGL_OPENGL_ES3_BIT_KHR
         };
         int[] count = new int[1];
         egl.eglChooseConfig(display, required, null, 0, count);
         if (count[0] == 0) {
-            throw new IllegalArgumentException("No GLES2 EGL configurations");
+            throw new IllegalArgumentException("No GLES3 EGL configurations");
         }
         EGLConfig[] configs = new EGLConfig[count[0]];
         egl.eglChooseConfig(display, required, configs, configs.length, count);
@@ -173,27 +186,22 @@ public final class AndroidLauncher extends Activity
     }
 
     private void applyImmersiveMode() {
-        if ((configuration & 1) != 0) {
-            getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
-        }
+        getWindow().getDecorView().setSystemUiVisibility(
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
 
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
-        // AndroidGraphics.setupGL selects the backend from the context that
-        // EGL actually created, even when GL30 was requested at startup.
-        gl30 = (configuration & 4) != 0 && gl.glGetString(GL10.GL_VERSION).startsWith("OpenGL ES 3.");
-        if (created) nativeRestoreGl(gl30);
+        if (created) nativeRestoreGl();
     }
 
     @Override
     public void onSurfaceChanged(GL10 gl, int width, int height) {
         gl.glViewport(0, 0, width, height);
         if (!created) {
-            nativeCreate(launchUri, width, height, gl30);
+            nativeCreate(launchUri, width, height);
             launchUri = null;
             created = true;
             running = true;
@@ -285,8 +293,29 @@ public final class AndroidLauncher extends Activity
     }
 
     private void sendPointer(MotionEvent event, int index, long time) {
-        nativeTouch(event.getActionMasked(), event.getPointerId(index),
+        nativeTouch(event.getActionMasked(), event.getPointerId(index), event.getButtonState(),
                     event.getX(index), event.getY(index), time);
+    }
+
+    @Override
+    public boolean onGenericMotion(View view, MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_HOVER_MOVE -> {
+                int x = (int)event.getX(), y = (int)event.getY();
+                surface.queueEvent(() -> {
+                    if (running) nativeHover(x, y);
+                });
+            }
+            case MotionEvent.ACTION_SCROLL -> {
+                float x = event.getAxisValue(MotionEvent.AXIS_HSCROLL);
+                float y = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+                surface.queueEvent(() -> {
+                    if (running) nativeScroll(x, y);
+                });
+            }
+        }
+        surface.requestRender();
+        return true;
     }
 
     @SuppressWarnings("deprecation") // Pre-API 29 IMEs use ACTION_MULTIPLE.
@@ -305,7 +334,13 @@ public final class AndroidLauncher extends Activity
             return nativeCatchKey(code, alt);
         }
         if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return false;
-        int unicode = code == KeyEvent.KEYCODE_DEL ? '\b' : event.getUnicodeChar();
+        int unicode = switch (code) {
+            case KeyEvent.KEYCODE_DEL -> '\b';
+            case KeyEvent.KEYCODE_FORWARD_DEL -> 0x7f;
+            case KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> '\r';
+            case KeyEvent.KEYCODE_TAB -> '\t';
+            default -> event.getUnicodeChar();
+        };
         surface.queueEvent(() -> {
             if (!running) return;
             nativeKey(code, action == KeyEvent.ACTION_DOWN, alt);
@@ -375,6 +410,47 @@ public final class AndroidLauncher extends Activity
     }
 
     // Called by JniAndroidHost on the GL thread.
+    @SuppressWarnings("deprecation")
+    private long installedAt() throws PackageManager.NameNotFoundException {
+        return getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
+    }
+
+    private String locale() {
+        Locale locale = Locale.getDefault();
+        String language = locale.getLanguage();
+        String country = locale.getCountry();
+        return country.isEmpty() ? language : language + "_" + country;
+    }
+
+    private float density() {
+        return getResources().getDisplayMetrics().density;
+    }
+
+    private int[] safeInsets() {
+        return cutoutInsets;
+    }
+
+    private void openUrl(String url) {
+        runOnUiThread(() -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
+    }
+
+    private void exit() {
+        runOnUiThread(this::finish);
+    }
+
+    private String readClipboard() {
+        ClipboardManager manager = (ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        ClipData clip = manager.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) return null;
+        CharSequence text = clip.getItemAt(0).getText();
+        return text == null ? null : text.toString();
+    }
+
+    private void writeClipboard(String text) {
+        ClipboardManager manager = (ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        manager.setPrimaryClip(ClipData.newPlainText(null, text));
+    }
+
     private int phoneType() {
         TelephonyManager manager = (TelephonyManager)getSystemService(Context.TELEPHONY_SERVICE);
         return manager == null ? -1 : manager.getPhoneType();
@@ -393,6 +469,49 @@ public final class AndroidLauncher extends Activity
             } else {
                 manager.hideSoftInputFromWindow(surface.getWindowToken(), 0);
             }
+        });
+    }
+
+    // Source: Arc/backends/backend-android/src/arc/backend/android/AndroidInput.java
+    private void textInput(String title, String message, String text, boolean multiline,
+                           boolean allowEmpty, boolean numeric, int maxLength) {
+        runOnUiThread(() -> {
+            AlertDialog.Builder alert = new AlertDialog.Builder(this);
+            if (!title.isEmpty()) alert.setTitle(title);
+            if (!message.isEmpty()) alert.setMessage(message);
+            EditText input = new EditText(this);
+            input.setImeOptions(EditorInfo.IME_FLAG_NO_FULLSCREEN);
+            input.setText(text);
+            if (numeric) input.setInputType(InputType.TYPE_CLASS_NUMBER);
+            if (maxLength != -1) input.setFilters(new InputFilter[] { new InputFilter.LengthFilter(maxLength) });
+            if (!multiline) input.setSingleLine();
+            input.setSelection(input.length());
+            alert.setView(input);
+            alert.setPositiveButton(android.R.string.ok, (d, which) -> postTextInput(input.getText().toString()));
+            alert.setNegativeButton(android.R.string.cancel, (d, which) -> postTextInput(null));
+            alert.setOnCancelListener(d -> postTextInput(null));
+            AlertDialog dialog = alert.show();
+            if (!allowEmpty) {
+                TextWatcher watcher = new TextWatcher() {
+                    @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+                    @Override public void onTextChanged(CharSequence text, int start, int before, int count) {}
+                    @Override public void afterTextChanged(Editable value) {
+                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(!value.toString().trim().isEmpty());
+                    }
+                };
+                input.addTextChangedListener(watcher);
+                watcher.afterTextChanged(input.getText());
+            }
+            input.requestFocus();
+            dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        });
+    }
+
+    private void postTextInput(String result) {
+        surface.queueEvent(() -> {
+            if (created) nativeTextInputResult(result);
         });
     }
 
@@ -415,25 +534,40 @@ public final class AndroidLauncher extends Activity
         return request;
     }
 
-    private byte[] readDocument(String uri) throws IOException {
+    private String documentName(String uri) throws IOException {
+        String[] columns = { OpenableColumns.DISPLAY_NAME };
+        try (Cursor cursor = getContentResolver().query(Uri.parse(uri), columns, null, null, null)) {
+            if (cursor == null || !cursor.moveToFirst()) throw new IOException("Document unavailable: " + uri);
+            return cursor.getString(0);
+        }
+    }
+
+    private static void copyDocument(InputStream input, OutputStream output) throws IOException {
+        byte[] buffer = new byte[8192];
+        int count;
+        while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+    }
+
+    private void readDocument(String uri, String path) throws IOException {
         try (InputStream input = getContentResolver().openInputStream(Uri.parse(uri));
-             ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = input.read(buffer)) != -1) bytes.write(buffer, 0, count);
-            return bytes.toByteArray();
+             OutputStream output = new FileOutputStream(path)) {
+            copyDocument(input, output);
         }
     }
 
-    private void writeDocument(String uri, String mode, byte[] bytes) throws IOException {
-        try (OutputStream output = getContentResolver().openOutputStream(Uri.parse(uri), mode)) {
-            output.write(bytes);
+    private void writeDocument(String uri, String path) throws IOException {
+        try (InputStream input = new FileInputStream(path);
+             OutputStream output = getContentResolver().openOutputStream(Uri.parse(uri), "rwt")) {
+            copyDocument(input, output);
         }
     }
 
-    private void loadJar(String jar, String optimized) {
-        ClassLoader parent = getClassLoader();
-        loaders.put(jar, new DexClassLoader(jar, optimized, null, parent) {
+    @Override
+    public native ClassLoader loadJar(String jar, ClassLoader parent) throws IOException;
+
+    private ClassLoader createLoader(String jar, ClassLoader parent) {
+        new File(jar).setReadOnly();
+        return new DexClassLoader(jar, getFilesDir().getPath(), null, parent) {
             @Override
             protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
                 Class<?> type = findLoadedClass(name);
@@ -447,10 +581,6 @@ public final class AndroidLauncher extends Activity
                 if (resolve) resolveClass(type);
                 return type;
             }
-        });
-    }
-
-    public ClassLoader modClassLoader(String jar) {
-        return loaders.get(jar);
+        };
     }
 }

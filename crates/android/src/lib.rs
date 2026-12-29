@@ -1,15 +1,11 @@
 // Source: android/src/mindustry/android/AndroidLauncher.java
-//! Android Activity, OpenGL ES lifecycle and Arc input for an application-owned
-//! game client. The Android cdylib registers its client via `android_main!`.
+//! Android Activity and GLSurfaceView host for the shared Mindustry client.
 pub mod android_input;
-pub mod android_launcher;
 pub mod android_rhino_context;
-pub mod jni_host;
-pub mod jni_runtime;
-pub use android_launcher::{
-    AndroidClient, AndroidDocuments, AndroidHost, AndroidLauncher, AndroidRequest,
-};
-pub use jni;
-pub use jni_host::JniAndroidHost;
-pub use jni_runtime::AndroidApplication;
-pub use mindustry::input::mobile_input::{MobileClient, MobileDriver};
+
+#[cfg(target_os = "android")]
+mod android_launcher;
+#[cfg(target_os = "android")]
+mod jni_host;
+#[cfg(target_os = "android")]
+mod jni_runtime;

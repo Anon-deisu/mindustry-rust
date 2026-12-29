@@ -1,27 +1,35 @@
-# Android host
+# Android
 
-`mindustry-android` is the Activity/JNI adapter. The embedding game supplies
-the client, renderer, assets and Android build. To integrate it:
+This Gradle application packages `mindustry-android` as
+`libmindustry_android.so`. The existing GLSurfaceView Activity drives the
+shared `mindustry_client` on its GL thread. The application requires Android
+API 21 or newer and OpenGL ES 3.
 
-1. Include `src/main/java`, merge `src/main/AndroidManifest.xml` (compile SDK
-   33 or newer) and include `consumer-rules.pro` when shrinking the app.
-2. In the application's Rust `cdylib`, implement `AndroidApplication`,
-   `AndroidClient` and `MobileClient` for the game client. Invoke
-   `mindustry_android::android_main!(GameClient);` at crate scope to export
-   `JNI_OnLoad`. Package the resulting `libmindustry_android.so` for each ABI.
-3. `AndroidApplication::create` receives the Activity and a local `JNIEnv`
-   on the GL thread at the first surface resize. Retain Java objects across
-   calls only as global references. `initialize_client` and `restore_gl`
-   report whether the actual context supports GLES3; GLES2 remains supported.
-4. Return `AndroidRequest::ClientLoaded` once `with_mobile_context` can lend
-   the live simulation, handler and camera. `scene_touch` owns a pointer by
-   handling its Down. Queue button clicks in `take_actions`; the driver drains
-   them on the same input frame. `render_client` receives the same
-   `MobileInput` for drawing and returns platform requests. Do not run a
-   second input update or clear `InputState` in the renderer.
+## Build
 
-The UI thread queues MotionEvents, intents, picker results and lifecycle
-changes to the GL thread. The driver uses stable Arc slots, bottom-left
-backbuffer pixels and the same `System.nanoTime()` clock for touches and
-frames. Pause, focus loss and stream cancellation release active contacts
-without turning them into taps.
+Use the checkout's local reference tree (including Android resources) and
+the staged game resources in `target/assets`. Set `ANDROID_HOME` to a local
+Android SDK with platform 36, build tools and NDK installed, set
+`ANDROID_NDK_HOME` to the NDK directory, and use JDK 17. With Rust installed,
+run from the workspace root:
+
+```powershell
+cargo install cargo-ndk
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
+.\reference\Mindustry\gradlew.bat -p crates/android assembleDebug
+```
+
+On Unix use `sh reference/Mindustry/gradlew -p crates/android assembleDebug`.
+The Gradle task invokes cargo-ndk for the requested ABIs. Pass
+`-PmindustryAbis=arm64-v8a` for an ARM64-only build, or
+`-PmindustryAssets=/absolute/staged/path` for a different asset directory.
+APKs are written to `crates/android/build/outputs/apk/`. Release signing
+uses the distributor's own certificate.
+
+The APK includes the Java mod ABI in `crates/native/jvm-host/abi`. The
+Activity binds the existing ART VM and its global application context;
+the game is not a second Java process. On first launch after installation,
+the client extracts APK assets to private, non-backed-up storage so the
+shared file tree can open real paths. Game data uses the external app
+directory. Document imports and exports are streamed through the system
+content resolver; exports are copied only after the game finishes writing.

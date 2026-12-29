@@ -1,2 +1,4 @@
-# JniAndroidHost also invokes the Activity's non-native SDK methods by name.
--keep class mindustry.android.AndroidLauncher { *; }
+# Mod classes link to the Arc/Mindustry ABI by name. JNI also looks up
+# AndroidLauncher, mindustry.rust.Bridge and their methods by name.
+-keep class arc.** { *; }
+-keep class mindustry.** { *; }

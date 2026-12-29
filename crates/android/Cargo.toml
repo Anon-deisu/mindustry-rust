@@ -9,7 +9,13 @@ description = "Android launcher and JNI input for the Rust Mindustry port"
 
 [lib]
 path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-jni = "=0.21.1"
 mindustry.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+mindustry_client = { package = "mindustry-desktop", path = "../desktop", default-features = false }
+jni = "=0.21.1"
+ndk-context = "=0.1.1"
+zip.workspace = true

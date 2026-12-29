@@ -2216,6 +2216,9 @@ version = "0.1.0"
 dependencies = [
  "jni 0.21.1",
  "mindustry",
+ "mindustry-desktop",
+ "ndk-context",
+ "zip",
 ]
 
 [[package]]

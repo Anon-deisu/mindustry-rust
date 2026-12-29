@@ -38,6 +38,16 @@ impl Touch {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Motion {
     Touch(TouchEvent),
+    MouseMoved([f32; 2]),
+    MouseButton {
+        position: [f32; 2],
+        button: Key,
+        down: bool,
+    },
+    Scroll {
+        horizontal: f32,
+        vertical: f32,
+    },
     /// The Android action ends the whole stream, not just the sampled ID.
     CancelAll {
         time_ns: u64,
@@ -48,7 +58,8 @@ pub enum Motion {
 /// the transient indices of the MotionEvent that delivered a sample.
 pub struct AndroidInput {
     height: i32,
-    contacts: [Option<i32>; MAX_TOUCHES],
+    contacts: [Option<(i32, Key)>; MAX_TOUCHES],
+    mouse_last: [i32; 2],
     pending: VecDeque<Motion>,
     keys: VecDeque<KeyboardEvent>,
     held_keys: [bool; Key::ALL.len()],
@@ -59,6 +70,7 @@ impl Default for AndroidInput {
         Self {
             height: 0,
             contacts: [None; MAX_TOUCHES],
+            mouse_last: [0; 2],
             pending: VecDeque::new(),
             keys: VecDeque::new(),
             held_keys: [false; Key::ALL.len()],
@@ -72,12 +84,18 @@ impl AndroidInput {
     }
 
     pub fn post(&mut self, sample: Touch) {
+        self.post_with_buttons(sample, 0);
+    }
+
+    /// MotionEvent reports the released button as zero on UP. Arc remembers
+    /// the button from DOWN alongside the pointer ID for the entire drag.
+    pub fn post_with_buttons(&mut self, sample: Touch, buttons: i32) {
         let pointer = match sample.phase {
             TouchPhase::Down => self.contacts.iter().position(Option::is_none),
             TouchPhase::Drag | TouchPhase::Up => self
                 .contacts
                 .iter()
-                .position(|slot| *slot == Some(sample.pointer)),
+                .position(|slot| slot.is_some_and(|(id, _)| id == sample.pointer)),
             TouchPhase::Cancel => {
                 // MobileDriver has the last coordinates and scene owner of
                 // every contact. Cancel it once after the preceding moves,
@@ -97,13 +115,56 @@ impl AndroidInput {
             sample.x as i32 as f32,
             (self.height - 1 - sample.y as i32) as f32,
         ];
-        self.contacts[pointer] = (sample.phase != TouchPhase::Up).then_some(sample.pointer);
+        let button = if sample.phase == TouchPhase::Down {
+            match buttons {
+                0 | 1 => Key::MouseLeft,
+                2 => Key::MouseRight,
+                4 => Key::MouseMiddle,
+                8 => Key::MouseBack,
+                16 => Key::MouseForward,
+                _ => Key::Unknown,
+            }
+        } else {
+            self.contacts[pointer].unwrap().1
+        };
+        self.contacts[pointer] =
+            (sample.phase != TouchPhase::Up).then_some((sample.pointer, button));
+        if button != Key::MouseLeft {
+            if sample.phase == TouchPhase::Drag {
+                self.pending.push_back(Motion::MouseMoved(position));
+            } else if button != Key::Unknown {
+                self.pending.push_back(Motion::MouseButton {
+                    position,
+                    button,
+                    down: sample.phase == TouchPhase::Down,
+                });
+            }
+            return;
+        }
         self.pending.push_back(Motion::Touch(TouchEvent {
             phase: sample.phase,
             pointer,
             position,
             time_ns: sample.time_ns,
         }));
+    }
+
+    pub fn hover(&mut self, x: i32, y: i32) {
+        if self.mouse_last != [x, y] {
+            self.mouse_last = [x, y];
+            self.pending
+                .push_back(Motion::MouseMoved([x as f32, (self.height - 1 - y) as f32]));
+        }
+    }
+
+    pub fn scroll(&mut self, horizontal: f32, vertical: f32) {
+        // AndroidInput negates the signed axes and KeyboardDevice negates
+        // amountY again. The shared client consumes the SDL-style raw units.
+        let axis = |v: f32| f32::from((v > 0.0) as i8 - (v < 0.0) as i8);
+        self.pending.push_back(Motion::Scroll {
+            horizontal: axis(horizontal),
+            vertical: axis(vertical),
+        });
     }
 
     pub fn drain(&mut self) -> impl Iterator<Item = Motion> + '_ {
