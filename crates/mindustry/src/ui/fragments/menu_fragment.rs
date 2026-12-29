@@ -3,7 +3,14 @@
 // Source: Arc/arc-core/src/arc/scene/ui/layout/Table.java (button, buttonRow)
 // Source: Arc/arc-core/src/arc/scene/ui/ScrollPane.java (noBarPane)
 //! Menu definitions, layout, submenu actions, and input. Background world rendering belongs to MenuRenderer.
-use crate::arc::{math::Interp, scene::ui::tooltip::{Tooltip, TooltipTarget}, util::Time};
+use crate::arc::{
+    math::Interp,
+    scene::{
+        event::ButtonPress,
+        ui::tooltip::{Tooltip, TooltipTarget},
+    },
+    util::Time,
+};
 use crate::graphics::draw::{DrawList, FontKind, align};
 use crate::input::{Gesture, TouchEvent, TouchPhase, mobile_input::GestureDetector};
 use crate::ui::{
@@ -190,7 +197,7 @@ pub struct MenuFragment {
     height: f32,
     scale: f32,
     pub(in crate::ui) pointer: [f32; 2],
-    pressed: Option<MenuTarget>,
+    pressed: ButtonPress<MenuTarget>,
     scroll: [f32; 2],
     visual_scroll: [f32; 2],
     gesture: GestureDetector,
@@ -253,7 +260,7 @@ impl MenuFragment {
             height: 0.0,
             scale: 1.0,
             pointer: [-1.0, -1.0],
-            pressed: None,
+            pressed: ButtonPress::default(),
             scroll: [0.0; 2],
             visual_scroll: [0.0; 2],
             gesture: GestureDetector::default(),
@@ -272,7 +279,7 @@ impl MenuFragment {
         self.height = height;
         self.scale = scale;
         self.current_menu = None;
-        self.pressed = None;
+        self.pressed.reset();
         self.gesture.reset();
         self.panning = false;
         self.fling_time = 0.0;
@@ -512,7 +519,7 @@ impl MenuFragment {
                     self.scroll[0] = (self.scroll[0] - dx).clamp(0.0, mx);
                     self.scroll[1] = (self.scroll[1] + dy).clamp(0.0, my);
                     if (mx > 0.0 && dx != 0.0) || (my > 0.0 && dy != 0.0) {
-                        self.pressed = None;
+                        self.pressed.cancel();
                     }
                 }
                 Gesture::PanStop => self.panning = false,
@@ -524,7 +531,7 @@ impl MenuFragment {
                     ];
                     if self.velocity != [0.0; 2] {
                         self.fling_time = 1.0;
-                        self.pressed = None;
+                        self.pressed.cancel();
                     }
                 }
                 _ => {}
@@ -577,7 +584,7 @@ impl MenuFragment {
         };
         match input {
             UiInput::PointerDown => {
-                self.pressed = target;
+                self.pressed.touch_down(target);
                 if pane.contains(x, y)
                     && !matches!(target, Some(MenuTarget::Discord | MenuTarget::Info | MenuTarget::BeCheck))
                 {
@@ -589,7 +596,7 @@ impl MenuFragment {
                 if self.gesture.touched(0) {
                     self.touch(TouchPhase::Up);
                 }
-                if self.pressed.take() != target {
+                if self.pressed.release() != target {
                     return Vec::new();
                 }
                 match target {
@@ -716,10 +723,10 @@ impl MenuFragment {
             } else {
                 "flatToggleMenut"
             });
-            let state = if self.current_menu == Some(button.id) {
-                "checked"
-            } else if self.pressed == Some(MenuTarget::Button(button.id)) {
+            let state = if self.pressed.is_visual_pressed(MenuTarget::Button(button.id), hover) {
                 "down"
+            } else if self.current_menu == Some(button.id) {
+                "checked"
             } else if hover {
                 "over"
             } else {
@@ -804,7 +811,7 @@ impl MenuFragment {
             if active {
                 list.cursor_hit(bounds.rect(), crate::ui::fonts::Cursor::Hand);
             }
-            let state = if over && self.pressed == Some(MenuTarget::BeCheck) {
+            let state = if self.pressed.is_visual_pressed(MenuTarget::BeCheck, over) {
                 "down"
             } else if over {
                 "over"

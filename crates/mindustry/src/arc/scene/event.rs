@@ -1,6 +1,62 @@
 // Source: Arc/arc-core/src/arc/scene/event/HandCursorListener.java
 // Source: Arc/arc-core/src/arc/scene/event/IbeamCursorListener.java
-use crate::{arc::math::{Mat, Vec2}, ui::fonts::Cursor};
+// Source: Arc/arc-core/src/arc/scene/event/ClickListener.java
+use crate::{
+    arc::{
+        math::{Mat, Vec2},
+        util::Time,
+    },
+    ui::fonts::Cursor,
+};
+
+/// ClickListener state for the primary pointer in a group of native buttons.
+/// Capture determines which button can click; each actor keeps its own short
+/// visual press even if both edges arrive before the next draw.
+pub(crate) struct ButtonPress<K> {
+    captured: Option<K>,
+    visual: Vec<(K, i64)>,
+}
+
+impl<K> Default for ButtonPress<K> {
+    fn default() -> Self {
+        Self {
+            captured: None,
+            visual: Vec::new(),
+        }
+    }
+}
+
+impl<K: Copy + PartialEq> ButtonPress<K> {
+    pub fn touch_down(&mut self, target: Option<K>) {
+        self.captured = target;
+        if let Some(id) = target {
+            let now = Time::millis();
+            self.visual.retain(|&(key, until)| key != id && until > now);
+            self.visual.push((id, now + 100));
+        }
+    }
+
+    pub fn release(&mut self) -> Option<K> {
+        self.captured.take()
+    }
+
+    pub fn cancel(&mut self) {
+        self.captured = None;
+    }
+
+    pub fn reset(&mut self) {
+        self.cancel();
+        self.visual.clear();
+    }
+
+    pub fn is_visual_pressed(&self, id: K, over: bool) -> bool {
+        (over && self.captured == Some(id))
+            || self
+                .visual
+                .iter()
+                .any(|&(key, until)| key == id && until > Time::millis())
+    }
+}
 
 /// The immediate scene adapter visits actors in paint order. Only the front
 /// actor hit inside every enclosing ScrollPane receives the mouse cursor.

@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/ui/dialogs/DiscordDialog.java
 // Source: Arc/arc-core/src/arc/scene/ui/Dialog.java
+use crate::arc::scene::event::ButtonPress;
 use crate::graphics::draw::{DrawList, FontKind, align};
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
@@ -18,17 +19,17 @@ pub struct DiscordDialog {
     card: Bounds,
     scale: f32,
     pub(super) pointer: [f32; 2],
-    pressed: Option<usize>,
+    pressed: ButtonPress<usize>,
 }
 impl DiscordDialog {
     pub fn show(&mut self) {
         self.shown = true;
-        self.pressed = None;
+        self.pressed.reset();
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.stage = Bounds::new(0.0, 0.0, width, height);
         self.scale = scale;
-        self.pressed = None;
+        self.pressed.reset();
     }
     pub fn prepare(
         &mut self,
@@ -72,9 +73,12 @@ impl DiscordDialog {
     pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
-            UiInput::PointerDown => self.pressed = self.hit(),
+            UiInput::PointerDown => {
+                let target = self.hit();
+                self.pressed.touch_down(target);
+            }
             UiInput::PointerUp => {
-                let pressed = self.pressed.take();
+                let pressed = self.pressed.release();
                 if pressed == self.hit() {
                     match pressed {
                         Some(0) => self.shown = false,
@@ -142,9 +146,10 @@ impl DiscordDialog {
         .enumerate()
         {
             let bounds = self.button(index);
-            let state = if self.pressed == Some(index) {
+            let over = bounds.contains(self.pointer[0], self.pointer[1]);
+            let state = if self.pressed.is_visual_pressed(index, over) {
                 "down"
-            } else if bounds.contains(self.pointer[0], self.pointer[1]) {
+            } else if over {
                 "over"
             } else {
                 "up"

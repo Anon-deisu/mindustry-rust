@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/ui/dialogs/AboutDialog.java
 // Source: core/src/mindustry/ui/dialogs/BaseDialog.java
 // Source: Arc/arc-core/src/arc/scene/ui/Dialog.java
-use crate::arc::scene::ui::scroll_pane::ScrollPane;
+use crate::arc::scene::{event::ButtonPress, ui::scroll_pane::ScrollPane};
 use crate::graphics::draw::{DrawList, FontKind, align};
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
@@ -38,7 +38,7 @@ pub struct AboutDialog {
     scroll: ScrollPane,
     credits_scroll: ScrollPane,
     pub(super) pointer: [f32; 2],
-    pressed: Option<Button>,
+    pressed: ButtonPress<Button>,
 }
 
 impl AboutDialog {
@@ -62,7 +62,7 @@ impl AboutDialog {
             scroll: ScrollPane::default(),
             credits_scroll: ScrollPane::default(),
             pointer: [0.0, 0.0],
-            pressed: None,
+            pressed: ButtonPress::default(),
         }
     }
     pub fn set_contributors(&mut self, text: &str) {
@@ -73,7 +73,7 @@ impl AboutDialog {
         self.shown = true;
         self.credits_shown = false;
         self.scroll = ScrollPane::default();
-        self.pressed = None;
+        self.pressed.reset();
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.stage = Bounds::new(0.0, 0.0, width, height);
@@ -81,7 +81,7 @@ impl AboutDialog {
         self.columns = None;
         self.scroll = ScrollPane::default();
         self.credits_scroll = ScrollPane::default();
-        self.pressed = None;
+        self.pressed.reset();
     }
     fn entries(&self) -> impl Iterator<Item = &LinkEntry> {
         self.links.iter().filter(|link| {
@@ -236,7 +236,7 @@ impl AboutDialog {
         None
     }
     fn back(&mut self) {
-        self.pressed = None;
+        self.pressed.reset();
         self.credits_scroll.cancel();
         self.scroll.cancel();
         if self.credits_shown {
@@ -261,24 +261,25 @@ impl AboutDialog {
         match event {
             UiInput::PointerMoved { x, y } => {
                 if scroll.drag([x, y]) {
-                    self.pressed = None;
+                    self.pressed.cancel();
                 }
                 self.pointer = [x, y];
             }
             UiInput::KeyEscape => self.back(),
             UiInput::Scroll { amount } => scroll.wheel(0.0, amount),
             UiInput::PointerDown => {
-                self.pressed = if scroll.press(self.pointer, true) {
+                let target = if scroll.press(self.pointer, true) {
                     None
                 } else {
                     self.hit()
                 };
+                self.pressed.touch_down(target);
             }
             UiInput::PointerUp => {
                 if scroll.release(self.pointer) {
-                    self.pressed = None;
+                    self.pressed.cancel();
                 }
-                let pressed = self.pressed.take();
+                let pressed = self.pressed.release();
                 if pressed == self.hit() {
                     match pressed {
                         Some(Button::Back) => self.back(),
@@ -393,9 +394,10 @@ impl AboutDialog {
     }
 
     fn button_state(&self, id: Button, bounds: Bounds, active: bool) -> &'static str {
-        if active && self.pressed == Some(id) {
+        let over = active && bounds.contains(self.pointer[0], self.pointer[1]);
+        if self.pressed.is_visual_pressed(id, over) {
             "down"
-        } else if active && bounds.contains(self.pointer[0], self.pointer[1]) {
+        } else if over {
             "over"
         } else {
             "up"

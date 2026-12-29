@@ -12,7 +12,7 @@ use crate::ui::{
     menus::{MenuCommand, Menus},
 };
 use crate::{
-    arc::scene::ui::tooltip::TooltipTarget,
+    arc::scene::{event::ButtonPress, ui::tooltip::TooltipTarget},
     game::GameState,
     graphics::draw::{DrawList, FontKind, align},
     type_::SectorId,
@@ -89,7 +89,7 @@ pub struct PausedDialog {
     friends_height: Option<f32>,
     scale: f32,
     pub(super) pointer: [f32; 2],
-    pressed: Option<usize>,
+    pressed: ButtonPress<usize>,
 }
 
 impl Default for PausedDialog {
@@ -122,7 +122,7 @@ impl Default for PausedDialog {
             friends_height: None,
             scale: 1.0,
             pointer: [0.0, 0.0],
-            pressed: None,
+            pressed: ButtonPress::default(),
         }
     }
 }
@@ -137,7 +137,7 @@ impl PausedDialog {
         self.steam = platform.steam;
         self.mobile = platform.mobile;
         self.scale = scale;
-        self.pressed = None;
+        self.pressed.reset();
     }
     pub fn prepare(&mut self, metrics: &impl TextMetrics, atlas: &impl MenuAssetSource) {
         let s = self.scale;
@@ -175,12 +175,12 @@ impl PausedDialog {
         self.sector = state.rules.sector;
         if self.menu {
             self.shown = false;
-            self.pressed = None;
+            self.pressed.reset();
         }
     }
     pub fn show(&mut self) -> Vec<UiAction> {
         self.shown = true;
-        self.pressed = None;
+        self.pressed.reset();
         // cont.clear() keeps the previous rebuild's defaults().height(55).
         // On first show the Steam checkbox instead uses its preferred height.
         if self.friends_height.is_some() {
@@ -199,7 +199,7 @@ impl PausedDialog {
     /// BaseDialog.hidden checks the live state *after* the quit callback.
     pub fn close(&mut self, in_game: bool, network_active: bool) -> bool {
         self.shown = false;
-        self.pressed = None;
+        self.pressed.reset();
         in_game && !network_active && !self.was_paused
     }
     fn hide(&mut self) -> Vec<UiAction> {
@@ -501,9 +501,12 @@ impl PausedDialog {
         match event {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => return self.hide(),
-            UiInput::PointerDown => self.pressed = self.hit().map(|button| button.id),
+            UiInput::PointerDown => {
+                let target = self.hit().map(|button| button.id);
+                self.pressed.touch_down(target);
+            }
             UiInput::PointerUp => {
-                let pressed = self.pressed.take();
+                let pressed = self.pressed.release();
                 if let Some(button) = self.hit() {
                     if pressed == Some(button.id) {
                         match button.id {
@@ -619,7 +622,7 @@ impl PausedDialog {
             }
             let state = if !button.enabled {
                 "disabled"
-            } else if self.pressed == Some(button.id) {
+            } else if self.pressed.is_visual_pressed(button.id, hovered) {
                 "down"
             } else if hovered {
                 "over"
