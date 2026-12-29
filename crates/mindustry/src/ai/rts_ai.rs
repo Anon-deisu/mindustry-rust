@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/ai/RtsAI.java
 use super::{
     ControlPathGrid, WorldPathfinder,
-    base_builder_ai::{core_unit_type, spawn_core_unit},
+    base_builder_ai::{core_unit_type, is_core_build, spawn_core_unit},
     types::{AiContext, ControllerState, command_target::CommandTarget},
 };
 use crate::{
@@ -235,7 +235,7 @@ impl RtsAI {
         }
         let first = units.resolve_ref(world, &squad[0], None);
         let naval = matches!(
-            units.unit_type(first.type_id).constructor,
+            first.entity_kind,
             UnitEntityKind::WaterMove | UnitEntityKind::WaterCrawl
         );
         let (unflagged, air) = (first.flag == 0.0, first.is_flying());
@@ -249,7 +249,7 @@ impl RtsAI {
             x += unit.x;
             y += unit.y;
             health += unit.health;
-            dps += units.estimate_dps(unit.type_id, &combat.bullet_types);
+            dps += definition.dps_estimate.get();
         }
         x /= squad.len() as f32;
         y /= squad.len() as f32;
@@ -266,14 +266,12 @@ impl RtsAI {
             let best = self
                 .damaged
                 .iter()
+                // Seq.min(Floatf) replaces its candidate on equality.
+                .rev()
                 .min_by(|a, b| {
                     let cost = |handle: &BuildingRef| {
                         let building = resolve_building(world, units, handle);
-                        if world
-                            .resolve_block(&building.block)
-                            .flags
-                            .contains(&BlockFlag::Core)
-                        {
+                        if is_core_build(world, building) {
                             -999999.0
                         } else {
                             Mathf::dst(building.x, building.y, x, y)
@@ -283,10 +281,7 @@ impl RtsAI {
                 })
                 .unwrap();
             let building = resolve_building(world, units, best);
-            let core = world
-                .resolve_block(&building.block)
-                .flags
-                .contains(&BlockFlag::Core);
+            let core = is_core_build(world, building);
             if core
                 || squad.len() as i32 >= state.rules.teams.get(self.team).rts_min_squad
                 || !unflagged
@@ -323,7 +318,6 @@ impl RtsAI {
                     let building = &world.buildings[&id];
                     let range = world
                         .defense
-                        .turrets
                         .range(building, &combat.bullet_types)
                         .ok_or(RtsError::RangedBlockUnavailable(building.block.id()))?;
                     let d = Mathf::dst2(building.x, building.y, position.x, position.y);
@@ -366,7 +360,8 @@ impl RtsAI {
                 let Some(controller) = command_controller(world, units, reference) else {
                     continue;
                 };
-                if controller.has_command() {
+                let unit = units.resolve_ref(world, reference, None);
+                if controller.has_command() || unit.parent_segment.is_some() {
                     continue;
                 }
                 let mut controller = units.take_controller_ref(world, reference).unwrap();
@@ -453,7 +448,8 @@ impl RtsAI {
             return Ok(None);
         }
         self.weights.clear();
-        for i in (1..targets.len()).rev() {
+        // Arc Seq.shuffle draws even for the final single-element range.
+        for i in (0..targets.len()).rev() {
             let j = world.rng.random_int_max(i as i32) as usize;
             targets.swap(i, j);
         }
@@ -563,7 +559,7 @@ impl RtsAI {
                 <= definition.max_range + 50.0
             {
                 health += unit.health;
-                dps += units.estimate_dps(unit.type_id, &combat.bullet_types);
+                dps += definition.dps_estimate.get();
             }
         }
         let other_time = if Mathf::zero_tolerance(self_dps, 0.001) {

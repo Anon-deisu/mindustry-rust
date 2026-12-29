@@ -14,7 +14,7 @@ use crate::{
         Building, BuildingRef, TILE_SIZE,
         build::{Build, BuildEnvironment},
         edges,
-        meta::{BlockFlag, BlockStatus},
+        meta::BlockStatus,
     },
 };
 use std::{collections::HashSet, rc::Rc};
@@ -161,11 +161,7 @@ impl BaseBuilderAI {
                         }
                         if tile.build_id().is_some_and(|id| {
                             let building = &world.buildings[&id];
-                            building.team != self.team
-                                && world
-                                    .resolve_block(&building.block)
-                                    .flags
-                                    .contains(&BlockFlag::Core)
+                            building.team != self.team && is_core_build(world, building)
                         }) {
                             self.calculating = false;
                             self.calc_count = 0;
@@ -188,13 +184,13 @@ impl BaseBuilderAI {
         {
             for _ in 0..6 {
                 let position = if !data.cores.is_empty() {
-                    let index = world.rng.random_int_max(data.cores.len() as i32 - 1) as usize;
+                    let index = world.rng.random_int(0, data.cores.len() as i32 - 1) as usize;
                     let core = world.resolve_building_ref(units, &data.cores[index], None);
                     Some(Vec2::new(core.x, core.y))
                 } else if self.team == state.rules.wave_team && !spawner.get_spawns().is_empty() {
                     let index = world
                         .rng
-                        .random_int_max(spawner.get_spawns().len() as i32 - 1)
+                        .random_int(0, spawner.get_spawns().len() as i32 - 1)
                         as usize;
                     let tile = world.tile_at(spawner.get_spawns()[index]).unwrap();
                     let block = world.resolve_block(&tile.block);
@@ -240,14 +236,14 @@ impl BaseBuilderAI {
                     resources.filter(|&resource| !bases.for_resource(resource).is_empty())
                 {
                     Some(bases.for_resource(resource))
-                } else if world.rng.chance(0.01) {
+                } else if Mathf::chance(&mut world.rng, 0.01_f32 as f64) {
                     Some(&mut bases.parts)
                 } else {
                     None
                 };
                 if let Some(parts) = parts {
                     let part = Rc::clone(
-                        &parts[world.rng.random_int_max(parts.len() as i32 - 1) as usize],
+                        &parts[world.rng.random_int(0, parts.len() as i32 - 1) as usize],
                     );
                     let visibility = crate::core::logic::frame_build_visibility(world, frame);
                     let environment =
@@ -389,6 +385,10 @@ impl BaseBuilderAI {
     }
 }
 
+pub(super) fn is_core_build(world: &World, building: &Building) -> bool {
+    world.resolve_block(&building.block).subclass.as_deref() == Some("CoreBlock")
+}
+
 pub(crate) fn core_unit_type(world: &World, units: &UnitWorld, core: &BuildingRef) -> ContentId {
     let building = world.resolve_building_ref(units, core, None);
     let definition = world.logistics.definitions[&building.block.object_id()].borrow();
@@ -407,7 +407,7 @@ pub(crate) fn spawn_core_unit(
 ) -> std::io::Result<()> {
     let mut detached = units.create_detached(unit_type, team, &frame.state.rules, world)?;
     let cores = &frame.state.teams.get(team).unwrap().cores;
-    let index = world.rng.random_int_max(cores.len() as i32 - 1) as usize;
+    let index = world.rng.random_int(0, cores.len() as i32 - 1) as usize;
     let core = world.resolve_building_ref(units, &cores[index], None);
     detached.unit.x = core.x;
     detached.unit.y = core.y;
