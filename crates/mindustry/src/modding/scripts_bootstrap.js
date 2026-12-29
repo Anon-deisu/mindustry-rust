@@ -218,7 +218,18 @@ var Call;
     // Native Rust handles are wrapped once per semantic identity.  The Rust
     // side receives only the hidden `NativeReceiver`; all field and method
     // access goes through the host provider for the current application scope.
+    const contentClasses = new Set([
+        "mindustry.type.Item", "mindustry.world.Block", "mindustry.type.Liquid",
+        "mindustry.type.StatusEffect", "mindustry.type.UnitType", "mindustry.type.Weather"
+    ]);
+    const contentMethods = new Set([
+        "getContentType", "compareTo", "isVanilla", "isModded", "isPatchContent", "hasErrored",
+        "getLogicId", "isBanned", "showUnlock", "isHidden", "logicVisible",
+        "displayDescription", "isOnPlanet", "unlocked", "locked", "unlockedNow",
+        "unlockedHost", "unlockedNowHost", "quietUnlock", "clearUnlock"
+    ]);
     const hostMethodsFor = className => {
+        if (contentClasses.has(className)) return contentMethods;
         if (className === "arc.Input") return new Set(["mouseWorldX", "mouseWorldY"]);
         if (className === "arc.Settings") return new Set(["get", "has", "put", "remove", "getBool", "getInt", "getFloat", "getString"]);
         if (className === "arc.util.I18NBundle") return new Set(["get", "has"]);
@@ -248,7 +259,9 @@ var Call;
         Object.defineProperty(target, Symbol.toStringTag, {value: String(className)});
         Object.defineProperty(target, "toString", {
             configurable: true,
-            value: () => String(className) + "{" + String(key) + "}"
+            value: contentClasses.has(nativeClass)
+                ? (...args) => global.__hostCall(native, "toString", ...args)
+                : () => String(className) + "{" + String(key) + "}"
         });
         const proxy = new Proxy(target, {
             get(object, property, receiver) {
@@ -335,8 +348,7 @@ var Call;
                 getById: {value: (type, id) => global.__hostCall(native, "getByID", type, id)}
             });
         }
-        if (["mindustry.type.Item", "mindustry.world.Block", "mindustry.type.Liquid",
-            "mindustry.type.StatusEffect", "mindustry.type.UnitType", "mindustry.type.Weather"].includes(className)) {
+        if (contentClasses.has(nativeClass)) {
             Object.defineProperty(target, "contentType", {
                 get: () => global.__hostGet(native, "contentType")
             });

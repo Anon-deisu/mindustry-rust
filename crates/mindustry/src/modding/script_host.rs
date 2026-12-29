@@ -10,9 +10,9 @@ use super::scripts::call_global;
 use crate::{
     ContentId,
     arc::settings::{SettingValue, Settings},
-    content::ContentRegistry,
+    content::{ContentRegistry, Planets},
     core::{Logic, logic::LogicEvent},
-    ctype::ContentType,
+    ctype::{ContentType, RuntimeUnlockContext, UnlockableContent},
     net::Net,
     ui::Bundle,
 };
@@ -611,6 +611,12 @@ impl<'a> GameHost<'a> {
     fn handle(class: &str, key: impl Into<String>) -> HostValue {
         HostValue::Object(HostHandle::new(class, key))
     }
+    fn content_type(kind: ContentType) -> HostValue {
+        Self::handle(
+            "mindustry.ctype.ContentType",
+            format!("content-type:{kind}"),
+        )
+    }
     fn content(kind: ContentType, id: ContentId) -> HostValue {
         let class = match kind {
             ContentType::Item => "mindustry.type.Item",
@@ -707,39 +713,50 @@ impl<'a> GameHost<'a> {
             .map(str::to_owned)
             .ok_or_else(|| HostError::new(format!("Unknown {kind} content ID {id}")))
     }
+    fn unlockable(
+        logic: &Logic,
+        kind: ContentType,
+        id: ContentId,
+    ) -> Result<&UnlockableContent, HostError> {
+        let index = id as usize;
+        match kind {
+            ContentType::Block => logic.world.blocks.get(index).map(|block| &block.content),
+            ContentType::Item => logic.world.items.get(index).map(|item| &item.unlockable),
+            ContentType::Liquid => logic
+                .world
+                .liquids
+                .get(index)
+                .map(|liquid| &liquid.unlockable),
+            ContentType::Status => logic
+                .units
+                .status_effects
+                .get(index)
+                .map(|status| &status.unlockable),
+            ContentType::Unit => logic.units.unit_types.get(&id).map(|unit| &unit.unlockable),
+            ContentType::Weather => logic
+                .weather
+                .definitions
+                .get(index)
+                .map(|weather| &weather.unlockable),
+            _ => {
+                return Err(HostError::new(format!(
+                    "Content for {kind} is not runtime-backed"
+                )));
+            }
+        }
+        .ok_or_else(|| HostError::new(format!("Unknown {kind} content ID {id}")))
+    }
     fn content_field(
         &self,
         kind: ContentType,
         id: ContentId,
         name: &str,
     ) -> Result<HostValue, HostError> {
-        let name_string = self.content_name(kind, id)?;
-        let unlock = match kind {
-            ContentType::Block => {
-                &self
-                    .logic
-                    .world
-                    .resolve_block(&self.logic.world.block_ref(id))
-                    .content
-            }
-            ContentType::Item => &self.logic.world.items[id as usize].unlockable,
-            ContentType::Liquid => &self.logic.world.liquids[id as usize].unlockable,
-            ContentType::Status => &self.logic.units.status_effects[id as usize].unlockable,
-            ContentType::Unit => &self.logic.units.unit_type(id).unlockable,
-            ContentType::Weather => &self.logic.weather.definitions[id as usize].unlockable,
-            _ => {
-                return Err(HostError::new(format!(
-                    "Content fields for {kind} are not runtime-backed"
-                )));
-            }
-        };
+        let unlock = Self::unlockable(self.logic, kind, id)?;
         Ok(match name {
             "id" => HostValue::Number(id as f64),
-            "contentType" => Self::handle(
-                "mindustry.ctype.ContentType",
-                format!("content-type:{}", kind.name()),
-            ),
-            "name" => HostValue::String(name_string),
+            "contentType" => Self::content_type(unlock.content_type),
+            "name" => HostValue::String(unlock.name.clone()),
             "localizedName" => HostValue::String(unlock.localized_name.clone()),
             "description" => unlock
                 .description
@@ -815,6 +832,137 @@ impl<'a> GameHost<'a> {
             _ => {
                 return Err(HostError::new(format!(
                     "Unknown {kind} content field '{name}'"
+                )));
+            }
+        })
+    }
+
+    // Content.java and UnlockableContent.java: fields and methods share the
+    // same live definition, including its local unlock flag and mod metadata.
+    fn content_method(
+        &mut self,
+        kind: ContentType,
+        id: ContentId,
+        name: &str,
+        args: &[HostValue],
+    ) -> Result<HostValue, HostError> {
+        let content = Self::unlockable(self.logic, kind, id)?;
+        let mut unlocks = RuntimeUnlockContext {
+            state: &self.logic.state,
+            network_client: self.net.as_deref().is_some_and(Net::client),
+            settings: self.settings,
+            // quietUnlock and clearUnlock both change settings without firing UnlockEvent.
+            unlocked_event: drop,
+        };
+        Ok(match (name, args) {
+            ("getContentType", []) => Self::content_type(content.content_type),
+            ("getLogicId", []) => HostValue::Number(
+                self.logic
+                    .world
+                    .processors
+                    .globals
+                    .lookup_logic_id(kind as u8, id) as f64,
+            ),
+            ("compareTo", [HostValue::Object(other)]) => {
+                let (kind, id) = Self::parse_content(other)?;
+                let other = Self::unlockable(self.logic, kind, id)?;
+                HostValue::Number(content.compare_to(other) as i8 as f64)
+            }
+            ("isVanilla", []) => HostValue::Bool(content.is_vanilla()),
+            ("isModded", []) => HostValue::Bool(content.is_modded()),
+            ("isPatchContent", []) => HostValue::Bool(content.is_patch_content()),
+            ("hasErrored", []) => HostValue::Bool(content.has_errored()),
+            ("isBanned", []) => HostValue::Bool(match kind {
+                ContentType::Block => self
+                    .logic
+                    .world
+                    .block(id)
+                    .is_banned(&self.logic.state.rules),
+                ContentType::Unit => self.logic.state.rules.is_unit_banned(id),
+                _ => false,
+            }),
+            ("showUnlock", []) => HostValue::Bool(
+                kind != ContentType::Status
+                    || self.logic.units.status_effects[id as usize].show_unlock(),
+            ),
+            ("logicVisible", []) if kind == ContentType::Block => {
+                HostValue::Bool(self.logic.world.block(id).logic_visible())
+            }
+            ("isHidden" | "logicVisible", []) => {
+                let index = id as usize;
+                let hidden = match kind {
+                    ContentType::Item => self.logic.world.items[index].is_hidden(),
+                    ContentType::Liquid => self.logic.world.liquids[index].is_hidden(),
+                    ContentType::Status => self.logic.units.status_effects[index].is_hidden(),
+                    ContentType::Unit => self.logic.units.unit_type(id).is_hidden(),
+                    ContentType::Weather => self.logic.weather.definitions[index].is_hidden(),
+                    ContentType::Block => {
+                        use crate::world::meta::BuildVisibility;
+                        let block = self.logic.world.block(id);
+                        // Only predicates that consume world state need to scan the tile grid.
+                        let visibility = match block.build_visibility {
+                            BuildVisibility::Hidden
+                            | BuildVisibility::Shown
+                            | BuildVisibility::DebugOnly => None,
+                            _ => Some(self.logic.build_visibility()),
+                        };
+                        let advanced = matches!(
+                            block.build_visibility,
+                            BuildVisibility::LegacyLaunchPadOnly | BuildVisibility::Custom(_)
+                        ) && self
+                            .logic
+                            .world
+                            .block(crate::content::Blocks::ADVANCED_LAUNCH_PAD)
+                            .unlocked(&unlocks);
+                        block.is_hidden(&self.logic.state.rules, visibility.as_ref(), advanced)
+                    }
+                    _ => unreachable!(),
+                };
+                HostValue::Bool(if name == "logicVisible" {
+                    !hidden
+                } else {
+                    hidden
+                })
+            }
+            ("toString", []) => HostValue::String(match kind {
+                ContentType::Item | ContentType::Liquid | ContentType::Status => {
+                    content.localized_name.clone()
+                }
+                _ => content.name.clone(),
+            }),
+            ("displayDescription", []) => content
+                .display_description(|name| self.bundle.format("mod.display", &[name]))
+                .map_or(HostValue::Null, HostValue::String),
+            ("isOnPlanet", [planet]) => {
+                let planet = match planet {
+                    HostValue::Null => None,
+                    HostValue::Object(handle) if handle.class() == "mindustry.type.Planet" => {
+                        Some(Self::parse_content(handle)?.1)
+                    }
+                    _ => return Err(HostError::new("isOnPlanet expects a Planet or null")),
+                };
+                HostValue::Bool(if kind == ContentType::Item {
+                    self.logic.world.items[id as usize].is_on_planet(planet, Planets::SUN)
+                } else {
+                    content.is_on_planet(planet, Planets::SUN)
+                })
+            }
+            ("unlocked", []) => HostValue::Bool(content.unlocked(&unlocks)),
+            ("locked", []) => HostValue::Bool(content.locked(&unlocks)),
+            ("unlockedNow", []) => HostValue::Bool(content.unlocked_now(&unlocks)),
+            ("unlockedHost", []) => HostValue::Bool(content.unlocked_host(&unlocks)),
+            ("unlockedNowHost", []) => HostValue::Bool(content.unlocked_now_host(&unlocks)),
+            ("quietUnlock", []) => {
+                content.quiet_unlock(&mut unlocks);
+                HostValue::Undefined
+            }
+            ("clearUnlock", []) => {
+                content.clear_unlock(&mut unlocks);
+                HostValue::Undefined
+            }
+            _ => {
+                return Err(HostError::new(format!(
+                    "No matching {kind} method '{name}'"
                 )));
             }
         })
@@ -986,10 +1134,7 @@ impl HostRuntime for GameHost<'_> {
                     .into_iter()
                     .find(|kind| kind.name() == name)
                     .ok_or_else(|| HostError::new(format!("Unknown ContentType '{name}'")))?;
-                Self::handle(
-                    "mindustry.ctype.ContentType",
-                    format!("content-type:{}", kind.name()),
-                )
+                Self::content_type(kind)
             }
             "singleton:Team" => match name {
                 "all" => HostValue::Array((0..=u8::MAX).map(Self::team_value).collect()),
@@ -1755,9 +1900,10 @@ impl HostRuntime for GameHost<'_> {
                 )),
                 _ => Err(HostError::new(format!("Unknown Player method '{name}'"))),
             },
-            key if key.starts_with("content:") => Err(HostError::new(format!(
-                "Content method '{name}' is not implemented"
-            ))),
+            key if key.starts_with("content:") => {
+                let (kind, id) = Self::parse_content(object)?;
+                self.content_method(kind, id, name, args)
+            }
             _ => Err(HostError::new(format!(
                 "Unknown host object '{}' method '{name}'",
                 object.class()
@@ -2027,4 +2173,136 @@ pub(crate) fn dispatch_events(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod content_tests {
+    use super::*;
+    use crate::{
+        content::Items,
+        core::World,
+        ctype::ModOrigin,
+        modding::scripts::Scripts,
+        type_::SectorId,
+        world::{Block, BlockClass, BlockStore},
+    };
+
+    #[test]
+    fn content_receivers_read_live_definitions_and_unlock_context() {
+        let mut registry = ContentRegistry::new();
+        Planets::register_names(&mut registry).unwrap();
+        let items = Items::load(&mut registry).unwrap().all;
+        let mut blocks = BlockStore::new();
+        let air = registry.register(ContentType::Block, "air").unwrap();
+        registry.bind_block(blocks.declare(Block::new(air, "air"), BlockClass::AirBlock));
+        let mut world = World::new(blocks, items.len(), 0);
+        world.items = items;
+        world.items[0].localized_name = "Copper Ore".into();
+        world.items[1].shown_planets.insert(Planets::SERPULO);
+        let mut logic = Logic::new(world, vec![], 0);
+        let mut scripts = Scripts::new().unwrap();
+        let mut settings = Settings::new();
+        let bundle = Bundle::parse("mod.display=Made by {0}").unwrap();
+        let mut net = Net::default();
+        let mut cursor = 0;
+        let mut host = GameHost::new(
+            &mut logic,
+            &registry,
+            &mut settings,
+            &bundle,
+            Some(&mut net),
+            None,
+            true,
+            scripts.event_hub(),
+            &mut cursor,
+        );
+        assert_eq!(
+            scripts.run_console_with_runtime(
+                "var lead = Items.lead, copper = Items.copper;
+                 [lead.getContentType() === ContentType.item,
+                  lead.contentType === lead.getContentType(),
+                  lead.isVanilla(), lead.isModded(), lead.isPatchContent(), lead.hasErrored(),
+                  copper.compareTo(lead), lead.compareTo(copper), copper.compareTo(Blocks.air),
+                  copper, Blocks.air.toString(), lead.displayDescription()]",
+                &mut host,
+            ),
+            "[true, true, true, false, false, false, -1, 1, 0, Copper Ore, air, null]"
+        );
+        let air = host.logic.world.block_ref(air);
+        host.logic.state.rules.banned_blocks.insert(air.clone());
+        host.logic.state.rules.revealed_blocks.insert(air);
+        assert_eq!(
+            scripts.run_console_with_runtime(
+                "var hidden = Vars.content.getByName(ContentType.item, 'fissile-matter');
+                 [hidden.isHidden(), hidden.logicVisible(), lead.isHidden(), lead.logicVisible(),
+                  lead.showUnlock(), lead.getLogicId(), lead.isBanned(), Blocks.air.isBanned(),
+                  Blocks.air.isHidden(), Blocks.air.logicVisible()]",
+                &mut host,
+            ),
+            "[true, false, false, true, true, -1, false, true, false, false]"
+        );
+        let lead = &mut host.logic.world.items[1];
+        lead.minfo.origin = Some(ModOrigin::Mod {
+            name: "demo".into(),
+            display_name: "Demo".into(),
+        });
+        lead.minfo.error = Some("load error".into());
+        lead.description = Some("Ore".into());
+        assert_eq!(
+            scripts.run_console_with_runtime(
+                "var planet = name => Vars.content.getByName(ContentType.planet, name);
+                 [lead.isVanilla(), lead.isModded(), lead.hasErrored(), lead.displayDescription(),
+                  lead.isOnPlanet(null), lead.isOnPlanet(planet('sun')),
+                  lead.isOnPlanet(planet('serpulo')), lead.isOnPlanet(planet('erekir')),
+                  Vars.content.getByName(ContentType.item, 'fissile-matter').isOnPlanet(null)]",
+                &mut host,
+            ),
+            "[false, true, true, Ore\nMade by Demo, true, true, true, false, false]"
+        );
+        host.logic.world.items[1].minfo.origin = Some(ModOrigin::DataPatch);
+        assert_eq!(
+            scripts.run_console_with_runtime(
+                "[lead.isPatchContent(), lead.displayDescription(), lead.locked(),
+                  lead.unlockedNow(), lead.unlockedNowHost(), copper.unlocked()]",
+                &mut host,
+            ),
+            "[true, Ore, true, true, true, true]"
+        );
+        host.logic.state.rules.sector = Some(SectorId {
+            planet: Planets::SERPULO,
+            id: 0,
+        });
+        assert_eq!(
+            scripts.run_console_with_runtime(
+                "var notified = 0; Events.on(EventType.UnlockEvent, () => notified++);
+                 [lead.unlockedNow(), lead.unlockedNowHost(), lead.quietUnlock(),
+                  lead.unlocked(), lead.unlockedHost(), notified]",
+                &mut host,
+            ),
+            "[false, false, undefined, true, true, 0]"
+        );
+        assert!(host.settings.get_bool("lead-unlocked"));
+        host.net.as_deref_mut().unwrap().set_client_connected();
+        assert_eq!(
+            scripts.run_console_with_runtime(
+                "[lead.unlocked(), lead.unlockedHost(), lead.clearUnlock(), lead.locked()]",
+                &mut host,
+            ),
+            "[true, false, undefined, true]"
+        );
+        assert!(!host.settings.get_bool("lead-unlocked"));
+        host.logic
+            .state
+            .rules
+            .researched
+            .insert(host.logic.world.items[1].content_value());
+        assert_eq!(
+            scripts.run_console_with_runtime(
+                "[lead.unlocked(), lead.unlockedHost(), lead.unlockedNowHost(),
+                  lead.quietUnlock(), Core.settings.getBool('lead-unlocked'), notified]",
+                &mut host,
+            ),
+            "[true, true, true, undefined, false, 0]"
+        );
+    }
 }
