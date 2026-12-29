@@ -527,13 +527,13 @@ impl ProductionRuntime {
             let Some(building) = world.build(from_x, from_y) else {
                 return Some(false);
             };
+            let center = world.resolve_tile(building.tile_ref());
             return Some(crafter.rotated_output(
                 true,
-                crate::world::Tile::relative(
-                    building.tile_x(),
-                    building.tile_y(),
+                center.absolute_relative_to(
                     destination.x as i32,
                     destination.y as i32,
+                    world.resolve_block(&center.block).size,
                 ) as i32,
                 building.rotation,
             ));

@@ -8839,7 +8839,7 @@ impl Blocks {
             b.no_side_blend = true;
             b.health = 280;
             b.subclass = Some("ArmoredConveyor".into());
-            config.speed = 0.08;
+            config.speed = 0.0801;
             config.displayed_speed = 10.0;
             b.category = Category::Distribution;
             b.build_visibility = BuildVisibility::Shown;

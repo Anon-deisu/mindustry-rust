@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     ContentId, EntityId,
-    arc::math::{Mathf, Vec2},
+    arc::math::{Mathf, Vec2, geom::Rect},
     core::World,
     entities::unit_world::UnitWorld,
     game::GameState,
@@ -303,14 +303,9 @@ impl PayloadRuntime {
             block.outputs_payload || block.accepts_payload
         });
         if can_dump && !can_move {
-            Self::push_output_ref(
-                world,
-                units,
-                receiver,
-                1.0 - distance
-                    / (world.resolve_block(definition.content_ref()).size as f32 * TILE_SIZE / 2.0),
-                detached.as_deref_mut(),
-            );
+            let size = world.resolve_block(definition.content_ref()).size as f32 * TILE_SIZE;
+            let progress = 1.0 - distance / (size / 2.0);
+            Self::push_output_ref(world, units, receiver, progress, detached.as_deref_mut());
         }
         if arrived {
             if can_move {
@@ -939,75 +934,41 @@ impl PayloadRuntime {
         Ok(accepted)
     }
     fn push_output_ref(
-        world: &World,
+        world: &mut World,
         units: &mut UnitWorld,
         receiver: &crate::world::BuildingRef,
         progress: f32,
-        detached: Option<&mut crate::entities::Unit>,
+        mut detached: Option<&mut crate::entities::Unit>,
     ) {
-        // pushOutput needs only immutable payload geometry; do not detach the owning payload.
+        if progress < 0.55 {
+            return;
+        }
         let payload = payload_state(world, units, receiver, detached.as_deref())
             .payload()
             .unwrap();
-        let geometry = PushGeometry::from_payload(payload, world, units);
-        push_output_geometry(units, geometry, progress);
-    }
-}
-
-struct PushGeometry {
-    leg_step: bool,
-    x: f32,
-    y: f32,
-    radius: f32,
-}
-impl PushGeometry {
-    fn from_payload(payload: &Payload, world: &World, units: &UnitWorld) -> Self {
-        Self {
-            leg_step: match payload {
-                Payload::Unit(unit) => units.unit_type(unit.unit.type_id).allow_leg_step,
-                _ => false,
-            },
-            x: payload.x(),
-            y: payload.y(),
-            radius: payload.size(&world.blocks) / 2.0,
-        }
-    }
-}
-fn push_output_geometry(units: &mut UnitWorld, geometry: PushGeometry, progress: f32) {
-    if progress < 0.55 {
-        return;
-    }
-    let PushGeometry {
-        leg_step,
-        x,
-        y,
-        radius,
-    } = geometry;
-    let scale = (((progress - 0.55) / (1.0 - 0.55)) * 1.1).clamp(0.0, 1.0);
-    let ids: Vec<_> = units
-        .units
-        .values()
-        .filter(|unit| {
-            unit.x >= x - radius - unit.hit_size / 2.0
-                && unit.x <= x + radius + unit.hit_size / 2.0
-                && unit.y >= y - radius - unit.hit_size / 2.0
-                && unit.y <= y + radius + unit.hit_size / 2.0
-        })
-        .map(|unit| unit.id)
-        .collect();
-    for id in ids {
-        let unit = &units.units[&id];
-        let length = ((unit.x - x).powi(2) + (unit.y - y).powi(2)).sqrt();
-        let sum_radius = radius + unit.hit_size / 2.0;
-        if unit.is_grounded()
-            && units.unit_type(unit.type_id).allow_leg_step == leg_step
-            && length < sum_radius
-        {
-            let mut impulse = Vec2::new(unit.x - x, unit.y - y);
-            impulse.set_length((sum_radius - length).min(1.0));
-            impulse.scl(scale);
-            let unit = units.units.get_mut(&id).unwrap();
-            unit.vel.add(impulse);
+        let leg_step = matches!(payload, Payload::Unit(unit) if units.unit_type(unit.unit.type_id).allow_leg_step);
+        let (x, y) = (payload.x(), payload.y());
+        let size = payload.size(&world.blocks);
+        let radius = size / 2.0;
+        let scale = Mathf::clamp(((progress - 0.55) / (1.0 - 0.55)) * 1.1);
+        let bounds = Rect::new(x - radius, y - radius, size, size);
+        // Groups.unit.intersect retains the indexed objects until the next rebuild.
+        for reference in units.units_in_rect_with(world, None, bounds, detached.as_deref()) {
+            let unit = units.resolve_ref(world, &reference, detached.as_deref());
+            let length = ((unit.x - x).powi(2) + (unit.y - y).powi(2)).sqrt();
+            let sum_radius = radius + unit.hit_size / 2.0;
+            if unit.is_grounded()
+                && units.unit_type(unit.type_id).allow_leg_step == leg_step
+                && length < sum_radius
+            {
+                let mut impulse = Vec2::new(unit.x - x, unit.y - y);
+                impulse.set_length((sum_radius - length).min(1.0));
+                impulse.scl(scale);
+                units
+                    .resolve_ref_mut(world, &reference, detached.as_deref_mut())
+                    .vel
+                    .add(impulse);
+            }
         }
     }
 }
