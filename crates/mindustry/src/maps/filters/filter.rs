@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/maps/Maps.java
 // Source: core/src/mindustry/io/JsonIO.java
+// Source: core/src/mindustry/editor/MapGenerateDialog.java
 // Rust dispatch for the Java GenerateFilter class hierarchy and class tags.
 use super::*;
 use crate::{
@@ -428,71 +429,40 @@ impl Filter {
         access: &mut UnitCombatAccess<'_>,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
-        let content = FilterContentView {
-            blocks: &world.blocks,
-            environment: &world.environment,
-            air: world.block_ref(Blocks::AIR),
-            spawn: world.block_ref(Blocks::SPAWN),
-        };
-        let mut output = Vec::with_capacity(world.tiles.array.len());
-        for tile in &world.tiles {
-            let mut input = GenerateInput::from_tile(tile, world.width(), world.height());
-            self.apply_tile(&mut input, &world.tiles, &content);
-            output.push(input);
-        }
-        for (index, input) in output.into_iter().enumerate() {
-            let (x, y, old_block_synthetic) = {
-                let tile = world.tiles.geti(index);
-                (
-                    tile.x as i32,
-                    tile.y as i32,
-                    world.resolve_block(&tile.block).synthetic(),
-                )
-            };
-            // GenerateFilter.apply updates the floor and validated overlay first,
-            // then the block, and finally packed tile data. setBlock can recreate
-            // a building and clear fields, so keep this order identical in the
-            // editor path as well.
-            let new_block_synthetic = world.resolve_block(&input.block).synthetic();
-            let apply_floor = world.resolve_block(&input.floor).is_floor();
-            let overlay = if apply_floor {
-                let has_surface = world
-                    .floor(&input.floor)
-                    .unwrap()
-                    .has_surface(world.resolve_block(&input.floor));
-                let needs_surface = world.floor(&input.overlay).unwrap().needs_surface;
-                let is_ore = matches!(
-                    world.blocks.class(&input.overlay),
-                    crate::world::BlockClass::OreBlock
-                );
-                if !has_surface && needs_surface && is_ore {
-                    world.block_ref(Blocks::AIR)
-                } else {
-                    input.overlay.clone()
-                }
-            } else {
-                input.overlay.clone()
-            };
-            if apply_floor {
-                world.set_floor_ref_with_context(x, y, input.floor.clone(), access, frame);
-                world.set_overlay_ref_with_context(x, y, overlay, access, frame);
+        let content = FilterContentView::new(world);
+        let (width, height) = (world.width(), world.height());
+        let mut output = vec![(0, 0); world.tiles.array.len()];
+        for x in 0..width {
+            for y in 0..height {
+                let tile = world.tiles.getn(x, y);
+                let mut input = GenerateInput::from_tile(tile, width, height);
+                self.apply_tile(&mut input, &world.tiles, &content);
+                output[tile.array(width)] = (input.pack(&content), input.packed_data);
             }
-            if !old_block_synthetic && !new_block_synthetic {
-                world.set_block_ref(
-                    x,
-                    y,
-                    input.block,
+        }
+        // MapGenerateDialog.applyToEditor deliberately differs from the world
+        // load path: raw overlay, and floorChanged runs after restoring data.
+        for (index, (packed, data)) in output.into_iter().enumerate() {
+            let (block, floor, overlay) = PackTile::unpack(packed, world);
+            let tile = world.tiles.geti(index);
+            let target = tile.object_ref();
+            if !world.resolve_block(&tile.block).synthetic()
+                && !world.resolve_block(&block).synthetic()
+            {
+                world.set_block_on_tile(
+                    &target,
+                    block,
                     crate::game::team::DERELICT,
                     0,
                     combat,
                     access,
                     frame,
+                    None,
                 )?;
             }
-            world
-                .tiles
-                .geti_mut(index)
-                .set_packed_data(input.packed_data);
+            world.resolve_tile_mut(&target).set_packed_data(data);
+            world.set_floor_on_tile_with_context(&target, floor, access, frame);
+            world.set_overlay_on_tile_with_context(&target, overlay, access, frame);
         }
         Ok(())
     }
@@ -575,42 +545,36 @@ impl Filter {
                 _ => {}
             }
         }
-        let content = FilterContentView {
-            blocks: &world.blocks,
-            environment: &world.environment,
-            air: world.block_ref(Blocks::AIR),
-            spawn: world.block_ref(Blocks::SPAWN),
-        };
         match &mut self.kind {
             FilterKind::Noise(filter) => {
                 filter.seed = self.seed;
-                filter.apply(&mut world.tiles, &content);
+                filter.apply(world, combat, access, frame)?;
             }
             FilterKind::Scatter(filter) => {
                 filter.seed = self.seed;
-                filter.apply(&mut world.tiles, &content);
+                filter.apply(world, combat, access, frame)?;
             }
             FilterKind::Terrain(filter) => {
                 filter.seed = self.seed;
-                filter.apply(&mut world.tiles, &content);
+                filter.apply(world, combat, access, frame)?;
             }
             FilterKind::Distort(filter) => {
                 filter.seed = self.seed;
-                filter.apply(&mut world.tiles, &content);
+                filter.apply(world, combat, access, frame)?;
             }
             FilterKind::RiverNoise(filter) => {
                 filter.seed = self.seed;
-                filter.apply(&mut world.tiles, &content);
+                filter.apply(world, combat, access, frame)?;
             }
             FilterKind::Ore(filter) => {
                 filter.seed = self.seed;
-                filter.apply(&mut world.tiles, &content);
+                filter.apply(world, combat, access, frame)?;
             }
-            FilterKind::OreMedian(filter) => filter.apply(&mut world.tiles, &content),
-            FilterKind::Median(filter) => filter.apply(&mut world.tiles, &content),
-            FilterKind::Blend(filter) => filter.apply(&mut world.tiles, &content),
-            FilterKind::Mirror(filter) => filter.apply(&mut world.tiles, &content),
-            FilterKind::Clear(filter) => filter.apply(&mut world.tiles, &content),
+            FilterKind::OreMedian(filter) => filter.apply(world, combat, access, frame)?,
+            FilterKind::Median(filter) => filter.apply(world, combat, access, frame)?,
+            FilterKind::Blend(filter) => filter.apply(world, combat, access, frame)?,
+            FilterKind::Mirror(filter) => filter.apply(world, combat, access, frame)?,
+            FilterKind::Clear(filter) => filter.apply(world, combat, access, frame)?,
             FilterKind::CoreSpawn(filter) => filter
                 .apply(world, combat, access, frame, default_team, |id| {
                     core_ids.contains(id)
@@ -634,11 +598,7 @@ impl Filter {
                 |id| storage_ids.contains(id) || core_ids.contains(id),
                 |id| core_ids.contains(id),
             ),
-            FilterKind::Logic(filter) => {
-                if filter.code.as_deref().is_some_and(|code| !code.is_empty()) {
-                    run_logic(filter, world, combat, access, frame)?;
-                }
-            }
+            FilterKind::Logic(filter) => run_logic(filter, world, combat, access, frame)?,
         }
         Ok(())
     }

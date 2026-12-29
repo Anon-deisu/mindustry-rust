@@ -1,6 +1,8 @@
 use super::FilterContent;
 use crate::{
     ContentId,
+    content::Blocks,
+    core::World,
     ctype::ContentRef,
     world::{BlockKind, BlockStore, blocks::environment::EnvironmentRuntime},
 };
@@ -12,6 +14,17 @@ pub struct FilterContentView<'a> {
     pub environment: &'a EnvironmentRuntime,
     pub air: ContentRef,
     pub spawn: ContentRef,
+}
+
+impl<'a> FilterContentView<'a> {
+    pub fn new(world: &'a World) -> Self {
+        Self {
+            blocks: &world.blocks,
+            environment: &world.environment,
+            air: world.block_ref(Blocks::AIR),
+            spawn: world.block_ref(Blocks::SPAWN),
+        }
+    }
 }
 
 impl FilterContent for FilterContentView<'_> {

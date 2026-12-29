@@ -9,7 +9,7 @@ use crate::{
     world::{BlockStore, meta::AttributeRegistry},
 };
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 macro_rules! scalar_fields {
     ($callback:ident, $rules:ident, $object:ident $(, $prototype:ident)?) => {
@@ -293,16 +293,7 @@ impl Rules {
         }
         // TeamRules, Attributes and MapObjectives use identity equality in Java;
         // all three are written even when empty.
-        let names: Vec<&str> = attributes
-            .all
-            .iter()
-            .map(|attribute| attribute.name.as_str())
-            .collect();
-        object.insert(
-            "attributes".into(),
-            serde_json::to_value(self.attributes.clone().write_values(&names))
-                .map_err(|e| e.to_string())?,
-        );
+        object.insert("attributes".into(), self.attributes.write_values(attributes));
         object.insert(
             "objectives".into(),
             self.objectives.to_json(registry, blocks)?,
@@ -341,7 +332,8 @@ impl Rules {
         rules.read_json_fields_with_attributes(value, registry, attributes)?;
         Ok(rules)
     }
-    pub(crate) fn read_json_fields(
+    /// Apply an in-place JsonIO.readFields overlay, including server play rules.
+    pub fn read_json_fields(
         &mut self,
         value: &Value,
         registry: &ContentRegistry,
@@ -475,14 +467,7 @@ impl Rules {
                 .collect::<Result<_, String>>()?;
         }
         if let Some(value) = object.get("attributes") {
-            let values: BTreeMap<String, f32> =
-                serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-            let names: Vec<&str> = attributes
-                .all
-                .iter()
-                .map(|attribute| attribute.name.as_str())
-                .collect();
-            rules.attributes.read_values(&names, &values);
+            rules.attributes.read_values(attributes, value)?;
         }
         if let Some(value) = object.get("planetBackground") {
             rules.planet_background = if value.is_null() {

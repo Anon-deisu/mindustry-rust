@@ -1,7 +1,11 @@
 // Source: core/src/mindustry/maps/filters/GenerateFilter.java
+use super::FilterContentView;
 use crate::{
     ContentId,
+    core::{World, runtime_context::UnitFrameContext},
     ctype::ContentRef,
+    entities::{CombatWorld, UnitCombatAccess},
+    game::team::DERELICT,
     world::{Tile, Tiles},
 };
 
@@ -56,6 +60,13 @@ impl PackTile {
     pub fn overlay(value: i64) -> ContentId {
         (value >> 32) as i16
     }
+    pub fn unpack(value: i64, world: &World) -> (ContentRef, ContentRef, ContentRef) {
+        (
+            world.block_ref(Self::block(value)),
+            world.block_ref(Self::floor(value)),
+            world.block_ref(Self::overlay(value)),
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +101,14 @@ impl GenerateInput {
             (y as i32).clamp(0, self.height - 1),
         )
     }
+
+    pub fn pack(&self, content: &impl FilterContent) -> i64 {
+        PackTile::get(
+            content.block_id(&self.block),
+            content.block_id(&self.floor),
+            content.block_id(&self.overlay),
+        )
+    }
 }
 
 pub trait GenerateFilter {
@@ -98,50 +117,57 @@ pub trait GenerateFilter {
     }
     fn apply_tile(&self, input: &mut GenerateInput, tiles: &Tiles, content: &impl FilterContent);
 
-    fn apply(&self, tiles: &mut Tiles, content: &impl FilterContent) {
+    fn apply(
+        &self,
+        world: &mut World,
+        combat: &mut CombatWorld,
+        access: &mut UnitCombatAccess<'_>,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> Result<(), String> {
+        let (width, height) = (world.width(), world.height());
         if self.is_buffered() {
-            let mut buffer = Vec::with_capacity(tiles.array.len());
-            for tile in &tiles.array {
-                let mut input = GenerateInput::from_tile(tile, tiles.width, tiles.height);
-                self.apply_tile(&mut input, tiles, content);
-                buffer.push(PackTile::get(
-                    content.block_id(&input.block),
-                    content.block_id(&input.floor),
-                    content.block_id(&input.overlay),
-                ));
+            let content = FilterContentView::new(world);
+            let mut buffer = Vec::with_capacity(world.tiles.array.len());
+            for tile in &world.tiles {
+                let mut input = GenerateInput::from_tile(tile, width, height);
+                self.apply_tile(&mut input, &world.tiles, &content);
+                buffer.push(input.pack(&content));
             }
-            for (tile, packed) in tiles.array.iter_mut().zip(buffer) {
-                write_layers(
-                    tile,
-                    content.current_ref(PackTile::block(packed)),
-                    content.current_ref(PackTile::floor(packed)),
-                    content.current_ref(PackTile::overlay(packed)),
-                    content,
-                );
+            // PackTile stores content IDs only; unlike the in-place pass, it
+            // does not restore tile data after floorChanged/blockChanged.
+            for (index, packed) in buffer.into_iter().enumerate() {
+                let (block, floor, overlay) = PackTile::unpack(packed, world);
+                write_layers(world, index, block, floor, overlay, combat, access, frame)?;
             }
         } else {
-            for index in 0..tiles.array.len() {
-                let mut input =
-                    GenerateInput::from_tile(&tiles.array[index], tiles.width, tiles.height);
-                self.apply_tile(&mut input, tiles, content);
-                let tile = &mut tiles.array[index];
-                write_layers(tile, input.block, input.floor, input.overlay, content);
-                tile.set_packed_data(input.packed_data);
+            for index in 0..world.tiles.array.len() {
+                let mut input = GenerateInput::from_tile(world.tiles.geti(index), width, height);
+                self.apply_tile(&mut input, &world.tiles, &FilterContentView::new(world));
+                write_layers(
+                    world, index, input.block, input.floor, input.overlay, combat, access, frame,
+                )?;
+                world.tiles.geti_mut(index).set_packed_data(input.packed_data);
             }
         }
+        Ok(())
     }
 }
 
 fn write_layers(
-    tile: &mut Tile,
+    world: &mut World,
+    index: usize,
     block: ContentRef,
     floor: ContentRef,
     overlay: ContentRef,
-    content: &impl FilterContent,
-) {
-    if content.is_floor(&floor) {
-        tile.floor = floor.clone();
-        tile.overlay = if !content.has_surface(&floor)
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+) -> Result<(), String> {
+    let tile = world.tiles.geti(index).object_ref();
+    if world.resolve_block(&floor).is_floor() {
+        world.set_floor_on_tile_with_context(&tile, floor.clone(), access, frame);
+        let content = FilterContentView::new(world);
+        let overlay = if !content.has_surface(&floor)
             && content.needs_surface(&overlay)
             && content.is_ore(&overlay)
         {
@@ -149,8 +175,14 @@ fn write_layers(
         } else {
             overlay
         };
+        world.set_overlay_on_tile_with_context(&tile, overlay, access, frame);
     }
-    if !content.synthetic(&tile.block) && !content.synthetic(&block) {
-        tile.block = block;
+    if !world.resolve_block(&world.resolve_tile(&tile).block).synthetic()
+        && !world.resolve_block(&block).synthetic()
+    {
+        world
+            .set_block_on_tile(&tile, block, DERELICT, 0, combat, access, frame, None)
+            .map_err(|error| error.to_string())?;
     }
+    Ok(())
 }
