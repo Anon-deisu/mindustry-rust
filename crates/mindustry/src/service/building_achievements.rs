@@ -130,6 +130,7 @@ pub fn register(
 ) {
     let serpulo = PlanetBlocks::collect(world, Planets::SERPULO, Achievement::AllBlocksSerpulo);
     let erekir = PlanetBlocks::collect(world, Planets::EREKIR, Achievement::AllBlocksErekir);
+    let turrets = ["meltdown", "spectre", "foreshadow"].map(str::to_owned);
     erekir.check_all(world, service, context);
     serpulo.check_all(world, service, context);
 
@@ -228,12 +229,9 @@ pub fn register(
             {
                 service.complete(Achievement::BuildWexWater, context);
             }
-            if service.blocks_built.insert(block.name.clone()) {
+            if service.blocks_built.add(block.name.clone()) {
                 planet.check_all(ctx.world, service, context);
-                if ["meltdown", "spectre", "foreshadow"]
-                    .iter()
-                    .all(|name| service.blocks_built.contains(*name))
-                {
+                if turrets.iter().all(|name| service.blocks_built.contains(name)) {
                     service.complete(Achievement::BuildMeltdownSpectre, context);
                 }
                 service.save(ctx.settings)?;

@@ -4,7 +4,7 @@
 use super::{Achievement, AchievementBook, AchievementContext, GameService, SStat, StatState};
 use crate::{
     ContentId, TeamId,
-    arc::settings::Settings,
+    arc::{settings::Settings, structs::ObjectSet},
     content::{Planets, UnitTypes},
     core::World,
     entities::{Unit, UnitWorld},
@@ -15,18 +15,39 @@ use crate::{
     type_::{Planet, Sector, SectorPreset, UnitType},
     world::blocks::power::PowerWorld,
 };
-use std::{
-    collections::{BTreeMap, HashSet},
-    io,
-    sync::Arc,
-};
+use std::{collections::BTreeMap, io, sync::Arc};
+
+// Arc Json.writeValue(ObjectSet) writes the occupied table slots under
+// "values"; Json.readValue also accepts a plain array.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum BuiltNames {
+    Object { values: Vec<String> },
+    Array(Vec<String>),
+}
+
+impl BuiltNames {
+    fn read(settings: &Settings, key: &str) -> ObjectSet<String> {
+        let (Self::Object { values } | Self::Array(values)) =
+            settings.get_json(key, || Self::Array(Vec::new()));
+        let mut names = ObjectSet::new();
+        for value in values {
+            names.add(value);
+        }
+        names
+    }
+
+    fn write(settings: &mut Settings, key: &str, names: &ObjectSet<String>) -> io::Result<()> {
+        settings.put_json(key, &Self::Object { values: names.to_seq() })
+    }
+}
 
 pub struct ServiceRuntime<S: GameService> {
     pub backend: S,
     pub stats: StatState,
     pub achievements: AchievementBook,
-    pub units_built: HashSet<String>,
-    pub blocks_built: HashSet<String>,
+    pub units_built: ObjectSet<String>,
+    pub blocks_built: ObjectSet<String>,
     pub frame_id: u64,
 }
 
@@ -39,8 +60,8 @@ impl<S: GameService> ServiceRuntime<S> {
             backend,
             stats: StatState::default(),
             achievements: AchievementBook::default(),
-            units_built: settings.get_json("units-built", HashSet::new),
-            blocks_built: settings.get_json("blocks-built", HashSet::new),
+            units_built: BuiltNames::read(settings, "units-built"),
+            blocks_built: BuiltNames::read(settings, "blocks-built"),
             frame_id: 0,
         }
     }
@@ -61,8 +82,8 @@ impl<S: GameService> ServiceRuntime<S> {
     }
 
     pub fn save(&self, settings: &mut Settings) -> io::Result<()> {
-        settings.put_json("units-built", &self.units_built)?;
-        settings.put_json("blocks-built", &self.blocks_built)
+        BuiltNames::write(settings, "units-built", &self.units_built)?;
+        BuiltNames::write(settings, "blocks-built", &self.blocks_built)
     }
 
     pub fn trigger(
@@ -131,7 +152,7 @@ impl<S: GameService> ServiceRuntime<S> {
         if state.is_campaign() && unit.team == state.rules.default_team {
             if self
                 .units_built
-                .insert(unit_types[&unit.type_id].name.clone())
+                .add(unit_types[&unit.type_id].name.clone())
             {
                 self.save_unit_types(unit_types, settings, context)?;
             }
@@ -179,7 +200,7 @@ impl<S: GameService> ServiceRuntime<S> {
                 if Self::is_t5_type(type_id) {
                     self.complete(Achievement::BuildT5, context);
                 }
-                added |= self.units_built.insert(definition.name.clone());
+                added |= self.units_built.add(definition.name.clone());
             }
         }
         if added {
