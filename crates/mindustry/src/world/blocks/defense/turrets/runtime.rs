@@ -1363,7 +1363,7 @@ struct TargetSnapshot {
     position: Vec2,
     delta: Option<Vec2>,
     hit_size: f32,
-    team: TeamId,
+    team: Option<TeamId>,
     valid: bool,
 }
 /// Snapshot only the fields used by this synchronous targeting operation.
@@ -1393,7 +1393,7 @@ fn entity_target_snapshot(
                 position: Vec2::new(bullet.x, bullet.y),
                 delta: Some(Vec2::new(bullet.delta_x, bullet.delta_y)),
                 hit_size: bullet.hit_size,
-                team: bullet.team,
+                team: Some(bullet.team),
                 valid: true,
             }
         }
@@ -1415,7 +1415,7 @@ fn entity_target_snapshot(
                 position: Vec2::new(unit.x, unit.y),
                 delta: Some(Vec2::new(unit.delta_x, unit.delta_y)),
                 hit_size: unit.hit_size,
-                team: unit.team,
+                team: Some(unit.team),
                 valid: valid
                     && viewer.is_none_or(|viewer| {
                         unit.targetable(units.unit_type(unit.type_id), viewer)
@@ -1431,7 +1431,7 @@ fn entity_target_snapshot(
                     .resolve_block(&world.resolve_tile(building.tile_ref()).block)
                     .size as f32
                     * 8.0,
-                team: building.team,
+                team: Some(building.team),
                 valid: world.building_is_valid(building),
             }
         }
@@ -1443,7 +1443,7 @@ fn entity_target_snapshot(
             position: Vec2::new(f32::from_bits(*x_bits), f32::from_bits(*y_bits)),
             delta: None,
             hit_size: 0.0,
-            team: *team,
+            team: Some(*team),
             valid: true,
         },
     }
@@ -1454,9 +1454,9 @@ impl TurretContext<'_, '_, '_> {
         target: &TurretTargetId,
         viewer: TeamId,
         detached: &Building,
-    ) -> Option<TargetSnapshot> {
+    ) -> TargetSnapshot {
         match target {
-            TurretTargetId::Entity(reference) => Some(entity_target_snapshot(
+            TurretTargetId::Entity(reference) => entity_target_snapshot(
                 reference,
                 self.world,
                 self.units,
@@ -1464,14 +1464,19 @@ impl TurretContext<'_, '_, '_> {
                 Some(viewer),
                 Some(detached),
                 self.detached_unit.as_deref(),
-            )),
-            TurretTargetId::Fire(id) => self.world.fires.by_id.get(id).map(|fire| TargetSnapshot {
-                position: Vec2::new(fire.x, fire.y),
-                delta: None,
-                hit_size: 0.0,
-                team: u8::MAX,
-                valid: fire.added,
-            }),
+            ),
+            TurretTargetId::Fire(reference) => {
+                // Fire is neither Teamc nor Healthc. Units.invalidateTarget
+                // keeps the captured object until the next targeting scan.
+                let fire = self.world.fires.resolve(reference);
+                TargetSnapshot {
+                    position: Vec2::new(fire.x, fire.y),
+                    delta: None,
+                    hit_size: 0.0,
+                    team: None,
+                    valid: true,
+                }
+            }
         }
     }
     fn find_enemy(
@@ -1753,14 +1758,10 @@ impl TurretBuild {
         } else {
             building.team
         };
-        let valid = if let Some(TurretTargetId::Fire(id)) = &self.target {
-            context.world.fires.by_id.contains_key(id)
-        } else {
-            self.target
-                .as_ref()
-                .and_then(|target| context.target(target, team, building))
-                .is_some_and(|target| target.team != team && target.valid)
-        };
+        let valid = self.target.as_ref().is_some_and(|target| {
+            let target = context.target(target, team, building);
+            target.team != Some(team) && target.valid
+        });
         valid || self.controlled() || self.logic_controlled()
     }
     fn target_position(
@@ -1775,7 +1776,7 @@ impl TurretBuild {
         }
         let bullet =
             &context.combat.bullet_types[self.peek_ammo(config, building).unwrap() as usize];
-        let target = context.target(target, building.team, building).unwrap();
+        let target = context.target(target, building.team, building);
         self.aim_at(config, building, target, bullet.speed, context.delta);
     }
     fn aim_at(
@@ -1844,7 +1845,7 @@ impl TurretBuild {
                                 .build_id()
                                 .is_none_or(|id| context.world.buildings[&id].team == building.team)
                         {
-                            result = Some(fire.id);
+                            result = Some(fire.identity.clone());
                             nearest = distance;
                         }
                     }
@@ -2157,7 +2158,7 @@ impl TurretBuild {
                     if self.rotation.is_nan() {
                         self.rotation = 0.0;
                     }
-                    let target = context.target(&reference, building.team, building).unwrap();
+                    let target = context.target(&reference, building.team, building);
                     Mathf::within(
                         building.x,
                         building.y,

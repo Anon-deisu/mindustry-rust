@@ -181,7 +181,6 @@ pub enum DefenseEvent {
         building: EntityId,
         bullet: EntityId,
     },
-    ForceProjectorBreak,
 }
 
 #[derive(Default)]

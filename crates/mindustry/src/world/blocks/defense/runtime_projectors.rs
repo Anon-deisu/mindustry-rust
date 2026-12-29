@@ -125,11 +125,17 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
             volume: 1.0,
         });
     }
-    fn force_projector_break_trigger(&mut self) {
-        self.common.events.push(DefenseEvent::ForceProjectorBreak);
+    fn force_projector_break_trigger(&mut self, building: &mut Building) -> std::io::Result<()> {
+        self.common.frame.fire_trigger_with_detached(
+            self.common.world,
+            self.units,
+            crate::game::event_type::Trigger::ForceProjectorBreak,
+            self.detached_unit.as_deref_mut(),
+            Some(building),
+        )
     }
     fn default_team(&self) -> TeamId {
-        self.common.world.default_team
+        self.common.frame.state.rules.default_team
     }
     fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityId> {
         self.combat

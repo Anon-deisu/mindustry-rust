@@ -125,7 +125,7 @@ pub trait ForceContext {
     /// Applies the active ConsumeCoolant exactly once, returning its current liquid heat capacity.
     fn update_coolant(&mut self, building: &mut Building) -> Option<f32>;
     fn shield_break(&mut self, building: &Building, radius: f32);
-    fn force_projector_break_trigger(&mut self);
+    fn force_projector_break_trigger(&mut self, building: &mut Building) -> std::io::Result<()>;
     fn default_team(&self) -> TeamId;
     fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityId>;
     fn bullet(&self, id: EntityId) -> ShieldBulletSnapshot;
@@ -270,7 +270,7 @@ impl ForceBuild {
                 definition.with_force(|config| self.real_radius(config)),
             );
             if self.base.team != context.default_team() {
-                context.force_projector_break_trigger();
+                context.force_projector_break_trigger(&mut self.base)?;
             }
         }
         if self.hit > 0.0 {

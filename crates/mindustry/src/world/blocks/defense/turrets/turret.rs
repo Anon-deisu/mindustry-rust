@@ -285,7 +285,7 @@ pub enum TurretSpecialState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TurretTargetId {
     Entity(WeaponTargetRef),
-    Fire(EntityId),
+    Fire(crate::entities::entity_pool::EntityHandle),
 }
 #[derive(Clone, Debug)]
 pub enum TurretEvent {
