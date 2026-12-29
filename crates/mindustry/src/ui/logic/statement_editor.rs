@@ -1,10 +1,12 @@
 // Source: core/src/mindustry/logic/LStatement.java
 // Source: core/src/mindustry/logic/LStatements.java
+// Source: core/src/mindustry/game/MapObjectives.java
+// Source: core/src/mindustry/graphics/Layer.java
 use crate::{
     arc::graphics::Color,
-    graphics::Pal,
+    graphics::{Layer, Pal},
     logic::{
-        ConditionOp, LAccess, LMarkerControl, LStatement, LUnitControl, LogicOp,
+        ConditionOp, GlobalVars, LAccess, LMarkerControl, LStatement, LUnitControl, LogicOp,
         l_statements::{self, StatementSpec},
     },
     ui::Bundle,
@@ -17,6 +19,87 @@ pub struct StatementField {
     pub label: &'static str,
     pub choices: Vec<&'static str>,
     pub button: bool,
+    pub picker: Option<FieldPicker>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldPicker {
+    Color,
+    Alignment,
+    LineAlignment,
+    Layer,
+}
+
+pub const ALIGNMENTS: [&str; 9] = [
+    "@topLeft", "@top", "@topRight",
+    "@left", "@center", "@right",
+    "@bottomLeft", "@bottom", "@bottomRight",
+];
+
+// Layer.class.getFields() in declaration order.
+pub const DRAW_LAYERS: &[(&str, f32)] = &[
+    ("min", Layer::MIN),
+    ("background", Layer::BACKGROUND),
+    ("floor", Layer::FLOOR),
+    ("scorch", Layer::SCORCH),
+    ("debris", Layer::DEBRIS),
+    ("blockUnder", Layer::BLOCK_UNDER),
+    ("block", Layer::BLOCK),
+    ("blockCracks", Layer::BLOCK_CRACKS),
+    ("blockAfterCracks", Layer::BLOCK_AFTER_CRACKS),
+    ("blockAdditive", Layer::BLOCK_ADDITIVE),
+    ("blockProp", Layer::BLOCK_PROP),
+    ("blockOver", Layer::BLOCK_OVER),
+    ("blockBuilding", Layer::BLOCK_BUILDING),
+    ("turret", Layer::TURRET),
+    ("turretHeat", Layer::TURRET_HEAT),
+    ("groundUnit", Layer::GROUND_UNIT),
+    ("power", Layer::POWER),
+    ("legUnit", Layer::LEG_UNIT),
+    ("darkness", Layer::DARKNESS),
+    ("plans", Layer::PLANS),
+    ("flyingUnitLow", Layer::FLYING_UNIT_LOW),
+    ("bullet", Layer::BULLET),
+    ("effect", Layer::EFFECT),
+    ("flyingUnit", Layer::FLYING_UNIT),
+    ("overlayUI", Layer::OVERLAY_UI),
+    ("buildBeam", Layer::BUILD_BEAM),
+    ("shields", Layer::SHIELDS),
+    ("weather", Layer::WEATHER),
+    ("light", Layer::LIGHT),
+    ("playerName", Layer::PLAYER_NAME),
+    ("fogOfWar", Layer::FOG_OF_WAR),
+    ("space", Layer::SPACE),
+    ("end", Layer::END),
+    ("endPixeled", Layer::END_PIXELED),
+    ("max", Layer::MAX),
+];
+
+/// LStatements.showSelect columns and unscaled cell dimensions.
+pub fn choice_grid(statement: &LStatement, index: usize) -> (usize, f32, f32) {
+    let kind = spec(&statement.opcode).fields[index].0;
+    match (statement.opcode.as_str(), kind) {
+        ("draw" | "ucontrol", _) | ("ulocate", "BlockFlag") => (2, 120.0, 50.0),
+        ("control" | "ulocate", _) | (_, "RadarTarget") => (2, 110.0, 50.0),
+        (_, "RadarSort") => (2, 100.0, 50.0),
+        (_, "LogicOp") => (4, 64.0, 38.0),
+        (_, "ConditionOp") => (3, 95.0, 38.0),
+        ("query", _) => (4, 100.0, 38.0),
+        ("setrule" | "message" | "fetch", _) => (2, 150.0, 38.0),
+        ("cutscene", _) => (3, 120.0, 40.0),
+        ("setmarker", _) => (3, 140.0, 50.0),
+        ("makemarker", _) => (2, 160.0, 50.0),
+        _ => (4, 60.0, 38.0),
+    }
+}
+
+pub fn toggle(statement: &LStatement, index: usize) -> Option<&'static str> {
+    let current = statement.fields[index].as_str();
+    match (statement.opcode.as_str(), index) {
+        ("query", 0) => Some(if current == "circle" { "rect" } else { "circle" }),
+        ("status" | "playsound", 0) => Some(if current == "true" { "false" } else { "true" }),
+        _ => None,
+    }
 }
 
 pub fn spec(opcode: &str) -> &'static StatementSpec {
@@ -164,7 +247,10 @@ fn field(statement: &LStatement, index: usize, label: &'static str) -> Statement
     let kind = spec(&statement.opcode).fields[index].0;
     let choices = match (statement.opcode.as_str(), index, kind) {
         ("control", 0, _) => LAccess::controls().map(LAccess::name).collect(),
-        ("lookup", 0, _) => vec!["block", "unit", "item", "liquid", "team"],
+        ("lookup", 0, _) => GlobalVars::LOOKABLE_CONTENT.iter().map(|kind| kind.name()).collect(),
+        ("makemarker", 0, _) => vec![
+            "shapeText", "point", "shape", "text", "line", "texture", "quad", "light",
+        ],
         ("setblock", 0, _) => vec!["floor", "ore", "block"],
         ("query", 1, _) => vec!["unit", "building"],
         ("ulocate", 1, _) => vec![
@@ -187,6 +273,14 @@ fn field(statement: &LStatement, index: usize, label: &'static str) -> Statement
         label,
         choices,
         button: statement.opcode == "effect" && index == 0,
+        picker: match (statement.opcode.as_str(), statement.fields[0].as_str(), index) {
+            ("draw", "col", 1) | ("effect", _, 4)
+            | ("setmarker", "color", 2) | ("setmarker", "colori", 3) => Some(FieldPicker::Color),
+            ("draw", "print", 3) | ("setmarker", "textAlign", 2) => Some(FieldPicker::Alignment),
+            ("setmarker", "lineAlign", 2) => Some(FieldPicker::LineAlignment),
+            ("setmarker", "drawLayer", 2) => Some(FieldPicker::Layer),
+            _ => None,
+        },
     }
 }
 
@@ -407,7 +501,14 @@ pub fn choice_label(
     bundle: &Bundle,
     localized: bool,
 ) -> String {
-    if statement.opcode == "effect" && index == 0 {
+    let token = match (statement.opcode.as_str(), index) {
+        ("effect" | "makemarker" | "query", 0) => Some(value),
+        ("playsound", 0) => Some(if value == "true" { "positional" } else { "global" }),
+        ("status", 0) => Some(if value == "true" { "clear" } else { "apply" }),
+        ("draw", 3) | ("setmarker", 2) => value.strip_prefix('@'),
+        _ => None,
+    };
+    if let Some(value) = token {
         return if localized {
             bundle
                 .get(&format!("name.token.{value}"))

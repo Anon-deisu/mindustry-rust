@@ -37,6 +37,9 @@ pub struct ClientControl {
 pub struct GlobalVars {
     pub logic_fx: super::logic_fx::LogicFxRef,
     pub vars: HashMap<String, VarRef>,
+    // The update loop keeps the LVars returned by init, independent of
+    // subsequent removals or replacements in the public symbol table.
+    bound: Rc<HashMap<&'static str, VarRef>>,
     pub entries: Rc<RefCell<Vec<VarEntry>>>,
     pub privileged_names: HashSet<String>,
     pub random: Rc<RefCell<Rand>>,
@@ -179,6 +182,7 @@ impl GlobalVars {
         let mut vars = Self {
             logic_fx: Rc::new(RefCell::new(super::LogicFx::default())),
             vars: HashMap::new(),
+            bound: Default::default(),
             entries: Default::default(),
             privileged_names: HashSet::new(),
             random: Rc::new(RefCell::new(Rand::new(seed))),
@@ -209,6 +213,7 @@ impl GlobalVars {
         ] {
             vars.put_entry(name, GlobalValue::Number(value), false);
         }
+        let mut bound = HashMap::new();
         vars.put_entry_only("sectionMap");
         for name in [
             "@time",
@@ -220,9 +225,9 @@ impl GlobalVars {
             "@mapw",
             "@maph",
         ] {
-            vars.put_entry(name, GlobalValue::Number(0.0), false);
+            bound.insert(name, vars.put_entry(name, GlobalValue::Number(0.0), false));
         }
-        vars.put_object("@wait", None, true);
+        bound.insert("@wait", vars.put_object("@wait", None, true));
         vars.put_entry_only("sectionNetwork");
         for (name, value) in [
             ("@server", GlobalValue::Number(0.0)),
@@ -235,8 +240,9 @@ impl GlobalVars {
             ("@clientMusicPlaying", GlobalValue::Number(0.0)),
             ("@clientCurrentMusic", GlobalValue::Object(None)),
         ] {
-            vars.put_entry(name, value, true);
+            bound.insert(name, vars.put_entry(name, value, true));
         }
+        vars.bound = Rc::new(bound);
         for (name, value) in [
             ("@ctrlProcessor", Self::CTRL_PROCESSOR),
             ("@ctrlPlayer", Self::CTRL_PLAYER),
@@ -332,7 +338,7 @@ impl GlobalVars {
         self.vars.remove(name);
     }
     pub fn wait_var(&self) -> VarRef {
-        self.vars["@wait"].clone()
+        self.bound["@wait"].clone()
     }
     pub fn get(&self, name: &str, privileged: bool) -> Option<VarRef> {
         if !privileged && self.privileged_names.contains(name) {
@@ -353,16 +359,16 @@ impl GlobalVars {
         self.update_time(state.tick, state.wave, state.wavetime, width, height);
         self.update_network(client);
         if let Some(player) = player {
-            self.vars["@clientLocale"].borrow_mut().objval =
+            self.bound["@clientLocale"].borrow_mut().objval =
                 Some(LogicObject::string(&player.locale));
-            self.vars["@clientUnit"].borrow_mut().objval =
+            self.bound["@clientUnit"].borrow_mut().objval =
                 player.unit.clone().map(LogicObject::Unit);
-            self.vars["@clientName"].borrow_mut().objval =
+            self.bound["@clientName"].borrow_mut().objval =
                 player.name.as_deref().map(LogicObject::string);
-            self.vars["@clientTeam"].borrow_mut().numval = f64::from(player.team);
-            self.vars["@clientMobile"].borrow_mut().numval = f64::from(control.mobile);
-            self.vars["@clientMusicPlaying"].borrow_mut().numval = f64::from(control.music_playing);
-            self.vars["@clientCurrentMusic"].borrow_mut().objval =
+            self.bound["@clientTeam"].borrow_mut().numval = f64::from(player.team);
+            self.bound["@clientMobile"].borrow_mut().numval = f64::from(control.mobile);
+            self.bound["@clientMusicPlaying"].borrow_mut().numval = f64::from(control.music_playing);
+            self.bound["@clientCurrentMusic"].borrow_mut().objval =
                 control.current_music.as_deref().map(LogicObject::string);
         }
     }
@@ -377,7 +383,7 @@ impl GlobalVars {
             ("@mapw", width as f64),
             ("@maph", height as f64),
         ] {
-            self.vars[name].borrow_mut().numval = value;
+            self.bound[name].borrow_mut().numval = value;
         }
     }
 
@@ -385,8 +391,8 @@ impl GlobalVars {
     /// `@client`.  Offline sessions have no client connection and therefore
     /// use the same server-side value as a dedicated server.
     pub fn update_network(&mut self, client: bool) {
-        self.vars["@server"].borrow_mut().numval = f64::from(!client);
-        self.vars["@client"].borrow_mut().numval = f64::from(client);
+        self.bound["@server"].borrow_mut().numval = f64::from(!client);
+        self.bound["@client"].borrow_mut().numval = f64::from(client);
     }
     pub fn lookup_content(&self, kind: u8, id: i32) -> Option<LogicObject> {
         if kind == ContentType::Team as u8 {

@@ -588,7 +588,16 @@ def bullet_expression(raw):
         match=re.fullmatch(r'((?:\w+\s*=\s*)+)(.*)',statement,re.S)
         if not match:raise ValueError(statement)
         value=match[2]
-        for name in re.findall(r'(\w+)\s*=',match[1]):
+        names = re.findall(r'(\w+)\s*=', match[1])
+        if len(names) > 1 and all(name in ('fragBullet', 'intervalBullet', 'lightningType') for name in names):
+            # A chained assignment constructs one child and shares its content ID.
+            assignments = ' '.join('bullet.' + snake(name) + ' = value;' for name in reversed(names))
+            lines.append('{ let value = Some(' + bullet_expression(value) + '); '
+                         'let BulletDefinition::' + variant + '(bullet) = '
+                         '&mut combat.bullet_types[bullet_id as usize] else { unreachable!() }; '
+                         + assignments + ' }')
+            continue
+        for name in names:
             field=snake(name)
             if field not in available:
                 if field not in turret_outer_fields:raise ValueError(statement)

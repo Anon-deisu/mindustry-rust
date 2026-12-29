@@ -72,6 +72,7 @@ pub enum LInstruction {
         kind: super::MessageType,
         duration: VarRef,
         success: VarRef,
+        wait: bool,
     },
     Cutscene {
         action: super::CutsceneAction,
@@ -754,11 +755,12 @@ impl LExecutor {
                 kind,
                 duration,
                 success,
+                wait,
             } => {
                 success.borrow_mut().setnum(1.0);
                 let busy = host.flush_message(kind, duration.borrow().numf(), &self.text_buffer)?;
                 if busy {
-                    if success.borrow().name == "@wait" {
+                    if wait {
                         self.counter.borrow_mut().numval -= 1.0;
                         self.yield_now = true;
                     } else {

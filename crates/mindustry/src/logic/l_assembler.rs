@@ -43,6 +43,7 @@ pub struct LAssembler {
     pub random: Rc<RefCell<Rand>>,
     names: HashMap<String, usize>,
     globals: HashMap<String, VarRef>,
+    wait_var: VarRef,
 }
 impl LAssembler {
     /// Mod parsers receive the complete token list, including the opcode.
@@ -64,6 +65,16 @@ impl LAssembler {
     }
 
     pub fn new(privileged: bool, globals: &GlobalVars) -> Self {
+        let mut symbols = globals.vars.clone();
+        if !privileged {
+            for name in &globals.privileged_names {
+                if let Some(null) = globals.get(name, false) {
+                    symbols.insert(name.clone(), null);
+                } else {
+                    symbols.remove(name);
+                }
+            }
+        }
         let mut out = Self {
             logic_fx: globals.logic_fx.clone(),
             privileged,
@@ -71,11 +82,8 @@ impl LAssembler {
             instructions: Vec::new(),
             random: globals.random.clone(),
             names: HashMap::new(),
-            globals: globals
-                .vars
-                .keys()
-                .map(|k| (k.clone(), globals.get(k, privileged).unwrap()))
-                .collect(),
+            globals: symbols,
+            wait_var: globals.wait_var(),
         };
         out.put_var("@counter").borrow_mut().isobj = false;
         out.put_object("@unit", None);
@@ -256,11 +264,16 @@ impl LAssembler {
                 aim_x: self.var(&f[11]),
                 aim_y: self.var(&f[12]),
             },
-            "message" => LInstruction::Message {
-                kind: super::MessageType::from_name(&f[0]).unwrap(),
-                duration: self.var(&f[1]),
-                success: self.var(&f[2]),
-            },
+            "message" => {
+                let duration = self.var(&f[1]);
+                let success = self.var(&f[2]);
+                LInstruction::Message {
+                    kind: super::MessageType::from_name(&f[0]).unwrap(),
+                    duration,
+                    wait: Rc::ptr_eq(&success, &self.wait_var),
+                    success,
+                }
+            }
             "cutscene" => LInstruction::Cutscene {
                 action: super::CutsceneAction::from_name(&f[0]).unwrap(),
                 params: std::array::from_fn(|index| self.var(&f[index + 1])),

@@ -228,18 +228,17 @@ impl LogicBuild {
     }
     pub(super) fn find_link_name_in(links: &[LogicLink], block: &Block) -> String {
         let name = LogicBlock::link_name(block);
-        let taken: HashSet<i32> = links
-            .iter()
-            .filter_map(|link| {
-                link.name
-                    .strip_prefix(name)
-                    .and_then(|number| number.parse().ok())
-            })
-            .collect();
-        let mut id = 1;
-        while taken.contains(&id) {
-            id += 1;
+        let max = links.len() + 1;
+        let mut taken = vec![false; max + 1];
+        for link in links {
+            if let Some(suffix) = link.name.strip_prefix(name) {
+                let index = crate::arc::util::strings::parse_int(suffix, 0);
+                if index > 0 && index as usize <= max {
+                    taken[index as usize] = true;
+                }
+            }
         }
+        let id = (1..=max).find(|&i| !taken[i]).unwrap();
         format!("{name}{id}")
     }
     pub fn update_code(
@@ -448,6 +447,18 @@ impl LogicBuild {
             var.borrow_mut().numval = self.executor.links.len() as f64;
         }
     }
+    fn optional_link(&self, name: &str) -> Option<BuildingRef> {
+        if !name.as_bytes().last().is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        // LogicBuild's name -> index map is written in link order. A later
+        // invalid link with the same name still shadows the earlier target.
+        self.links
+            .iter()
+            .rfind(|link| link.name == name)
+            .filter(|link| link.valid)
+            .and_then(|link| link.last_build.clone())
+    }
     pub fn read(&self, position: &LVar, output: &mut LVar) {
         if let Some(LogicObject::String(name)) = position.obj() {
             let name = String::from_utf16_lossy(name);
@@ -456,13 +467,7 @@ impl LogicBuild {
                     output.set(&var.borrow());
                 }
             } else {
-                output.setobj(
-                    self.links
-                        .iter()
-                        .find(|link| link.name == name && link.valid)
-                        .and_then(|link| link.last_build.clone())
-                        .map(LogicObject::Building),
-                );
+                output.setobj(self.optional_link(&name).map(LogicObject::Building));
             }
         } else {
             let index = position.numi();
@@ -646,7 +651,7 @@ impl LogicBuild {
                     .name
                     .starts_with(LogicBlock::link_name(block))
                 {
-                    self.links[index].name = self.find_link_name(block);
+                    self.links[index].name = Self::find_link_name_in(&self.links[..index], block);
                 }
             }
         }

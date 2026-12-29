@@ -17284,10 +17284,21 @@ impl Blocks {
 }
 fn initialize(block: &mut Block, items: &[Item], liquids: &[Liquid]) {
     block.requirements.sort_by_key(|stack| stack.item);
-    // Sorter's installed Item configuration is an UnlockableContent handler.
-    // Other definitions that already declare logic_configurable retain it.
-    let item_configuration = block.subclass.as_deref() == Some("Sorter");
-    block.initialize_content(items, liquids, item_configuration);
+    // Block.init: Item and Liquid handlers accept UnlockableContent. Factories,
+    // cargo, payloads and campaign blocks supply this flag during deferred init.
+    let unlockable_configuration = matches!(
+        block.subclass.as_deref(),
+        Some(
+            "Sorter"
+                | "DuctRouter"
+                | "StackRouter"
+                | "DirectionalUnloader"
+                | "Unloader"
+                | "ItemSource"
+                | "LiquidSource"
+        )
+    );
+    block.initialize_content(items, liquids, unlockable_configuration);
 }
 impl Blocks {
     /// Registers concrete turret ammunition in the same combat definition store used by units.
@@ -27692,164 +27703,8 @@ impl Blocks {
                     else {
                         unreachable!()
                     };
-                    bullet.frag_bullet = value;
-                }
-                {
-                    let value = Some({
-                        let bullet_id =
-                            combat.allocate_definition((BasicBulletType::new(3.0, 35.0)).into());
-                        {
-                            let value = 9.0;
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.width = value;
-                        }
-                        {
-                            let value = 5.0;
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.hit_size = value;
-                        }
-                        {
-                            let value = 15.0;
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.height = value;
-                        }
-                        {
-                            let value = 3;
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.pierce_cap = value;
-                        }
-                        {
-                            let value = 28.0;
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.lifetime = value;
-                        }
-                        {
-                            let value = true;
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.pierce_building = value;
-                        }
-                        {
-                            let value = Pal::SURGE;
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.hit_color = value;
-                        }
-                        {
-                            let value = Pal::SURGE;
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.back_color = value;
-                        }
-                        {
-                            let value = Pal::SURGE;
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.trail_color = value;
-                        }
-                        {
-                            let value = Color::WHITE;
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.front_color = value;
-                        }
-                        {
-                            let value = 2.1;
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.trail_width = value;
-                        }
-                        {
-                            let value = 5;
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.trail_length = value;
-                        }
-                        {
-                            let value = "block-effect-cc1f6602ac9534b1".into();
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.hit_effect = value;
-                        }
-                        {
-                            let value = "block-effect-cc1f6602ac9534b1".into();
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.despawn_effect = value;
-                        }
-                        {
-                            let value = 0.3;
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.building_damage_multiplier = value;
-                        }
-                        {
-                            let value = 0.1;
-                            let BulletDefinition::Basic(bullet) =
-                                &mut combat.bullet_types[bullet_id as usize]
-                            else {
-                                unreachable!()
-                            };
-                            bullet.homing_power = value;
-                        }
-                        bullet_id
-                    });
-                    let BulletDefinition::Basic(bullet) =
-                        &mut combat.bullet_types[bullet_id as usize]
-                    else {
-                        unreachable!()
-                    };
                     bullet.interval_bullet = value;
+                    bullet.frag_bullet = value;
                 }
                 {
                     let value = 3.0;

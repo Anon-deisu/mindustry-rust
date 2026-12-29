@@ -1,6 +1,8 @@
 // Source: core/src/mindustry/logic/LCanvas.java
+// Source: core/src/mindustry/logic/LStatement.java
+// Source: core/src/mindustry/logic/LStatements.java
 // Source: Arc/arc-core/src/arc/scene/ui/TextField.java
-use super::statement_editor::{self, StatementField};
+use super::statement_editor::{self, FieldPicker, StatementField};
 use crate::{
     arc::{
         math::geom::{Intersector, Vec2},
@@ -17,7 +19,7 @@ use crate::{
         fonts::icon_code,
     },
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 pub const MAX_INSTRUCTIONS: usize = 1000;
 
@@ -35,7 +37,7 @@ pub struct StatementElem {
 pub enum CanvasAction {
     AddAt(usize),
     SelectEffect(StatementId),
-    EffectColor(StatementId),
+    Color(StatementId, usize),
     TextField(Vec<TextFieldCommand>),
     TextError(String),
 }
@@ -47,7 +49,7 @@ enum Hit {
     Copy(StatementId),
     Delete(StatementId),
     Field(StatementId, usize),
-    EffectColor(StatementId),
+    Picker(StatementId, usize),
     Jump(StatementId),
     Choice(usize),
 }
@@ -55,8 +57,47 @@ enum Hit {
 struct Selection {
     statement: StatementId,
     field: usize,
-    values: Vec<&'static str>,
+    values: Vec<Choice>,
+    columns: usize,
+    cell: [f32; 2],
+    center: [f32; 2],
     scroll: f32,
+}
+struct Choice {
+    value: String,
+    label: Option<String>,
+}
+impl Choice {
+    fn token(value: &str) -> Self {
+        Self { value: value.into(), label: None }
+    }
+}
+impl Selection {
+    fn height(&self, scale: f32) -> f32 {
+        (self.values.len().div_ceil(self.columns) as f32 * self.cell[1] + 8.0) * scale
+    }
+    fn pane(&self, screen: [f32; 2], scale: f32) -> Bounds {
+        let columns = self.columns.min(self.values.len());
+        let width = ((columns as f32 * self.cell[0] + 8.0) * scale).min(screen[0]);
+        let height = self.height(scale).min(screen[1]);
+        Bounds::new(
+            (self.center[0] - width / 2.0).clamp(0.0, screen[0] - width),
+            (self.center[1] - height / 2.0).clamp(0.0, screen[1] - height),
+            width,
+            height,
+        )
+    }
+    fn choice_bounds(&self, pane: Bounds, index: usize, scale: f32) -> Bounds {
+        let columns = self.columns.min(self.values.len());
+        let width = (pane.width - 8.0 * scale) / columns as f32;
+        let height = self.cell[1] * scale;
+        Bounds::new(
+            pane.x + 4.0 * scale + (index % columns) as f32 * width,
+            pane.y + pane.height - 4.0 * scale + self.scroll - (index / columns + 1) as f32 * height,
+            width,
+            height,
+        )
+    }
 }
 struct Drag {
     statement: StatementId,
@@ -83,6 +124,7 @@ pub struct LCanvas {
     dragging: Option<Drag>,
     connecting: Option<StatementId>,
     editors: BTreeMap<(StatementId, usize), TextField>,
+    status_names: HashSet<String>,
     text_style: TextFieldStyle,
 }
 impl Default for LCanvas {
@@ -106,6 +148,7 @@ impl Default for LCanvas {
             dragging: None,
             connecting: None,
             editors: BTreeMap::new(),
+            status_names: HashSet::new(),
             text_style: TextFieldStyle::default(),
         }
     }
@@ -160,7 +203,7 @@ impl LCanvas {
                 }
                 let key = (id, field.index);
                 let mut bounds = self.field_bounds(card, position);
-                if self.statement(id).statement.opcode == "effect" && field.index == 4 {
+                if field.picker.is_some() {
                     bounds.width -= 40.0 * self.scale;
                 }
                 let value = self.statement(id).statement.fields[field.index].clone();
@@ -273,12 +316,16 @@ impl LCanvas {
         );
         id
     }
-    pub fn copy(&mut self, id: StatementId) -> StatementId {
+    pub fn copy(&mut self, id: StatementId) -> Result<StatementId, ParseError> {
         let index = self.index(id);
-        let source = self.statements[index].clone();
-        let copy = self.add_at(index + 1, source.statement);
-        self.statement_mut(copy).destination = source.destination;
-        copy
+        let source = &self.statements[index];
+        let destination = source.destination;
+        let mut parser = LParser::new(&source.statement.write(), true);
+        parser.status_names = self.status_names.clone();
+        let statement = parser.parse()?.remove(0);
+        let copy = self.add_at(index + 1, statement);
+        self.statement_mut(copy).destination = destination;
+        Ok(copy)
     }
     pub fn remove(&mut self, id: StatementId) {
         self.statements.remove(self.index(id));
@@ -332,6 +379,7 @@ impl LCanvas {
         self.load_parser(LParser::new(text, self.privileged))
     }
     pub fn load_parser(&mut self, parser: LParser) -> Result<(), ParseError> {
+        self.status_names = parser.status_names.clone();
         let mut parsed = parser.parse()?;
         parsed.truncate(MAX_INSTRUCTIONS);
         self.clear_statements();
@@ -455,7 +503,7 @@ impl LCanvas {
             38.0 * self.scale,
         )
     }
-    fn effect_color_button(&self, bounds: Bounds) -> Bounds {
+    fn picker_button(&self, bounds: Bounds) -> Bounds {
         Bounds::new(
             bounds.x + bounds.width - 40.0 * self.scale,
             bounds.y,
@@ -463,30 +511,61 @@ impl LCanvas {
             bounds.height,
         )
     }
-    fn selection_pane(&self) -> Bounds {
-        Bounds::new(
-            self.screen[0] / 2.0 - 240.0 * self.scale,
-            self.screen[1] * 0.1,
-            480.0 * self.scale,
-            self.screen[1] * 0.8,
-        )
+    fn show_select(
+        &mut self,
+        id: StatementId,
+        field: usize,
+        values: Vec<Choice>,
+        (columns, width, height): (usize, f32, f32),
+    ) {
+        let card = self.cards().into_iter().find(|(other, _)| *other == id).unwrap().1;
+        let fields = self.fields(&self.statement(id).statement);
+        let position = fields.iter().position(|f| f.index == field).unwrap();
+        let mut button = self.field_bounds(card, position);
+        if fields[position].picker.is_some() {
+            button = self.picker_button(button);
+        }
+        self.selection = Some(Selection {
+            statement: id,
+            field,
+            values,
+            columns,
+            cell: [width, height],
+            center: [button.x + button.width / 2.0, button.y + button.height / 2.0],
+            scroll: 0.0,
+        });
     }
-    fn choice_bounds(&self, index: usize) -> Bounds {
-        let pane = self.selection_pane();
-        Bounds::new(
-            pane.x + (index % 3) as f32 * 160.0 * self.scale,
-            pane.y + pane.height + self.selection.as_ref().unwrap().scroll
-                - (index / 3 + 1) as f32 * 44.0 * self.scale,
-            160.0 * self.scale,
-            44.0 * self.scale,
-        )
+    fn show_picker(&mut self, id: StatementId, field: usize) -> Option<CanvasAction> {
+        let picker = self.fields(&self.statement(id).statement)
+            .into_iter().find(|f| f.index == field).unwrap().picker.unwrap();
+        match picker {
+            FieldPicker::Color => return Some(CanvasAction::Color(id, field)),
+            FieldPicker::Alignment | FieldPicker::LineAlignment => {
+                let names = &statement_editor::ALIGNMENTS;
+                let names = if picker == FieldPicker::LineAlignment { &names[3..6] } else { &names[..] };
+                let values = names.iter().map(|name| Choice::token(name)).collect();
+                self.show_select(id, field, values, (3, 150.0, 40.0));
+            }
+            FieldPicker::Layer => {
+                let values = statement_editor::DRAW_LAYERS.iter().map(|(name, layer)| {
+                    let value = format!("{layer:?}");
+                    Choice {
+                        label: Some(format!("{name} = {value}")),
+                        value,
+                    }
+                }).collect();
+                self.show_select(id, field, values, (1, 240.0, 40.0));
+            }
+        }
+        None
     }
     fn hit(&self) -> Option<Hit> {
         let has = |bounds: Bounds| bounds.contains(self.pointer[0], self.pointer[1]);
         if let Some(selection) = &self.selection {
-            if has(self.selection_pane()) {
+            let pane = selection.pane(self.screen, self.scale);
+            if has(pane) {
                 for index in 0..selection.values.len() {
-                    if has(self.choice_bounds(index)) {
+                    if has(selection.choice_bounds(pane, index, self.scale)) {
                         return Some(Hit::Choice(index));
                     }
                 }
@@ -515,11 +594,8 @@ impl LCanvas {
             }
             for (position, field) in self.fields(&element.statement).iter().enumerate() {
                 let bounds = self.field_bounds(card, position);
-                if element.statement.opcode == "effect"
-                    && field.index == 4
-                    && has(self.effect_color_button(bounds))
-                {
-                    return Some(Hit::EffectColor(id));
+                if field.picker.is_some() && has(self.picker_button(bounds)) {
+                    return Some(Hit::Picker(id, field.index));
                 }
                 if has(bounds) {
                     return Some(Hit::Field(id, field.index));
@@ -623,8 +699,10 @@ impl LCanvas {
                 }
             }
             UiInput::PointerMiddleDown => {
-                if let Some(Hit::Header(id)) = self.hit() {
-                    self.copy(id);
+                if self.can_add() && let Some(Hit::Header(id)) = self.hit()
+                    && let Err(error) = self.copy(id)
+                {
+                    return Some(CanvasAction::TextError(error.to_string()));
                 }
             }
             UiInput::PointerUp => {
@@ -646,15 +724,21 @@ impl LCanvas {
                 let pressed = self.pressed.take();
                 if pressed == hit {
                     match pressed {
-                        Some(Hit::EffectColor(id)) => return Some(CanvasAction::EffectColor(id)),
+                        Some(Hit::Picker(id, field)) => return self.show_picker(id, field),
                         Some(Hit::Delete(id)) => self.remove(id),
                         Some(Hit::Copy(id)) => {
-                            self.copy(id);
+                            if let Err(error) = self.copy(id) {
+                                return Some(CanvasAction::TextError(error.to_string()));
+                            }
                         }
                         Some(Hit::Add(id)) => return Some(CanvasAction::AddAt(self.index(id) + 1)),
                         Some(Hit::Field(id, field)) => {
                             if self.statement(id).statement.opcode == "effect" && field == 0 {
                                 return Some(CanvasAction::SelectEffect(id));
+                            }
+                            if let Some(value) = statement_editor::toggle(&self.statement(id).statement, field) {
+                                self.choose(id, field, value);
+                                return None;
                             }
                             let mut descriptor = self
                                 .fields(&self.statement(id).statement)
@@ -669,12 +753,9 @@ impl LCanvas {
                                 });
                             }
                             if !descriptor.choices.is_empty() {
-                                self.selection = Some(Selection {
-                                    statement: id,
-                                    field,
-                                    values: descriptor.choices,
-                                    scroll: 0.0,
-                                });
+                                let grid = statement_editor::choice_grid(&self.statement(id).statement, field);
+                                let values = descriptor.choices.into_iter().map(Choice::token).collect();
+                                self.show_select(id, field, values, grid);
                             }
                         }
                         Some(Hit::Choice(index)) => {
@@ -682,7 +763,7 @@ impl LCanvas {
                             self.choose(
                                 selection.statement,
                                 selection.field,
-                                selection.values[index],
+                                &selection.values[index].value,
                             );
                         }
                         _ => {}
@@ -712,9 +793,9 @@ impl LCanvas {
             | UiInput::PointerRightUp => {}
             UiInput::KeyEscape => self.clear_interaction(),
             UiInput::Scroll { amount } => {
-                let pane = self.selection_pane();
                 if let Some(selection) = &mut self.selection {
-                    let height = selection.values.len().div_ceil(3) as f32 * 44.0 * self.scale;
+                    let pane = selection.pane(self.screen, self.scale);
+                    let height = selection.height(self.scale);
                     selection.scroll = (selection.scroll + amount * 40.0 * self.scale)
                         .clamp(0.0, (height - pane.height).max(0.0));
                 } else {
@@ -903,25 +984,37 @@ impl LCanvas {
         }
         list.pop_clip();
         if let Some(selection) = &self.selection {
-            list.color = crate::ui::element::rgba(0x00000099);
-            list.rect(0.0, 0.0, self.screen[0], self.screen[1]);
-            let pane = self.selection_pane();
+            let pane = selection.pane(self.screen, self.scale);
             list.color = WHITE;
             list.nine_patch("pane-solid", pane.rect(), self.scale);
             list.push_clip(pane.rect());
-            for (index, value) in selection.values.iter().enumerate() {
-                let b = self.choice_bounds(index);
-                let current =
-                    &self.statement(selection.statement).statement.fields[selection.field];
-                list.color = if current == value { Pal::ACCENT } else { WHITE };
-                list.text(
+            let statement = &self.statement(selection.statement).statement;
+            let current = &statement.fields[selection.field];
+            let hover = self.hit();
+            for (index, choice) in selection.values.iter().enumerate() {
+                let b = selection.choice_bounds(pane, index, self.scale);
+                let state = if self.pressed == Some(Hit::Choice(index)) {
+                    "down"
+                } else if choice.label.is_none() && current == &choice.value {
+                    "checked"
+                } else if hover == Some(Hit::Choice(index)) {
+                    "over"
+                } else {
+                    "up"
+                };
+                styles.get("logicTogglet").drawable(state).unwrap().draw(list, b, self.scale, 1.0);
+                let label = choice.label.clone().unwrap_or_else(|| {
                     statement_editor::choice_label(
-                        &self.statement(selection.statement).statement,
+                        statement,
                         selection.field,
-                        value,
+                        &choice.value,
                         bundle,
                         self.localized,
-                    ),
+                    )
+                });
+                list.color = WHITE;
+                list.text(
+                    label,
                     [b.x + b.width / 2.0, b.y + b.height / 2.0],
                     self.scale,
                     0.0,
@@ -962,8 +1055,8 @@ impl LCanvas {
         if !field.button && field.choices.is_empty() {
             let editor = self.editors.get_mut(&(element.id, field.index)).unwrap();
             editor.draw(list, metrics, 1.0);
-            if element.statement.opcode == "effect" && field.index == 4 {
-                let button = self.effect_color_button(bounds);
+            if field.picker.is_some() {
+                let button = self.picker_button(bounds);
                 styles
                     .get("logict")
                     .drawable("up")
