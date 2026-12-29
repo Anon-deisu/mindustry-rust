@@ -8,6 +8,13 @@ def assetsDir = file(providers.gradleProperty('mindustryAssets').getOrElse('../.
 def abis = providers.gradleProperty('mindustryAbis')
     .getOrElse('arm64-v8a,armeabi-v7a,x86_64,x86').split(',') as List
 
+// Android's Platform also exposes a Rhino Context to compiled Java mods.
+// Keep the shared JDK-only ABI independent of the Android class path.
+def modAbi = tasks.register('copyAndroidModAbi', Sync) {
+    from('../native/jvm-host/abi') { exclude 'mindustry/core/Platform.java' }
+    into(layout.buildDirectory.dir('generated/mod-abi'))
+}
+
 android {
     namespace = 'mindustry.android'
     compileSdk = 36
@@ -25,7 +32,7 @@ android {
     }
     sourceSets {
         main {
-            java.srcDir('../native/jvm-host/abi')
+            java.srcDir(layout.buildDirectory.dir('generated/mod-abi'))
             res.srcDirs = ['../../reference/Mindustry/android/res']
             assets.srcDirs = [assetsDir]
         }
@@ -37,6 +44,13 @@ android {
             proguardFiles('consumer-rules.pro')
         }
     }
+}
+
+tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn modAbi }
+
+dependencies {
+    implementation 'com.github.Anuken:rhino:32395f942976a6d1d21ec9877664554cd5762306'
+    implementation 'com.jakewharton.android.repackaged:dalvik-dx:9.0.0_r3'
 }
 
 // GLSurfaceView owns EGL. Package the same Rust client as the desktop binary,

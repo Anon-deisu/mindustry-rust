@@ -5,4 +5,14 @@ pluginManagement {
         gradlePluginPortal()
     }
 }
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven {
+            url = uri("https://jitpack.io")
+            content { includeModule("com.github.Anuken", "rhino") }
+        }
+    }
+}
 rootProject.name = "Mindustry"

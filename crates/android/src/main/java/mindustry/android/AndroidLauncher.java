@@ -97,6 +97,7 @@ public final class AndroidLauncher extends Activity
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        AndroidRhinoContext.bind(this);
         launchUri = takeIntentData(getIntent());
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);

@@ -34,3 +34,11 @@ the client extracts APK assets to private, non-backed-up storage so the
 shared file tree can open real paths. Game data uses the external app
 directory. Document imports and exports are streamed through the system
 content resolver; exports are copied only after the game finishes writing.
+
+Compiled Java mods can use `Vars.platform.loadJar` and
+`Vars.platform.getScriptContext()`. Gradle packages Anuken's Rhino and the
+repackaged Android dx library for this Java API. The Rust JNI host translates
+generated classes, merges DEX files and loads them through ART. API 26+ uses
+an in-memory DEX; older versions use the application's cache directories.
+The game's own script runtime remains Boa. The shared desktop/server Java ABI
+does not require Rhino or an Android SDK.

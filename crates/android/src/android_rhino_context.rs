@@ -18,7 +18,7 @@ pub trait AndroidDexHost {
         dex: &Path,
         code_cache: &Path,
     ) -> io::Result<Self::Class>;
-    fn find_loaded_class(&mut self, name: &str) -> Option<Self::Class>;
+    fn find_loaded_class(&mut self, name: &str) -> io::Result<Option<Self::Class>>;
     fn parent_load_class(&mut self, name: &str) -> io::Result<Self::Class>;
 }
 pub enum DexStorage {
@@ -77,7 +77,7 @@ impl<H: AndroidDexHost> AndroidClassLoader<H> {
         }
     }
     pub fn load_class(&mut self, name: &str) -> io::Result<H::Class> {
-        if let Some(class) = self.host.find_loaded_class(name) {
+        if let Some(class) = self.host.find_loaded_class(name)? {
             return Ok(class);
         }
         if let Some(dex) = self.previous()? {

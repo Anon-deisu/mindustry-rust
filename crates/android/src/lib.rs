@@ -8,4 +8,6 @@ mod android_launcher;
 #[cfg(target_os = "android")]
 mod jni_host;
 #[cfg(target_os = "android")]
+mod jni_rhino;
+#[cfg(target_os = "android")]
 mod jni_runtime;

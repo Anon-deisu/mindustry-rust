@@ -314,7 +314,8 @@ fn register(env: &mut JNIEnv) -> JniResult<()> {
             ),
             method!("nativePermissions", "(I[I)V", permissions),
         ],
-    )
+    )?;
+    crate::jni_rhino::register(env)
 }
 
 /// JNI_OnLoad runs in the application's class loader, before Activity.onCreate.

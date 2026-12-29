@@ -43,7 +43,7 @@ pub(crate) fn optional_string(
     (!value.is_null()).then(|| string(env, value)).transpose()
 }
 
-fn directory(env: &mut JNIEnv, file: JObject) -> JniResult<PathBuf> {
+pub(crate) fn directory(env: &mut JNIEnv, file: JObject) -> JniResult<PathBuf> {
     let path = env
         .call_method(file, "getAbsolutePath", "()Ljava/lang/String;", &[])?
         .l()?;
