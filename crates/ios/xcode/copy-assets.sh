@@ -15,3 +15,4 @@ done
 # Assets.car. The original launch storyboard looks up "Logo" at the app root.
 /usr/bin/ditto "$assets" "$bundle/assets"
 /bin/cp "$assets/sprites/logo.png" "$bundle/Logo.png"
+/bin/cp "$SRCROOT/../../../reference/Mindustry/ios/data/Assets.xcassets/AppIcon.appiconset/icon-72.png" "$bundle/icon-72.png"

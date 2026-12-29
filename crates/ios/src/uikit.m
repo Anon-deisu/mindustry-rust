@@ -6,17 +6,20 @@
 #define GLES_SILENCE_DEPRECATION
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
-#import <OpenGLES/ES2/gl.h>
+#import <OpenGLES/ES3/gl.h>
 #import <GLKit/GLKit.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <pwd.h>
+#include <unistd.h>
 #include <sys/utsname.h>
+#include <dlfcn.h>
 
 typedef enum : int32_t { MIConnect, MIDraw, MIResignActive, MIBecomeActive, MITerminate } MITick;
 typedef enum : int32_t { MIBegan, MIMoved, MIEnded, MICancelled } MIPhase;
 typedef enum : int32_t {
-    MIKeyDown, MIKeyUp, MIText, MIImport, MISelected, MICancel, MIExport
+    MIKeyDown, MIKeyUp, MIText, MIImport, MISelected, MICancel, MITextInputResult
 } MIMessage;
 typedef struct {
     uintptr_t identity;
@@ -24,7 +27,7 @@ typedef struct {
     int32_t drawableHeight;
     MIPhase phase;
 } MITouch;
-typedef struct { int32_t width, height, safeInsets[4]; bool gl30; } MIDrawable;
+typedef struct { int32_t width, height, safeInsets[4]; uint32_t framebuffer; } MIDrawable;
 typedef struct {
     const void *context;
     bool (*tick)(const void *, MITick, double, MIDrawable);
@@ -52,6 +55,79 @@ static UIInterfaceOrientationMask orientations = UIInterfaceOrientationMaskAll;
 @end
 
 static __weak MIScene *currentScene;
+
+// Source: Arc/backends/backend-robovm/src/arc/backend/robovm/IOSInput.java
+@interface MIMultilineInput : UIViewController <UIAdaptivePresentationControllerDelegate>
+@property(nonatomic, strong) UILabel *titleLabel;
+@property(nonatomic, strong) UILabel *messageLabel;
+@property(nonatomic, strong) UITextView *input;
+@property(nonatomic, strong) UIButton *cancelButton;
+@property(nonatomic, strong) UIButton *okButton;
+@property(nonatomic) CGFloat overlap;
+@end
+
+@implementation MIMultilineInput
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.whiteColor;
+    self.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    [self.view addSubview:self.titleLabel];
+    if (self.messageLabel) [self.view addSubview:self.messageLabel];
+    self.input.layer.borderWidth = 1;
+    self.input.layer.borderColor = UIColor.lightGrayColor.CGColor;
+    [self.view addSubview:self.input];
+    self.cancelButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.okButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.cancelButton setTitle:@"Cancel" forState:UIControlStateNormal];
+    [self.okButton setTitle:@"Ok" forState:UIControlStateNormal];
+    for (UIButton *button in @[self.cancelButton, self.okButton]) {
+        [button addTarget:self action:@selector(complete:) forControlEvents:UIControlEventTouchUpInside];
+        [self.view addSubview:button];
+    }
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboard:)
+        name:UIKeyboardWillChangeFrameNotification object:nil];
+}
+- (void)keyboard:(NSNotification *)change {
+    CGRect frame = [change.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    CGRect local = [self.view convertRect:frame fromView:nil];
+    self.overlap = MAX(0, self.view.bounds.size.height - local.origin.y);
+    [self.view setNeedsLayout];
+    [UIView animateWithDuration:[change.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue]
+        animations:^{ [self.view layoutIfNeeded]; }];
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGSize size = self.view.bounds.size;
+    CGFloat pad = 16, y = pad, height = 44;
+    self.titleLabel.frame = CGRectMake(pad, y, size.width - pad * 2, 22);
+    y += 26;
+    if (self.messageLabel) {
+        self.messageLabel.frame = CGRectMake(pad, y, size.width - pad * 2, 20);
+        y += 24;
+    }
+    CGFloat buttonY = size.height - height - pad - MAX(self.overlap, self.view.safeAreaInsets.bottom);
+    self.input.frame = CGRectMake(pad, y, size.width - pad * 2, MAX(buttonY - y - pad, 60));
+    CGFloat width = (size.width - pad * 3) / 2;
+    self.cancelButton.frame = CGRectMake(pad, buttonY, width, height);
+    self.okButton.frame = CGRectMake(pad * 2 + width, buttonY, width, height);
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+- (void)complete:(UIButton *)button {
+    NSString *text = button == self.okButton ? self.input.text : nil;
+    [self dismissViewControllerAnimated:YES completion:nil];
+    client.message(client.context, MITextInputResult, 0, text.UTF8String);
+}
+- (UIModalPresentationStyle)adaptivePresentationStyleForPresentationController:(UIPresentationController *)controller
+    traitCollection:(UITraitCollection *)traits {
+    return UIModalPresentationNone;
+}
+- (void)presentationControllerDidDismiss:(UIPresentationController *)controller {
+    client.message(client.context, MITextInputResult, 0, NULL);
+}
+@end
 
 @implementation MIGameView
 - (void)sendTouches:(NSSet<UITouch *> *)touches phase:(MIPhase)phase {
@@ -121,12 +197,17 @@ static __weak MIScene *currentScene;
         UIKey *key = press.key;
         if (!key) continue;
         client.message(client.context, MIKeyUp, (int32_t)key.keyCode, NULL);
-        if (!self.view.isFirstResponder) {
+        // UIKeyInput handles text, Return and Backspace while editing. These
+        // controls have no UIKeyInput callback and still arrive as HID keys.
+        if (!self.view.isFirstResponder || key.keyCode == UIKeyboardHIDUsageKeyboardDeleteForward
+                || key.keyCode == UIKeyboardHIDUsageKeyboardTab) {
             NSString *text = key.characters;
             switch (key.keyCode) {
                 case UIKeyboardHIDUsageKeyboardDeleteOrBackspace: text = @"\b"; break;
                 case UIKeyboardHIDUsageKeyboardDeleteForward: text = @"\x7f"; break;
-                case UIKeyboardHIDUsageKeyboardReturnOrEnter: text = @"\r"; break;
+                case UIKeyboardHIDUsageKeyboardReturnOrEnter:
+                case UIKeyboardHIDUsageKeypadEnter: text = @"\r"; break;
+                case UIKeyboardHIDUsageKeyboardTab: text = @"\t"; break;
                 default: break;
             }
             if (text.length == 1) client.message(client.context, MIText, 0, text.UTF8String);
@@ -145,11 +226,13 @@ static __weak MIScene *currentScene;
 static MIDrawable drawable(GLKView *view) {
     UIEdgeInsets insets = view.safeAreaInsets;
     CGFloat scale = view.contentScaleFactor;
+    GLint framebuffer;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
     return (MIDrawable){
         (int32_t)view.drawableWidth, (int32_t)view.drawableHeight,
         {(int32_t)(insets.left * scale), (int32_t)(insets.right * scale),
          (int32_t)(insets.top * scale), (int32_t)(insets.bottom * scale)},
-        [view.context API] == kEAGLRenderingAPIOpenGLES3
+        (uint32_t)framebuffer
     };
 }
 
@@ -203,7 +286,6 @@ static void importDocument(NSURL *url) {
     currentScene = self;
     self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
     EAGLContext *context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES3];
-    if (!context) context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
     [EAGLContext setCurrentContext:context];
     self.game = [[MIGameView alloc] initWithFrame:self.window.bounds context:context];
     self.game.delegate = self;
@@ -293,7 +375,8 @@ static void importDocument(NSURL *url) {
     NSString *library = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES).firstObject;
     directories = @[[NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"assets"],
         NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject,
-        [library stringByAppendingPathComponent:@"local"]];
+        [library stringByAppendingPathComponent:@"local"],
+        NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject];
     return YES;
 }
 - (UISceneConfiguration *)application:(UIApplication *)application
@@ -316,8 +399,14 @@ static void importDocument(NSURL *url) {
 }
 @end
 
+extern void mindustry_ios_exception(const char *message, const char *trace);
+
 static void uncaughtException(NSException *exception) {
-    NSLog(@"%@\n%@", exception, exception.callStackSymbols);
+    NSString *message = exception.description;
+    NSString *trace = [NSString stringWithFormat:@"%@\n%@", message,
+        [exception.callStackSymbols componentsJoinedByString:@"\n"]];
+    mindustry_ios_exception(message.UTF8String, trace.UTF8String);
+    NSLog(@"%@", trace);
 }
 
 int32_t mi_application_main(int32_t argc, char **argv, MIDelegate delegate) {
@@ -335,6 +424,32 @@ void mi_log_crash(const char *message) {
     NSLog(@"Rust: %s", message);
 }
 
+const void *mi_gl_proc(const char *name) {
+    return dlsym(RTLD_DEFAULT, name);
+}
+
+const char *mi_pasteboard(void) {
+    static NSString *value;
+    value = UIPasteboard.generalPasteboard.string;
+    return value.UTF8String;
+}
+
+void mi_copy(const char *text) {
+    UIPasteboard.generalPasteboard.string = [NSString stringWithUTF8String:text];
+}
+
+void mi_open_url(const char *url) {
+    [UIApplication.sharedApplication openURL:[NSURL URLWithString:[NSString stringWithUTF8String:url]]
+        options:@{} completionHandler:nil];
+}
+
+void mi_exit(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [currentScene terminate];
+        [NSThread exit];
+    });
+}
+
 bool mi_is_pad(void) {
     return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
 }
@@ -347,6 +462,10 @@ const char *mi_machine(void) {
 
 float mi_native_scale(void) {
     return (float)currentScene.game.contentScaleFactor;
+}
+
+const char *mi_username(void) {
+    return getpwuid(getuid())->pw_name;
 }
 
 const char *mi_system_locale(void) {
@@ -366,18 +485,42 @@ const char *mi_directory(int32_t index) {
     return directories[index].UTF8String;
 }
 
-void mi_export_name(const char *title, const char *cancelTitle, const char *acceptTitle) {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithUTF8String:title]
-        message:nil preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:nil];
-    [alert addAction:[UIAlertAction actionWithTitle:[NSString stringWithUTF8String:cancelTitle] style:UIAlertActionStyleCancel
-        handler:^(UIAlertAction *action) { client.message(client.context, MICancel, 0, NULL); }]];
+void mi_text_input(const char *title, const char *message, const char *initial, bool multiline, bool numeric) {
+    NSString *name = [NSString stringWithUTF8String:title];
+    NSString *body = message[0] ? [NSString stringWithUTF8String:message] : nil;
+    NSString *text = [NSString stringWithUTF8String:initial];
+    UIViewController *root = currentScene.window.rootViewController;
+    if (multiline) {
+        MIMultilineInput *dialog = [MIMultilineInput new];
+        dialog.titleLabel = [UILabel new];
+        dialog.titleLabel.text = name;
+        if (body) {
+            dialog.messageLabel = [UILabel new];
+            dialog.messageLabel.text = body;
+            dialog.messageLabel.font = [UIFont systemFontOfSize:13];
+            dialog.messageLabel.textColor = UIColor.darkGrayColor;
+        }
+        dialog.input = [UITextView new];
+        dialog.input.text = text;
+        if (numeric) dialog.input.keyboardType = UIKeyboardTypeNumberPad;
+        dialog.modalPresentationStyle = UIModalPresentationPageSheet;
+        dialog.preferredContentSize = CGSizeMake(340, 340);
+        dialog.presentationController.delegate = dialog;
+        [root presentViewController:dialog animated:YES completion:^{ [dialog.input becomeFirstResponder]; }];
+        return;
+    }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:name message:body
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = text;
+        if (numeric) field.keyboardType = UIKeyboardTypeNumberPad;
+    }];
     UITextField *field = alert.textFields.firstObject;
-    [alert addAction:[UIAlertAction actionWithTitle:[NSString stringWithUTF8String:acceptTitle] style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *action) {
-            client.message(client.context, MIExport, 0, field.text.UTF8String);
-        }]];
-    [currentScene.window.rootViewController presentViewController:alert animated:YES completion:nil];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel
+        handler:^(UIAlertAction *action) { client.message(client.context, MITextInputResult, 0, NULL); }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Ok" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) { client.message(client.context, MITextInputResult, 0, field.text.UTF8String); }]];
+    [root presentViewController:alert animated:YES completion:nil];
 }
 
 void mi_open_browser(bool multiple, const char *title) {

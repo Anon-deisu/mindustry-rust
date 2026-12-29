@@ -9,9 +9,13 @@ description = "UIKit launcher and Arc input backend for the Rust Mindustry port"
 
 [lib]
 path = "src/lib.rs"
+crate-type = ["rlib", "staticlib"]
 
 [dependencies]
 mindustry.workspace = true
+
+[target.'cfg(target_os = "ios")'.dependencies]
+mindustry_client = { package = "mindustry-desktop", path = "../desktop", default-features = false }
 
 [build-dependencies]
 cc = "=1.2.61"

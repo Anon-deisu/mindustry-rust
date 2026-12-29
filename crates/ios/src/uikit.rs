@@ -3,9 +3,12 @@
 // Source: Arc/backends/backend-robovm/src/arc/backend/robovm/IOSFiles.java
 // Source: Arc/backends/backend-robovm/src/arc/backend/robovm/IOSGraphics.java
 use crate::{
-    DeviceIdiom, Drawable, IosClient, IosHost, IosLauncher, OrientationMask, Touch,
+    Touch,
     ios_input::nanoseconds,
+    ios_launcher::IosLauncher,
+    startup::{DeviceIdiom, Drawable},
 };
+use mindustry_client::Clipboard;
 use std::{
     cell::RefCell,
     ffi::{CStr, CString, c_char, c_void},
@@ -35,7 +38,7 @@ enum Message {
     Import,
     Selected,
     Cancel,
-    Export,
+    TextInputResult,
 }
 
 #[repr(C)]
@@ -52,40 +55,71 @@ unsafe extern "C" {
     fn mi_is_pad() -> bool;
     fn mi_machine() -> *const c_char;
     fn mi_native_scale() -> f32;
+    fn mi_username() -> *const c_char;
     fn mi_system_locale() -> *const c_char;
     fn mi_directory(index: i32) -> *const c_char;
-    fn mi_export_name(
-        title: *const c_char,
-        cancel_title: *const c_char,
-        accept_title: *const c_char,
-    );
     fn mi_open_browser(multiple: bool, cancel_title: *const c_char);
     fn mi_share(path: *const c_char);
     fn mi_force_landscape(force: bool);
     fn mi_is_portrait() -> bool;
     fn mi_landscape_overlay(visible: bool);
     fn mi_show_keyboard(visible: bool);
+    fn mi_text_input(
+        title: *const c_char,
+        message: *const c_char,
+        text: *const c_char,
+        multiline: bool,
+        numeric: bool,
+    );
+    fn mi_pasteboard() -> *const c_char;
+    fn mi_copy(text: *const c_char);
+    fn mi_open_url(url: *const c_char);
+    fn mi_exit();
+    fn mi_gl_proc(name: *const c_char) -> *const c_void;
     fn mi_error(title: *const c_char, message: *const c_char);
 }
 
-pub struct UIKitHost<C> {
-    client: C,
+pub struct UIKitHost;
+
+pub fn gl(name: &str) -> *const c_void {
+    let name = CString::new(name).unwrap();
+    unsafe { mi_gl_proc(name.as_ptr()) }
+}
+
+impl Clipboard for UIKitHost {
+    fn read(&self) -> io::Result<Option<String>> {
+        let text = unsafe { mi_pasteboard() };
+        if text.is_null() {
+            return Ok(None);
+        }
+        let text = unsafe { CStr::from_ptr(text) };
+        Ok(Some(text.to_str().map_err(io::Error::other)?.to_owned()))
+    }
+
+    fn write(&self, text: &str) -> io::Result<()> {
+        let text = CString::new(text).map_err(io::Error::other)?;
+        unsafe { mi_copy(text.as_ptr()) }
+        Ok(())
+    }
 }
 
 fn directory(index: i32) -> PathBuf {
-    // The native owner retains the three NSString paths for the app lifetime.
+    // The native owner retains the NSString paths for the app lifetime.
     let path = unsafe { CStr::from_ptr(mi_directory(index)) };
     PathBuf::from(path.to_str().unwrap())
 }
 
-impl<C: IosClient> IosHost for UIKitHost<C> {
-    type Client = C;
-
-    fn client(&mut self) -> &mut C {
-        &mut self.client
+impl UIKitHost {
+    pub fn open_url(&self, url: &str) {
+        let url = CString::new(url).unwrap();
+        unsafe { mi_open_url(url.as_ptr()) }
     }
 
-    fn device_idiom(&self) -> DeviceIdiom {
+    pub fn exit(&self) {
+        unsafe { mi_exit() }
+    }
+
+    pub fn device_idiom(&self) -> DeviceIdiom {
         if unsafe { mi_is_pad() } {
             DeviceIdiom::Pad
         } else {
@@ -93,70 +127,90 @@ impl<C: IosClient> IosHost for UIKitHost<C> {
         }
     }
 
-    fn machine(&self) -> String {
+    pub fn machine(&self) -> String {
         unsafe { CStr::from_ptr(mi_machine()) }
             .to_str()
             .unwrap()
             .to_owned()
     }
 
-    fn native_scale(&self) -> f32 {
+    pub fn native_scale(&self) -> f32 {
         unsafe { mi_native_scale() }
     }
 
-    fn system_locale(&self) -> String {
+    pub fn username(&self) -> String {
+        unsafe { CStr::from_ptr(mi_username()) }
+            .to_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    pub fn system_locale(&self) -> String {
         unsafe { CStr::from_ptr(mi_system_locale()) }
             .to_str()
             .unwrap()
             .to_owned()
     }
 
-    fn assets_directory(&self) -> PathBuf {
+    pub fn assets_directory(&self) -> PathBuf {
         directory(0)
     }
 
-    fn documents_directory(&self) -> PathBuf {
+    pub fn documents_directory(&self) -> PathBuf {
         directory(1)
     }
 
-    fn local_storage_directory(&self) -> PathBuf {
+    pub fn local_storage_directory(&self) -> PathBuf {
         directory(2)
     }
 
-    fn ask_export_name(&mut self, localized_title: &str, cancel_title: &str, accept_title: &str) {
-        let title = CString::new(localized_title).unwrap();
-        let cancel = CString::new(cancel_title).unwrap();
-        let accept = CString::new(accept_title).unwrap();
-        unsafe { mi_export_name(title.as_ptr(), cancel.as_ptr(), accept.as_ptr()) }
+    pub fn cache_directory(&self) -> PathBuf {
+        directory(3)
     }
 
-    fn present_document_browser(&mut self, multiple: bool, cancel_title: &str) {
+    pub fn present_document_browser(&mut self, multiple: bool, cancel_title: &str) {
         let title = CString::new(cancel_title).unwrap();
         unsafe { mi_open_browser(multiple, title.as_ptr()) }
     }
 
-    fn present_activity_sheet(&mut self, file: &Path) {
+    pub fn present_activity_sheet(&mut self, file: &Path) {
         let path = CString::new(file.as_os_str().as_encoded_bytes()).unwrap();
         unsafe { mi_share(path.as_ptr()) }
     }
 
-    fn set_orientation_mask(&mut self, mask: OrientationMask) {
-        unsafe { mi_force_landscape(mask == OrientationMask::Landscape) }
+    pub fn set_orientation_mask(&mut self, force: bool) {
+        unsafe { mi_force_landscape(force) }
     }
 
-    fn is_portrait(&self) -> bool {
+    pub fn is_portrait(&self) -> bool {
         unsafe { mi_is_portrait() }
     }
 
-    fn show_landscape_overlay(&mut self, visible: bool) {
+    pub fn show_landscape_overlay(&mut self, visible: bool) {
         unsafe { mi_landscape_overlay(visible) }
     }
 
-    fn show_keyboard(&mut self, visible: bool) {
+    pub fn show_keyboard(&mut self, visible: bool) {
         unsafe { mi_show_keyboard(visible) }
     }
 
-    fn show_error(&mut self, message: &str) {
+    pub fn text_input(&self, input: &mindustry::arc::input::TextInput) -> io::Result<()> {
+        let title = CString::new(input.title.as_str()).map_err(io::Error::other)?;
+        let message = CString::new(input.message.as_str()).map_err(io::Error::other)?;
+        let text = CString::new(input.text.as_str()).map_err(io::Error::other)?;
+        unsafe {
+            mi_text_input(
+                title.as_ptr(),
+                message.as_ptr(),
+                text.as_ptr(),
+                input.multiline,
+                input.numeric,
+            );
+        }
+        Ok(())
+    }
+
+    pub fn show_error(&mut self, message: &str) {
         let title = CString::new("Mindustry").unwrap();
         let message = CString::new(message).unwrap();
         unsafe { mi_error(title.as_ptr(), message.as_ptr()) }
@@ -170,26 +224,29 @@ enum Event {
     Import(PathBuf),
     Selected(PathBuf, bool),
     Cancel,
-    Export(String),
+    TextInputResult(Option<String>),
 }
 
-struct Application<C: IosClient> {
-    launcher: RefCell<IosLauncher<UIKitHost<C>>>,
+struct Application {
+    launcher: RefCell<Option<IosLauncher>>,
     // UIKit may send touchesCancelled synchronously while presenting a sheet.
     // Buffer independently from the client that currently owns the framebuffer.
     events: RefCell<Vec<Event>>,
 }
 
-impl<C: IosClient> Application<C> {
+impl Application {
     fn tick(&self, kind: Tick, now_ns: u64, drawable: Drawable) -> io::Result<()> {
-        let mut launcher = self.launcher.borrow_mut();
+        if matches!(kind, Tick::Connect) {
+            self.launcher.replace(Some(IosLauncher::new(drawable)?));
+            return Ok(());
+        }
+        let mut slot = self.launcher.borrow_mut();
+        let launcher = slot.as_mut().unwrap();
         match kind {
-            Tick::Connect => {
-                launcher.create_application(drawable)?;
-                launcher.drawable_size_changed(drawable)
-            }
+            Tick::Connect => unreachable!(),
             Tick::Draw => {
                 launcher.drawable_size_changed(drawable)?;
+                launcher.run_app_tasks()?;
                 let mut files = Vec::new();
                 let events = self.events.take();
                 for event in events {
@@ -204,8 +261,8 @@ impl<C: IosClient> Application<C> {
                                 launcher.did_pick_documents(std::mem::take(&mut files));
                             }
                         }
-                        Event::Cancel => launcher.cancel_file_chooser(),
-                        Event::Export(name) => launcher.export_name_accepted(&name)?,
+                        Event::Cancel => launcher.cancel_file_chooser()?,
+                        Event::TextInputResult(result) => launcher.text_input_result(result)?,
                     }
                 }
                 launcher.frame(now_ns)
@@ -222,35 +279,36 @@ impl<C: IosClient> Application<C> {
     }
 }
 
-unsafe extern "C" fn tick<C: IosClient>(
+unsafe extern "C" fn tick(
     context: *const c_void,
     kind: Tick,
     uptime: f64,
     drawable: Drawable,
 ) -> bool {
-    let application = unsafe { &*context.cast::<Application<C>>() };
+    let application = unsafe { &*context.cast::<Application>() };
     if let Err(error) = application.tick(kind, nanoseconds(uptime), drawable) {
-        let mut launcher = application.launcher.borrow_mut();
-        launcher.host.show_error(&error.to_string());
-        if matches!(kind, Tick::Connect) || !launcher.client_loaded {
-            return false;
-        }
+        UIKitHost.show_error(&error.to_string());
+        return application
+            .launcher
+            .borrow()
+            .as_ref()
+            .is_some_and(|launcher| launcher.client_loaded);
     }
     true
 }
 
-unsafe extern "C" fn touch<C: IosClient>(context: *const c_void, touch: Touch) {
-    let application = unsafe { &*context.cast::<Application<C>>() };
+unsafe extern "C" fn touch(context: *const c_void, touch: Touch) {
+    let application = unsafe { &*context.cast::<Application>() };
     application.events.borrow_mut().push(Event::Touch(touch));
 }
 
-unsafe extern "C" fn message<C: IosClient>(
+unsafe extern "C" fn message(
     context: *const c_void,
     kind: Message,
     code: i32,
     value: *const c_char,
 ) {
-    let application = unsafe { &*context.cast::<Application<C>>() };
+    let application = unsafe { &*context.cast::<Application>() };
     let text = || unsafe { CStr::from_ptr(value) }.to_str().unwrap();
     let event = match kind {
         Message::KeyDown => Event::Key(code, true),
@@ -259,45 +317,41 @@ unsafe extern "C" fn message<C: IosClient>(
         Message::Import => Event::Import(PathBuf::from(text())),
         Message::Selected => Event::Selected(PathBuf::from(text()), code != 0),
         Message::Cancel => Event::Cancel,
-        Message::Export => Event::Export(text().to_owned()),
+        Message::TextInputResult => {
+            Event::TextInputResult((!value.is_null()).then(|| text().to_owned()))
+        }
     };
     application.events.borrow_mut().push(event);
 }
 
-/// Enter UIApplicationMain from the application's main thread. UIKit calls
-/// the supplied client only while the GLKView's GLES context is current.
-pub fn run<C: IosClient>(client: C) -> i32 {
-    let mut args: Vec<_> = std::env::args_os()
-        .map(|arg| {
-            CString::new(arg.into_encoded_bytes())
-                .unwrap()
-                .into_bytes_with_nul()
-        })
-        .collect();
-    let mut argv: Vec<_> = args.iter_mut().map(|arg| arg.as_mut_ptr().cast()).collect();
-    argv.push(std::ptr::null_mut());
-    // The argument strings and the terminating null live for the entire run.
-    unsafe { run_from_main(client, args.len() as i32, argv.as_mut_ptr()) }
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mindustry_ios_exception(message: *const c_char, trace: *const c_char) {
+    mindustry_client::log_native_crash(
+        unsafe { CStr::from_ptr(message) }
+            .to_string_lossy()
+            .into_owned(),
+        unsafe { CStr::from_ptr(trace) }
+            .to_string_lossy()
+            .into_owned(),
+    );
 }
 
-/// Entry for the Xcode target's C main.
-///
-/// # Safety
-/// Pass the main thread's original argc and argv, including argv[argc] == NULL.
-pub unsafe fn run_from_main<C: IosClient>(client: C, argc: i32, argv: *mut *mut c_char) -> i32 {
+/// Called by xcode/main.m on UIKit's main thread with its original argv.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mindustry_ios_main(argc: i32, argv: *mut *mut c_char) -> i32 {
     std::panic::set_hook(Box::new(|info| {
         let message = CString::new(info.to_string()).unwrap();
         unsafe { mi_log_crash(message.as_ptr()) };
     }));
     let application = Application {
-        launcher: RefCell::new(IosLauncher::new(UIKitHost { client })),
+        launcher: RefCell::new(None),
         events: RefCell::new(Vec::new()),
     };
     let delegate = Delegate {
         context: std::ptr::from_ref(&application).cast(),
-        tick: tick::<C>,
-        touch: touch::<C>,
-        message: message::<C>,
+        tick,
+        touch,
+        message,
     };
     // The delegate is installed only for this synchronous UIApplicationMain call.
     unsafe { mi_application_main(argc, argv, delegate) }

@@ -1,30 +1,28 @@
-# iOS host
+# iOS
 
-Open `xcode/Mindustry.xcodeproj` with an iOS 15+ deployment target. The app
-uses `xcode/main.m`, `Info.plist`, the local iOS app icons and launch storyboard
-in `reference/Mindustry/ios/data`, and the staged asset tree described in
-`docs/ASSETS.md`. The build phase copies that tree to the app's `assets/`
-directory and the launch image to `Logo.png`. Set `MINDUSTRY_ASSETS` if staging
-outside `target/assets`.
+Open `xcode/Mindustry.xcodeproj` on macOS with Xcode and the Rust toolchain
+installed. The target supports iOS 15+, OpenGL ES 3 and a single UIKit
+window scene. Select the app's signing team and bundle identifier for a
+device build.
 
-The app links a Rust **game client** static library. Set
-`MINDUSTRY_CLIENT_LIBRARY` to its path; the default is
-`target/<Rust iOS target>/<profile>/libmindustry_app.a`. In that library,
-export the entrypoint with `mindustry_ios::ios_main!(GameClient::new());`.
-The Rust library must target the same device or simulator architecture as
-Xcode. Select a bundle identifier and signing team for device installs.
+Install Rust targets for the selected destinations:
 
-The client implements `IosClient` and `MobileClient`. Its constructor runs
-before UIKit. In `initialize`, the drawable's GLES context is current: move
-the supplied settings dialog and bundle into the game's `Ui`, and use the
-supplied bindings with the live input handler. Return
-`IosRequest::ClientLoaded` once from `render` after the client finishes loading.
-The launcher then configures that UI, dispatches pending imports, and runs
-touch handling and per-frame updates against the client's borrowed world.
-The client lends the same camera, player and simulation through
-`with_mobile_context`; the renderer consumes the resulting camera and input.
+```sh
+rustup target add aarch64-apple-ios       # devices
+rustup target add aarch64-apple-ios-sim   # Apple Silicon simulator
+rustup target add x86_64-apple-ios        # Intel simulator
+```
 
-The workspace supplies the native host and shared input, not an iOS
-implementation of the desktop client or a prebuilt game archive. Host-side
-Rust tests exercise the portable parts. UIKit, GLES, signing and device
-operation require the Apple SDK and game archive.
+The **Build Rust client** phase runs Cargo for the selected architectures
+and puts `libmindustry_ios.a` in the configuration's built-products
+directory. Xcode links that archive into the application; no external game
+library or generated launcher is required. Keep the local upstream icons
+and launch storyboard in `reference/Mindustry/ios/data`. Stage game resources
+in `target/assets`, or set the `MINDUSTRY_ASSETS` build setting.
+
+`xcode/main.m` calls `mindustry_ios_main`. The scene creates the shared
+`mindustry_client` on the main thread after binding the GLKView drawable.
+Each draw passes its actual framebuffer, dimensions and safe area. The
+client owns the simulation, settings and input driver. UIKit manages
+document access, text dialogs and the activity sheet; deferred exports
+are shared only after a successful write.
