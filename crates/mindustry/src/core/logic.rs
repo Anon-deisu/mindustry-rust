@@ -796,7 +796,7 @@ impl Logic {
             self.dispatch_unit_statistics();
             self.sync_runtime_rules();
             if !self.network_client && !self.state.is_editor() {
-                self.update_weather(delta);
+                self.update_weather(delta, services.net)?;
                 self.update_team_ai(delta, services)?;
             }
 
@@ -1012,16 +1012,13 @@ impl Logic {
                 SimulationTask::Effect(spawn) => {
                     let data = spawn.data.clone();
                     frame.effects.add_delayed(spawn, |id| {
-                        data.as_ref()
-                            .and_then(|data| {
-                                crate::entities::effect::strong_position_parent(
-                                    data,
-                                    &self.world,
-                                    &self.units,
-                                    None,
-                                )
-                            })
-                            .or_else(|| effect_parent(&self.world, &self.units, &self.combat, id))
+                        effect_parent_with_data(
+                            &self.world,
+                            &self.units,
+                            &self.combat,
+                            id,
+                            data.as_ref(),
+                        )
                     });
                 }
                 SimulationTask::EffectSound(sound) => frame.effects.play_delayed_sound(sound),
@@ -1240,7 +1237,7 @@ impl Logic {
         Ok(())
     }
 
-    fn update_weather(&mut self, delta: f32) {
+    fn update_weather(&mut self, delta: f32, net: &mut crate::net::Net) -> io::Result<()> {
         self.state
             .rules
             .weather
@@ -1263,15 +1260,27 @@ impl Logic {
                         .random(entry.min_frequency, entry.max_frequency);
                 let mut wind = crate::arc::math::Vec2::ZERO;
                 wind.set_to_random_direction(&mut self.world.rng);
-                self.weather.create_weather(
-                    &mut self.world,
+                crate::net::call::create_weather(
+                    net,
                     weather,
                     entry.intensity,
                     duration,
-                    wind,
-                );
+                    wind.x,
+                    wind.y,
+                    || {
+                        self.weather.create_weather(
+                            &mut self.world,
+                            weather,
+                            entry.intensity,
+                            duration,
+                            wind,
+                        );
+                        Ok(())
+                    },
+                )?;
             }
         }
+        Ok(())
     }
 
     fn update_all_entities(
@@ -2065,6 +2074,19 @@ pub fn frame_build_environment<'a>(
     }
 }
 
+/// Both immediate and delayed effects must compute their initial offsets
+/// from the same Position object that ChildComp follows on later ticks.
+pub fn effect_parent_with_data(
+    world: &World,
+    units: &UnitWorld,
+    combat: &CombatWorld,
+    id: EntityId,
+    data: Option<&crate::entities::effect::EffectData>,
+) -> Option<crate::entities::comp::ParentTransform> {
+    data.and_then(|data| crate::entities::effect::strong_position_parent(data, world, units, None))
+        .or_else(|| effect_parent(world, units, combat, id))
+}
+
 pub fn effect_parent(
     world: &World,
     units: &UnitWorld,
@@ -2120,5 +2142,92 @@ fn count_payloads(
             teams.record_payload_unit(payload.unit.team, payload.unit.type_id, type_count);
             count_payloads(teams, &payload.unit.payloads, type_count);
         }
+    }
+}
+
+#[cfg(test)]
+mod runtime_parity_tests {
+    use super::*;
+    use crate::{
+        arc::math::Vec2,
+        entities::{Unit, effect::EffectData},
+        net::Net,
+        type_::{UnitType, Weather, WeatherEntry},
+        world::{Block, BlockClass, BlockStore},
+    };
+    use std::rc::Rc;
+
+    fn scene() -> Logic {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        blocks.declare(Block::new(1, "wall"), BlockClass::Block);
+        Logic::new(World::new(blocks, 0, 0), Vec::new(), 1)
+    }
+
+    #[test]
+    fn automatic_weather_runs_once_per_active_type_offline_and_hosted() -> io::Result<()> {
+        for hosted in [false, true] {
+            let mut logic = scene();
+            let mut net = Net::default();
+            if hosted {
+                net.set_server_hosted();
+            }
+            logic.weather.definitions.push(Weather::new(0, "storm"));
+            let entry = WeatherEntry {
+                weather: Some(0),
+                min_duration: 50.0,
+                max_duration: 50.0,
+                min_frequency: 12.0,
+                max_frequency: 12.0,
+                intensity: 0.75,
+                cooldown: 1.0,
+                ..WeatherEntry::default()
+            };
+            logic.state.rules.weather = vec![
+                WeatherEntry {
+                    weather: None,
+                    ..entry.clone()
+                },
+                entry.clone(),
+                entry,
+            ];
+            logic.update_weather(1.0, &mut net)?;
+            assert_eq!(logic.state.rules.weather.len(), 2);
+            assert!(!logic.weather.is_active(0));
+            logic.update_weather(1.0, &mut net)?;
+            let storm = logic.weather.instance(0).unwrap();
+            assert_eq!((storm.life, storm.intensity), (50.0, 0.75));
+            assert!((storm.wind_vector.len() - 1.0).abs() < 0.001);
+            assert_eq!(logic.state.rules.weather[0].cooldown, 62.0);
+            assert_eq!(logic.state.rules.weather[1].cooldown, -1.0);
+            assert_eq!(logic.weather.states.len(), 1);
+            logic.weather.remove_weather(&mut logic.world, 0);
+            logic.state.rules.weather[0].always = true;
+            logic.update_weather(1.0, &mut net)?;
+            assert_eq!(logic.weather.instance(0).unwrap().life, f32::INFINITY);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn effect_initial_offset_prefers_the_bound_building_over_a_same_id_unit() {
+        let mut logic = scene();
+        let mut building = Building::new(logic.world.block(1), 1, (0, 0), 0);
+        building.set_id(42);
+        building.x = 16.0;
+        building.y = 32.0;
+        let data: EffectData = Rc::new(building.object_ref());
+        logic.world.buildings.insert(42, building);
+        let mut unit = Unit::new(42, &UnitType::new(0, "test"), 1);
+        unit.x = 144.0;
+        unit.y = 72.0;
+        logic.units.units.insert(42, unit);
+        let resolve = |data| {
+            effect_parent_with_data(&logic.world, &logic.units, &logic.combat, 42, data)
+                .unwrap()
+                .position
+        };
+        assert_eq!(resolve(None), Vec2::new(144.0, 72.0));
+        assert_eq!(resolve(Some(&data)), Vec2::new(16.0, 32.0));
     }
 }

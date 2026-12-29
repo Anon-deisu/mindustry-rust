@@ -6,7 +6,7 @@ use super::{DesktopClientContext, Logic, Net, NetClient, RpcId, RpcPacket};
 use mindustry::{
     EntityId,
     content::runtime_context::unlockable_content,
-    core::logic::effect_parent,
+    core::logic::effect_parent_with_data,
     ctype::ContentType,
     entities::{
         UnitWorld,
@@ -64,6 +64,7 @@ pub(super) fn read(
         return Ok(());
     };
     let (data, parent) = bind_data(data, &logic.units, &definition.name);
+    let parent_data = data.clone();
     context.with_frame(client, logic, net, |world, units, combat, frame| {
         frame.effects.create(
             EffectSpawn {
@@ -79,7 +80,7 @@ pub(super) fn read(
             frame.services.headless,
             frame.services.settings.get_bool_or("effects", true),
             &world.timers,
-            |id| effect_parent(world, units, combat, id),
+            |id| effect_parent_with_data(world, units, combat, id, parent_data.as_ref()),
         );
         Ok(())
     })
