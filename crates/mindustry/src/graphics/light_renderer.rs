@@ -168,10 +168,10 @@ impl LightRenderer {
         if !settings.enabled() {
             return;
         }
-        self.lights.color = Color {
-            a: opacity,
-            ..color
-        };
+        // Unlike circle lights (Color.toFloatBits), this overload calls
+        // Draw.color(packed) and then Draw.alpha, which clamps opacity.
+        self.lights.color.set_abgr8888(color.to_float_bits());
+        self.lights.alpha(opacity);
         self.lights.scale = scale;
         self.lights.sprite(
             &region.name,
@@ -208,7 +208,7 @@ impl LightRenderer {
         let b = [x + px, y + py];
         let c = [x2 + px, y2 + py];
         let d = [x2 - px, y2 - py];
-        let colors = [Color { a: alpha, ..tint }; 4];
+        let colors = [Color { a: Mathf::clamp(alpha), ..tint }; 4];
         // Explicit vertices retain the original orientation even for a zero-
         // length line; sprite length/rotation reconstruction would lose it.
         self.lights
@@ -247,7 +247,10 @@ impl LightRenderer {
             );
         }
         self.lights.reset();
-        backend.begin_light_buffer(settings.screen_width / 4, settings.screen_height / 4);
+        backend.begin_light_buffer(
+            (settings.screen_width / Self::SCALING).max(2),
+            (settings.screen_height / Self::SCALING).max(2),
+        );
         backend.set_light_blend_max_alpha();
         backend.draw_lights(&self.lights);
         backend.end_light_buffer();

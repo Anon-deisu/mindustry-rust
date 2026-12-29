@@ -15,11 +15,12 @@ impl Drawf {
     /// Java `Drawf.underwater(Runnable)`: queue the body as a deferred
     /// underwater draw.  FloorRenderer expands the marked commands once for
     /// each visible liquid cache layer after floor registration completes.
-    pub fn underwater(draw: &mut DrawList, run: impl FnOnce(&mut DrawList)) {
+    pub fn underwater<R>(draw: &mut DrawList, run: impl FnOnce(&mut DrawList) -> R) -> R {
         let previous = draw.underwater;
         draw.underwater = true;
-        run(draw);
+        let result = run(draw);
         draw.underwater = previous;
+        result
     }
 
     /// ArmorPlateAbility's Shaders.armor pass. `time` is the already scaled
@@ -102,10 +103,8 @@ impl Drawf {
         Self::construct_sprite(
             draw, building.x, building.y, region, color, rotation, progress, alpha, time,
         );
-        draw.color = Color {
-            a: alpha,
-            ..Pal::ACCENT
-        };
+        draw.color = Pal::ACCENT;
+        draw.alpha(alpha);
         line_angle_center(
             draw,
             building.x + Mathf::sin_scaled(time, 20.0, size / 2.0),
@@ -211,7 +210,7 @@ impl Drawf {
         let alpha = draw.color.a;
         if alpha >= 1.0 / 255.0 {
             if fade > 0.0001 {
-                draw.color.a = fade * alpha;
+                draw.alpha(fade * alpha);
                 for (region, center, angle) in
                     [(start, [x, y], rotation + 180.0), (end, [x2, y2], rotation)]
                 {
@@ -225,7 +224,7 @@ impl Drawf {
                         angle,
                     );
                 }
-                draw.color.a = alpha;
+                draw.alpha(alpha);
             }
             draw.stroke = 12.0 * scale;
             // Arc Lines.line(region, ..., false) emits a flat-ended quad.
@@ -264,6 +263,8 @@ impl Drawf {
         // Native glyphs already bake Scl; DrawList's normalized scale divides
         // it once. The source FontData scale is 0.25 / Scl * scale.
         let _ = ui_scale;
+        // The outline Font has its own color, independent of Draw.color.
+        let previous_color = draw.color;
         draw.color = color;
         let integer_positions = draw.text_integer_positions;
         draw.text_integer_positions = false;
@@ -277,12 +278,7 @@ impl Drawf {
             Some(align),
         );
         draw.text_integer_positions = integer_positions;
-        draw.color = Color {
-            r: 1.0,
-            g: 1.0,
-            b: 1.0,
-            a: 1.0,
-        };
+        draw.color = previous_color;
     }
     pub fn text_layer(draw: &mut DrawList, pixelate: bool) -> f32 {
         let z = draw.z;
@@ -590,22 +586,12 @@ impl Drawf {
         draw.reset();
     }
     pub fn square_shadow(draw: &mut DrawList, x: f32, y: f32, radius: f32, alpha: f32) {
-        draw.color = Color {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 0.4 * alpha,
-        };
+        draw.color = with_alpha(Color::BLACK, 0.4 * alpha);
         draw.sprite("square-shadow", x, y, radius, radius, 0.0);
         draw.color = white();
     }
     pub fn shadow(draw: &mut DrawList, x: f32, y: f32, radius: f32, alpha: f32) {
-        draw.color = Color {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 0.4 * alpha,
-        };
+        draw.color = with_alpha(Color::BLACK, 0.4 * alpha);
         draw.sprite("circle-shadow", x, y, radius, radius, 0.0);
         draw.color = white();
     }
@@ -771,9 +757,9 @@ impl Drawf {
         let alpha = draw.color.a;
         let rotation = Mathf::modulo(rotation, 90.0);
         sprite(draw, region, x, y, rotation);
-        draw.color.a = rotation / 90.0 * alpha;
+        draw.alpha(rotation / 90.0 * alpha);
         sprite(draw, region, x, y, rotation - 90.0);
-        draw.color.a = alpha;
+        draw.alpha(alpha);
     }
 }
 
@@ -859,7 +845,7 @@ pub(crate) fn line_poly(
     radius: f32,
     rotation: f32,
 ) {
-    let space = 360.0 / sides as f32;
+    let space = (rotation + 360.0 - rotation) / sides as f32;
     let half = draw.stroke / 2.0 / Mathf::cos_deg(space / 2.0);
     let r1 = radius - half;
     let r2 = radius + half;
@@ -884,10 +870,12 @@ pub(crate) fn dash_circle_lines(draw: &mut DrawList, x: f32, y: f32, radius: f32
     if sides % 2 == 1 {
         sides += 1;
     }
+    let mut offset = Vec2::ZERO;
     for i in (0..sides).step_by(2) {
-        let a = trns(360.0 / sides as f32 * i as f32 + 90.0, radius);
-        let b = trns(360.0 / sides as f32 * (i + 1) as f32 + 90.0, radius);
-        draw.line([x + a[0], y + a[1]], [x + b[0], y + b[1]]);
+        offset.trns(360.0 / sides as f32 * i as f32 + 90.0, radius);
+        let from = [offset.x + x, offset.y + y];
+        offset.trns(360.0 / sides as f32 * (i + 1) as f32 + 90.0, radius);
+        draw.line(from, [offset.x + x, offset.y + y]);
     }
 }
 pub(crate) fn axis_square(draw: &mut DrawList, x: f32, y: f32, radius: f32) {

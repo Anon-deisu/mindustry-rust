@@ -391,9 +391,9 @@ impl FloorRenderer {
             && floor.is_liquid
             && !empty
         {
-            draw.color.a = 1.0 - floor.overlay_alpha;
+            draw.alpha(1.0 - floor.overlay_alpha);
             Self::draw_main(world, block, floor, tile, regions, draw);
-            draw.reset();
+            draw.color = crate::arc::graphics::Color::WHITE;
         }
     }
     pub fn draw_main(

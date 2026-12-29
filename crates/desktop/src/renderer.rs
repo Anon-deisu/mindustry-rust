@@ -2834,8 +2834,17 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         markup: bool,
         rotation_alignment: Option<i32>,
     ) -> Result<(), Box<dyn Error>> {
+        let mut glyphs = self.fonts.characters(text, kind, color, markup);
+        // Drawf.text calls FontCache.setAlphas after markup, overriding every
+        // glyph (including translucent color tags) with the same packed alpha.
+        if rotation_alignment.is_some() && color.a < 1.0 {
+            let alpha = ((254.0 * color.a) as i32 & 0xfe) as f32 / 254.0;
+            for (_, tint) in &mut glyphs {
+                tint.a = alpha;
+            }
+        }
         self.text_glyphs(
-            &self.fonts.characters(text, kind, color, markup),
+            &glyphs,
             position,
             scale,
             rotation,
