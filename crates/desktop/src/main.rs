@@ -4185,7 +4185,7 @@ fn advanced_launch_unlocked(logic: &Logic) -> bool {
     logic.advanced_launch_pad_unlocked()
 }
 
-fn main() -> Result<std::process::ExitCode, Box<dyn Error>> {
+pub fn desktop_main() -> Result<std::process::ExitCode, Box<dyn Error>> {
     if std::env::args().any(|arg| arg == "--help") {
         println!(
             "Mindustry Rust native desktop\n\n--assets <directory>  Official staged assets (default: assets beside executable; development fallback: target/assets)\n--locale <code>       Bundle locale\n-width <pixels> -height <pixels> -maximized <true|false>\n-gl <major.minor> -coreGl -compatibilityGl -antialias\n-testMobile           Mobile UI and touch controls (left mouse simulates a finger)\n--input-script <path> Playback: <frame> touch <id> down|move|up|cancel <x> <y> in physical window pixels\n--hidden --frames <count> --capture <png>  Render inspection\n--capture-loading <directory>  Observe real loading frames (PNG + task JSON)"

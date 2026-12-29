@@ -5,11 +5,16 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Native desktop launcher for the Rust Mindustry port"
+description = "Shared Mindustry game client and native desktop launcher"
+autobins = false
+
+[lib]
+name = "mindustry_client"
+path = "src/main.rs"
 
 [[bin]]
 name = "mindustry-desktop"
-path = "src/main.rs"
+path = "src/bin/desktop.rs"
 
 [dependencies]
 mindustry.workspace = true
