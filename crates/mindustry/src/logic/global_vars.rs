@@ -1,11 +1,28 @@
 // Source: core/src/mindustry/logic/GlobalVars.java
 use super::{LAccess, LVar, LogicObject, VarRef};
 use crate::arc::{graphics::Colors, math::Rand};
+use crate::ctype::ContentType;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     rc::Rc,
 };
+
+#[derive(Clone, Debug)]
+pub enum GlobalValue {
+    Number(f64),
+    Object(Option<LogicObject>),
+}
+
+/// Documentation is ordered separately from the symbol table. In particular,
+/// processor-local names can be documented without becoming global constants.
+#[derive(Clone, Debug, Default)]
+pub struct VarEntry {
+    pub name: String,
+    pub description: String,
+    pub icon: String,
+    pub privileged: bool,
+}
 
 /// Control's platform and sound state. Player fields are read directly from
 /// PlayerWorld when Logic.update or LogicFilter.apply publishes the globals.
@@ -20,12 +37,26 @@ pub struct ClientControl {
 pub struct GlobalVars {
     pub logic_fx: super::logic_fx::LogicFxRef,
     pub vars: HashMap<String, VarRef>,
+    pub entries: Rc<RefCell<Vec<VarEntry>>>,
     pub privileged_names: HashSet<String>,
     pub random: Rc<RefCell<Rand>>,
     pub logic_id_to_content: HashMap<u8, Rc<[Option<LogicObject>]>>,
     pub content_id_to_logic_id: HashMap<u8, Rc<[i32]>>,
 }
 impl GlobalVars {
+    pub const LOOKABLE_CONTENT: [ContentType; 5] = [
+        ContentType::Block,
+        ContentType::Unit,
+        ContentType::Item,
+        ContentType::Liquid,
+        ContentType::Team,
+    ];
+    pub const WRITABLE_LOOKABLE_CONTENT: [ContentType; 4] = [
+        ContentType::Block,
+        ContentType::Unit,
+        ContentType::Item,
+        ContentType::Liquid,
+    ];
     /// Registers the loader's actual content IDs. `exposed` excludes legacy
     /// blocks and internal unit types, the two runtime class checks in Java.
     pub fn register_content(
@@ -34,7 +65,6 @@ impl GlobalVars {
         blocks: &crate::world::BlockStore,
         exposed: impl Fn(crate::ctype::ContentType, i16) -> bool,
     ) {
-        use crate::ctype::ContentType;
         for team in crate::game::Team::base_teams() {
             self.put_object(
                 &format!("@{}", team.name),
@@ -108,19 +138,18 @@ impl GlobalVars {
         registry: &crate::content::ContentRegistry,
         blocks: &crate::world::BlockStore,
     ) -> std::io::Result<()> {
-        use crate::{ctype::ContentType, io::data::Reads};
+        use crate::io::data::Reads;
         let mut input = Reads::new(reader);
-        for kind in [
-            ContentType::Block,
-            ContentType::Unit,
-            ContentType::Item,
-            ContentType::Liquid,
-        ] {
+        for kind in Self::WRITABLE_LOOKABLE_CONTENT {
             let amount = usize::try_from(input.read_i16()?)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
             let mut by_logic = vec![None; amount];
             let mut by_content = vec![0; registry.count(kind)];
-            self.put_number(&format!("@{}Count", kind.name()), amount as f64, false);
+            self.put_entry(
+                &format!("@{}Count", kind.name()),
+                GlobalValue::Number(amount as f64),
+                false,
+            );
             for (index, slot) in by_logic.iter_mut().enumerate() {
                 let name = input.read_utf()?;
                 if let Some(id) = registry.id(kind, &name) {
@@ -150,29 +179,37 @@ impl GlobalVars {
         let mut vars = Self {
             logic_fx: Rc::new(RefCell::new(super::LogicFx::default())),
             vars: HashMap::new(),
+            entries: Default::default(),
             privileged_names: HashSet::new(),
             random: Rc::new(RefCell::new(Rand::new(seed))),
             logic_id_to_content: HashMap::new(),
             content_id_to_logic_id: HashMap::new(),
         };
+        for name in [
+            "sectionProcessor",
+            "@this",
+            "@thisx",
+            "@thisy",
+            "@links",
+            "@ipt",
+            "sectionGeneral",
+        ] {
+            vars.put_entry_only(name);
+        }
+        vars.put_object("the end", None, false);
+        vars.put_entry("false", GlobalValue::Number(0.0), false);
+        vars.put_entry("true", GlobalValue::Number(1.0), false);
+        vars.put_object("null", None, false);
+        vars.put_entry("@pi", GlobalValue::Number(std::f32::consts::PI as f64), false);
+        vars.put_number("π", std::f32::consts::PI as f64, false);
         for (name, value) in [
-            ("false", 0.0),
-            ("true", 1.0),
-            ("@pi", std::f32::consts::PI as f64),
-            ("π", std::f32::consts::PI as f64),
             ("@e", std::f32::consts::E as f64),
             ("@degToRad", (std::f32::consts::PI / 180.0) as f64),
             ("@radToDeg", (180.0 / std::f32::consts::PI) as f64),
-            ("@ctrlProcessor", 1.0),
-            ("@ctrlPlayer", 2.0),
-            ("@ctrlCommand", 3.0),
         ] {
-            vars.put_number(name, value, false);
+            vars.put_entry(name, GlobalValue::Number(value), false);
         }
-        for name in ["the end", "null"] {
-            vars.put_object(name, None, false);
-        }
-        vars.put_object("@wait", None, true);
+        vars.put_entry_only("sectionMap");
         for name in [
             "@time",
             "@tick",
@@ -183,24 +220,29 @@ impl GlobalVars {
             "@mapw",
             "@maph",
         ] {
-            vars.put_number(name, 0.0, false);
+            vars.put_entry(name, GlobalValue::Number(0.0), false);
         }
-        for name in [
-            "@server",
-            "@client",
-            "@clientTeam",
-            "@clientMobile",
-            "@clientMusicPlaying",
+        vars.put_object("@wait", None, true);
+        vars.put_entry_only("sectionNetwork");
+        for (name, value) in [
+            ("@server", GlobalValue::Number(0.0)),
+            ("@client", GlobalValue::Number(0.0)),
+            ("@clientLocale", GlobalValue::Object(None)),
+            ("@clientUnit", GlobalValue::Object(None)),
+            ("@clientName", GlobalValue::Object(None)),
+            ("@clientTeam", GlobalValue::Number(0.0)),
+            ("@clientMobile", GlobalValue::Number(0.0)),
+            ("@clientMusicPlaying", GlobalValue::Number(0.0)),
+            ("@clientCurrentMusic", GlobalValue::Object(None)),
         ] {
-            vars.put_number(name, 0.0, true);
+            vars.put_entry(name, value, true);
         }
-        for name in [
-            "@clientLocale",
-            "@clientUnit",
-            "@clientName",
-            "@clientCurrentMusic",
+        for (name, value) in [
+            ("@ctrlProcessor", Self::CTRL_PROCESSOR),
+            ("@ctrlPlayer", Self::CTRL_PLAYER),
+            ("@ctrlCommand", Self::CTRL_COMMAND),
         ] {
-            vars.put_object(name, None, true);
+            vars.put_number(name, value as f64, false);
         }
         for access in LAccess::ALL {
             vars.put_object(
@@ -224,13 +266,11 @@ impl GlobalVars {
                 );
             }
         }
+        vars.put_entry_only("sectionLookup");
         vars
     }
     pub fn put_number(&mut self, name: &str, value: f64, privileged: bool) -> VarRef {
-        let mut var = LVar::new(name);
-        var.numval = value;
-        var.constant = true;
-        self.insert(name, var, privileged)
+        self.put(name, GlobalValue::Number(value), privileged, true)
     }
     pub fn put_object(
         &mut self,
@@ -238,22 +278,61 @@ impl GlobalVars {
         value: Option<LogicObject>,
         privileged: bool,
     ) -> VarRef {
-        let mut var = LVar::new(name);
-        var.objval = value;
-        var.isobj = true;
-        var.constant = true;
-        self.insert(name, var, privileged)
+        self.put(name, GlobalValue::Object(value), privileged, true)
     }
-    fn insert(&mut self, name: &str, var: LVar, privileged: bool) -> VarRef {
+    pub fn put_entry(&mut self, name: &str, value: GlobalValue, privileged: bool) -> VarRef {
+        self.put(name, value, privileged, false)
+    }
+    pub fn put_entry_only(&mut self, name: &str) {
+        self.entries.borrow_mut().push(VarEntry {
+            name: name.into(),
+            ..Default::default()
+        });
+    }
+    pub fn put(
+        &mut self,
+        name: &str,
+        value: GlobalValue,
+        privileged: bool,
+        hidden: bool,
+    ) -> VarRef {
         if let Some(existing) = self.vars.get(name) {
             return existing.clone();
+        }
+        let mut var = LVar::new(name);
+        var.constant = true;
+        match value {
+            GlobalValue::Number(value) => var.numval = value,
+            GlobalValue::Object(value) => var.setconst(value),
         }
         let var = Rc::new(RefCell::new(var));
         self.vars.insert(name.to_owned(), var.clone());
         if privileged {
             self.privileged_names.insert(name.to_owned());
         }
+        if !hidden {
+            self.entries.borrow_mut().push(VarEntry {
+                name: name.into(),
+                privileged,
+                ..Default::default()
+            });
+        }
         var
+    }
+    pub fn set(&self, name: &str, value: f64) {
+        self.vars[name].borrow_mut().numval = value;
+    }
+    pub fn remove_var(&mut self, var: &VarRef) {
+        let name = &var.borrow().name;
+        if self.vars.get(name).is_some_and(|v| Rc::ptr_eq(v, var)) {
+            self.vars.remove(name);
+        }
+    }
+    pub fn remove(&mut self, name: &str) {
+        self.vars.remove(name);
+    }
+    pub fn wait_var(&self) -> VarRef {
+        self.vars["@wait"].clone()
     }
     pub fn get(&self, name: &str, privileged: bool) -> Option<VarRef> {
         if !privileged && self.privileged_names.contains(name) {
@@ -310,7 +389,7 @@ impl GlobalVars {
         self.vars["@client"].borrow_mut().numval = f64::from(client);
     }
     pub fn lookup_content(&self, kind: u8, id: i32) -> Option<LogicObject> {
-        if kind == 15 {
+        if kind == ContentType::Team as u8 {
             return if (0..256).contains(&id) {
                 Some(LogicObject::Team(id as u8))
             } else {

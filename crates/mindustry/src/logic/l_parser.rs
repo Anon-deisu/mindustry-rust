@@ -32,6 +32,15 @@ impl LParser {
             status_names: HashSet::new(),
         }
     }
+    pub fn with_globals(text: &str, privileged: bool, globals: &super::GlobalVars) -> Self {
+        let mut parser = Self::new(text, privileged);
+        parser.status_names = globals
+            .vars
+            .keys()
+            .filter_map(|name| name.strip_prefix("@status-").map(str::to_owned))
+            .collect();
+        parser
+    }
     fn string(&mut self) -> Result<String, ParseError> {
         let from = self.pos;
         let mut utf_len = 0;

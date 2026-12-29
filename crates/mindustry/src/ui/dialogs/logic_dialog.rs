@@ -18,17 +18,13 @@ use crate::{
     },
     io::type_io::Object,
     logic::{
-        AssembleError, LParser, LVar, LogicObject, ParseError, VarRef,
+        AssembleError, GlobalVars, LParser, LVar, LogicObject, ParseError, VarRef,
         logic_op::{java_double_string, java_round},
     },
     ui::{
         Bundle, Styles, UiInput,
         element::{Bounds, TextMetrics, WHITE, lerp_color},
-        logic::{
-            CanvasAction, LCanvas,
-            global_entries::{self, GlobalEntry},
-            statement_editor,
-        },
+        logic::{CanvasAction, LCanvas, global_entries::GlobalEntry, statement_editor},
         menu_builder::MenuAssetSource,
     },
     world::BuildingRef,
@@ -37,8 +33,7 @@ use crate::{
         runtime::{LogicRuntime, LogicState},
     },
 };
-use std::collections::HashSet;
-use std::io;
+use std::{cell::RefCell, collections::HashSet, io, rc::Rc};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LogicDialogAction {
@@ -120,7 +115,7 @@ pub struct LogicDialog {
     pub logic_unit_control: bool,
     pub clipboard_available: bool,
     pub variables: Vec<VariableRow>,
-    pub globals: Vec<GlobalEntry>,
+    pub globals: Rc<RefCell<Vec<GlobalEntry>>>,
     pub tag: String,
     pub in_editor: bool,
     /// Captured LogicBuild.showEditDialog(forceEditor) submission policy.
@@ -154,7 +149,7 @@ impl Default for LogicDialog {
             logic_unit_control: true,
             clipboard_available: false,
             variables: Vec::new(),
-            globals: Vec::new(),
+            globals: Default::default(),
             tag: String::new(),
             in_editor: false,
             force_editor_submission: false,
@@ -264,8 +259,26 @@ impl LogicDialog {
         );
     }
     pub fn show(&mut self, code: &str, privileged: bool) -> Result<(), ParseError> {
+        self.show_without_executor(code, privileged, LParser::new(code, privileged))
+    }
+    pub fn show_script(
+        &mut self,
+        code: &str,
+        privileged: bool,
+        globals: &GlobalVars,
+    ) -> Result<(), ParseError> {
+        self.globals = globals.entries.clone();
+        self.canvas.effect_entries = globals.logic_fx.clone();
+        self.show_without_executor(code, privileged, LParser::with_globals(code, privileged, globals))
+    }
+    fn show_without_executor(
+        &mut self,
+        code: &str,
+        privileged: bool,
+        parser: LParser,
+    ) -> Result<(), ParseError> {
         self.force_editor_submission = false;
-        let result = self.show_parsed(code, privileged, LParser::new(code, privileged));
+        let result = self.show_parsed(code, privileged, parser);
         self.processor = None;
         self.processor_ref = None;
         self.executor_vars.clear();
@@ -313,14 +326,7 @@ impl LogicDialog {
         let privileged = world
             .resolve_block(&world.resolve_building_ref(units, &reference, None).block)
             .privileged;
-        let mut parser = LParser::new(&processor.code, privileged);
-        parser.status_names = world
-            .processors
-            .globals
-            .vars
-            .keys()
-            .filter_map(|s| s.strip_prefix("@status-").map(str::to_owned))
-            .collect();
+        let parser = LParser::with_globals(&processor.code, privileged, &world.processors.globals);
         let result = self.show_parsed(&processor.code, privileged, parser);
         self.processor = Some(reference.current_id());
         self.processor_ref = Some(reference);
@@ -330,7 +336,7 @@ impl LogicDialog {
         self.logic_unit_control = world.processors.rules.logic_unit_control;
         self.canvas.logic_unit_build = world.processors.rules.logic_unit_build;
         self.canvas.logic_unit_deconstruct = world.processors.rules.logic_unit_deconstruct;
-        self.globals = global_entries::official_entries(&world.processors.globals);
+        self.globals = world.processors.globals.entries.clone();
         result
     }
     pub fn clipboard_loaded(&mut self, text: &str) -> Result<(), ParseError> {
@@ -435,7 +441,7 @@ impl LogicDialog {
         self.canvas.update(delta_ticks);
     }
     pub fn set_global_entries(&mut self, entries: Vec<GlobalEntry>) {
-        self.globals = entries;
+        self.globals = Rc::new(RefCell::new(entries));
     }
 
     /// No editor-side execution is performed. The rows reference the same
@@ -819,6 +825,7 @@ impl LogicDialog {
                     Page::Add { .. } => self.catalog(bundle).2 + 50.0 * self.scale,
                     Page::Variables { globals: true, .. } => {
                         self.globals
+                            .borrow()
                             .iter()
                             .map(|entry| if entry.section() { 42.0 } else { 72.0 })
                             .sum::<f32>()
@@ -1076,7 +1083,7 @@ impl LogicDialog {
                 let x = self.width / 2.0 - (name_width + description_width) / 2.0;
                 let mut y = pane.y + pane.height + scroll;
                 list.push_clip(pane.rect());
-                for entry in &self.globals {
+                for entry in self.globals.borrow().iter() {
                     if entry.section() {
                         y -= 42.0 * self.scale;
                         list.color = Pal::ACCENT;

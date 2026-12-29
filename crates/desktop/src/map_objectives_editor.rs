@@ -56,7 +56,11 @@ impl Application {
                 }
             }
             MapObjectivesCommand::EditLogic(code) => {
-                if let Err(error) = self.ui.logic_dialog.show(&code, true) {
+                if let Err(error) = self.ui.logic_dialog.show_script(
+                    &code,
+                    true,
+                    &self.logic.world.processors.globals,
+                ) {
                     // LogicDialog.show already runs the original parse-error/empty-canvas branch.
                     eprintln!("[LogicDialog] {error}");
                 }

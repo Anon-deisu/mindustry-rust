@@ -113,13 +113,7 @@ impl LAssembler {
         privileged: bool,
         globals: &GlobalVars,
     ) -> Result<Vec<LStatement>, ParseError> {
-        let mut parser = LParser::new(text, privileged);
-        parser.status_names = globals
-            .vars
-            .keys()
-            .filter_map(|s| s.strip_prefix("@status-").map(str::to_owned))
-            .collect();
-        parser.parse()
+        LParser::with_globals(text, privileged, globals).parse()
     }
     pub fn write(statements: &[LStatement]) -> String {
         statements

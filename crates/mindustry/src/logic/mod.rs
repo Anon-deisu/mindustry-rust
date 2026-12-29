@@ -36,7 +36,7 @@ pub mod value_io;
 pub use condition_op::ConditionOp;
 pub use cutscene_action::CutsceneAction;
 pub use fetch_type::FetchType;
-pub use global_vars::GlobalVars;
+pub use global_vars::{GlobalValue, GlobalVars, VarEntry};
 pub use l_access::LAccess;
 pub use l_assembler::{AssembleError, LAssembler};
 pub use l_executor::{LExecutor, LInstruction, LogicAccess, LogicHost};
