@@ -372,7 +372,6 @@ impl AiRuntime {
             }
             return Ok(AiUpdate::Active);
         }
-        let id = unit.id;
         let definition_ref = units.unit_type_ref(unit.type_id);
         let definition = &*definition_ref;
         let (mut owned_controller, retired_controller) =
@@ -449,44 +448,9 @@ impl AiRuntime {
             return Ok(AiUpdate::Active);
         }
         let controller = &mut owned_controller;
-        let now_ms = simulation_time_ms(frame.state.tick);
         if let ControllerState::FlyingFollow(follow) = controller {
             follow.prepare_fallback(unit, frame.state, world.time, &mut world.rng);
         }
-        let logic_path = if let ControllerState::Logic(logic) = controller {
-            logic.requested_path(unit).map(|destination| {
-                let grid = ControlPathGrid::for_unit(
-                    world,
-                    &frame.state.rules,
-                    &frame.paths.pathfinder.tiles,
-                    unit,
-                    definition,
-                );
-                let status_damage = |id: ContentId| units.status_effects[id as usize].damage;
-                let building_solid =
-                    |building: &Building| world.resolve_block(&building.block).solid;
-                let adapter = WorldPathAdapter {
-                    world,
-                    rules: &frame.state.rules,
-                    status_damage: &status_damage,
-                    building_solid: &building_solid,
-                };
-                units.ai.control_pathfinder.get_path_position(
-                    unit,
-                    definition,
-                    world,
-                    &frame.state.rules,
-                    &grid,
-                    destination,
-                    destination,
-                    frame.state.update_id,
-                    now_ms,
-                    |x, y| adapter.dangerous(x, y),
-                )
-            })
-        } else {
-            None
-        };
         let requested_avoidance = matches!(controller,ControllerState::Ground(ground) if ground.stuck_time >= (ground_ai::STUCK_RANGE*2.0/definition.speed).max(1.0));
         if requested_avoidance {
             units.ai.avoidance.get_avoidance();
@@ -517,10 +481,13 @@ impl AiRuntime {
                     if let Err(error) =
                         units.drop_last_carried_payload(world, combat, unit, definition, frame)
                     {
-                        units
-                            .ai
-                            .errors
-                            .push((id, command_ai::CommandError::Operation(error.to_string())));
+                        Self::restore_update_controller(
+                            unit,
+                            units,
+                            owned_controller,
+                            retired_controller,
+                        );
+                        return Err(error);
                     }
                 }
             };
@@ -561,9 +528,15 @@ impl AiRuntime {
             ControllerState::Logic(logic) => {
                 logic.base.update_visuals(unit, definition, &view!());
                 logic.update_targeting(unit, definition, &view!());
-                if !logic.update_movement(unit, definition, &view!(), logic_path) {
-                    reset_after_logic = true;
-                }
+                let mut host = command_runtime::CommandWorld {
+                    time: world.time,
+                    world,
+                    units,
+                    frame,
+                    combat,
+                    delta,
+                };
+                reset_after_logic = !logic.update_movement(unit, definition, &mut host);
                 None
             }
             ControllerState::NoAI(controller) => {

@@ -1,8 +1,7 @@
 // Source: core/src/mindustry/ai/types/LogicAI.java
-use super::AiContext;
+use super::{AiContext, command_ai::CommandContext};
 use crate::{
     EntityId,
-    ai::control_pathfinder::PathfindResult,
     arc::math::{Angles, Mathf, Vec2},
     entities::{
         comp::unit_comp::Unit,
@@ -105,20 +104,14 @@ impl LogicAI {
         self.base
             .update_weapons_with(unit, definition, context, &targeting);
     }
-    pub fn requested_path(&self, unit: &Unit) -> Option<Vec2> {
-        (self.control == LUnitControl::Pathfind && !unit.is_flying())
-            .then_some(Vec2::new(self.move_x, self.move_y))
-    }
     /// Returns false precisely when the source resets the expired controller.
-    /// Ground pathfinding is resolved by the shared ControlPathfinder before
-    /// dispatch; this state never allocates a second path grid.
     pub fn update_movement(
         &mut self,
         unit: &mut Unit,
         definition: &UnitType,
-        context: &AiContext<'_>,
-        path: Option<PathfindResult>,
+        host: &mut dyn CommandContext,
     ) -> bool {
+        let context = &host.ai();
         if self.target_timer > 0.0 {
             self.target_timer -= context.delta;
         } else {
@@ -179,14 +172,14 @@ impl LogicAI {
                         false,
                     );
                 } else {
-                    let path = path.expect("LogicAI ground path was resolved by ControlPathfinder");
+                    let path = host.path_position(unit, definition, destination, destination);
                     if path.move_unit {
                         let near = (destination.x - path.destination.x).abs() <= 4.1
                             && (destination.y - path.destination.y).abs() <= 4.1;
                         self.base.move_to(
                             unit,
                             definition,
-                            context,
+                            &host.ai(),
                             path.destination,
                             1.0,
                             if near { 30.0 } else { 0.0 },
@@ -246,6 +239,7 @@ impl LogicAI {
             LUnitControl::Stop => unit.clear_building(),
             _ => {}
         }
+        let context = &host.ai();
         if definition.can_boost && !definition.flying {
             let boosting = self.boost
                 || unit.on_solid(definition, context.world)
@@ -268,7 +262,7 @@ impl LogicAI {
                 context.delta,
             );
         } else if let Some(mount) = unit.mounts.first() {
-            if !definition.weapons[mount.weapon_index].ignore_rotation {
+            if definition.has_weapons() && !definition.weapons[mount.weapon_index].ignore_rotation {
                 unit.look_at(
                     Angles::angle_between(unit.x, unit.y, mount.aim_x, mount.aim_y),
                     definition,

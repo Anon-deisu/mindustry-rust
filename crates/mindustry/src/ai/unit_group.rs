@@ -34,7 +34,8 @@ impl UnitGroup {
             let unit = units.resolve_ref(world, reference, None);
             center.add_xy(unit.x, unit.y);
         }
-        center.scl(1.0 / self.units.len() as f32);
+        center.x /= self.units.len() as f32;
+        center.y /= self.units.len() as f32;
         let mut positions = vec![0.0; self.units.len() * 2];
         let mut hit_sizes = Vec::with_capacity(self.units.len());
         for (index, reference) in self.units.iter().enumerate() {
