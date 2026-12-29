@@ -1198,10 +1198,16 @@ impl SettingsMenuDialog {
                             };
                             let setting = self.table(category).settings[index].clone();
                             if matches!(setting.kind, SettingKind::Check) {
-                                return Ok(Self::actions(self.change(
-                                    &setting.name,
-                                    SettingValue::Bool(!self.settings.get_bool(&setting.name)),
-                                )));
+                                let checked = !self.settings.get_bool(&setting.name);
+                                let mut actions = Self::actions(
+                                    self.change(&setting.name, SettingValue::Bool(checked)),
+                                );
+                                if setting.name == "pixelate" && checked {
+                                    actions.push(UiAction::Trigger(
+                                        crate::game::event_type::Trigger::EnablePixelation,
+                                    ));
+                                }
+                                return Ok(actions);
                             }
                         }
                         Some(Hit::Reset) => {

@@ -196,7 +196,12 @@ impl AboutDialog {
                         }
                         Some(index) => {
                             let entry = self.entries().nth(index).unwrap();
-                            return vec![UiAction::OpenUri(entry.link.to_owned())];
+                            let mut actions = Vec::new();
+                            if entry.name == "wiki" {
+                                actions.push(UiAction::Trigger(crate::game::event_type::Trigger::OpenWiki));
+                            }
+                            actions.push(UiAction::OpenUri(entry.link.to_owned()));
+                            return actions;
                         }
                         None => {}
                     }

@@ -490,7 +490,7 @@ impl super::Application {
                 for mut event in events {
                     self.fire_campaign_event(&mut event)?;
                 }
-                self.fire_campaign_trigger(Trigger::AcceleratorUse)?;
+                self.fire_native_trigger(Trigger::AcceleratorUse)?;
             }
             CampaignBuildConfigCommand::RedirectExports => {
                 let pad =
@@ -526,7 +526,7 @@ impl super::Application {
         })
     }
 
-    fn fire_campaign_trigger(&mut self, trigger: Trigger) -> io::Result<()> {
+    pub(super) fn fire_native_trigger(&mut self, trigger: Trigger) -> io::Result<()> {
         if trigger == Trigger::NewGame {
             return self.fire_native_control(false);
         }
@@ -1000,7 +1000,7 @@ impl super::Application {
         self.with_simulation(|logic, services| logic.play(services))?;
         self.save_current_game()?;
         self.fire_campaign_event(&mut SectorLaunchEvent { sector: key })?;
-        self.fire_campaign_trigger(Trigger::NewGame)?;
+        self.fire_native_trigger(Trigger::NewGame)?;
         self.finish_network_reload(reloader)?;
         self.with_simulation(|logic, services| logic.set_state(State::Playing, services))?;
         Ok(())

@@ -48,6 +48,7 @@ pub enum UiAction {
     Discord,
     ModContentError,
     Custom(u64),
+    Trigger(crate::game::event_type::Trigger),
     OpenUri(String),
     CopyToClipboard(String),
     RulesClipboard(dialogs::custom_rules_dialog::RulesClipboardCommand),

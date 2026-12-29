@@ -1577,6 +1577,12 @@ impl Application {
     }
     fn dispatch_ui_actions(&mut self, actions: Vec<UiAction>, event_loop: &ActiveEventLoop) {
         for action in actions {
+            if let UiAction::Trigger(trigger) = action {
+                if let Err(error) = self.fire_native_trigger(trigger) {
+                    self.ui.show_error_message(error.to_string());
+                }
+                continue;
+            }
             if let UiAction::TextFieldCommand(command) = action {
                 match self.handle_native_text_command(command) {
                     Ok(native_text::NativeTextDispatch::Input(event)) => {
@@ -1685,6 +1691,10 @@ impl Application {
                     }
                 }
                 UiAction::SettingsChanged(change) => {
+                    if change.name == "locale" {
+                        self.logic.players.player_mut(self.local_player_id).locale =
+                            self.ui.language.selected.clone();
+                    }
                     if let Err(error) = self.apply_setting(&change.name) {
                         self.ui.show_error_message(error.to_string());
                     }
