@@ -7,7 +7,10 @@ use crate::{
     ContentId, EntityId, TilePosition,
     ai::{
         UnitStance,
-        types::{ControllerState, command_ai::CommandPosition, command_target::CommandTarget},
+        types::{
+            ControllerState, QueuedCommand, command_ai::CommandPosition,
+            command_target::CommandTarget,
+        },
         unit_command::UnitCommand,
     },
     arc::{
@@ -15,7 +18,7 @@ use crate::{
         math::{Vec2, geom::Point2},
     },
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatEvent, CombatWorld, UnitRef, UnitWorld},
+    entities::{CombatEvent, CombatWorld, PlayerWorld, UnitRef, UnitWorld, entity_pool::EntityHandle},
     game::{
         Teams,
         event_type::{BuildRotateEvent, BuildingCommandEvent, ConfigEvent, TapEvent, Trigger},
@@ -36,7 +39,7 @@ use crate::{
     type_::{ItemStack, LiquidStack},
     world::{BuildingRef, command_building::CommandPositionRef},
 };
-use std::io;
+use std::{cell::RefCell, io, rc::Rc};
 
 /// Only decoded arguments live here; entities remain canonical strong references.
 pub enum InputCall {
@@ -1527,15 +1530,7 @@ fn command_units_body(
         }
         None => pos_target.unwrap(),
     };
-    let bits = |value: f32| {
-        if value.is_nan() {
-            0x7fc00000
-        } else {
-            value.to_bits()
-        }
-    };
-    let key = (bits(target_as_vec.x), bits(target_as_vec.y));
-    let to_add = units.ai.queued_commands.entry(key).or_default().clone();
+    let queued = queued_command(units, frame.players, &player_reference, target_as_vec);
     let mut any_commanded_target = false;
     frame.fire_trigger(
         world,
@@ -1553,7 +1548,7 @@ fn command_units_body(
         };
         let player_team = frame.players.resolve_handle(&player_reference).team;
         let unit = units.resolve_ref(world, &reference, None);
-        if unit.team != player_team {
+        if unit.team != player_team || queued.borrow().ids.contains(&id) {
             continue;
         }
         let Some(ControllerState::Command(ai)) = units.controller_ref(world, &reference) else {
@@ -1629,13 +1624,15 @@ fn command_units_body(
             ai.group = None;
         }
         units.put_controller_ref(world, &reference, controller);
-        to_add.borrow_mut().push(reference);
+        let mut batch = queued.borrow_mut();
+        batch.ids.insert(id);
+        batch.units.push(reference);
     }
 
     if final_batch {
         let mut groups = [None; crate::asyncs::physics_process::LAYERS];
-        let commanded = units.ai.queued_commands.remove(&key).unwrap();
-        for reference in commanded.borrow().iter() {
+        let commanded = units.ai.queued_commands.remove(&player_reference).unwrap();
+        for reference in &commanded.borrow().units {
             let Some(ControllerState::Command(ai)) = units.controller_ref(world, reference) else {
                 continue;
             };
@@ -1689,6 +1686,26 @@ fn command_units_body(
         frame.emit_position_effect(world, effect, position.x, position.y, 0.0, Color::WHITE);
     }
     Ok(())
+}
+
+fn queued_command(
+    units: &mut UnitWorld,
+    players: &PlayerWorld,
+    player: &EntityHandle,
+    target: Vec2,
+) -> Rc<RefCell<QueuedCommand>> {
+    let batches = &mut units.ai.queued_commands;
+    if !batches.contains_key(player) {
+        batches.retain(|owner, _| players.resolve_handle(owner).added);
+    }
+    let queued = batches.entry(player.clone()).or_default();
+    let mut batch = queued.borrow_mut();
+    if batch.target != target {
+        batch.target = target;
+        batch.units.clear();
+        batch.ids.clear();
+    }
+    queued.clone()
 }
 
 fn set_unit_stance_body(
@@ -1818,4 +1835,171 @@ fn set_unit_command_body(
         units.put_controller_ref(world, &reference, controller);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        arc::{math::Rand, settings::Settings},
+        core::{
+            Logic,
+            net_server::NetServer,
+            runtime_context::{RuntimePlayerUnitResolver, RuntimeServices},
+        },
+        entities::Unit,
+        game::{Universe, team::{CRUX, SHARDED}},
+        net::{Net, administration::Administration},
+        service::AchievementContext,
+        type_::UnitType,
+        world::{Block, BlockClass, BlockStore},
+    };
+
+    fn simulation() -> Logic {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        Logic::new(World::new(blocks, 0, 0), vec![], 1)
+    }
+
+    #[test]
+    fn command_units_batches_isolate_players_and_skip_repeated_ids_before_queueing() -> io::Result<()> {
+        let mut logic = simulation();
+        let mut settings = Settings::new();
+        let mut services = RuntimeServices {
+            announcements: None,
+            announcement_text: None,
+            events: Default::default(),
+            script_runtime: None,
+            script_bundle: None,
+            net: &mut Net::default(),
+            net_server: &mut NetServer::new(Administration::load(&settings)?, true),
+            net_client: None,
+            planets: &mut [],
+            presets: &[],
+            universe: &mut Universe::new(&settings, 0),
+            registry: &Default::default(),
+            settings: &mut settings,
+            service: None,
+            achievement: AchievementContext {
+                console_shown: false,
+                username: "",
+            },
+            regions: None,
+            blocks: None,
+            fog_renderer: None,
+            minimap: None,
+            player_units: &mut RuntimePlayerUnitResolver::new(),
+            local_player_id: None,
+            command_selection: None,
+            headless: true,
+            effect_viewport: None,
+        };
+        let frame = &mut UnitFrameContext {
+            state: &mut logic.state,
+            paths: &mut logic.pathfinder,
+            fog: &mut logic.fog,
+            players: &mut logic.players,
+            effects: &mut logic.effects,
+            spawner: &mut logic.spawner,
+            unit_physics: &mut logic.physics,
+            services: &mut services,
+        };
+        let world = &mut logic.world;
+        let units = &mut logic.units;
+        world.resize(16, 16);
+        world.unit_commands = UnitCommand::load_all(&mut Default::default()).unwrap();
+        let first = frame.players.create();
+        let second = frame.players.create();
+        frame.players.add(first);
+        frame.players.add(second);
+        let second_handle = frame.players.player(second).reference.clone();
+        let mut definition = UnitType::new(0, "unit");
+        definition.commands.push(UnitCommand::MOVE);
+        let mut random = Rand::new(0);
+        for id in 1..=6 {
+            let mut unit = Unit::new(id, &definition, if id == 6 { CRUX } else { SHARDED });
+            unit.added = true;
+            unit.x = id as f32 * 8.0;
+            units.ai.command_mut(&mut unit, &definition, 0.0, &mut random);
+            units.unit_group.add(unit.unit_ref());
+            units.units.insert(id, unit);
+        }
+        units.unit_types.insert(0, definition.into());
+        let target = units.units[&6].unit_ref();
+        let order = |frame: &mut UnitFrameContext<'_, '_>, world: &mut World, units: &mut UnitWorld,
+                     owner, ids: &[i32], last| {
+            command_units_body(
+                frame, world, units, Some(owner), ids, None, Some(&target),
+                Some(Vec2::new(50.0, 4.0)), true, last,
+            )
+        };
+        order(frame, world, units, first, &[3, 3, 6, 99, 1], false)?;
+        order(frame, world, units, second, &[4], false)?;
+        order(frame, world, units, first, &[1, 2], true)?;
+        assert_eq!(units.ai.queued_commands.len(), 1);
+        assert_eq!(units.ai.queued_commands[&second_handle].borrow().units, [units.units[&4].unit_ref()]);
+        assert_eq!(units.ai.groups.len(), 1);
+        assert_eq!(units.ai.groups[0].units, [3, 1, 2].map(|id| units.units[&id].unit_ref()));
+        for id in [3, 1, 2] {
+            let ControllerState::Command(ai) = &units.ai.controllers[&id] else {
+                unreachable!()
+            };
+            assert!(ai.command_queue.is_empty());
+            assert_eq!(ai.attack_target, Some(CommandTarget::Unit(target.clone())));
+        }
+
+        // The live target moved between chunks; the original tap is unchanged.
+        units.units.get_mut(&6).unwrap().x += 8.0;
+        order(frame, world, units, second, &[5, 4], true)?;
+        assert!(units.ai.queued_commands.is_empty());
+        assert_eq!(units.ai.groups[1].units, [units.units[&5].unit_ref()]);
+        let ControllerState::Command(ai) = &units.ai.controllers[&4] else {
+            unreachable!()
+        };
+        assert_eq!(ai.command_queue, [CommandPosition::Target(CommandTarget::Unit(target))]);
+        Ok(())
+    }
+
+    #[test]
+    fn command_units_batches_survive_reset_and_prune_departed_players_on_new_owner() {
+        let mut logic = simulation();
+        let id = logic.players.create();
+        logic.players.add(id);
+        let owner = logic.players.player(id).reference.clone();
+        let peer = logic.players.create();
+        logic.players.add(peer);
+        let other = logic.players.player(peer).reference.clone();
+        let target = Vec2::new(40.0, 24.0);
+        let unit = Unit::new(17, &UnitType::new(0, "unit"), SHARDED);
+        let object = unit.object_id;
+        {
+            let batch = queued_command(&mut logic.units, &logic.players, &owner, target);
+            batch.borrow_mut().units.push(unit.unit_ref());
+            batch.borrow_mut().ids.insert(unit.id);
+        }
+        logic.units.retain_removed(unit);
+        queued_command(&mut logic.units, &logic.players, &other, target);
+        logic.reset_with_unload(
+            |logic| {
+                logic.players.remove(id, &mut logic.world, &mut logic.units, &logic.state.rules)
+                    .map_err(io::Error::other)
+            },
+            |_| Ok(()),
+            |_| Ok(()),
+            |_, _| Ok(()),
+        ).unwrap();
+        let replacement = logic.players.create_pending(id);
+        logic.players.add_pending(&replacement);
+        logic.players.collect_retired();
+        queued_command(&mut logic.units, &logic.players, &other, Vec2::ZERO);
+        assert!(logic.units.ai.queued_commands.contains_key(&owner));
+        crate::world::retained_objects::collect(&mut logic.world, &mut logic.units);
+        assert!(logic.units.retired_units.contains_key(&object));
+        let fresh = queued_command(&mut logic.units, &logic.players, &replacement, target);
+        assert!(fresh.borrow().ids.is_empty());
+        assert!(!logic.units.ai.queued_commands.contains_key(&owner));
+        assert!(logic.units.ai.queued_commands.contains_key(&other));
+        crate::world::retained_objects::collect(&mut logic.world, &mut logic.units);
+        assert!(!logic.units.retired_units.contains_key(&object));
+    }
 }

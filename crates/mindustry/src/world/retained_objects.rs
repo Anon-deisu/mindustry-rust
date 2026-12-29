@@ -1198,7 +1198,7 @@ pub(crate) fn collect(world: &mut World, units: &mut UnitWorld) {
         scan_controller(&mut graph, Node::Unit(object), controller);
     }
     for batch in units.ai.queued_commands.values() {
-        for unit in batch.borrow().iter() {
+        for unit in &batch.borrow().units {
             graph.root(Node::Unit(unit.object_id()));
         }
     }

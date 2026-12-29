@@ -46,8 +46,9 @@ use crate::{
     asyncs::avoidance_process::{AvoidanceProcess, AvoidanceRequest},
     core::World,
     entities::{
-        CombatWorld,
+        CombatWorld, UnitRef,
         comp::unit_comp::Unit,
+        entity_pool::EntityHandle,
         unit_world::UnitWorld,
         units::{
             ai_controller::AIController,
@@ -62,7 +63,9 @@ use crate::{
         meta::{BlockFlag, BlockStatus},
     },
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 use std::time::Duration;
 
 /// Returns the deterministic simulation timestamp used by AI path requests.
@@ -260,10 +263,18 @@ impl ControllerState {
         }
     }
 }
+
+// Source: core/src/mindustry/input/InputHandler.java:QueuedCommand
+#[derive(Default)]
+pub struct QueuedCommand {
+    pub target: Vec2,
+    pub units: Vec<UnitRef>,
+    pub ids: BTreeSet<EntityId>,
+}
+
 pub struct AiRuntime {
     pub controllers: BTreeMap<EntityId, ControllerState>,
-    pub queued_commands:
-        BTreeMap<(u32, u32), std::rc::Rc<std::cell::RefCell<Vec<crate::entities::UnitRef>>>>,
+    pub queued_commands: HashMap<EntityHandle, Rc<RefCell<QueuedCommand>>>,
     pub avoidance: AvoidanceProcess,
     pub control_pathfinder: ControlPathfinder,
     pub groups: Vec<UnitGroup>,
@@ -273,7 +284,7 @@ impl Default for AiRuntime {
     fn default() -> Self {
         Self {
             controllers: BTreeMap::new(),
-            queued_commands: BTreeMap::new(),
+            queued_commands: HashMap::new(),
             avoidance: AvoidanceProcess::default(),
             control_pathfinder: ControlPathfinder::new(0, 0),
             groups: Vec::new(),
