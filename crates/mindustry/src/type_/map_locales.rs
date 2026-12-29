@@ -1,10 +1,31 @@
 // Source: core/src/mindustry/type/MapLocales.java
-use serde::{Deserialize, Serialize};
+// Source: Arc/arc-core/src/arc/util/serialization/Json.java
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct MapLocales(pub HashMap<String, HashMap<String, String>>);
+impl<'de> Deserialize<'de> for MapLocales {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // MapLocales.read requests String.class even for numeric and boolean map labels.
+        let mut value = serde_json::Value::deserialize(deserializer)?;
+        if let Some(locales) = value.as_object_mut() {
+            for bundle in locales.values_mut() {
+                if let Some(properties) = bundle.as_object_mut() {
+                    for property in properties.values_mut() {
+                        if property.is_number() || property.is_boolean() {
+                            *property = serde_json::Value::String(property.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        serde_json::from_value(value)
+            .map(Self)
+            .map_err(serde::de::Error::custom)
+    }
+}
 impl MapLocales {
     pub fn copy(&self) -> Self {
         self.clone()

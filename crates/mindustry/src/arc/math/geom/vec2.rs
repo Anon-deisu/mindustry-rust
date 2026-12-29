@@ -1,6 +1,7 @@
 // Source: Arc/arc-core/src/arc/math/geom/Vec2.java
 // Original author: badlogicgames@gmail.com.
 use crate::arc::math::{Angles, Mat, Mathf, Rand};
+use crate::arc::util::floating_decimal::float_to_java_string;
 
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -343,7 +344,12 @@ impl PartialEq for Vec2 {
 }
 impl std::fmt::Display for Vec2 {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(out, "({},{})", self.x, self.y)
+        write!(
+            out,
+            "({},{})",
+            float_to_java_string(self.x),
+            float_to_java_string(self.y)
+        )
     }
 }
 impl std::str::FromStr for Vec2 {

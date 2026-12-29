@@ -1,5 +1,28 @@
 // Source: core/src/mindustry/type/ItemStack.java
+// Source: core/src/mindustry/io/JsonIO.java
+// Source: Arc/arc-core/src/arc/util/serialization/JsonValue.java
 use crate::{ContentId, content::ContentRegistry, ctype::ContentType};
+use serde_json::{Map, Value};
+
+/// JsonValue.get walks children in order, comparing field names without case.
+pub(super) fn field<'a>(object: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
+    object.iter().find_map(|(key, value)| {
+        key.eq_ignore_ascii_case(name).then_some(value)
+    })
+}
+
+/// JsonValue.asInt narrows longs and truncates floats, unlike a range-checked JSON cast.
+pub(super) fn as_int(value: &Value, key: &str) -> Result<i32, String> {
+    match value {
+        Value::String(text) => text.parse().map_err(|error| format!("{key}: {error}")),
+        Value::Bool(value) => Ok(i32::from(*value)),
+        Value::Number(number) => Ok(match number.as_i64() {
+            Some(long) => long as i32,
+            None => number.as_f64().unwrap() as i32,
+        }),
+        _ => Err(format!("{key} must be an integer-compatible value")),
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct ItemStack {
@@ -59,7 +82,7 @@ impl ItemStack {
     ) -> Result<Self, String> {
         let object = value.as_object().ok_or("ItemStack must be a JSON object")?;
         // JsonIO's Item serializer maps null/unknown content to copper.
-        let name = match object.get("item").ok_or("ItemStack.item is missing")? {
+        let name = match field(object, "item").ok_or("ItemStack.item is missing")? {
             serde_json::Value::Null => None,
             serde_json::Value::String(name) => Some(name.clone()),
             serde_json::Value::Bool(value) => Some(value.to_string()),
@@ -70,20 +93,10 @@ impl ItemStack {
             .as_deref()
             .and_then(|name| registry.id(ContentType::Item, name))
             .unwrap_or(crate::content::Items::COPPER);
-        let amount = match object.get("amount").ok_or("ItemStack.amount is missing")? {
-            serde_json::Value::String(value) => {
-                value.parse::<i32>().map_err(|error| error.to_string())?
-            }
-            serde_json::Value::Bool(value) => i32::from(*value),
-            serde_json::Value::Number(value) => {
-                if let Some(value) = value.as_i64() {
-                    value as i32
-                } else {
-                    value.as_f64().unwrap() as i32
-                }
-            }
-            _ => return Err("ItemStack.amount must be an integer-compatible value".into()),
-        };
+        let amount = as_int(
+            field(object, "amount").ok_or("ItemStack.amount is missing")?,
+            "ItemStack.amount",
+        )?;
         Ok(Self::new(item, amount))
     }
 }

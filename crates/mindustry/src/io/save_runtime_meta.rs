@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/io/SaveVersion.java
 // Source: core/src/mindustry/io/SaveReadState.java
+// Source: Arc/arc-core/src/arc/struct/StringMap.java (of)
 use super::{
     data::{Reads, Writes},
     json_reader,
@@ -7,7 +8,10 @@ use super::{
 };
 use crate::{
     ContentId,
-    arc::math::Vec2,
+    arc::{
+        math::Vec2,
+        util::floating_decimal::{double_to_java_string, float_to_java_string},
+    },
     content::{ContentRegistry, Planets},
     ctype::ContentType,
     entities::{UnitWorld, comp::Player},
@@ -121,8 +125,8 @@ pub fn build_metadata(
                 .unwrap_or_else(|| state.map.name().to_owned()),
         ),
         ("wave", state.wave.to_string()),
-        ("tick", state.tick.to_string()),
-        ("wavetime", state.wavetime.to_string()),
+        ("tick", double_to_java_string(state.tick)),
+        ("wavetime", float_to_java_string(state.wavetime)),
         (
             "stats",
             serde_json::to_string(&state.stats.to_json(registry, blocks).map_err(invalid)?)

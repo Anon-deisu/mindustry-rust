@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/type/ItemSeq.java
+// Source: Arc/arc-core/src/arc/util/serialization/JsonValue.java
 use super::ItemStack;
 use crate::{ContentId, content::ContentRegistry, ctype::ContentType};
 
@@ -123,17 +124,13 @@ impl ItemSeq {
         value: &serde_json::Value,
         registry: &ContentRegistry,
     ) -> Result<(), String> {
-        let map = value.as_object().ok_or("ItemSeq must be a JSON object")?;
+        use super::item_stack::{as_int, field};
+        use serde_json::Value;
         self.total = 0;
         for (id, name) in registry.names(ContentType::Item).iter().enumerate() {
-            self.values[id] = match map.get(name) {
-                Some(value) => i32::try_from(
-                    value
-                        .as_i64()
-                        .ok_or_else(|| format!("ItemSeq.{name} must be an integer"))?,
-                )
-                .map_err(|_| format!("ItemSeq.{name} exceeds Java int"))?,
-                None => 0,
+            self.values[id] = match value.as_object().and_then(|map| field(map, name)) {
+                None | Some(Value::Null | Value::Array(_) | Value::Object(_)) => 0,
+                Some(value) => as_int(value, name)?,
             };
             self.total = self.total.wrapping_add(self.values[id]);
         }
