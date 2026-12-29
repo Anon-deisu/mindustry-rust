@@ -120,6 +120,14 @@ pub(super) fn color_value(color: Color) -> HostValue {
     color_handle(Rc::new(Cell::new(color)))
 }
 
+pub(super) fn region_handle(region: TextureRegion) -> HostValue {
+    HostHandle::new(
+        "arc.graphics.g2d.TextureRegion",
+        format!("graphics:region:{:?}", region.identity),
+    )
+    .retaining(HostReference::Drawing(DrawObject::Region(region)))
+}
+
 pub(super) fn color(value: &HostValue) -> Result<Color, HostError> {
     if let HostValue::Object(handle) = value {
         if let Some(HostReference::Drawing(DrawObject::Color(c))) = &handle.reference {
@@ -578,11 +586,7 @@ impl<'a> GameHost<'a> {
                         _ => return Err(HostError::new("Expected a region name or TextureRegion")),
                     };
                 }
-                Ok(HostHandle::new(
-                    "arc.graphics.g2d.TextureRegion",
-                    format!("graphics:region:{:?}", region.identity),
-                )
-                .retaining(HostReference::Drawing(DrawObject::Region(region))))
+                Ok(region_handle(region))
             }
             ("graphics:Draw" | "graphics:Fill" | "graphics:Lines", _) => {
                 self.frame()?.submit(object.key(), name, args)

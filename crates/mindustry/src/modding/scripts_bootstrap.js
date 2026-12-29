@@ -244,7 +244,7 @@ var Call;
                 call("__begin");
                 for (let item; (item = call("__next")) !== null;) {
                     if (second === undefined) consume(first, item);
-                    else if (consume(first, item)) consume(second, item);
+                    else if (consume(first, item)) consume(second, call("__current"));
                 }
             }},
             checkIDCollisions: {value() {
@@ -258,7 +258,7 @@ var Call;
             copy: {value(out = new Seq()) { return out.addAll(call("toArray")); }},
             find: {value(predicate) { return proxy.rawSeq().find(predicate); }},
             count: {value(predicate) { return proxy.rawSeq().count(predicate); }},
-            contains: {value(predicate) { return proxy.find(predicate) !== null; }},
+            contains: {value(predicate) { return proxy.rawSeq().contains(predicate); }},
             intersect: {value(x, y, width, height, callback) {
                 const values = call("__intersect", x, y, width, height);
                 if (callback === undefined) {
@@ -484,10 +484,6 @@ var Call;
                 if (transformed) draw.rect(this.region, x + w / 2, y + h / 2, w * sx, h * sy, ox, oy, rotation);
                 else draw.rect(this.region, x + w / 2, y + h / 2, w, h);
             }
-            _descriptor() {
-                return this._glyph === null
-                    ? [this.region.name, false, this._tint] : [this._glyph.name, true, this._tint];
-            }
         }, true);
     const Icon = installClass("mindustry.gen.Icon", class {}, false);
     const Iconc = installClass("mindustry.gen.Iconc", class {}, false);
@@ -691,6 +687,16 @@ var Call;
                 settingsMenu.rebuildMenu();
         }
     }, false);
+    // Source: Arc/arc-core/src/arc/scene/ui/Image.java (layout, draw)
+    // Source: Arc/arc-core/src/arc/util/Scaling.java (fit)
+    function drawSettingsIcon(icon, [x, y, width, height]) {
+        const f = Math.fround, w = icon.getMinWidth(), h = icon.getMinHeight();
+        const scale = f(f(height / width) > f(h / w) ? width / w : height / h);
+        const imageWidth = f(w * scale), imageHeight = f(h * scale);
+        const imageX = f(width / 2 - imageWidth / 2) | 0;
+        const imageY = f(height / 2 - imageHeight / 2) | 0;
+        icon.draw(f(x + imageX), f(y + imageY), imageWidth, imageHeight);
+    }
     function makeSettingsMenu(native) {
         const categories = new Seq();
         const call = (method, ...args) => global.__hostCall(native, method, ...args);
@@ -698,8 +704,9 @@ var Call;
         function rebuildMenu() {
             call("__categories", categories.items.map(({table, name, icon}) => {
                 if (table.id === null) table.id = nextTable++;
-                const drawable = icon == null ? null : icon instanceof TextureRegionDrawable
-                    ? icon._descriptor() : [typeof icon === "string" ? icon : icon.name, false, null];
+                // Keep the actual Drawable alive with the menu's Image, including
+                // JavaAdapter overrides, changes to its region and custom sizing.
+                const drawable = icon == null ? null : bounds => drawSettingsIcon(icon, bounds);
                 return [table.id, name, drawable, table.rows];
             }));
         }
@@ -905,9 +912,12 @@ var Call;
     packagePath(["mindustry", "graphics"]).MultiPacker = global.MultiPacker =
         Object.freeze({PageType: Object.freeze(PageType)});
     // Source: Arc/arc-core/src/arc/graphics/g2d/PixmapRegion.java
-    global.Pixmap = installClass("arc.graphics.Pixmap", function (width, height) {
-        return global.__hostRoot("Pixmap").new(width, height);
+    const Pixmap = global.Pixmap = installClass("arc.graphics.Pixmap", function (...args) {
+        if (ArrayBuffer.isView(args[0])) args[0] = Array.from(args[0]);
+        return global.__hostRoot("Pixmap").new(...args);
     }, false);
+    Pixmap.blend = (src, dst) => global.__hostCall(global.__hostRoot("Pixmap"), "blend", src, dst);
+    Pixmap.empty = pixel => global.__hostCall(global.__hostRoot("Pixmap"), "empty", pixel);
     const PixmapRegion = global.PixmapRegion = installClass("arc.graphics.g2d.PixmapRegion", class {
         constructor(...args) { this.set(...args); }
         set(pixmap, x = 0, y = 0, width = pixmap.width, height = pixmap.height) {
@@ -1112,6 +1122,75 @@ var Call;
         "shockwaveDust", "decal", "scorch", "rubble"];
     const playlistAliases = new WeakMap();
     const randomSoundArrays = new WeakMap();
+    const audioSourceMethods = [
+        "stop", "getLength", "valid", "isLazy", "countPlaying", "dispose",
+        "setPriority", "setMaxConcurrent", "setConcurrentGroup", "setSingleInstance",
+        "setMinConcurrentInterrupt", "setMinConcurrentInterruptFraction"
+    ];
+    const textureArrayFields = new Set([
+        "splashes", "teamRegions", "variantRegions", "variantShadowRegions", "wreckRegions",
+        "segmentRegions", "segmentCellRegions", "segmentOutlineRegions", "treadRegions"
+    ]);
+    // A Java array has a fixed length and retains its identity after assignment
+    // to another field. Keep a real JS Array (Boa's native argument converter
+    // reads its slots), with setters forwarding only the changed element.
+    const textureArrayLinks = Symbol("TextureRegion array links");
+    const textureArrayViews = new Map();
+    function sameTextureArray(a, b) {
+        return a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
+            a.every((value, i) => sameTextureArray(value, b[i])));
+    }
+    function textureArray(values, rows) {
+        if (values === null || values[textureArrayLinks]) return values;
+        const view = new Array(values.length);
+        const links = new Map();
+        Object.defineProperty(view, textureArrayLinks, {value: links});
+        for (let i = 0; i < values.length; i++) {
+            const publish = (...args) => {
+                for (const write of links.values()) write(i, ...args);
+            };
+            const element = value => {
+                if (!rows || value === null) return value;
+                const row = textureArray(value, false);
+                row[textureArrayLinks].set(publish, publish);
+                return row;
+            };
+            let current = element(values[i]);
+            Object.defineProperty(view, i, {
+                enumerable: true, get: () => current,
+                set(value) {
+                    publish(value);
+                    if (rows && current !== null) current[textureArrayLinks].delete(publish);
+                    current = element(value);
+                }
+            });
+        }
+        Object.defineProperty(view, "length", {writable: false});
+        return Object.preventExtensions(view);
+    }
+    function bindTextureArray(native, key, property, values, replacing) {
+        const id = key + ":" + property;
+        const old = textureArrayViews.get(id)?.deref();
+        if (!replacing && sameTextureArray(old, values)) return old;
+        if (old) old[textureArrayLinks].delete(id);
+        if (values === null) {
+            textureArrayViews.delete(id);
+            return null;
+        }
+        const view = textureArray(values, property === "treadRegions");
+        textureArrayViews.set(id, new WeakRef(view));
+        view[textureArrayLinks].set(id, (...args) => {
+            // A content reload can replace the original array outside JS.
+            // In that case a retained reference now owns only its old slots.
+            if (!sameTextureArray(view, global.__hostGet(native, property))) {
+                view[textureArrayLinks].delete(id);
+                textureArrayViews.delete(id);
+                return;
+            }
+            global.__hostCall(native, "__setTextureRegionSlot", property, ...args);
+        });
+        return view;
+    }
     const hostMethodsFor = (className, key) => {
         if (key === "audio:Audio") return new Set([
             "initialized", "isPlaying", "protect", "play", "stop", "setPaused", "setLooping",
@@ -1131,19 +1210,15 @@ var Call;
             "stop", "keepSilent", "isPlaying", "getCurrent", "findMusic", "playMusic", "playRandom", "loop"
         ]);
         if (className === "arc.audio.AudioBus") return new Set([
-            "play", "stop", "playing", "setVolume", "getLength", "countPlaying", "isLazy",
-            "valid", "dispose"
+            ...audioSourceMethods, "play", "playing", "setVolume"
         ]);
         if (className === "arc.audio.Music") return new Set([
-            "load", "play", "pause", "stop", "isPlaying", "isLooping", "setLooping", "setVolume",
-            "getVolume", "set", "getPosition", "setPosition", "getLength", "valid", "isLazy",
-            "countPlaying", "dispose"
+            ...audioSourceMethods, "load", "play", "pause", "isPlaying", "isLooping", "setLooping",
+            "setVolume", "getVolume", "set", "getPosition", "setPosition"
         ]);
         if (className === "arc.audio.Sound" || className === "arc.audio.RandomSound") return new Set([
-            "load", "loadLazy", "checkLazyLoad", "play", "at", "loop", "stop", "setBus", "calcPan", "calcVolume", "calcFalloff",
-            "setMinInterval", "setFalloffOffset", "valid", "getLength", "isLazy", "countPlaying",
-            "setPriority", "setMaxConcurrent", "setConcurrentGroup", "setSingleInstance",
-            "setMinConcurrentInterrupt", "setMinConcurrentInterruptFraction", "dispose"
+            ...audioSourceMethods, "load", "loadLazy", "checkLazyLoad", "play", "at", "loop",
+            "setBus", "calcPan", "calcVolume", "calcFalloff", "setMinInterval", "setFalloffOffset"
         ]);
         if (key.startsWith("audio:playlist:")) return new Set([
             "get", "first", "peek", "pop", "isEmpty", "any", "toArray", "set", "add",
@@ -1204,6 +1279,7 @@ var Call;
         if (className === "arc.graphics.Pixmap") return key === "atlas:Pixmap" ? new Set(["new"]) : new Set([
             "get", "getClamp", "getRaw", "getA", "empty", "in", "getWidth", "getHeight",
             "set", "setRaw", "copy", "crop", "flipX", "flipY", "outline", "fill", "draw",
+            "drawLine", "drawRect", "fillRect", "drawCircle", "fillCircle",
             "getGLFormat", "getGLInternalFormat", "getGLType", "dispose", "isDisposed", "each", "replace"
         ]);
         if (className === "arc.Graphics") return new Set(["getWidth", "getHeight"]);
@@ -1278,6 +1354,10 @@ var Call;
         if (className === "mindustry.net.Packets.KickReason") return key === "singleton:KickReason"
             ? new Set(["values", "valueOf"]) : new Set(["name", "ordinal", "extraText"]);
         if (className === "mindustry.net.Packets.ConnectPacket") return new Set(["getPriority"]);
+        if (className === "mindustry.mod.DataManager") return new Set([
+            "getAssets", "getPatches", "getContent", "getBundles", "getImages", "getMusic",
+            "getSounds", "hasExternalAssets"
+        ]);
         if (key.startsWith("dataasset:")) return new Set([
             "setPath", "getType", "getData", "getFullPath", "isAlwaysEmbedded"
         ]);
@@ -1291,7 +1371,8 @@ var Call;
         ]);
         if (className === "mindustry.game.Team") return new Set([
             "get", "values", "items", "data", "cores", "rules", "core", "active", "isAlive", "isAI", "isOnlyAI",
-            "needsFlowField", "activateUnitFactories", "localized", "coloredName", "compareTo"
+            "needsFlowField", "activateUnitFactories", "localized", "coloredName", "compareTo",
+            "sense", "senseObject"
         ]);
         if (className === "mindustry.game.Teams") return new Set([
             "get", "getOrNull", "getActive", "playerCores", "cores", "isActive", "canInteract",
@@ -1362,6 +1443,9 @@ var Call;
             get(object, property, receiver) {
                 if (Reflect.has(object, property)) return Reflect.get(object, property, receiver);
                 if (typeof property === "symbol") return Reflect.get(object, property, receiver);
+                if (key.startsWith("content:") && textureArrayFields.has(property)) {
+                    return bindTextureArray(native, key, property, global.__hostGet(native, property), false);
+                }
                 if (nativeClass === "arc.audio.RandomSound" && property === "sounds") {
                     if (randomSoundArrays.has(receiver)) return randomSoundArrays.get(receiver);
                     const sounds = global.__hostGet(native, property);
@@ -1541,6 +1625,11 @@ var Call;
                 if (typeof property === "symbol") throw new TypeError("Native fields require string names");
                 if (className === "mindustry.net.Packets.ConnectPacket" && property === "mods") {
                     value = Array.from(value);
+                }
+                if (key.startsWith("content:") && textureArrayFields.has(property)) {
+                    global.__hostSet(native, property, value);
+                    bindTextureArray(native, key, property, value, true);
+                    return true;
                 }
                 if (nativeClass === "arc.audio.RandomSound" && property === "sounds") {
                     global.__hostSet(native, property, Array.from(value));
@@ -1765,6 +1854,8 @@ var Call;
             });
         }
         if (className === "arc.struct.Seq") {
+            // EntityGroup.rawSeq() uses local loop indices, unlike EntityGroup.each.
+            const groupSeq = key.startsWith("group-seq:") && !key.startsWith("group-seq:graph:");
             Object.defineProperties(target, {
                 [Symbol.iterator]: {value: function* () {
                     for (let i = 0; i < proxy.size; i++) yield proxy.get(i);
@@ -1773,12 +1864,17 @@ var Call;
                     for (let i = 0; i < proxy.size; i++) {
                         const value = proxy.get(i);
                         if (second === undefined) consume(first, value);
-                        else if (consume(first, value)) consume(second, value);
+                        else if (consume(first, value)) {
+                            consume(second, groupSeq ? global.__hostCall(native, "__slot", i) : value);
+                        }
                     }
                 }},
                 find: {value(predicate) {
-                    for (const value of proxy) {
-                        if (typeof predicate === "function" ? predicate(value) : predicate.get(value)) return value;
+                    for (let i = 0; i < proxy.size; i++) {
+                        const value = proxy.get(i);
+                        if (consume(predicate, value)) {
+                            return groupSeq ? global.__hostCall(native, "__slot", i) : value;
+                        }
                     }
                     return null;
                 }},
@@ -1789,8 +1885,10 @@ var Call;
                     return -1;
                 }},
                 contains: {value(item) {
-                    if (typeof item === "function" || objectClasses.get(item) === "arc.func.Boolf")
-                        return proxy.find(item) !== null;
+                    if (typeof item === "function" || objectClasses.get(item) === "arc.func.Boolf") {
+                        for (const value of proxy) if (consume(item, value)) return true;
+                        return false;
+                    }
                     return proxy.indexOf(item) !== -1;
                 }},
                 count: {value(predicate) {
@@ -1828,6 +1926,11 @@ var Call;
         if (className === "mindustry.game.Teams.TeamData") {
             Object.defineProperty(target, "toString", {value: () =>
                 "TeamData{cores=" + proxy.cores + ", team=" + proxy.team + "}"});
+        }
+        if (className === "arc.graphics.Pixmap" && key !== "atlas:Pixmap") {
+            Object.setPrototypeOf(target, Pixmap.prototype);
+            Object.defineProperty(target, "toString", {value: () =>
+                "Pixmap:" + proxy.width + "x" + proxy.height});
         }
         if (key.startsWith("group:")) bindGroup(target, proxy, native, key);
         if (key.startsWith("entity:") || key.startsWith("player:") || key.startsWith("bullet:")
@@ -2062,6 +2165,7 @@ var Call;
         ["EntityGroup", "mindustry.entities.EntityGroup"],
         ["Gamemode", "mindustry.game.Gamemode"],
         ["LAccess", "mindustry.logic.LAccess"], ["GlobalVars", "mindustry.logic.GlobalVars"],
+        ["Senseable", "mindustry.logic.Senseable"],
         ["ContentType", "mindustry.ctype.ContentType"], ["Items", "mindustry.content.Items"],
         ["DataAssetType", "mindustry.mod.data.DataAssetType"],
         ["Fx", "mindustry.content.Fx"],

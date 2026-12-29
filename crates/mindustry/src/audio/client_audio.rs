@@ -81,10 +81,21 @@ pub enum SoundParameter {
     Bus(Option<AudioBus>),
     FalloffOffset(f32),
     MinInterval(i64),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum PlaybackSource {
+    Audio(AudioSource),
+    Bus(AudioBus),
+}
+
+/// Parameters inherited from Arc AudioSource by sounds, tracks and buses.
+#[derive(Clone, Copy, Debug)]
+pub enum SourceParameter {
     Priority(f32),
     MaxConcurrent(i32),
     ConcurrentGroup(i32),
-    MinInterrupt { seconds: f32, fraction: f32 },
+    MinInterrupt { seconds: f32, fraction: Option<f32> },
     SingleInstance(bool),
 }
 
@@ -144,7 +155,8 @@ pub trait AudioDevice: MusicAssets + MusicBackend + SoundBackend {
     fn create_bus(&mut self) -> AudioBus;
     fn bus_id(&self, bus: AudioBus) -> i32;
     fn set_bus_id(&mut self, bus: AudioBus, id: i32);
-    fn bus_voice(&self, bus: AudioBus) -> i32;
+    fn bus_voice_count(&self, bus: AudioBus) -> usize;
+    fn stop_bus_source(&mut self, bus: AudioBus);
     fn play_bus_source(&mut self, bus: AudioBus, volume: f32, pitch: f32, pan: f32) -> i32;
     fn bus_valid(&self, bus: AudioBus) -> bool;
     fn bus_play(&mut self, bus: AudioBus);
@@ -152,6 +164,7 @@ pub trait AudioDevice: MusicAssets + MusicBackend + SoundBackend {
     fn bus_dispose(&mut self, bus: AudioBus);
     fn sound_bus(&self, sound: SoundId) -> Option<AudioBus>;
     fn sound_parameter(&mut self, sound: SoundId, value: SoundParameter);
+    fn source_parameter(&mut self, source: PlaybackSource, value: SourceParameter);
     fn play_sound_on_bus(
         &mut self,
         sound: SoundId,

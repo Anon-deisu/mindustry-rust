@@ -756,7 +756,10 @@ pub fn create_icons(
             make_outline(unit, packer, unit.leg_base_region.as_ref().unwrap(), false, linear)?;
         }
         if is_crawl(unit) {
-            for (index, region) in unit.segment_regions.iter().enumerate() {
+            for index in 0..unit.segments {
+                let region = unit.segment_regions.as_ref().unwrap()[index as usize]
+                    .as_ref()
+                    .unwrap();
                 let target = format!("{}-segment-outline{index}", unit.name);
                 if packer.is_found(region) && packer.register_outlined(&target) {
                     add_outline(unit, packer, region, target, linear)?;

@@ -3,7 +3,7 @@ use super::{
     AudioBus, AudioDevice, AudioSource, GameHost, HostError, HostHandle, HostReference, HostValue,
     MusicId, SoundId, bus_handle, bus_value, number,
 };
-use crate::audio::SoundParameter;
+use crate::audio::{PlaybackSource, SoundParameter, SourceParameter};
 use std::path::Path;
 
 pub(super) fn file((path, file): (&Path, &Path)) -> HostValue {
@@ -54,6 +54,23 @@ fn stop(device: &mut dyn AudioDevice, source: AudioSource) {
     }
 }
 
+pub(super) fn parameter(method: &str, args: &[HostValue]) -> Option<SourceParameter> {
+    use HostValue::{Bool, Number};
+    Some(match (method, args) {
+        ("setPriority", [Number(v)]) => SourceParameter::Priority(*v as f32),
+        ("setMaxConcurrent", [Number(v)]) => SourceParameter::MaxConcurrent(*v as i32),
+        ("setConcurrentGroup", [Number(v)]) => SourceParameter::ConcurrentGroup(*v as i32),
+        ("setSingleInstance", [Bool(enabled)]) => SourceParameter::SingleInstance(*enabled),
+        ("setMinConcurrentInterrupt", [Number(v)]) => {
+            SourceParameter::MinInterrupt { seconds: *v as f32, fraction: None }
+        }
+        ("setMinConcurrentInterruptFraction", [Number(v), Number(fraction)]) => {
+            SourceParameter::MinInterrupt { seconds: *v as f32, fraction: Some(*fraction as f32) }
+        }
+        _ => return None,
+    })
+}
+
 pub(super) fn bus_call(
     device: &mut dyn AudioDevice,
     bus: AudioBus,
@@ -61,13 +78,17 @@ pub(super) fn bus_call(
     args: &[HostValue],
 ) -> Result<HostValue, HostError> {
     use HostValue::{Bool, Number, Undefined};
+    if let Some(param) = parameter(method, args) {
+        device.source_parameter(PlaybackSource::Bus(bus), param);
+        return Ok(Undefined);
+    }
     let id = device.bus_id(bus);
     match (method, args) {
         ("playing", []) => return Ok(Bool(device.bus_valid(bus) && device.is_voice_playing(id))),
         ("valid", []) => return Ok(Bool(device.bus_valid(bus))),
         ("isLazy", []) => return Ok(Bool(false)),
         ("getLength", []) => return Ok(number(0)),
-        ("countPlaying", []) => return Ok(number(i32::from(device.is_voice_playing(device.bus_voice(bus))))),
+        ("countPlaying", []) => return Ok(number(device.bus_voice_count(bus) as i32)),
         ("play", []) => device.bus_play(bus),
         ("stop", []) => device.bus_stop(bus),
         ("dispose", []) => device.bus_dispose(bus),
@@ -104,7 +125,7 @@ pub(super) fn audio_call(
         ("protect", [Number(id), Bool(protect)]) => device.protect_voice(*id as i32, *protect),
         ("stop", [Number(id)]) => device.stop_voice(*id as i32),
         ("stop", [HostValue::Object(handle)]) if handle.class() == "arc.audio.AudioBus" => {
-            device.stop_voice(device.bus_voice(bus_handle(handle).unwrap()));
+            device.stop_bus_source(bus_handle(handle).unwrap());
         }
         ("stop", [value]) => stop(device, source(value)?),
         ("setPaused", [Number(id), Bool(paused)]) => device.voice_set_paused(*id as i32, *paused),
@@ -128,6 +149,10 @@ impl GameHost<'_> {
         args: &[HostValue],
     ) -> Result<HostValue, HostError> {
         use HostValue::{Bool, Undefined};
+        if let Some(param) = parameter(name, args) {
+            device.source_parameter(PlaybackSource::Audio(source), param);
+            return Ok(Undefined);
+        }
         match (name, args) {
             ("valid", []) => return Ok(Bool(device.source_valid(source))),
             ("isLazy", []) => return Ok(Bool(device.source_is_lazy(source))),
@@ -211,16 +236,6 @@ impl GameHost<'_> {
             ("setBus", [bus]) => SoundParameter::Bus(bus_value(bus)?),
             ("setFalloffOffset", [Number(v)]) => SoundParameter::FalloffOffset(*v as f32),
             ("setMinInterval", [Number(v)]) => SoundParameter::MinInterval(*v as i64),
-            ("setPriority", [Number(v)]) => SoundParameter::Priority(*v as f32),
-            ("setMaxConcurrent", [Number(v)]) => SoundParameter::MaxConcurrent(*v as i32),
-            ("setConcurrentGroup", [Number(v)]) => SoundParameter::ConcurrentGroup(*v as i32),
-            ("setSingleInstance", [Bool(enabled)]) => SoundParameter::SingleInstance(*enabled),
-            ("setMinConcurrentInterrupt", [Number(v)]) => {
-                SoundParameter::MinInterrupt { seconds: *v as f32, fraction: 0.0 }
-            }
-            ("setMinConcurrentInterruptFraction", [Number(v), Number(fraction)]) => {
-                SoundParameter::MinInterrupt { seconds: *v as f32, fraction: *fraction as f32 }
-            }
             _ => return Err(invalid()),
         };
         device.sound_parameter(sound, param);

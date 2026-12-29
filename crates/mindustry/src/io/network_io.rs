@@ -278,6 +278,7 @@ pub fn read_world(
     // It is created after Player.read and is dropped on both success and error.
     let mut header = save_version::read_content_header(&mut input)?;
     header.install_mapper(context.registry);
+    let _java_mapper = context.registry.java_mapper(&header)?;
     let mut map = MapReadState::default();
     let mut ended = false;
     let registry = &*context.registry;
@@ -431,18 +432,19 @@ fn read_patches(
 
 /// UnitComp.inFogTo, including its perimeter test for hit sizes above 16.
 pub(crate) fn unit_in_fog_to(logic: &Logic, unit: &Unit, viewer: TeamId) -> bool {
-    if unit.team == viewer || !logic.state.rules.fog {
+    unit_in_fog_to_parts(&logic.state, &logic.fog, unit, viewer)
+}
+
+pub(crate) fn unit_in_fog_to_parts(
+    state: &crate::game::GameState,
+    fog: &crate::game::FogControl,
+    unit: &Unit,
+    viewer: TeamId,
+) -> bool {
+    if unit.team == viewer || !state.rules.fog {
         return false;
     }
-    let visible = |x, y| {
-        logic.fog.is_visible(
-            Some(viewer),
-            x,
-            y,
-            &logic.state.rules,
-            logic.state.is_campaign(),
-        )
-    };
+    let visible = |x, y| fog.is_visible(Some(viewer), x, y, &state.rules, state.is_campaign());
     if unit.hit_size <= 16.0 {
         !visible(unit.x, unit.y)
     } else {

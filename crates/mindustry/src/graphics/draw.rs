@@ -844,6 +844,11 @@ pub struct TextureRegion {
     pub scale: f32,
 }
 
+/// A Java TextureRegion array can itself be null and can contain null
+/// entries (in particular when ContentParser runs without Core.atlas).
+pub type TextureRegionArray = Option<Vec<Option<TextureRegion>>>;
+pub type TextureRegionRows = Option<Vec<TextureRegionArray>>;
+
 impl TextureRegion {
     pub fn new(name: impl Into<String>, width: f32, height: f32) -> Self {
         Self::with_identity(name, width, height, RegionIdentity::fresh())

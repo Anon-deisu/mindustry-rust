@@ -234,7 +234,7 @@ impl UnitFrameContext<'_, '_> {
             None,
             Vec::new(),
             Vec::new(),
-            |events, context| context.set_state(events, next),
+            |events, context, _| context.set_state(events, next),
         )
     }
 
@@ -265,7 +265,7 @@ impl UnitFrameContext<'_, '_> {
             None,
             detached_units,
             spawner_building.into_iter().collect(),
-            |events, context| events.fire(context, &mut event),
+            |events, context, server| fire_with_java(events, context, server, &mut event),
         )
     }
 
@@ -297,7 +297,7 @@ impl UnitFrameContext<'_, '_> {
             None,
             detached_unit.into_iter().collect(),
             detached_building.into_iter().collect(),
-            |events, context| events.fire(context, event),
+            |events, context, server| fire_with_java(events, context, server, event),
         )
     }
 
@@ -320,7 +320,7 @@ impl UnitFrameContext<'_, '_> {
             }),
             detached_unit.into_iter().collect(),
             detached_building.into_iter().collect(),
-            |events, context| events.fire(context, event),
+            |events, context, server| fire_with_java(events, context, server, event),
         )
     }
 
@@ -365,7 +365,7 @@ impl UnitFrameContext<'_, '_> {
             None,
             detached_units,
             detached_building.into_iter().collect(),
-            |events, context| events.fire_trigger(context, trigger),
+            |events, context, _| events.fire_trigger(context, trigger),
         )
     }
 
@@ -376,7 +376,11 @@ impl UnitFrameContext<'_, '_> {
         combat: Option<CombatEventScope<'a>>,
         detached_units: Vec<&'a mut Unit>,
         detached_buildings: Vec<&'a mut Building>,
-        fire: impl FnOnce(&SimulationEventBus, &mut SimulationEventContext<'a>) -> io::Result<()>,
+        fire: impl FnOnce(
+            &SimulationEventBus,
+            &mut SimulationEventContext<'a>,
+            &mut crate::core::net_server::NetServer,
+        ) -> io::Result<()>,
     ) -> io::Result<()> {
         let events = self.services.events.clone();
         let mut context = SimulationEventContext {
@@ -402,8 +406,25 @@ impl UnitFrameContext<'_, '_> {
             detached_units,
             detached_buildings,
         };
-        fire(&events, &mut context)
+        fire(&events, &mut context, self.services.net_server)
     }
+}
+
+/// Constructor/loadContent listeners precede Logic; Mod.init listeners follow
+/// it. Detached newborns, payloads and dying units remain borrowed throughout.
+fn fire_with_java<E: 'static>(
+    events: &SimulationEventBus,
+    context: &mut SimulationEventContext<'_>,
+    server: &mut crate::core::net_server::NetServer,
+    event: &mut E,
+) -> io::Result<()> {
+    use crate::net::client_commands::JavaEvent;
+    let Some(pending) = server.client_commands.prepare_java_simulation(context, event)? else {
+        return events.fire(context, event);
+    };
+    server.dispatch_java_event(context.net, context.players, JavaEvent::Simulation(&pending, true))?;
+    events.fire(context, event)?;
+    server.dispatch_java_event(context.net, context.players, JavaEvent::Simulation(&pending, false))
 }
 
 /// The same listeners are installed on the desktop and the dedicated server.

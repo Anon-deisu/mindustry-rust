@@ -331,7 +331,7 @@ impl Player {
         }
         let player = frame.players.resolve_handle_mut(handle);
         player.text_fade_time -= delta / (60.0 * 5.0);
-        if units.network_client && !player.local {
+        if frame.services.net.client() && !player.local {
             crate::io::player_serialization::interpolate_player(
                 player,
                 crate::arc::util::Time::millis(),
@@ -354,10 +354,14 @@ impl Player {
         if self.unit.is_some() {
             self.set_unit(None, world, units, rules)?;
         }
+        self.finish_remove();
+        Ok(())
+    }
+
+    pub(crate) fn finish_remove(&mut self) {
         self.last_read_unit = None;
         self.just_switch_from = None;
         self.just_switch_to = None;
-        Ok(())
     }
 
     /// EntityComp.remove compatibility entry point.

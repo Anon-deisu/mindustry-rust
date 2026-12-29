@@ -70,36 +70,20 @@ impl super::Application {
             .map_err(|error| io::Error::other(error.to_string()))?;
         let display = self.native.as_ref().unwrap().window.inner_size();
         let position = self.with_editor_simulation(|editor, logic, services| {
-            {
-                let mut frame = UnitFrameContext {
-                    state: &mut logic.state,
-                    paths: &mut logic.pathfinder,
-                    fog: &mut logic.fog,
-                    players: &mut logic.players,
-                    effects: &mut logic.effects,
-                    spawner: &mut logic.spawner,
-                    unit_physics: &mut logic.physics,
-                    services,
-                };
-                frame.set_player_unit(&mut logic.world, &mut logic.units, &player, None)?;
-            }
-
-            // Java's enhanced-for uses Seq's own incrementing iterator, not
-            // EntityGroup.each's removal-adjusted cursor or a copied sequence.
-            let mut index = 0;
-            while index < logic.units.unit_group.size() {
-                let reference = logic.units.unit_group.index(index);
-                index += 1;
-                if logic
-                    .units
-                    .resolve_ref(&logic.world, &reference, None)
-                    .spawned_by_core
-                {
-                    logic
-                        .units
-                        .remove_ref(&mut logic.world, &mut logic.combat, &reference, None);
+            logic.with_frame(services, |world, units, combat, frame| {
+                frame.set_player_unit(world, units, &player, None)?;
+                // Java's enhanced-for uses Seq's own incrementing iterator, not
+                // EntityGroup.each's removal-adjusted cursor or a copied sequence.
+                let mut index = 0;
+                while index < units.unit_group.size() {
+                    let reference = units.unit_group.index(index);
+                    index += 1;
+                    if units.resolve_ref(world, &reference, None).spawned_by_core {
+                        units.remove_ref_with_frame(world, combat, frame, &reference, None);
+                    }
                 }
-            }
+                Ok(())
+            })?;
             logic.weather.clear(&mut logic.world);
             logic.play(services)?;
 

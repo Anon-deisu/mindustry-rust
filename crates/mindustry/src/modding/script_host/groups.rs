@@ -85,6 +85,9 @@ enum Read {
     Size,
     Begin,
     Next,
+    Current,
+    RawSlot(i32),
+    Items,
     Index(i32),
     First,
     Last,
@@ -106,6 +109,23 @@ impl GameHost<'_> {
                         HostValue::Undefined
                     }
                     Read::Next => entries.next_update().map_or(HostValue::Null, to_value),
+                    Read::Current | Read::RawSlot(_) => {
+                        let cursor = entries.group_cursor();
+                        let i = match op {
+                            Read::RawSlot(i) => i,
+                            _ => cursor.index,
+                        };
+                        if i < 0 || i as usize >= cursor.capacity {
+                            return Err(HostError::new(format!(
+                                "Index {i} out of bounds for length {}", cursor.capacity
+                            )));
+                        }
+                        if (i as usize) < entries.size() {
+                            to_value(entries.$index(i as usize))
+                        } else {
+                            HostValue::Null
+                        }
+                    }
                     Read::Index(i) => {
                         if i < 0 || i as usize >= entries.size() {
                             return Err(HostError::new(format!(
@@ -126,11 +146,15 @@ impl GameHost<'_> {
                         };
                         to_value(entries.$index(index))
                     }
-                    Read::Array => HostValue::Array(
-                        (0..entries.size())
+                    Read::Array | Read::Items => {
+                        let mut values: Vec<_> = (0..entries.size())
                             .map(|i| to_value(entries.$index(i)))
-                            .collect(),
-                    ),
+                            .collect();
+                        if matches!(op, Read::Items) {
+                            values.resize(entries.group_cursor().capacity, HostValue::Null);
+                        }
+                        HostValue::Array(values)
+                    }
                 }
             }};
         }
@@ -206,7 +230,9 @@ impl GameHost<'_> {
                     Read::Array => {
                         HostValue::Array(entries.iter().map(Self::building_value).collect())
                     }
-                    Read::Begin | Read::Next => unreachable!(),
+                    Read::Begin | Read::Next | Read::Current | Read::RawSlot(_) | Read::Items => {
+                        unreachable!()
+                    }
                 }
             }
             _ => unreachable!(),
@@ -251,7 +277,8 @@ impl GameHost<'_> {
         match field {
             "size" => self.group_read(group, Read::Size),
             "ordered" => Ok(HostValue::Bool(false)),
-            "items" => self.group_read(group, Read::Array),
+            "items" if group.starts_with("graph:") => self.group_read(group, Read::Array),
+            "items" => self.group_read(group, Read::Items),
             _ => Err(HostError::new(format!("Unknown Seq field '{field}'"))),
         }
     }
@@ -270,6 +297,8 @@ impl GameHost<'_> {
             }
             ("__begin", []) => self.group_read(group, Read::Begin),
             ("__next", []) => self.group_read(group, Read::Next),
+            ("__current", []) => self.group_read(group, Read::Current),
+            ("__slot", [HostValue::Number(i)]) => self.group_read(group, Read::RawSlot(*i as i32)),
             ("first", []) => self.group_read(group, Read::First),
             ("peek", []) => self.group_read(group, Read::Last),
             ("index" | "get", [HostValue::Number(i)]) => {

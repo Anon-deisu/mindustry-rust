@@ -61,9 +61,7 @@ impl GameHost<'_> {
             }
             (Some(HostReference::Gamemode(mode)), "toString" | "description", []) => {
                 let key = if name == "toString" { mode.name_key() } else { mode.description_key() };
-                self.bundle.get(&key)
-                    .map(|text| HostValue::String(text.to_owned()))
-                    .ok_or_else(|| HostError::new(format!("Missing bundle key '{key}'")))
+                Ok(HostValue::String(self.bundle.get_or_missing(&key).into_owned()))
             }
             (Some(HostReference::Gamemode(mode)), "apply", [HostValue::Object(rules)])
                 if rules.key() == "singleton:Rules" => {

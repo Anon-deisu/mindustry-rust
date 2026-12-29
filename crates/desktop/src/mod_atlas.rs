@@ -268,6 +268,17 @@ impl ContentIconPacker for ModIconPacker<'_> {
     }
 }
 
+pub(crate) fn decode_pixmap(bytes: &[u8]) -> Result<RgbaImage, String> {
+    let image = image::load_from_memory(bytes)
+        .map_err(|error| error.to_string())?
+        .into_rgba8();
+    Ok(RgbaImage {
+        width: image.width(),
+        height: image.height(),
+        pixels: image.into_raw(),
+    })
+}
+
 fn sprite(image: RgbaImage) -> SpriteImage {
     SpriteImage {
         width: image.width,
@@ -339,14 +350,7 @@ impl SpritePacker for ModIconPacker<'_> {
     }
 
     fn decode(&self, bytes: &[u8]) -> Result<SpriteImage, String> {
-        let image = image::load_from_memory(bytes)
-            .map_err(|error| error.to_string())?
-            .into_rgba8();
-        Ok(SpriteImage {
-            width: image.width(),
-            height: image.height(),
-            pixels: image.into_raw(),
-        })
+        decode_pixmap(bytes).map(sprite)
     }
 
     fn outline(&self, image: SpriteImage, color: u32, radius: i32) -> SpriteImage {

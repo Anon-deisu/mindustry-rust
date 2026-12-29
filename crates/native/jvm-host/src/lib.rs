@@ -11,12 +11,12 @@ mod simulation;
 mod java_sprites;
 mod vm;
 #[cfg(target_os = "android")]
-pub use vm::bind_android;
+pub use vm::{android_locale, android_time_zone, bind_android};
 
 pub use java_content::{ContentDeclaration, FieldValue};
 pub use callbacks::{ChatMessage, MenuCall, MessageTarget};
 pub use java_player::PlayerConnection;
-pub use simulation::{TeamRef, UnitRef};
+pub use simulation::{BlockRef, BuildingRef, ConfigValue, PendingEvent, SimulationEvent, TeamRef, TileRef, UnitRef};
 pub use java_sprites::{SpriteImage, SpritePacker, SpriteRegion};
 use jni::{
     JNIEnv,
@@ -251,12 +251,14 @@ impl JavaHost {
             )?;
             self.registry.borrow_mut().unload(instance);
             self.mods.borrow_mut().remove(&instance);
-            self.content_refs.borrow_mut().unload(instance);
+            // Closing a mod's class loader does not remove loaded content;
+            // it remains registered until the game reloads its content.
             Ok(())
         })
     }
 
     pub fn init(&self, instance: u64) -> io::Result<Vec<HostAction>> {
+        self.registry.borrow_mut().native_registered = true;
         let object = self.instance(instance)?;
         self.vm.call(|env| {
             let (_, actions, _) = enter(&self.registry, instance, || {
@@ -339,6 +341,7 @@ impl JavaHost {
     /// Dedicated servers construct NetServer before ServerControl, but invoke
     /// Mod.registerClientCommands only after firing ServerLoadEvent.
     pub fn bind_client_commands(&self, commands: &[CommandInfo]) -> io::Result<()> {
+        self.registry.borrow_mut().native_registered = true;
         self.vm.call(|env| self.seed(env, commands, true))
     }
 
@@ -371,6 +374,7 @@ impl JavaHost {
         } else {
             "registerServerCommands"
         };
+        self.registry.borrow_mut().native_registered = true;
         self.vm.call(|env| {
             self.seed(env, commands, client)?;
             let (_, actions, _) = enter(&self.registry, instance, || {

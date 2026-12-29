@@ -456,13 +456,17 @@ impl NetClient {
                 == winner;
         }
     }
-    pub fn player_disconnect(&mut self, logic: &mut Logic, id: EntityId) -> io::Result<()> {
-        self.add_removed_entity(id);
-        if let Some(player) = logic.players.player_group.get_by_id(id) {
-            logic
-                .players
-                .remove_handle(&player, &mut logic.world, &mut logic.units, &logic.state.rules)
-                .map_err(|error| io::Error::other(error.to_string()))?;
+    pub fn player_disconnect(
+        world: &mut crate::core::World,
+        units: &mut crate::entities::UnitWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        id: EntityId,
+    ) -> io::Result<()> {
+        if let Some(client) = frame.services.net_client.as_deref_mut() {
+            client.add_removed_entity(id);
+        }
+        if let Some(player) = frame.players.player_group.get_by_id(id) {
+            crate::entities::PlayerWorld::remove_in_frame(world, units, frame, &player)?;
         }
         Ok(())
     }

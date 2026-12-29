@@ -71,6 +71,11 @@ impl BuildPlanQueue {
     pub fn remove(&mut self, index: usize) -> Option<BuildPlanRef> {
         self.0.as_mut().and_then(|queue| queue.remove(index))
     }
+    /// Arc Queue.remove(plan, true) removes only the first occurrence.
+    pub fn remove_ref(&mut self, plan: &BuildPlanRef) -> Option<BuildPlanRef> {
+        let index = self.iter().position(|entry| entry.ptr_eq(plan))?;
+        self.remove(index)
+    }
     pub fn rotate_left(&mut self, mid: usize) {
         if let Some(queue) = &mut self.0 {
             queue.rotate_left(mid);

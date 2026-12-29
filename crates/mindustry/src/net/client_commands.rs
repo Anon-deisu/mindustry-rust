@@ -212,7 +212,11 @@ impl ClientCommands {
     }
 
     pub fn votes_required(logic: &Logic) -> i32 {
-        2 + i32::from(logic.players.iter_group().count() > 4)
+        Self::votes_required_parts(&logic.players)
+    }
+
+    pub(crate) fn votes_required_parts(players: &crate::entities::PlayerWorld) -> i32 {
+        2 + i32::from(players.player_group.size() > 4)
     }
 
     /// Timer.schedule retains the original session through the Core.app post.

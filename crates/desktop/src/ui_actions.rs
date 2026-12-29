@@ -394,16 +394,8 @@ impl super::Application {
                     self.ui.game_data.show();
                 }
                 SettingsCommand::Language => {
-                    let changes = self
-                        .ui
-                        .language
+                    self.ui.language
                         .show(&mut self.ui.settings.settings, self.ui.bundle.default_locale());
-                    for action in changes {
-                        let UiAction::SettingsChanged(change) = action else {
-                            unreachable!()
-                        };
-                        self.apply_setting(&change.name)?;
-                    }
                 }
             },
             UiAction::PlayerColor(color) => {
@@ -600,35 +592,18 @@ impl super::Application {
             );
             self.ui.editor.editor.tags.remove("width");
             self.ui.editor.editor.tags.remove("height");
-            self.logic
-                .players
-                .player_mut(self.local_player_id)
-                .set_unit(
-                    None,
-                    &mut self.logic.world,
-                    &mut self.logic.units,
-                    &self.logic.state.rules,
-                )?;
-            let player_unit = self
-                .logic
-                .units
-                .unit_group
-                .copy()
-                .into_iter()
-                .find(|reference| {
-                    self.logic
-                        .units
-                        .resolve_ref(&self.logic.world, reference, None)
-                        .spawned_by_core
-                });
-            if let Some(unit) = player_unit {
-                self.logic.units.remove_ref(
-                    &mut self.logic.world,
-                    &mut self.logic.combat,
-                    &unit,
-                    None,
-                );
-            }
+            let player = self.logic.players.player(self.local_player_id).reference.clone();
+            self.with_simulation(|logic, services| {
+                logic.with_frame(services, |world, units, combat, frame| {
+                    frame.set_player_unit(world, units, &player, None)?;
+                    let unit = units.unit_group.copy().into_iter()
+                        .find(|reference| units.resolve_ref(world, reference, None).spawned_by_core);
+                    if let Some(unit) = unit {
+                        units.remove_ref_with_frame(world, combat, frame, &unit, None);
+                    }
+                    Ok(())
+                })
+            })?;
             let workshop = match self.ui.editor.validate_save(&self.ui.custom.list.maps) {
                 Ok(Some(id)) => {
                     self.ui.editor.editor.tags.insert("steamid".into(), id.to_owned());
@@ -2268,10 +2243,7 @@ impl super::Application {
                 crate::native_network::present_command(&mut self.ui.chat, self.audio.as_mut(), message);
                 Ok(())
             }
-            ScriptUiRequest::Settings(request) => {
-                request.apply(&mut self.ui.settings);
-                Ok(())
-            }
+            ScriptUiRequest::Settings(request) => request.apply(&mut self.ui.settings, self.scripts.as_mut().unwrap()),
             ScriptUiRequest::SettingChanged { callback, value, label } => {
                 let mut scripts = self.scripts.take().unwrap();
                 let result = scripts.dispatch_setting_callback(

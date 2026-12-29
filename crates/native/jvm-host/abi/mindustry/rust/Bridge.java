@@ -4,6 +4,7 @@ import arc.files.Fi;
 import arc.util.CommandHandler;
 import java.io.File;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Map;
@@ -27,10 +28,14 @@ public final class Bridge {
     private static final Map<Class<?>, File> configs = Collections.synchronizedMap(new WeakHashMap<>());
     private final ModClassLoader loader = new ModClassLoader(Mod.class.getClassLoader());
     private final Map<Mod, ClassLoader> jars = new IdentityHashMap<>();
-    private final JarFactory factory;
-
     public Bridge(boolean headless, String directory, JarFactory factory) {
-        this.factory = factory;
+        if (factory == null) {
+            Vars.platform = (jar, parent) -> ModClassLoader.open(jar.file(), parent);
+        } else {
+            // The client owns its Activity; the static mod API must not retain it.
+            WeakReference<JarFactory> activity = new WeakReference<>(factory);
+            Vars.platform = (jar, parent) -> activity.get().loadJar(jar.file().getPath(), parent);
+        }
         Vars.headless = headless;
         Vars.mobile = Vars.android = factory != null;
         Vars.ios = false;
@@ -52,7 +57,7 @@ public final class Bridge {
     }
 
     public Mod load(String source, String className, String config) throws Exception {
-        ClassLoader jar = factory == null ? loader.open(new File(source)) : factory.loadJar(source, loader);
+        ClassLoader jar = Vars.platform.loadJar(new Fi(source), loader);
         loader.addChild(jar);
         Class<?> main = null;
         try {

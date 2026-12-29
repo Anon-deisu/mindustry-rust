@@ -209,6 +209,7 @@ impl ServerRuntime {
             let mut host = mindustry::modding::script_host::GameHost::new(
                 &mut logic,
                 &loader.registry,
+                &mut planets.all,
                 &mut settings,
                 &script_bundle,
                 Some(&mut network),
@@ -263,7 +264,7 @@ impl ServerRuntime {
             )));
         }
         scripts.dispatch_load_event(
-            "ModContentLoadEvent", &mut logic, &loader.registry, &mut settings,
+            "ModContentLoadEvent", &mut logic, &loader.registry, &mut planets.all, &mut settings,
             &script_bundle, &mut network, None, None, true, &mut script_event_cursor,
         )?;
         initial_messages.extend(report_mod_load(mods.initialize_content(
@@ -290,7 +291,7 @@ impl ServerRuntime {
         );
         mods.fire_java_load_event("ContentInitEvent")?;
         scripts.dispatch_load_event(
-            "ContentInitEvent", &mut logic, &loader.registry, &mut settings,
+            "ContentInitEvent", &mut logic, &loader.registry, &mut planets.all, &mut settings,
             &script_bundle, &mut network, None, None, true, &mut script_event_cursor,
         )?;
         let mut patch_context = mindustry::modding::data_patcher::PatchContext::from_logic(
@@ -400,6 +401,7 @@ impl ServerRuntime {
             "ServerLoadEvent",
             &mut self.logic,
             &self.content,
+            &mut self.planets.all,
             &mut self.settings,
             &self.script_bundle,
             &mut self.network,
@@ -905,6 +907,7 @@ impl ServerRuntime {
         let mut host = mindustry::modding::script_host::GameHost::new(
             &mut self.logic,
             &self.content,
+            &mut self.planets.all,
             &mut self.settings,
             &self.script_bundle,
             Some(&mut self.network),

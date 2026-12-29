@@ -11,6 +11,9 @@ use std::{
 
 #[derive(Debug, Clone)]
 pub struct DataAsset {
+    // DataManager moves and sorts assets. JS references identify the asset,
+    // not its path or its former position in the ordered list.
+    pub(crate) identity: std::sync::Arc<()>,
     pub path: String,
     pub name: String,
     pub byte_hash: Option<[u8; 32]>,
@@ -22,6 +25,7 @@ pub struct DataAsset {
 impl DataAsset {
     pub fn new(asset_type: DataAssetType) -> Self {
         Self {
+            identity: std::sync::Arc::new(()),
             path: String::new(),
             name: String::new(),
             byte_hash: None,

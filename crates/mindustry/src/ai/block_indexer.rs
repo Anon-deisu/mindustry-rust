@@ -8,10 +8,7 @@ use crate::{
     game::{GameState, TeamBuildingIndices},
     world::{Building, BuildingRef, Tile, meta::BlockFlag},
 };
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, HashSet},
-};
+use std::{cell::RefCell, collections::BTreeMap};
 
 const QUADRANT_SIZE: i32 = 20;
 type OreQuadrants = Vec<Vec<Vec<TilePosition>>>;
@@ -39,7 +36,7 @@ impl TurretBounds<'_> {
             .or_else(|| world.buildings.get(&reference.id())
                 .filter(|build| build.reference == *reference))
         {
-            return world.defense.range(building, self.bullets)
+            return BlockIndexer::building_range(world, building, self.bullets)
                 .map(|range| Self::hitbox(building, range));
         }
 
@@ -56,7 +53,7 @@ impl TurretBounds<'_> {
             let state = payload.defense.as_ref().unwrap().turret.as_ref().unwrap();
             state.range(&config.borrow(), building, self.bullets)
         } else {
-            world.defense.range(building, self.bullets)?
+            BlockIndexer::building_range(world, building, self.bullets)?
         };
         Some(Self::hitbox(building, range))
     }
@@ -71,13 +68,12 @@ pub struct BlockIndexer {
     all_ores: Vec<i32>,
     all_wall_ores: Vec<i32>,
     all_present_ores: Vec<ContentId>,
-    damaged: RefCell<[Vec<EntityId>; 256]>,
-    was_damaged: HashSet<EntityId>,
-    flags: Vec<Vec<Vec<EntityId>>>,
+    damaged: RefCell<[Vec<BuildingRef>; 256]>,
+    flags: Vec<Vec<Vec<BuildingRef>>>,
     floor_flags: Option<Vec<Vec<TilePosition>>>,
     active_teams: Vec<TeamId>,
     blocks_present: Option<Vec<bool>>,
-    building_trees: BTreeMap<TeamId, QuadTree<EntityId>>,
+    building_trees: BTreeMap<TeamId, QuadTree<BuildingRef>>,
     turret_trees: BTreeMap<TeamId, QuadTree<BuildingRef>>,
     firing_turrets: BTreeMap<u64, Rect>,
     team_indices: Option<TeamBuildingIndices>,
@@ -93,7 +89,6 @@ impl Default for BlockIndexer {
             all_wall_ores: Vec::new(),
             all_present_ores: Vec::new(),
             damaged: RefCell::new(std::array::from_fn(|_| Vec::new())),
-            was_damaged: HashSet::new(),
             flags: vec![vec![Vec::new(); BlockFlag::ALL.len()]; 256],
             floor_flags: None,
             active_teams: Vec::new(),
@@ -106,6 +101,23 @@ impl Default for BlockIndexer {
     }
 }
 impl BlockIndexer {
+    /// LogicBuild implements Ranged independently of BaseTurretBuild. A
+    /// processor can be flagged as a turret without being a defense block.
+    pub(super) fn building_range(
+        world: &World,
+        building: &Building,
+        bullets: &[BulletDefinition],
+    ) -> Option<f32> {
+        use crate::world::blocks::logic::runtime::LogicDefinition;
+        if let Some(definition) = world.processors.definitions.get(&building.block.object_id()) {
+            return match &*definition.borrow() {
+                LogicDefinition::Processor(config) => Some(config.range),
+                _ => None,
+            };
+        }
+        world.defense.range(building, bullets)
+    }
+
     /// TurretBuild is borrowed outside its map while executing a shot or an
     /// exploding consumer. Both can remove that same building synchronously.
     pub(crate) fn with_detached_turret<T>(
@@ -186,16 +198,13 @@ impl BlockIndexer {
     pub fn has_building_tree(&self, team: TeamId) -> bool {
         self.building_trees.contains_key(&team)
     }
-    pub fn team_buildings(&self, world: &World, team: TeamId) -> Vec<BuildingRef> {
+    pub fn team_buildings(&self, team: TeamId) -> Vec<BuildingRef> {
         let Some(tree) = self.building_trees.get(&team) else {
             return Vec::new();
         };
         let mut objects = Vec::new();
         tree.get_objects(&mut objects);
         objects
-            .into_iter()
-            .map(|id| world.buildings[&id].object_ref())
-            .collect()
     }
     pub fn intersect_team_buildings(
         &self,
@@ -203,13 +212,14 @@ impl BlockIndexer {
         team: TeamId,
         rect: Rect,
     ) -> Vec<BuildingRef> {
-        self.query_team(world, team, rect)
-            .into_iter()
-            .map(|id| world.buildings[&id].object_ref())
-            .collect()
+        self.query_team_with(world, team, rect, None)
     }
     pub fn any_building(&self, world: &World, team: TeamId, rectangle: Rect) -> bool {
-        !self.query_team(world, team, rectangle).is_empty()
+        self.building_trees.get(&team).is_some_and(|tree| {
+            tree.any(rectangle, &mut |reference| {
+                building_hitbox(world, reference.placed(&world.buildings))
+            })
+        })
     }
     pub fn any_turret(
         &self,
@@ -243,13 +253,13 @@ impl BlockIndexer {
             .as_ref()
             .is_some_and(|present| (block as usize) < present.len() && present[block as usize])
     }
-    pub fn flagged(&self, team: TeamId, flag: BlockFlag) -> &[EntityId] {
+    pub fn flagged(&self, team: TeamId, flag: BlockFlag) -> &[BuildingRef] {
         &self.flags[team as usize][flag as usize]
     }
     pub fn flagged_floors(&self, flag: BlockFlag) -> &[TilePosition] {
         &self.floor_flags.as_ref().unwrap()[flag as usize]
     }
-    pub fn enemy_flagged(&self, team: TeamId, flag: BlockFlag, state: &GameState) -> Vec<EntityId> {
+    pub fn enemy_flagged(&self, team: TeamId, flag: BlockFlag, state: &GameState) -> Vec<BuildingRef> {
         self.enemy_flagged_parts(team, flag, &state.teams.present, state.rules.core_capture)
     }
     pub fn enemy_flagged_parts(
@@ -258,7 +268,7 @@ impl BlockIndexer {
         flag: BlockFlag,
         present: &[TeamId],
         core_capture: bool,
-    ) -> Vec<EntityId> {
+    ) -> Vec<BuildingRef> {
         let present: Vec<TeamId> = if present.is_empty() {
             (0..=255).collect()
         } else {
@@ -267,7 +277,7 @@ impl BlockIndexer {
         present
             .into_iter()
             .filter(|&enemy| enemy != team && (enemy != 0 || core_capture))
-            .flat_map(|enemy| self.flagged(enemy, flag).iter().copied())
+            .flat_map(|enemy| self.flagged(enemy, flag).iter().cloned())
             .collect()
     }
     pub fn add_index(&mut self, world: &World, base: &Tile, bullets: &[BulletDefinition]) {
@@ -363,8 +373,8 @@ impl BlockIndexer {
         bullets: &[BulletDefinition],
         detached: Option<&Building>,
     ) {
-        if let Some(id) = tile.build_id() {
-            let building = resolve_building(world, id, detached);
+        if let Some(reference) = &tile.build {
+            let building = resolve_building(world, reference, detached);
             if building.tile_ref().object_id() != tile.object_id() {
                 return;
             }
@@ -373,7 +383,7 @@ impl BlockIndexer {
             if size > 0 {
                 for flag in array {
                     let flags = &mut self.flags[building.team as usize][*flag as usize];
-                    if let Some(index) = flags.iter().position(|&value| value == id) {
+                    if let Some(index) = flags.iter().position(|value| value == reference) {
                         flags.remove(index);
                     }
                 }
@@ -382,8 +392,8 @@ impl BlockIndexer {
                 .borrow_mut()
                 .remove(&building.reference, &building.block, block.unit_cap_modifier);
             if let Some(tree) = self.building_trees.get_mut(&building.team) {
-                tree.remove(id, &mut |id| {
-                    building_hitbox(world, resolve_building(world, id, detached))
+                tree.remove(reference.clone(), &mut |reference| {
+                    building_hitbox(world, resolve_building(world, &reference, detached))
                 });
             }
             if block.attacks {
@@ -394,8 +404,11 @@ impl BlockIndexer {
                     tree.remove(building.object_ref(), &mut |reference| bounds.get(&reference).unwrap());
                 }
             }
-            if self.was_damaged.remove(&id) {
-                remove_unordered(&mut self.damaged.get_mut()[building.team as usize], id);
+            if reference.was_damaged().replace(false) {
+                remove_unordered(
+                    &mut self.damaged.get_mut()[building.team as usize],
+                    reference.clone(),
+                );
             }
         }
     }
@@ -425,29 +438,30 @@ impl BlockIndexer {
     }
     pub fn notify_health_changed(&mut self, building: &Building) {
         let damaged = building.damaged();
-        if damaged != self.was_damaged.contains(&building.id) {
+        if damaged != building.reference.was_damaged().replace(damaged) {
+            let list = &mut self.damaged.get_mut()[building.team as usize];
             if damaged {
-                self.was_damaged.insert(building.id);
-                self.damaged.get_mut()[building.team as usize].push(building.id);
+                list.push(building.object_ref());
             } else {
-                self.was_damaged.remove(&building.id);
-                remove_unordered(
-                    &mut self.damaged.get_mut()[building.team as usize],
-                    building.id,
-                );
+                remove_unordered(list, building.object_ref());
             }
         }
     }
-    pub fn damaged(&self, world: &World, team: TeamId) -> Vec<EntityId> {
+    pub fn damaged(
+        &self,
+        world: &World,
+        units: &UnitWorld,
+        team: TeamId,
+        detached: Option<&Unit>,
+    ) -> Vec<BuildingRef> {
         let mut damaged = self.damaged.borrow_mut();
         let list = &mut damaged[team as usize];
         let mut index = 0;
         while index < list.len() {
-            if !world
-                .buildings
-                .get(&list[index])
-                .is_some_and(Building::damaged)
-            {
+            let building = world.resolve_building_ref_with_detached(
+                units, &list[index], &[], detached.as_slice(), &[],
+            );
+            if !building.damaged() {
                 list.swap_remove(index);
             } else {
                 index += 1;
@@ -462,19 +476,36 @@ impl BlockIndexer {
         y: f32,
         team: TeamId,
         flag: BlockFlag,
-    ) -> Option<EntityId> {
-        closest(world, self.flagged(team, flag), x, y)
+    ) -> Option<BuildingRef> {
+        self.flagged(team, flag)
+            .iter()
+            .min_by(|a, b| {
+                let a = a.placed(&world.buildings);
+                let b = b.placed(&world.buildings);
+                Mathf::dst2(x, y, a.x, a.y).total_cmp(&Mathf::dst2(x, y, b.x, b.y))
+            })
+            .cloned()
     }
-    pub fn find_damaged(&self, world: &World, team: TeamId, x: f32, y: f32) -> Option<EntityId> {
+    pub fn find_damaged(
+        &self,
+        world: &World,
+        units: &UnitWorld,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        detached: Option<&Unit>,
+    ) -> Option<BuildingRef> {
         let mut result = None;
         let mut minimum = f32::MAX;
         // Units.findDamagedTile uses Seq.min(Floatf), which keeps the last tie.
-        for id in self.damaged(world, team) {
-            let building = &world.buildings[&id];
+        for reference in self.damaged(world, units, team, detached) {
+            let building = world.resolve_building_ref_with_detached(
+                units, &reference, &[], detached.as_slice(), &[],
+            );
             let distance = Mathf::dst2(x, y, building.x, building.y);
             if distance <= minimum {
                 minimum = distance;
-                result = Some(id);
+                result = Some(reference);
             }
         }
         result
@@ -536,14 +567,14 @@ impl BlockIndexer {
         detached: Option<&Building>,
         carriers: Option<(&UnitWorld, Option<&Unit>)>,
     ) {
-        if let Some(id) = tile.build_id() {
-            let building = resolve_building(world, id, detached);
+        if let Some(reference) = &tile.build {
+            let building = resolve_building(world, reference, detached);
             if building.tile_ref().object_id() == tile.object_id() {
                 let block = world.resolve_block(&tile.block);
                 let (size, array) = block.indexed_flags();
                 if size > 0 {
                     for flag in array {
-                        self.flags[building.team as usize][*flag as usize].push(id);
+                        self.flags[building.team as usize][*flag as usize].push(reference.clone());
                     }
                 }
                 self.team_indices.as_ref().unwrap()[building.team as usize]
@@ -555,8 +586,8 @@ impl BlockIndexer {
                 let tree = self.building_trees.entry(building.team).or_insert_with(|| {
                     QuadTree::new(Rect::new(0.0, 0.0, world.unit_width(), world.unit_height()))
                 });
-                tree.insert(id, &mut |id| {
-                    building_hitbox(world, resolve_building(world, id, detached))
+                tree.insert(reference.clone(), &mut |reference| {
+                    building_hitbox(world, resolve_building(world, &reference, detached))
                 });
                 if block.attacks {
                     let bounds = TurretBounds {
@@ -632,13 +663,14 @@ impl BlockIndexer {
         };
         candidates
             .into_iter()
-            .filter(|id| {
-                let b = resolve_building(world, *id, detached);
+            .filter(|reference| {
+                let b = resolve_building(world, reference, detached);
                 let block = world.resolve_block(&b.block);
                 Mathf::within(x, y, b.x, b.y, range + block.size as f32 * 4.0)
                     && predicate(b)
                     && !block.privileged
             })
+            .map(|reference| reference.id())
             .collect()
     }
     pub fn each_block_rect(
@@ -660,10 +692,11 @@ impl BlockIndexer {
     ) -> Vec<EntityId> {
         self.query_team_with(world, team, rect, detached)
             .into_iter()
-            .filter(|id| {
-                let b = resolve_building(world, *id, detached);
+            .filter(|reference| {
+                let b = resolve_building(world, reference, detached);
                 predicate(b) && !world.resolve_block(&b.block).privileged
             })
+            .map(|reference| reference.id())
             .collect()
     }
     pub fn all_buildings(&self, world: &World, x: f32, y: f32, range: f32) -> Vec<EntityId> {
@@ -687,8 +720,8 @@ impl BlockIndexer {
                     detached,
                 )
             })
-            .filter(|id| {
-                let b = resolve_building(world, *id, detached);
+            .filter(|reference| {
+                let b = resolve_building(world, reference, detached);
                 Mathf::within(
                     x,
                     y,
@@ -697,6 +730,7 @@ impl BlockIndexer {
                     range + world.resolve_block(&b.block).size as f32 * 4.0,
                 )
             })
+            .map(|reference| reference.id())
             .collect()
     }
     pub fn find_tile(
@@ -734,16 +768,31 @@ impl BlockIndexer {
         source: Option<TeamId>,
         detached: Option<&Building>,
     ) -> Option<EntityId> {
+        self.find_tile_ref(world, team, x, y, range, predicate, use_priority, source, detached)
+            .map(|reference| reference.id())
+    }
+    fn find_tile_ref(
+        &self,
+        world: &World,
+        team: TeamId,
+        x: f32,
+        y: f32,
+        range: f32,
+        predicate: impl Fn(&Building) -> bool,
+        use_priority: bool,
+        source: Option<TeamId>,
+        detached: Option<&Building>,
+    ) -> Option<BuildingRef> {
         let mut result = None;
         let mut distance = 0.0;
         let mut priority = 0.0;
-        for id in self.query_team_with(
+        for reference in self.query_team_with(
             world,
             team,
             Rect::new(x - range, y - range, range * 2.0, range * 2.0),
             detached,
         ) {
-            let building = resolve_building(world, id, detached);
+            let building = resolve_building(world, &reference, detached);
             let block = world.resolve_block(&building.block);
             if !predicate(building) || (Some(building.team) != source && !block.targetable) {
                 continue;
@@ -754,7 +803,7 @@ impl BlockIndexer {
                     || (current < distance && (!use_priority || priority <= block.priority))
                     || (use_priority && priority < block.priority))
             {
-                result = Some(id);
+                result = Some(reference);
                 distance = current;
                 priority = block.priority;
             }
@@ -800,7 +849,7 @@ impl BlockIndexer {
             if Some(enemy) == team || (enemy == 0 && !core_capture) {
                 continue;
             }
-            if let Some(id) = self.find_tile_with(
+            if let Some(candidate) = self.find_tile_ref(
                 world,
                 enemy,
                 x,
@@ -811,7 +860,7 @@ impl BlockIndexer {
                 source,
                 detached,
             ) {
-                let b = resolve_building(world, id, detached);
+                let b = resolve_building(world, &candidate, detached);
                 let current =
                     Mathf::dst(x, y, b.x, b.y) - world.resolve_block(&b.block).size as f32 * 4.0;
                 let p = priority(b);
@@ -819,7 +868,7 @@ impl BlockIndexer {
                     || (current < distance && p >= last_priority)
                     || p > last_priority
                 {
-                    result = Some(id);
+                    result = Some(candidate.id());
                     distance = current;
                     last_priority = p;
                 }
@@ -827,19 +876,16 @@ impl BlockIndexer {
         }
         result
     }
-    fn query_team(&self, world: &World, team: TeamId, rect: Rect) -> Vec<EntityId> {
-        self.query_team_with(world, team, rect, None)
-    }
     fn query_team_with(
         &self,
         world: &World,
         team: TeamId,
         rect: Rect,
         detached: Option<&Building>,
-    ) -> Vec<EntityId> {
+    ) -> Vec<BuildingRef> {
         match self.building_trees.get(&team) {
-            Some(tree) => tree.intersect(rect, &mut |id| {
-                building_hitbox(world, resolve_building(world, id, detached))
+            Some(tree) => tree.intersect(rect, &mut |reference| {
+                building_hitbox(world, resolve_building(world, &reference, detached))
             }),
             None => Vec::new(),
         }
@@ -847,25 +893,18 @@ impl BlockIndexer {
 }
 fn resolve_building<'a>(
     world: &'a World,
-    id: EntityId,
+    reference: &BuildingRef,
     detached: Option<&'a Building>,
 ) -> &'a Building {
-    if let Some(building) = detached.filter(|building| building.id == id) {
+    if let Some(building) = detached.filter(|building| building.reference == *reference) {
         building
     } else {
-        &world.buildings[&id]
+        reference.placed(&world.buildings)
     }
 }
 fn building_hitbox(world: &World, building: &Building) -> Rect {
     let size = world.resolve_block(&building.block).size as f32 * 8.0;
     Rect::new(building.x - size / 2.0, building.y - size / 2.0, size, size)
-}
-fn closest(world: &World, ids: &[EntityId], x: f32, y: f32) -> Option<EntityId> {
-    ids.iter().copied().min_by(|a, b| {
-        let a = &world.buildings[a];
-        let b = &world.buildings[b];
-        Mathf::dst2(x, y, a.x, a.y).total_cmp(&Mathf::dst2(x, y, b.x, b.y))
-    })
 }
 fn remove_unordered<T: PartialEq>(values: &mut Vec<T>, value: T) -> bool {
     if let Some(index) = values.iter().position(|entry| *entry == value) {

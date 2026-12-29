@@ -540,14 +540,15 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                 self.read_patches(input, version, tile_kind, &pending)
             })?;
         }
-        let header = read_region("content", input, |input| {
+        let (header, _java_mapper) = read_region("content", input, |input| {
             let mut header = save_version::read_content_header(input)?;
             header.install_mapper(self.registry);
+            let java_mapper = self.registry.java_mapper(&header)?;
             // Prior to v11 the content header fires the patch event itself.
             if version < 11 {
                 self.apply_patches(Vec::new(), tile_kind)?;
             }
-            Ok(header)
+            Ok((header, java_mapper))
         })?;
         if version == 11 {
             read_region("patches", input, |input| {

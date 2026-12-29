@@ -4,7 +4,7 @@
 // Source: Arc/arc-core/src/arc/struct/Seq.java
 //! Groups.sync owns membership and lookup references, not entity bodies. Each
 //! variant retains the allocation identity supplied by its canonical owner.
-use super::{entity_pool::EntityHandle, unit_ref::UnitRef};
+use super::{entity_group::GroupCursor, entity_pool::EntityHandle, unit_ref::UnitRef};
 use crate::EntityId;
 use std::{cell::RefCell, collections::HashMap, hash::Hash, rc::Rc};
 
@@ -59,7 +59,7 @@ struct EntityReferenceGroupState<T: GroupEntity> {
     map: Option<HashMap<EntityId, T>>,
     /// The generated index__group field, keyed by allocation rather than ID.
     indices: HashMap<T, i32>,
-    index: i32,
+    cursor: GroupCursor,
     clearing: bool,
 }
 
@@ -70,7 +70,7 @@ impl<T: GroupEntity> Default for EntityReferenceGroup<T> {
                 array: Vec::new(),
                 map: T::MAPPING.then(HashMap::new),
                 indices: HashMap::new(),
-                index: 0,
+                cursor: GroupCursor::default(),
                 clearing: false,
             })),
         }
@@ -87,6 +87,7 @@ impl<T: GroupEntity> EntityReferenceGroup<T> {
     pub fn add(&self, entity: T) -> i32 {
         let mut state = self.state.borrow_mut();
         let position = state.array.len() as i32;
+        state.cursor.adding_at(position as usize);
         state.array.push(entity.clone());
         if let Some(map) = &mut state.map {
             map.insert(entity.id(), entity.clone());
@@ -178,14 +179,18 @@ impl<T: GroupEntity> EntityReferenceGroup<T> {
         output.extend(state.array.iter().map(|entry| map(entry)));
     }
 
+    pub(crate) fn group_cursor(&self) -> GroupCursor {
+        self.state.borrow().cursor
+    }
+
     pub fn begin_update(&self) {
-        self.state.borrow_mut().index = -1;
+        self.state.borrow_mut().cursor.index = -1;
     }
 
     pub fn next_update(&self) -> Option<T> {
         let mut state = self.state.borrow_mut();
-        state.index += 1;
-        state.array.get(state.index as usize).cloned()
+        state.cursor.index += 1;
+        state.array.get(state.cursor.index as usize).cloned()
     }
 
     pub fn each(&self, mut action: impl FnMut(T)) {
@@ -283,8 +288,8 @@ impl<T: GroupEntity> EntityReferenceGroupState<T> {
         if let Some(map) = &mut self.map {
             map.remove(&entity.id());
         }
-        if self.index >= position as i32 {
-            self.index -= 1;
+        if self.cursor.index >= position as i32 {
+            self.cursor.index -= 1;
         }
     }
 }

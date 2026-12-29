@@ -3,11 +3,13 @@ package arc.struct;
 
 import arc.func.Cons;
 import arc.func.Boolf;
+import arc.func.Func;
+import arc.util.Eachable;
 import java.util.Arrays;
 import java.util.Iterator;
 
 /** Binary sequence shared by command metadata and declaration arrays. */
-public class Seq<T> implements Iterable<T> {
+public class Seq<T> implements Iterable<T>, Eachable<T> {
     public T[] items;
     public int size;
     public boolean ordered;
@@ -33,6 +35,13 @@ public class Seq<T> implements Iterable<T> {
     public Seq<T> add(T[] values) { return addAll(values); }
     @SafeVarargs public final Seq<T> addAll(T... values) { return addAll(values, 0, values.length); }
     public Seq<T> addAll(Seq<? extends T> seq) { return addAll(seq.items, 0, seq.size); }
+    public Seq<T> addAll(Seq<? extends T> seq, int start, int count) {
+        return addAll(seq.items, start, count);
+    }
+    public Seq<T> addAll(Iterable<? extends T> values) {
+        for (T item : values) add(item);
+        return this;
+    }
     public Seq<T> addAll(T[] values, int from, int count) {
         int end = size + count;
         if (end > items.length) items = Arrays.copyOf(items, Math.max(8, (int)(end * 1.75f)));
@@ -77,6 +86,27 @@ public class Seq<T> implements Iterable<T> {
     }
     public void each(Cons<? super T> action) {
         for (int i = 0; i < size; i++) action.get(items[i]);
+    }
+    @SuppressWarnings("unchecked")
+    public <E extends T> void each(Boolf<? super T> test, Cons<E> action) {
+        for (int i = 0; i < size; i++) if (test.get(items[i])) action.get((E)items[i]);
+    }
+    public Seq<T> select(Boolf<T> test) {
+        Seq<T> selected = new Seq<>();
+        for (int i = 0; i < size; i++) if (test.get(items[i])) selected.add(items[i]);
+        return selected;
+    }
+    public <R> Seq<R> map(Func<T, R> func) {
+        Seq<R> mapped = new Seq<>(size);
+        for (int i = 0; i < size; i++) mapped.add(func.get(items[i]));
+        return mapped;
+    }
+    public T[] toArray() { return Arrays.copyOf(items, size); }
+    @SuppressWarnings("unchecked")
+    public <V> V[] toArray(Class<?> type) {
+        V[] result = (V[])java.lang.reflect.Array.newInstance(type, size);
+        System.arraycopy(items, 0, result, 0, size);
+        return result;
     }
     public Iterator<T> iterator() { return Arrays.asList(items).subList(0, size).iterator(); }
 }

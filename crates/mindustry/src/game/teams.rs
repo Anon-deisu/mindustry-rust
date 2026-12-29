@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/game/Teams.java
 use super::{
-    Rules, TeamUnitCount, TeamUnitCountRef, TeamUnitCounts,
+    Rules, TeamUnitCountRef, TeamUnitCounts,
     team::{CRUX, DERELICT, NEOPLASTIC},
 };
 use crate::arc::math::Mathf;
@@ -10,7 +10,7 @@ use crate::{ContentId, TeamId};
 use crate::{entities::UnitWorld, world::BuildingRef};
 use std::collections::{HashMap, VecDeque};
 use std::{
-    cell::{Cell, Ref, RefCell, RefMut},
+    cell::{Cell, OnceCell, Ref, RefCell, RefMut},
     rc::{Rc, Weak},
 };
 
@@ -49,8 +49,30 @@ impl<T> TeamOwner<T> {
 
 pub(crate) type UnitBuckets = Vec<Option<Vec<UnitRef>>>;
 
+/// Binding the BlockIndexer and UnitWorld must not itself perform 256
+/// Teams.get calls. The first access by either consumer creates its store;
+/// getOrNull then sees the team even before the first updateTeamStats.
+#[derive(Debug)]
+pub struct TeamStorage<T>(Rc<OnceCell<RefCell<T>>>);
+impl<T> Default for TeamStorage<T> {
+    fn default() -> Self {
+        Self(Rc::new(OnceCell::new()))
+    }
+}
+impl<T> Clone for TeamStorage<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+impl<T: Default> std::ops::Deref for TeamStorage<T> {
+    type Target = RefCell<T>;
+    fn deref(&self) -> &Self::Target {
+        self.0.get_or_init(Default::default)
+    }
+}
+
 /// The one building membership index shared by TeamData and BlockIndexer.
-pub type TeamBuildingIndexRef = Rc<RefCell<TeamBuildingIndex>>;
+pub type TeamBuildingIndexRef = TeamStorage<TeamBuildingIndex>;
 pub type TeamBuildingIndices = [TeamBuildingIndexRef; 256];
 
 #[derive(Debug, Default)]
@@ -121,6 +143,13 @@ pub struct TeamData {
 }
 impl TeamData {
     pub fn new(team: TeamId) -> Self {
+        Self::with_stores(team, Default::default(), Default::default())
+    }
+    fn with_stores(
+        team: TeamId,
+        building_index: TeamBuildingIndexRef,
+        unit_counts: TeamUnitCountRef,
+    ) -> Self {
         Self {
             team,
             build_ai: None,
@@ -130,8 +159,8 @@ impl TeamData {
             plans: RefCell::new(VecDeque::with_capacity(16)),
             cores: Vec::new(),
             last_core: None,
-            building_index: Rc::new(RefCell::new(TeamBuildingIndex::default())),
-            unit_counts: Rc::new(RefCell::new(TeamUnitCount::default())),
+            building_index,
+            unit_counts,
             units: Vec::new(),
             players: Vec::new(),
             units_by_type: Vec::new(),
@@ -227,7 +256,9 @@ impl TeamData {
 
 #[derive(Clone, Debug)]
 pub struct Teams {
-    map: Box<[Option<Box<TeamData>>; 256]>,
+    map: Box<[OnceCell<Box<TeamData>>; 256]>,
+    building_indices: Box<TeamBuildingIndices>,
+    unit_counts: Box<TeamUnitCounts>,
     pub(crate) owner: TeamOwner<Teams>,
     pub active: Vec<TeamId>,
     pub present: Vec<TeamId>,
@@ -236,7 +267,9 @@ pub struct Teams {
 impl Default for Teams {
     fn default() -> Self {
         let mut teams = Self {
-            map: Box::new(std::array::from_fn(|_| None)),
+            map: Box::new(std::array::from_fn(|_| OnceCell::new())),
+            building_indices: Box::new(std::array::from_fn(|_| Default::default())),
+            unit_counts: Box::new(std::array::from_fn(|_| Default::default())),
             owner: TeamOwner::default(),
             active: vec![CRUX],
             present: Vec::new(),
@@ -256,11 +289,11 @@ impl Drop for Teams {
 impl Teams {
     /// Bind these identities to the world's BlockIndexer before loading or mutating a world.
     pub fn building_indices(&mut self) -> TeamBuildingIndices {
-        std::array::from_fn(|id| Rc::clone(&self.get_mut(id as TeamId).building_index))
+        (*self.building_indices).clone()
     }
     /// Bind the same counts to UnitWorld before its source add/remove lifecycle can run.
     pub fn unit_counts(&mut self) -> TeamUnitCounts {
-        std::array::from_fn(|id| Rc::clone(&self.get_mut(id as TeamId).unit_counts))
+        (*self.unit_counts).clone()
     }
     pub fn closest_enemy_core<'a>(
         &self,
@@ -272,15 +305,13 @@ impl Teams {
     ) -> Option<&'a crate::world::Building> {
         let mut closest = None;
         let mut closest_distance = f32::MAX;
-        if let Some(data) = self.get(team) {
-            for &enemy in &data.core_enemies {
-                for reference in self.cores(enemy) {
-                    let core = world.resolve_building_ref(units, reference, None);
-                    let distance = (x - core.x) * (x - core.x) + (y - core.y) * (y - core.y);
-                    if closest_distance > distance {
-                        closest = Some(core);
-                        closest_distance = distance;
-                    }
+        for &enemy in &self.data(team).core_enemies {
+            for reference in self.cores(enemy) {
+                let core = world.resolve_building_ref(units, reference, None);
+                let distance = (x - core.x) * (x - core.x) + (y - core.y) * (y - core.y);
+                if closest_distance > distance {
+                    closest = Some(core);
+                    closest_distance = distance;
                 }
             }
         }
@@ -363,34 +394,47 @@ impl Teams {
             }
         }
     }
+    /// Teams.getOrNull: unlike get, this never allocates a new team.
     pub fn get(&self, team: TeamId) -> Option<&TeamData> {
-        self.map[usize::from(team)].as_deref()
+        let id = usize::from(team);
+        if self.map[id].get().is_none()
+            && self.building_indices[id].0.get().is_none()
+            && self.unit_counts[id].0.get().is_none()
+        {
+            return None;
+        }
+        Some(self.data(team))
+    }
+    /// Teams.get and Team.data share a single lazy slot.
+    pub fn data(&self, team: TeamId) -> &TeamData {
+        let id = usize::from(team);
+        self.map[id].get_or_init(|| {
+            Box::new(TeamData::with_stores(
+                team,
+                self.building_indices[id].clone(),
+                self.unit_counts[id].clone(),
+            ))
+        })
     }
     pub fn get_mut(&mut self, team: TeamId) -> &mut TeamData {
-        self.map[usize::from(team)].get_or_insert_with(|| Box::new(TeamData::new(team)))
+        self.data(team);
+        self.map[usize::from(team)].get_mut().unwrap()
     }
     pub fn cores(&self, team: TeamId) -> &[BuildingRef] {
-        self.get(team).map_or(&[], |data| data.cores.as_slice())
+        &self.data(team).cores
     }
     pub fn player_cores(&self, rules: &Rules) -> &[BuildingRef] {
         self.cores(rules.default_team)
     }
     pub fn is_active(&self, team: TeamId, rules: &Rules) -> bool {
-        self.get(team)
-            .map_or(team == rules.wave_team && rules.waves, |data| {
-                data.active(rules)
-            })
+        self.data(team).active(rules)
     }
     pub fn can_interact(team: TeamId, other: TeamId) -> bool {
         team == other || other == DERELICT
     }
     pub fn get_active(&mut self, rules: &Rules) -> &[TeamId] {
         let map = &self.map;
-        self.active.retain(|&id| {
-            map[usize::from(id)]
-                .as_ref()
-                .is_some_and(|data| data.active(rules))
-        });
+        self.active.retain(|&id| map[usize::from(id)].get().unwrap().active(rules));
         &self.active
     }
     pub fn update_active(&mut self, team: TeamId, rules: &Rules) {
@@ -493,13 +537,12 @@ impl Teams {
         self.get_mut(team).players.push(player);
     }
     pub fn finish_stats_update(&mut self, rules: &Rules) {
-        self.present = self
-            .map
-            .iter()
-            .flatten()
-            .filter(|data| data.present_flag || data.active(rules))
-            .map(|data| data.team)
-            .collect();
+        for slot in &*self.map {
+            let data = slot.get().unwrap();
+            if data.present_flag || data.active(rules) {
+                self.present.push(data.team);
+            }
+        }
     }
 }
 

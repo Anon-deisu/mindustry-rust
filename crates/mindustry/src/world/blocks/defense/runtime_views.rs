@@ -840,7 +840,7 @@ impl DefenseRuntime {
                 else {
                     unreachable!()
                 };
-                Some((config.radius + phase_heat * config.phase_radius_boost) * radscl)
+                Some(config.real_radius(*phase_heat, *radscl))
             }
             DefenseBlock::Wall(_)
             | DefenseBlock::ShieldWall(_)
@@ -915,21 +915,14 @@ impl DefenseRuntime {
                     ..
                 }),
                 LAccess::Shield,
-            ) => Some(if *broken {
-                0.0
-            } else {
-                (config.shield_health + config.phase_shield_boost * phase_heat - buildup).max(0.0)
-                    as f64
-            }),
+            ) => Some(config.remaining_shield(*phase_heat, *buildup, *broken) as f64),
             (
                 DefenseBlock::Force(config),
                 Some(DefenseState::Force {
                     phase_heat, radscl, ..
                 }),
                 LAccess::Range,
-            ) => Some(
-                ((config.radius + phase_heat * config.phase_radius_boost) * radscl / 8.0) as f64,
-            ),
+            ) => Some((config.real_radius(*phase_heat, *radscl) / 8.0) as f64),
             _ => None,
         }
     }

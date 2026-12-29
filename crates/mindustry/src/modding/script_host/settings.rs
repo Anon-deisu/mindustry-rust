@@ -6,10 +6,9 @@ use super::{
     callback_arg, into_js, number_arg, string_arg, with_runtime,
 };
 use crate::{
-    arc::graphics::Color,
     modding::scripts::Scripts,
     ui::dialogs::settings_menu_dialog::{
-        CategoryIcon, Setting, SettingKind, SettingsCategory, SettingsMenuDialog, SettingsTable,
+        CategoryIcon, Setting, SettingKind, SettingsCategory, SettingsIconDraw, SettingsMenuDialog, SettingsTable,
         ValueFormat, slider_derived, slider_value,
     },
 };
@@ -60,13 +59,24 @@ pub enum MenuRequest {
 }
 
 impl MenuRequest {
-    pub fn apply(self, dialog: &mut SettingsMenuDialog) {
+    pub fn apply(self, dialog: &mut SettingsMenuDialog, scripts: &mut Scripts) -> io::Result<()> {
         match self {
-            Self::Categories(categories) => dialog.set_script_categories(categories),
+            Self::Categories(categories) => {
+                // Each rebuild supplies a fresh Image callback. Only release
+                // the old actors when their replacement reaches the UI thread.
+                for category in &dialog.categories {
+                    if let Some(CategoryIcon::Script(id)) = &category.icon {
+                        call_global(scripts.context(), "__releaseHostCallback", &[JsValue::from(*id as f64)])
+                            .map_err(|error| io::Error::other(error.to_string()))?;
+                    }
+                }
+                dialog.set_script_categories(categories);
+            }
             Self::Rebuild(id, rows) => dialog.rebuild_table(id, rows),
             Self::Show => dialog.show(),
             Self::Hide => dialog.shown = false,
         }
+        Ok(())
     }
 }
 
@@ -239,7 +249,7 @@ impl GameHost<'_> {
     }
 
     fn settings_category(&self, entry: &HostValue) -> Result<SettingsCategory, HostError> {
-        use HostValue::{Array, Bool, Null, Number, String as Text};
+        use HostValue::{Array, Callback, Null, Number, String as Text};
         let Array(fields) = entry else {
             return Err(HostError::new("Expected a SettingsCategory"));
         };
@@ -248,16 +258,7 @@ impl GameHost<'_> {
         };
         let icon = match drawable {
             Null => None,
-            Array(fields) => {
-                let [Text(name), Bool(glyph), tint] = fields.as_slice() else {
-                    return Err(HostError::new("Expected a category drawable"));
-                };
-                let tint = match tint {
-                    Null => Color::WHITE,
-                    value => super::renderer::color(value)?,
-                };
-                Some(CategoryIcon { name: name.clone(), glyph: *glyph, tint })
-            }
+            Callback(id) => Some(CategoryIcon::Script(*id)),
             _ => return Err(HostError::new("Expected a category drawable")),
         };
         let rows: Vec<_> = rows.iter().map(|row| self.setting_row(row)).collect::<Result<_, _>>()?;
@@ -365,6 +366,22 @@ impl GameHost<'_> {
 }
 
 impl Scripts {
+    pub fn draw_setting_icon(
+        &mut self,
+        runtime: &mut dyn HostRuntime,
+        icon: SettingsIconDraw,
+    ) -> io::Result<()> {
+        let context = self.context();
+        let result = with_runtime(runtime, || -> JsResult<()> {
+            let bounds = icon.bounds.rect().map(|v| HostValue::Number(v as f64));
+            let bounds = into_js(HostValue::Array(bounds.into()), context)?;
+            call_global(context, "__dispatchHostEvent", &[JsValue::from(icon.callback as f64), bounds])?;
+            Ok(())
+        });
+        context.clear_kept_objects();
+        result.map_err(|error| io::Error::other(error.to_string()))
+    }
+
     pub fn dispatch_setting_callback(
         &mut self,
         runtime: &mut dyn HostRuntime,

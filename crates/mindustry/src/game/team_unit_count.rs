@@ -1,8 +1,7 @@
 // Source: core/src/mindustry/game/Teams.java (TeamData.updateCount/countType)
 use crate::ContentId;
-use std::{cell::RefCell, rc::Rc};
 
-pub type TeamUnitCountRef = Rc<RefCell<TeamUnitCount>>;
+pub type TeamUnitCountRef = super::teams::TeamStorage<TeamUnitCount>;
 pub type TeamUnitCounts = [TeamUnitCountRef; 256];
 
 /// Shared by TeamData and UnitWorld; the authoritative count includes carried units.

@@ -27,6 +27,7 @@ struct BuildingIdentity {
     tile: Cell<(TilePosition, Option<u64>)>,
     indexer_build_index: Cell<usize>,
     indexer_build_type_index: Cell<usize>,
+    was_damaged: Cell<bool>,
 }
 
 #[derive(Clone, Debug)]
@@ -44,6 +45,7 @@ impl BuildingRef {
                 tile: Cell::new((0, None)),
                 indexer_build_index: Cell::new(0),
                 indexer_build_type_index: Cell::new(0),
+                was_damaged: Cell::new(false),
             }),
         }
     }
@@ -64,6 +66,14 @@ impl BuildingRef {
     }
     pub(crate) fn indexer_build_type_index(&self) -> &Cell<usize> {
         &self.identity.indexer_build_type_index
+    }
+    pub(crate) fn was_damaged(&self) -> &Cell<bool> {
+        &self.identity.was_damaged
+    }
+    /// A live index entry denotes this placed building, not another object
+    /// that may have held the same entity ID.
+    pub(crate) fn placed<'a>(&self, buildings: &'a BTreeMap<EntityId, Building>) -> &'a Building {
+        buildings.get(&self.id()).filter(|b| b.reference == *self).unwrap()
     }
     /// TextureHolder writes Building.pos() at save time, including a building
     /// that has moved as a payload since a marker captured its reference.

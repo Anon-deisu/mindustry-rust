@@ -688,7 +688,7 @@ pub fn prepare_campaign_slices(
         .block_indexer
         .flagged(logic.state.rules.default_team, crate::world::meta::BlockFlag::LaunchPad)
         .iter()
-        .map(|id| logic.world.buildings[id].efficiency);
+        .map(|reference| logic.world.resolve_building_ref(&logic.units, reference, None).efficiency);
     sector.info.prepare(
         &logic.state,
         &logic.world,

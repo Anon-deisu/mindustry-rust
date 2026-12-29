@@ -301,7 +301,12 @@ impl super::Application {
                     None
                 };
                 match self.reload_editor_data_patches(patches) {
-                    Ok(report) => self.report_editor_patch(report),
+                    Ok(report) => {
+                        if let Some((_, replaced)) = previous {
+                            self.logic.state.data.borrow().retire_patch(replaced);
+                        }
+                        self.report_editor_patch(report);
+                    }
                     Err(error) => {
                         // MapPatchesView restores its previous patch list if an
                         // import throws; keep the actual previous asset body.
@@ -355,7 +360,7 @@ impl super::Application {
     fn remove_editor_asset(&mut self, key: MapAssetKey) -> io::Result<()> {
         if key.kind == DataAssetType::Patch {
             let mut patches = take_patches(&mut self.logic.state.data.borrow_mut());
-            patches.remove(key.index);
+            self.logic.state.data.borrow().retire_patch(patches.remove(key.index));
             let report = self.reload_editor_data_patches(patches)?;
             self.report_editor_patch(report);
         } else {

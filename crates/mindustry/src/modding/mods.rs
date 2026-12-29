@@ -1121,7 +1121,8 @@ impl Mods {
             units.as_deref_mut(),
             registry,
             bundle.as_deref(),
-            campaign.as_deref().map(|owners| owners.settings),
+            campaign.as_deref(),
+            combat.as_deref(),
         )?;
         let (runs, warnings) = self.content_load_runs()?;
         registry.mod_headless = self.headless;
@@ -1257,6 +1258,13 @@ impl Mods {
             .unit_stances
             .load_after_mods(registry, &world.items)
             .map_err(io::Error::other)?;
+        self.sync_java_content(
+            world,
+            units.as_deref(),
+            registry,
+            campaign.as_deref(),
+            combat.as_deref(),
+        )?;
         self.fire_java_load_event("ModContentLoadEvent")?;
         weather
             .reconcile_definitions(registry.take_weather_definitions())
@@ -1317,11 +1325,12 @@ impl Mods {
         }
         // BuildTurret.init registers its internal UnitType after declaration.
         // It participates in the unit table, not the public logic globals.
-        if let Some(units) = units {
+        if let Some(units) = units.as_deref_mut() {
             units.content_unit_count = registry.count(ContentType::Unit);
             registry.sync_internal_units(units);
         }
         world.unit_stances.init_all();
+        self.sync_java_content(world, units.as_deref(), registry, None, combat)?;
         world.processors.registry = registry.clone();
         Ok(report)
     }

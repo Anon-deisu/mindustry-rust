@@ -1,5 +1,8 @@
 // Source: core/src/mindustry/logic/LCategory.java
 use crate::{arc::graphics::Color, graphics::pal::Pal, ui::bundle::Bundle};
+use std::sync::{LazyLock, RwLock};
+
+static CATEGORIES: LazyLock<RwLock<LCategories>> = LazyLock::new(Default::default);
 
 #[derive(Clone, Debug)]
 pub struct LCategory {
@@ -10,6 +13,28 @@ pub struct LCategory {
     pub icon: Option<String>,
 }
 impl LCategory {
+    pub const UNKNOWN: i32 = 0;
+    pub const IO: i32 = 1;
+    pub const BLOCK: i32 = 2;
+    pub const OPERATION: i32 = 3;
+    pub const CONTROL: i32 = 4;
+    pub const UNIT: i32 = 5;
+    pub const WORLD: i32 = 6;
+
+    /// Like LCategory's constructor, registration appends even if a category
+    /// with the same name exists. Unit-control checks use identity, not names.
+    pub fn new(name: &str, color: Color, icon: Option<&str>) -> Self {
+        let mut categories = CATEGORIES.write().unwrap();
+        let id = categories.add(name, color, icon);
+        categories.all[id as usize].clone()
+    }
+    pub fn all() -> Vec<Self> {
+        CATEGORIES.read().unwrap().all.clone()
+    }
+    pub fn color(id: i32) -> Color {
+        CATEGORIES.read().unwrap().all[id as usize].color
+    }
+
     pub fn localized<'a>(&self, bundle: &'a Bundle) -> Option<&'a str> {
         bundle.get(&format!("lcategory.{}", self.name))
     }

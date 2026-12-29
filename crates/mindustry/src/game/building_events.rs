@@ -211,7 +211,7 @@ fn add_plan_from_building(
         }
     }
 
-    let team = state.teams.get(building.team).unwrap();
+    let team = state.teams.data(building.team);
     let mut plans = team.plans.borrow_mut();
     if check_previous {
         if let Some(index) = plans.iter().position(|plan| {

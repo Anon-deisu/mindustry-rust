@@ -61,6 +61,9 @@ impl GameHost<'_> {
         use HostValue::{Bool, Null, Number, String, Undefined};
         let mut registry = self.event_hub.headless_audio.borrow_mut();
         if let Some(HostReference::Audio(source)) = object.reference {
+            if super::source::parameter(name, args).is_some() {
+                return Ok(Undefined);
+            }
             match (name, args) {
                 ("valid" | "isPlaying", []) => return Ok(Bool(false)),
                 ("isLazy", []) => return Ok(Bool(matches!(source,
@@ -91,10 +94,7 @@ impl GameHost<'_> {
                 (AudioSource::Sound(_), "calcVolume", [_, _]) => number(registry.settings.sfx_volume),
                 (AudioSource::Sound(_), "calcFalloff", [_, _]) => number(1),
                 (AudioSource::Sound(_), "play" | "loop" | "at", _) => number(-1),
-                (AudioSource::Sound(_), "setPriority" | "setMinConcurrentInterrupt"
-                    | "setMaxConcurrent" | "setConcurrentGroup" | "setFalloffOffset" | "setMinInterval", [Number(_)])
-                | (AudioSource::Sound(_), "setSingleInstance", [Bool(_)])
-                | (AudioSource::Sound(_), "setMinConcurrentInterruptFraction", [Number(_), Number(_)]) => Undefined,
+                (AudioSource::Sound(_), "setFalloffOffset" | "setMinInterval", [Number(_)]) => Undefined,
                 (AudioSource::Music(id), "getVolume", []) => number(registry.volume.get(&id).copied().unwrap_or(1.0)),
                 (AudioSource::Music(id), "setVolume", [Number(volume)])
                 | (AudioSource::Music(id), "set", [Number(_), Number(volume)]) => {
@@ -114,6 +114,9 @@ impl GameHost<'_> {
             });
         }
         if let Some(bus) = bus_handle(object) {
+            if super::source::parameter(name, args).is_some() {
+                return Ok(Undefined);
+            }
             return Ok(match (name, args) {
                 ("stop", []) => {
                     registry.bus_ids.insert(bus, 0);

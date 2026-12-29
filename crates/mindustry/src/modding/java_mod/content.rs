@@ -1,14 +1,17 @@
 // Source: core/src/mindustry/mod/Mods.java (loadContent)
 // Source: core/src/mindustry/core/ContentLoader.java (handleContent, handleMappableContent)
+mod catalog;
 use super::{LoadedMod, Mods, before_network};
 use crate::{
     arc::{graphics::Color, settings::Settings},
     content::{ContentRegistry, Items},
     core::World,
     ctype::{ContentType, ModOrigin, UnlockableContent},
-    entities::UnitWorld,
+    entities::{CombatWorld, UnitWorld},
     modding::{
-        block_content, patch_blocks,
+        block_content,
+        content_parser::CampaignContentOwners,
+        patch_blocks,
         patch_fields::{Field, PatchObject},
     },
     type_::{
@@ -50,17 +53,9 @@ const ITEM_FIELDS: [&str; 22] = [
 fn item_declaration(item: &Item) -> ContentDeclaration {
     use FieldValue::*;
     let c = item.color;
-    let mut fields = vec![
-        ("localizedName", Text(item.localized_name.clone())),
+    let mut entry = catalog::unlockable(item);
+    entry.fields.extend([
         ("color", Color([c.r, c.g, c.b, c.a])),
-        ("alwaysUnlocked", Bool(item.always_unlocked)),
-        ("inlineDescription", Bool(item.inline_description)),
-        ("hideDetails", Bool(item.hide_details)),
-        ("hideDatabase", Bool(item.hide_database)),
-        ("generateIcons", Bool(item.generate_icons)),
-        ("allDatabaseTabs", Bool(item.all_database_tabs)),
-        ("fullOverride", Text(item.full_override.clone())),
-        ("selectionSize", Float(item.selection_size)),
         ("explosiveness", Float(item.explosiveness)),
         ("flammability", Float(item.flammability)),
         ("radioactivity", Float(item.radioactivity)),
@@ -74,25 +69,8 @@ fn item_declaration(item: &Item) -> ContentDeclaration {
         ("frameTime", Float(item.frame_time)),
         ("buildable", Bool(item.buildable)),
         ("hidden", Bool(item.hidden)),
-    ];
-    for (key, value) in [
-        ("description", &item.description),
-        ("details", &item.details),
-        ("credit", &item.credit),
-        ("databaseCategory", &item.database_category),
-        ("databaseTag", &item.database_tag),
-    ] {
-        if let Some(value) = value {
-            fields.push((key, Text(value.clone())));
-        }
-    }
-    ContentDeclaration {
-        kind: ContentType::Item as i32,
-        id: item.id,
-        name: item.name.clone(),
-        native_type: None,
-        fields,
-    }
+    ]);
+    entry
 }
 
 impl Mods {
@@ -102,8 +80,14 @@ impl Mods {
         mut units: Option<&mut UnitWorld>,
         registry: &mut ContentRegistry,
         bundle: Option<&Bundle>,
-        settings: Option<&Settings>,
+        campaign: Option<&CampaignContentOwners<'_>>,
+        combat: Option<&CombatWorld>,
     ) -> io::Result<()> {
+        registry.java_content = self
+            .java
+            .provider
+            .as_ref()
+            .map(|provider| super::JavaContentView(std::rc::Rc::downgrade(&provider.0)));
         let Some(provider) = &self.java.provider else {
             return Ok(());
         };
@@ -121,6 +105,8 @@ impl Mods {
                 ("erekirOnlyItems", Items::EREKIR_ONLY_ITEMS),
             ],
         )?;
+        self.sync_java_content(world, units.as_deref(), registry, campaign, combat)?;
+        let settings = campaign.map(|owners| owners.settings);
         let result = self.each_class(|host, instance, loaded| {
             if loaded.meta.hidden {
                 return Ok(Vec::new());

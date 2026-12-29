@@ -8,7 +8,8 @@ use crate::{
     },
     entities::{entity_pool::EntityHandle, unit_ref::UnitRef},
     graphics::{
-        draw::{DrawList, Primitive},
+        draw::DrawList,
+        drawf::{fill_poly, line_poly},
         layer::Layer,
     },
     world::{Block, Building},
@@ -94,8 +95,7 @@ impl BaseShieldBuild {
                 let bullet = context.bullet(&reference);
                 if bullet.team != building.team
                     && bullet.absorbable
-                    && (bullet.x - building.x).powi(2) + (bullet.y - building.y).powi(2)
-                        < radius * radius
+                    && Mathf::within(bullet.x, bullet.y, building.x, building.y, radius)
                 {
                     context.absorb_bullet(&reference, building)?;
                 }
@@ -137,27 +137,15 @@ impl BaseShieldBuild {
         if !self.broken {
             draw.z = Layer::SHIELDS;
             draw.color = block.shield_color.unwrap_or(team_color);
-            draw.color.lerp(Color::WHITE, self.hit.clamp(0.0, 1.0));
-            let points: Vec<_> = (0..block.sides)
-                .map(|i| {
-                    let angle = (360.0 / block.sides as f32 * i as f32).to_radians();
-                    [
-                        building.x + angle.cos() * self.radius(),
-                        building.y + angle.sin() * self.radius(),
-                    ]
-                })
-                .collect();
-            if animate {
-                draw.push(Primitive::Polygon(points));
-            } else {
-                draw.color.a = 0.09 + (0.08 * self.hit).clamp(0.0, 1.0);
-                draw.push(Primitive::Polygon(points.clone()));
+            draw.color.lerp(Color::WHITE, Mathf::clamp(self.hit));
+            if !animate {
+                draw.stroke = 1.5;
+                draw.color.a = 0.09 + Mathf::clamp(0.08 * self.hit);
+            }
+            fill_poly(draw, building.x, building.y, block.sides, self.radius(), 0.0);
+            if !animate {
                 draw.color.a = 1.0;
-                draw.push(Primitive::Polyline {
-                    points,
-                    stroke: 1.5,
-                    closed: true,
-                });
+                line_poly(draw, building.x, building.y, block.sides, self.radius(), 0.0);
             }
         }
         draw.reset();

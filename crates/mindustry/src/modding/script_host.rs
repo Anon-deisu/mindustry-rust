@@ -28,6 +28,7 @@ mod network_host;
 mod renderer;
 mod rules;
 mod save_events;
+mod map_data;
 mod team_data;
 mod ui_notifications;
 mod world;
@@ -68,6 +69,7 @@ use std::{
 #[derive(Clone, Debug)]
 enum HostReference {
     SaveAssets(save_events::Assets),
+    MapData(map_data::MapData),
     DataAsset(save_events::AssetRef),
     GameEvent(Rc<GameEvent>),
     EventObject(EventObject),
@@ -93,6 +95,7 @@ enum HostReference {
     Items(ItemModule),
     Block(crate::ctype::ContentRef),
     Resource(ContentRef),
+    PlanetGenerator(crate::type_::PlanetGeneratorKind, Option<crate::game::SchematicHandle>),
     Member(Rc<content_fields::Member>),
     Logic(global_vars::LogicBinding),
     Drawing(renderer::DrawObject),
@@ -142,7 +145,7 @@ impl HostHandle {
     fn resource(&self) -> Result<&ContentRef, HostError> {
         match &self.reference {
             Some(HostReference::Resource(reference)) => Ok(reference),
-            _ => Err(HostError::new("Expected Item or Liquid")),
+            _ => Err(HostError::new("Expected Item, Liquid or Weather")),
         }
     }
 }
@@ -234,6 +237,7 @@ pub struct HostEventHub {
     empty_items: Rc<OnceCell<ItemModule>>,
     graphics: renderer::Graphics,
     cache_shader_loader: Rc<RefCell<Option<cache_layers::Loader>>>,
+    pixmap_decoder: Rc<OnceCell<atlas_event::PixmapDecoder>>,
     effects: Rc<fx::ScriptEffects>,
     audio: Rc<OnceCell<Rc<crate::audio::ClientAudio>>>,
     headless_audio: Rc<RefCell<audio::Headless>>,
@@ -626,6 +630,7 @@ pub(crate) fn functions() -> [(&'static str, usize, NativeFunction); 6] {
 pub struct GameHost<'a> {
     pub logic: &'a mut Logic,
     pub registry: &'a ContentRegistry,
+    pub planets: &'a mut [crate::type_::Planet],
     pub settings: &'a mut Settings,
     pub bundle: &'a Bundle,
     pub net: Option<&'a mut Net>,
@@ -643,6 +648,7 @@ impl<'a> GameHost<'a> {
     pub fn new(
         logic: &'a mut Logic,
         registry: &'a ContentRegistry,
+        planets: &'a mut [crate::type_::Planet],
         settings: &'a mut Settings,
         bundle: &'a Bundle,
         net: Option<&'a mut Net>,
@@ -655,6 +661,7 @@ impl<'a> GameHost<'a> {
         Self {
             logic,
             registry,
+            planets,
             settings,
             bundle,
             net,
@@ -813,11 +820,7 @@ impl<'a> GameHost<'a> {
                 .get(index)
                 .map(|status| &status.unlockable),
             ContentType::Unit => logic.units.unit_types.get(&id).map(|unit| &unit.unlockable),
-            ContentType::Weather => logic
-                .weather
-                .definitions
-                .get(index)
-                .map(|weather| &weather.unlockable),
+            ContentType::Weather => Some(&logic.weather.resolve_definition(object.resource()?).unlockable),
             _ => {
                 return Err(HostError::new(format!(
                     "Content for {kind} is not runtime-backed"
@@ -840,7 +843,7 @@ impl<'a> GameHost<'a> {
             (ContentType::Block, "cacheLayer") => {
                 self.cache_layer_handle(self.logic.world.resolve_block(object.block()?).cache_layer)
             }
-            (ContentType::Block | ContentType::Item | ContentType::Liquid, "name") => {
+            (ContentType::Block | ContentType::Item | ContentType::Liquid | ContentType::Weather, "name") => {
                 HostValue::String(Self::unlockable(self.logic, object, kind, id)?.name.clone())
             }
             (_, "name") if kind != ContentType::Bullet => HostValue::String(self.content_name(kind, id)?),
@@ -956,7 +959,7 @@ impl<'a> GameHost<'a> {
                     ContentType::Liquid => self.logic.world.resolve_liquid(object.resource()?).is_hidden(),
                     ContentType::Status => self.logic.units.status_effects[index].is_hidden(),
                     ContentType::Unit => self.logic.units.unit_type(id).is_hidden(),
-                    ContentType::Weather => self.logic.weather.definitions[index].is_hidden(),
+                    ContentType::Weather => self.logic.weather.resolve_definition(object.resource()?).is_hidden(),
                     ContentType::Block => {
                         use crate::world::meta::BuildVisibility;
                         let block = self.logic.world.resolve_block(object.block()?);
@@ -1087,6 +1090,7 @@ impl HostRuntime for GameHost<'_> {
             "Effect" => Self::handle("mindustry.entities.Effect", "fx:Effect"),
             "UiHotReload" => Self::handle("mindustry.ui.builder.UiHotReload", "singleton:UiHotReload"),
             "LAccess" => Self::handle("mindustry.logic.LAccess", "singleton:LAccess"),
+            "Senseable" => Self::handle("mindustry.logic.Senseable", "singleton:Senseable"),
             "Gamemode" => Self::handle("mindustry.game.Gamemode", "singleton:Gamemode"),
             "KickReason" => Self::handle("mindustry.net.Packets.KickReason", "singleton:KickReason"),
             "GlobalVars" => Self::handle("mindustry.logic.GlobalVars", "singleton:GlobalVars"),
@@ -1129,6 +1133,9 @@ impl HostRuntime for GameHost<'_> {
         if let Some(HostReference::SaveAssets(assets)) = &object.reference {
             return assets.field(name);
         }
+        if let Some(HostReference::MapData(data)) = &object.reference {
+            return data.member(name, &[]);
+        }
         if let Some(HostReference::DataAsset(asset)) = &object.reference {
             return asset.field(name);
         }
@@ -1137,6 +1144,9 @@ impl HostRuntime for GameHost<'_> {
         }
         if let Some(HostReference::Member(member)) = &object.reference {
             return member.field(self, object, name);
+        }
+        if let Some(HostReference::PlanetGenerator(..)) = &object.reference {
+            return content_fields::Member::root(object, name).get(self);
         }
         if let Some(HostReference::EventObject(event_object)) = &object.reference {
             return event_object.field(self, name);
@@ -1187,7 +1197,8 @@ impl HostRuntime for GameHost<'_> {
             key if key.starts_with("fx:") => self.fx_field(object, name)?,
             "singleton:GlobalVars" => self.global_field(name)?,
             "singleton:LAccess" => Self::access_field(name)?,
-            key if key.starts_with("logic:") => Self::logic_field(object, name)?,
+            "singleton:Senseable" if name == "noSensed" => Self::handle("java.lang.Object", "singleton:noSensed"),
+            key if key.starts_with("logic:") => self.logic_field(object, name)?,
             "singleton:Core" => match name {
                 "app" => Self::handle("arc.Application", "singleton:Application"),
                 "audio" => Self::handle("arc.audio.Audio", "audio:Audio"),
@@ -1204,6 +1215,7 @@ impl HostRuntime for GameHost<'_> {
             },
             "singleton:World" => self.world_field(name)?,
             "singleton:State" => match name {
+                "data" => map_data::MapData::manager(&self.logic.state.data),
                 "wave" => HostValue::Number(self.logic.state.wave as f64),
                 "wavetime" => HostValue::Number(self.logic.state.wavetime as f64),
                 "tick" => HostValue::Number(self.logic.state.tick),
@@ -1539,6 +1551,9 @@ impl HostRuntime for GameHost<'_> {
         if let Some(HostReference::Member(member)) = &object.reference {
             return member.set_child(self, name, value);
         }
+        if let Some(HostReference::PlanetGenerator(..)) = &object.reference {
+            return content_fields::Member::root(object, name).set(self, value);
+        }
         if object.key().starts_with("content:") {
             if name == "cacheLayer" {
                 let key = cache_layers::layer_key(&value)?;
@@ -1673,6 +1688,9 @@ impl HostRuntime for GameHost<'_> {
         if object.key().starts_with("cache-layer:") {
             return self.call_cache_layer(object, name, args);
         }
+        if name == "__setTextureRegionSlot" && object.key().starts_with("content:") {
+            return content_fields::Member::set_region_slot(self, object, args);
+        }
         if let Some(HostReference::TeamData(binding)) = &object.reference {
             return binding.call(self, name, args);
         }
@@ -1681,6 +1699,9 @@ impl HostRuntime for GameHost<'_> {
         }
         if let Some(HostReference::SaveAssets(assets)) = &object.reference {
             return assets.call(object, name, args);
+        }
+        if let Some(HostReference::MapData(data)) = &object.reference {
+            return data.member(name, args);
         }
         if let Some(HostReference::DataAsset(asset)) = &object.reference {
             return asset.call(name, args);
@@ -1706,7 +1727,7 @@ impl HostRuntime for GameHost<'_> {
                 self.logic.world.app_tasks.post(ApplicationTask::Script(callback_arg(args, 0)?));
                 Ok(HostValue::Undefined)
             }
-            "atlas:Pixmap" => atlas_event::new_pixmap(args),
+            "atlas:Pixmap" => self.pixmap_static(name, args),
             "atlas:packer" => self.packer_call(name, args),
             "graphics:Atlas" if name == "getPixmap" => self.packer_call("get", args),
             "singleton:DataAssetType" => save_events::create_asset(name, args),
@@ -2240,6 +2261,7 @@ mod content_tests {
         let mut host = GameHost::new(
             &mut logic,
             &registry,
+            &mut [],
             &mut settings,
             &bundle,
             Some(&mut net),

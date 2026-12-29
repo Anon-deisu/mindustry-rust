@@ -184,6 +184,7 @@ struct Application {
     loadouts: mindustry::content::Loadouts,
     universe: mindustry::game::Universe,
     saves: mindustry::game::Saves,
+    save_dates: mindustry::service::date_format::SaveDateFormatter,
     asset_cache: mindustry::modding::data_asset_cache::DataAssetCache,
     custom_chunks: mindustry::io::save_runtime::CustomChunks,
     entity_mapping: std::collections::BTreeMap<i16, String>,
@@ -273,7 +274,7 @@ impl Application {
             .apply_java_actions(&mut self.net, &self.logic, actions)?;
         if let Some(scripts) = &mut self.scripts {
             scripts.dispatch_load_event(
-                class, &mut self.logic, &self.content, &mut self.ui.settings.settings,
+                class, &mut self.logic, &self.content, &mut self.planets.all, &mut self.ui.settings.settings,
                 &self.ui.bundle, &mut self.net, Some(&mut self.net_server), Some(self.local_player_id), false,
                 &mut self.script_event_cursor,
             )?;
@@ -358,6 +359,10 @@ impl Application {
         };
         let (mut bundle, external_bundle) =
             client_bundle::load(&config.assets, &local, &locale, &system_locale)?;
+        let save_dates = mindustry::service::date_format::SaveDateFormatter::new(
+            bundle.default_locale(),
+            external_bundle.is_some(),
+        )?;
         let locales = fs::read_to_string(config.assets.join("locales"))?
             .lines()
             .map(str::to_owned)
@@ -560,6 +565,7 @@ impl Application {
         let mut script_event_cursor = 0;
         if let Some(scripts) = &mut scripts {
             scripts.event_hub().bind_audio(&sound);
+            scripts.event_hub().set_pixmap_decoder(renderer::mod_atlas::decode_pixmap);
             scripts.event_hub().set_atlas(atlas.clone());
             scripts.event_hub().set_key_bindings(&bindings);
             scripts.event_hub().set_settings_menu(&ui.settings);
@@ -573,6 +579,7 @@ impl Application {
             let mut host = mindustry::modding::script_host::GameHost::new(
                 &mut logic,
                 &loader.registry,
+                &mut planets.all,
                 &mut ui.settings.settings,
                 &ui.bundle,
                 Some(&mut net),
@@ -638,7 +645,7 @@ impl Application {
         }
         if let Some(scripts) = &mut scripts {
             scripts.dispatch_load_event(
-                "ModContentLoadEvent", &mut logic, &loader.registry, &mut ui.settings.settings,
+                "ModContentLoadEvent", &mut logic, &loader.registry, &mut planets.all, &mut ui.settings.settings,
                 &ui.bundle, &mut net, Some(&mut net_server), None, false, &mut script_event_cursor,
             )?;
             native_log::flush_console(&ui.menu.console);
@@ -762,6 +769,7 @@ impl Application {
             loadouts,
             universe,
             saves,
+            save_dates,
             asset_cache,
             custom_chunks: mindustry::io::save_runtime::CustomChunks::default(),
             entity_mapping: std::collections::BTreeMap::new(),
@@ -879,7 +887,7 @@ impl Application {
             |logic, event| {
                 if let Some(scripts) = &mut self.scripts {
                     mindustry::modding::script_host::GameHost::new(
-                        logic, &self.content, &mut self.ui.settings.settings, &self.ui.bundle,
+                        logic, &self.content, &mut self.planets.all, &mut self.ui.settings.settings, &self.ui.bundle,
                         Some(&mut self.net), Some(self.local_player_id), false,
                         scripts.event_hub(), &mut self.script_event_cursor,
                     )
@@ -2057,7 +2065,11 @@ impl Application {
             let date = mindustry::service::date_format::format_new_save_date(
                 mindustry::arc::util::Time::millis(),
             )?;
-            let name = format!("{} {}", self.logic.state.map.name(), date);
+            let name = format!(
+                "{} {}",
+                self.logic.state.map.localized(&self.ui.bundle).name(),
+                date
+            );
             self.add_game_save(name)?;
         }
         self.fire_native_control(false)?;
@@ -2850,6 +2862,7 @@ impl Application {
             || self.native_text_focus()
             || self.ui.config.has_keyboard_focus()
             || self.ui.chat.shown
+            || self.ui.minimapfrag.shown()
             || self.ui.menu.console_shown();
         let native_pre = self.native.as_mut().unwrap();
         native_pre
@@ -3219,6 +3232,7 @@ impl Application {
                     let mut host = mindustry::modding::script_host::GameHost::new(
                         logic,
                         &self.content,
+                        &mut self.planets.all,
                         settings,
                         &self.ui.bundle,
                         Some(&mut self.net),

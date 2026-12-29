@@ -12,6 +12,7 @@ public class Vars {
         saveDirectory, tmpDirectory, modDirectory, assetCacheDirectory, schematicDirectory,
         bebuildDirectory, serverCacheFile;
     public static Mods mods;
+    public static mindustry.core.Platform platform;
     public static mindustry.core.ContentLoader content;
     public static NetServer netServer;
 }

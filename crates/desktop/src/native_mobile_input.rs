@@ -419,7 +419,7 @@ impl Application {
         let scene = MobileScene {
             has_mouse: self.mobile_has_mouse(),
             has_field,
-            has_keyboard: has_field || has_dialog,
+            has_keyboard: has_field || has_dialog || self.ui.minimapfrag.shown(),
             has_dialog,
             has_scroll: self.native_minimap_has_mouse()
                 || self.editor_blocks_scroll_focus()

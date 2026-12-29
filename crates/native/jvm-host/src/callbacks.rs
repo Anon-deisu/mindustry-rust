@@ -31,6 +31,7 @@ pub(crate) struct Command {
 #[derive(Clone)]
 pub(crate) struct Listener {
     pub owner: u64,
+    pub before_native: bool,
     pub key: GlobalRef,
     pub name: Option<String>,
     pub listener: GlobalRef,
@@ -51,6 +52,7 @@ impl Listener {
 #[derive(Default)]
 pub(crate) struct Registry {
     sequence: u64,
+    pub native_registered: bool,
     pub commands: HashMap<CallbackId, Command>,
     pub players: HashMap<usize, PlayerReceiver>,
     pub listeners: Vec<Listener>,
@@ -236,8 +238,11 @@ extern "system" fn subscribe(
         } else {
             Some(string(env, &name)?)
         };
-        scope.registry.borrow_mut().listeners.push(Listener {
+        let mut registry = scope.registry.borrow_mut();
+        let before_native = !registry.native_registered;
+        registry.listeners.push(Listener {
             owner: scope.owner.get(),
+            before_native,
             name,
             key: env.new_global_ref(key)?,
             listener: env.new_global_ref(listener)?,

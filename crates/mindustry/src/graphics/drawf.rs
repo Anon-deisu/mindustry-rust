@@ -827,7 +827,7 @@ fn dash_line(draw: &mut DrawList, x: f32, y: f32, x2: f32, y2: f32, divisions: i
         );
     }
 }
-fn fill_poly(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, rotation: f32) {
+pub(crate) fn fill_poly(draw: &mut DrawList, x: f32, y: f32, sides: i32, radius: f32, rotation: f32) {
     draw.push(Primitive::Polygon(
         (0..sides)
             .map(|i| {

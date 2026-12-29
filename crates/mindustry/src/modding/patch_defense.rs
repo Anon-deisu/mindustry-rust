@@ -31,7 +31,6 @@ impl BlockPatch for DefenseBlock {
                 | (Self::TargetDummy(_), "tether" | "tetherEnd" | "previewRegion")
                 | (Self::Force(_) | Self::Mend(_) | Self::Overdrive(_) | Self::Thruster(_), "topRegion")
                 | (Self::RepairTower(_), "glow")
-                | (Self::RepairTurret(_), "baseRegion" | "laser" | "laserEnd" | "laserTop" | "laserTopEnd")
         ) {
             return Err(format!("Unmapped defense texture field '{name}'"));
         }
@@ -87,6 +86,11 @@ impl BlockPatch for RepairTurret {
             "coolantUse" => Field::F32(&mut self.coolant_use),
             "coolEffect" => Field::EffectName(&mut self.cool_effect),
             "coolantMultiplier" => Field::F32(&mut self.coolant_multiplier),
+            "baseRegion" => Field::TextureRegion(&mut self.base_region),
+            "laser" => Field::TextureRegion(&mut self.laser),
+            "laserEnd" => Field::TextureRegion(&mut self.laser_end),
+            "laserTop" => Field::TextureRegion(&mut self.laser_top),
+            "laserTopEnd" => Field::TextureRegion(&mut self.laser_top_end),
             "laserColor" => Field::Color(&mut self.laser_color),
             "laserTopColor" => Field::Color(&mut self.laser_top_color),
             _ => return base.field(name),

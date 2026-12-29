@@ -8,7 +8,8 @@ use crate::{
     },
     entities::entity_pool::EntityHandle,
     graphics::{
-        draw::{BlendMode, DrawList, Primitive, TextureRegion},
+        draw::{BlendMode, DrawList, TextureRegion},
+        drawf::{fill_poly, line_poly},
         layer::Layer,
     },
     world::{
@@ -95,9 +96,26 @@ impl ForceProjector {
         false
     }
     pub fn init(&mut self, block: &mut Block) {
-        block.clip_size = block
-            .clip_size
-            .max(block.size as f32 * 8.0 + (self.radius + self.phase_radius_boost + 3.0) * 2.0);
+        block.clip_size = Mathf::max(
+            block.clip_size,
+            block.size as f32 * 8.0 + (self.radius + self.phase_radius_boost + 3.0) * 2.0,
+        );
+    }
+    pub fn real_radius(&self, phase_heat: f32, radscl: f32) -> f32 {
+        (self.radius + phase_heat * self.phase_radius_boost) * radscl
+    }
+    pub fn shield_capacity(&self, phase_heat: f32) -> f32 {
+        self.shield_health + self.phase_shield_boost * phase_heat
+    }
+    pub fn buildup_for_shield(&self, phase_heat: f32, value: f64) -> f32 {
+        Mathf::max(self.shield_capacity(phase_heat) - value as f32, 0.0)
+    }
+    pub fn remaining_shield(&self, phase_heat: f32, buildup: f32, broken: bool) -> f32 {
+        if broken {
+            0.0
+        } else {
+            Mathf::max(self.shield_capacity(phase_heat) - buildup, 0.0)
+        }
     }
 }
 
@@ -159,20 +177,16 @@ impl ForceBuild {
         }
     }
     pub fn shield_capacity(&self, block: &ForceProjector) -> f32 {
-        block.shield_health + block.phase_shield_boost * self.phase_heat
+        block.shield_capacity(self.phase_heat)
     }
     pub fn set_shield(&mut self, block: &ForceProjector, value: f64) {
-        self.buildup = (self.shield_capacity(block) - value as f32).max(0.0);
+        self.buildup = block.buildup_for_shield(self.phase_heat, value);
     }
     pub fn real_radius(&self, block: &ForceProjector) -> f32 {
-        (block.radius + self.phase_heat * block.phase_radius_boost) * self.radscl
+        block.real_radius(self.phase_heat, self.radscl)
     }
     pub fn shield(&self, block: &ForceProjector) -> f32 {
-        if self.broken {
-            0.0
-        } else {
-            (self.shield_capacity(block) - self.buildup).max(0.0)
-        }
+        block.remaining_shield(self.phase_heat, self.buildup, self.broken)
     }
     pub fn shield_fraction(&self, block: &ForceProjector) -> f32 {
         if self.broken {
@@ -321,20 +335,40 @@ impl ForceBuild {
         damage: f32,
         effect: &mut (impl FnMut(f32, f32) + ?Sized),
     ) -> bool {
-        let absorb = !self.broken
-            && Intersector::is_in_regular_polygon(
-                definition.with_force(|config| config.sides),
+        Self::absorb_explosion_fields(
+            definition, self.broken, self.phase_heat, self.radscl, &mut self.hit,
+            &mut self.buildup, center_x, center_y, x, y, damage, effect,
+        )
+    }
+    pub(super) fn absorb_explosion_fields(
+        definition: &crate::world::Definition<super::runtime::DefenseBlock>,
+        broken: bool,
+        phase_heat: f32,
+        radscl: f32,
+        hit: &mut f32,
+        buildup: &mut f32,
+        center_x: f32,
+        center_y: f32,
+        x: f32,
+        y: f32,
+        damage: f32,
+        effect: &mut (impl FnMut(f32, f32) + ?Sized),
+    ) -> bool {
+        let absorb = !broken && definition.with_force(|config| {
+            Intersector::is_in_regular_polygon(
+                config.sides,
                 center_x,
                 center_y,
-                definition.with_force(|config| self.real_radius(config)),
-                definition.with_force(|config| config.shield_rotation),
+                config.real_radius(phase_heat, radscl),
+                config.shield_rotation,
                 x,
                 y,
-            );
+            )
+        });
         if absorb {
             effect(x, y);
-            self.hit = 1.0;
-            self.buildup += damage * definition.with_force(|config| config.crash_damage_multiplier);
+            *hit = 1.0;
+            *buildup += damage * definition.with_force(|config| config.crash_damage_multiplier);
         }
         absorb
     }
@@ -429,32 +463,22 @@ impl ForceBuild {
         animate: bool,
         draw: &mut DrawList,
     ) {
-        let radius = (block.radius + phase_heat * block.phase_radius_boost) * radscl;
+        let radius = block.real_radius(phase_heat, radscl);
         if !broken && radius > 0.001 {
             draw.color = team_color;
-            draw.color.lerp(Color::WHITE, hit.clamp(0.0, 1.0));
-            let points = (0..block.sides)
-                .map(|i| {
-                    let angle = 360.0 / block.sides as f32 * i as f32 + block.shield_rotation;
-                    [
-                        building.x + Mathf::cos_deg(angle) * radius,
-                        building.y + Mathf::sin_deg(angle) * radius,
-                    ]
-                })
-                .collect::<Vec<_>>();
+            draw.color.lerp(Color::WHITE, Mathf::clamp(hit));
             if animate {
                 draw.z = Layer::SHIELDS + 0.001 * hit;
-                draw.push(Primitive::Polygon(points));
             } else {
                 draw.z = Layer::SHIELDS;
-                draw.color.a = 0.09 + (0.08 * hit).clamp(0.0, 1.0);
-                draw.push(Primitive::Polygon(points.clone()));
+                draw.stroke = 1.5;
+                draw.color.a = 0.09 + Mathf::clamp(0.08 * hit);
+            }
+            let (x, y) = (building.x, building.y);
+            fill_poly(draw, x, y, block.sides, radius, block.shield_rotation);
+            if !animate {
                 draw.color.a = 1.0;
-                draw.push(Primitive::Polyline {
-                    points,
-                    stroke: 1.5,
-                    closed: true,
-                });
+                line_poly(draw, x, y, block.sides, radius, block.shield_rotation);
             }
         }
         draw.reset();

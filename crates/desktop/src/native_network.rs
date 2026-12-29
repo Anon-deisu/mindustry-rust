@@ -307,6 +307,7 @@ impl DesktopServerChatContext<'_> {
                 settings,
                 scripts,
                 self.registry,
+                &mut self.planets.all,
                 self.script_bundle,
                 Some(self.local_player),
                 &event,
@@ -669,6 +670,7 @@ impl DesktopClientContext<'_> {
                     &mut self.ui.settings.settings,
                     scripts,
                     self.registry,
+                    &mut self.planets.all,
                     &self.ui.bundle,
                     Some(*self.local_player),
                     &event,
@@ -2707,7 +2709,10 @@ fn receive_client_rpc(
             packet.read(|input| input.read_u8())?,
         ),
         RpcId::PlayerDisconnect => {
-            client.player_disconnect(logic, packet.read(|input| input.read_i32())?)?
+            let id = packet.read(|input| input.read_i32())?;
+            context.with_frame(client, logic, net, |world, units, _, frame| {
+                NetClient::player_disconnect(world, units, frame, id)
+            })?;
         }
         RpcId::UnitDeath | RpcId::UnitDestroy => {
             let id = packet.read(|input| input.read_i32())?;
@@ -3290,7 +3295,8 @@ mod tests {
         receive_editor_team(&mut logic, &packet)?;
         assert_eq!(logic.players.player(peer).team, 2);
 
-        NetClient::new().player_disconnect(&mut logic, peer)?;
+        logic.players.remove(peer, &mut logic.world, &mut logic.units, &logic.state.rules)
+            .map_err(io::Error::other)?;
         logic.players.player_mut(peer).team = 1;
         receive_editor_team(&mut logic, &packet)?;
         assert_eq!(logic.players.player(peer).team, 1);
@@ -3316,7 +3322,8 @@ mod tests {
         );
         assert_eq!(player.ping_text, Some(format!("{}...", "🌐".repeat(20))));
 
-        NetClient::new().player_disconnect(&mut logic, peer)?;
+        logic.players.remove(peer, &mut logic.world, &mut logic.units, &logic.state.rules)
+            .map_err(io::Error::other)?;
         logic.players.player_mut(peer).ping_time = 0.0;
         receive_location_ping(&mut logic, local, &packet)?;
         assert_eq!(logic.players.player(peer).ping_time, 0.0);

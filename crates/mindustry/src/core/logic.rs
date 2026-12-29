@@ -215,6 +215,7 @@ impl Logic {
         let mut host = crate::modding::script_host::GameHost::new(
             self,
             services.registry,
+            services.planets,
             services.settings,
             services.script_bundle.unwrap(),
             Some(services.net),
@@ -443,15 +444,14 @@ impl Logic {
             Ok::<(), io::Error>(())
         })?;
         self.effects.clear(&self.world.entity_free_queue);
-        self.players
-            .clear(&mut self.world, &mut self.units, &self.state.rules)
-            .map_err(io::Error::other)?;
-        self.combat.clear(&mut self.world);
-        let units = self.units.unit_group.clone();
-        units.clear(|reference| {
-            self.units
-                .remove_ref(&mut self.world, &mut self.combat, &reference, None);
-        });
+        self.with_frame(services, |world, units, combat, frame| {
+            crate::entities::PlayerWorld::clear(world, units, frame)?;
+            combat.clear(world);
+            units.unit_group.clone().clear(|reference| {
+                units.remove_ref_with_frame(world, combat, frame, &reference, None);
+            });
+            Ok(())
+        })?;
         // Groups.build.clear visits its members in group order. Unlike
         // World.clearBuildings, it does not walk proxies or unadded editor tiles.
         for id in self.world.building_group.copy() {
@@ -460,14 +460,13 @@ impl Logic {
         let sync = self.world.sync_entities.clone();
         sync.try_clear(|entity| {
             match entity {
-                SyncEntity::Unit(reference) => {
-                    self.units
-                        .remove_ref(&mut self.world, &mut self.combat, &reference, None)
-                }
-                SyncEntity::Player(handle) => self
-                    .players
-                    .remove_handle(&handle, &mut self.world, &mut self.units, &self.state.rules)
-                    .map_err(io::Error::other)?,
+                SyncEntity::Unit(reference) => self.with_frame(services, |world, units, combat, frame| {
+                    units.remove_ref_with_frame(world, combat, frame, &reference, None);
+                    Ok(())
+                })?,
+                SyncEntity::Player(handle) => self.with_frame(services, |world, units, _, frame| {
+                    crate::entities::PlayerWorld::remove_in_frame(world, units, frame, &handle)
+                })?,
                 SyncEntity::Fire(handle) => {
                     let mut frame = UnitFrameContext {
                         state: &mut self.state,
@@ -500,25 +499,19 @@ impl Logic {
         let draw = self.world.draw_entities.clone();
         draw.try_clear(|entity| {
             match entity {
-                DrawEntity::Unit(reference) => {
-                    self.units
-                        .remove_ref(&mut self.world, &mut self.combat, &reference, None)
-                }
+                DrawEntity::Unit(reference) => self.with_frame(services, |world, units, combat, frame| {
+                    units.remove_ref_with_frame(world, combat, frame, &reference, None);
+                    Ok(())
+                })?,
                 DrawEntity::Bullet(reference) => self
                     .combat
                     .clear_captured_bullet(&mut self.world, &reference),
                 DrawEntity::Effect(reference) => self
                     .effects
                     .remove_ref(&reference, &self.world.entity_free_queue),
-                DrawEntity::Player(reference) => self
-                    .players
-                    .remove_handle(
-                        &reference,
-                        &mut self.world,
-                        &mut self.units,
-                        &self.state.rules,
-                    )
-                    .map_err(io::Error::other)?,
+                DrawEntity::Player(handle) => self.with_frame(services, |world, units, _, frame| {
+                    crate::entities::PlayerWorld::remove_in_frame(world, units, frame, &handle)
+                })?,
                 DrawEntity::Fire(reference) => {
                     let mut frame = UnitFrameContext {
                         state: &mut self.state,
@@ -713,8 +706,7 @@ impl Logic {
                 None,
                 None,
             )
-        })?;
-        services.net_server.fire_java_event(services.net, self, "WaveEvent")
+        })
     }
 
     pub fn skip_wave(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
@@ -728,11 +720,8 @@ impl Logic {
                     self.queue_script_event(LogicEvent::UnitSpawn { unit });
                 }
                 WaveSpawnEvent::Wave => {
-                    // SpawnWaveI fired the native event while the processor
-                    // owned its frame. Dispatch plugin callbacks once it returns.
                     self.queue_script_event(LogicEvent::Wave);
                     self.flush_script_events(services)?;
-                    services.net_server.fire_java_event(services.net, self, "WaveEvent")?;
                 }
                 WaveSpawnEvent::ExclusionDeath { .. } => {
                     self.queue_script_event(LogicEvent::Trigger(Trigger::ExclusionDeath));
@@ -1301,7 +1290,7 @@ impl Logic {
         Ok(())
     }
 
-    pub(crate) fn with_frame<T>(
+    pub fn with_frame<T>(
         &mut self,
         services: &mut RuntimeServices<'_>,
         run: impl FnOnce(
@@ -1604,30 +1593,39 @@ impl Logic {
     /// Logic.update calls this only on unpaused ticks. TeamData.active()
     /// contributes to present; it does not register a team in Teams.active.
     pub fn refresh_team_stats(&mut self) {
-        self.state.teams.begin_stats_update();
-        let type_count = self.units.content_unit_count;
-        let group = self.units.unit_group.clone();
+        Self::refresh_team_stats_parts(&self.world, &mut self.units, &mut self.state, &self.players);
+    }
+
+    pub(crate) fn refresh_team_stats_parts(
+        world: &World,
+        units: &mut UnitWorld,
+        state: &mut GameState,
+        players: &crate::entities::PlayerWorld,
+    ) {
+        state.teams.begin_stats_update();
+        let type_count = units.content_unit_count;
+        let group = units.unit_group.clone();
         let mut index = 0;
         while index < group.size() {
             let reference = group.index(index);
             index += 1;
-            let unit = self.units.resolve_ref(&self.world, &reference, None);
-            self.state.teams.record_unit(
+            let unit = units.resolve_ref(world, &reference, None);
+            state.teams.record_unit(
                 unit.team,
                 unit.unit_ref(),
                 unit.type_id,
-                unit.has_effect(self.units.boss_status),
-                &self.state.rules,
+                unit.has_effect(units.boss_status),
+                &state.rules,
                 type_count,
             );
-            count_payloads(&mut self.state.teams, &unit.payloads, type_count);
+            count_payloads(&mut state.teams, &unit.payloads, type_count);
         }
-        for player in self.players.iter_group() {
-            self.state.teams.record_player(player.team, player.reference.clone());
+        for player in players.iter_group() {
+            state.teams.record_player(player.team, player.reference.clone());
         }
-        self.state.teams.finish_stats_update(&self.state.rules);
-        self.units
-            .update_team_index(self.world.get_quad_bounds(), &self.state.teams.present);
+        state.teams.finish_stats_update(&state.rules);
+        units
+            .update_team_index(world.get_quad_bounds(), &state.teams.present);
     }
 
     fn refresh_pathfinder(&mut self) {

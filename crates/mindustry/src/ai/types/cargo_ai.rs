@@ -182,8 +182,8 @@ impl CargoAI {
             .block_indexer
             .flagged(unit.team, BlockFlag::UnitCargoUnloadPoint)
             .iter()
-            .map(|id| ai.world.buildings[id].object_ref())
             .filter(|reference| context.unload_item(reference) == Some(item))
+            .cloned()
             .collect();
         if targets.is_empty() {
             return 0;
@@ -212,9 +212,7 @@ impl CargoAI {
             .world
             .block_indexer
             .flagged(unit.team, BlockFlag::UnitCargoUnloadPoint)
-            .iter()
-            .map(|id| ai.world.buildings[id].object_ref())
-            .collect();
+            .to_vec();
         if targets.is_empty() {
             return;
         }

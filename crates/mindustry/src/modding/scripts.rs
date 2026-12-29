@@ -231,6 +231,7 @@ impl Scripts {
         class: &'static str,
         logic: &mut crate::core::Logic,
         registry: &crate::content::ContentRegistry,
+        planets: &mut [crate::type_::Planet],
         settings: &mut crate::arc::settings::Settings,
         bundle: &crate::ui::Bundle,
         net: &mut crate::net::Net,
@@ -240,7 +241,7 @@ impl Scripts {
         cursor: &mut usize,
     ) -> Result<(), ScriptError> {
         let mut host = script_host::GameHost::new(
-            logic, registry, settings, bundle, Some(net), player, headless, self.event_hub(), cursor,
+            logic, registry, planets, settings, bundle, Some(net), player, headless, self.event_hub(), cursor,
         );
         host.net_server = server;
         self.dispatch_host_event(&mut host, script_host::simple_event(class))
@@ -541,6 +542,7 @@ const generated = [Call === Packages.mindustry.gen.Call, WaveEvent === EventType
         let mut host = script_host::GameHost::new(
             &mut logic,
             &registry,
+            &mut [],
             &mut settings,
             &bundle,
             None,
@@ -652,6 +654,7 @@ Events.on(WaveEvent, cons(event => print(getRealClass(event).name)));
         let mut host = script_host::GameHost::new(
             &mut logic,
             &registry,
+            &mut [],
             &mut settings,
             &bundle,
             None,

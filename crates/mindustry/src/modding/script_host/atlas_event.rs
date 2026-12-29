@@ -2,7 +2,7 @@
 // Source: core/src/mindustry/graphics/MultiPacker.java
 // Source: Arc/arc-core/src/arc/graphics/{Pixmap,g2d/PixmapRegion}.java
 use super::{
-    GameEvent, GameHost, HostError, HostHandle, HostReference, HostValue, number_arg, renderer,
+    GameEvent, GameHost, HostError, HostEventHub, HostHandle, HostReference, HostValue, number_arg, renderer,
     string_arg,
 };
 use crate::{
@@ -11,6 +11,16 @@ use crate::{
     modding::scripts::{ScriptError, Scripts},
 };
 use std::{cell::RefCell, rc::Rc};
+
+mod pixmap_raster;
+
+pub(super) type PixmapDecoder = fn(&[u8]) -> Result<RgbaImage, String>;
+
+impl HostEventHub {
+    pub fn set_pixmap_decoder(&self, decoder: fn(&[u8]) -> Result<RgbaImage, String>) {
+        self.pixmap_decoder.set(decoder).unwrap();
+    }
+}
 
 impl<'a> GameHost<'a> {
     pub fn dispatch_atlas_pack(
@@ -57,8 +67,12 @@ impl<'a> GameHost<'a> {
                     return Ok(Null);
                 };
                 let [kind, page] = region.page;
+                let data = self.packer()?.page(region.page);
                 let image = HostHandle::new("arc.graphics.Pixmap", format!("atlas:page:{kind}:{page}"))
-                    .retaining(HostReference::Pixmap(Pixmap::Page(region.page)));
+                    .retaining(HostReference::Pixmap(Pixmap::Page(
+                        region.page,
+                        [data.width, data.height],
+                    )));
                 let [x, y, w, h] = region.bounds.map(|v| Number(v.into()));
                 HostValue::Array(vec![image, x, y, w, h])
             }
@@ -93,7 +107,7 @@ fn patch(value: &HostValue) -> Result<Option<[i32; 4]>, HostError> {
 /// crop owns independent pixels and remains usable after MultiPacker.dispose.
 #[derive(Clone, Debug)]
 pub(super) enum Pixmap {
-    Page([usize; 2]),
+    Page([usize; 2], [u32; 2]),
     Owned(Rc<RefCell<RgbaImage>>),
 }
 
@@ -112,8 +126,45 @@ fn owned(image: RgbaImage) -> HostValue {
         .retaining(HostReference::Pixmap(Pixmap::Owned(data)))
 }
 
-pub(super) fn new_pixmap(args: &[HostValue]) -> Result<HostValue, HostError> {
-    Ok(owned(RgbaImage::new(number_arg(args, 0)? as u32, number_arg(args, 1)? as u32)))
+fn dimension(args: &[HostValue], index: usize) -> Result<u32, HostError> {
+    let value = number_arg(args, index)? as i32;
+    u32::try_from(value).map_err(|_| HostError::new("Negative Pixmap size"))
+}
+
+impl GameHost<'_> {
+    pub(super) fn pixmap_static(
+        &self,
+        name: &str,
+        args: &[HostValue],
+    ) -> Result<HostValue, HostError> {
+        match (name, args) {
+            ("new", [HostValue::Array(data)]) | ("new", [HostValue::Array(data), _, _]) => {
+                let bytes = if args.len() == 1 {
+                    data.as_slice()
+                } else {
+                    let offset = number_arg(args, 1)? as i32;
+                    let len = number_arg(args, 2)? as i32;
+                    data.get(offset as usize..offset.wrapping_add(len) as usize)
+                        .ok_or_else(|| HostError::new("Pixmap byte array range out of bounds"))?
+                };
+                let bytes = (0..bytes.len())
+                    .map(|index| number_arg(bytes, index).map(|value| value as i32 as u8))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let decode = self.event_hub.pixmap_decoder.get()
+                    .ok_or_else(|| HostError::new("No image decoder installed"))?;
+                decode(&bytes).map(owned).map_err(HostError::new)
+            }
+            ("new", [_, _]) => {
+                Ok(owned(RgbaImage::new(dimension(args, 0)?, dimension(args, 1)?)))
+            }
+            ("blend", [src, dst]) => {
+                let result = blend(rgba(src)?.to_be_bytes(), rgba(dst)?.to_be_bytes());
+                Ok(HostValue::Number(i32::from_be_bytes(result).into()))
+            }
+            ("empty", [pixel]) => Ok(HostValue::Bool(rgba(pixel)? & 0xff == 0)),
+            _ => Err(HostError::new(format!("No matching Pixmap method '{name}'"))),
+        }
+    }
 }
 
 fn rgba(value: &HostValue) -> Result<u32, HostError> {
@@ -124,22 +175,40 @@ fn rgba(value: &HostValue) -> Result<u32, HostError> {
 }
 
 impl Pixmap {
+    fn dimensions(&self) -> [u32; 2] {
+        match self {
+            Self::Page(_, dimensions) => *dimensions,
+            Self::Owned(data) => {
+                let image = data.borrow();
+                [image.width, image.height]
+            }
+        }
+    }
+
     fn with<R>(
         &self,
         host: &mut GameHost<'_>,
         use_image: impl FnOnce(&mut RgbaImage) -> R,
     ) -> Result<R, HostError> {
-        Ok(match self {
-            Self::Page(page) => use_image(host.packer()?.page(*page)),
-            Self::Owned(data) => use_image(&mut data.borrow_mut()),
-        })
+        let mut owned;
+        let image = match self {
+            Self::Page(page, _) => host.packer()?.page(*page),
+            Self::Owned(data) => {
+                owned = data.borrow_mut();
+                &mut *owned
+            }
+        };
+        if image.pixels.is_empty() && image.width != 0 && image.height != 0 {
+            return Err(HostError::new("Pixmap already disposed"));
+        }
+        Ok(use_image(image))
     }
 
     fn crop(&self, host: &mut GameHost<'_>, args: &[HostValue]) -> Result<RgbaImage, HostError> {
         let x = number_arg(args, 0)? as i32;
         let y = number_arg(args, 1)? as i32;
-        let w = number_arg(args, 2)? as u32;
-        let h = number_arg(args, 3)? as u32;
+        let w = dimension(args, 2)?;
+        let h = dimension(args, 3)?;
         self.with(host, |image| image.crop(x, y, w, h))
     }
 
@@ -195,24 +264,24 @@ impl Pixmap {
                 if x >= source_width || tx >= width {
                     break;
                 }
-                let pixel = src.with(host, |image| {
-                    let get = |x, y| image.get_raw(x as u32, y as u32);
-                    let a = get(x, y);
+                let pixel = src.with(host, |image| -> Result<[u8; 4], HostError> {
+                    let mut get = |x, y| pixmap_raster::pixel(image, x, y).map(|v| *v);
+                    let a = get(x, y)?;
                     if !filtered {
-                        return a;
+                        return Ok(a);
                     }
-                    let b = if x + rx < sw { get(x + rx, y) } else { a };
-                    let c = if y + ry < sh { get(x, y + ry) } else { a };
-                    let d = if x + rx < sw && y + ry < sh { get(x + rx, y + ry) } else { a };
+                    let b = if x + rx < sw { get(x + rx, y)? } else { a };
+                    let c = if y + ry < sh { get(x, y + ry)? } else { a };
+                    let d = if x + rx < sw && y + ry < sh { get(x + rx, y + ry)? } else { a };
                     let wa = (1.0 - fx) * (1.0 - fy);
                     let wb = fx * (1.0 - fy);
                     let wc = (1.0 - fx) * fy;
                     let wd = fx * fy;
-                    std::array::from_fn(|k| {
+                    Ok(std::array::from_fn(|k| {
                         (a[k] as f32 * wa + b[k] as f32 * wb
-                            + c[k] as f32 * wc + d[k] as f32 * wd) as u8
-                    })
-                })?;
+                            + c[k] as f32 * wc + d[k] as f32 * wd) as i32 as u8
+                    }))
+                })??;
                 self.with(host, |image| {
                     let (tx, ty) = (tx as u32, ty as u32);
                     let color = if blending { blend(pixel, image.get_raw(tx, ty)) } else { pixel };
@@ -223,10 +292,10 @@ impl Pixmap {
         Ok(())
     }
 
-    pub(super) fn field(&self, host: &mut GameHost<'_>, name: &str) -> Result<HostValue, HostError> {
+    pub(super) fn field(&self, _host: &mut GameHost<'_>, name: &str) -> Result<HostValue, HostError> {
         match name {
-            "width" => self.with(host, |image| HostValue::Number(image.width.into())),
-            "height" => self.with(host, |image| HostValue::Number(image.height.into())),
+            "width" => Ok(HostValue::Number(self.dimensions()[0].into())),
+            "height" => Ok(HostValue::Number(self.dimensions()[1].into())),
             _ => Err(HostError::new(format!("Unknown Pixmap field '{name}'"))),
         }
     }
@@ -243,15 +312,26 @@ impl Pixmap {
             "getHeight" => self.field(host, "height"),
             "getGLFormat" | "getGLInternalFormat" => Ok(Number(0x1908 as f64)),
             "getGLType" => Ok(Number(0x1401 as f64)),
-            "dispose" => self.with(host, |image| {
-                image.pixels = Vec::new();
-                Undefined
-            }),
-            "isDisposed" => {
-                if matches!(self, Self::Page(_)) && host.multi_packer.is_none() {
-                    return Ok(Bool(true));
+            "dispose" | "isDisposed" => {
+                let mut owned;
+                let image = match self {
+                    Self::Page(page, _) => {
+                        let Some(packer) = host.multi_packer.as_deref_mut() else {
+                            return Ok(if name == "isDisposed" { Bool(true) } else { Undefined });
+                        };
+                        packer.page(*page)
+                    }
+                    Self::Owned(data) => {
+                        owned = data.borrow_mut();
+                        &mut *owned
+                    }
+                };
+                if name == "isDisposed" {
+                    Ok(Bool(image.pixels.is_empty()))
+                } else {
+                    image.pixels = Vec::new();
+                    Ok(Undefined)
                 }
-                self.with(host, |image| Bool(image.pixels.is_empty()))
             }
             "copy" => self.with(host, |image| owned(image.clone())),
             "crop" => self.crop(host, args).map(owned),
@@ -283,6 +363,9 @@ impl Pixmap {
                 self.draw(host, args)?;
                 Ok(Undefined)
             }
+            "drawLine" | "drawRect" | "fillRect" | "drawCircle" | "fillCircle" => {
+                self.with(host, |image| pixmap_raster::paint(image, name, args))?
+            }
             "get" | "getRaw" | "getClamp" | "getA" | "empty" | "in" | "set" | "setRaw" => {
                 let x = number_arg(args, 0)? as i32;
                 let y = number_arg(args, 1)? as i32;
@@ -296,12 +379,13 @@ impl Pixmap {
                         )).into()),
                         "set" | "setRaw" => {
                             if inside || name == "setRaw" {
-                                image.set_raw(x as u32, y as u32, rgba(&args[2])?.to_be_bytes());
+                                let color = args.get(2).ok_or_else(|| HostError::new("Expected RGBA color"))?;
+                                *pixmap_raster::pixel(image, x, y)? = rgba(color)?.to_be_bytes();
                             }
                             Undefined
                         }
                         _ => {
-                            let pixel = image.get_raw(x as u32, y as u32);
+                            let pixel = *pixmap_raster::pixel(image, x, y)?;
                             match name {
                                 "getA" => Number(pixel[3].into()),
                                 "empty" => Bool(pixel[3] == 0),

@@ -196,7 +196,7 @@ pub(crate) fn assign_declared(
     warnings: &mut Vec<String>,
 ) -> Result<(), String> {
     match field {
-        field @ (Field::TextureRegion(_) | Field::TextureRegions(_)) => {
+        field @ (Field::TextureRegion(_) | Field::TextureRegions(_) | Field::TextureRegionRows(_)) => {
             field.read_regions(value, registry, false, |warning| warnings.push(warning))
         }
         Field::I32(target) => {

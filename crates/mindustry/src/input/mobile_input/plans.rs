@@ -137,8 +137,14 @@ impl MobileInput {
         false
     }
 
+    fn remove_selected(plans: &mut Vec<BuildPlanRef>, plan: &BuildPlanRef) {
+        if let Some(index) = plans.iter().position(|entry| entry.ptr_eq(plan)) {
+            plans.remove(index);
+        }
+    }
+
     pub(super) fn remove_plan(&mut self, plan: &BuildPlanRef, handler: &mut InputHandler) {
-        handler.select_plans.retain(|entry| !entry.ptr_eq(plan));
+        Self::remove_selected(&mut handler.select_plans, plan);
         if !plan.borrow().breaking {
             self.removals.push(plan.clone());
         }
@@ -184,7 +190,7 @@ impl MobileInput {
                     if !Self::can_replace_plan(&plan, &other, size, world) {
                         continue;
                     }
-                    handler.select_plans.retain(|entry| !entry.ptr_eq(&other));
+                    Self::remove_selected(&mut handler.select_plans, &other);
                 }
                 handler.select_plans.push(plan.copy().into());
             }
@@ -337,7 +343,7 @@ impl MobileInput {
                 }
                 units.with_unit_ref_mut(world, unit_ref, |unit, world| {
                     if let Some(other) = other {
-                        unit.plans.retain(|entry| !entry.ptr_eq(&other));
+                        unit.plans.remove_ref(&other);
                     }
                     unit.add_build(plan.copy(), true, &def, world);
                 });

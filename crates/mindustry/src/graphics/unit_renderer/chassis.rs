@@ -33,7 +33,8 @@ impl UnitRenderer {
         if regions.is_found(tread) {
             let frame = (unit.tread_time as i32 % def.tread_frames) as usize;
             for (index, rect) in def.tread_rects.iter().enumerate() {
-                let region = &def.tread_regions[index][frame];
+                let row = def.tread_regions.as_ref().unwrap()[index].as_ref().unwrap();
+                let region = row[frame].as_ref().unwrap();
                 let x_offset = -(rect.x + rect.width / 2.0);
                 let y_offset = -(rect.y + rect.height / 2.0);
                 for side in [-1.0, 1.0] {
@@ -184,7 +185,8 @@ impl UnitRenderer {
             } else {
                 &def.segment_regions
             };
-            for i in 0..def.segments as usize {
+            for i in 0..def.segments {
+                let i = i as usize;
                 let translation = Mathf::sin_scaled(
                     crawl_time + i as f32 * def.segment_phase,
                     def.segment_scl,
@@ -197,11 +199,15 @@ impl UnitRenderer {
                 );
                 let x = unit.x + Angles::trnsx(rotation, translation);
                 let y = unit.y + Angles::trnsy(rotation, translation);
-                region(draw, &segments[i], x, y, rotation - 90.0);
-                if def.draw_cell && pass != 0 && regions.is_found(&def.segment_cell_regions[i]) {
-                    draw.color = Self::cell_color(unit, time);
-                    region(draw, &def.segment_cell_regions[i], x, y, rotation - 90.0);
-                    draw.reset();
+                let body = segments.as_ref().unwrap()[i].as_ref().unwrap();
+                region(draw, body, x, y, rotation - 90.0);
+                if def.draw_cell && pass != 0 {
+                    let cell = def.segment_cell_regions.as_ref().unwrap()[i].as_ref().unwrap();
+                    if regions.is_found(cell) {
+                        draw.color = Self::cell_color(unit, time);
+                        region(draw, cell, x, y, rotation - 90.0);
+                        draw.reset();
+                    }
                 }
             }
         }

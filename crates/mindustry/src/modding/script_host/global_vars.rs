@@ -128,7 +128,7 @@ impl GameHost<'_> {
         }))
     }
 
-    pub(super) fn script_value(object: Option<&LogicObject>) -> Result<HostValue, HostError> {
+    pub(super) fn script_value(&self, object: Option<&LogicObject>) -> Result<HostValue, HostError> {
         use crate::io::type_io::Object;
         Ok(match object {
             None => HostValue::Null,
@@ -140,7 +140,7 @@ impl GameHost<'_> {
             Some(LogicObject::Block(block)) => Self::block_value(block),
             Some(LogicObject::Resource(reference)) => Self::resource_value(reference.clone()),
             Some(LogicObject::Content { kind, id }) => {
-                Self::content(ContentType::ALL[*kind as usize], *id)
+                self.catalog_value(ContentType::ALL[*kind as usize], *id)
             }
             Some(LogicObject::Access(value)) => access(*value),
             Some(LogicObject::Data(data)) => match &data.0 {
@@ -214,7 +214,7 @@ impl GameHost<'_> {
                     .processors
                     .globals
                     .lookup_content(kind as u8, *id as i32);
-                Self::script_value(object.as_ref())
+                self.script_value(object.as_ref())
             }
             ("lookupLogicId", [HostValue::Object(content)]) => {
                 let (kind, id) = Self::parse_content(content)?;
@@ -294,7 +294,7 @@ impl GameHost<'_> {
         }
     }
 
-    pub(super) fn logic_field(object: &HostHandle, name: &str) -> Result<HostValue, HostError> {
+    pub(super) fn logic_field(&self, object: &HostHandle, name: &str) -> Result<HostValue, HostError> {
         Ok(match object.logic()? {
             LogicBinding::Access(value) => match name {
                 "isObj" => HostValue::Bool(value.is_object()),
@@ -315,7 +315,7 @@ impl GameHost<'_> {
                     "id" => HostValue::Number(var.id.into()),
                     "isobj" => HostValue::Bool(var.isobj),
                     "constant" => HostValue::Bool(var.constant),
-                    "objval" => Self::script_value(var.objval.as_ref())?,
+                    "objval" => self.script_value(var.objval.as_ref())?,
                     "numval" => HostValue::Number(var.numval),
                     "syncTime" => HostValue::Number(var.sync_time as f64),
                     _ => return Err(HostError::new(format!("Unknown LVar field '{name}'"))),
@@ -419,7 +419,7 @@ impl GameHost<'_> {
                             .as_ref()
                             .map_or(HostValue::Null, Self::building_value));
                     }
-                    ("obj", []) => return Self::script_value(var.borrow().obj()),
+                    ("obj", []) => return self.script_value(var.borrow().obj()),
                     ("team", []) => {
                         return Ok(var
                             .borrow()

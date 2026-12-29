@@ -2,7 +2,7 @@
 // Source: core/src/mindustry/core/FileTree.java
 // Source: annotations/src/main/java/mindustry/annotations/impl/AssetsProcess.java
 use super::*;
-use mindustry::audio::{AudioDevice, AudioLoad, AudioSettings, AudioSource, SoundParameter};
+use mindustry::audio::{AudioDevice, AudioLoad, AudioSettings, AudioSource, SoundParameter, SourceParameter};
 use std::io;
 
 impl AudioDevice for NativeMixer {
@@ -15,7 +15,7 @@ impl AudioDevice for NativeMixer {
             voice.sink.stop();
         }
         for bus in &mut self.buses {
-            bus.playing = false;
+            bus.instances.clear();
         }
         self.output = None;
     }
@@ -100,6 +100,7 @@ impl AudioDevice for NativeMixer {
                 let media = Media::File(path.to_owned());
                 media.decode()?;
                 track.stream = Some(media);
+                track.policy = SourcePolicy::default();
                 track.inspected_duration = None;
             }
         }
@@ -113,23 +114,22 @@ impl AudioDevice for NativeMixer {
                 let sound = self.sounds.get_mut(&id).unwrap();
                 if stream {
                     media.decode()?;
-                    sound.inspected_duration = if sound.min_interrupt_fraction != 0.0 {
-                        Some(inspect_audio_duration(&media)?)
-                    } else {
-                        None
-                    };
+                    sound.inspected_duration = None;
+                    sound.pending_interrupt_fraction = None;
                     sound.data = SoundAssetData::Stream(media);
+                    sound.policy = SourcePolicy::default();
                     if self.default_sound_max_concurrent > 0 {
-                        sound.max_concurrent = self.default_sound_max_concurrent as usize;
+                        sound.policy.max_concurrent = self.default_sound_max_concurrent;
                     }
                 } else {
-                    sound.load_clip(decode_clip(&media)?, self.default_sound_max_concurrent);
+                    sound.load_clip(decode_clip(&media)?, self.default_sound_max_concurrent, false);
                 }
             }
             AudioSource::Music(id) => {
                 media.decode()?;
                 let track = self.music.get_mut(&id).unwrap();
                 track.stream = Some(media);
+                track.policy = SourcePolicy::default();
                 track.inspected_duration = None;
             }
         }
@@ -288,8 +288,12 @@ impl AudioDevice for NativeMixer {
         self.buses[bus.0].id = id;
     }
 
-    fn bus_voice(&self, bus: AudioBus) -> i32 {
-        self.buses[bus.0].voice
+    fn bus_voice_count(&self, bus: AudioBus) -> usize {
+        self.buses[bus.0].instances.len()
+    }
+
+    fn stop_bus_source(&mut self, bus: AudioBus) {
+        self.stop_bus(bus);
     }
 
     fn play_bus_source(&mut self, bus: AudioBus, volume: f32, pitch: f32, pan: f32) -> i32 {
@@ -327,19 +331,35 @@ impl AudioDevice for NativeMixer {
                 self.ambient_environment.offsets.write().unwrap().insert(sound, offset);
             }
             SoundParameter::MinInterval(millis) => asset.min_interval_millis = millis,
-            SoundParameter::Priority(priority) => asset.priority = priority,
-            SoundParameter::MaxConcurrent(max) => asset.max_concurrent = max.max(0) as usize,
-            SoundParameter::ConcurrentGroup(group) => asset.concurrent_group = (group != 0).then_some(group),
-            SoundParameter::MinInterrupt { seconds, fraction } => {
-                asset.min_interrupt = seconds;
-                asset.min_interrupt_fraction = fraction;
-                if fraction != 0.0 && let SoundAssetData::Stream(media) = &asset.data {
-                    asset.inspected_duration = Some(inspect_audio_duration(media).unwrap());
+        }
+    }
+
+    fn source_parameter(&mut self, source: PlaybackSource, value: SourceParameter) {
+        match value {
+            SourceParameter::Priority(priority) => self.policy_mut(source).priority = priority,
+            SourceParameter::MaxConcurrent(max) => self.policy_mut(source).max_concurrent = max,
+            SourceParameter::ConcurrentGroup(group) => self.policy_mut(source).group = group,
+            SourceParameter::SingleInstance(single) => {
+                let valid = match source {
+                    PlaybackSource::Audio(audio) => self.source_valid(audio),
+                    PlaybackSource::Bus(bus) => self.bus_valid(bus),
+                };
+                if self.initialized() && valid {
+                    self.policy_mut(source).single_instance = single;
                 }
             }
-            SoundParameter::SingleInstance(single) => {
-                if self.output.is_some() && asset.valid() {
-                    asset.single_instance = single;
+            SourceParameter::MinInterrupt { seconds, fraction } => {
+                if let PlaybackSource::Audio(AudioSource::Sound(id)) = source {
+                    self.sounds.get_mut(&id).unwrap().min_interrupt(seconds, fraction).unwrap();
+                } else {
+                    let minimum = fraction.map_or(seconds, |fraction| {
+                        let length = match source {
+                            PlaybackSource::Audio(audio) => self.source_length(audio).unwrap(),
+                            PlaybackSource::Bus(_) => 0.0,
+                        };
+                        seconds.min(length * fraction)
+                    });
+                    self.policy_mut(source).min_interrupt = minimum;
                 }
             }
         }
@@ -464,6 +484,7 @@ impl AudioDevice for NativeMixer {
     }
 
     fn count_total_playing(&self) -> usize {
-        self.active_voice_count() + self.buses.iter().filter(|bus| bus.playing).count()
+        // Bus instances carry the native INAUDIBLE_TICK flag, including while paused.
+        self.active_voice_count() + self.buses.iter().map(|bus| bus.instances.len()).sum::<usize>()
     }
 }

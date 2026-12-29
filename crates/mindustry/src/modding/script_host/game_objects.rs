@@ -11,6 +11,7 @@ use crate::{
     ctype::ContentType,
     entities::UnitRef,
     game::Team,
+    logic::{Senseable, senseable::SensedObject},
     world::{BuildingRef, TileRef},
 };
 
@@ -125,11 +126,20 @@ impl GameHost<'_> {
             ("active", []) => HostValue::Bool(team.active(teams, rules)),
             ("isAlive", []) => HostValue::Bool(team.is_alive(teams)),
             ("isAI", []) => HostValue::Bool(team.is_ai(rules, campaign)),
-            ("isOnlyAI", []) => HostValue::Bool(team.is_only_ai(
-                rules,
-                campaign,
-                teams.get(team.id).map_or(0, |data| data.players.len()),
-            )),
+            ("isOnlyAI", []) => HostValue::Bool(
+                team.is_ai(rules, campaign) && teams.data(team.id).players.is_empty(),
+            ),
+            ("sense", [HostValue::Object(sensor)]) if sensor.key().starts_with("content:") => {
+                let (kind, id) = Self::parse_content(sensor)?;
+                HostValue::Number(team.sense_content(kind as u8, id))
+            }
+            ("sense", [HostValue::Object(sensor)]) => HostValue::Number(
+                team.sense(sensor.access()?, &self.logic.world.processors.globals),
+            ),
+            ("senseObject", [HostValue::Object(sensor)]) => match team.sense_object(sensor.access()?) {
+                SensedObject::NoSensed => Self::handle("java.lang.Object", "singleton:noSensed"),
+                SensedObject::Object(value) => self.script_value(value.as_ref())?,
+            },
             ("needsFlowField", []) => HostValue::Bool(team.needs_flow_field(rules, campaign)),
             ("activateUnitFactories", []) => {
                 HostValue::Bool(team.activate_unit_factories(rules, state.tick))
@@ -266,7 +276,9 @@ impl GameHost<'_> {
                 if unit.team == DERELICT
                     || !unit.targetable(def, team)
                     || team.is_some_and(|team| {
-                        crate::io::network_io::unit_in_fog_to(self.logic, unit, team)
+                        crate::io::network_io::unit_in_fog_to_parts(
+                            &self.logic.state, &self.logic.fog, unit, team,
+                        )
                     })
                 {
                     return Ok(HostValue::Null);

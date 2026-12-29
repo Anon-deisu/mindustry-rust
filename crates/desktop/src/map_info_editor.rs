@@ -241,7 +241,6 @@ impl super::Application {
                     crate::native_log::error!("[LogicDialog] {error}");
                 }
                 self.ui.logic_dialog.in_editor = true;
-                self.refresh_logic_clipboard().map_err(|error| io::Error::other(error.to_string()))?;
             }
             GenerateCommand::Apply => self.load_and("@loading", |app| {
                 app.with_editor_simulation(|editor, logic, services| {

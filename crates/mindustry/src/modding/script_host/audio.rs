@@ -490,8 +490,9 @@ impl GameHost<'_> {
                 client.control.borrow_mut().play_music(device, track, *interrupt, volume);
             }
             ("audio:control", "playRandom", []) => {
-                let mut selection = MusicSelection::new(
-                    self.logic, self.local_player, self.settings.get_int("musicvol"),
+                let mut selection = MusicSelection::from_parts(
+                    &mut self.logic.state, &self.logic.world, &self.logic.units, &self.logic.players,
+                    self.local_player, self.settings.get_int("musicvol"),
                 );
                 client.control.borrow_mut().play_random(device, &mut selection);
             }

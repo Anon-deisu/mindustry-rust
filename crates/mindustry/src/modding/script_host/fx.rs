@@ -288,7 +288,7 @@ impl GameHost<'_> {
         } else if let Some(value) = data.downcast_ref::<i32>() {
             HostValue::Number((*value).into())
         } else if let Some(value) = data.downcast_ref::<crate::logic::LogicObject>() {
-            Self::script_value(Some(value))?
+            self.script_value(Some(value))?
         } else if let Some(source) = data.downcast_ref::<SuppressionSource>() {
             match source {
                 SuppressionSource::None => HostValue::Null,

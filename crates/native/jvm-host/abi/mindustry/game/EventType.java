@@ -2,7 +2,10 @@
 package mindustry.game;
 
 import mindustry.gen.Player;
+import mindustry.gen.Unit;
+import mindustry.gen.Building;
 import mindustry.graphics.MultiPacker;
+import mindustry.world.Tile;
 
 /** Marker event classes have no payload in the upstream binary API. */
 public class EventType {
@@ -49,6 +52,49 @@ public class EventType {
     public static class WorldLoadEvent {}
     public static class WorldLoadBeginEvent {}
     public static class WorldLoadEndEvent {}
+    public static class GameOverEvent {
+        public final Team winner;
+        public GameOverEvent(Team winner) { this.winner = winner; }
+    }
+    public static class UnitCreateEvent {
+        public final Unit unit, spawnerUnit;
+        public final Building spawner;
+        public UnitCreateEvent(Unit unit, Building spawner, Unit spawnerUnit) {
+            this.unit = unit;
+            this.spawner = spawner;
+            this.spawnerUnit = spawnerUnit;
+        }
+    }
+    public static class UnitDestroyEvent {
+        public final Unit unit;
+        public UnitDestroyEvent(Unit unit) { this.unit = unit; }
+    }
+    public static class UnitDrownEvent {
+        public final Unit unit;
+        public UnitDrownEvent(Unit unit) { this.unit = unit; }
+    }
+    public static class UnitUnloadEvent {
+        public final Unit unit;
+        public UnitUnloadEvent(Unit unit) { this.unit = unit; }
+    }
+    public static class UnitSpawnEvent {
+        public final Unit unit;
+        public UnitSpawnEvent(Unit unit) { this.unit = unit; }
+    }
+    public static class BlockBuildEndEvent {
+        public final Tile tile;
+        public final Unit unit;
+        public final Team team;
+        public final boolean breaking;
+        public final Object config;
+        public BlockBuildEndEvent(Tile tile, Unit unit, Team team, boolean breaking, Object config) {
+            this.tile = tile;
+            this.unit = unit;
+            this.team = team;
+            this.breaking = breaking;
+            this.config = config;
+        }
+    }
     public static class PlayerConnectionConfirmed {
         public final Player player;
         public PlayerConnectionConfirmed(Player player) { this.player = player; }

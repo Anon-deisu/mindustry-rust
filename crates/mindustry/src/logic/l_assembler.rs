@@ -60,8 +60,11 @@ impl LAssembler {
         CUSTOM_PARSERS.write().unwrap().remove(name);
     }
     pub(super) fn parse_custom(tokens: &[String]) -> Option<LStatement> {
-        let parser = CUSTOM_PARSERS.read().unwrap().get(&tokens[0]).cloned()?;
-        parser(tokens)
+        let parser = CUSTOM_PARSERS.read().unwrap().get(&tokens[0]).cloned();
+        match parser {
+            Some(parser) => parser(tokens),
+            None => super::l_statements::read_extension(tokens),
+        }
     }
 
     pub fn new(privileged: bool, globals: &GlobalVars) -> Self {
@@ -563,7 +566,11 @@ impl LAssembler {
                 ],
                 value: self.var(&f[4]),
             },
-            _ => return Err(AssembleError::UnimplementedInstruction(s.opcode.clone())),
+            _ => {
+                let extension = super::l_statements::extension(&s.opcode)
+                    .ok_or_else(|| AssembleError::UnimplementedInstruction(s.opcode.clone()))?;
+                (extension.build)(self, s)
+            }
         })
     }
 }

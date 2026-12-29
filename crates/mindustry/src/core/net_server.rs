@@ -751,8 +751,7 @@ impl NetServer {
         )
     }
     pub fn assign_team(&self, logic: &mut Logic, current: &EntityHandle) -> io::Result<TeamId> {
-        let players = logic.players.player_group.handles();
-        self.assign_team_with_handles(logic, current, &players)
+        self.assign_team_group_parts(&mut logic.world, &mut logic.state, &mut logic.players, current)
     }
     pub fn assign_team_with_handles(
         &self,
@@ -760,14 +759,34 @@ impl NetServer {
         current: &EntityHandle,
         players: &[EntityHandle],
     ) -> io::Result<TeamId> {
-        let assigner = self.assigner.borrow().clone();
-        assigner(
+        self.assign_team_with_handles_parts(
             &mut logic.world,
             &mut logic.state,
             &mut logic.players,
             current,
             players,
         )
+    }
+    pub(crate) fn assign_team_group_parts(
+        &self,
+        world: &mut crate::core::World,
+        state: &mut crate::game::GameState,
+        players: &mut PlayerWorld,
+        current: &EntityHandle,
+    ) -> io::Result<TeamId> {
+        let handles = players.player_group.handles();
+        self.assign_team_with_handles_parts(world, state, players, current, &handles)
+    }
+    pub(crate) fn assign_team_with_handles_parts(
+        &self,
+        world: &mut crate::core::World,
+        state: &mut crate::game::GameState,
+        players: &mut PlayerWorld,
+        current: &EntityHandle,
+        handles: &[EntityHandle],
+    ) -> io::Result<TeamId> {
+        let assigner = self.assigner.borrow().clone();
+        assigner(world, state, players, current, handles)
     }
     pub fn assign_team_parts(
         world: &mut crate::core::World,
@@ -1152,7 +1171,6 @@ impl NetServer {
         }
         // PlayerConnect precedes world transfer completion. A client may leave
         // before PlayerJoin, in which case there is no PlayerLeave event.
-        services.net_server.client_commands.release_java_player(handle.allocation_id())?;
         let reference = logic.players.resolve_handle(&handle).unit.clone();
         if let Some(reference) = reference {
             let unit = logic.units.resolve_ref(&logic.world, &reference, None);
@@ -1160,15 +1178,10 @@ impl NetServer {
                 crate::net::call::unit_despawn(logic, services, Some(&reference))?;
             }
         }
-        logic
-            .players
-            .remove_handle(
-                &handle,
-                &mut logic.world,
-                &mut logic.units,
-                &logic.state.rules,
-            )
-            .map_err(|error| io::Error::other(error.to_string()))?;
+        logic.with_frame(services, |world, units, _, frame| {
+            crate::entities::PlayerWorld::remove_in_frame(world, units, frame, &handle)
+        })?;
+        services.net_server.client_commands.release_java_player(handle.allocation_id())?;
         session.borrow_mut().has_disconnected = true;
         services.net.complete_disconnection(connection);
         Ok(())
@@ -1316,24 +1329,33 @@ impl NetServer {
         logic: &Logic,
         registry: &crate::content::ContentRegistry,
     ) -> io::Result<()> {
+        self.write_block_snapshots_parts(net, &logic.world, &logic.units, &logic.state, registry)
+    }
+    pub(crate) fn write_block_snapshots_parts(
+        &mut self,
+        net: &mut Net,
+        world: &crate::core::World,
+        units: &crate::entities::UnitWorld,
+        state: &crate::game::GameState,
+        registry: &crate::content::ContentRegistry,
+    ) -> io::Result<()> {
         let writer = crate::io::entity_save::EntityWriter {
-            world: &logic.world,
-            units: &logic.units,
+            world,
+            units,
             registry,
-            fog: logic.state.rules.fog,
+            fog: state.rules.fog,
         };
         let mut data = Writes::new(Vec::with_capacity(1024));
         let mut sent: i16 = 0;
-        for &team in &logic.state.teams.present {
-            for &id in logic
-                .world
+        for &team in &state.teams.present {
+            for reference in world
                 .block_indexer
                 .flagged(team, crate::world::meta::BlockFlag::Synced)
             {
-                let building = &logic.world.buildings[&id];
+                let building = world.resolve_building_ref(units, reference, None);
                 sent = sent.wrapping_add(1);
                 data.write_i32(building.pos())?;
-                data.write_i16(logic.world.resolve_block(&building.block).id)?;
+                data.write_i16(world.resolve_block(&building.block).id)?;
                 crate::io::building_sync::write_building_sync(&writer, building, &mut data)?;
                 if data.get_ref().len() > 800 {
                     let mut output = Writes::new(Vec::with_capacity(data.get_ref().len() + 4));
@@ -1422,7 +1444,7 @@ impl NetServer {
             plans_buffer.clear();
             plans_buffer.extend_from_slice(player.preview_plans(now_millis()));
             targets.clear();
-            for other in &logic.state.teams.get(team).unwrap().players {
+            for other in &logic.state.teams.data(team).players {
                 let other = logic.players.resolve_handle(other);
                 if other.reference.ptr_eq(&handle) || other.local {
                     continue;
@@ -1496,15 +1518,9 @@ impl NetServer {
                     Self::disconnected(logic, services, id, "disappeared")?
                 }
                 None => {
-                    logic
-                        .players
-                        .remove_handle(
-                            &player,
-                            &mut logic.world,
-                            &mut logic.units,
-                            &logic.state.rules,
-                        )
-                        .map_err(|error| io::Error::other(error.to_string()))?;
+                    logic.with_frame(services, |world, units, _, frame| {
+                        crate::entities::PlayerWorld::remove_in_frame(world, units, frame, &player)
+                    })?;
                 }
                 _ => {}
             }
@@ -1569,13 +1585,18 @@ impl NetServer {
         Ok(())
     }
     pub fn is_waiting_for_players(logic: &mut Logic) -> bool {
-        if logic.state.is_menu() || !logic.state.rules.pvp || logic.state.game_over {
+        Self::is_waiting_for_players_parts(&mut logic.state, &logic.players)
+    }
+    pub(crate) fn is_waiting_for_players_parts(
+        state: &mut crate::game::GameState,
+        players: &PlayerWorld,
+    ) -> bool {
+        if state.is_menu() || !state.rules.pvp || state.game_over {
             return false;
         }
-        let teams = logic.state.teams.get_active(&logic.state.rules).to_vec();
-        teams
-            .into_iter()
-            .filter(|&team| logic.players.iter_group().any(|player| player.team == team))
+        state.teams.get_active(&state.rules)
+            .iter()
+            .filter(|&&team| players.iter_group().any(|player| player.team == team))
             .count()
             < 2
     }
@@ -2133,6 +2154,7 @@ pub fn dispatch_player_chat_script(
     settings: &mut Settings,
     scripts: &mut Scripts,
     registry: &crate::content::ContentRegistry,
+    planets: &mut [crate::type_::Planet],
     bundle: &crate::ui::Bundle,
     local_player: Option<EntityId>,
     event: &crate::game::event_type::PlayerChatEvent,
@@ -2142,6 +2164,7 @@ pub fn dispatch_player_chat_script(
     let mut host = GameHost::new(
         logic,
         registry,
+        planets,
         settings,
         bundle,
         Some(net),
@@ -2168,6 +2191,7 @@ impl<E: 'static> NetworkEventDispatcher<E> for RuntimeNetworkEventDispatcher<'_,
         let mut host = GameHost::new(
             logic,
             services.registry,
+            services.planets,
             &mut *services.settings,
             bundle,
             Some(&mut *services.net),

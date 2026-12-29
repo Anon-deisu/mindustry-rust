@@ -53,6 +53,7 @@ impl ChatContext<'_> {
             settings,
             self.scripts,
             self.registry,
+            &mut self.planets.all,
             self.bundle,
             None,
             &event,

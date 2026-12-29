@@ -39,5 +39,5 @@ pub(crate) fn read_f32(read: &mut impl Read) -> std::io::Result<f32> {
 }
 
 pub(crate) fn lerp_delta(from: f32, to: f32, rate: f32, delta: f32) -> f32 {
-    from + (to - from) * (rate * delta).clamp(0.0, 1.0)
+    crate::arc::math::Mathf::lerp_delta(from, to, rate, delta)
 }

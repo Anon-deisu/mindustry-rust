@@ -100,13 +100,13 @@ impl FogRenderer {
             self.last_team = Some(team);
         }
         let mut dynamic = DrawList::new();
-        for &id in world.block_indexer.flagged(team, BlockFlag::HasFogRadius) {
-            let build = &world.buildings[&id];
+        for reference in world.block_indexer.flagged(team, BlockFlag::HasFogRadius) {
+            let build = world.resolve_building_ref(units, reference, None);
             poly(
                 &mut dynamic,
                 build.x,
                 build.y,
-                world.fog_radius(id, combat, rules) * 8.0,
+                world.building_fog_radius(build, combat, rules) * 8.0,
             );
         }
         // Draw from the same TeamData snapshot as FogControl. A removed

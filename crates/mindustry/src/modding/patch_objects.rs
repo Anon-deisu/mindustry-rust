@@ -459,9 +459,12 @@ impl PatchObject for UnitType {
             "treadRegion" => Field::TextureRegion(&mut self.tread_region),
             "mineLaserRegion" => Field::TextureRegion(&mut self.mine_laser_region),
             "mineLaserEndRegion" => Field::TextureRegion(&mut self.mine_laser_end_region),
-            "pathCost" | "sample"
-            | "wreckRegions" | "segmentRegions" | "segmentCellRegions" | "segmentOutlineRegions"
-            | "treadRegions" => return Err(format!("Unmapped UnitType field '{name}'")),
+            "wreckRegions" => Field::TextureRegions(&mut self.wreck_regions),
+            "segmentRegions" => Field::TextureRegions(&mut self.segment_regions),
+            "segmentCellRegions" => Field::TextureRegions(&mut self.segment_cell_regions),
+            "segmentOutlineRegions" => Field::TextureRegions(&mut self.segment_outline_regions),
+            "treadRegions" => Field::TextureRegionRows(&mut self.tread_regions),
+            "pathCost" | "sample" => return Err(format!("Unmapped UnitType field '{name}'")),
             _ => return unlockable_field(&mut self.unlockable, name),
         })
     }

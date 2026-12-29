@@ -14,6 +14,16 @@ use std::{
 /// GameState clones the reference, as Java does; patch undo records stay unique.
 pub type DataManagerHandle = Rc<RefCell<DataManager>>;
 
+/// A retained getAssets(type) outlives the map: DataManager.unload drops the
+/// category table, not the Seq instances that a script may still reference.
+pub(crate) type AssetSession = Rc<RefCell<AssetView>>;
+
+#[derive(Debug, Default)]
+pub(crate) struct AssetView {
+    pub detached: Option<Vec<Asset>>,
+    pub removed: Vec<Asset>,
+}
+
 /// Native asset owners perform actual registration/unregistration. There are no
 /// default implementations: a renderer/audio owner must supply each operation.
 pub trait DataAssetRuntime {
@@ -56,6 +66,8 @@ pub struct DataManager {
     /// Shared by patch contexts from this actual map-data session.
     pub content_array_fix: Rc<Cell<bool>>,
     pub assets: Vec<Asset>,
+    pub(crate) asset_session: AssetSession,
+    pub(crate) loading_session: AssetSession,
     pub warnings: Vec<String>,
     audio_loaded: bool,
     bundles_loaded: bool,
@@ -146,6 +158,7 @@ impl DataManager {
         cache: &DataAssetCache,
         mut runtime: Option<&mut dyn DataAssetRuntime>,
     ) -> Result<(), String> {
+        self.asset_session = std::mem::take(&mut self.loading_session);
         self.assets = new_assets;
         let sounds: Vec<_> = self
             .assets
@@ -291,7 +304,12 @@ impl DataManager {
                 .unload_audio(world, headless)?;
             self.audio_loaded = false;
         }
-        self.assets.clear();
+        let session = std::mem::take(&mut self.asset_session);
+        if Rc::strong_count(&session) > 1 {
+            session.borrow_mut().detached = Some(std::mem::take(&mut self.assets));
+        } else {
+            self.assets.clear();
+        }
         self.warnings.clear();
         Ok(())
     }
@@ -301,10 +319,21 @@ impl DataManager {
         patches: Vec<super::data::PatchAsset>,
         context: &mut PatchContext<'_>,
     ) -> Result<PatchReport, String> {
-        self.assets
-            .retain(|asset| !matches!(asset, Asset::Patch(_)));
+        let assets = std::mem::take(&mut self.assets);
+        for asset in assets {
+            match asset {
+                Asset::Patch(patch) => self.retire_patch(patch),
+                _ => self.assets.push(asset),
+            }
+        }
         self.assets.extend(patches.into_iter().map(Asset::Patch));
         self.reload_content(context)
+    }
+
+    pub fn retire_patch(&self, patch: super::data::PatchAsset) {
+        if std::sync::Arc::strong_count(&patch.base.identity) > 1 {
+            self.asset_session.borrow_mut().removed.push(Asset::Patch(patch));
+        }
     }
 
     pub fn reload_images(

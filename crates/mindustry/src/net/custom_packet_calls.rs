@@ -149,6 +149,7 @@ fn dispatch_script(
     let mut host = GameHost::new(
         logic,
         services.registry,
+        services.planets,
         services.settings,
         services.script_bundle.unwrap(),
         Some(services.net),

@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     ContentId, EntityId, TeamId,
-    arc::{graphics::Color, math::Mathf},
+    arc::graphics::Color,
     core::{runtime_context::UnitFrameContext, world::World},
     ctype::ContentRef,
     entities::{
@@ -151,24 +151,10 @@ impl crate::world::blocks::explosion_shield::ExplosionShield for DefenseState {
         else {
             return false;
         };
-        let absorb = !*broken
-            && crate::arc::math::geom::Intersector::is_in_regular_polygon(
-                definition.with_force(|config| config.sides),
-                center_x,
-                center_y,
-                definition.with_force(|config| {
-                    (config.radius + *phase_heat * config.phase_radius_boost) * *radscl
-                }),
-                definition.with_force(|config| config.shield_rotation),
-                x,
-                y,
-            );
-        if absorb {
-            effect(x, y);
-            *hit = 1.0;
-            *buildup += damage * definition.with_force(|config| config.crash_damage_multiplier);
-        }
-        absorb
+        ForceBuild::absorb_explosion_fields(
+            definition, *broken, *phase_heat, *radscl, hit, buildup,
+            center_x, center_y, x, y, damage, effect,
+        )
     }
 }
 
@@ -383,14 +369,14 @@ impl DefenseRuntime {
         building: &Building,
         block: &Block,
     ) -> Option<f32> {
-        let Some(DefenseState::Force { broken, buildup, radscl, hit, warmup, phase_heat }) = self.states.get(&building.id) else {
+        let Some(DefenseState::Force { broken, radscl, phase_heat, .. }) = self.states.get(&building.id) else {
             return None;
         };
         let definition = self.blocks.get(&building.block.object_id())?.borrow();
         let DefenseBlock::Force(config) = &*definition else {
             unreachable!("Force state must have a ForceProjector definition")
         };
-        let radius = (config.radius + *phase_heat * config.phase_radius_boost) * *radscl;
+        let radius = config.real_radius(*phase_heat, *radscl);
         Some(if !*broken && radius > 1.0 {
             block.ambient_sound_volume * building.efficiency
         } else {
@@ -716,9 +702,7 @@ impl DefenseRuntime {
                 .as_deref(),
             self.states.get_mut(&building.id),
         ) {
-            *buildup = (config.shield_health + config.phase_shield_boost * *phase_heat
-                - value as f32)
-                .max(0.0);
+            *buildup = config.buildup_for_shield(*phase_heat, value);
             true
         } else {
             false
@@ -862,20 +846,20 @@ impl DefenseRuntime {
     /// ExplosionShield dispatch used by crashing units and dynamic explosion waves.
     pub fn absorb_explosion_candidates(
         world: &mut World,
-        candidates: &[EntityId],
+        candidates: &[crate::world::BuildingRef],
         x: f32,
         y: f32,
         damage: f32,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> bool {
-        for id in candidates {
-            let building = &world.buildings[id];
+        for reference in candidates {
+            let building = reference.placed(&world.buildings);
             let Some(definition) = world.defense.blocks.get(&building.block.object_id()) else {
                 continue;
             };
             let definition = definition.clone();
             let (building_x, building_y) = (building.x, building.y);
-            let state = world.defense.states.get_mut(id).unwrap();
+            let state = world.defense.states.get_mut(&building.id).unwrap();
             let mut emit = |effect_x: f32, effect_y: f32| {
                 let effect = definition.with_force(|config| config.absorb_effect.clone());
                 frame.emit_plain_effect(
@@ -969,7 +953,7 @@ impl DefenseRuntime {
                     .as_deref(),
                 self.states.get(&building.id),
             ) {
-                let radius = (config.radius + phase_heat * config.phase_radius_boost) * radscl;
+                let radius = config.real_radius(*phase_heat, *radscl);
                 (radius > 1.0).then(|| (config.force_shrink_effect.clone(), radius))
             } else {
                 None
@@ -1071,19 +1055,9 @@ pub(super) fn shield_damage_fields(
     else {
         unreachable!()
     };
-    let taken = if *break_timer > 0.0 || !building.can_consume() {
-        0.0
-    } else {
-        Mathf::min(*shield, damage)
-    };
-    *shield -= taken;
-    if taken > 0.0 {
-        *hit = 1.0;
-    }
-    if *shield <= 0.00001 && taken > 0.0 {
-        *break_timer = config.break_cooldown;
-    }
-    damage - taken
+    ShieldWallBuild::absorb_damage_fields(
+        config, damage, building.can_consume(), shield, hit, break_timer,
+    )
 }
 fn new_defense_state(
     config: &DefenseBlock,

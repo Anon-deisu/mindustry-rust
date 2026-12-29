@@ -17,6 +17,7 @@ use crate::{
         util::noise::Noise,
     },
     content::StatusEffects,
+    ctype::ContentRef,
     core::{
         World,
         runtime_context::{RuntimeServices, UnitFrameContext},
@@ -57,6 +58,7 @@ impl GroupEntity for WeatherGroupRef {
 #[derive(Default)]
 pub struct WeatherWorld {
     pub definitions: Vec<Weather>,
+    retired_definitions: BTreeMap<u64, Weather>,
     /// Latest allocation per ID. Groups.weather itself has no ID mapping;
     /// displaced live objects stay in retained until removed by reference.
     pub states: BTreeMap<EntityId, WeatherState>,
@@ -68,6 +70,33 @@ pub struct WeatherWorld {
     pool_created: bool,
 }
 impl WeatherWorld {
+    pub fn resolve_definition(&self, reference: &ContentRef) -> &Weather {
+        match self.definitions.get(reference.id() as usize) {
+            Some(weather) if weather.object_id() == reference.object_id() => weather,
+            _ => &self.retired_definitions[&reference.object_id()],
+        }
+    }
+    pub fn resolve_definition_mut(&mut self, reference: &ContentRef) -> &mut Weather {
+        match self.definitions.get_mut(reference.id() as usize) {
+            Some(weather) if weather.object_id() == reference.object_id() => weather,
+            _ => self.retired_definitions.get_mut(&reference.object_id()).unwrap(),
+        }
+    }
+    pub(crate) fn retire_definitions(&mut self, start: usize) {
+        // DataPatcher has just detached these states. Generated pooling resets
+        // WeatherState.weather later, not at removal from Groups.weather.
+        for state in self.pending_free.iter_mut().chain(&mut self.retained) {
+            if state.weather >= 0 && state.weather as usize >= start && state.retired_definition.is_none() {
+                state.retired_definition = Some(self.definitions[state.weather as usize].reference());
+            }
+        }
+        for weather in self.definitions.drain(start..) {
+            if weather.reference_count() > 1 {
+                self.retired_definitions.insert(weather.object_id(), weather);
+            }
+        }
+    }
+
     /// Materialize staged mod declarations into the live definition table.
     /// Existing entries are kept in place: their state may already have been
     /// changed by a patch or referenced by live WeatherState entities.
@@ -151,6 +180,7 @@ impl WeatherWorld {
     pub fn collect_unreferenced(&mut self) {
         self.retained
             .retain(|state| state.identity.reference_count() > 1);
+        self.retired_definitions.retain(|_, weather| weather.reference_count() > 1);
     }
     pub fn add(&mut self, world: &mut World, state: WeatherState) {
         // Save records construct separate entities, even for a repeated ID.

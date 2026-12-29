@@ -595,7 +595,7 @@ impl UnitWorld {
         &mut self,
         world: &mut World,
         combat: &mut CombatWorld,
-        frame: Option<&mut UnitFrameContext<'_, '_>>,
+        frame: &mut UnitFrameContext<'_, '_>,
         unit: &mut Unit,
     ) {
         // EntityProcess guards remove(), including a nested death listener's removal.
@@ -609,6 +609,9 @@ impl UnitWorld {
             .remove(&super::draw_group::DrawEntity::Unit(unit.unit_ref()));
         unit.added = false;
         self.remove_carried_payloads(world, unit);
+        if frame.services.net.client() {
+            frame.services.net_client.as_deref_mut().unwrap().add_removed_entity(unit.id);
+        }
         self.update_count(unit.team, unit.type_id, -1);
         if let Some(controller) = self.retired_controllers.get_mut(&unit.object_id) {
             controller.removed();
@@ -620,26 +623,21 @@ impl UnitWorld {
         {
             controller.removed();
         }
-        let definition = self.unit_type_ref(unit.type_id);
-        if let Some(frame) = frame {
-            if frame.services.net.client() {
-                frame.services.net_client.as_deref_mut().unwrap().add_removed_entity(unit.id);
-            }
-            if let Some(trail) = unit.trail.as_ref().filter(|trail| trail.size() > 0) {
-                frame.emit_effect_data(
-                    &world.timers,
-                    "trailFade",
-                    unit.x,
-                    unit.y,
-                    trail.width(),
-                    definition
-                        .trail_color
-                        .unwrap_or_else(|| crate::game::Team::get(unit.team.into()).color),
-                    Some(std::rc::Rc::new(std::cell::RefCell::new(trail.copy()))),
-                    None,
-                    None,
-                );
-            }
+        if let Some(trail) = unit.trail.as_ref().filter(|trail| trail.size() > 0) {
+            let definition = self.unit_type(unit.type_id);
+            frame.emit_effect_data(
+                &world.timers,
+                "trailFade",
+                unit.x,
+                unit.y,
+                trail.width(),
+                definition
+                    .trail_color
+                    .unwrap_or_else(|| crate::game::Team::get(unit.team.into()).color),
+                Some(std::rc::Rc::new(std::cell::RefCell::new(trail.copy()))),
+                None,
+                None,
+            );
         }
         let owner = unit.unit_ref();
         for handle in &unit.mounts {
@@ -661,31 +659,11 @@ impl UnitWorld {
         }
         self.events.append(&mut unit.events);
     }
-    pub fn remove_ref(
-        &mut self,
-        world: &mut World,
-        combat: &mut CombatWorld,
-        reference: &super::unit_ref::UnitRef,
-        detached: Option<&mut Unit>,
-    ) {
-        // Groups.clear tears down the world outside of a running simulation.
-        self.remove_ref_inner(world, combat, None, reference, detached);
-    }
     pub fn remove_ref_with_frame(
         &mut self,
         world: &mut World,
         combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
-        reference: &super::unit_ref::UnitRef,
-        detached: Option<&mut Unit>,
-    ) {
-        self.remove_ref_inner(world, combat, Some(frame), reference, detached);
-    }
-    fn remove_ref_inner(
-        &mut self,
-        world: &mut World,
-        combat: &mut CombatWorld,
-        frame: Option<&mut UnitFrameContext<'_, '_>>,
         reference: &super::unit_ref::UnitRef,
         detached: Option<&mut Unit>,
     ) {
@@ -1101,7 +1079,7 @@ impl UnitWorld {
             }
             if unit.x.is_nan() || unit.y.is_nan() {
                 // Generated update() rewrites UnitComp's return to break unit;.
-                self.remove_body(world, combat, Some(frame), &mut unit);
+                self.remove_body(world, combat, frame, &mut unit);
                 let result = self.update_after_unit(&mut unit, world, combat, frame, delta);
                 self.restore_updated_unit(unit, occupied_lookup);
                 result?;
@@ -1824,7 +1802,8 @@ impl UnitWorld {
         }
         if !frame.services.headless && def.create_scorch {
             let regions = frame.services.regions.unwrap();
-            for region in &def.wreck_regions {
+            for slot in def.wreck_regions.as_ref().unwrap() {
+                let region = slot.as_ref().unwrap();
                 if regions.is_found(region) {
                     let theta = Mathf::random_range(0.0, Mathf::PI2);
                     let mut offset = Vec2::new(Mathf::cos(theta), Mathf::sin(theta));
@@ -1842,7 +1821,7 @@ impl UnitWorld {
             }
         }
         super::unit_abilities::death_abilities(unit, self, world, combat, frame)?;
-        self.remove_body(world, combat, Some(frame), unit);
+        self.remove_body(world, combat, frame, unit);
         Ok(())
     }
 }

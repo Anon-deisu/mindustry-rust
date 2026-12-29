@@ -146,8 +146,8 @@ impl Team {
         units: &'a crate::entities::UnitWorld,
     ) -> Option<&'a crate::world::Building> {
         teams
-            .get(self.id)
-            .and_then(|data| data.core())
+            .data(self.id)
+            .core()
             .map(|reference| world.resolve_building_ref(units, reference, None))
     }
     pub fn items<'a>(
@@ -166,7 +166,7 @@ impl Team {
         teams.is_active(self.id, rules)
     }
     pub fn is_alive(&self, teams: &super::Teams) -> bool {
-        teams.get(self.id).is_some_and(super::TeamData::is_alive)
+        teams.data(self.id).is_alive()
     }
     pub fn is_ai(&self, rules: &Rules, campaign: bool) -> bool {
         (rules.waves || rules.attack_mode || campaign)

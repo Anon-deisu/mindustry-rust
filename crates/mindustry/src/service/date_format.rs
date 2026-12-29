@@ -1,5 +1,7 @@
+// Source: core/src/mindustry/Vars.java
 // Source: core/src/mindustry/game/Saves.java
 // Source: core/src/mindustry/core/Control.java
+// Source: core/src/mindustry/net/CrashHandler.java
 //! Locale date formatting uses ICU4X 2.1.1, icu_datetime_data 2.1.2 / CLDR 48.1.0.
 //! Jiff 0.2.15 uses the native zoneinfo database or bundled IANA 2026f on Windows.
 //! The Java reference is OpenJDK 17+35 Calendar.createCalendar and the platform
@@ -14,9 +16,9 @@ use icu_datetime::{
     pattern::{DateTimePattern, FixedCalendarDateTimeNames},
     preferences::CalendarAlgorithm,
 };
-use icu_locale::Locale;
+use icu_locale::{Locale, LocaleCanonicalizer};
 use jiff::{Timestamp, tz::TimeZone};
-use std::{cell::RefCell, error::Error, fmt};
+use std::{error::Error, fmt, sync::RwLock};
 use writeable::{TryWriteable, Writeable};
 
 #[derive(Debug)]
@@ -42,16 +44,26 @@ impl fmt::Display for DateFormatError {
 
 impl Error for DateFormatError {}
 
-struct SystemDateFormatter {
+// Locale.setDefault affects worker-thread crash reports as well as the client.
+static DEFAULT_LOCALE: RwLock<Option<Locale>> = RwLock::new(None);
+
+/// Saves.dateFormat captures its locale and zone once, after Vars.loadSettings.
+pub struct SaveDateFormatter {
     zone: TimeZone,
     medium: DateTimeFormatter<YMDT>,
-    new_save_names: FixedCalendarDateTimeNames<Gregorian>,
-    new_save_pattern: DateTimePattern,
 }
 
-impl SystemDateFormatter {
-    fn new() -> Result<Self, DateFormatError> {
-        let locale = system_format_locale()?;
+impl SaveDateFormatter {
+    pub fn new(default_locale: &str, external_bundle: bool) -> Result<Self, DateFormatError> {
+        let default = parse_locale(default_locale)?;
+        *DEFAULT_LOCALE.write().unwrap() = Some(default.clone());
+        // Only the internal bundle calls Locale.setDefault, which also replaces
+        // the FORMAT category. The external English bundle leaves it untouched.
+        let locale = if external_bundle {
+            parse_locale(&native_format_locale()?)?
+        } else {
+            default
+        };
         let mut preferences: DateTimeFormatterPreferences = (&locale).into();
         // Calendar.createCalendar recognizes these three Java calendar types.
         // ICU's locale-preferred Persian/Islamic calendar is not Java's default.
@@ -71,119 +83,115 @@ impl SystemDateFormatter {
         });
         let medium = DateTimeFormatter::try_new(preferences, YMD::medium().with_time_hms())
             .map_err(|error| DateFormatError::new("Loading MEDIUM date/time data", error))?;
-        let new_save_pattern = DateTimePattern::try_from_pattern_str("MMM dd h:mm")
-            .map_err(|error| DateFormatError::new("Parsing new-save date pattern", error))?;
-        let mut new_save_names = FixedCalendarDateTimeNames::<Gregorian>::try_new(preferences)
-            .map_err(|error| DateFormatError::new("Loading new-save date names", error))?;
-        new_save_names
-            .include_for_pattern(&new_save_pattern)
-            .map_err(|error| DateFormatError::new("Loading new-save date pattern data", error))?;
         Ok(Self {
-            zone: TimeZone::try_system()
-                .map_err(|error| DateFormatError::new("Reading system time zone", error))?,
+            zone: system_zone()?,
             medium,
-            new_save_names,
-            new_save_pattern,
         })
     }
 
-    fn datetime(&self, timestamp_millis: i64) -> Result<DateTime<Iso>, DateFormatError> {
-        let timestamp = Timestamp::from_millisecond(timestamp_millis)
-            .map_err(|error| DateFormatError::new("Reading save timestamp", error))?;
-        let local = timestamp.to_zoned(self.zone.clone());
-        Ok(DateTime {
-            date: Date::try_new_iso(local.year() as i32, local.month() as u8, local.day() as u8)
-                .map_err(|error| DateFormatError::new("Converting local save date", error))?,
-            time: Time::try_new(
-                local.hour() as u8,
-                local.minute() as u8,
-                local.second() as u8,
-                0,
-            )
-            .map_err(|error| DateFormatError::new("Converting local save time", error))?,
-        })
-    }
-
-    fn save_date(&self, timestamp_millis: i64) -> Result<String, DateFormatError> {
-        let datetime = self.datetime(timestamp_millis)?;
+    /// SimpleDateFormat.getDateTimeInstance(): MEDIUM date and MEDIUM time.
+    pub fn format(&self, timestamp_millis: i64) -> Result<String, DateFormatError> {
+        let datetime = local_datetime(timestamp_millis, self.zone.clone())?;
         Ok(self.medium.format(&datetime).write_to_string().into_owned())
     }
+}
 
-    fn new_save_date(&self, timestamp_millis: i64) -> Result<String, DateFormatError> {
-        let datetime = self.datetime(timestamp_millis)?;
-        // Java's Gregorian, Buddhist and Japanese calendars share these fields;
-        // the source pattern contains no year or era.
-        let datetime = DateTime {
-            date: datetime.date.to_calendar(Gregorian),
-            time: datetime.time,
-        };
-        self.new_save_names
-            .with_pattern_unchecked(&self.new_save_pattern)
-            .format(&datetime)
-            .try_write_to_string()
-            .map(|text| text.into_owned())
-            .map_err(|(error, _)| DateFormatError::new("Formatting new-save date", error))
+#[cfg(not(target_os = "android"))]
+fn system_zone() -> Result<TimeZone, DateFormatError> {
+    TimeZone::try_system()
+        .map_err(|error| DateFormatError::new("Reading system time zone", error))
+}
+
+#[cfg(target_os = "android")]
+fn system_zone() -> Result<TimeZone, DateFormatError> {
+    // Jiff's system property reader needs API 26. TimeZone.getDefault() also
+    // works on API 21-25 and observes the same VM default as SimpleDateFormat.
+    let (id, offset_millis) = mindustry_jvm_host::android_time_zone()
+        .map_err(|error| DateFormatError::new("Reading Android time zone", error))?;
+    if id == "GMT" || id.starts_with("GMT+") || id.starts_with("GMT-") {
+        // Java's custom GMT offsets aren't IANA names. Named zones below must
+        // retain their daylight-saving transitions at the save's timestamp.
+        jiff::tz::Offset::from_seconds(offset_millis / 1000)
+            .map(TimeZone::fixed)
+            .map_err(|error| DateFormatError::new("Reading Android GMT offset", error))
+    } else {
+        TimeZone::get(&id)
+            .map_err(|error| DateFormatError::new("Loading Android time zone", error))
     }
 }
 
-thread_local! {
-    // Saves.dateFormat is initialized once with the runtime's default locale/zone.
-    static FORMATTER: RefCell<Option<SystemDateFormatter>> = const { RefCell::new(None) };
-}
-
-fn with_formatter(
-    format: impl FnOnce(&SystemDateFormatter) -> Result<String, DateFormatError>,
-) -> Result<String, DateFormatError> {
-    FORMATTER.with(|formatter| {
-        let mut formatter = formatter.borrow_mut();
-        if formatter.is_none() {
-            *formatter = Some(SystemDateFormatter::new()?);
-        }
-        format(formatter.as_ref().unwrap())
+fn local_datetime(timestamp_millis: i64, zone: TimeZone) -> Result<DateTime<Iso>, DateFormatError> {
+    let timestamp = Timestamp::from_millisecond(timestamp_millis)
+        .map_err(|error| DateFormatError::new("Reading timestamp", error))?;
+    let local = timestamp.to_zoned(zone);
+    Ok(DateTime {
+        date: Date::try_new_iso(local.year() as i32, local.month() as u8, local.day() as u8)
+            .map_err(|error| DateFormatError::new("Converting local date", error))?,
+        time: Time::try_new(
+            local.hour() as u8,
+            local.minute() as u8,
+            local.second() as u8,
+            0,
+        )
+        .map_err(|error| DateFormatError::new("Converting local time", error))?,
     })
 }
 
-/// SimpleDateFormat.getDateTimeInstance(): MEDIUM date and MEDIUM time.
-pub fn format_save_date(timestamp_millis: i64) -> Result<String, DateFormatError> {
-    with_formatter(|formatter| formatter.save_date(timestamp_millis))
+fn default_locale() -> Result<Locale, DateFormatError> {
+    if let Some(locale) = DEFAULT_LOCALE.read().unwrap().clone() {
+        return Ok(locale);
+    }
+    // Pre-launch crash reports and headless servers haven't loaded a UI bundle.
+    #[cfg(target_os = "android")]
+    let name = mindustry_jvm_host::android_locale(false)
+        .map_err(|error| DateFormatError::new("Reading Android default locale", error))?;
+    #[cfg(not(target_os = "android"))]
+    let name = native_format_locale()?;
+    parse_locale(&name)
 }
 
 /// Control.playMap's exact `MMM dd h:mm` pattern, with localized month/digits.
 pub fn format_new_save_date(timestamp_millis: i64) -> Result<String, DateFormatError> {
-    // Control constructs a new SimpleDateFormat with current defaults for each save.
-    SystemDateFormatter::new()?.new_save_date(timestamp_millis)
+    format_pattern(timestamp_millis, "MMM dd h:mm")
 }
 
 /// CrashHandler.createReport: localized month and day period with a 24-hour clock.
 pub fn format_crash_date(timestamp_millis: i64) -> Result<String, DateFormatError> {
-    let local = SystemDateFormatter::new()?.datetime(timestamp_millis)?;
+    format_pattern(timestamp_millis, "MMMM d, yyyy HH:mm:ss a")
+}
+
+// Unlike Saves.dateFormat, both SimpleDateFormat calls use Locale.getDefault()
+// explicitly and capture the current time zone when they construct the formatter.
+fn format_pattern(timestamp_millis: i64, pattern: &str) -> Result<String, DateFormatError> {
+    let local = local_datetime(timestamp_millis, system_zone()?)?;
     let date = DateTime {
         date: local.date.to_calendar(Gregorian),
         time: local.time,
     };
-    let locale = system_format_locale()?;
-    let pattern = DateTimePattern::try_from_pattern_str("MMMM d, yyyy HH:mm:ss a")
-        .map_err(|error| DateFormatError::new("Parsing crash date pattern", error))?;
+    let locale = default_locale()?;
+    let pattern = DateTimePattern::try_from_pattern_str(pattern)
+        .map_err(|error| DateFormatError::new("Parsing date pattern", error))?;
     let mut names = FixedCalendarDateTimeNames::<Gregorian>::try_new((&locale).into())
-        .map_err(|error| DateFormatError::new("Loading crash date names", error))?;
+        .map_err(|error| DateFormatError::new("Loading date names", error))?;
     names
         .include_for_pattern(&pattern)
-        .map_err(|error| DateFormatError::new("Loading crash date pattern data", error))?;
+        .map_err(|error| DateFormatError::new("Loading date pattern data", error))?;
     names
         .with_pattern_unchecked(&pattern)
         .format(&date)
         .try_write_to_string()
         .map(|text| text.into_owned())
-        .map_err(|(error, _)| DateFormatError::new("Formatting crash date", error))
+        .map_err(|(error, _)| DateFormatError::new("Formatting date", error))
 }
 
-fn system_format_locale() -> Result<Locale, DateFormatError> {
-    let name = native_format_locale()?;
+fn parse_locale(name: &str) -> Result<Locale, DateFormatError> {
+    // The artificial router language has no CLDR data; Java uses the root locale.
+    if name == "router" {
+        return Ok(Locale::UNKNOWN);
+    }
     let (base, modifier) = name
         .split_once('@')
-        .map_or((name.as_str(), None), |(base, modifier)| {
-            (base, Some(modifier))
-        });
+        .map_or((name, None), |(base, modifier)| (base, Some(modifier)));
     let base = base.split('.').next().unwrap();
     // OpenJDK's Unix platform property initializer explicitly maps C/POSIX to en_US.
     let mut language_tag = if base == "C" || base == "POSIX" {
@@ -202,8 +210,10 @@ fn system_format_locale() -> Result<Locale, DateFormatError> {
             ));
         }
     }
-    Locale::try_from_str(&language_tag)
-        .map_err(|error| DateFormatError::new("Parsing system FORMAT locale", error))
+    let mut locale = Locale::try_from_str(&language_tag)
+        .map_err(|error| DateFormatError::new("Parsing date locale", error))?;
+    LocaleCanonicalizer::new_common().canonicalize(&mut locale);
+    Ok(locale)
 }
 
 #[cfg(target_os = "windows")]
@@ -282,8 +292,6 @@ fn native_format_locale() -> Result<String, DateFormatError> {
 
 #[cfg(target_os = "android")]
 fn native_format_locale() -> Result<String, DateFormatError> {
-    Err(DateFormatError::new(
-        "Reading Android FORMAT locale",
-        "The Android Locale.getDefault(FORMAT) runtime provider is not connected",
-    ))
+    mindustry_jvm_host::android_locale(true)
+        .map_err(|error| DateFormatError::new("Reading Android FORMAT locale", error))
 }

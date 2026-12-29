@@ -349,19 +349,19 @@ impl RtsAI {
                 defend_target = Some(CommandTarget::from_target(&target));
             } else {
                 let mut distance = f32::MAX;
-                for id in world
+                for reference in world
                     .block_indexer
                     .enemy_flagged(self.team, BlockFlag::Turret, state)
                 {
-                    let building = &world.buildings[&id];
-                    let range = world
-                        .defense
-                        .range(building, &combat.bullet_types)
-                        .ok_or(RtsError::RangedBlockUnavailable(building.block.id()))?;
+                    let building = reference.placed(&world.buildings);
+                    let range = super::BlockIndexer::building_range(
+                        world, building, &combat.bullet_types,
+                    )
+                    .ok_or(RtsError::RangedBlockUnavailable(building.block.id()))?;
                     let d = Mathf::dst2(building.x, building.y, position.x, position.y);
                     if d < range * range && d < distance {
                         distance = d;
-                        defend_target = Some(CommandTarget::Building(building.reference.clone()));
+                        defend_target = Some(CommandTarget::Building(reference));
                     }
                 }
             }
@@ -391,7 +391,7 @@ impl RtsAI {
                 state,
                 combat,
             )?
-            .map(|id| CommandTarget::Building(world.buildings[&id].reference.clone()))
+            .map(CommandTarget::Building)
         };
         if target.is_some() || any_defend {
             for reference in squad {
@@ -458,7 +458,7 @@ impl RtsAI {
         units: &mut UnitWorld,
         state: &GameState,
         combat: &CombatWorld,
-    ) -> Result<Option<EntityId>, RtsError> {
+    ) -> Result<Option<BuildingRef>, RtsError> {
         let rules = state.rules.teams.get(self.team);
         if total < rules.rts_min_squad {
             return Ok(None);
@@ -478,9 +478,9 @@ impl RtsAI {
         for &flag in flags {
             targets.extend(world.block_indexer.enemy_flagged(self.team, flag, state));
         }
-        targets.retain(|id| {
-            !self.assigned_targets.contains(id)
-                && !self.invalid_targets.contains(&world.buildings[id].tile)
+        targets.retain(|reference| {
+            !self.assigned_targets.contains(&reference.id())
+                && !self.invalid_targets.contains(&reference.pos())
         });
         if targets.is_empty() {
             return Ok(None);
@@ -493,8 +493,8 @@ impl RtsAI {
             targets.swap(i, j);
         }
         targets.truncate(15);
-        for &id in &targets {
-            let target = &world.buildings[&id];
+        for reference in &targets {
+            let target = reference.placed(&world.buildings);
             let value = self.estimate_stats(
                 Vec2::new(x, y),
                 Vec2::new(target.x, target.y),
@@ -510,19 +510,19 @@ impl RtsAI {
                 .ai
                 .rts_weights
                 .values
-                .put(world.buildings[&id].reference.clone(), value);
+                .put(reference.clone(), value);
         }
-        let weight = |building: &Building| {
-            *units.ai.rts_weights.values.get(&building.reference).unwrap()
+        let weight = |reference: &BuildingRef| {
+            *units.ai.rts_weights.values.get(reference).unwrap()
         };
-        let &result = targets
-            .iter()
+        let result = targets
+            .into_iter()
             .min_by(|a, b| {
-                let first = &world.buildings[a];
-                let second = &world.buildings[b];
+                let first = a.placed(&world.buildings);
+                let second = b.placed(&world.buildings);
                 float_compare(
-                    (1.0 - weight(first)) + Mathf::dst(first.x, first.y, x, y) / 10000.0,
-                    (1.0 - weight(second)) + Mathf::dst(second.x, second.y, x, y) / 10000.0,
+                    (1.0 - weight(a)) + Mathf::dst(first.x, first.y, x, y) / 10000.0,
+                    (1.0 - weight(b)) + Mathf::dst(second.x, second.y, x, y) / 10000.0,
                 )
                 .then_with(|| {
                     float_compare(
@@ -533,13 +533,13 @@ impl RtsAI {
             })
             .unwrap();
         if check_weight
-            && weight(&world.buildings[&result]) < rules.rts_min_weight
+            && weight(&result) < rules.rts_min_weight
             && total < rules.rts_max_squad
             && total < units.unit_payload_cap(state, self.team)
         {
             return Ok(None);
         }
-        self.assigned_targets.insert(result);
+        self.assigned_targets.insert(result.id());
         Ok(Some(result))
     }
 
@@ -556,11 +556,11 @@ impl RtsAI {
         combat: &CombatWorld,
     ) -> Result<f32, RtsError> {
         let (mut health, mut dps) = (0.0, 0.0);
-        for id in world
+        for reference in world
             .block_indexer
             .enemy_flagged(self.team, BlockFlag::Turret, state)
         {
-            let building = &world.buildings[&id];
+            let building = reference.placed(&world.buildings);
             if !is_turret(world.resolve_block(&building.block).subclass.as_deref()) {
                 continue;
             }

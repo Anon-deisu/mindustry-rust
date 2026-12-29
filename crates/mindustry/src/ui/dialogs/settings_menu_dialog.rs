@@ -13,7 +13,6 @@
 use super::network_widgets::{DialogFrame, DialogTooltips};
 use crate::{
     arc::{
-        graphics::Color,
         scene::ui::{
             scroll_pane::ScrollPane,
             text_area::TextArea,
@@ -30,7 +29,7 @@ use crate::{
     ui::{
         Bundle, Styles, UiAction, UiInput,
         element::{Bounds, TextMetrics, WHITE, rgba},
-        fonts::{icon_code, icon_font},
+        fonts::{Cursor as UiCursor, icon_code},
         menu_builder::MenuAssetSource,
     },
 };
@@ -324,10 +323,18 @@ pub struct SettingsCategory {
 }
 
 #[derive(Clone)]
-pub struct CategoryIcon {
-    pub name: String,
-    pub glyph: bool,
-    pub tint: Color,
+pub enum CategoryIcon {
+    Region(String),
+    Script(u64),
+}
+
+/// Image.draw runs in the script realm at this position in the menu batch.
+#[derive(Clone, Copy)]
+pub struct SettingsIconDraw {
+    pub command: usize,
+    pub z: f32,
+    pub callback: u64,
+    pub bounds: Bounds,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -442,9 +449,9 @@ impl SettingsScroll {
 impl crate::ui::Ui {
     pub(crate) fn update_settings_scrolls(&mut self, delta: f32) {
         self.controls.act(delta);
+        self.language.act(delta, &mut self.settings.settings, self.bundle.default_locale());
         for (shown, scroll) in [
             (self.settings.shown, &mut self.settings.scroll),
-            (self.language.shown, &mut self.language.scroll),
             (self.game_data.shown, &mut self.game_data.scroll),
             (self.database.shown, &mut self.database.scroll),
             (self.mod_content.shown, &mut self.mod_content.scroll),
@@ -541,6 +548,7 @@ pub struct SettingsMenuDialog {
     pub dev: SettingsTable,
     pub main: SettingsTable,
     pub categories: Vec<SettingsCategory>,
+    icon_draws: Vec<SettingsIconDraw>,
     pub platform: SettingsPlatform,
     page: Page,
     width: f32,
@@ -584,6 +592,7 @@ impl SettingsMenuDialog {
             dev: SettingsTable::default(),
             main: SettingsTable::default(),
             categories: Vec::new(),
+            icon_draws: Vec::new(),
             platform: SettingsPlatform::default(),
             page: Page::Menu,
             width: 0.0,
@@ -781,7 +790,7 @@ impl SettingsMenuDialog {
         table.install_defaults(&mut self.settings);
         self.categories.push(SettingsCategory {
             name: name.into(),
-            icon: icon.map(|name| CategoryIcon { name, glyph: false, tint: WHITE }),
+            icon: icon.map(CategoryIcon::Region),
             table,
             builder: Rc::new(RefCell::new(builder)),
             script_table: None,
@@ -1492,6 +1501,9 @@ impl SettingsMenuDialog {
     pub fn tooltip_targets(&self) -> &[TooltipTarget] {
         &self.tooltip_targets
     }
+    pub fn take_icon_draws(&mut self) -> Vec<SettingsIconDraw> {
+        std::mem::take(&mut self.icon_draws)
+    }
     pub fn draw(
         &mut self,
         list: &mut DrawList,
@@ -1502,6 +1514,7 @@ impl SettingsMenuDialog {
     ) {
         self.prepare_text(metrics);
         self.tooltip_targets.clear();
+        self.icon_draws.clear();
         styles
             .get("defaultDialog")
             .drawable("stageBackground")
@@ -1544,8 +1557,9 @@ impl SettingsMenuDialog {
                     ],
                     self.scale,
                 );
+                let mut icons = Vec::new();
                 for (index, (text, icon, _, _)) in self.menu_entries().iter().enumerate() {
-                    self.button(
+                    if let Some(draw) = self.button(
                         list,
                         bundle,
                         styles,
@@ -1555,8 +1569,11 @@ impl SettingsMenuDialog {
                         *icon,
                         Hit::Menu(index),
                         "flatt",
-                    );
+                    ) {
+                        icons.push(draw);
+                    }
                 }
+                self.icon_draws = icons;
             }
             Page::Category(category) => {
                 let settings = self.table(category).settings.clone();
@@ -1694,7 +1711,7 @@ impl SettingsMenuDialog {
                         }
                     }
                 }
-                self.button(
+                let _ = self.button(
                     list,
                     bundle,
                     styles,
@@ -1709,7 +1726,7 @@ impl SettingsMenuDialog {
         }
         list.pop_clip();
         self.scroll.draw(list, styles, pane, self.content_height(), self.scale);
-        self.button(
+        let _ = self.button(
             list,
             bundle,
             styles,
@@ -1733,7 +1750,9 @@ impl SettingsMenuDialog {
         icon: Option<SettingsIcon<'_>>,
         hit: Hit,
         style: &str,
-    ) {
+    ) -> Option<SettingsIconDraw> {
+        list.cursor_hit(bounds.rect(), UiCursor::Hand);
+        let mut script_draw = None;
         let state = if self.pressed == Some(hit) {
             "down"
         } else if bounds.contains(self.pointer[0], self.pointer[1]) {
@@ -1751,18 +1770,19 @@ impl SettingsMenuDialog {
             let x = bounds.x + 24.0 * self.scale;
             let y = bounds.y + bounds.height / 2.0;
             match icon {
-                SettingsIcon::Category(icon) => {
-                    list.color = icon.tint;
-                    if icon.glyph {
-                        crate::ui::icon_draw::centered_font(
-                            list, icon_code(&icon.name).unwrap(), icon_font(&icon.name), [x, y],
-                        );
-                    } else {
-                        let region = assets.region(&icon.name);
-                        let fit = 32.0 * self.scale / region.width.max(region.height);
-                        list.sprite(&region.name, x, y, region.width * fit, region.height * fit, 0.0);
-                    }
-                    list.color = WHITE;
+                SettingsIcon::Category(CategoryIcon::Region(name)) => {
+                    let region = assets.region(name);
+                    let fit = 32.0 * self.scale / region.width.max(region.height);
+                    list.sprite(&region.name, x, y, region.width * fit, region.height * fit, 0.0);
+                }
+                SettingsIcon::Category(CategoryIcon::Script(callback)) => {
+                    let size = 32.0 * self.scale;
+                    script_draw = Some(SettingsIconDraw {
+                        command: list.commands.len(),
+                        z: list.z,
+                        callback: *callback,
+                        bounds: Bounds::new(x - size / 2.0, y - size / 2.0, size, size),
+                    });
                 }
                 SettingsIcon::Glyph(name) => {
                     crate::ui::icon_draw::centered(list, icon_code(name).unwrap(), [x, y]);
@@ -1781,6 +1801,7 @@ impl SettingsMenuDialog {
             align::CENTER,
             FontKind::Default,
         );
+        script_draw
     }
 }
 

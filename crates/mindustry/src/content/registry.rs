@@ -63,6 +63,8 @@ pub struct ContentRegistry {
     /// that are already loaded, even when it uses a clone of this registry.
     pub(crate) mod_sound_tree: crate::core::FileTree,
     pub(crate) mod_headless: bool,
+    // Loader copies share the mod ABI but must never keep a JVM host alive.
+    pub(crate) java_content: Option<crate::modding::java_mod::JavaContentView>,
     regions: Option<Rc<ContentRegions>>,
     /// Field reads through cloned parser views share the construction order
     /// of Effect.all, including effects never drawn on a headless server.
@@ -101,6 +103,7 @@ impl ContentRegistry {
             namespace: None,
             mod_sound_tree: crate::core::FileTree::new(None),
             mod_headless: false,
+            java_content: None,
             regions: None,
             inline_effects: Rc::default(),
             last_added: None,

@@ -475,7 +475,15 @@ impl<M: TextMetrics> Table<'_, M> {
                 self.left_button(0, 180.0);
                 self.params(&fields[1..]);
             }
-            _ => unreachable!(),
+            _ => {
+                for field in fields {
+                    if field.choices.is_empty() {
+                        self.named(field.index, field.label, compact, 180.0);
+                    } else {
+                        self.button(field.index, 120.0);
+                    }
+                }
+            }
         }
     }
 

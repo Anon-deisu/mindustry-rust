@@ -232,6 +232,7 @@ impl Renderer {
 enum RenderCall<'a> {
     Background(&'a str),
     Trigger(Trigger),
+    SettingsCategory(mindustry::ui::dialogs::settings_menu_dialog::SettingsIconDraw),
 }
 
 impl Application {
@@ -254,6 +255,7 @@ impl Application {
         let mut host = GameHost::new(
             &mut self.logic,
             &self.content,
+            &mut self.planets.all,
             &mut self.ui.settings.settings,
             &self.ui.bundle,
             Some(&mut self.net),
@@ -270,6 +272,19 @@ impl Application {
         match call {
             RenderCall::Trigger(trigger) => scripts.render_trigger(&mut host, trigger)?,
             RenderCall::Background(name) => scripts.draw_background(&mut host, name)?,
+            RenderCall::SettingsCategory(icon) => scripts.draw_setting_icon(&mut host, icon)?,
+        }
+        Ok(())
+    }
+
+    pub(crate) fn draw_settings_icons(&mut self, screen: Viewport) -> Result<(), Box<dyn Error>> {
+        // Keep Drawables between the background and label, inside the menu clip.
+        let mut inserted = 0;
+        for icon in self.ui.settings.take_icon_draws() {
+            let mut image = DrawList::new();
+            image.z = icon.z;
+            self.script_render(RenderCall::SettingsCategory(icon), screen, &mut image)?;
+            inserted += self.draw_list.insert_submission(icon.command + inserted, image);
         }
         Ok(())
     }

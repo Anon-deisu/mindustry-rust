@@ -4,13 +4,13 @@
 use super::{
     GameEvent, GameHost, HostCallback, HostError, HostEvent, HostEventHub, HostHandle,
     HostReference, HostValue, Subscription,
-    bool_value, content_type_arg, string_value,
+    bool_value, content_type_arg, map_data::{Batch, MapData}, string_value,
 };
 use crate::{
     core::{Logic, logic::LogicEvent, runtime_context::RuntimeServices},
     modding::data::{Asset, ContentAsset, DataAssetType, PatchAsset},
 };
-use std::{cell::RefCell, io, rc::Rc};
+use std::{cell::RefCell, io, rc::Rc, sync::Arc};
 
 impl Logic {
     fn dispatch_save_event(
@@ -79,7 +79,11 @@ impl Logic {
         let value = HostHandle::new("arc.struct.Seq", format!("save-assets:{:p}", Rc::as_ptr(&seq.0)))
             .retaining(HostReference::SaveAssets(seq.clone()));
         self.dispatch_save_event(services, GameEvent::host("DataPatchLoadEvent", [("assets", value)]))?;
-        assets.extend(seq.0.borrow().iter().map(|asset| asset.0.borrow().clone()));
+        let batch = Batch::incoming(&self.state.data);
+        for asset in seq.0.borrow().iter() {
+            let installed = asset.install(&batch, assets).map_err(io::Error::other)?;
+            assets.push(installed);
+        }
         Ok(())
     }
 }
@@ -88,7 +92,17 @@ impl Logic {
 pub(super) struct Assets(Rc<RefCell<Vec<AssetRef>>>);
 
 #[derive(Clone, Debug)]
-pub(super) struct AssetRef(Rc<RefCell<Asset>>);
+pub(super) struct AssetRef {
+    pub(super) identity: Arc<()>,
+    kind: DataAssetType,
+    source: Rc<RefCell<Source>>,
+}
+
+#[derive(Debug)]
+enum Source {
+    Local(Asset),
+    Installed(Batch),
+}
 
 // Source: server/src/mindustry/server/ServerControl.java (DataPatchLoadEvent)
 // This listener must share both its position and the same mutable Seq with
@@ -126,15 +140,16 @@ impl AssetOverrides {
         };
         let mut assets = assets.0.borrow_mut();
         for asset in self.0.borrow().iter() {
-            let value = asset.0.borrow();
-            let index = assets.iter().position(|entry| {
-                let other = entry.0.borrow();
-                other.base().asset_type == value.base().asset_type
-                    && crate::arc::util::strings::equals_ignore_case(
-                        &other.base().path,
-                        &value.base().path,
-                    )
-            });
+            let path = asset.with(|a| Ok(a.base().path.clone()))?;
+            let mut index = None;
+            for (i, entry) in assets.iter().enumerate() {
+                if entry.kind == asset.kind && entry.with(|a| {
+                    Ok(crate::arc::util::strings::equals_ignore_case(&a.base().path, &path))
+                })? {
+                    index = Some(i);
+                    break;
+                }
+            }
             if let Some(index) = index {
                 assets[index] = asset.clone();
             } else {
@@ -201,7 +216,7 @@ impl Assets {
             ("remove", [Number(i)]) => seq.remove(index(*i)?).value(),
             ("remove", [asset] | [asset, Bool(_)]) => {
                 let asset = AssetRef::from_value(asset)?;
-                let i = seq.iter().position(|entry| Rc::ptr_eq(&entry.0, &asset.0));
+                let i = seq.iter().position(|entry| Arc::ptr_eq(&entry.identity, &asset.identity));
                 if let Some(i) = i {
                     seq.remove(i);
                 }
@@ -218,7 +233,36 @@ impl Assets {
 
 impl AssetRef {
     fn new(asset: Asset) -> Self {
-        Self(Rc::new(RefCell::new(asset)))
+        Self {
+            identity: asset.base().identity.clone(),
+            kind: asset.base().asset_type,
+            source: Rc::new(RefCell::new(Source::Local(asset))),
+        }
+    }
+    pub(super) fn installed(asset: &Asset, batch: Batch) -> Self {
+        Self {
+            identity: asset.base().identity.clone(),
+            kind: asset.base().asset_type,
+            source: Rc::new(RefCell::new(Source::Installed(batch))),
+        }
+    }
+    fn install(&self, batch: &Batch, assets: &[Asset]) -> Result<Asset, HostError> {
+        match self.source.replace(Source::Installed(batch.clone())) {
+            Source::Local(asset) => Ok(asset),
+            Source::Installed(previous) => match assets.iter().find(|a| Arc::ptr_eq(&a.base().identity, &self.identity)) {
+                Some(earlier) => Ok(earlier.clone()),
+                None => previous.with_asset(&self.identity, |asset| Ok(asset.clone())),
+            }
+        }
+    }
+    pub(super) fn with<R>(
+        &self,
+        action: impl FnOnce(&mut Asset) -> Result<R, HostError>,
+    ) -> Result<R, HostError> {
+        match &mut *self.source.borrow_mut() {
+            Source::Local(asset) => action(asset),
+            Source::Installed(batch) => batch.with_asset(&self.identity, action),
+        }
     }
     fn from_value(value: &HostValue) -> Result<Self, HostError> {
         match value {
@@ -226,43 +270,44 @@ impl AssetRef {
             _ => Err(HostError::new("Expected DataAsset")),
         }
     }
-    fn value(&self) -> HostValue {
-        let kind = self.0.borrow().base().asset_type;
+    pub(super) fn value(&self) -> HostValue {
+        let kind = self.kind;
         HostHandle::new(
             format!("mindustry.mod.data.{kind:?}Asset"),
-            format!("dataasset:{:p}", Rc::as_ptr(&self.0)),
+            format!("dataasset:{:p}", Arc::as_ptr(&self.identity)),
         ).retaining(HostReference::DataAsset(self.clone()))
     }
     pub(super) fn field(&self, name: &str) -> Result<HostValue, HostError> {
-        let asset = self.0.borrow();
-        Ok(match (name, &*asset) {
+        self.with(|asset| Ok(match (name, &*asset) {
             ("path", _) => HostValue::String(asset.base().path.clone()),
             ("name", _) => HostValue::String(asset.base().name.clone()),
             ("stringHash", _) => asset.base().string_hash.clone().map_or(HostValue::Null, HostValue::String),
             ("patch", Asset::Patch(asset)) => HostValue::String(asset.patch.clone()),
             ("error", Asset::Patch(asset)) => HostValue::Bool(asset.error),
+            ("warnings", Asset::Patch(_)) => MapData::warnings(self),
             ("type", Asset::Content(asset)) => GameHost::content_type(asset.content_type),
             ("data", Asset::Content(asset)) => HostValue::String(asset.data.clone()),
             ("errored", Asset::Content(asset)) => HostValue::Bool(asset.errored),
             _ => return Err(HostError::new(format!("Unknown DataAsset field '{name}'"))),
-        })
+        }))
     }
     pub(super) fn set(&self, name: &str, value: HostValue) -> Result<(), HostError> {
-        match (name, &mut *self.0.borrow_mut()) {
-            ("path", asset) => asset.base_mut().path = string_value(value)?,
-            ("name", asset) => asset.base_mut().name = string_value(value)?,
-            ("patch", Asset::Patch(asset)) => asset.patch = string_value(value)?,
-            ("error", Asset::Patch(asset)) => asset.error = bool_value(value)?,
-            ("type", Asset::Content(asset)) => asset.content_type = content_type_arg(&[value], 0)?,
-            ("data", Asset::Content(asset)) => asset.data = string_value(value)?,
-            ("errored", Asset::Content(asset)) => asset.errored = bool_value(value)?,
-            _ => return Err(HostError::new(format!("Unknown DataAsset field '{name}'"))),
-        }
-        Ok(())
+        self.with(|asset| {
+            match (name, asset) {
+                ("path", asset) => asset.base_mut().path = string_value(value)?,
+                ("name", asset) => asset.base_mut().name = string_value(value)?,
+                ("patch", Asset::Patch(asset)) => asset.patch = string_value(value)?,
+                ("error", Asset::Patch(asset)) => asset.error = bool_value(value)?,
+                ("type", Asset::Content(asset)) => asset.content_type = content_type_arg(&[value], 0)?,
+                ("data", Asset::Content(asset)) => asset.data = string_value(value)?,
+                ("errored", Asset::Content(asset)) => asset.errored = bool_value(value)?,
+                _ => return Err(HostError::new(format!("Unknown DataAsset field '{name}'"))),
+            }
+            Ok(())
+        })
     }
     pub(super) fn call(&self, name: &str, args: &[HostValue]) -> Result<HostValue, HostError> {
-        let mut asset = self.0.borrow_mut();
-        Ok(match (name, args) {
+        self.with(|asset| Ok(match (name, args) {
             ("setPath", [HostValue::String(path)]) => {
                 asset.base_mut().set_path(path);
                 HostValue::Undefined
@@ -279,7 +324,7 @@ impl AssetRef {
                 HostValue::Array(bytes.iter().map(|byte| HostValue::Number(*byte as i8 as f64)).collect())
             }
             _ => return Err(HostError::new(format!("No matching DataAsset.{name} overload"))),
-        })
+        }))
     }
 }
 
@@ -289,6 +334,9 @@ fn type_value(kind: DataAssetType) -> HostValue {
 fn kind(name: &str) -> Result<DataAssetType, HostError> {
     DataAssetType::ALL.into_iter().find(|kind| kind.name() == name)
         .ok_or_else(|| HostError::new(format!("Unknown DataAssetType '{name}'")))
+}
+pub(super) fn asset_kind(handle: &HostHandle) -> Result<DataAssetType, HostError> {
+    kind(handle.key().strip_prefix("dataassettype:").ok_or_else(|| HostError::new("Expected DataAssetType"))?)
 }
 pub(super) fn asset_type(name: &str) -> Result<HostValue, HostError> {
     if name == "all" {

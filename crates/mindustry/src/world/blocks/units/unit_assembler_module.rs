@@ -36,9 +36,8 @@ impl UnitAssemblerModule {
             .block_indexer
             .flagged(team, crate::world::meta::BlockFlag::UnitAssembler)
             .iter()
-            .copied()
-            .find_map(|id| {
-                let build = &world.buildings[&id];
+            .find_map(|reference| {
+                let build = reference.placed(&world.buildings);
                 if build.team != team {
                     return None;
                 }

@@ -154,8 +154,8 @@ impl UnitAssembler {
             .block_indexer
             .flagged(team, BlockFlag::UnitAssembler)
             .iter()
-            .any(|id| {
-                let building = &world.buildings[id];
+            .any(|reference| {
+                let building = reference.placed(&world.buildings);
                 replacing != Some(building.id) && overlaps(building, &building.block)
             })
         {

@@ -2,13 +2,17 @@
 // Source: core/src/mindustry/entities/comp/{UnitComp,HealthComp,ShieldComp}.java
 //! JNI receivers use the native allocation token, not the network ID. Weak
 //! references let an unretained event object be collected between callbacks.
+mod events;
+mod tiles;
 use crate::{JavaHost, vm};
+pub use events::{ConfigValue, PendingEvent, SimulationEvent};
 use jni::{
     JNIEnv,
     errors::{Error, Result},
     objects::{GlobalRef, WeakRef},
 };
 use std::{collections::HashMap, io};
+pub use tiles::{BlockRef, BuildingRef, TileRef};
 
 pub struct TeamRef {
     pub id: i32,
@@ -49,11 +53,15 @@ pub struct UnitRef {
 #[derive(Default)]
 pub(super) struct Entities {
     units: HashMap<u64, WeakRef>,
+    tiles: HashMap<u64, WeakRef>,
+    buildings: HashMap<u64, WeakRef>,
 }
 
 impl Entities {
     pub(super) fn clear(&mut self) {
         self.units.clear();
+        self.tiles.clear();
+        self.buildings.clear();
     }
 }
 

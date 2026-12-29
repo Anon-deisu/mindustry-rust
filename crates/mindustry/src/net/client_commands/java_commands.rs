@@ -31,6 +31,7 @@ pub(crate) enum JavaEvent<'a> {
     PlayerChat(&'a Player, &'a str, &'a Logic),
     SaveLoad(bool),
     Trigger(Trigger),
+    Simulation(&'a mindustry_jvm_host::PendingEvent, bool),
 }
 
 fn player_ref(player: &Player, logic: &Logic, net: &Net) -> PlayerRef {
@@ -97,6 +98,17 @@ fn player_ref(player: &Player, logic: &Logic, net: &Net) -> PlayerRef {
 }
 
 impl ClientCommands {
+    pub(crate) fn prepare_java_simulation(
+        &self,
+        context: &crate::core::simulation_events::SimulationEventContext<'_>,
+        event: &dyn std::any::Any,
+    ) -> io::Result<Option<mindustry_jvm_host::PendingEvent>> {
+        match &self.java.provider {
+            Some(provider) => provider.prepare_simulation(context, event),
+            None => Ok(None),
+        }
+    }
+
     pub(crate) fn java_command_metadata(&self) -> Vec<CommandInfo> {
         self.commands.get_command_list().into_iter().map(|command| CommandInfo {
             text: command.text.clone(),
@@ -130,6 +142,7 @@ impl ClientCommands {
             }
             JavaEvent::SaveLoad(is_map) => provider.fire_save_load(is_map),
             JavaEvent::Trigger(trigger) => provider.fire_trigger(trigger.name()),
+            JavaEvent::Simulation(event, before) => provider.fire_simulation(event, before),
         }
         .map_err(io::Error::other)
     }

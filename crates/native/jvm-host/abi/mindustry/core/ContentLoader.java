@@ -20,6 +20,7 @@ public class ContentLoader {
     private final ObjectMap<String, String> aliases = new ObjectMap<>();
     private Content lastAdded;
     private String prefix;
+    private MappableContent[][] temporaryMapper;
 
     public ContentLoader() {
         for (int i = 0; i < contents.length; i++) {
@@ -28,8 +29,17 @@ public class ContentLoader {
         }
     }
     private void reset(int kind) {
+        names[kind].each((name, old) -> {
+            if (global.get(name) == old) global.remove(name);
+        });
         contents[kind].clear();
         names[kind].clear();
+    }
+    private void reset() {
+        for (int kind = 0; kind < contents.length; kind++) reset(kind);
+        lastAdded = null;
+        temporaryMapper = null;
+        aliases.clear();
     }
     private void append(int kind, Content content) { contents[kind].add(content); }
     private void index(int kind, MappableContent value, boolean winner) {
@@ -55,6 +65,7 @@ public class ContentLoader {
     }
 
     public Content getLastAdded() { return lastAdded; }
+    public void setTemporaryMapper(MappableContent[][] mapper) { temporaryMapper = mapper; }
     public String transformName(String name) { return prefix == null ? name : prefix + name; }
     public MappableContent byName(String name) { return global.get(name); }
     public Seq<Content>[] getContentMap() { return contents; }
@@ -68,7 +79,13 @@ public class ContentLoader {
     }
     public <T extends Content> T getByID(ContentType type, int id) {
         Seq<Content> values = contents[type.ordinal()];
-        return id < 0 || id >= values.size ? null : (T)values.get(id);
+        if (id < 0) return null;
+        if (temporaryMapper != null) {
+            MappableContent[] mapped = temporaryMapper[type.ordinal()];
+            if (mapped != null && mapped.length != 0)
+                return (T)(id >= mapped.length || mapped[id] == null ? values.get(0) : mapped[id]);
+        }
+        return id >= values.size ? null : (T)values.get(id);
     }
     public <T extends Content> Seq<T> getBy(ContentType type) {
         return (Seq<T>)contents[type.ordinal()];

@@ -19,7 +19,7 @@ use crate::{
     },
     io::type_io::Object,
     logic::{
-        AssembleError, GlobalVars, LParser, LVar, LogicObject, ParseError, VarRef,
+        AssembleError, GlobalVars, LCategory, LParser, LVar, LogicObject, ParseError, VarRef,
         logic_op::{java_double_string, java_round},
     },
     ui::{
@@ -48,6 +48,7 @@ mod layout;
 #[derive(Clone, Debug, PartialEq)]
 pub enum LogicDialogAction {
     Apply,
+    EditShown,
     SelectEffect(crate::ui::logic::StatementId),
     Sound(crate::ui::logic::l_canvas::SoundAction),
     CopyClipboard(String),
@@ -123,6 +124,7 @@ pub struct LogicDialog {
     pub canvas: LCanvas,
     pub processor: Option<EntityId>,
     pub logic_unit_control: bool,
+    pub mobile: bool,
     pub clipboard_available: bool,
     pub variables: Vec<VariableRow>,
     pub globals: Rc<RefCell<Vec<GlobalEntry>>>,
@@ -163,6 +165,7 @@ impl Default for LogicDialog {
             canvas: LCanvas::default(),
             processor: None,
             logic_unit_control: true,
+            mobile: false,
             clipboard_available: false,
             variables: Vec::new(),
             globals: Default::default(),
@@ -258,9 +261,10 @@ impl LogicDialog {
         self.canvas.prepare(bundle, metrics);
         if matches!(self.page, Page::Add { .. }) {
             let bounds = self.search_bounds();
+            let request_keyboard = !self.mobile;
             let editor = self.search_editor.get_or_insert_with(|| {
                 let mut editor = TextField::new("", metrics);
-                editor.set_focused(true);
+                editor.set_focused(request_keyboard);
                 editor
             });
             editor.scale = self.scale;
@@ -454,6 +458,9 @@ impl LogicDialog {
             || self.variables_scroll.is_some()
                 && matches!(self.page, Page::Variables { globals: true, .. })
     }
+    pub fn showing_edit(&self) -> bool {
+        self.shown && matches!(self.page, Page::Edit)
+    }
     pub fn should_show_variables(&self) -> bool {
         !self.executor_vars.is_empty() && !self.in_menu
     }
@@ -538,7 +545,7 @@ impl LogicDialog {
         bundle: &Bundle,
     ) -> (
         Vec<(&'static str, Bounds)>,
-        Vec<(&'static str, Bounds)>,
+        Vec<(LCategory, Bounds)>,
         f32,
     ) {
         let Page::Add { scroll, .. } = &self.page else {
@@ -564,27 +571,28 @@ impl LogicDialog {
         );
         // Categories are created on the first matching registration, so the
         // first displayed and Enter-selected instruction are always the same.
-        let mut categories = Vec::new();
-        for spec in &available {
-            let category = statement_editor::category(spec.opcode);
-            if !categories.contains(&category) {
-                categories.push(category);
+        let categories = LCategory::all();
+        let mut groups: Vec<(&LCategory, Vec<&'static str>)> = Vec::new();
+        for spec in available {
+            let category = &categories[statement_editor::category(spec.opcode) as usize];
+            if let Some((_, statements)) = groups.iter_mut().find(|(c, _)| c.name == category.name) {
+                statements.push(spec.opcode);
+            } else {
+                groups.push((category, vec![spec.opcode]));
             }
         }
-        for category in categories {
-            let statements = available
-                .iter()
-                .filter(|spec| statement_editor::category(spec.opcode) == category);
-            let height = self.line_height.max(15.0 * self.scale) + 15.0 * self.scale;
+        for (category, statements) in groups {
+            let icon_height = if category.icon.is_some() { 15.0 * self.scale } else { 0.0 };
+            let height = self.line_height.max(icon_height) + 15.0 * self.scale;
             y -= height;
             headings.push((
-                category,
+                category.clone(),
                 Bounds::new(x, y, 390.0 * self.scale, height),
             ));
             let mut column = 0;
-            for spec in statements {
+            for opcode in statements {
                 options.push((
-                    spec.opcode,
+                    opcode,
                     Bounds::new(
                         x + column as f32 * 130.0 * self.scale,
                         y - 50.0 * self.scale,
@@ -677,6 +685,7 @@ impl LogicDialog {
             Hit::Edit => {
                 self.edit_scroll = 0.0;
                 self.page = Page::Edit;
+                return Some(LogicDialogAction::EditShown);
             }
             Hit::Add => self.show_add_dialog(self.canvas.statements.len()),
             Hit::Variables => {
@@ -806,8 +815,9 @@ impl LogicDialog {
                 if matches!(self.page, Page::Clear) {
                     // The native confirmation dialog accepts Enter as its default action.
                     return self.activate(Hit::ConfirmClear);
-                } else if let Page::Add { .. } = &self.page {
-                    if !self.search_editor.as_ref().unwrap().text_utf16().is_empty() {
+                } else if !self.mobile && let Page::Add { .. } = &self.page {
+                    let search = self.search_editor.as_ref().unwrap();
+                    if search.focused() && !search.text_utf16().is_empty() {
                         if let Some((opcode, _)) = self.catalog(bundle).0.first() {
                             return self.activate(Hit::Instruction(opcode));
                         }
@@ -997,22 +1007,20 @@ impl LogicDialog {
                 list.push_clip(clip.rect());
                 let (options, headings, _) = self.catalog(bundle);
                 for (category, bounds) in headings {
-                    let icon = match category {
-                        "io" => "logicSmall",
-                        "block" => "effectSmall",
-                        "operation" => "settingsSmall",
-                        "control" => "rotateSmall",
-                        "unit" => "unitsSmall",
-                        "world" => "terrainSmall",
-                        _ => unreachable!(),
-                    };
                     let y = bounds.y + bounds.height / 2.0 - 2.5 * s;
-                    let text = bundle.get(&format!("lcategory.{category}")).unwrap_or(category);
-                    let x = bounds.x + 30.0 * s;
+                    let text = category.localized(bundle).unwrap_or(&category.name);
+                    let mut x = bounds.x + 5.0 * s;
                     list.color = Pal::DARKISH_GRAY;
-                    list.glyph_region_fit(icon_code(icon).unwrap(), icon_font(icon), [
-                        bounds.x + 5.0 * s, y - 7.5 * s, 15.0 * s, 15.0 * s,
-                    ]);
+                    if let Some(icon) = category.icon.as_deref() {
+                        if let Some(code) = icon_code(icon) {
+                            list.glyph_region_fit(code, icon_font(icon), [
+                                x, y - 7.5 * s, 15.0 * s, 15.0 * s,
+                            ]);
+                        } else {
+                            list.sprite(icon, x + 7.5 * s, y, 15.0 * s, 15.0 * s, 0.0);
+                        }
+                        x += 25.0 * s;
+                    }
                     list.text(
                         text,
                         [x, y],
@@ -1024,7 +1032,7 @@ impl LogicDialog {
                     let width = metrics.width(text, FontKind::Default, s);
                     let height = metrics.line_height(FontKind::Default, s);
                     self.tooltips.category(
-                        category, Bounds::new(x, y - height / 2.0, width, height), clip, bundle, styles,
+                        &category, Bounds::new(x, y - height / 2.0, width, height), clip, bundle, styles,
                     );
                     let line_x = x + width + 10.0 * s;
                     list.rect(line_x, y - 2.5 * s, bounds.x + bounds.width - line_x - 5.0 * s, 5.0 * s);

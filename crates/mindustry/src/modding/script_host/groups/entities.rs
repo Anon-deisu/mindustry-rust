@@ -45,7 +45,10 @@ impl GameHost<'_> {
                     "intensity" => Number(weather.intensity.into()),
                     "effectTimer" => Number(weather.effect_timer.into()),
                     "weather" if weather.weather < 0 => Null,
-                    "weather" => Self::content(ContentType::Weather, weather.weather),
+                    "weather" => match &weather.retired_definition {
+                        Some(reference) => Self::resource_value(reference.clone()),
+                        None => self.catalog_value(ContentType::Weather, weather.weather),
+                    },
                     _ => return Err(unknown()),
                 }
             }

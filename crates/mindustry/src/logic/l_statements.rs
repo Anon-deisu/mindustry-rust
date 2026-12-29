@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/logic/LStatements.java
 // Source: annotations/src/main/java/mindustry/annotations/misc/LogicStatementProcessor.java
-use super::LStatement;
+use super::{LAssembler, LInstruction, LStatement};
+use std::sync::RwLock;
 
 #[derive(Clone, Copy, Debug)]
 pub struct StatementSpec {
@@ -8,6 +9,35 @@ pub struct StatementSpec {
     pub privileged: bool,
     pub fields: &'static [(&'static str, &'static str, &'static str)],
 }
+
+/// Native equivalent of appending a provider to LogicIO.allStatements.
+/// The same descriptor drives parsing, the editor and LStatement.build.
+#[derive(Clone, Copy)]
+pub struct StatementExtension {
+    pub spec: &'static StatementSpec,
+    pub type_name: &'static str,
+    pub category: i32,
+    pub hidden: bool,
+    pub non_privileged: bool,
+    pub build: fn(&mut LAssembler, &LStatement) -> LInstruction,
+}
+
+static EXTENSIONS: RwLock<Vec<StatementExtension>> = RwLock::new(Vec::new());
+
+impl StatementExtension {
+    pub fn register(self) {
+        EXTENSIONS.write().unwrap().push(self);
+    }
+}
+
+pub fn extensions() -> Vec<StatementExtension> {
+    EXTENSIONS.read().unwrap().clone()
+}
+
+pub fn extension(opcode: &str) -> Option<StatementExtension> {
+    EXTENSIONS.read().unwrap().iter().find(|s| s.spec.opcode == opcode).copied()
+}
+
 pub const STATEMENTS: &[StatementSpec] = &[
     StatementSpec {
         opcode: "noop",
@@ -799,12 +829,18 @@ pub fn enum_values(kind: &str) -> &'static [&'static str] {
 }
 
 pub fn read(tokens: &[String]) -> LStatement {
-    read_builtin(tokens).unwrap_or_else(LStatement::invalid)
+    read_builtin(tokens)
+        .or_else(|| read_extension(tokens))
+        .unwrap_or_else(LStatement::invalid)
 }
 
 pub(super) fn read_builtin(tokens: &[String]) -> Option<LStatement> {
     let spec = STATEMENTS.iter().find(|spec| spec.opcode == tokens[0])?;
     Some(read_fields(spec, tokens))
+}
+
+pub(super) fn read_extension(tokens: &[String]) -> Option<LStatement> {
+    Some(read_fields(extension(&tokens[0])?.spec, tokens))
 }
 
 fn read_fields(spec: &StatementSpec, tokens: &[String]) -> LStatement {

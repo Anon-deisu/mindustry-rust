@@ -69,7 +69,7 @@ impl<'a> MusicSelection<'a> {
         )
     }
 
-    fn from_parts(
+    pub(crate) fn from_parts(
         state: &'a mut GameState,
         world: &World,
         units: &UnitWorld,

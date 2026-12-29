@@ -703,7 +703,7 @@ impl AiContext<'_> {
         };
         candidates
             .into_iter()
-            .map(|id| &self.world.buildings[&id])
+            .map(|reference| reference.placed(&self.world.buildings))
             .filter(|building| {
                 let block = self.world.resolve_block(&building.block);
                 !active

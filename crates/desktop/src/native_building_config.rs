@@ -80,7 +80,6 @@ impl super::Application {
                         crate::native_log::error!("[Logic] {error}");
                     }
                     self.sync_native_modal_pause()?;
-                    self.refresh_logic_clipboard()?;
                 }
                 BuildingConfigCommand::OpenCanvas { building } => {
                     self.ui.canvas.show_world(
@@ -166,11 +165,6 @@ impl super::Application {
                 self.native.as_ref().unwrap().renderer.content_icons(),
             )?;
         }
-        Ok(())
-    }
-
-    pub(super) fn refresh_logic_clipboard(&mut self) -> Result<(), Box<dyn Error>> {
-        self.ui.logic_dialog.clipboard_available = self.clipboard_text()?.is_some();
         Ok(())
     }
 
@@ -278,6 +272,9 @@ impl super::Application {
                     &mut self.lights,
                     &lighting,
                 )?;
+            }
+            LogicDialogAction::EditShown => {
+                self.ui.logic_dialog.clipboard_available = self.clipboard_text()?.is_some();
             }
             LogicDialogAction::CopyClipboard(text) => self.copy_text(&text)?,
             LogicDialogAction::LoadClipboard => {

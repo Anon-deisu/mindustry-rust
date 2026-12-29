@@ -384,6 +384,9 @@ impl Ui {
         if self.full_text.visible() {
             self.full_text.prepare(self.scene_bounds(), &self.bundle, metrics, assets);
         }
+        if self.language.visible() {
+            self.language.prepare(self.scene_bounds(), &self.bundle, &self.styles, metrics, assets);
+        }
         if self.chat.shown {
             self.chat.prepare(&self.styles, assets);
         }
@@ -936,40 +939,20 @@ impl Ui {
         if let Some(actions) = self.input_overlay(&event) {
             return actions;
         }
-        {
-            let actions = match self.settings.input(event, metrics) {
-                Ok(actions) => actions,
-                Err(error) => {
-                    self.show_error_message(error.to_string());
-                    return Vec::new();
-                }
-            };
-            if actions.iter().any(|action| {
-                matches!(action, UiAction::SettingsChanged(change)
-                    if matches!(change.name.as_str(), "uiEdgePadding" | "macnotch"))
-            }) {
-                self.update_margins();
+        let actions = match self.settings.input(event, metrics) {
+            Ok(actions) => actions,
+            Err(error) => {
+                self.show_error_message(error.to_string());
+                return Vec::new();
             }
-            if actions.contains(&UiAction::SettingsCommand(
-                dialogs::settings_menu_dialog::SettingsCommand::Language,
-            )) {
-                let mut output = actions
-                    .into_iter()
-                    .filter(|action| {
-                        *action
-                            != UiAction::SettingsCommand(
-                                dialogs::settings_menu_dialog::SettingsCommand::Language,
-                            )
-                    })
-                    .collect::<Vec<_>>();
-                output.extend(
-                    self.language
-                        .show(&mut self.settings.settings, self.bundle.default_locale()),
-                );
-                return output;
-            }
-            return actions;
+        };
+        if actions.iter().any(|action| {
+            matches!(action, UiAction::SettingsChanged(change)
+                if matches!(change.name.as_str(), "uiEdgePadding" | "macnotch"))
+        }) {
+            self.update_margins();
         }
+        actions
     }
     pub fn input_message(
         &mut self,
@@ -1151,6 +1134,7 @@ impl Ui {
         self.editor.resize(width, height, scale);
         self.editor_maps.resize(width, height, scale);
         self.wave_info.resize(width, height, scale);
+        self.logic_dialog.mobile = self.menu.platform.mobile;
         self.logic_dialog.resize(width, height, scale);
         self.effects.resize(width, height, scale);
         self.planet_dialog.mobile = self.menu.platform.mobile;
@@ -2276,8 +2260,8 @@ impl Ui {
             self.settings
                 .draw(list, &self.bundle, &self.styles, metrics, assets);
         }
-        if self.language.shown {
-            self.language.draw(list, &self.bundle, &self.styles);
+        if self.language.visible() {
+            self.language.draw(list, &self.bundle, &self.styles, metrics, assets);
         }
         if self.discord.shown {
             self.discord.draw(list, &self.bundle, &self.styles, metrics, assets);

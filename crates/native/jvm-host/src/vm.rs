@@ -230,6 +230,70 @@ pub fn bind_android(env: &mut JNIEnv, activity: &JObject) -> JniResult<()> {
     Ok(())
 }
 
+// The platform defaults are available before the Java mod classes are loaded.
+#[cfg(target_os = "android")]
+fn android_frame<T>(f: impl FnOnce(&mut JNIEnv) -> JniResult<T>) -> io::Result<T> {
+    let vm = ART
+        .get()
+        .ok_or_else(|| io::Error::other("No Android Activity bound"))?;
+    frame(vm, f)
+}
+
+/// Android introduced Locale.Category.FORMAT in API 24; earlier releases have
+/// one default.
+#[cfg(target_os = "android")]
+pub fn android_locale(format: bool) -> io::Result<String> {
+    android_frame(|env| {
+        let locale = if format
+            && env
+                .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?
+                .i()?
+                >= 24
+        {
+            let category = env
+                .get_static_field(
+                    "java/util/Locale$Category",
+                    "FORMAT",
+                    "Ljava/util/Locale$Category;",
+                )?
+                .l()?;
+            env.call_static_method(
+                "java/util/Locale",
+                "getDefault",
+                "(Ljava/util/Locale$Category;)Ljava/util/Locale;",
+                &[(&category).into()],
+            )?
+        } else {
+            env.call_static_method("java/util/Locale", "getDefault", "()Ljava/util/Locale;", &[])?
+        }
+        .l()?;
+        let tag = env
+            .call_method(locale, "toLanguageTag", "()Ljava/lang/String;", &[])?
+            .l()?;
+        string(env, &tag.into())
+    })
+}
+
+/// Keep the ID and raw offset from the same java.util.TimeZone snapshot.
+#[cfg(target_os = "android")]
+pub fn android_time_zone() -> io::Result<(String, i32)> {
+    android_frame(|env| {
+        let zone = env
+            .call_static_method(
+                "java/util/TimeZone",
+                "getDefault",
+                "()Ljava/util/TimeZone;",
+                &[],
+            )?
+            .l()?;
+        let id = env
+            .call_method(&zone, "getID", "()Ljava/lang/String;", &[])?
+            .l()?;
+        let offset_millis = env.call_method(zone, "getRawOffset", "()I", &[])?.i()?;
+        Ok((string(env, &id.into())?, offset_millis))
+    })
+}
+
 #[cfg(target_os = "android")]
 pub fn activity<'env>(env: &JNIEnv<'env>) -> JniResult<JObject<'env>> {
     ACTIVITY.with_borrow(|slot| {

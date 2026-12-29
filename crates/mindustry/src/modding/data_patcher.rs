@@ -902,6 +902,7 @@ impl DataPatcher {
         if let Some(units) = context.units.as_deref() {
             context.registry.sync_internal_units(units);
         }
+        context.sync_java_content()?;
         Ok(report)
     }
 
@@ -1282,7 +1283,7 @@ impl DataPatcher {
                     field.nested(),
                     matches!(field, Field::Attributes(_)),
                     field.requirement_entry(),
-                    matches!(field, Field::TextureRegion(_))
+                    matches!(field, Field::TextureRegion(_) | Field::TextureRegions(_))
                         && path.last().is_some_and(|name| name.parse::<usize>().is_ok()),
                 ))
             })
@@ -1301,7 +1302,17 @@ impl DataPatcher {
         // `items.0.amount` is an ItemStack field and must not replace its array.
         // This record precedes recursive mutation of an existing entry object.
         if requirement_entry || region_entry {
-            let parent_path = path[..path.len() - 1].to_vec();
+            // A texture matrix owns rows as well as individual frame slots.
+            // Keep the original top-level array even across later row changes.
+            let indices = if region_entry {
+                path.iter()
+                    .rev()
+                    .take_while(|name| name.parse::<usize>().is_ok())
+                    .count()
+            } else {
+                1
+            };
+            let parent_path = path[..path.len() - indices].to_vec();
             if !self
                 .recorded
                 .contains(&(receiver.clone(), parent_path.clone()))
@@ -1404,13 +1415,21 @@ impl DataPatcher {
                     previous,
                 });
             }
-            if matches!(field, Field::TextureRegion(_) | Field::TextureRegions(_)) {
-                if matches!(field, Field::TextureRegions(_))
-                    && !headless && !append && matches!(value, Jval::Null)
+            if matches!(
+                field,
+                Field::TextureRegion(_) | Field::TextureRegions(_) | Field::TextureRegionRows(_)
+            ) {
+                if matches!(field, Field::TextureRegions(_) | Field::TextureRegionRows(_))
+                    && !region_entry
+                    && !headless
+                    && !append
+                    && matches!(value, Jval::Null)
                 {
                     return Err(format!("Field '{}' cannot be null.", path.last().unwrap()));
                 }
-                field.read_regions(value, registry, append, |warning| report.warnings.push(warning))?;
+                field.read_regions(value, registry, append, |warning| {
+                    report.warnings.push(warning)
+                })?;
                 return Ok(None);
             }
             if matches!(field, Field::Abilities(_) | Field::Ability(_)) {
@@ -1690,8 +1709,9 @@ impl DataPatcher {
                     weather.discard_ref(context.world, &reference.0);
                 }
             }
-            weather.definitions.truncate(start);
+            weather.retire_definitions(start);
         }
+        context.sync_java_content()?;
         Ok(())
     }
 }

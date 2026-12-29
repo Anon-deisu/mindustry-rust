@@ -252,6 +252,14 @@ impl Bundle {
             .or_else(|| self.parent.as_deref().and_then(|parent| parent.get(key)))
     }
 
+    /// I18NBundle.get(key) marks a missing key only after searching every parent.
+    pub fn get_or_missing(&self, key: &str) -> Cow<'_, str> {
+        match self.get(key) {
+            Some(text) => Cow::Borrowed(text),
+            None => Cow::Owned(format!("???{key}???")),
+        }
+    }
+
     /// Arc Label.setText resolves both prefixes and keeps unregistered labels verbatim.
     pub fn resolve<'a>(&'a self, text: &'a str) -> &'a str {
         text.strip_prefix(['@', '$'])
@@ -260,16 +268,7 @@ impl Bundle {
     }
 
     pub fn format(&self, key: &str, arguments: &[&str]) -> String {
-        // Arc I18NBundle.format calls get(key), not getNotNull(key).
-        let missing;
-        let pattern = match self.get(key) {
-            Some(pattern) => pattern,
-            None => {
-                missing = format!("???{key}???");
-                &missing
-            }
-        };
-        self.format_string(pattern, arguments).unwrap()
+        self.format_string(&self.get_or_missing(key), arguments).unwrap()
     }
     /// Both format(key) and formatString use the receiving bundle's formatter,
     /// even when get(key) found the pattern in a parent.

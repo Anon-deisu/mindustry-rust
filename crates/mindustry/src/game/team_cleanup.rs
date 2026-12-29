@@ -154,7 +154,7 @@ pub fn destroy_to_derelict(
     frame: &mut UnitFrameContext<'_, '_>,
     team: TeamId,
 ) -> io::Result<()> {
-    let buildings = world.block_indexer.team_buildings(world, team);
+    let buildings = world.block_indexer.team_buildings(team);
     frame
         .state
         .teams

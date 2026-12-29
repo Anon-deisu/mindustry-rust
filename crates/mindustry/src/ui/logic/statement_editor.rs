@@ -4,9 +4,9 @@
 // Source: core/src/mindustry/graphics/Layer.java
 use crate::{
     arc::graphics::Color,
-    graphics::{Layer, Pal},
+    graphics::Layer,
     logic::{
-        ConditionOp, GlobalVars, LAccess, LMarkerControl, LStatement, LUnitControl, LogicOp,
+        ConditionOp, GlobalVars, LAccess, LCategory, LMarkerControl, LStatement, LUnitControl, LogicOp,
         l_statements::{self, StatementSpec},
     },
     ui::Bundle,
@@ -114,6 +114,7 @@ pub fn spec(opcode: &str) -> &'static StatementSpec {
     l_statements::STATEMENTS
         .iter()
         .find(|s| s.opcode == opcode)
+        .or_else(|| l_statements::extension(opcode).map(|s| s.spec))
         .unwrap()
 }
 
@@ -181,7 +182,7 @@ pub fn type_name(opcode: &str) -> &'static str {
         "setmarker" => "SetMarker",
         "makemarker" => "MakeMarker",
         "localeprint" => "LocalePrint",
-        _ => unreachable!(),
+        _ => l_statements::extension(opcode).unwrap().type_name,
     }
 }
 
@@ -202,29 +203,24 @@ pub fn localized_name(opcode: &str, bundle: &Bundle, localized: bool) -> String 
     text
 }
 
-pub fn category(opcode: &str) -> &'static str {
+pub fn category(opcode: &str) -> i32 {
     match opcode {
-        "noop" => "unknown",
-        "read" | "write" | "draw" | "print" | "printchar" | "format" => "io",
-        "drawflush" | "printflush" | "getlink" | "control" | "radar" | "sensor" => "block",
-        "set" | "op" | "select" | "lookup" | "packcolor" | "unpackcolor" => "operation",
-        "wait" | "stop" | "end" | "jump" | "setrate" => "control",
-        "ubind" | "ucontrol" | "uradar" | "ulocate" => "unit",
-        _ => "world",
+        "noop" => LCategory::UNKNOWN,
+        "read" | "write" | "draw" | "print" | "printchar" | "format" => LCategory::IO,
+        "drawflush" | "printflush" | "getlink" | "control" | "radar" | "sensor" => LCategory::BLOCK,
+        "set" | "op" | "select" | "lookup" | "packcolor" | "unpackcolor" => LCategory::OPERATION,
+        "wait" | "stop" | "end" | "jump" | "setrate" => LCategory::CONTROL,
+        "ubind" | "ucontrol" | "uradar" | "ulocate" => LCategory::UNIT,
+        "query" | "getblock" | "setblock" | "spawn" | "bullet" | "status" | "weathersense"
+        | "weatherset" | "spawnwave" | "setrule" | "message" | "cutscene" | "effect"
+        | "explosion" | "fetch" | "sync" | "clientdata" | "getflag" | "setflag" | "setprop"
+        | "playsound" | "playmusic" | "setmarker" | "makemarker" | "localeprint" => LCategory::WORLD,
+        _ => l_statements::extension(opcode).unwrap().category,
     }
 }
 
 pub fn color(opcode: &str) -> Color {
-    match category(opcode) {
-        "unknown" => Pal::DARKISH_GRAY,
-        "io" => Pal::LOGIC_IO,
-        "block" => Pal::LOGIC_BLOCKS,
-        "operation" => Pal::LOGIC_OPERATIONS,
-        "control" => Pal::LOGIC_CONTROL,
-        "unit" => Pal::LOGIC_UNITS,
-        "world" => Pal::LOGIC_WORLD,
-        _ => unreachable!(),
-    }
+    LCategory::color(category(opcode))
 }
 
 pub fn available(
@@ -235,13 +231,18 @@ pub fn available(
     localized: bool,
 ) -> Vec<&'static StatementSpec> {
     let search = search.to_lowercase();
+    let extensions = l_statements::extensions()
+        .into_iter()
+        .filter(|s| !s.hidden && !(privileged && s.non_privileged))
+        .map(|s| s.spec);
     l_statements::STATEMENTS
         .iter()
+        .chain(extensions)
         .filter(|s| {
             s.opcode != "noop"
                 && s.opcode != "clientdata"
                 && (!s.privileged || privileged)
-                && (privileged || unit_control || category(s.opcode) != "unit")
+                && (privileged || unit_control || category(s.opcode) != LCategory::UNIT)
                 && (search.is_empty()
                     || type_name(s.opcode).to_lowercase().contains(&search)
                     || localized_name(s.opcode, bundle, localized)

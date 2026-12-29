@@ -157,6 +157,7 @@ impl Application {
         let mut host = GameHost::new(
             &mut self.logic,
             &self.content,
+            &mut self.planets.all,
             &mut self.ui.settings.settings,
             &self.ui.bundle,
             Some(&mut self.net),

@@ -19,11 +19,12 @@ pub enum FieldValue {
     Float(f32),
     Text(String),
     Color([f32; 4]),
+    Null(&'static str),
     Status(i16),
     Reference(i16),
     References(Vec<i16>),
     Stacks(Vec<(i16, i32)>),
-    Link(i32, i16),
+    Link(i32, Option<i16>),
     Sequence(i32, Vec<i16>),
     Symbol(&'static str, &'static str),
     Constructor(i32),
@@ -74,7 +75,8 @@ pub(crate) fn load(
         "loadContent",
         "(Lmindustry/mod/Mod;Ljava/lang/String;)V",
         &[object.into(), (&java_prefix).into()],
-    )?.v()
+    )?
+    .v()
 }
 
 impl Drop for Scope {
@@ -114,7 +116,11 @@ pub(crate) fn declare(env: &mut JNIEnv<'_>, object: &JObject<'_>) -> Result<i32>
     let entry = CURRENT.with_borrow(|current| {
         let context = current.as_ref()?;
         let id = context.counts[kind as usize] as i16;
-        Some((id, format!("{}{raw}", context.prefix), context.catalog.clone()))
+        Some((
+            id,
+            format!("{}{raw}", context.prefix),
+            context.catalog.clone(),
+        ))
     });
     let Some((id, name, catalog)) = entry else {
         env.throw_new(
@@ -136,7 +142,8 @@ pub(crate) fn declare(env: &mut JNIEnv<'_>, object: &JObject<'_>) -> Result<i32>
         "declare",
         "(ILjava/lang/String;Lmindustry/ctype/MappableContent;)V",
         &[kind.into(), (&name).into(), object.into()],
-    )?.v()?;
+    )?
+    .v()?;
     CURRENT.with_borrow_mut(|current| {
         current.as_mut().unwrap().counts[kind as usize] += 1;
     });

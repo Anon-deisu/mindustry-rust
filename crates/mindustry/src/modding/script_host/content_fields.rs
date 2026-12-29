@@ -3,7 +3,7 @@
 // Source: core/src/mindustry/world/Block.java
 // Source: core/src/mindustry/entities/bullet/BulletType.java
 //! The same typed fields as ContentParser, resolved anew on every access.
-//! JS wrappers keep the original Block reference and a path, never a borrow
+//! JS wrappers keep the original content reference and a path, never a borrow
 //! into an engine Vec, a detached clone of a weapon, or a copied color.
 use super::{
     GameHost, HostError, HostHandle, HostReference, HostValue, bool_value, number_value, renderer,
@@ -16,10 +16,44 @@ use crate::{
     entities::effect::EffectSystem,
     modding::{
         patch_blocks,
+        patch_campaign::CampaignField,
         patch_fields::{Field, PatchObject, RequirementMember},
     },
+    type_::PlanetGeneratorKind,
 };
 use std::rc::Rc;
+
+// Planet.generator is a replaceable reference. Cache its JS proxy by the
+// actual generator, not "planet:id.generator", so aliases survive a patch.
+fn planet_generator(
+    generator: &PlanetGeneratorKind,
+    loadout: &Option<crate::game::SchematicHandle>,
+) -> Result<HostValue, String> {
+    let (class, id) = match generator {
+        PlanetGeneratorKind::Erekir(g) => ("ErekirPlanetGenerator", Rc::as_ptr(g) as usize),
+        PlanetGeneratorKind::Serpulo(g) => ("SerpuloPlanetGenerator", Rc::as_ptr(g) as usize),
+        PlanetGeneratorKind::Tantros(g) => ("TantrosPlanetGenerator", Rc::as_ptr(g) as usize),
+        PlanetGeneratorKind::Asteroid { .. } => {
+            return Err("No JavaScript binding for AsteroidGenerator".into());
+        }
+    };
+    Ok(HostHandle::new(
+        format!("mindustry.maps.planet.{class}"),
+        format!("planet-generator:{id}"),
+    )
+    .retaining(HostReference::PlanetGenerator(generator.clone(), loadout.clone())))
+}
+
+fn region_array(regions: &crate::graphics::draw::TextureRegionArray) -> HostValue {
+    regions.as_ref().map_or(HostValue::Null, |regions| {
+        HostValue::Array(
+            regions
+                .iter()
+                .map(|region| region.clone().map_or(HostValue::Null, renderer::region_handle))
+                .collect(),
+        )
+    })
+}
 
 #[derive(Clone, Debug)]
 pub(super) struct Member {
@@ -80,7 +114,6 @@ impl Member {
         host: &mut GameHost<'_>,
         action: impl FnOnce(Field<'_>, &EffectSystem) -> Result<R, String>,
     ) -> Result<R, HostError> {
-        let (kind, id) = GameHost::parse_content(&self.owner)?;
         let name = self.path[0].as_str();
         let registry = host.registry;
         let logic = &mut *host.logic;
@@ -91,6 +124,13 @@ impl Member {
             }
             action(value, effects)
         };
+        if let Some(HostReference::PlanetGenerator(generator, _)) = &self.owner.reference {
+            // Clone only the Rc handle. Its typed fields are projected RefMut
+            // guards into the retained instance, just as for PatchAsset.
+            let mut handle = generator.clone();
+            return handle.field(name).and_then(field).map_err(HostError::new);
+        }
+        let (kind, id) = GameHost::parse_content(&self.owner)?;
         let index = id as usize;
         let world = &mut logic.world;
         if kind == ContentType::Block {
@@ -132,7 +172,14 @@ impl Member {
                 liquid
             }
             ContentType::Status => &mut logic.units.status_effects[index],
-            ContentType::Weather => &mut logic.weather.definitions[index],
+            ContentType::Planet => &mut host.planets[index],
+            ContentType::Weather => {
+                let weather = logic.weather.resolve_definition_mut(self.owner.resource()?);
+                if name == "removed" {
+                    return field(Field::Bool(&mut weather.removed)).map_err(HostError::new);
+                }
+                weather
+            }
             ContentType::Unit => logic
                 .units
                 .canonical_unit_type_mut(id)
@@ -157,6 +204,12 @@ impl Member {
         use HostValue::{Array, Bool, Null, Number};
         Ok(Read::Value(match field {
             Field::I32(n) => Number((*n).into()),
+            Field::Campaign(CampaignField::Generator(None, _)) => Null,
+            Field::Campaign(CampaignField::Generator(Some(generator), loadout)) => {
+                planet_generator(generator, loadout)?
+            }
+            Field::Campaign(CampaignField::GeneratorSeed(n)) => Number((*n).into()),
+            Field::Campaign(CampaignField::GeneratorHeight(n)) => Number((*n).into()),
             Field::F32(n) => Number((*n).into()),
             Field::F32Cell(n) => Number(n.get().into()),
             Field::F64(n) => Number(*n),
@@ -165,6 +218,11 @@ impl Member {
             Field::Bool(value) => Bool(*value),
             Field::Text(text) => HostValue::String(text.clone()),
             Field::OptionalText(text) => text.clone().map_or(Null, HostValue::String),
+            Field::TextureRegion(region) => region.clone().map_or(Null, renderer::region_handle),
+            Field::TextureRegions(regions) => region_array(regions),
+            Field::TextureRegionRows(rows) => rows.as_ref().map_or(Null, |rows| {
+                Array(rows.iter().map(region_array).collect())
+            }),
             Field::SoundName(name) => super::audio::content_sound(audio, name)?,
             Field::SoundChoices(choices, Some(name)) if choices.is_empty() => {
                 super::audio::content_sound(audio, name)?
@@ -276,11 +334,50 @@ impl Member {
         self.child(name).get(host)
     }
     pub(super) fn set(&self, host: &mut GameHost<'_>, value: HostValue) -> Result<(), HostError> {
+        self.assign(host, &[], value)
+    }
+
+    pub(super) fn set_region_slot(
+        host: &mut GameHost<'_>,
+        owner: &HostHandle,
+        args: &[HostValue],
+    ) -> Result<HostValue, HostError> {
+        let [HostValue::String(name), indices @ .., value] = args else {
+            return Err(HostError::new("Expected a TextureRegion array field and index"));
+        };
+        Self::root(owner, name).assign(host, indices, value.clone())?;
+        Ok(HostValue::Undefined)
+    }
+
+    fn assign(
+        &self,
+        host: &mut GameHost<'_>,
+        indices: &[HostValue],
+        value: HostValue,
+    ) -> Result<(), HostError> {
         let value = host.resolve_color_arg(value)?;
         let audio = host.event_hub.audio.get().cloned();
-        self.with(host, |field, effects| {
-            write_field(field, value, effects, audio.as_ref()).map_err(|e| e.to_string())
-        })
+        let registry = host.registry;
+        let region = self.with(host, |mut field, effects| {
+            for index in indices {
+                let HostValue::Number(index) = index else {
+                    return Err("Expected TextureRegion array index".into());
+                };
+                if !matches!(field, Field::TextureRegions(_) | Field::TextureRegionRows(_)) {
+                    return Err("Expected TextureRegion array".into());
+                }
+                field = field.child(&index.to_string(), registry)?;
+            }
+            let region = matches!(
+                field, Field::TextureRegion(_) | Field::TextureRegions(_) | Field::TextureRegionRows(_)
+            );
+            write_field(field, value, effects, audio.as_ref()).map_err(|e| e.to_string())?;
+            Ok(region)
+        })?;
+        if region && matches!(self.owner.reference, Some(HostReference::Block(_))) {
+            host.logic.world.cache_layers.invalidate();
+        }
+        Ok(())
     }
     pub(super) fn set_child(
         &self,
@@ -410,6 +507,25 @@ fn content_id(value: HostValue, kind: ContentType) -> Result<ContentId, HostErro
     Err(HostError::new(format!("Expected {kind}")))
 }
 
+fn texture_region(value: HostValue) -> Result<Option<crate::graphics::TextureRegion>, HostError> {
+    match value {
+        HostValue::Null => Ok(None),
+        HostValue::Object(HostHandle {
+            reference: Some(HostReference::Drawing(renderer::DrawObject::Region(region))),
+            ..
+        }) => Ok(Some(region)),
+        _ => Err(HostError::new("Expected TextureRegion or null")),
+    }
+}
+
+fn texture_regions(value: HostValue) -> Result<crate::graphics::draw::TextureRegionArray, HostError> {
+    match value {
+        HostValue::Null => Ok(None),
+        HostValue::Array(entries) => entries.into_iter().map(texture_region).collect::<Result<Vec<_>, _>>().map(Some),
+        _ => Err(HostError::new("Expected TextureRegion[] or null")),
+    }
+}
+
 fn write_field(
     field: Field<'_>,
     value: HostValue,
@@ -421,11 +537,33 @@ fn write_field(
         Field::F32Cell(n) => n.set(number_value(value)? as f32),
         Field::F64(n) => *n = number_value(value)?,
         Field::I32(n) => *n = number_value(value)? as i32,
+        Field::Campaign(CampaignField::GeneratorSeed(mut n)) => *n = number_value(value)? as i32,
+        Field::Campaign(CampaignField::GeneratorHeight(mut n)) => *n = number_value(value)? as f32,
+        Field::Campaign(CampaignField::Generator(slot, loadout)) => {
+            (*slot, *loadout) = match value {
+                HostValue::Null => (None, None),
+                HostValue::Object(HostHandle {
+                    reference: Some(HostReference::PlanetGenerator(generator, schematic)),
+                    ..
+                }) => (Some(generator), schematic),
+                _ => return Err(HostError::new("Expected a PlanetGenerator or null")),
+            };
+        }
         Field::PackedInt(n) => *n = number_value(value)? as i64 as u32,
         Field::Usize(n) => *n = number_value(value)? as usize,
         Field::Bool(b) => *b = bool_value(value)?,
         Field::Text(t) => *t = string_value(value)?,
         Field::OptionalText(t) => *t = renderer::nullable_string(value)?,
+        Field::TextureRegion(region) => *region = texture_region(value)?,
+        Field::TextureRegions(regions) => *regions = texture_regions(value)?,
+        Field::TextureRegionRows(rows) => {
+            *rows = match value {
+                HostValue::Null => None,
+                HostValue::Array(entries) => Some(entries.into_iter().map(texture_regions)
+                    .collect::<Result<Vec<_>, _>>()?),
+                _ => return Err(HostError::new("Expected TextureRegion[][] or null")),
+            };
+        }
         Field::SoundName(name) => *name = super::audio::content_name(audio, &value)?,
         Field::SoundChoices(choices, scalar) => {
             let name = super::audio::content_name(audio, &value)?;

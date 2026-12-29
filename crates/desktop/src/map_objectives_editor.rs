@@ -68,7 +68,6 @@ impl Application {
                     crate::native_log::error!("[LogicDialog] {error}");
                 }
                 self.ui.logic_dialog.in_editor = true;
-                self.refresh_logic_clipboard()?;
             }
             MapObjectivesCommand::Text(_) => {
                 unreachable!("native text commands route through the field dispatcher")

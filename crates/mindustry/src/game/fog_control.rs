@@ -183,8 +183,8 @@ impl FogControl {
         }
         let building = context.building(build);
         let team = building.team;
-        let players = context.state.teams.get(team).map_or(0, |data| data.players.len());
-        if Team::get(i32::from(team)).is_only_ai(rules, context.state.is_campaign(), players)
+        if (Team::get(i32::from(team)).is_ai(rules, context.state.is_campaign())
+            && context.state.teams.data(team).players.is_empty())
             || !context.world.resolve_block(&tile.block).flags.contains(&BlockFlag::HasFogRadius)
         {
             return;
@@ -242,7 +242,7 @@ impl FogControl {
                 .flags
                 .contains(&BlockFlag::HasFogRadius)
             {
-                let event = building_event(world, id, combat, rules);
+                let event = building_event(world, building, combat, rules);
                 self.ensure_team(event.team());
                 self.static_events.push(event);
                 events.push(event);
@@ -502,7 +502,7 @@ impl FogControl {
         }
         let mut dynamic = Vec::new();
         for &team in &state.teams.present {
-            let team_data = state.teams.get(team).unwrap();
+            let team_data = state.teams.data(team);
             if Team::get(i32::from(team)).is_only_ai(rules, campaign, team_data.players.len()) {
                 continue;
             }
@@ -537,7 +537,10 @@ impl FogControl {
                         .block_indexer
                         .flagged(team, BlockFlag::HasFogRadius)
                         .iter()
-                        .map(|&id| building_event(world, id, combat, rules)),
+                        .map(|reference| {
+                            let building = world.resolve_building_ref(units, reference, None);
+                            building_event(world, building, combat, rules)
+                        }),
                 );
                 dynamic.extend(unit_events);
             }
@@ -676,15 +679,14 @@ impl FogControl {
 
 fn building_event(
     world: &crate::core::World,
-    id: crate::EntityId,
+    building: &crate::world::Building,
     combat: &CombatWorld,
     rules: &Rules,
 ) -> FogEvent {
-    let building = &world.buildings[&id];
     FogEvent::new(
         building.tile_x(),
         building.tile_y(),
-        crate::arc::math::Mathf::round(world.fog_radius(id, combat, rules)),
+        crate::arc::math::Mathf::round(world.building_fog_radius(building, combat, rules)),
         building.team,
     )
 }

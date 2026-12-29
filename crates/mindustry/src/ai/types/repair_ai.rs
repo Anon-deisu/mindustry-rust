@@ -39,8 +39,7 @@ impl RepairAI {
             self.damaged_target = context
                 .world
                 .block_indexer
-                .find_damaged(context.world, unit.team, unit.x, unit.y)
-                .map(|id| context.world.buildings[&id].object_ref());
+                .find_damaged(context.world, context.units, unit.team, unit.x, unit.y, Some(unit));
             if self.damaged_target.as_ref().is_some_and(|reference| {
                 let building = context.world.resolve_building_ref_with_detached(
                     context.units,

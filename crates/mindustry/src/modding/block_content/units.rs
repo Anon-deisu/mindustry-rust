@@ -141,11 +141,7 @@ pub(super) fn read_field(
     if let Some(handle) = world.defense.blocks.get(&id) {
         // The shared DefenseBlock field reader handles the repair parameters.
         return match (&*handle.borrow(), name) {
-            (DefenseBlock::RepairTower(_), "glow")
-            | (
-                DefenseBlock::RepairTurret(_),
-                "baseRegion" | "laser" | "laserEnd" | "laserTop" | "laserTopEnd",
-            ) => Err(region_error(name)),
+            (DefenseBlock::RepairTower(_), "glow") => Err(region_error(name)),
             _ => Ok(false),
         };
     }

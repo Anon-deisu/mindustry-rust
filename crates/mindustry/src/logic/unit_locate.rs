@@ -107,7 +107,7 @@ impl UnitLocateInstruction {
                     let mut closest = None;
                     let mut distance = 0.0;
                     for candidate in candidates {
-                        let building = &world.buildings[&candidate];
+                        let building = world.resolve_building_ref(units, &candidate, None);
                         let value = Mathf::dst2(x, y, building.x, building.y);
                         if closest.is_none() || value < distance {
                             closest = Some(building.tile);
@@ -133,8 +133,8 @@ impl UnitLocateInstruction {
                     building_result = true;
                     world
                         .block_indexer
-                        .find_damaged(world, team, x, y)
-                        .map(|id| world.buildings[&id].tile)
+                        .find_damaged(world, units, team, x, y, None)
+                        .map(|reference| reference.pos())
                 }
             };
             let tile = result.map(|position| world.tile_at(position).unwrap());

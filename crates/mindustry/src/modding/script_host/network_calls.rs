@@ -104,13 +104,25 @@ impl GameHost<'_> {
         let server = self.net_server.as_deref_mut().unwrap();
         let net = self.net.as_deref_mut().unwrap();
         match (name, args) {
-            ("votesRequired", []) => return Ok(Number(ClientCommands::votes_required(self.logic).into())),
-            ("isWaitingForPlayers", []) => return Ok(Bool(NetServer::is_waiting_for_players(self.logic))),
+            ("votesRequired", []) => {
+                return Ok(Number(ClientCommands::votes_required_parts(&self.logic.players).into()));
+            }
+            ("isWaitingForPlayers", []) => {
+                return Ok(Bool(NetServer::is_waiting_for_players_parts(
+                    &mut self.logic.state,
+                    &self.logic.players,
+                )));
+            }
             ("fixName", [String(name)]) => return Ok(String(fix_name(name))),
             ("checkColor", [String(text)]) => return Ok(String(check_color(text))),
             ("kickAll", [Object(reason)]) => server.kick_all(net, reason_arg(reason)?),
             ("assignTeam", [Object(player)]) => {
-                let team = server.assign_team(self.logic, player.player()?).map_err(io_error)?;
+                let team = server.assign_team_group_parts(
+                    &mut self.logic.world,
+                    &mut self.logic.state,
+                    &mut self.logic.players,
+                    player.player()?,
+                ).map_err(io_error)?;
                 return Ok(Self::team_value(team));
             }
             ("assignTeam", [Object(player), Array(players)]) => {
@@ -118,8 +130,13 @@ impl GameHost<'_> {
                     Object(object) => object.player().cloned(),
                     _ => Err(HostError::new("Expected Player")),
                 }).collect::<Result<Vec<_>, _>>()?;
-                let team = server.assign_team_with_handles(self.logic, player.player()?, &players)
-                    .map_err(io_error)?;
+                let team = server.assign_team_with_handles_parts(
+                    &mut self.logic.world,
+                    &mut self.logic.state,
+                    &mut self.logic.players,
+                    player.player()?,
+                    &players,
+                ).map_err(io_error)?;
                 return Ok(Self::team_value(team));
             }
             ("buildHealthUpdate", [Object(build)]) => {
@@ -127,7 +144,13 @@ impl GameHost<'_> {
                 server.build_health_update(build);
                 return Ok(Undefined);
             }
-            ("writeBlockSnapshots", []) => server.write_block_snapshots(net, self.logic, self.registry),
+            ("writeBlockSnapshots", []) => server.write_block_snapshots_parts(
+                net,
+                &self.logic.world,
+                &self.logic.units,
+                &self.logic.state,
+                self.registry,
+            ),
             ("sendTexture", [String(name), Array(png)]) => {
                 server.send_texture_all(net, name, &super::packets::bytes(png)?)
             }

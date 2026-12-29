@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Actor {
-    Category(&'static str),
+    Category(i32),
     Add(&'static str),
     Parameter(StatementId, usize),
     Choice(StatementId, usize, usize),
@@ -66,14 +66,14 @@ impl LogicTooltips {
 
     pub fn category(
         &mut self,
-        category: &'static str,
+        category: &crate::logic::LCategory,
         bounds: Bounds,
         clip: Bounds,
         bundle: &Bundle,
         styles: &Styles,
     ) {
-        if let Some(text) = bundle.get(&format!("lcategory.{category}.description")) {
-            self.add(Actor::Category(category), text, bounds, clip, styles);
+        if let Some(text) = category.description(bundle) {
+            self.add(Actor::Category(category.id), text, bounds, clip, styles);
         }
     }
 

@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/entities/comp/PlayerComp.java
+// Source: core/src/mindustry/entities/comp/SyncComp.java
 // Source: core/src/mindustry/entities/EntityGroup.java
 // Source: annotations/src/main/java/mindustry/annotations/entity/EntityProcess.java
 use std::collections::BTreeMap;
@@ -6,7 +7,7 @@ use std::collections::BTreeMap;
 use crate::{
     EntityId,
     ai::types::command_ai::CommandError,
-    core::World,
+    core::{World, runtime_context::UnitFrameContext},
     entities::{
         UnitWorld,
         comp::player_comp::Player,
@@ -78,6 +79,9 @@ impl PlayerGroup {
     }
     fn remove(&self, handle: &EntityHandle) {
         self.group.remove(&SyncEntity::Player(handle.clone()));
+    }
+    pub(crate) fn group_cursor(&self) -> super::entity_group::GroupCursor {
+        self.group.group_cursor()
     }
     pub(crate) fn begin_update(&self) {
         self.group.begin_update();
@@ -226,42 +230,56 @@ impl PlayerWorld {
         rules: &Rules,
     ) -> Result<(), PlayerUpdateError> {
         let handle = self.players[&id].reference.clone();
-        self.remove_handle(&handle, world, units, rules)
+        if self.begin_remove(&handle) {
+            self.resolve_handle_mut(&handle)
+                .removed(world, units, rules)
+                .map_err(|error| PlayerUpdateError { player: id, error })?;
+        }
+        Ok(())
     }
-    pub fn remove_handle(
-        &mut self,
-        handle: &EntityHandle,
-        world: &mut World,
-        units: &mut UnitWorld,
-        rules: &Rules,
-    ) -> Result<(), PlayerUpdateError> {
+
+    fn begin_remove(&mut self, handle: &EntityHandle) -> bool {
         if !self.resolve_handle(handle).added {
-            return Ok(());
+            return false;
         }
         self.player_group.remove(handle);
-        self.sync_entities
-            .remove(&SyncEntity::Player(handle.clone()));
-        self.draw_entities
-            .remove(&DrawEntity::Player(handle.clone()));
-        let player = self.resolve_handle_mut(handle);
-        let id = player.id;
-        player.added = false;
-        player
-            .removed(world, units, rules)
-            .map_err(|error| PlayerUpdateError { player: id, error })?;
+        self.sync_entities.remove(&SyncEntity::Player(handle.clone()));
+        self.draw_entities.remove(&DrawEntity::Player(handle.clone()));
+        self.resolve_handle_mut(handle).added = false;
+        true
+    }
+
+    pub fn remove_in_frame(
+        world: &mut World,
+        units: &mut UnitWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        handle: &EntityHandle,
+    ) -> std::io::Result<()> {
+        if !frame.players.begin_remove(handle) {
+            return Ok(());
+        }
+        // PlayerComp.clearUnit fires UnitChangeEvent before forgetting the
+        // last snapshot and transition history. Listeners see added == false.
+        if frame.players.resolve_handle(handle).unit.is_some() {
+            frame.set_player_unit(world, units, handle, None)?;
+        }
+        frame.players.resolve_handle_mut(handle).finish_remove();
+        if frame.services.net.client() {
+            frame.services.net_client.as_deref_mut().unwrap().add_removed_entity(handle.id());
+        }
         Ok(())
     }
 
     pub fn clear(
-        &mut self,
         world: &mut World,
         units: &mut UnitWorld,
-        rules: &Rules,
-    ) -> Result<(), PlayerUpdateError> {
-        for handle in self.player_group.handles() {
-            self.remove_handle(&handle, world, units, rules)?;
-        }
-        Ok(())
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
+        let group = frame.players.player_group.group.clone();
+        group.try_clear(|entity| {
+            let SyncEntity::Player(handle) = entity else { unreachable!() };
+            Self::remove_in_frame(world, units, frame, &handle)
+        })
     }
 
     /// Group iteration preserves Seq(false)'s swap-removal order, rather than

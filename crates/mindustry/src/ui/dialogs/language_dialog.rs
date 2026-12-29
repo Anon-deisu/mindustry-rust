@@ -1,13 +1,21 @@
 // Source: core/src/mindustry/ui/dialogs/LanguageDialog.java
-use super::settings_menu_dialog::{SettingsChange, SettingsScroll};
-use crate::ui::{
-    Bundle, Styles, UiAction, UiInput,
-    element::{Bounds, WHITE, rgba},
-    fonts::icon_code,
+use super::{
+    base_dialog::{BaseDialogLayout, DialogFade, draw_dialog_button},
+    network_widgets::DialogFrame,
+    settings_menu_dialog::SettingsChange,
 };
 use crate::{
-    arc::settings::{SettingValue, Settings},
+    arc::{
+        scene::ui::scroll_pane::ScrollPane,
+        settings::{SettingValue, Settings},
+    },
     graphics::draw::{DrawList, FontKind, align},
+    ui::{
+        Bundle, Styles, UiAction, UiInput,
+        element::{Bounds, TextMetrics, WHITE},
+        fonts::Cursor,
+        menu_builder::MenuAssetSource,
+    },
 };
 
 #[derive(Default)]
@@ -15,13 +23,14 @@ pub struct LanguageDialog {
     pub shown: bool,
     pub locales: Vec<String>,
     pub selected: String,
-    width: f32,
-    height: f32,
-    scale: f32,
-    pub(super) scroll: SettingsScroll,
-    pub(super) pointer: [f32; 2],
-    pressed: Option<usize>,
+    pub(super) frame: DialogFrame,
+    layout: BaseDialogLayout,
+    scene: Bounds,
+    table: Bounds,
+    scroll: ScrollPane,
+    fade: DialogFade,
 }
+
 impl LanguageDialog {
     pub fn new() -> Self {
         let mut result = Self::default();
@@ -39,7 +48,8 @@ impl LanguageDialog {
         locales.sort_by_key(|locale| Self::get_display_name(locale).to_lowercase());
         locales.push("router".into());
         self.locales = locales;
-        self.scroll = SettingsScroll::default();
+        self.scroll = ScrollPane::default();
+        self.scroll.set_scrolling_disabled(true, false);
     }
     fn locale_code(locale: &str) -> &str {
         match locale {
@@ -71,120 +81,147 @@ impl LanguageDialog {
             .cloned()
             .unwrap_or_else(|| "en".into())
     }
-    pub fn show(&mut self, settings: &mut Settings, system_locale: &str) -> Vec<UiAction> {
+    pub fn show(&mut self, settings: &mut Settings, default_locale: &str) {
         self.shown = true;
-        self.scroll.release();
-        self.pressed = None;
-        self.selected = settings
-            .get_string("locale")
-            .expect("Client locale default is registered")
-            .to_owned();
-        if self.selected == "default" {
-            self.selected = self.find_closest_locale(system_locale);
-            let value = SettingValue::String(self.selected.clone());
-            settings.put("locale", value.clone());
-            return vec![UiAction::SettingsChanged(SettingsChange {
-                name: "locale".into(),
-                value: Some(value),
-            })];
-        }
-        if let Some(locale) = self.exact_locale(&self.selected) {
-            self.selected = locale.clone();
-        }
-        Vec::new()
+        self.frame.pressed = None;
+        self.fade = DialogFade::Queued;
+        self.update_locale(settings, default_locale);
     }
+
+    // The toggle group reads getLocale() on each update. Resolving "default"
+    // writes only Core.settings, unlike a click which also changes player.locale.
+    fn update_locale(&mut self, settings: &mut Settings, default_locale: &str) {
+        let code = settings.get_string("locale").unwrap();
+        if code == "default" {
+            self.selected = self.find_closest_locale(default_locale);
+            settings.put("locale", SettingValue::String(self.selected.clone()));
+        } else if self.selected != code {
+            self.selected = Self::locale_code(code).to_owned();
+        }
+    }
+
+    pub fn hide(&mut self) {
+        self.shown = false;
+        self.frame.pressed = None;
+        self.scroll.cancel();
+        self.fade.hide();
+    }
+
+    pub(crate) fn visible(&self) -> bool {
+        self.fade.visible()
+    }
+
+    pub(super) fn act(&mut self, delta: f32, settings: &mut Settings, default_locale: &str) {
+        self.fade.act(delta);
+        if self.visible() {
+            self.scroll.act(delta);
+        }
+        if self.shown {
+            self.update_locale(settings, default_locale);
+        }
+    }
+
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
-        self.width = width;
-        self.height = height;
-        self.scale = scale;
-        self.scroll.resize(self.pane(), self.content_height());
+        self.frame.resize(width, height, scale);
+        self.scroll.cancel();
     }
-    fn content_height(&self) -> f32 {
-        self.locales.len() as f32 * 50.0 * self.scale
+
+    pub(crate) fn prepare(
+        &mut self,
+        scene: Bounds,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+    ) {
+        self.scene = scene;
+        let s = self.frame.scale;
+        let [left, right, top, bottom] = assets.drawable_padding("window-empty").map(|v| v * s);
+        let inner = Bounds::new(
+            scene.x + left,
+            scene.y + bottom,
+            scene.width - left - right,
+            scene.height - top - bottom,
+        );
+        let title = bundle.resolve("@settings.language");
+        let line = metrics.wrapped_height(title, FontKind::Default, s, f32::INFINITY);
+        self.layout = BaseDialogLayout::new(inner, Some(line), s);
+        let cont = self.layout.cont;
+        let content = [448.0 * s, self.locales.len() as f32 * 50.0 * s];
+        self.scroll.set_style(styles.get("defaultPane"), assets, s);
+        // cont.add(pane) centers its preferred size; it does not grow.
+        let available = Bounds::new(
+            cont.x + 3.0 * s, cont.y + 3.0 * s, cont.width - 6.0 * s, cont.height - 6.0 * s,
+        );
+        self.scroll.layout(available, content);
+        let [w, h] = self.scroll.preferred_size(content);
+        let w = w.min(available.width);
+        let h = h.min(available.height);
+        let pane = Bounds::new(
+            cont.x + (cont.width - w) / 2.0,
+            cont.y + (cont.height - h) / 2.0,
+            w,
+            h,
+        );
+        self.table = self.scroll.layout(pane, content);
     }
-    fn pane(&self) -> Bounds {
-        let available = self.height - 154.0 * self.scale;
-        let height = self.content_height().min(available);
-        let scrollbar = if height < self.content_height() {
-            SettingsScroll::WIDTH
-        } else {
-            0.0
-        };
-        let width = ((448.0 + scrollbar) * self.scale).min(self.width);
-        Bounds::new(
-            (self.width - width) / 2.0,
-            82.0 * self.scale + (available - height) / 2.0,
-            width,
-            height,
-        )
-    }
+
     fn button(&self, index: usize) -> Bounds {
-        let pane = self.pane();
-        let content = self.content_height();
-        let width = SettingsScroll::content_width(pane, content, self.scale);
+        let s = self.frame.scale;
         Bounds::new(
-            pane.x + 24.0 * self.scale,
-            pane.y + pane.height + self.scroll.offset(pane, content)
-                - (index + 1) as f32 * 50.0 * self.scale,
-            width - 48.0 * self.scale,
-            50.0 * self.scale,
+            self.table.x + (self.table.width - 400.0 * s) / 2.0,
+            self.table.y + self.table.height - (index + 1) as f32 * 50.0 * s,
+            400.0 * s,
+            50.0 * s,
         )
     }
-    fn back(&self) -> Bounds {
-        Bounds::new(
-            self.width / 2.0 - 105.0 * self.scale,
-            8.0 * self.scale,
-            210.0 * self.scale,
-            64.0 * self.scale,
-        )
-    }
+
     fn hit(&self) -> Option<usize> {
-        if self.back().contains(self.pointer[0], self.pointer[1]) {
+        let [x, y] = self.frame.pointer;
+        if self.layout.close.contains(x, y) {
             return Some(usize::MAX);
         }
-        if self.pane().contains(self.pointer[0], self.pointer[1]) {
-            return (0..self.locales.len()).find(|index| {
-                self.button(*index)
-                    .contains(self.pointer[0], self.pointer[1])
-            });
+        if self.scroll.area.contains(x, y) {
+            return (0..self.locales.len()).find(|index| self.button(*index).contains(x, y));
         }
         None
     }
+
     pub fn input(&mut self, input: UiInput, settings: &mut Settings) -> Vec<UiAction> {
-        let pane = self.pane();
-        let height = self.content_height();
         match input {
             UiInput::PointerMoved { x, y } => {
-                if self.scroll.drag(self.pointer, [x, y], pane, height, self.scale) {
-                    self.pressed = None;
+                self.frame.pointer = [x, y];
+                if self.scroll.drag(self.frame.pointer) {
+                    self.frame.pressed = None;
                 }
-                self.pointer = [x, y];
             }
-            UiInput::KeyEscape => self.shown = false,
-            UiInput::Scroll { amount } => self.scroll.wheel(amount, pane, height),
+            UiInput::KeyEscape => self.hide(),
+            UiInput::Scroll { amount } => self.scroll.wheel(0.0, amount),
             UiInput::PointerDown => {
-                self.pressed = if self.scroll.press(self.pointer, pane, height, self.scale) {
+                self.frame.pressed = if self.scroll.press(self.frame.pointer, true) {
                     None
                 } else {
                     self.hit()
                 };
             }
             UiInput::PointerUp => {
-                self.scroll.release();
-                let pressed = self.pressed.take();
-                if pressed == self.hit() {
-                    match pressed {
-                        Some(usize::MAX) => self.shown = false,
-                        Some(index) if self.selected != self.locales[index] => {
-                            self.selected = self.locales[index].clone();
-                            let value = SettingValue::String(self.selected.clone());
-                            settings.put("locale", value.clone());
-                            return vec![UiAction::SettingsChanged(SettingsChange {
-                                name: "locale".into(),
-                                value: Some(value),
-                            })];
-                        }
-                        _ => {}
+                if self.scroll.release(self.frame.pointer) {
+                    self.frame.pressed = None;
+                }
+                if let Some(index) = self.frame.pressed.take()
+                    && Some(index) == self.hit()
+                {
+                    if index == usize::MAX {
+                        self.hide();
+                    } else if self.selected != self.locales[index] {
+                        self.selected = self.locales[index].clone();
+                        let value = SettingValue::String(self.selected.clone());
+                        settings.put("locale", value.clone());
+                        crate::arc::util::log::info!("Setting locale: {}", self.selected);
+                        return vec![UiAction::SettingsChanged(SettingsChange {
+                            name: "locale".into(),
+                            value: Some(value),
+                        })];
                     }
                 }
             }
@@ -192,91 +229,55 @@ impl LanguageDialog {
         }
         Vec::new()
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
-        styles
-            .get("defaultDialog")
-            .drawable("stageBackground")
-            .unwrap()
-            .draw(
-                list,
-                Bounds::new(0.0, 0.0, self.width, self.height),
-                self.scale,
-                1.0,
-            );
-        list.color = rgba(0xffd37fff);
-        list.text(
-            bundle.resolve("@settings.language"),
-            [self.width / 2.0, self.height - 30.0 * self.scale],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
-        );
-        list.rect(
-            4.0 * self.scale,
-            self.height - 54.0 * self.scale,
-            self.width - 8.0 * self.scale,
-            3.0 * self.scale,
-        );
-        let pane = self.pane();
-        list.push_clip(pane.rect());
+
+    pub(crate) fn draw(
+        &self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+    ) {
+        let start = list.commands.len();
+        let f = &self.frame;
+        let s = f.scale;
+        let style = styles.get("defaultDialog");
+        let stage = Bounds::new(0.0, 0.0, f.width, f.height);
+        style.drawable("stageBackground").unwrap().draw(list, stage, s, 1.0);
+        style.drawable("background").unwrap().draw(list, self.scene, s, 1.0);
+        self.layout.draw_title(list, styles, bundle.resolve("@settings.language"), metrics);
+        list.push_clip(self.scroll.area.rect());
+        let hover = self.hit();
         for (index, locale) in self.locales.iter().enumerate() {
             let button = self.button(index);
-            let state = if self.pressed == Some(index) {
+            list.cursor_hit(button.rect(), Cursor::Hand);
+            let state = if f.pressed == Some(index) && hover == Some(index) {
                 "down"
             } else if self.selected == *locale {
                 "checked"
-            } else if pane.contains(self.pointer[0], self.pointer[1])
-                && button.contains(self.pointer[0], self.pointer[1])
-            {
+            } else if hover == Some(index) {
                 "over"
             } else {
                 "up"
             };
-            styles
-                .get("flatTogglet")
-                .drawable(state)
-                .unwrap()
-                .draw(list, button, self.scale, 1.0);
+            styles.get("flatTogglet").drawable(state).unwrap().draw(list, button, s, 1.0);
             list.color = WHITE;
             list.text_wrapped(
                 Self::get_display_name(locale),
                 [button.x + button.width / 2.0, button.y + button.height / 2.0],
                 button.width,
-                self.scale,
+                s,
                 align::CENTER,
                 FontKind::Default,
             );
         }
         list.pop_clip();
-        self.scroll.draw(list, styles, pane, self.content_height(), self.scale);
-        let back = self.back();
-        let state = if self.pressed == Some(usize::MAX) {
-            "down"
-        } else if back.contains(self.pointer[0], self.pointer[1]) {
-            "over"
-        } else {
-            "up"
-        };
-        styles
-            .get("defaultt")
-            .drawable(state)
-            .unwrap()
-            .draw(list, back, self.scale, 1.0);
-        list.color = WHITE;
-        crate::ui::icon_draw::centered(
-            list,
-            icon_code("left").unwrap(),
-            [back.x + 28.0 * self.scale, back.y + back.height / 2.0],
+        self.scroll.draw_bars(list, styles.get("defaultPane"), s, WHITE);
+        draw_dialog_button(
+            f, list, styles, bundle, metrics, assets, usize::MAX, self.layout.close,
+            "@back", Some("left"),
         );
-        list.text(
-            bundle.resolve("@back"),
-            [self.width / 2.0 + 16.0 * self.scale, back.y + back.height / 2.0],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
-        );
+        self.fade.apply(list, start);
         list.reset();
     }
 }

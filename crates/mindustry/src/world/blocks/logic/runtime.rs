@@ -1750,10 +1750,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                                         ..
                                     }) = payload.defense.as_deref_mut()
                                     {
-                                        *buildup = (config.shield_health
-                                            + config.phase_shield_boost * *phase_heat
-                                            - number as f32)
-                                            .max(0.0);
+                                        *buildup = config.buildup_for_shield(*phase_heat, number);
                                     }
                                 }
                             }

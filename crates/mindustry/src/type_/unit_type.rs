@@ -3,7 +3,11 @@ use crate::{
     ContentId,
     arc::graphics::Color,
     ctype::{ContentType, UnlockableContent},
-    graphics::{layer::Layer, pal::Pal},
+    graphics::{
+        draw::{TextureRegionArray, TextureRegionRows},
+        layer::Layer,
+        pal::Pal,
+    },
     type_::{ItemStack, Weapon},
     world::{
         consumers::RequirementArray,
@@ -351,11 +355,11 @@ pub struct UnitType {
     pub tread_region: Option<crate::graphics::draw::TextureRegion>,
     pub mine_laser_region: Option<crate::graphics::draw::TextureRegion>,
     pub mine_laser_end_region: Option<crate::graphics::draw::TextureRegion>,
-    pub wreck_regions: Vec<crate::graphics::draw::TextureRegion>,
-    pub segment_regions: Vec<crate::graphics::draw::TextureRegion>,
-    pub segment_cell_regions: Vec<crate::graphics::draw::TextureRegion>,
-    pub segment_outline_regions: Vec<crate::graphics::draw::TextureRegion>,
-    pub tread_regions: Vec<Vec<crate::graphics::draw::TextureRegion>>,
+    pub wreck_regions: TextureRegionArray,
+    pub segment_regions: TextureRegionArray,
+    pub segment_cell_regions: TextureRegionArray,
+    pub segment_outline_regions: TextureRegionArray,
+    pub tread_regions: TextureRegionRows,
 }
 impl std::fmt::Debug for UnitType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -648,11 +652,11 @@ impl UnitType {
             tread_region: None,
             mine_laser_region: None,
             mine_laser_end_region: None,
-            wreck_regions: Vec::new(),
-            segment_regions: Vec::new(),
-            segment_cell_regions: Vec::new(),
-            segment_outline_regions: Vec::new(),
-            tread_regions: Vec::new(),
+            wreck_regions: None,
+            segment_regions: None,
+            segment_cell_regions: None,
+            segment_outline_regions: None,
+            tread_regions: None,
         }
     }
     pub fn supports_env(&self, environment: i32) -> bool {
@@ -864,18 +868,19 @@ impl UnitType {
         self.joint_region = Some(atlas.region(&format!("{}-joint", self.name)));
         self.base_joint_region = Some(atlas.region(&format!("{}-joint-base", self.name)));
         self.foot_region = Some(atlas.region(&format!("{}-foot", self.name)));
-        let tread = format!("{}-treads", self.name);
-        self.tread_region = Some(atlas.region(&tread));
+        let tread = atlas.region(&format!("{name}-treads"));
         self.item_circle_region = Some(atlas.region("ring-item"));
-        if atlas.has_region(&tread) {
-            self.tread_regions = (0..self.tread_rects.len())
-                .map(|row| {
-                    (0..self.tread_frames)
-                        .map(|frame| atlas.region(&format!("{}-treads{row}-{frame}", self.name)))
-                        .collect()
-                })
-                .collect();
+        if atlas.is_found(&tread) {
+            let mut rows = Vec::with_capacity(self.tread_rects.len());
+            for row in 0..self.tread_rects.len() {
+                let frames = (0..self.tread_frames)
+                    .map(|frame| Some(atlas.region(&format!("{name}-treads{row}-{frame}"))))
+                    .collect();
+                rows.push(Some(frames));
+            }
+            self.tread_regions = Some(rows);
         }
+        self.tread_region = Some(tread);
         let leg_base = format!("{}-leg-base", self.name);
         self.leg_base_region = Some(atlas.region(&if atlas.has_region(&leg_base) {
             leg_base
@@ -900,18 +905,19 @@ impl UnitType {
         }));
         self.outline_region = Some(atlas.region(&format!("{}-outline", self.name)));
         self.shadow_region = self.full_icon.clone();
-        self.wreck_regions = (0..3)
-            .map(|i| atlas.region(&format!("{}-wreck{i}", self.name)))
-            .collect();
-        self.segment_regions = (0..self.segments)
-            .map(|i| atlas.region(&format!("{}-segment{i}", self.name)))
-            .collect();
-        self.segment_outline_regions = (0..self.segments)
-            .map(|i| atlas.region(&format!("{}-segment-outline{i}", self.name)))
-            .collect();
-        self.segment_cell_regions = (0..self.segments)
-            .map(|i| atlas.region(&format!("{}-segment-cell{i}", self.name)))
-            .collect();
+        let indexed = |suffix: &str, i: i32| Some(atlas.region(&format!("{name}-{suffix}{i}")));
+        self.wreck_regions = Some((0..3).map(|i| indexed("wreck", i)).collect());
+        let mut body = Vec::new();
+        let mut outlines = Vec::new();
+        let mut cells = Vec::new();
+        for i in 0..self.segments {
+            body.push(indexed("segment", i));
+            outlines.push(indexed("segment-outline", i));
+            cells.push(indexed("segment-cell", i));
+        }
+        self.segment_regions = Some(body);
+        self.segment_outline_regions = Some(outlines);
+        self.segment_cell_regions = Some(cells);
         self.clip_size = (self.region.as_ref().unwrap().width * 2.0).max(self.clip_size);
     }
     pub fn init_path_type(&mut self) {

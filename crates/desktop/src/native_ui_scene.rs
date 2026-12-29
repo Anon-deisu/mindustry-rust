@@ -246,6 +246,13 @@ impl Application {
                     self.ui.content_info.scroll_horizontal(self.input.scroll_event_x);
                 }
             }
+            if self.ui.language.shown && matches!(event, UiInput::KeyEscape) {
+                self.post_native(|app| {
+                    app.ui.language.hide();
+                    Ok(())
+                });
+                return Ok(Some((Vec::new(), Vec::new())));
+            }
             let result = self.ui.input_game_with_saves(
                 event,
                 &mut self.logic,
@@ -715,7 +722,7 @@ impl Application {
         self.fire_render_trigger(Trigger::UiDrawBegin, screen)?;
         self.ui.act_notifications(delta_ticks / 60.0, self.logic.state.is_menu());
         let clipboard = if self.ui.schematics.importing()
-            || self.ui.logic_dialog.shown
+            || self.ui.logic_dialog.showing_edit()
             || self.ui.editor.locales.active()
             || self.ui.editor.assets.shown
             || self.ui.editor.generate.shown
@@ -766,10 +773,7 @@ impl Application {
                 .filter(|slot| !slot.is_hidden())
             {
                 let timestamp = slot.timestamp();
-                dates.insert(
-                    timestamp,
-                    mindustry::service::date_format::format_save_date(timestamp)?,
-                );
+                dates.insert(timestamp, self.save_dates.format(timestamp)?);
             }
             self.save_preview_regions()?
         } else {
@@ -1320,6 +1324,7 @@ impl Application {
             native.window.scale_factor() as f32 * self.ui_scale,
             self.ui.bundle.locale(),
         );
+        self.draw_settings_icons(screen)?;
         // SchematicImage posts setPreview: on a cache miss the current frame
         // contains only the refresh glyph, never an in-progress framebuffer.
         for schematic in pending_previews {

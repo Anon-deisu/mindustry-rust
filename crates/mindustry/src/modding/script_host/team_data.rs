@@ -113,7 +113,7 @@ fn array<T>(
     Ok(convert(i, &values[i]))
 }
 
-fn seq<T>(
+pub(super) fn seq<T>(
     values: &[T],
     ordered: bool,
     convert: impl Fn(&T) -> HostValue,

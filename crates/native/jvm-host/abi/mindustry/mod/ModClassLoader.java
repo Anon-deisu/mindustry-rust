@@ -43,8 +43,8 @@ public final class ModClassLoader extends ClassLoader {
         throw last == null ? new ClassNotFoundException(name) : last;
     }
 
-    public ClassLoader open(File file) throws IOException {
-        return new Jar(file.toURI().toURL(), this);
+    public static ClassLoader open(File file, ClassLoader parent) throws IOException {
+        return new Jar(file.toURI().toURL(), parent);
     }
 
     public void close(ClassLoader jar) throws IOException {

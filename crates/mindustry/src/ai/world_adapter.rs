@@ -128,8 +128,8 @@ impl WorldPathAdapter<'_> {
                 .block_indexer
                 .enemy_flagged(team, flag, state)
                 .into_iter()
-                .map(|id| {
-                    let building = &self.world.buildings[&id];
+                .map(|reference| {
+                    let building = reference.placed(&self.world.buildings);
                     let items_any = building.items.as_ref().is_some_and(|items| items.any());
                     EnemyTarget {
                         position: building.tile_x() + building.tile_y() * self.world.tiles.width,

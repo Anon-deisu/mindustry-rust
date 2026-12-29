@@ -1,10 +1,11 @@
 // Source: core/src/mindustry/ui/dialogs/PausedDialog.java
 // Source: core/src/mindustry/ui/dialogs/BaseDialog.java (pause lifecycle)
 // Source: core/src/mindustry/core/UI.java (showConfirm)
+// Source: Arc/arc-core/src/arc/scene/ui/{layout/Table,CheckBox}.java
 use super::network_widgets::DialogTooltips;
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
-    element::{Bounds, TextMetrics, WHITE, rgba},
+    element::{Bounds, TextMetrics, WHITE, ellipsis, rgba},
     fonts::icon_code,
     fragments::menu_fragment::MenuPlatform,
     menu_builder::MenuAssetSource,
@@ -42,6 +43,18 @@ struct PauseButton {
     command: Option<PauseCommand>,
 }
 
+// Table.layout rounds each child in its own table's top-left coordinates
+// before converting the rounded height and y to scene coordinates.
+fn cell(parent: Bounds, x: f32, top: f32, width: f32, height: f32) -> Bounds {
+    let height = height.round();
+    Bounds::new(
+        parent.x + (x + 0.5).floor(),
+        parent.y + parent.height - (top + 0.5).floor() - height,
+        width.round(),
+        height,
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PauseConfirmation {
     Quit,
@@ -71,7 +84,9 @@ pub struct PausedDialog {
     tooltips: DialogTooltips,
     frame: Bounds,
     title: Bounds,
+    title_line: Bounds,
     content: Bounds,
+    friends_height: Option<f32>,
     scale: f32,
     pub(super) pointer: [f32; 2],
     pressed: Option<usize>,
@@ -102,7 +117,9 @@ impl Default for PausedDialog {
             tooltips: DialogTooltips::default(),
             frame: Bounds::default(),
             title: Bounds::default(),
+            title_line: Bounds::default(),
             content: Bounds::default(),
+            friends_height: None,
             scale: 1.0,
             pointer: [0.0, 0.0],
             pressed: None,
@@ -129,19 +146,24 @@ impl PausedDialog {
         // PausedDialog.clearChildren re-adds the title and content stack using
         // Dialog.defaults().pad(3). BaseDialog's line has height 3 and pad 4.
         let title_height = metrics.line_height(FontKind::Default, s);
-        self.title = Bounds::new(
-            frame.x + left + 3.0 * s,
-            frame.y + frame.height - top - 3.0 * s - title_height,
-            frame.width - left - right - 6.0 * s,
-            title_height,
+        let x = left + 3.0 * s;
+        let width = frame.width - left - right - 6.0 * s;
+        let header = title_height + 11.0 * s;
+        let table = cell(frame, x, top + 3.0 * s, width, header);
+        let offset = (table.height - header) / 2.0;
+        self.title = cell(table, 0.0, offset, table.width, title_height);
+        self.title_line = cell(
+            table,
+            4.0 * s,
+            offset + title_height + 4.0 * s,
+            table.width - 8.0 * s,
+            3.0 * s,
         );
-        let bottom = frame.y + bottom + 3.0 * s;
-        self.content = Bounds::new(
-            self.title.x,
-            bottom,
-            self.title.width,
-            self.title.y - 17.0 * s - bottom,
-        );
+        let y = top + 9.0 * s + header;
+        self.content = cell(frame, x, y, width, frame.height - y - bottom - 3.0 * s);
+        if self.steam && !self.mobile && self.friends_height.is_none() {
+            self.friends_height = Some(atlas.region("check-off").height.max(title_height / s));
+        }
     }
     pub fn sync(&mut self, state: &GameState) {
         self.menu = state.is_menu();
@@ -159,6 +181,11 @@ impl PausedDialog {
     pub fn show(&mut self) -> Vec<UiAction> {
         self.shown = true;
         self.pressed = None;
+        // cont.clear() keeps the previous rebuild's defaults().height(55).
+        // On first show the Steam checkbox instead uses its preferred height.
+        if self.friends_height.is_some() {
+            self.friends_height = Some(55.0);
+        }
         let mut actions = Vec::new();
         if !self.menu && !self.network_active {
             self.was_paused = self.paused;
@@ -184,12 +211,18 @@ impl PausedDialog {
     }
     fn buttons(&self) -> Vec<PauseButton> {
         let mut buttons = Vec::new();
-        let mut add = |id, text, icon, bounds, enabled, command| {
+        let mut add = |id, text, icon, bounds: Bounds, enabled, command| {
             buttons.push(PauseButton {
                 id,
                 text,
                 icon,
-                bounds,
+                bounds: cell(
+                    self.content,
+                    bounds.x - self.content.x,
+                    self.content.y + self.content.height - bounds.y - bounds.height,
+                    bounds.width,
+                    bounds.height,
+                ),
                 enabled,
                 command,
             })
@@ -199,24 +232,31 @@ impl PausedDialog {
         let content_center = self.content.y + self.content.height / 2.0;
         if !self.mobile {
             let x = center_x - 225.0 * s;
-            // The invisible abandon row retains its cell. Its -60 top padding cancels
-            // its height and bottom padding; Steam reserves the checkbox row instead.
+            // The invisible abandon row keeps its cell. In non-Steam builds
+            // its -60 top pad cancels the height and bottom pad.
             let rows = if self.campaign || self.editor {
                 3.0
             } else {
                 4.0
             };
-            let steam_height = if self.steam { 42.0 } else { 0.0 };
-            let mut y = content_center + (rows * 65.0 / 2.0 - 60.0 - steam_height / 2.0) * s;
-            if self.steam && self.network_server {
-                add(
-                    12,
-                    "@steam.friendsonly",
-                    "",
-                    Bounds::new(x, y + 130.0 * s, 450.0 * s, 32.0 * s),
-                    true,
-                    None,
-                );
+            let mut y = content_center + (rows * 65.0 / 2.0 - 60.0) * s;
+            if self.steam && let Some(height) = self.friends_height {
+                // Steam moves the -60 top pad to the check row, whose bottom
+                // pad is 10. The abandon row then contributes 55 + 5.
+                let row = (height - 50.0).max(0.0);
+                y -= (60.0 + row) / 2.0 * s;
+                if self.network_server {
+                    let grid_top = y + (120.0 + row) * s;
+                    let bottom = grid_top - (row + height - 70.0) / 2.0 * s;
+                    add(
+                        12,
+                        "@steam.friendsonly",
+                        "",
+                        Bounds::new(center_x - 220.0 * s, bottom, 440.0 * s, height * s),
+                        true,
+                        None,
+                    );
+                }
             }
             if self.sector.is_some() {
                 if self.objective_description.is_some() {
@@ -529,39 +569,47 @@ impl PausedDialog {
         let title = self.title;
         list.color = rgba(0xffd37fff);
         list.text(
-            bundle.resolve("@menu"),
+            ellipsis(bundle.resolve("@menu"), title.width, FontKind::Default, metrics, s),
             [title.x + title.width / 2.0, title.y + title.height / 2.0],
             s,
             0.0,
             align::CENTER,
             FontKind::Default,
         );
-        list.rect(
-            title.x + 4.0 * s,
-            title.y - 7.0 * s,
-            title.width - 8.0 * s,
-            3.0 * s,
-        );
+        let line = self.title_line;
+        list.rect(line.x, line.y, line.width, line.height);
         for button in self.buttons() {
             let b = button.bounds;
             let hovered = active && b.contains(self.pointer[0], self.pointer[1]);
             if button.id == 12 {
+                if active {
+                    list.cursor_hit(b.rect(), crate::ui::fonts::Cursor::Hand);
+                }
                 let image = match (self.friends_only, hovered) {
                     (true, true) => "checkboxOnOver",
                     (true, false) => "checkboxOn",
                     (false, true) => "checkboxOver",
                     (false, false) => "checkboxOff",
                 };
-                styles.get("defaultCheck").drawable(image).unwrap().draw(
-                    list,
-                    Bounds::new(b.x, b.y, 32.0 * s, 32.0 * s),
-                    s,
-                    1.0,
+                let label = bundle.resolve(button.text);
+                let check = atlas.region("check-off");
+                let (w, h) = (check.width * s, check.height * s);
+                let label_width = metrics.width(label, FontKind::Default, s);
+                let label_height = metrics.line_height(FontKind::Default, s);
+                let x = (b.width - w - 4.0 * s - label_width) / 2.0;
+                let icon = cell(b, x, (b.height - h) / 2.0, w, h);
+                let text = cell(
+                    b,
+                    x + w + 4.0 * s,
+                    (b.height - label_height) / 2.0,
+                    label_width,
+                    label_height,
                 );
+                styles.get("defaultCheck").drawable(image).unwrap().draw(list, icon, s, 1.0);
                 list.color = WHITE;
                 list.text(
-                    bundle.resolve(button.text),
-                    [b.x + 38.0 * s, b.y + b.height / 2.0],
+                    label,
+                    [text.x, text.y + text.height / 2.0],
                     s,
                     0.0,
                     align::LEFT,

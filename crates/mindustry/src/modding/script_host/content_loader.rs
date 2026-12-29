@@ -130,7 +130,12 @@ impl GameHost<'_> {
     }
 
     pub(super) fn catalog_value(&self, kind: ContentType, id: ContentId) -> HostValue {
-        Self::world_content(&self.logic.world, kind, id)
+        match kind {
+            ContentType::Weather => {
+                Self::resource_value(self.logic.weather.definitions[id as usize].reference())
+            }
+            _ => Self::world_content(&self.logic.world, kind, id),
+        }
     }
 
     pub(super) fn catalog_constant(

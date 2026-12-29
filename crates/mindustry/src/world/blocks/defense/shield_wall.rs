@@ -1,10 +1,11 @@
 // Source: core/src/mindustry/world/blocks/defense/ShieldWall.java
 use super::{Wall, WallBuild, lerp_delta, read_f32};
 use crate::{
-    ContentId,
     arc::{graphics::Color, math::Mathf},
     graphics::{
-        draw::{BlendMode, DrawList, Primitive, TextureRegion},
+        Drawf,
+        draw::{DrawList, TextureRegion},
+        drawf::line_poly,
         layer::Layer,
     },
     world::Block,
@@ -63,11 +64,14 @@ impl ShieldWallBuild {
         if self.break_timer > 0.0 {
             self.break_timer -= delta;
         } else {
-            self.shield = (self.shield + block.regen_speed * self.wall.base.edelta(delta))
-                .clamp(0.0, block.shield_health);
+            self.shield = Mathf::clamp_range(
+                self.shield + block.regen_speed * self.wall.base.edelta(delta),
+                0.0,
+                block.shield_health,
+            );
         }
         if self.wall.hit > 0.0 {
-            self.wall.hit = (self.wall.hit - delta / 10.0).max(0.0);
+            self.wall.hit = Mathf::max(self.wall.hit - delta / 10.0, 0.0);
         }
         self.shield_radius = lerp_delta(
             self.shield_radius,
@@ -115,74 +119,59 @@ impl ShieldWallBuild {
         draw: &mut DrawList,
     ) {
         if shield_radius > 0.0 {
-            let radius = shield_radius * base.size as f32 * 4.0;
+            let radius = shield_radius * 8.0 * base.size as f32 / 2.0;
             let (x, y) = (building.x, building.y);
             draw.z = Layer::SHIELDS;
             draw.color = team_color;
-            draw.color.lerp(Color::WHITE, hit.clamp(0.0, 1.0));
-            let square = vec![
-                [x - radius, y - radius],
-                [x + radius, y - radius],
-                [x + radius, y + radius],
-                [x - radius, y + radius],
-            ];
-            if animate {
-                draw.push(Primitive::Polygon(square));
-            } else {
-                draw.color.a = 0.09 + (0.08 * hit).clamp(0.0, 1.0);
-                draw.push(Primitive::Polygon(square));
+            draw.color.lerp(Color::WHITE, Mathf::clamp(hit));
+            if !animate {
+                draw.stroke = 1.5;
+                draw.color.a = 0.09 + Mathf::clamp(0.08 * hit);
+            }
+            draw.rect(x - radius, y - radius, radius * 2.0, radius * 2.0);
+            if !animate {
                 draw.color.a = 1.0;
-                let points = (0..4)
-                    .map(|i| {
-                        let angle = 45.0 + i as f32 * 90.0;
-                        [
-                            x + Mathf::cos_deg(angle) * radius,
-                            y + Mathf::sin_deg(angle) * radius,
-                        ]
-                    })
-                    .collect();
-                draw.push(Primitive::Polyline {
-                    points,
-                    stroke: 1.5,
-                    closed: true,
-                });
-                draw.reset();
+                line_poly(draw, x, y, 4, radius, 45.0);
             }
             draw.reset();
-            let previous = draw.z;
-            draw.z = Layer::BLOCK_ADDITIVE;
-            draw.blend = BlendMode::Additive;
-            draw.color = block.glow_color;
-            draw.color.a = (1.0 - block.glow_mag
-                + Mathf::absin(time, block.glow_scl, block.glow_mag))
-                * shield_radius
-                * block.glow_color.a;
-            draw.sprite(
-                &glow.name,
+            Drawf::additive(
+                draw,
+                glow,
+                block.glow_color,
+                (1.0 - block.glow_mag + Mathf::absin(time, block.glow_scl, block.glow_mag))
+                    * shield_radius,
                 x,
                 y,
-                glow.width * glow.scale,
-                glow.height * glow.scale,
                 0.0,
+                Layer::BLOCK_ADDITIVE,
             );
-            draw.blend = BlendMode::Normal;
-            draw.z = previous;
-            draw.reset();
         }
     }
     /// Returns the residual damage for the inherited Building::damage path.
     pub fn absorb_damage(&mut self, block: &ShieldWall, damage: f32, can_consume: bool) -> f32 {
-        let taken = if self.broken(can_consume) {
+        Self::absorb_damage_fields(
+            block, damage, can_consume, &mut self.shield, &mut self.wall.hit, &mut self.break_timer,
+        )
+    }
+    pub(super) fn absorb_damage_fields(
+        block: &ShieldWall,
+        damage: f32,
+        can_consume: bool,
+        shield: &mut f32,
+        hit: &mut f32,
+        break_timer: &mut f32,
+    ) -> f32 {
+        let taken = if *break_timer > 0.0 || !can_consume {
             0.0
         } else {
-            Mathf::min(self.shield, damage)
+            Mathf::min(*shield, damage)
         };
-        self.shield -= taken;
+        *shield -= taken;
         if taken > 0.0 {
-            self.wall.hit = 1.0;
+            *hit = 1.0;
         }
-        if self.shield <= 0.00001 && taken > 0.0 {
-            self.break_timer = block.break_cooldown;
+        if *shield <= 0.00001 && taken > 0.0 {
+            *break_timer = block.break_cooldown;
         }
         damage - taken
     }

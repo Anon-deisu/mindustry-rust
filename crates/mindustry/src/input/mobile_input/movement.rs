@@ -354,11 +354,13 @@ fn auto_target(
         return None;
     }
     let team = ctx.frame.players.resolve_handle(ctx.player).team;
-    let damaged = ctx.world.block_indexer.damaged(ctx.world, team);
+    let damaged = ctx.world.block_indexer.damaged(ctx.world, ctx.units, team, Some(unit));
     Geometry::find_closest(
         unit.x,
         unit.y,
-        damaged.iter().map(|id| &ctx.world.buildings[id]),
+        damaged.iter().map(|reference| {
+            ctx.world.resolve_building_ref_with_detached(ctx.units, reference, &[], &[unit], &[])
+        }),
         |build| Vec2::new(build.x, build.y),
         |_| true,
     )

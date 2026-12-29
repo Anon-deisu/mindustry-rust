@@ -522,7 +522,7 @@ mod tests {
         assert_eq!(frame.effects.states.len(), 2);
         assert_eq!(world.timers.len(), 1);
         assert_eq!(units.units[&id].stack.amount, 0);
-        units.remove_ref(world, combat, &original, None);
+        units.remove_ref_with_frame(world, combat, &mut frame, &original, None);
         let replacement = Unit::new(id, units.unit_type(0), SHARDED);
         world
             .sync_entities

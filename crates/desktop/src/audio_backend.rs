@@ -8,9 +8,11 @@
 // Source: core/src/mindustry/ClientLauncher.java (lazy SoundLoader)
 // Source: annotations/src/main/java/mindustry/annotations/impl/AssetsProcess.java
 //! Native CPAL output and Rust Ogg/MP3 decoding for the core audio controllers.
+mod allocation;
 mod client_audio;
 pub(super) mod logic_sound;
 mod voices;
+use allocation::{SourcePolicy, VoiceInfo};
 use voices::{BusState, Voice};
 pub use mindustry::audio::AudioSource as MapAudioSource;
 
@@ -18,7 +20,7 @@ use mindustry::{
     arc::math::Mathf,
     audio::{
         AmbientEnvironment, AmbientSource, AmbientThread, AudioBus, AudioRoutes, MusicAssets, MusicBackend, MusicId,
-        SoundBackend, SoundControl, SoundData, SoundId,
+        PlaybackSource, SoundBackend, SoundControl, SoundData, SoundId,
         sound_priority::{SoundPriority, SoundPriorityBackend},
     },
     core::FileTree,
@@ -100,15 +102,11 @@ struct SoundAsset {
     loading: Option<SoundLoad>,
     inspected_duration: Option<f32>,
     bus: Option<AudioBus>,
-    priority: f32,
-    max_concurrent: usize,
-    concurrent_group: Option<i32>,
-    min_interrupt: f32,
-    min_interrupt_fraction: f32,
+    policy: SourcePolicy,
+    pending_interrupt_fraction: Option<f32>,
     min_interval_millis: i64,
-    single_instance: bool,
     falloff_offset: f32,
-    last_played: Option<Instant>,
+    last_played: i64,
     last_voice: i32,
     last_volume: f32,
 }
@@ -123,25 +121,30 @@ impl SoundAsset {
             loading: None,
             inspected_duration: None,
             bus: Some(bus),
-            priority: 0.0,
-            max_concurrent: 0,
-            concurrent_group: None,
-            min_interrupt: 0.0,
-            min_interrupt_fraction: 0.0,
+            policy: SourcePolicy::default(),
+            pending_interrupt_fraction: None,
             min_interval_millis: 16,
-            single_instance: false,
             falloff_offset: 0.0,
-            last_played: None,
+            last_played: 0,
             last_voice: -1,
             last_volume: 0.0,
         }
     }
 
-    fn min_playtime(&self) -> f32 {
-        if self.min_interrupt_fraction == 0.0 {
-            return self.min_interrupt;
+    fn min_interrupt(&mut self, seconds: f32, fraction: Option<f32>) -> std::io::Result<()> {
+        self.policy.min_interrupt = seconds;
+        self.pending_interrupt_fraction = None;
+        if let Some(fraction) = fraction {
+            if self.valid() {
+                if let SoundAssetData::Stream(media) = &self.data && self.inspected_duration.is_none() {
+                    self.inspected_duration = Some(inspect_audio_duration(media)?);
+                }
+                self.policy.min_interrupt = seconds.min(self.inspected_duration.unwrap() * fraction);
+            } else if fraction != 0.0 {
+                self.pending_interrupt_fraction = Some(fraction);
+            }
         }
-        self.min_interrupt.min(self.inspected_duration.unwrap() * self.min_interrupt_fraction)
+        Ok(())
     }
 
     fn valid(&self) -> bool {
@@ -152,13 +155,25 @@ impl SoundAsset {
         self.lazy || self.loading.is_some()
     }
 
-    fn load_clip(&mut self, clip: Clip, default_max_concurrent: i32) {
+    fn load_clip(&mut self, clip: Clip, default_max_concurrent: i32, lazy: bool) {
+        if lazy {
+            // AudioSource.setParamsAfterLoad reapplies nonzero fields only.
+            if self.policy.group == 0 {
+                self.policy.group = -1;
+            }
+            if let Some(fraction) = self.pending_interrupt_fraction.take() {
+                self.policy.min_interrupt = self.policy.min_interrupt.min(clip.duration * fraction);
+            }
+        } else {
+            self.policy = SourcePolicy::default();
+            self.pending_interrupt_fraction = None;
+        }
         self.inspected_duration = Some(clip.duration);
         self.data = SoundAssetData::Decoded(clip);
         // Sound.load applies the current default when it obtains a handle,
         // not when ClientLauncher first queues the lazy Fi.
         if default_max_concurrent > 0 {
-            self.max_concurrent = default_max_concurrent as usize;
+            self.policy.max_concurrent = default_max_concurrent;
         }
     }
 
@@ -167,7 +182,7 @@ impl SoundAsset {
         if lazy {
             self.lazy = true;
         } else {
-            self.load_clip(decode_clip(&Media::File(path.to_owned()))?, default_max_concurrent);
+            self.load_clip(decode_clip(&Media::File(path.to_owned()))?, default_max_concurrent, false);
         }
         Ok(())
     }
@@ -209,6 +224,7 @@ impl Drop for SoundLoad {
 }
 
 struct MusicAsset {
+    policy: SourcePolicy,
     file: Option<PathBuf>,
     stream: Option<Media>,
     inspected_duration: Option<f32>,
@@ -233,6 +249,7 @@ impl MusicAsset {
             }
         });
         Self {
+            policy: SourcePolicy::default(),
             file,
             stream,
             inspected_duration: None,
@@ -774,7 +791,8 @@ pub struct NativeMixer {
     tree_sounds: HashMap<String, SoundId>,
     content_groups: HashMap<String, SoundId>,
     voices: BTreeMap<i32, Voice>,
-    next_voice: i32,
+    play_index: u32,
+    next_auto_group: i32,
     filter: Arc<FilterControl>,
     filter_fade: Option<FilterFade>,
     routes: AudioRoutes,
@@ -1092,7 +1110,8 @@ impl NativeMixer {
             tree_sounds: HashMap::new(),
             content_groups: HashMap::new(),
             voices: BTreeMap::new(),
-            next_voice: 1,
+            play_index: 0,
+            next_auto_group: -4,
             filter: Arc::new(FilterControl::new()),
             filter_fade: None,
             routes: settings.routes,
@@ -1258,7 +1277,7 @@ impl NativeMixer {
     pub fn active_voice_count(&self) -> usize {
         self.voices
             .values()
-            .filter(|voice| !voice.sink.empty())
+            .filter(|voice| !voice.sink.empty() && !voice.info.paused())
             .count()
     }
     pub fn set_camera(&mut self, x: f32, y: f32, width: f32) {
@@ -1382,7 +1401,7 @@ impl NativeMixer {
             let mut load = asset.loading.take().unwrap();
             match result {
                 Ok(clip) => {
-                    asset.load_clip(clip, self.default_sound_max_concurrent);
+                    asset.load_clip(clip, self.default_sound_max_concurrent, true);
                     if let Some(first) = load.first_play {
                         completed.push((id, first));
                     }
@@ -1540,7 +1559,6 @@ impl NativeMixer {
         if matches!(sound, -1 | -2) {
             return -1;
         }
-        let now = Instant::now();
         let asset = self.sounds.get_mut(&sound).unwrap();
         if asset.loading.is_some() {
             return -1;
@@ -1560,9 +1578,7 @@ impl NativeMixer {
             return -1;
         }
         if check_frame
-            && asset
-                .last_played
-                .is_some_and(|time| now.duration_since(time).as_millis() as i64 <= asset.min_interval_millis)
+            && mindustry::arc::util::Time::time_since_millis(asset.last_played) <= asset.min_interval_millis
         {
             if volume > asset.last_volume {
                 asset.last_volume = asset
@@ -1578,7 +1594,7 @@ impl NativeMixer {
         let pan = if pan.is_finite() { pan } else { 0.0 };
         let pitch = if pitch.is_finite() { pitch } else { 1.0 };
         asset.last_volume = volume;
-        asset.last_played = Some(now);
+        asset.last_played = mindustry::arc::util::Time::millis();
         let id = self.start_voice(
             MapAudioSource::Sound(sound),
             bus,
@@ -1611,7 +1627,7 @@ impl SoundBackend for NativeMixer {
     }
     fn stop_voice(&mut self, id: i32) {
         if let Some(bus) = self.bus_for_id(id) {
-            self.stop_bus(bus);
+            self.stop_bus_voice(bus, id);
         } else if let Some(voice) = self.voices.remove(&id) {
             voice.sink.stop();
         }
@@ -1628,13 +1644,10 @@ impl SoundBackend for NativeMixer {
         }
     }
     fn protect_voice(&mut self, id: i32, protected: bool) {
-        if let Some(voice) = self.voices.get_mut(&id) {
-            voice.protected = protected;
-        }
+        self.protect(id, protected);
     }
     fn is_voice_playing(&self, id: i32) -> bool {
-        self.bus_for_id(id).is_some()
-            || self.voices.get(&id).is_some_and(|voice| !voice.sink.empty())
+        id > 0 && self.voice_valid(id)
     }
 }
 
@@ -1644,7 +1657,7 @@ impl MusicBackend for NativeMixer {
         if track.stream.is_none() || self.output.is_none() {
             return;
         }
-        if self.voices.get(&track.voice).is_some_and(|voice| voice.paused && !voice.sink.empty()) {
+        if self.voices.get(&track.voice).is_some_and(|voice| voice.info.paused() && !voice.sink.empty()) {
             self.pause_voice(track.voice, false);
             return;
         }
@@ -1664,8 +1677,9 @@ impl MusicBackend for NativeMixer {
         self.music.get_mut(&music).unwrap().voice = 0;
     }
     fn music_is_playing(&self, music: MusicId) -> bool {
-        self.voices.get(&self.music[&music].voice)
-            .is_some_and(|voice| !voice.sink.empty() && !voice.paused)
+        let id = self.music[&music].voice;
+        id > 0 && self.voices.get(&id)
+            .is_some_and(|voice| !voice.sink.empty() && !voice.info.paused())
     }
     fn music_set_looping(&mut self, music: MusicId, looping: bool) {
         let track = self.music.get_mut(&music).unwrap();
@@ -1747,32 +1761,27 @@ impl SoundPriorityBackend for NativeMixer {
     }
     fn set_priority(&mut self, name: &str, priority: f32) {
         let id = self.sound_id(name);
-        self.sounds.get_mut(&id).unwrap().priority = priority;
+        self.sounds.get_mut(&id).unwrap().policy.priority = priority;
     }
     fn set_max_concurrent(&mut self, name: &str, max: i32) {
         let id = self.sound_id(name);
-        self.sounds.get_mut(&id).unwrap().max_concurrent = max as usize;
+        self.sounds.get_mut(&id).unwrap().policy.max_concurrent = max;
     }
     fn set_concurrent_group(&mut self, name: &str, group: i32) {
         let id = self.sound_id(name);
-        self.sounds.get_mut(&id).unwrap().concurrent_group = Some(group);
+        self.sounds.get_mut(&id).unwrap().policy.group = group;
     }
     fn set_min_concurrent_interrupt_fraction_all(&mut self, min: f32, fraction: f32) {
         for sound in self.sounds.values_mut().filter(|s| !s.entry_name.is_empty()) {
             // Sound.checkLazyLoad applies AudioSource.setParamsAfterLoad once
             // the real length is known, not while the source has no handle.
-            if let SoundAssetData::Stream(media) = &sound.data {
-                sound.inspected_duration = Some(inspect_audio_duration(media).unwrap());
-            }
-            sound.min_interrupt = min;
-            sound.min_interrupt_fraction = fraction;
+            sound.min_interrupt(min, Some(fraction)).unwrap();
         }
     }
     fn set_min_concurrent_interrupt(&mut self, name: &str, value: f32) {
         let id = self.sound_id(name);
         let sound = self.sounds.get_mut(&id).unwrap();
-        sound.min_interrupt = value;
-        sound.min_interrupt_fraction = 0.0;
+        sound.min_interrupt(value, None).unwrap();
     }
     fn set_falloff_offset(&mut self, name: &str, value: f32) {
         let id = self.sound_id(name);

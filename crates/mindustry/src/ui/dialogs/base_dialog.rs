@@ -28,7 +28,7 @@ impl Ui {
         } else if self.game_data.shown {
             self.game_data.frame.pointer = point;
         } else if self.language.shown {
-            self.language.pointer = point;
+            self.language.frame.pointer = point;
         } else if self.discord.shown {
             self.discord.pointer = point;
         } else if self.player_palette.shown || self.content_info.shown {

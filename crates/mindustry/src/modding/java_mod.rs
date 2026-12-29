@@ -67,6 +67,35 @@ struct Provider {
 #[derive(Clone)]
 pub struct JavaModProvider(Rc<Provider>);
 
+#[derive(Clone, Debug)]
+pub(crate) struct JavaContentView(std::rc::Weak<Provider>);
+
+pub(crate) struct JavaContentMapper(Rc<Provider>);
+
+impl Drop for JavaContentMapper {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.host.set_content_mapper(None) {
+            log::error!("Error clearing temporary content mapper: {error}");
+        }
+    }
+}
+
+impl crate::content::ContentRegistry {
+    pub(crate) fn java_mapper(
+        &self,
+        header: &crate::io::save_version::ContentHeader,
+    ) -> io::Result<Option<JavaContentMapper>> {
+        let Some(provider) = self.java_content.as_ref().and_then(|view| view.0.upgrade()) else {
+            return Ok(None);
+        };
+        let rows = header.mapped.as_ref().unwrap().iter()
+            .map(|(kind, row)| (*kind as i32, row.as_slice()))
+            .collect::<Vec<_>>();
+        provider.host.set_content_mapper(Some(&rows))?;
+        Ok(Some(JavaContentMapper(provider)))
+    }
+}
+
 impl JavaModProvider {
     fn new(headless: bool, directory: &Path) -> io::Result<Self> {
         let host = JavaHost::new(headless, directory)?;
@@ -220,6 +249,9 @@ impl JavaMods {
         while let Some(last) = self.loaded.last() {
             self.unload(&last.name.clone())?;
         }
+        if let Some(provider) = &self.provider {
+            provider.0.host.reset_content_catalog()?;
+        }
         self.version = version.clone();
         self.failed_to_launch = failed_to_launch;
         Ok(())
@@ -309,6 +341,9 @@ impl Drop for JavaMods {
                 if let Err(error) = provider.0.host.unload(class.instance) {
                     log::error!("Error closing mod {}: {error}", class.name);
                 }
+            }
+            if let Err(error) = provider.0.host.reset_content_catalog() {
+                log::error!("Error releasing Java mod content: {error}");
             }
         }
     }

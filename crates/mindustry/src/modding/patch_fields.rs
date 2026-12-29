@@ -12,7 +12,7 @@ use crate::{
         TriangleEffect, WaveEffect,
     },
     entities::{abilities::Ability, unit_sorts::UnitSort},
-    graphics::draw::TextureRegion,
+    graphics::draw::{TextureRegion, TextureRegionArray, TextureRegionRows},
     io::json_reader::Jval,
     type_::{
         ControllerFactory, ControllerSelection, ItemStack, LiquidStack, UnitEngine, UnitEntityKind,
@@ -150,7 +150,8 @@ pub(crate) enum Field<'a> {
     Colors(&'a mut Vec<Color>),
     OptionalColor(&'a mut Option<Color>),
     TextureRegion(&'a mut Option<TextureRegion>),
-    TextureRegions(&'a mut Option<Vec<Option<TextureRegion>>>),
+    TextureRegions(&'a mut TextureRegionArray),
+    TextureRegionRows(&'a mut TextureRegionRows),
     Block(&'a mut ContentRef),
     OptionalBlock(&'a mut Option<ContentRef>),
     Floor(&'a mut Option<ContentRef>),
@@ -248,7 +249,8 @@ pub(crate) enum Stored {
     Colors(Vec<Color>),
     OptionalColor(Option<Color>),
     TextureRegion(Option<TextureRegion>),
-    TextureRegions(Option<Vec<Option<TextureRegion>>>),
+    TextureRegions(TextureRegionArray),
+    TextureRegionRows(TextureRegionRows),
     Block(ContentRef),
     OptionalBlock(Option<ContentRef>),
     Blocks(Vec<ContentRef>),
@@ -350,6 +352,36 @@ impl Stored {
     }
 }
 
+fn read_region_array<T>(
+    value: &Jval,
+    read: impl FnMut(&Jval) -> Result<T, String>,
+) -> Result<Option<Vec<T>>, String> {
+    match value {
+        Jval::Null => Ok(None),
+        _ => Ok(Some(array(value)?.iter().map(read).collect::<Result<_, _>>()?)),
+    }
+}
+
+fn assign_region_array<T>(
+    slots: &mut Option<Vec<T>>,
+    value: &Jval,
+    append: bool,
+    read: impl FnMut(&Jval) -> Result<T, String>,
+) -> Result<(), String> {
+    if append {
+        let target = slots.as_mut().ok_or("Cannot append to null array")?;
+        let values = match value {
+            Jval::Array(values) => values.as_slice(),
+            value => std::slice::from_ref(value),
+        };
+        let added = values.iter().map(read).collect::<Result<Vec<_>, _>>()?;
+        target.extend(added);
+    } else {
+        *slots = read_region_array(value, read)?;
+    }
+    Ok(())
+}
+
 impl<'a> Field<'a> {
     pub(super) fn read_regions(
         self,
@@ -372,20 +404,9 @@ impl<'a> Field<'a> {
                 return Err("'+' is valid only for arrays, sequences and sets".into());
             }
             Self::TextureRegion(slot) => *slot = read(value)?,
-            Self::TextureRegions(slots) if append => {
-                let target = slots.as_mut().ok_or("Cannot append to null array")?;
-                let values = match value {
-                    Jval::Array(values) => values.as_slice(),
-                    value => std::slice::from_ref(value),
-                };
-                let added = values.iter().map(read).collect::<Result<Vec<_>, _>>()?;
-                target.extend(added);
-            }
-            Self::TextureRegions(slots) => {
-                *slots = match value {
-                    Jval::Null => None,
-                    _ => Some(array(value)?.iter().map(read).collect::<Result<_, _>>()?),
-                };
+            Self::TextureRegions(slots) => assign_region_array(slots, value, append, read)?,
+            Self::TextureRegionRows(rows) => {
+                assign_region_array(rows, value, append, |row| read_region_array(row, &mut read))?;
             }
             _ => unreachable!(),
         }
@@ -673,6 +694,11 @@ impl<'a> Field<'a> {
                 let index = index(name, slots.len())?;
                 Ok(Self::TextureRegion(&mut slots[index]))
             }
+            Self::TextureRegionRows(rows) => {
+                let rows = rows.as_mut().ok_or("Cannot index a null TextureRegion array")?;
+                let index = index(name, rows.len())?;
+                Ok(Self::TextureRegions(&mut rows[index]))
+            }
             Self::TextureRegion(_) => Err("'arc.graphics.g2d.TextureRegion' cannot be edited.".into()),
             Self::OptionalColor(color) => color
                 .as_mut()
@@ -845,6 +871,7 @@ impl<'a> Field<'a> {
                 | Self::Colors(_)
                 | Self::OptionalColor(Some(_))
                 | Self::TextureRegions(Some(_))
+                | Self::TextureRegionRows(Some(_))
                 | Self::TextureRegion(Some(_))
                 | Self::OptionalPattern(Some(_))
                 | Self::Consumer(Some(_), _)
@@ -924,6 +951,7 @@ impl<'a> Field<'a> {
             Self::OptionalColor(v) => Stored::OptionalColor(**v),
             Self::TextureRegion(v) => Stored::TextureRegion((**v).clone()),
             Self::TextureRegions(v) => Stored::TextureRegions((**v).clone()),
+            Self::TextureRegionRows(v) => Stored::TextureRegionRows((**v).clone()),
             Self::Block(v) => Stored::Block((**v).clone()),
             Self::OptionalBlock(v) | Self::Floor(v) => Stored::OptionalBlock((**v).clone()),
             Self::Blocks(v) => Stored::Blocks((**v).clone()),
@@ -1050,6 +1078,7 @@ impl<'a> Field<'a> {
             (Self::OptionalColor(v), Stored::OptionalColor(p)) => *v = p,
             (Self::TextureRegion(v), Stored::TextureRegion(p)) => *v = p,
             (Self::TextureRegions(v), Stored::TextureRegions(p)) => *v = p,
+            (Self::TextureRegionRows(v), Stored::TextureRegionRows(p)) => *v = p,
             (Self::Block(v), Stored::Block(p)) => *v = p,
             (Self::OptionalBlock(v) | Self::Floor(v), Stored::OptionalBlock(p)) => *v = p,
             (Self::Blocks(v), Stored::Blocks(p)) => *v = p,
@@ -1227,7 +1256,7 @@ impl<'a> Field<'a> {
             }
             Self::Color(v) => *v = color(value)?,
             Self::Colors(v) => *v = array(value)?.iter().map(color).collect::<Result<_, _>>()?,
-            field @ (Self::TextureRegion(_) | Self::TextureRegions(_)) => {
+            field @ (Self::TextureRegion(_) | Self::TextureRegions(_) | Self::TextureRegionRows(_)) => {
                 field.read_regions(value, registry, false, |warning| {
                     crate::arc::util::log::warn!("{warning}");
                 })?;
@@ -1549,7 +1578,7 @@ impl<'a> Field<'a> {
             Self::Colors(target) => {
                 target.extend(values.iter().map(color).collect::<Result<Vec<_>, _>>()?)
             }
-            field @ Self::TextureRegions(_) => {
+            field @ (Self::TextureRegions(_) | Self::TextureRegionRows(_)) => {
                 field.read_regions(value, registry, true, |warning| {
                     crate::arc::util::log::warn!("{warning}");
                 })?;
