@@ -437,10 +437,11 @@ fn scan_unit(g: &mut Graph, unit: &Unit) {
     {
         g.building(node, build);
     }
-    if let crate::entities::units::unit_controller::UnitControllerKind::Logic(Some(controller)) =
-        &unit.controller
-    {
-        g.building(node, controller);
+    use crate::entities::units::unit_controller::UnitControllerKind;
+    match &unit.controller {
+        UnitControllerKind::Logic(Some(controller)) => g.building(node, controller),
+        UnitControllerKind::Missile { shooter: Some(shooter) } => g.unit(node, shooter),
+        _ => {}
     }
     for mount in &unit.mounts {
         if let Some(target) = &mount.target {

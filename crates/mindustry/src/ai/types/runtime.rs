@@ -379,7 +379,10 @@ impl AiRuntime {
             Self::take_update_controller(unit, units, definition, world, &frame.state.rules);
         if matches!(
             owned_controller,
-            ControllerState::Command(_) | ControllerState::Builder(_) | ControllerState::Miner(_)
+            ControllerState::Command(_)
+                | ControllerState::Builder(_)
+                | ControllerState::Miner(_)
+                | ControllerState::Missile(_)
         ) {
             use command_ai::{CommandContext, CommandUpdate};
             let time = world.time;
@@ -393,6 +396,7 @@ impl AiRuntime {
             };
             let result = match &mut owned_controller {
                 ControllerState::Command(command) => command.update(unit, definition, &mut host),
+                ControllerState::Missile(missile) => missile.update(unit, definition, &mut host),
                 ControllerState::Builder(builder) => host
                     .update_builder(builder, unit, definition, None)
                     .map(|()| CommandUpdate::Active),
@@ -412,6 +416,23 @@ impl AiRuntime {
                         building,
                         controller: Box::new(owned_controller),
                     });
+                }
+                Ok(CommandUpdate::MissileImpact) => {
+                    Self::restore_update_controller(
+                        unit,
+                        units,
+                        owned_controller,
+                        retired_controller,
+                    );
+                    let reference = unit.unit_ref();
+                    crate::entities::UnitCombatAccess::new(units).kill_ref(
+                        world,
+                        combat,
+                        frame,
+                        &reference,
+                        Some(unit),
+                    )?;
+                    return Ok(AiUpdate::Active);
                 }
                 Ok(CommandUpdate::Active) => {}
                 Err(error) => {
@@ -527,13 +548,6 @@ impl AiRuntime {
                 boost.update_unit(unit, definition, &view!());
                 None
             }
-            ControllerState::Missile(missile) => {
-                missile.base.update_visuals(unit, definition, &view!());
-                missile.update_targeting(unit, definition, &view!());
-                unload!(missile.base);
-                missile.update_movement(unit, definition, &view!());
-                None
-            }
             ControllerState::Hug(hug) => {
                 hug.base.update_visuals(unit, definition, &view!());
                 hug.base.update_targeting(unit, definition, &view!());
@@ -558,6 +572,7 @@ impl AiRuntime {
             }
             ControllerState::Command(_)
             | ControllerState::Builder(_)
+            | ControllerState::Missile(_)
             | ControllerState::Miner(_) => {
                 unreachable!("These controllers are dispatched through CommandWorld")
             }

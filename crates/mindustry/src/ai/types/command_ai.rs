@@ -69,6 +69,7 @@ impl std::error::Error for CommandError {}
 pub enum CommandUpdate {
     Active,
     EnteredPayload(crate::world::BuildingRef),
+    MissileImpact,
 }
 
 /// An update that calls back into its owning CommandAI without moving either

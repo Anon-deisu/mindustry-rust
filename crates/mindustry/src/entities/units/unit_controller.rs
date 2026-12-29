@@ -17,7 +17,7 @@ pub enum UnitControllerKind {
     Player(EntityId),
     Logic(Option<BuildingRef>),
     Missile {
-        shooter: Option<EntityId>,
+        shooter: Option<crate::entities::UnitRef>,
     },
     Factory(ControllerFactory),
 }
@@ -33,7 +33,7 @@ impl UnitControllerKind {
     pub fn projectile_shooter(&self, owner: EntityId) -> Option<EntityId> {
         match self {
             Self::Uninitialized => panic!("Uninitialized unit controller used before afterSync"),
-            Self::Missile { shooter } => *shooter,
+            Self::Missile { shooter } => shooter.as_ref().map(crate::entities::UnitRef::id),
             _ => Some(owner),
         }
     }

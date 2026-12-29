@@ -544,17 +544,28 @@ impl BlockIndexer {
             .collect()
     }
     pub fn all_buildings(&self, world: &World, x: f32, y: f32, range: f32) -> Vec<EntityId> {
+        self.all_buildings_with(world, x, y, range, None)
+    }
+    pub fn all_buildings_with(
+        &self,
+        world: &World,
+        x: f32,
+        y: f32,
+        range: f32,
+        detached: Option<&Building>,
+    ) -> Vec<EntityId> {
         self.active_teams
             .iter()
             .flat_map(|&team| {
-                self.query_team(
+                self.query_team_with(
                     world,
                     team,
                     Rect::new(x - range, y - range, range * 2.0, range * 2.0),
+                    detached,
                 )
             })
             .filter(|id| {
-                let b = &world.buildings[id];
+                let b = resolve_building(world, *id, detached);
                 Mathf::within(
                     x,
                     y,

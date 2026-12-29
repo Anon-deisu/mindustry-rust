@@ -1779,7 +1779,7 @@ impl crate::entities::bullet::emp_bullet_type::EmpContext for CombatContext<'_, 
     ) -> Vec<crate::entities::bullet::emp_bullet_type::EmpBuilding> {
         self.world
             .block_indexer
-            .all_buildings(self.world, x, y, radius)
+            .all_buildings_with(self.world, x, y, radius, self.detached_building.as_deref())
             .into_iter()
             .map(|id| {
                 self.capture_building(id);

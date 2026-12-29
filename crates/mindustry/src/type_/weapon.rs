@@ -953,10 +953,7 @@ impl Weapon {
         let mut spawn = BulletSpawn::new(self.bullet, unit.team, bullet_x, bullet_y, angle);
         spawn.owner = Some(unit.id);
         spawn.owner_unit = Some(unit.unit_ref());
-        spawn.shooter = unit.controller.projectile_shooter(unit.id);
-        if spawn.shooter == Some(unit.id) {
-            spawn.shooter_unit = Some(unit.unit_ref());
-        }
+        spawn.set_weapon_shooter(unit);
         spawn.owner_velocity = Some(unit.vel);
         spawn.damage_multiplier = unit.damage_multiplier * frame.state.rules.unit_damage(unit.team);
         spawn.velocity_scale = (1.0 - self.velocity_rnd)

@@ -377,19 +377,18 @@ impl<'a> UnitCombatAccess<'a> {
     pub fn spawn_projectile(
         &mut self,
         type_id: ContentId,
-        team: TeamId,
-        x: f32,
-        y: f32,
+        spawn: &super::BulletSpawn,
         angle: f32,
-        shooter: Option<EntityId>,
+        detached_unit: Option<&mut Unit>,
+        detached_building: Option<&mut crate::world::Building>,
         context: &mut super::unit_creation::UnitCreateContext<'_, '_, '_>,
     ) -> std::io::Result<EntityId> {
         let definition = self.world.unit_type_ref(type_id);
         let mut detached =
             self.world
-                .create_detached(type_id, team, &context.frame.state.rules, context.world)?;
-        detached.unit.x = x;
-        detached.unit.y = y;
+                .create_detached(type_id, spawn.team, &context.frame.state.rules, context.world)?;
+        detached.unit.x = spawn.position.x;
+        detached.unit.y = spawn.position.y;
         detached.unit.rotation = angle;
         if definition.missile_accel_time <= 0.0 {
             detached.unit.vel = Vec2::new(
@@ -397,8 +396,20 @@ impl<'a> UnitCombatAccess<'a> {
                 Angles::trnsy(angle, definition.speed),
             );
         }
-        if let UnitControllerKind::Missile { shooter: owner } = &mut detached.unit.controller {
-            *owner = shooter;
+        if let UnitControllerKind::Missile { shooter } = &mut detached.unit.controller {
+            *shooter = if let Some(building) = &spawn.shooter_building {
+                crate::core::runtime_context::RuntimePlayerUnitResolver::new()
+                    .control_block_unit_ref(
+                        context.world,
+                        self.world,
+                        building,
+                        &context.frame.state.rules,
+                        detached_unit,
+                        detached_building,
+                    )?
+            } else {
+                spawn.shooter_unit.clone()
+            };
         }
         self.world.add_detached(detached, context)
     }

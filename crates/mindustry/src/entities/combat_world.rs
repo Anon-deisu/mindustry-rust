@@ -109,6 +109,8 @@ pub struct BulletSpawn {
     pub team: TeamId,
     pub owner: Option<EntityId>,
     pub shooter: Option<EntityId>,
+    // Weapon passes an explicit shooter, which can be null on an unowned missile.
+    explicit_shooter: bool,
     pub owner_unit: Option<super::unit_ref::UnitRef>,
     pub shooter_unit: Option<super::unit_ref::UnitRef>,
     pub owner_building: Option<crate::world::BuildingRef>,
@@ -138,6 +140,7 @@ impl BulletSpawn {
             team,
             owner: None,
             shooter: None,
+            explicit_shooter: false,
             owner_unit: None,
             shooter_unit: None,
             owner_building: None,
@@ -156,6 +159,15 @@ impl BulletSpawn {
             data_bullet: None,
             driver_data: None,
         }
+    }
+    pub(crate) fn set_weapon_shooter(&mut self, unit: &super::Unit) {
+        use super::units::unit_controller::UnitControllerKind;
+        self.explicit_shooter = true;
+        self.shooter_unit = match &unit.controller {
+            UnitControllerKind::Missile { shooter } => shooter.clone(),
+            _ => Some(unit.unit_ref()),
+        };
+        self.shooter = self.shooter_unit.as_ref().map(super::UnitRef::id);
     }
     fn child(parent: &Bullet, bullet_type: ContentId, x: f32, y: f32, angle: f32) -> Self {
         Self {
@@ -969,7 +981,7 @@ impl CombatWorld {
         }
         {
             let access = &units;
-            if spawn.owner_unit.is_none() {
+            if spawn.owner_unit.is_none() && spawn.owner_building.is_none() {
                 spawn.owner_unit = spawn
                     .owner
                     .and_then(|id| {
@@ -980,7 +992,7 @@ impl CombatWorld {
                     })
                     .map(super::Unit::unit_ref);
             }
-            if spawn.shooter_unit.is_none() {
+            if spawn.shooter_unit.is_none() && spawn.shooter_building.is_none() {
                 spawn.shooter_unit = spawn
                     .shooter
                     .and_then(|id| {
@@ -998,7 +1010,7 @@ impl CombatWorld {
         if let Some(reference) = &spawn.shooter_unit {
             spawn.shooter = Some(reference.id());
         }
-        if spawn.owner_building.is_none() {
+        if spawn.owner_building.is_none() && spawn.owner_unit.is_none() {
             spawn.owner_building = spawn
                 .owner
                 .and_then(|id| {
@@ -1009,7 +1021,7 @@ impl CombatWorld {
                 })
                 .map(Building::object_ref);
         }
-        if spawn.shooter_building.is_none() {
+        if spawn.shooter_building.is_none() && spawn.shooter_unit.is_none() {
             spawn.shooter_building = spawn
                 .shooter
                 .and_then(|id| {
@@ -1029,14 +1041,16 @@ impl CombatWorld {
         if let Some(unit_type) = definition.spawn_unit {
             if !frame.services.net.client() {
                 let access = &mut units;
-                let shooter=spawn.shooter.map(|id|if world.buildings.contains_key(&id){crate::world::blocks::defense::turrets::runtime::TurretRuntime::control_unit(world,access,id)}else{id});
+                if spawn.shooter.is_none() && !spawn.explicit_shooter {
+                    spawn.shooter_unit = spawn.owner_unit.clone();
+                    spawn.shooter_building = spawn.owner_building.clone();
+                }
                 let unit = access.spawn_projectile(
                     unit_type,
-                    spawn.team,
-                    spawn.position.x,
-                    spawn.position.y,
+                    &spawn,
                     angle,
-                    shooter,
+                    detached.as_deref_mut(),
+                    detached_building.as_deref_mut(),
                     &mut super::unit_creation::UnitCreateContext { world, frame },
                 )?;
                 self.events.push(CombatEvent::UnitSpawned {

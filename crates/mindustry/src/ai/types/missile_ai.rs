@@ -1,5 +1,8 @@
 // Source: core/src/mindustry/ai/types/MissileAI.java
-use super::AiContext;
+use super::{
+    AiContext,
+    command_ai::{CommandContext, CommandError, CommandUpdate},
+};
 use crate::{
     EntityId,
     arc::math::{Angles, Vec2},
@@ -44,12 +47,31 @@ impl MissileAI {
                 .update_weapons_with(unit, definition, context, &MissileTargeting);
         }
     }
+    pub fn update(
+        &mut self,
+        unit: &mut Unit,
+        definition: &UnitType,
+        context: &mut dyn CommandContext,
+    ) -> Result<CommandUpdate, CommandError> {
+        let view = context.ai();
+        self.base.update_visuals(unit, definition, &view);
+        self.update_targeting(unit, definition, &view);
+        if self.base.should_unload_payload(unit, definition, &view) {
+            context.unload_payload(unit, definition)?;
+        }
+        if self.update_movement(unit, definition, &context.ai()) {
+            Ok(CommandUpdate::MissileImpact)
+        } else {
+            Ok(CommandUpdate::Active)
+        }
+    }
+    /// A contact requests UnitComp.kill from the owning simulation frame.
     pub fn update_movement(
         &mut self,
         unit: &mut Unit,
         definition: &UnitType,
         context: &AiContext<'_>,
-    ) {
+    ) -> bool {
         let time = if unit.entity_kind == UnitEntityKind::TimedKill {
             unit.time
         } else {
@@ -60,8 +82,8 @@ impl MissileAI {
                 shooter: Some(shooter),
             } = &unit.controller
             {
-                if let Some(shooter) = context.units.unit(*shooter).filter(|shooter| !shooter.dead)
-                {
+                let shooter = context.units.resolve_ref(context.world, shooter, Some(unit));
+                if !shooter.dead {
                     unit.look_at(
                         Angles::angle_between(unit.x, unit.y, shooter.aim_x, shooter.aim_y),
                         definition,
@@ -87,9 +109,10 @@ impl MissileAI {
                     || !context.world.resolve_block(&building.block).under_bullets)
             {
                 unit.has_target = true;
-                unit.kill(definition);
+                return true;
             }
         }
+        false
     }
 }
 pub struct MissileTargeting;
@@ -109,11 +132,11 @@ impl AITargeting for MissileTargeting {
         ground: bool,
     ) -> Option<WeaponTargetRef> {
         let aimed_building =
-            if let UnitControllerKind::Missile { shooter: Some(id) } = &unit.controller {
+            if let UnitControllerKind::Missile { shooter: Some(shooter) } = &unit.controller {
+                let shooter = context.units.resolve_ref(context.world, shooter, Some(unit));
                 context
-                    .units
-                    .unit(*id)
-                    .and_then(|shooter| context.world.build_world(shooter.aim_x, shooter.aim_y))
+                    .world
+                    .build_world(shooter.aim_x, shooter.aim_y)
                     .map(|building| building.object_ref())
             } else {
                 None

@@ -609,20 +609,7 @@ impl CommandBehavior for NestedController {
                 }
                 ai.update_movement(unit, definition, &context.ai());
             }
-            Self::Missile(ai) => {
-                {
-                    let view = context.ai();
-                    ai.base.update_visuals(unit, definition, &view);
-                    ai.update_targeting(unit, definition, &view);
-                }
-                if ai
-                    .base
-                    .should_unload_payload(unit, definition, &context.ai())
-                {
-                    context.unload_payload(unit, definition)?;
-                }
-                ai.update_movement(unit, definition, &context.ai());
-            }
+            Self::Missile(ai) => return ai.update(unit, definition, context),
             Self::Hug(ai) => {
                 let view = context.ai();
                 ai.base.update_visuals(unit, definition, &view);
