@@ -3,7 +3,7 @@ use super::{PartParams, PartProgress};
 use crate::{
     arc::{
         graphics::Color,
-        math::{Mathf, Rand},
+        math::{Mathf, Rand, Vec2},
     },
     graphics::{draw::DrawList, layer::Layer},
 };
@@ -74,16 +74,11 @@ impl EffectSpawnerPart {
             for i in 0..if self.mirror { 2 } else { 1 } {
                 let sign = if i == 0 { 1.0 } else { -1.0 };
                 let rotation = p.rotation + self.rotation * sign;
-                let cos = Mathf::cos_deg(p.rotation - 90.0);
-                let sin = Mathf::sin_deg(p.rotation - 90.0);
-                let (x, y) = (
-                    p.x + self.x * sign * cos - self.y * sin,
-                    p.y + self.x * sign * sin + self.y * cos,
-                );
+                let point = p.position(self.x * sign, self.y);
                 let z = d.z;
                 d.z = Layer::BUILD_BEAM;
                 d.color = Color::new(1.0, 0.0, 0.0, 1.0);
-                d.sprite("error", x, y, self.width, self.height, rotation - 90.0);
+                d.sprite("error", point.x, point.y, self.width, self.height, rotation - 90.0);
                 d.color = Color::WHITE;
                 d.z = z;
             }
@@ -131,23 +126,17 @@ impl EffectSpawnerPart {
             if emit {
                 let sign = if i == 0 { 1.0 } else { -1.0 };
                 let rotation = p.rotation + self.rotation * sign;
-                let cos = Mathf::cos_deg(p.rotation - 90.0);
-                let sin = Mathf::sin_deg(p.rotation - 90.0);
-                let (mut x, mut y) = (
-                    p.x + self.x * sign * cos - self.y * sin,
-                    p.y + self.x * sign * sin + self.y * cos,
+                let mut point = p.position(self.x * sign, self.y);
+                let mut offset = Vec2::new(
+                    random(-self.height * 0.5, self.height * 0.5),
+                    random(-self.width * 0.5, self.width * 0.5),
                 );
-                let rx = random(-self.height * 0.5, self.height * 0.5);
-                let ry = random(-self.width * 0.5, self.width * 0.5);
-                let cos = Mathf::cos_deg(rotation);
-                let sin = Mathf::sin_deg(rotation);
-                x += rx * cos - ry * sin;
-                y += rx * sin + ry * cos;
+                point.add(*offset.rotate(rotation));
                 let random_rotation = random(-self.effect_rand_rot, self.effect_rand_rot);
                 events.push(PartEffect {
                     effect: self.effect.clone(),
-                    x,
-                    y,
+                    x: point.x,
+                    y: point.y,
                     rotation: rotation + self.effect_rot * sign + random_rotation,
                     color: self.effect_color,
                 });

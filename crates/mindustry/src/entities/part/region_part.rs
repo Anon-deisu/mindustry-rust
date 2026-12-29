@@ -1,8 +1,12 @@
 // Source: core/src/mindustry/entities/part/RegionPart.java
 use super::{DrawPart, PartMove, PartParams, PartProgress};
 use crate::{
-    arc::{graphics::Color, math::Mathf},
+    arc::{
+        graphics::Color,
+        math::{Mathf, Vec2},
+    },
     graphics::{
+        Drawf,
         draw::{BlendMode, DrawList, Primitive, RegionSource, TextureRegion},
         layer::Layer,
         light_renderer::LightRequest,
@@ -107,6 +111,14 @@ impl RegionPart {
             ..Self::default()
         }
     }
+    pub fn with_blending(suffix: impl Into<String>, blending: BlendMode, color: Color) -> Self {
+        Self {
+            blending,
+            color: Some(color),
+            outline: false,
+            ..Self::new(suffix)
+        }
+    }
     pub fn load(&mut self, name: &str, turret_shading: bool) {
         let parent_name = name;
         let name = self
@@ -148,6 +160,11 @@ impl RegionPart {
             gy += mov.gy * t;
         }
         (prog, mx, my, mr, gx, gy)
+    }
+    fn offset(&self, p: &PartParams, mx: f32, my: f32, sign: f32) -> Vec2 {
+        let mut offset = Vec2::new((self.x + mx) * sign, self.y + my);
+        offset.rotate_rad_exact((p.rotation - 90.0) * Mathf::DEG_RAD);
+        offset
     }
     fn rect(&self, d: &mut DrawList, r: &TextureRegion, x: f32, y: f32, rotation: f32) {
         let w = r.width * r.scale * d.scale[0];
@@ -198,21 +215,17 @@ impl RegionPart {
                 p.side_override
             };
             let sign = if i == 0 { 1.0 } else { -1.0 } * p.side_multiplier as f32;
-            let angle = (p.rotation - 90.0) * crate::arc::math::mathf::DEG_RAD;
-            let cos = (angle as f64).cos() as f32;
-            let sin = (angle as f64).sin() as f32;
-            let mut x = (self.x + mx) * sign * cos - (self.y + my) * sin;
-            let mut y = (self.x + mx) * sign * sin + (self.y + my) * cos;
+            let mut offset = self.offset(p, mx, my, sign);
             d.scale[0] *= sign;
             if self.origin_x != 0.0 || self.origin_y != 0.0 {
-                let ox = -self.origin_x * d.scale[0];
-                let oy = -self.origin_y * d.scale[1];
-                let cos = Mathf::cos_deg(p.rotation - 90.0);
-                let sin = Mathf::sin_deg(p.rotation - 90.0);
-                x -= ox * cos - oy * sin + self.origin_x * d.scale[0];
-                y -= ox * sin + oy * cos + self.origin_y * d.scale[1];
+                let ox = self.origin_x * d.scale[0];
+                let oy = self.origin_y * d.scale[1];
+                let mut origin = Vec2::new(-ox, -oy);
+                origin.rotate(p.rotation - 90.0).add_xy(ox, oy);
+                offset.sub(origin);
             }
-            let (x, y, rotation) = (p.x + x, p.y + y, mr * sign + p.rotation - 90.0);
+            let (x, y) = (p.x + offset.x, p.y + offset.y);
+            let rotation = mr * sign + p.rotation - 90.0;
             if self.outline && self.draw_region {
                 d.z = previous_z + self.outline_layer_offset;
                 self.rect(
@@ -249,16 +262,25 @@ impl RegionPart {
             }
             if r.has_region(&self.heat) {
                 let heat = self.heat_progress.get_clamp(p, time, self.clamp_progress);
-                let old_z = d.z;
-                d.z = if part.turret_shading {
+                let layer = if part.turret_shading {
                     self.turret_heat_layer
                 } else {
-                    old_z + self.heat_layer_offset
+                    d.z + self.heat_layer_offset
                 };
-                d.blend = BlendMode::Additive;
-                d.color = self.heat_color;
-                d.color.a = heat * self.heat_color.a;
-                self.rect(d, &r.region(&self.heat), x, y, rotation);
+                let mut color = self.heat_color;
+                color.a *= heat;
+                Drawf::additive_origin(
+                    d,
+                    &r.region(&self.heat),
+                    color,
+                    1.0,
+                    x,
+                    y,
+                    rotation,
+                    layer,
+                    self.origin_x,
+                    self.origin_y,
+                );
                 // RegionPart emits light in the sprite pass, including on
                 // carried buildings and blocks without an emitLight pass.
                 if self.heat_light {
@@ -272,15 +294,12 @@ impl RegionPart {
                         y,
                         region: r.region(name),
                         rotation,
-                        color: d.color,
+                        color,
                         opacity: self.heat_light_opacity * heat,
                         scale: d.scale,
                         underwater: d.underwater,
                     });
                 }
-                d.blend = BlendMode::Normal;
-                d.color = Color::WHITE;
-                d.z = old_z;
             }
             d.scale[0] *= sign;
         }
@@ -294,12 +313,10 @@ impl RegionPart {
                 p.side_override
             };
             let sign = if i == 1 { -1.0 } else { 1.0 } * p.side_multiplier as f32;
-            let angle = (p.rotation - 90.0) * crate::arc::math::mathf::DEG_RAD;
-            let cos = (angle as f64).cos() as f32;
-            let sin = (angle as f64).sin() as f32;
+            let offset = self.offset(p, mx, my, sign);
             let mut child = *p;
-            child.x = p.x + (self.x + mx) * sign * cos - (self.y + my) * sin;
-            child.y = p.y + (self.x + mx) * sign * sin + (self.y + my) * cos;
+            child.x = p.x + offset.x;
+            child.y = p.y + offset.y;
             child.rotation = mr * sign + p.rotation;
             child.side_override = i;
             for part in &self.children {
@@ -322,12 +339,10 @@ impl RegionPart {
                 p.side_override
             };
             let sign = if i == 1 { -1.0 } else { 1.0 } * p.side_multiplier as f32;
-            let angle = (p.rotation - 90.0) * crate::arc::math::mathf::DEG_RAD;
-            let cos = (angle as f64).cos() as f32;
-            let sin = (angle as f64).sin() as f32;
+            let offset = self.offset(p, mx, my, sign);
             let mut child = *p;
-            child.x = p.x + (self.x + mx) * sign * cos - (self.y + my) * sin;
-            child.y = p.y + (self.x + mx) * sign * sin + (self.y + my) * cos;
+            child.x = p.x + offset.x;
+            child.y = p.y + offset.y;
             child.rotation = mr * sign + p.rotation;
             child.side_override = i;
             for part in &self.children {

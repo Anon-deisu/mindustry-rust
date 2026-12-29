@@ -681,6 +681,10 @@ impl DrawList {
             closed: false,
         });
     }
+    /// Arc Draw.alpha and Draw.color(color, alpha) clamp the requested opacity.
+    pub fn alpha(&mut self, alpha: f32) {
+        self.color.a = crate::arc::math::Mathf::clamp(alpha);
+    }
     pub fn sprite(
         &mut self,
         region: impl Into<String>,
@@ -691,9 +695,19 @@ impl DrawList {
         rotation: f32,
     ) {
         let size = [width * self.scale[0], height * self.scale[1]];
+        self.sprite_sized(region, [x, y], size, rotation);
+    }
+    /// Draw.rect with explicit world dimensions does not apply Draw.xscl/yscl.
+    pub fn sprite_sized(
+        &mut self,
+        region: impl Into<String>,
+        center: [f32; 2],
+        size: [f32; 2],
+        rotation: f32,
+    ) {
         self.push(Primitive::Sprite {
             region: region.into(),
-            center: [x, y],
+            center,
             size,
             origin: [size[0] / 2.0, size[1] / 2.0],
             rotation,

@@ -104,13 +104,10 @@ impl HaloPart {
                 p.side_override
             };
             let sign = if i == 0 { 1.0 } else { -1.0 } * p.side_multiplier as f32;
-            let (x, y) = (
+            let point = p.position(
                 (self.x + self.move_x * prog) * sign,
                 self.y + self.move_y * prog,
             );
-            let cos = Mathf::cos_deg(p.rotation - 90.0);
-            let sin = Mathf::sin_deg(p.rotation - 90.0);
-            let (x, y) = (p.x + x * cos - y * sin, p.y + x * sin + y * cos);
             if let Some(color) = self.color {
                 d.color = color;
                 if let Some(to) = self.color_to {
@@ -121,8 +118,8 @@ impl HaloPart {
             for v in 0..self.shapes {
                 let rotation = halo_rotation + v as f32 * 360.0 / self.shapes as f32 + p.rotation;
                 let (sx, sy) = (
-                    x + Mathf::cos_deg(rotation) * halo_radius,
-                    y + Mathf::sin_deg(rotation) * halo_radius,
+                    point.x + Mathf::cos_deg(rotation) * halo_radius,
+                    point.y + Mathf::sin_deg(rotation) * halo_radius,
                 );
                 let point_rotation = rotation
                     + self.shape_move_rot * prog * sign

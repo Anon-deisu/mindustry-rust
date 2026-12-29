@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/entities/part/ShapePart.java
 use super::{DrawPart, PartParams, PartProgress};
 use crate::{
-    arc::{graphics::Color, math::Mathf},
+    arc::graphics::Color,
     graphics::draw::DrawList,
     world::draw::{fill_circle, line_circle, polygon},
 };
@@ -90,13 +90,11 @@ impl ShapePart {
                 p.side_override
             };
             let sign = if i == 0 { 1.0 } else { -1.0 } * p.side_multiplier as f32;
-            let (x, y) = (
+            let point = p.position(
                 (self.x + self.move_x * prog) * sign,
                 self.y + self.move_y * prog,
             );
-            let cos = Mathf::cos_deg(p.rotation - 90.0);
-            let sin = Mathf::sin_deg(p.rotation - 90.0);
-            let (x, y) = (p.x + x * cos - y * sin, p.y + x * sin + y * cos);
+            let (x, y) = (point.x, point.y);
             if let Some(color) = self.color {
                 d.color = color;
                 if let Some(to) = self.color_to {

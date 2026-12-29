@@ -215,9 +215,8 @@ impl Drawf {
                 for (region, center, angle) in
                     [(start, [x, y], rotation + 180.0), (end, [x2, y2], rotation)]
                 {
-                    sized_sprite(
-                        draw,
-                        region,
+                    draw.sprite_sized(
+                        &region.name,
                         center,
                         [
                             region.width * scale * region.scale,
@@ -411,7 +410,40 @@ impl Drawf {
         draw.z = layer;
         draw.color = with_alpha(color, alpha * color.a);
         draw.blend = BlendMode::Additive;
-        sized_sprite(draw, region, [x, y], [width, height], 0.0);
+        draw.sprite_sized(&region.name, [x, y], [width, height], 0.0);
+        draw.blend = BlendMode::Normal;
+        draw.color = white();
+        draw.z = z;
+    }
+    /// Drawf.additive's origin overload takes the pivot in texture pixels.
+    pub fn additive_origin(
+        draw: &mut DrawList,
+        region: &TextureRegion,
+        color: Color,
+        alpha: f32,
+        x: f32,
+        y: f32,
+        rotation: f32,
+        layer: f32,
+        origin_x: f32,
+        origin_y: f32,
+    ) {
+        let z = draw.z;
+        let w = region.width * region.scale * draw.scale[0];
+        let h = region.height * region.scale * draw.scale[1];
+        draw.z = layer;
+        draw.color = with_alpha(color, alpha * color.a);
+        draw.blend = BlendMode::Additive;
+        draw.push(Primitive::Sprite {
+            region: region.name.clone(),
+            center: [x, y],
+            size: [w, h],
+            origin: [
+                w / 2.0 + origin_x * region.scale * draw.scale[0],
+                h / 2.0 + origin_y * region.scale * draw.scale[1],
+            ],
+            rotation,
+        });
         draw.blend = BlendMode::Normal;
         draw.color = white();
         draw.z = z;
@@ -598,7 +630,7 @@ impl Drawf {
         rotation: f32,
     ) {
         draw.color = Pal::SHADOW;
-        sized_sprite(draw, region, [x, y], [width, height], rotation);
+        draw.sprite_sized(&region.name, [x, y], [width, height], rotation);
         draw.color = white();
     }
     pub fn liquid(
@@ -754,7 +786,7 @@ fn white() -> Color {
     }
 }
 fn with_alpha(mut color: Color, alpha: f32) -> Color {
-    color.a = alpha;
+    color.a = Mathf::clamp(alpha);
     color
 }
 fn sprite(draw: &mut DrawList, region: &TextureRegion, x: f32, y: f32, rotation: f32) {
@@ -766,23 +798,6 @@ fn sprite(draw: &mut DrawList, region: &TextureRegion, x: f32, y: f32, rotation:
         region.height * region.scale,
         rotation,
     );
-}
-// Arc Draw.rect(region, x, y, w, h, rotation) takes explicit world dimensions.
-// Only the overload that infers them from the region applies Draw.xscl/yscl.
-fn sized_sprite(
-    draw: &mut DrawList,
-    region: &TextureRegion,
-    center: [f32; 2],
-    size: [f32; 2],
-    rotation: f32,
-) {
-    draw.push(Primitive::Sprite {
-        region: region.name.clone(),
-        center,
-        size,
-        origin: [size[0] / 2.0, size[1] / 2.0],
-        rotation,
-    });
 }
 fn trns(angle: f32, length: f32) -> [f32; 2] {
     [
@@ -885,11 +900,15 @@ pub(crate) fn axis_square(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
     draw.rect(x + size, y, -stroke, size);
     draw.rect(x, y, stroke, size);
 }
-fn line_angle_center(draw: &mut DrawList, x: f32, y: f32, rotation: f32, length: f32) {
-    let [dx, dy] = trns(rotation, length);
-    draw.line([x - dx / 2.0, y - dy / 2.0], [x + dx / 2.0, y + dy / 2.0]);
+pub(crate) fn line_angle_center(draw: &mut DrawList, x: f32, y: f32, rotation: f32, length: f32) {
+    let mut offset = Vec2::ZERO;
+    offset.trns(rotation, length);
+    draw.line(
+        [x - offset.x / 2.0, y - offset.y / 2.0],
+        [x + offset.x / 2.0, y + offset.y / 2.0],
+    );
 }
-fn spikes(
+pub(crate) fn spikes(
     draw: &mut DrawList,
     x: f32,
     y: f32,
@@ -898,11 +917,13 @@ fn spikes(
     count: i32,
     rotation: f32,
 ) {
+    let step = 360.0 / count as f32;
+    let mut offset = Vec2::ZERO;
     for i in 0..count {
-        let angle = i as f32 * 360.0 / count as f32 + rotation;
-        let [a, b] = trns(angle, radius);
-        let [c, d] = trns(angle, radius + length);
-        draw.line([x + a, y + b], [x + c, y + d]);
+        offset.trns(i as f32 * step + rotation, radius);
+        let from = [x + offset.x, y + offset.y];
+        offset.set_length(radius + length);
+        draw.line(from, [x + offset.x, y + offset.y]);
     }
 }
 

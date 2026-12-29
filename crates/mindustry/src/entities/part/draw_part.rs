@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     arc::math::{
-        Mathf,
+        Mathf, Vec2,
         interp::{Interp, Interpolation},
     },
     graphics::draw::{DrawList, RegionSource, TextureRegion},
@@ -74,6 +74,11 @@ impl PartParams {
         self.recoil = recoil;
         self
     }
+    pub(super) fn position(&self, x: f32, y: f32) -> Vec2 {
+        let mut point = Vec2::new(x, y);
+        point.rotate(self.rotation - 90.0).add_xy(self.x, self.y);
+        point
+    }
 }
 #[derive(Clone, Debug)]
 pub enum PartProgress {
@@ -124,13 +129,16 @@ impl PartProgress {
             Self::Constant(value) => *value,
             Self::Inv(a) => 1.0 - a.get(p, time),
             Self::Slope(a) => Mathf::slope(a.get(p, time)),
-            Self::Clamp(a) => a.get(p, time).clamp(0.0, 1.0),
+            Self::Clamp(a) => Mathf::clamp(a.get(p, time)),
             Self::Add(a, b) => a.get(p, time) + b.get(p, time),
             Self::Delay(a, v) => (a.get(p, time) - v) / (1.0 - v),
             Self::Curve(a, offset, duration) => (a.get(p, time) - offset) / duration,
             Self::Sustain(a, offset, grow, sustain) => {
                 let value = a.get(p, time) - offset;
-                (value.max(0.0) / grow).min((grow + sustain + grow - value) / grow)
+                Mathf::min(
+                    Mathf::max(value, 0.0) / grow,
+                    (grow + sustain + grow - value) / grow,
+                )
             }
             Self::Shorten(a, v) => a.get(p, time) / (1.0 - v),
             Self::Compress(a, start, end) => Mathf::curve(a.get(p, time), *start, *end),
@@ -139,7 +147,7 @@ impl PartProgress {
                 av + (b.get(p, time) - av) * amount
             }
             Self::Mul(a, b) => a.get(p, time) * b.get(p, time),
-            Self::Min(a, b) => a.get(p, time).min(b.get(p, time)),
+            Self::Min(a, b) => Mathf::min(a.get(p, time), b.get(p, time)),
             Self::Sin(a, offset, scale, mag) => {
                 a.get(p, time) + Mathf::sin_scaled(time + offset, *scale, *mag)
             }
@@ -152,7 +160,7 @@ impl PartProgress {
     }
     pub fn get_clamp(&self, p: &PartParams, time: f32, clamp: bool) -> f32 {
         let value = self.get(p, time);
-        if clamp { value.clamp(0.0, 1.0) } else { value }
+        if clamp { Mathf::clamp(value) } else { value }
     }
     pub fn constant(value: f32) -> Self {
         Self::Constant(value)
