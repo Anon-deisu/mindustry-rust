@@ -150,6 +150,9 @@ pub fn control(
                 Some(LogicObject::Building(reference)) => {
                     Some(WeaponTargetRef::Building(reference.clone()))
                 }
+                Some(LogicObject::Bullet(reference)) => {
+                    Some(WeaponTargetRef::Bullet(reference.clone()))
+                }
                 _ => None,
             };
             ai.shoot = p2.bool();

@@ -9,6 +9,8 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadConveyor.java
 // Source: core/src/mindustry/world/blocks/payloads/PayloadDeconstructor.java
 // Source: core/src/mindustry/world/blocks/payloads/PayloadMassDriver.java
+// Source: core/src/mindustry/entities/comp/BuildingComp.java
+// Source: core/src/mindustry/world/blocks/power/LightBlock.java
 use super::{
     CanvasBlock, CanvasBuild, LogicBlock, LogicBuild, LogicDisplay, LogicDisplayBuild, MemoryBlock,
     MemoryBuild, MessageBlock, MessageBuild, TileableLogicDisplay, TileableLogicDisplayBuild,
@@ -659,7 +661,16 @@ impl LogicRuntime {
         }
         match self.states.get_mut(&id) {
             Some(LogicState::Light(light)) => {
-                light.update(&world.buildings[&id], delta);
+                let building = &world.buildings[&id];
+                light.update(building, delta);
+                if light.minimap_dirty && let Some(minimap) = frame.services.minimap.as_deref_mut() {
+                    minimap.update_tile(
+                        world,
+                        world.resolve_tile(building.tile_ref()),
+                        frame.state.is_game(),
+                    );
+                    light.minimap_dirty = false;
+                }
                 return Ok(());
             }
             Some(LogicState::TileableDisplay(_)) => {
@@ -755,7 +766,7 @@ pub struct ProcessorView {
     pub reference: BuildingRef,
     pub vars: Vec<VarRef>,
     pub links: Vec<Option<BuildingRef>>,
-    pub named_links: HashMap<String, BuildingRef>,
+    pub named_links: HashMap<String, Option<BuildingRef>>,
     pub max_instruction_rate: i32,
 }
 impl ProcessorView {
@@ -772,11 +783,12 @@ impl ProcessorView {
             named_links: processor
                 .links
                 .iter()
-                .filter(|l| l.valid)
-                .filter_map(|l| {
-                    l.last_build
-                        .clone()
-                        .map(|reference| (l.name.clone(), reference))
+                .filter(|link| link.name.as_bytes().last().is_some_and(u8::is_ascii_digit))
+                .map(|link| {
+                    // optionalLink indexes all names first, then tests the last
+                    // matching link. An invalid duplicate hides an earlier one.
+                    let target = if link.valid { link.last_build.clone() } else { None };
+                    (link.name.clone(), target)
                 })
                 .collect(),
             max_instruction_rate: if privileged {
@@ -798,6 +810,7 @@ impl ProcessorView {
                     self.named_links
                         .get(name.as_str())
                         .cloned()
+                        .flatten()
                         .map(LogicObject::Building),
                 );
             }
@@ -2618,6 +2631,15 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 reference,
             ) {
                 light.control_color(params[0].num());
+                if let Some(minimap) = self.frame.services.minimap.as_deref_mut() {
+                    light.minimap_dirty = false;
+                    let building = self.world.resolve_building_ref(self.units, reference, None);
+                    minimap.update_tile(
+                        self.world,
+                        self.world.resolve_tile(building.tile_ref()),
+                        self.frame.state.is_game(),
+                    );
+                }
             }
         }
         if kind == LAccess::Enabled {
@@ -2752,32 +2774,40 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             }) {
                 return Ok(());
             }
-            let item = match params[0].obj() {
-                Some(LogicObject::Content { kind: 0, id }) => Some(Some(*id)),
-                None => Some(None),
-                _ => None,
-            };
-            if let Some(item) = item {
-                use crate::world::blocks::distribution::{runtime::LogisticsState, state_refs};
-                let position = self
-                    .world
-                    .resolve_building_ref(self.units, reference, None)
-                    .tile;
-                let mut units = crate::entities::UnitCombatAccess::new(self.units);
-                let state = state_refs::state_mut(self.world, &mut units, reference, None, None);
-                match state {
-                    Some(LogisticsState::Sorter(state)) => state.configure(item),
-                    Some(LogisticsState::DuctRouter(state)) => state.configure(item),
-                    Some(LogisticsState::StackRouter(state)) => state.router.configure(item),
-                    Some(LogisticsState::Unloader(state)) => state.sort_item = item,
-                    Some(LogisticsState::DirectionalUnloader(state)) => state.unload_item = item,
-                    _ => return Ok(()),
+            use crate::io::type_io::Object;
+            let value = match params[0].obj() {
+                None => Object::Null,
+                Some(LogicObject::Block(block)) => Object::Block(block.clone()),
+                Some(LogicObject::Content { kind, id }) => {
+                    Object::Content(ContentType::ALL[*kind as usize], *id)
                 }
-                self.world.tile_changes = self.world.tile_changes.wrapping_add(1);
-                self.world
-                    .events
-                    .push(crate::core::WorldEvent::TileChanged(position));
-            }
+                Some(LogicObject::Building(build)) => Object::Building(build.clone()),
+                Some(LogicObject::Unit(unit)) => Object::Unit(unit.current_id()),
+                Some(LogicObject::String(text)) => Object::StringUtf16(text.to_vec()),
+                Some(LogicObject::Boolean(value)) => Object::Boolean(*value),
+                Some(LogicObject::Team(team)) => Object::Team(*team),
+                Some(LogicObject::Access(access)) => Object::LAccess(*access as i16),
+                Some(LogicObject::Data(data)) => data.0.clone().map_buildings(&mut |pos| {
+                    self.world.build_at(pos).map(|building| building.object_ref())
+                }),
+                Some(LogicObject::Bullet(_) | LogicObject::Sequence(_) | LogicObject::Object(_)) => {
+                    return Ok(());
+                }
+            };
+            // Logic calls configured(null, value) directly, not tileConfig. This
+            // includes copying a non-processor building's registered config.
+            std::mem::swap(&mut self.world.processors, self.runtime);
+            let result = crate::world::building_configuration::configured_parts(
+                self.world,
+                self.units,
+                self.combat,
+                self.frame,
+                reference,
+                None,
+                &value,
+            );
+            std::mem::swap(&mut self.world.processors, self.runtime);
+            result?;
         }
         Ok(())
     }
