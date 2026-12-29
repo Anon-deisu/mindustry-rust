@@ -526,9 +526,17 @@ impl LExecutor {
         globals: &super::GlobalVars,
         host: &mut dyn LogicHost,
         delta: f32,
-    ) -> Result<Self, super::LogicError> {
-        let assembler =
-            LAssembler::assemble_with_logic_data(code, true, globals, host.allow_logic_data())?;
+    ) -> Result<Option<Self>, super::LogicError> {
+        if code.is_empty() {
+            return Ok(None);
+        }
+        // runLogicScript ignores invalid map scripts only during assembly.
+        // Errors from an instruction that actually ran still reach the caller.
+        let Ok(assembler) =
+            LAssembler::assemble_with_logic_data(code, true, globals, host.allow_logic_data())
+        else {
+            return Ok(None);
+        };
         let mut executor = Self::load(assembler, 0);
         for _ in 1..max_instructions {
             let counter = executor.counter.borrow().numval;
@@ -539,7 +547,7 @@ impl LExecutor {
             }
             executor.run_once(host, delta)?;
         }
-        Ok(executor)
+        Ok(Some(executor))
     }
     pub const MAX_INSTRUCTIONS: usize = 1000;
     pub const MAX_GRAPHICS_BUFFER: usize = 256;
