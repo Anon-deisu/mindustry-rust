@@ -1,10 +1,12 @@
 //! The ECMAScript host boundary for mod scripts.
 //!
 //! Boa values never contain a pointer to the application.  A script-visible
-//! object is a small, canonical handle (`HostHandle`) and every field or method
-//! access is resolved against the current application scope.  This keeps the
+//! object is a canonical handle (`HostHandle`) and every field or method
+//! access is resolved against the current application scope. This keeps the
 //! realm alive across map reloads while preventing stale `World`/`Settings`
 //! borrows from escaping the frame in which a script runs.
+
+mod game_objects;
 
 use super::scripts::call_global;
 use crate::{
@@ -13,26 +15,52 @@ use crate::{
     content::{ContentRegistry, Planets},
     core::{Logic, logic::LogicEvent},
     ctype::{ContentType, RuntimeUnlockContext, UnlockableContent},
+    entities::UnitRef,
     net::Net,
     ui::Bundle,
+    world::{BuildingRef, TileRef, modules::ItemModule},
 };
 use boa_engine::{
     Context, Finalize, JsData, JsError, JsNativeError, JsObject, JsResult, JsString, JsValue,
     NativeFunction, Trace, object::builtins::JsArray,
 };
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     fmt,
+    hash::{Hash, Hasher},
     ptr::NonNull,
     rc::Rc,
 };
 
-/// A stable identity retained by a JS wrapper.  `key` is semantic identity,
-/// not a memory address; the provider resolves it against canonical stores.
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+/// Keep references to the original game objects for exactly the lifetime of
+/// their JS wrappers. A retained unit or building may change its network ID
+/// or move to a payload slot without becoming a different Java object.
+#[derive(Clone, Debug)]
+enum HostReference {
+    Unit(UnitRef),
+    Building(BuildingRef),
+    Tile(TileRef),
+    Items(ItemModule),
+}
+
+#[derive(Clone, Debug)]
 pub struct HostHandle {
     class: String,
     key: String,
+    reference: Option<HostReference>,
+}
+
+impl PartialEq for HostHandle {
+    fn eq(&self, other: &Self) -> bool {
+        self.class == other.class && self.key == other.key
+    }
+}
+impl Eq for HostHandle {}
+impl Hash for HostHandle {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.class.hash(state);
+        self.key.hash(state);
+    }
 }
 
 impl HostHandle {
@@ -40,7 +68,12 @@ impl HostHandle {
         Self {
             class: class.into(),
             key: key.into(),
+            reference: None,
         }
+    }
+    fn retaining(mut self, reference: HostReference) -> HostValue {
+        self.reference = Some(reference);
+        HostValue::Object(self)
     }
     pub fn class(&self) -> &str {
         &self.class
@@ -102,17 +135,21 @@ struct Subscription {
 /// providers are short-lived, so this hub is the ownership boundary for JS
 /// callback IDs and survives every map/runtime borrow.
 #[derive(Clone, Default)]
-pub struct HostEventHub(Rc<RefCell<Vec<Subscription>>>);
+pub struct HostEventHub {
+    subscriptions: Rc<RefCell<Vec<Subscription>>>,
+    /// ItemModule.empty is shared by all coreless teams in one realm.
+    empty_items: Rc<OnceCell<ItemModule>>,
+}
 impl HostEventHub {
     pub fn subscribe(&self, class: Option<String>, trigger: Option<String>, callback: u64) {
-        self.0.borrow_mut().push(Subscription {
+        self.subscriptions.borrow_mut().push(Subscription {
             class,
             trigger,
             callback,
         });
     }
     pub fn remove(&self, class: Option<&str>, trigger: Option<&str>, callback: u64) -> bool {
-        let mut subscriptions = self.0.borrow_mut();
+        let mut subscriptions = self.subscriptions.borrow_mut();
         let Some(index) = subscriptions.iter().position(|entry| {
             entry.callback == callback
                 && entry.class.as_deref() == class
@@ -124,10 +161,10 @@ impl HostEventHub {
         true
     }
     pub fn clear(&self) {
-        self.0.borrow_mut().clear();
+        self.subscriptions.borrow_mut().clear();
     }
     pub fn callbacks_for(&self, event: &HostEvent) -> Vec<u64> {
-        self.0
+        self.subscriptions
             .borrow()
             .iter()
             .filter(|entry| {
@@ -257,7 +294,7 @@ fn native_context<R>(
 #[derive(Clone, Debug)]
 struct NativeReceiver(HostHandle);
 impl Finalize for NativeReceiver {}
-// SAFETY: NativeReceiver contains only strings and scalar host identity.
+// SAFETY: HostReference contains only game-side handles, never Boa GC values.
 unsafe impl Trace for NativeReceiver {
     boa_engine::gc::empty_trace!();
 }
@@ -1005,6 +1042,7 @@ impl HostRuntime for GameHost<'_> {
             "Call" => Self::handle("mindustry.gen.Call", "singleton:Call"),
             "Core" => Self::handle("arc.Core", "singleton:Core"),
             "Units" => Self::handle("mindustry.entities.Units", "singleton:Units"),
+            "ItemModule" => Self::handle("mindustry.world.modules.ItemModule", "singleton:ItemModule"),
             "Team" => Self::handle("mindustry.game.Team", "singleton:Team"),
             "Groups" => Self::handle("mindustry.gen.Groups", "singleton:Groups"),
             "ContentType" => Self::handle("mindustry.ctype.ContentType", "singleton:ContentType"),
@@ -1138,6 +1176,9 @@ impl HostRuntime for GameHost<'_> {
             }
             "singleton:Team" => match name {
                 "all" => HostValue::Array((0..=u8::MAX).map(Self::team_value).collect()),
+                "baseTeams" => HostValue::Array(
+                    crate::game::Team::base_teams().iter().map(|team| Self::team_value(team.id)).collect(),
+                ),
                 team_name => crate::game::Team::all()
                     .iter()
                     .find(|team| team.name == team_name)
@@ -1286,26 +1327,20 @@ impl HostRuntime for GameHost<'_> {
                     .unwrap()
                     .to_owned(),
             ),
-            key if key.starts_with("team:") => match name {
-                "id" => HostValue::Number(
-                    key.strip_prefix("team:")
-                        .unwrap()
-                        .parse::<u8>()
-                        .map_err(|_| HostError::new("Malformed team ID"))?
-                        as f64,
-                ),
-                "name" => HostValue::String(
-                    crate::game::Team::get(
-                        key.strip_prefix("team:")
-                            .unwrap()
-                            .parse::<i32>()
-                            .map_err(|_| HostError::new("Malformed team ID"))?,
-                    )
-                    .name
-                    .to_owned(),
-                ),
-                _ => Err(HostError::new(format!("Unknown Team field '{name}'")))?,
-            },
+            "singleton:ItemModule" if name == "empty" => Self::items_value(self.empty_items()),
+            key if key.starts_with("team:") => {
+                let team = object.team()?;
+                match name {
+                    "id" => HostValue::Number(team.id.into()),
+                    "name" => HostValue::String(team.name.clone()),
+                    "emoji" => HostValue::String(team.emoji().clone()),
+                    "ignoreUnitCap" => HostValue::Bool(team.ignore_unit_cap),
+                    "hasPalette" => HostValue::Bool(team.has_palette),
+                    "palettei" => HostValue::Array(team.palettei.into_iter()
+                        .map(|color| HostValue::Number(color.into())).collect()),
+                    _ => return Err(HostError::new(format!("Unknown Team field '{name}'"))),
+                }
+            }
             key if key.starts_with("player:") => {
                 let id = self.player_id(object)?;
                 let player = self.player(id);
@@ -1327,22 +1362,7 @@ impl HostRuntime for GameHost<'_> {
                 }
             }
             key if key.starts_with("unit:") => {
-                let object_id = key
-                    .strip_prefix("unit:")
-                    .unwrap()
-                    .parse::<u64>()
-                    .map_err(|_| HostError::new("Malformed Unit identity"))?;
-                let unit = self
-                    .logic
-                    .units
-                    .units
-                    .values()
-                    .find(|unit| unit.object_id == object_id)
-                    .ok_or_else(|| {
-                        HostError::new(format!(
-                            "Unit object {object_id} is not in the canonical UnitWorld"
-                        ))
-                    })?;
+                let unit = self.logic.units.resolve_ref(&self.logic.world, object.unit()?, None);
                 let id = unit.id;
                 match name {
                     "id" => HostValue::Number(id as f64),
@@ -1350,42 +1370,25 @@ impl HostRuntime for GameHost<'_> {
                     "y" => HostValue::Number(unit.y as f64),
                     "rotation" => HostValue::Number(unit.rotation as f64),
                     "health" => HostValue::Number(unit.health_comp.health as f64),
-                    "maxHealth" => {
-                        HostValue::Number(self.logic.units.unit_type(unit.type_id).health as f64)
-                    }
+                    "maxHealth" => HostValue::Number(unit.max_health.into()),
                     "shield" => HostValue::Number(unit.shield_comp.shield as f64),
-                    "dead" => HostValue::Bool(!unit.is_valid()),
+                    "dead" => HostValue::Bool(unit.dead),
                     "team" => Self::team_value(unit.team),
                     "type" => Self::content(ContentType::Unit, unit.type_id),
                     "ammo" => HostValue::Number(unit.ammo as f64),
                     "elevation" => HostValue::Number(unit.elevation as f64),
-                    "hitSize" => {
-                        HostValue::Number(self.logic.units.unit_type(unit.type_id).hit_size as f64)
-                    }
+                    "hitSize" => HostValue::Number(unit.hit_size.into()),
                     "flag" => HostValue::Number(unit.flag as f64),
-                    "stack" => {
-                        Self::handle("mindustry.type.ItemStack", format!("itemstack:{object_id}"))
-                    }
+                    "stack" => HostHandle::new(
+                        "mindustry.type.ItemStack", format!("itemstack:{}", unit.object_id),
+                    ).retaining(HostReference::Unit(unit.unit_ref())),
                     _ => return Err(HostError::new(format!("Unknown Unit field '{name}'"))),
                 }
             }
             key if key.starts_with("building:") => {
-                let object_id = key
-                    .strip_prefix("building:")
-                    .unwrap()
-                    .parse::<u64>()
-                    .map_err(|_| HostError::new("Malformed Building identity"))?;
-                let building = self
-                    .logic
-                    .world
-                    .buildings
-                    .values()
-                    .find(|building| building.reference.object_id() == object_id)
-                    .ok_or_else(|| {
-                        HostError::new(format!(
-                            "Building object {object_id} is not in the canonical World"
-                        ))
-                    })?;
+                let building = self.logic.world.resolve_building_ref(
+                    &self.logic.units, object.building()?, None,
+                );
                 match name {
                     "id" => HostValue::Number(building.id as f64),
                     "x" => HostValue::Number(building.x as f64),
@@ -1395,16 +1398,10 @@ impl HostRuntime for GameHost<'_> {
                     "dead" => HostValue::Bool(building.dead),
                     "team" => Self::team_value(building.team),
                     "block" => Self::content(ContentType::Block, building.block.id()),
-                    "tile" => Self::handle(
-                        "mindustry.world.Tile",
-                        format!("tile:{}", building.tile_ref().object_id()),
-                    ),
-                    "items" => building.items.as_ref().map_or(HostValue::Null, |items| {
-                        Self::handle(
-                            "mindustry.world.modules.ItemModule",
-                            format!("items:{}", items.allocation_id()),
-                        )
+                    "tile" => building.tile_ref_opt().map_or(HostValue::Null, |tile| {
+                        Self::tile_value(tile.clone())
                     }),
+                    "items" => building.items.as_ref().map_or(HostValue::Null, Self::items_value),
                     "enabled" => HostValue::Bool(building.enabled),
                     "efficiency" => HostValue::Number(building.efficiency as f64),
                     "rotation" => HostValue::Number(building.rotation as f64),
@@ -1412,7 +1409,7 @@ impl HostRuntime for GameHost<'_> {
                 }
             }
             key if key.starts_with("tile:") => {
-                let object_id = tile_object_key(key)?;
+                let object_id = object.tile()?.object_id();
                 let tile = self.logic.world.tile_object(object_id).ok_or_else(|| {
                     HostError::new(format!(
                         "Tile object {object_id} is no longer retained by the current World"
@@ -1422,12 +1419,7 @@ impl HostRuntime for GameHost<'_> {
                     "x" => HostValue::Number(tile.x as f64),
                     "y" => HostValue::Number(tile.y as f64),
                     "data" => HostValue::Number(tile.data as f64),
-                    "build" => tile.build.as_ref().map_or(HostValue::Null, |build| {
-                        Self::handle(
-                            "mindustry.world.Building",
-                            format!("building:{}", build.object_id()),
-                        )
-                    }),
+                    "build" => tile.build.as_ref().map_or(HostValue::Null, Self::building_value),
                     "block" => Self::content(ContentType::Block, tile.block.id()),
                     "floor" => Self::content(ContentType::Block, tile.floor.id()),
                     "overlay" => Self::content(ContentType::Block, tile.overlay.id()),
@@ -1435,21 +1427,7 @@ impl HostRuntime for GameHost<'_> {
                 }
             }
             key if key.starts_with("items:") => {
-                let allocation = key
-                    .strip_prefix("items:")
-                    .unwrap()
-                    .parse::<usize>()
-                    .map_err(|_| HostError::new("Malformed ItemModule identity"))?;
-                let module = self
-                    .logic
-                    .world
-                    .buildings
-                    .values()
-                    .filter_map(|building| building.items.as_ref())
-                    .find(|items| items.allocation_id() == allocation)
-                    .ok_or_else(|| HostError::new(format!(
-                        "ItemModule allocation {allocation} is no longer owned by a live Building"
-                    )))?;
+                let module = object.items()?;
                 match name {
                     "total" => HostValue::Number(module.total() as f64),
                     "length" => HostValue::Number(module.length() as f64),
@@ -1457,20 +1435,7 @@ impl HostRuntime for GameHost<'_> {
                 }
             }
             key if key.starts_with("itemstack:") => {
-                let object_id = key
-                    .strip_prefix("itemstack:")
-                    .unwrap()
-                    .parse::<u64>()
-                    .map_err(|_| HostError::new("Malformed ItemStack owner identity"))?;
-                let unit = self
-                    .logic
-                    .units
-                    .units
-                    .values()
-                    .find(|unit| unit.object_id == object_id)
-                    .ok_or_else(|| {
-                        HostError::new(format!("ItemStack owner Unit {object_id} is not live"))
-                    })?;
+                let unit = self.logic.units.resolve_ref(&self.logic.world, object.unit()?, None);
                 match name {
                     "item" => Self::content(ContentType::Item, unit.stack.item),
                     "amount" => HostValue::Number(unit.stack.amount as f64),
@@ -1631,10 +1596,15 @@ impl HostRuntime for GameHost<'_> {
             }
             "singleton:World" => match name {
                 "tile" => {
-                    let x = number_arg(args, 0)? as i32;
-                    let y = number_arg(args, 1)? as i32;
+                    let (x, y) = match args {
+                        [HostValue::Number(pos)] => {
+                            let pos = *pos as i32;
+                            (pos >> 16, pos as i16 as i32)
+                        }
+                        _ => (number_arg(args, 0)? as i32, number_arg(args, 1)? as i32),
+                    };
                     Ok(self.logic.world.tile(x, y).map_or(HostValue::Null, |tile| {
-                        Self::handle("mindustry.world.Tile", format!("tile:{}", tile.object_id()))
+                        Self::tile_value(tile.object_ref())
                     }))
                 }
                 "tileWorld" => {
@@ -1645,10 +1615,7 @@ impl HostRuntime for GameHost<'_> {
                         .world
                         .tile_world(x, y)
                         .map_or(HostValue::Null, |tile| {
-                            Self::handle(
-                                "mindustry.world.Tile",
-                                format!("tile:{}", tile.object_id()),
-                            )
+                            Self::tile_value(tile.object_ref())
                         }))
                 }
                 "buildWorld" => {
@@ -1659,10 +1626,7 @@ impl HostRuntime for GameHost<'_> {
                         .world
                         .build_world(x, y)
                         .map_or(HostValue::Null, |build| {
-                            Self::handle(
-                                "mindustry.world.Building",
-                                format!("building:{}", build.reference.object_id()),
-                            )
+                            Self::building_value(&build.reference)
                         }))
                 }
                 _ => Err(HostError::new(format!("Unknown World method '{name}'"))),
@@ -1687,12 +1651,18 @@ impl HostRuntime for GameHost<'_> {
                 ))),
             },
             "singleton:Team" => match name {
-                "get" => Ok(Self::team_value(number_arg(args, 0)? as u8)),
-                "all" => Ok(HostValue::Array(
+                "get" => Ok(Self::team_value(number_arg(args, 0)? as i32 as u8)),
+                "all" | "values" => Ok(HostValue::Array(
                     (0..=u8::MAX).map(|id| Self::team_value(id)).collect(),
                 )),
                 _ => Err(HostError::new(format!("Unknown Team method '{name}'"))),
             },
+            "singleton:Units" => self.units_method(name, args),
+            "singleton:ItemModule" if name == "new" => {
+                Ok(Self::items_value(&ItemModule::new(self.logic.world.item_count)))
+            }
+            key if key.starts_with("team:") => self.team_method(object.team()?, name, args),
+            key if key.starts_with("items:") => self.items_method(object.items()?.share(), name, args),
             key if key.starts_with("content-type:") => {
                 let kind = ContentType::ALL
                     .into_iter()
@@ -1875,25 +1845,13 @@ impl HostRuntime for GameHost<'_> {
             },
             key if key.starts_with("player:") => match name {
                 "team" => Ok(Self::team_value(self.player(self.player_id(object)?).team)),
-                "unit" => Ok(self.player(self.player_id(object)?).unit.as_ref().map_or(
-                    HostValue::Null,
-                    |reference| {
-                        Self::handle(
-                            "mindustry.gen.Unit",
-                            format!("unit:{}", reference.object_id()),
-                        )
-                    },
-                )),
+                "unit" => Ok(self.player(self.player_id(object)?).unit.as_ref()
+                    .map_or(HostValue::Null, Self::unit_value)),
                 "core" => {
                     let player = self.player(self.player_id(object)?);
                     Ok(player
                         .core(&self.logic.state, &self.logic.world, &self.logic.units)
-                        .map_or(HostValue::Null, |build| {
-                            Self::handle(
-                                "mindustry.world.Building",
-                                format!("building:{}", build.reference.object_id()),
-                            )
-                        }))
+                        .map_or(HostValue::Null, |build| Self::building_value(&build.reference)))
                 }
                 "isLocal" => Ok(HostValue::Bool(
                     self.local_player == Some(self.player_id(object)?),
@@ -2012,27 +1970,6 @@ fn callback_arg(args: &[HostValue], index: usize) -> Result<u64, HostError> {
         ))),
     }
 }
-fn tile_key(key: &str) -> Result<(String, i32, i32), HostError> {
-    let coordinates = key
-        .strip_prefix("tile:")
-        .ok_or_else(|| HostError::new("Expected Tile handle"))?;
-    let (x, y) = coordinates
-        .split_once(':')
-        .ok_or_else(|| HostError::new("Malformed Tile handle"))?;
-    let x = x
-        .parse::<i32>()
-        .map_err(|_| HostError::new("Malformed Tile x coordinate"))?;
-    let y = y
-        .parse::<i32>()
-        .map_err(|_| HostError::new("Malformed Tile y coordinate"))?;
-    Ok((key.to_owned(), x, y))
-}
-fn tile_object_key(key: &str) -> Result<u64, HostError> {
-    key.strip_prefix("tile:")
-        .ok_or_else(|| HostError::new("Expected Tile handle"))?
-        .parse::<u64>()
-        .map_err(|_| HostError::new("Malformed Tile identity"))
-}
 fn event_field(key: &str, field: &str, logic: &Logic) -> Result<HostValue, HostError> {
     let parts = key.split(':').collect::<Vec<_>>();
     let class = parts
@@ -2057,10 +1994,7 @@ fn event_field(key: &str, field: &str, logic: &Logic) -> Result<HostValue, HostE
             let unit = logic.units.units.get(&entity).ok_or_else(|| {
                 HostError::new(format!("Created Unit {entity} is no longer live"))
             })?;
-            Ok(HostValue::Object(HostHandle::new(
-                "mindustry.gen.Unit",
-                format!("unit:{}", unit.object_id),
-            )))
+            Ok(GameHost::unit_value(&unit.reference))
         }
         ("UnitDestroyEvent", "unit") => {
             let entity = id.ok_or_else(|| HostError::new("UnitDestroyEvent lacks unit"))?;
@@ -2071,12 +2005,7 @@ fn event_field(key: &str, field: &str, logic: &Logic) -> Result<HostValue, HostE
                     .values()
                     .find(|unit| unit.id == entity)
             });
-            unit.map(|unit| {
-                HostValue::Object(HostHandle::new(
-                    "mindustry.gen.Unit",
-                    format!("unit:{}", unit.object_id),
-                ))
-            })
+            unit.map(|unit| GameHost::unit_value(&unit.reference))
             .ok_or_else(|| HostError::new(format!("Destroyed Unit {entity} is not retained")))
         }
         ("WaveEvent", "wave") => Ok(HostValue::Number(logic.state.wave as f64)),
@@ -2085,7 +2014,7 @@ fn event_field(key: &str, field: &str, logic: &Logic) -> Result<HostValue, HostE
         ))),
     }
 }
-fn logic_event(event: &LogicEvent) -> HostEvent {
+pub(crate) fn logic_event(event: &LogicEvent) -> HostEvent {
     match event {
         LogicEvent::Trigger(trigger) => HostEvent {
             class: "Trigger".to_owned(),

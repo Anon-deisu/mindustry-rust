@@ -236,7 +236,15 @@ var Call;
         if (className === "mindustry.core.World") return new Set(["tile", "tileWorld", "buildWorld"]);
         if (className === "mindustry.core.ContentLoader") return new Set(["getByName", "getByID", "getById"]);
         if (className === "mindustry.gen.Player") return new Set(["unit", "team", "core", "isLocal"]);
-        if (className === "mindustry.game.Team") return new Set(["get", "values"]);
+        if (className === "mindustry.game.Team") return new Set([
+            "get", "values", "items", "core", "active", "isAlive", "isAI", "isOnlyAI",
+            "needsFlowField", "activateUnitFactories", "localized", "coloredName", "compareTo"
+        ]);
+        if (className === "mindustry.world.modules.ItemModule") return new Set([
+            "copy", "length", "total", "any", "empty", "first", "take", "get", "has",
+            "set", "add", "remove", "clear", "getFlowRate", "hasFlowItem", "stopFlow",
+            "handleFlow", "undoFlow"
+        ]);
         if (className === "mindustry.ctype.ContentType") return new Set(["name", "ordinal"]);
         if (className === "mindustry.game.EventType.Trigger") return new Set(["name", "ordinal"]);
         if (className === "arc.Events") return new Set(["on", "run", "remove", "clear", "fire"]);
@@ -259,7 +267,7 @@ var Call;
         Object.defineProperty(target, Symbol.toStringTag, {value: String(className)});
         Object.defineProperty(target, "toString", {
             configurable: true,
-            value: contentClasses.has(nativeClass)
+            value: contentClasses.has(nativeClass) || key.startsWith("team:") || key.startsWith("items:")
                 ? (...args) => global.__hostCall(native, "toString", ...args)
                 : () => String(className) + "{" + String(key) + "}"
         });
@@ -267,7 +275,7 @@ var Call;
             get(object, property, receiver) {
                 if (Reflect.has(object, property)) return Reflect.get(object, property, receiver);
                 if (typeof property === "symbol") return Reflect.get(object, property, receiver);
-                if (hostMethodsFor(String(className)).has(String(property))) {
+                if (key !== "singleton:ItemModule" && hostMethodsFor(String(className)).has(String(property))) {
                     return (...args) => global.__hostCall(native, String(property), ...args);
                 }
                 return global.__hostGet(native, String(property));
@@ -283,6 +291,56 @@ var Call;
             Object.defineProperties(target, {
                 scripts: {value: scripts},
                 getScripts: {value: () => scripts}
+            });
+        }
+        if (className === "mindustry.entities.Units") {
+            // Units.closestEnemy: invoke Boolf on each non-dead candidate in
+            // TeamData tree order, before testing targetability, fog and range.
+            Object.defineProperty(target, "closestEnemy", {
+                value(team, x, y, range, predicate) {
+                    let result = null, distance = 0, priority = -99999;
+                    for (const unit of global.__hostCall(native, "__enemyCandidates", team, x, y, range)) {
+                        if (unit.dead) continue;
+                        if (!(typeof predicate === "function" ? predicate(unit) : predicate.get(unit))) continue;
+                        const rank = global.__hostCall(native, "__enemyRank", team, x, y, range, unit);
+                        if (rank === null) continue;
+                        const [dst2, targetPriority] = rank;
+                        if ((result === null || dst2 < distance || targetPriority > priority)
+                                && targetPriority >= priority) {
+                            result = unit;
+                            distance = dst2;
+                            priority = targetPriority;
+                        }
+                    }
+                    return result;
+                }
+            });
+        }
+        if (key.startsWith("items:")) {
+            Object.defineProperties(target, {
+                each: {value(consumer) {
+                    for (let i = 0; i < proxy.length(); i++) {
+                        const amount = proxy.get(i);
+                        if (amount !== 0) {
+                            const item = global.Vars.content.getByID(global.ContentType.item, i);
+                            if (typeof consumer === "function") consumer(item, amount);
+                            else consumer.accept(item, amount);
+                        }
+                    }
+                }},
+                sum: {value(calculator) {
+                    let sum = 0;
+                    for (let i = 0; i < proxy.length(); i++) {
+                        const amount = proxy.get(i);
+                        if (amount > 0) {
+                            const item = global.Vars.content.getByID(global.ContentType.item, i);
+                            const value = typeof calculator === "function"
+                                ? calculator(item, amount) : calculator.get(item, amount);
+                            sum = Math.fround(sum + Math.fround(value));
+                        }
+                    }
+                    return sum;
+                }}
             });
         }
         if (className === "arc.Events") {
@@ -429,6 +487,12 @@ var Call;
     }
     Object.defineProperty(packages.mindustry.gen, "Call", {
         enumerable: true, get: () => global.__hostRoot("Call")
+    });
+    global.ItemModule = installClass("mindustry.world.modules.ItemModule", function () {
+        return global.__hostCall(global.__hostRoot("ItemModule"), "new");
+    }, false);
+    Object.defineProperty(global.ItemModule, "empty", {
+        get: () => global.__hostRoot("ItemModule").empty
     });
     // EventType is a live host receiver, not a package. Resolve its nested
     // enum only inside a runtime scope, just like the other host roots.
