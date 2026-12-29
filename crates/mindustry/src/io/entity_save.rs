@@ -23,7 +23,7 @@ use crate::{
         UnitWorld,
         comp::unit_comp::Unit,
         units::{
-            BuildPlan, BuildPlanQueue, BuildPlanRef, StatusEntry, ai_controller::AIController,
+            BuildPlanQueue, StatusEntry, ai_controller::AIController,
             unit_controller::UnitControllerKind,
         },
     },
@@ -581,17 +581,14 @@ impl EntityReader<'_> {
                     }
                 }
                 Field::Plans => {
-                    let len = input.read_i32()?;
-                    if len == -1 {
-                        value.plans = BuildPlanQueue::null();
-                        continue;
-                    }
-                    for _ in 0..len {
-                        value.plans.push_back(match self.read_plan(&mut input)? {
-                            Some(plan) => plan.into(),
-                            None => BuildPlanRef::null(),
-                        });
-                    }
+                    value.plans = type_io::read_plans_queue(
+                        &mut input,
+                        self.world,
+                        self.units,
+                        self.header,
+                        self.registry,
+                    )?
+                    .unwrap_or_else(BuildPlanQueue::null);
                 }
                 Field::Rotation => value.rotation = input.read_f32()?,
                 Field::Shield => value.shield = input.read_f32()?,
@@ -885,9 +882,6 @@ impl EntityReader<'_> {
                 }
             }
         })
-    }
-    fn read_plan(&self, input: &mut Reads<&mut dyn Read>) -> io::Result<Option<BuildPlan>> {
-        type_io::read_plan(input, self.world, self.units, self.header, self.registry)
     }
     pub fn read_status(&self, input: &mut Reads<&mut dyn Read>) -> io::Result<StatusEntry> {
         let effect = self.required(ContentType::Status, input.read_i16()?)?;

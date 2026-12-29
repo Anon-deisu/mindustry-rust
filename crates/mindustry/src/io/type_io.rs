@@ -3,7 +3,7 @@
 use super::data::{Reads, Writes};
 use crate::arc::{
     graphics::Color,
-    math::{Vec2, geom::Point2},
+    math::{Mathf, Vec2, geom::Point2},
 };
 use crate::ctype::{ContentRef, ContentType};
 use crate::type_::{ItemStack, LiquidStack};
@@ -943,16 +943,16 @@ pub fn read_plan<R: Read>(
     use crate::entities::units::BuildPlan;
     use std::rc::Rc;
     let kind = input.read_u8()?;
-    let pos = input.read_i32()?;
+    let Point2 { x, y } = Point2::unpack(input.read_i32()?);
     // Matches TypeIO.readPlan's early return for plans outside the loaded world.
-    let Some(tile) = world.tiles.getp(pos) else {
+    if world.tile(x, y).is_none() {
         return Ok(None);
-    };
+    }
     let plan = if kind == 1 {
-        BuildPlan::breaking(tile.x as i32, tile.y as i32, world)
+        BuildPlan::breaking(x, y, world)
     } else {
         let block = header.map_id(registry, ContentType::Block, input.read_i16()?);
-        let rotation = input.read_i8()? as i32;
+        let rotation = Mathf::modulo_int(input.read_i8()? as i32, 4);
         let has_config = input.read_u8()? == 1;
         let mut config = read_object_safe(input)?;
         map_wire_content(&mut config, &|kind, id| header.map_id(registry, kind, id));
@@ -967,16 +967,12 @@ pub fn read_plan<R: Read>(
         );
         let config = (has_config && !matches!(config, Object::Null)).then_some(Rc::new(config));
         match block {
-            Some(block) => BuildPlan::configured(
-                tile.x as i32,
-                tile.y as i32,
-                rotation,
-                &world.blocks[block as usize],
-                config,
-            ),
+            Some(block) => {
+                BuildPlan::configured(x, y, rotation, &world.blocks[block as usize], config)
+            }
             None => BuildPlan {
-                x: tile.x as i32,
-                y: tile.y as i32,
+                x,
+                y,
                 config,
                 ..BuildPlan::default()
             },
@@ -1131,7 +1127,7 @@ pub fn read_client_plans<R: Read>(
             )
         })?;
         let rotation = if block.rotate {
-            input.read_i8()? as i32
+            Mathf::modulo_int(input.read_i8()? as i32, 4)
         } else {
             0
         };
@@ -1235,4 +1231,126 @@ pub fn read_plans_queue_net<R: Read>(
         });
     }
     Ok(Some(plans.into()))
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+    use crate::{
+        arc::math::Rand,
+        content::ContentRegistry,
+        core::{Logic, World},
+        entities::{
+            Unit,
+            units::{BuildPlan, BuildPlanQueue, unit_controller::UnitControllerKind},
+        },
+        io::{
+            entity_save::{EntityReader, EntityWriter},
+            entity_sync::{read_unit_sync_fields, write_unit_sync},
+            save_version::ContentHeader,
+        },
+        type_::UnitType,
+        world::{Block, BlockClass, BlockStore},
+    };
+
+    fn world() -> (World, ContentRegistry) {
+        let mut registry = ContentRegistry::new();
+        let mut blocks = BlockStore::new();
+        registry.register(ContentType::Block, "air").unwrap();
+        registry.register(ContentType::Block, "belt").unwrap();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut belt = Block::new(1, "belt");
+        belt.rotate = true;
+        blocks.declare(belt, BlockClass::Block);
+        (World::new(blocks, 0, 0), registry)
+    }
+
+    #[test]
+    fn unit_save_and_sync_keep_plan_slots_and_normalize_signed_rotations() -> io::Result<()> {
+        let (world, mut registry) = world();
+        registry.register(ContentType::Unit, "builder").unwrap();
+        let mut logic = Logic::new(world, vec![], 1);
+        let def = UnitType::new(0, "builder");
+        let mut unit = Unit::new(7, &def, 1);
+        logic.units.unit_types.insert(0, def.into());
+        let reference = unit.unit_ref();
+        logic.world.resize(3, 1);
+        let (world, units) = (&logic.world, &logic.units);
+        let belt = &world.blocks[1];
+        unit.plans.extend([
+            BuildPlan::new(0, 0, -1, belt).into(),
+            BuildPlan::breaking(2, 0, world).into(),
+            BuildPlan::new(1, 0, 6, belt).into(),
+        ]);
+        let mut save = Vec::new();
+        let mut sync = Vec::new();
+        let mut null_sync = Vec::new();
+        let writer = EntityWriter {
+            world,
+            units,
+            registry: &registry,
+            fog: false,
+        };
+        writer.write_unit(&mut save, &unit, None)?;
+        write_unit_sync(&unit, world, units, false, &registry, None, &mut sync)?;
+        unit.plans = BuildPlanQueue::null();
+        write_unit_sync(&unit, world, units, false, &registry, None, &mut null_sync)?;
+        logic.units.store_group_unit(unit);
+
+        // The middle removal is outside the receiving world. It still owns a slot.
+        logic.world.resize(2, 1);
+        let (loaded, _) = EntityReader {
+            world: &logic.world,
+            units: &mut logic.units,
+            power_graphs: &mut vec![],
+            registry: &registry,
+            header: &ContentHeader {
+                entries: vec![],
+                mapped: None,
+            },
+            random: &mut Rand::new(0),
+            time: 0.0,
+        }
+        .read_unit(&mut save.as_slice(), 3, 8)?;
+        let receive = |logic: &mut Logic, mut packet: &[u8], local| {
+            read_unit_sync_fields(&reference, logic, &registry, &mut packet, local, 1)
+        };
+        receive(&mut logic, &sync, 42)?;
+        for queue in [&loaded.plans, &logic.units.units[&7].plans] {
+            let plans = queue.as_option().unwrap();
+            assert_eq!(plans.len(), 3);
+            assert!(plans[1].is_null());
+            for (index, x, rotation) in [(0, 0, 3), (2, 1, 2)] {
+                let plan = plans[index].borrow();
+                assert_eq!((plan.x, plan.rotation), (x, rotation));
+                assert_eq!(plan.block, Some(logic.world.block_ref(1)));
+            }
+        }
+        let unit = logic.units.units.get_mut(&7).unwrap();
+        let first = unit.plans.front().unwrap().clone();
+        unit.controller = UnitControllerKind::Player(42);
+        receive(&mut logic, &null_sync, 42)?;
+        assert!(logic.units.units[&7].plans.front().unwrap().ptr_eq(&first));
+        receive(&mut logic, &null_sync, 43)?;
+        assert!(logic.units.units[&7].plans.is_null());
+        Ok(())
+    }
+
+    #[test]
+    fn preview_normalizes_only_present_rotation_bytes() -> io::Result<()> {
+        let (world, registry) = world();
+        let bytes = [
+            0, 2, // count
+            0, 1, 0, 2, 0, 1, 0xfb, 0, // belt: -5 mod 4
+            0, 2, 0, 2, 0, 0, 10, 1, // air: no rotation, boolean config
+        ];
+        let plans =
+            read_client_plans(&mut Reads::new(bytes.as_slice()), &world, &registry)?.unwrap();
+        assert_eq!((plans[0].rotation, plans[1].rotation), (3, 0));
+        assert!(matches!(
+            plans[1].config.as_deref(),
+            Some(Object::Boolean(true))
+        ));
+        Ok(())
+    }
 }
