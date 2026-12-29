@@ -197,14 +197,11 @@ impl Bundle {
             .or_else(|| self.parent.as_deref().and_then(|parent| parent.get(key)))
     }
 
-    /// Arc scene strings beginning with `@` are bundle keys.
+    /// Arc Label.setText resolves both prefixes and keeps unregistered labels verbatim.
     pub fn resolve<'a>(&'a self, text: &'a str) -> &'a str {
-        match text.strip_prefix('@') {
-            Some(key) => self
-                .get(key)
-                .expect("Localized scene text key is present in the bundle"),
-            None => text,
-        }
+        text.strip_prefix(['@', '$'])
+            .and_then(|key| self.get(key))
+            .unwrap_or(text)
     }
 
     pub fn format(&self, key: &str, arguments: &[&str]) -> String {

@@ -295,7 +295,8 @@ pub struct Ui {
     pub settings: dialogs::settings_menu_dialog::SettingsMenuDialog,
     pub language: dialogs::language_dialog::LanguageDialog,
     pub system_locale: String,
-    pub error_message: notifications::ErrorMessage,
+    pub error_message: notifications::MessageDialogs,
+    fade_in: notifications::FadeInFragment,
     pub info_fades: Vec<notifications::InfoFade>,
     /// Graphics.getSafeInsets: left, right, top, bottom in physical pixels, before UI padding.
     pub safe_insets: [i32; 4],
@@ -613,7 +614,7 @@ impl Ui {
             && self.controls.is_capturing()
             && !self.menus.shown()
             && !self.loading.captures_input()
-            && self.error_message.text.is_none()
+            && !self.error_message.shown()
     }
     pub fn input_controls(
         &mut self,
@@ -648,7 +649,7 @@ impl Ui {
         if self.loading.captures_input() {
             self.loading.input(event.clone());
             Some(Vec::new())
-        } else if self.error_message.text.is_some() {
+        } else if self.error_message.shown() {
             self.error_message.input(event.clone());
             Some(Vec::new())
         } else if self.menus.shown() {
@@ -986,7 +987,8 @@ impl Ui {
             settings,
             language: dialogs::language_dialog::LanguageDialog::new(),
             system_locale: "en".into(),
-            error_message: notifications::ErrorMessage::default(),
+            error_message: notifications::MessageDialogs::default(),
+            fade_in: notifications::FadeInFragment::default(),
             info_fades: Vec::new(),
             safe_insets: [0; 4],
             viewport: [0.0, 0.0],
@@ -1066,7 +1068,6 @@ impl Ui {
         self.discord.resize(width, height, scale);
         self.settings.resize(width, height, scale);
         self.language.resize(width, height, scale);
-        self.error_message.resize(width, height, scale);
         self.paused_dialog.resize(width, height, scale);
         self.load_dialog.resize(width, height, scale);
         self.save_dialog.resize(width, height, scale);
@@ -1201,7 +1202,7 @@ impl Ui {
             || self.menus.shown()
             || self.load_dialog.shown
             || self.save_dialog.shown
-            || self.error_message.text.is_some()
+            || self.error_message.shown()
             || self.discord.shown
             || self.language.shown
             || self.settings.shown
@@ -1360,7 +1361,7 @@ impl Ui {
         dialogs::load_dialog::SaveDialogCommand,
     )> {
         use dialogs::load_dialog::SaveDialogKind;
-        if self.error_message.text.is_some() || self.loading.captures_input() {
+        if self.error_message.shown() || self.loading.captures_input() {
             return Vec::new();
         }
         let commands = if self.save_dialog.shown {
@@ -1663,6 +1664,8 @@ impl Ui {
         actions
     }
     pub fn update(&mut self, delta_seconds: f32) {
+        self.fade_in.act();
+        self.error_message.update(delta_seconds);
         self.tooltips.update(delta_seconds);
         self.announcements.update(delta_seconds, self.hud.shown);
         self.restart.update(delta_seconds);
@@ -1732,12 +1735,24 @@ impl Ui {
         );
     }
     pub fn show_error_message(&mut self, text: impl Into<String>) {
-        self.error_message.info = false;
-        self.error_message.text = Some(text.into());
+        self.error_message.show(text.into(), notifications::MessageKind::Error);
     }
     pub fn show_info(&mut self, text: impl Into<String>) {
-        self.error_message.info = true;
-        self.error_message.text = Some(text.into());
+        self.error_message.show(text.into(), notifications::MessageKind::Info);
+    }
+    pub fn show_small(&mut self, title: impl Into<String>, text: impl Into<String>) {
+        self.error_message
+            .show(text.into(), notifications::MessageKind::Small(title.into()));
+    }
+    pub fn show_text(&mut self, title: impl Into<String>, text: impl Into<String>, align: i32) {
+        self.error_message.show(
+            text.into(),
+            notifications::MessageKind::Text { title: title.into(), align },
+        );
+    }
+    pub fn show_exception(&mut self, text: &str, error: &dyn std::error::Error) {
+        self.loading.hide();
+        self.error_message.show_exception(self.bundle.resolve(text), error);
     }
     pub fn show_info_fade(&mut self, text: impl Into<String>) {
         self.info_fades
@@ -2126,13 +2141,17 @@ impl Ui {
     pub fn draw_overlays(
         &mut self,
         list: &mut DrawList,
-        atlas: &impl crate::graphics::draw::RegionSource,
+        atlas: &impl menu_builder::MenuAssetSource,
         metrics: &impl element::TextMetrics,
     ) {
         list.z = crate::graphics::Layer::MAX + 1.0;
+        self.fade_in.draw(list, self.viewport);
         self.loading
             .draw(list, &self.bundle, &self.styles, atlas, metrics);
-        self.error_message.draw(list, &self.bundle, &self.styles);
+        self.error_message.draw(
+            list, &self.bundle, &self.styles, atlas, metrics,
+            self.viewport, self.scale, self.menu.platform,
+        );
         for info in &self.info_fades {
             info.draw(list, &self.bundle, self.viewport, self.scale);
         }

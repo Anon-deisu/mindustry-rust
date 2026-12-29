@@ -1,9 +1,17 @@
-// Source: core/src/mindustry/core/UI.java (showErrorMessage, showInfo, showInfoFade)
+// Source: core/src/mindustry/core/UI.java (showErrorMessage, showException, showInfo, showInfoFade, showText, showSmall)
 use super::{
     Bundle, Styles, UiInput,
-    element::{Bounds, WHITE, rgba},
+    element::{Bounds, TextMetrics, WHITE, alpha},
+    fragments::menu_fragment::MenuPlatform,
+    menu_builder::MenuAssetSource,
 };
-use crate::graphics::draw::{DrawList, FontKind, align};
+use crate::{
+    arc::graphics::Color,
+    graphics::{
+        Pal,
+        draw::{DrawList, FontKind, align},
+    },
+};
 
 pub struct InfoFade {
     pub text: String,
@@ -37,127 +45,446 @@ impl InfoFade {
     }
 }
 
+// Source: core/src/mindustry/ui/fragments/FadeInFragment.java
 #[derive(Default)]
-pub struct ErrorMessage {
-    pub text: Option<String>,
-    pub info: bool,
-    width: f32,
-    height: f32,
-    scale: f32,
-    pointer: [f32; 2],
-    pressed: bool,
+pub(super) struct FadeInFragment {
+    time: f32,
 }
-impl ErrorMessage {
-    pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
-        self.width = width;
-        self.height = height;
-        self.scale = scale;
+impl FadeInFragment {
+    pub fn act(&mut self) {
+        // Arc advances once per scene act, independently of simulation ticks or frame delta.
+        if self.time <= 1.0 {
+            self.time += 1.0 / 40.0;
+        }
     }
-    fn button(&self) -> Bounds {
-        let width = if self.info { 110.0 } else { 120.0 };
-        Bounds::new(
-            self.width / 2.0 - width / 2.0 * self.scale,
-            self.height / 2.0 - 95.0 * self.scale,
-            width * self.scale,
-            50.0 * self.scale,
-        )
+    pub fn draw(&self, list: &mut DrawList, [width, height]: [f32; 2]) {
+        if self.time <= 1.0 {
+            list.color = alpha(Color::BLACK, 1.0 - self.time);
+            list.rect(0.0, 0.0, width, height);
+            list.reset();
+        }
     }
-    pub fn input(&mut self, input: UiInput) {
+}
+
+pub(super) enum MessageKind {
+    Info,
+    Small(String),
+    Text { title: String, align: i32 },
+    Error,
+    Exception(Details),
+}
+
+#[derive(Default)]
+pub(super) struct Details {
+    text: String,
+    expanded: bool,
+    button: Bounds,
+    pane: Bounds,
+    offset: f32,
+    max_offset: f32,
+}
+
+struct Message {
+    kind: MessageKind,
+    text: String,
+    ok: Bounds,
+    alpha: f32,
+    hiding: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Button {
+    Ok,
+    Details,
+}
+
+#[derive(Default)]
+pub struct MessageDialogs {
+    dialogs: Vec<Message>,
+    pointer: [f32; 2],
+    pressed: Option<Button>,
+}
+
+impl MessageDialogs {
+    pub fn shown(&self) -> bool {
+        !self.dialogs.is_empty()
+    }
+    pub(super) fn show(&mut self, text: String, kind: MessageKind) {
+        self.pressed = None;
+        self.dialogs.push(Message {
+            kind,
+            text,
+            ok: Bounds::default(),
+            alpha: 0.0,
+            hiding: false,
+        });
+    }
+    pub(super) fn show_exception(&mut self, text: &str, error: &dyn std::error::Error) {
+        use std::fmt::Write;
+        let mut cause = error;
+        let mut details = Details::default();
+        loop {
+            writeln!(details.text, "> {cause:?}").unwrap();
+            let Some(source) = cause.source() else { break };
+            cause = source;
+        }
+        self.show(
+            format!("{text}\n[lightgray]({cause})"),
+            MessageKind::Exception(details),
+        );
+    }
+    pub(super) fn update(&mut self, delta_seconds: f32) {
+        // UI.loadSync sets the default Arc dialog show/hide actions to 0.1 seconds.
+        self.dialogs.retain_mut(|dialog| {
+            if dialog.hiding {
+                dialog.alpha -= delta_seconds / 0.1;
+                dialog.alpha > 0.0
+            } else {
+                dialog.alpha = (dialog.alpha + delta_seconds / 0.1).min(1.0);
+                true
+            }
+        });
+    }
+    pub(super) fn input(&mut self, input: UiInput) {
+        let dialog = self.dialogs.last_mut().unwrap();
+        if dialog.hiding {
+            return;
+        }
+        let [x, y] = self.pointer;
         match input {
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
-            UiInput::KeyEscape => self.text = None,
-            UiInput::PointerDown => {
-                self.pressed = self.button().contains(self.pointer[0], self.pointer[1])
-            }
+            UiInput::KeyEscape => dialog.hiding = true,
+            UiInput::KeyEnter if matches!(dialog.kind, MessageKind::Info) => dialog.hiding = true,
+            UiInput::PointerDown => self.pressed = dialog.hit(x, y),
             UiInput::PointerUp => {
-                if self.pressed && self.button().contains(self.pointer[0], self.pointer[1]) {
-                    self.text = None;
+                let hit = dialog.hit(x, y);
+                if self.pressed.take() == hit {
+                    match hit {
+                        Some(Button::Ok) => dialog.hiding = true,
+                        Some(Button::Details) => {
+                            if let MessageKind::Exception(details) = &mut dialog.kind {
+                                details.expanded = !details.expanded;
+                            }
+                        }
+                        None => {}
+                    }
                 }
-                self.pressed = false;
+            }
+            UiInput::Scroll { amount } => {
+                if let MessageKind::Exception(details) = &mut dialog.kind {
+                    if details.expanded && details.pane.contains(x, y) {
+                        details.offset =
+                            (details.offset + amount * 40.0).clamp(0.0, details.max_offset);
+                    }
+                }
             }
             _ => {}
         }
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
-        let Some(text) = &self.text else {
-            return;
-        };
-        styles
-            .get("defaultDialog")
-            .drawable("stageBackground")
-            .unwrap()
-            .draw(
-                list,
-                Bounds::new(0.0, 0.0, self.width, self.height),
-                self.scale,
-                1.0,
+    pub(super) fn draw(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        atlas: &impl MenuAssetSource,
+        metrics: &impl TextMetrics,
+        [width, height]: [f32; 2],
+        scale: f32,
+        platform: MenuPlatform,
+    ) {
+        let screen = Bounds::new(0.0, 0.0, width, height);
+        let scene = Bounds::new(
+            platform.margin_left,
+            platform.margin_bottom,
+            width - platform.margin_left - platform.margin_right,
+            height - platform.margin_top - platform.margin_bottom,
+        );
+        let style = styles.get("defaultDialog");
+        let count = self.dialogs.len();
+        for (index, dialog) in self.dialogs.iter_mut().enumerate() {
+            let start = list.commands.len();
+            style
+                .drawable("stageBackground")
+                .unwrap()
+                .draw(list, screen, scale, 1.0);
+            let text = bundle.resolve(&dialog.text);
+            let [left, right, top, bottom] =
+                atlas.drawable_padding("window-empty").map(|v| v * scale);
+            let content = Bounds::new(
+                scene.x + left,
+                scene.y + bottom,
+                scene.width - left - right,
+                scene.height - top - bottom,
             );
-        if self.info {
-            list.color = WHITE;
-            list.nine_patch(
-                "window-empty",
+            match &mut dialog.kind {
+                MessageKind::Error | MessageKind::Exception(_) => {
+                    style
+                        .drawable("background")
+                        .unwrap()
+                        .draw(list, scene, scale, 1.0);
+                    dialog.ok = draw_error(
+                        list,
+                        bundle,
+                        metrics,
+                        content,
+                        scale,
+                        text,
+                        &mut dialog.kind,
+                    );
+                }
+                kind => {
+                    dialog.ok = draw_message(
+                        list,
+                        styles,
+                        bundle,
+                        metrics,
+                        content,
+                        scale,
+                        text,
+                        kind,
+                        [left, right, top, bottom],
+                    );
+                }
+            }
+            let hovered = (index + 1 == count)
+                .then(|| dialog.hit(self.pointer[0], self.pointer[1]))
+                .flatten();
+            let mut draw_button =
+                |id: Button, bounds: Bounds, label: &str, style: &str, checked: bool| {
+                    let state = if hovered == Some(id) && self.pressed == Some(id) {
+                        "down"
+                    } else if checked {
+                        "checked"
+                    } else if hovered == Some(id) {
+                        "over"
+                    } else {
+                        "up"
+                    };
+                    styles
+                        .get(style)
+                        .drawable(state)
+                        .unwrap()
+                        .draw(list, bounds, scale, 1.0);
+                    list.color = WHITE;
+                    list.text(
+                        bundle.resolve(label),
+                        [
+                            bounds.x + bounds.width / 2.0,
+                            bounds.y + bounds.height / 2.0,
+                        ],
+                        scale,
+                        0.0,
+                        align::CENTER,
+                        FontKind::Default,
+                    );
+                };
+            if let MessageKind::Exception(details) = &dialog.kind {
+                draw_button(
+                    Button::Details,
+                    details.button,
+                    "@details",
+                    "togglet",
+                    details.expanded,
+                );
+            }
+            draw_button(Button::Ok, dialog.ok, "@ok", "defaultt", false);
+            for command in &mut list.commands[start..] {
+                command.color.a *= dialog.alpha;
+            }
+            list.reset();
+        }
+    }
+}
+
+impl Message {
+    fn hit(&self, x: f32, y: f32) -> Option<Button> {
+        if self.ok.contains(x, y) {
+            return Some(Button::Ok);
+        }
+        if let MessageKind::Exception(details) = &self.kind {
+            if details.button.contains(x, y) {
+                return Some(Button::Details);
+            }
+        }
+        None
+    }
+}
+
+// Dialog adds 3 units of padding to cont, buttons and their default cells.
+// showSmall uses an unwrapped label and title separator, unlike showText's fixed-width body.
+fn draw_message(
+    list: &mut DrawList,
+    styles: &Styles,
+    bundle: &Bundle,
+    metrics: &impl TextMetrics,
+    content: Bounds,
+    s: f32,
+    text: &str,
+    kind: &MessageKind,
+    [left, right, top, bottom]: [f32; 4],
+) -> Bounds {
+    let font = FontKind::Default;
+    let (title, width, margin, separator, alignment) = match kind {
+        MessageKind::Info => ("", 400.0 * s, 15.0, 0.0, align::CENTER),
+        MessageKind::Small(title) => (
+            bundle.resolve(title),
+            metrics.width(text, font, s),
+            10.0,
+            7.0,
+            align::LEFT,
+        ),
+        MessageKind::Text { title, align } => (bundle.resolve(title), 400.0 * s, 0.0, 8.0, *align),
+        _ => unreachable!(),
+    };
+    let pad = (margin + 6.0) * s;
+    let small = matches!(kind, MessageKind::Small(_));
+    let body_height =
+        metrics.wrapped_height(text, font, s, if small { f32::INFINITY } else { width });
+    let title_height = metrics.wrapped_height(title, font, s, f32::INFINITY);
+    let inner_width = (width + pad * 2.0)
+        .max(124.0 * s)
+        .max(metrics.width(title, font, s));
+    let inner_height = title_height + (separator + 64.0) * s + pad * 2.0 + body_height;
+    let x = (content.x + (content.width - inner_width) / 2.0).round();
+    let y = (content.y + (content.height - inner_height) / 2.0).round();
+    let cx = x + inner_width / 2.0;
+    styles
+        .get("defaultDialog")
+        .drawable("background")
+        .unwrap()
+        .draw(
+            list,
+            Bounds::new(
+                x - left,
+                y - bottom,
+                inner_width + left + right,
+                inner_height + top + bottom,
+            ),
+            s,
+            1.0,
+        );
+    let title_bottom = y + inner_height - title_height;
+    list.color = Pal::ACCENT;
+    list.text(
+        title,
+        [x, title_bottom + title_height / 2.0],
+        s,
+        0.0,
+        align::LEFT,
+        font,
+    );
+    if small {
+        list.rect(
+            x + 2.0 * s,
+            title_bottom - 5.0 * s,
+            inner_width - 4.0 * s,
+            3.0 * s,
+        );
+    } else if matches!(kind, MessageKind::Text { .. }) {
+        list.rect(cx - width / 2.0, title_bottom - 9.0 * s, width, 4.0 * s);
+    }
+    list.color = WHITE;
+    let body_y = y + 64.0 * s + pad;
+    let body_x = if alignment & align::LEFT != 0 {
+        cx - width / 2.0
+    } else if alignment & align::RIGHT != 0 {
+        cx + width / 2.0
+    } else {
+        cx
+    };
+    let anchor_y = if alignment & align::TOP != 0 {
+        body_y + body_height
+    } else if alignment & align::BOTTOM != 0 {
+        body_y
+    } else {
+        body_y + body_height / 2.0
+    };
+    if small {
+        list.text(text, [body_x, anchor_y], s, 0.0, alignment, font);
+    } else {
+        list.text_wrapped(text, [body_x, anchor_y], width, s, alignment, font);
+    }
+    Bounds::new(cx - 55.0 * s, y + 7.0 * s, 110.0 * s, 50.0 * s)
+}
+
+fn draw_error(
+    list: &mut DrawList,
+    bundle: &Bundle,
+    metrics: &impl TextMetrics,
+    content: Bounds,
+    s: f32,
+    text: &str,
+    kind: &mut MessageKind,
+) -> Bounds {
+    let cx = content.x + content.width / 2.0;
+    let font = FontKind::Default;
+    let line = metrics.line_height(font, s);
+    let exception = matches!(kind, MessageKind::Exception(_));
+    let text_pad = if exception { 3.0 } else { 2.0 } * s;
+    let width = content.width - 36.0 * s - 2.0 * text_pad;
+    let text_height = metrics.wrapped_height(text, font, s, width);
+    let button_pad = if exception { 3.0 } else { 4.0 } * s;
+    let base_height = line + 14.0 * s + text_height + 2.0 * text_pad + 2.0 * button_pad + 50.0 * s;
+    let mut height = base_height;
+    if let MessageKind::Exception(details) = kind {
+        height += 4.0 * s;
+        if details.expanded {
+            let pane_width = content.width - 40.0 * s;
+            let full =
+                metrics.wrapped_height(&details.text, font, s, pane_width - 28.0 * s) + 28.0 * s;
+            let visible = full.min((content.height - line - 42.0 * s - height).max(0.0));
+            details.max_offset = full - visible;
+            details.offset = details.offset.min(details.max_offset);
+            details.pane.width = pane_width;
+            details.pane.height = visible;
+            height += visible;
+        }
+    }
+    let top = content.y + (content.height - line - 6.0 * s + height) / 2.0;
+    list.color = WHITE;
+    list.text(
+        bundle.resolve("@error.title"),
+        [cx, top - 3.0 * s - line / 2.0],
+        s,
+        0.0,
+        align::CENTER,
+        font,
+    );
+    list.color = Color::SCARLET;
+    list.rect(cx - 150.0 * s, top - line - 12.0 * s, 300.0 * s, 4.0 * s);
+    list.color = WHITE;
+    list.text_wrapped(
+        text,
+        [cx, top - line - 14.0 * s - text_pad - text_height / 2.0],
+        width,
+        s,
+        align::CENTER,
+        font,
+    );
+    let button_y = top - base_height + button_pad;
+    if let MessageKind::Exception(details) = kind {
+        details.button = Bounds::new(cx - 183.0 * s, button_y, 180.0 * s, 50.0 * s);
+        if details.expanded {
+            let pane = &mut details.pane;
+            pane.x = cx - pane.width / 2.0;
+            pane.y = top - height + 2.0 * s;
+            list.push_clip(pane.rect());
+            list.color = Color::LIGHT_GRAY;
+            list.text_wrapped(
+                &details.text,
                 [
-                    self.width / 2.0 - 215.0 * self.scale,
-                    self.height / 2.0 - 110.0 * self.scale,
-                    430.0 * self.scale,
-                    200.0 * self.scale,
+                    pane.x + 14.0 * s,
+                    pane.y + pane.height - 14.0 * s + details.offset,
                 ],
-                self.scale,
+                pane.width - 28.0 * s,
+                s,
+                align::LEFT | align::TOP,
+                font,
             );
+            list.pop_clip();
         }
-        if !self.info {
-            list.color = WHITE;
-            list.text(
-                bundle.resolve("@error.title"),
-                [self.width / 2.0, self.height / 2.0 + 65.0 * self.scale],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
-            );
-            list.color = rgba(0xff341cff);
-            list.rect(
-                self.width / 2.0 - 150.0 * self.scale,
-                self.height / 2.0 + 43.0 * self.scale,
-                300.0 * self.scale,
-                4.0 * self.scale,
-            );
-        }
-        list.color = WHITE;
-        list.text_wrapped(
-            bundle.resolve(text),
-            [self.width / 2.0, self.height / 2.0 + 15.0 * self.scale],
-            if self.info {
-                400.0 * self.scale
-            } else {
-                self.width - 30.0 * self.scale
-            },
-            self.scale,
-            align::CENTER | align::TOP,
-            FontKind::Default,
-        );
-        let button = self.button();
-        let state = if self.pressed {
-            "down"
-        } else if button.contains(self.pointer[0], self.pointer[1]) {
-            "over"
-        } else {
-            "up"
-        };
-        styles
-            .get("defaultt")
-            .drawable(state)
-            .unwrap()
-            .draw(list, button, self.scale, 1.0);
-        list.color = WHITE;
-        list.text(
-            bundle.resolve("@ok"),
-            [self.width / 2.0, button.y + button.height / 2.0],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
-        );
-        list.reset();
+        Bounds::new(cx + 3.0 * s, button_y, 110.0 * s, 50.0 * s)
+    } else {
+        Bounds::new(cx - 60.0 * s, button_y, 120.0 * s, 50.0 * s)
     }
 }

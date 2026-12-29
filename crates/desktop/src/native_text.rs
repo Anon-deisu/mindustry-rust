@@ -85,7 +85,7 @@ impl super::Application {
 
     fn native_text_field_id(&self) -> Option<u64> {
         let ui = &self.ui;
-        if ui.loading.captures_input() || ui.error_message.text.is_some() || ui.menus.shown() {
+        if ui.loading.captures_input() || ui.error_message.shown() || ui.menus.shown() {
             return None;
         }
         if ui.controls.shown {

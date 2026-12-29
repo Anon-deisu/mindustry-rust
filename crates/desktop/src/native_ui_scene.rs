@@ -112,7 +112,7 @@ impl Application {
 
     pub(super) fn input_context_ui(&mut self, event: UiInput) -> io::Result<Option<ContextInput>> {
         if self.ui.loading.captures_input()
-            || self.ui.error_message.text.is_some()
+            || self.ui.error_message.shown()
             || self.ui.menus.shown()
         {
             return Ok(Some((self.ui.input(event), Vec::new())));
@@ -1271,7 +1271,7 @@ impl Application {
                 || self.ui.campaign_complete.shown
                 || self.ui.full_text.shown
                 || self.ui.loading.captures_input()
-                || self.ui.error_message.text.is_some()
+                || self.ui.error_message.shown()
                 || self.ui.menus.shown();
             self.ui.planet_dialog.set_hovered(if covered {
                 None
