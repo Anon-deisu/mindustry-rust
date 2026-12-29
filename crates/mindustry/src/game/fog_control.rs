@@ -636,7 +636,7 @@ fn building_event(world: &crate::core::World, id: crate::EntityId) -> FogEvent {
     FogEvent::new(
         building.tile_x(),
         building.tile_y(),
-        (world.fog_radius(id) + 0.5).floor() as i32,
+        crate::arc::math::Mathf::round(world.fog_radius(id)),
         building.team,
     )
 }

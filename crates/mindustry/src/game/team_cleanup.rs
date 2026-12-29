@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/game/Teams.java (TeamData cleanup and destroyPayload)
 // Source: core/src/mindustry/core/Logic.java (AI-core BlockDestroyEvent post)
-use super::{building_events::add_plan, team::DERELICT};
+use super::{building_events::add_plan_ref, team::DERELICT};
 use crate::{
     TeamId, TilePosition,
     arc::math::{Mathf, Rect, geom::Geometry},
@@ -11,8 +11,9 @@ use crate::{
     net::{rpc::RpcPacket, rpc_schema::RpcId},
     world::{
         BuildingRef, TILE_SIZE,
-        blocks::{defense::block_unit_world, payloads::Payload},
-        meta::BlockFlag,
+        blocks::{
+            defense::block_unit_world, distribution::runtime::LogisticsBlock, payloads::Payload,
+        },
     },
 };
 use std::{cell::RefCell, io};
@@ -168,7 +169,12 @@ pub fn destroy_to_derelict(
         if block.privileged {
             continue;
         }
-        if block.flags.contains(&BlockFlag::Core) {
+        if world
+            .logistics
+            .definitions
+            .get(&building.block.object_id())
+            .is_some_and(|definition| matches!(&*definition.borrow(), LogisticsBlock::Core(_)))
+        {
             block_unit_world::kill_building_ref(
                 world, combat, units, frame, &reference, None, None,
             )?;
@@ -208,7 +214,7 @@ pub fn time_destroy(
     for reference in buildings {
         let building = world.resolve_building_ref(units.world, &reference, None);
         if !world.resolve_block(&building.block).privileged
-            && within(building.x, building.y, x, y, range)
+            && Mathf::within(building.x, building.y, x, y, range)
             && !core_within(
                 world,
                 units.world,
@@ -273,10 +279,14 @@ fn schedule_derelict(
     let building = world.resolve_building_ref(units.world, &reference, None);
     let (id, position) = (building.id, building.pos());
     DERELICT_BUFFER.with_borrow_mut(|buffer| buffer.push(position));
-    if matches!(
-        world.building_payload(id).map_err(io::Error::other)?,
-        Some(Payload::Unit(_))
-    ) {
+    // Earlier kills may have removed a later building from the live index.
+    // The quadtree snapshot still refers to that same building and its payload.
+    let payload = match world.building_ref_parts(units.world).find_payload(&reference) {
+        Some(owner) => owner.payload(world),
+        None => world.building_payload(id),
+    }
+    .map_err(io::Error::other)?;
+    if matches!(payload, Some(Payload::Unit(_))) {
         if frame.services.net.invokes_locally(RpcId::DestroyPayload) {
             units.destroy_building_unit_payload(world, frame, &reference)?;
         }
@@ -295,7 +305,7 @@ fn schedule_derelict(
     }
     let visibility = crate::core::logic::frame_build_visibility(world, frame);
     let environment = crate::core::logic::frame_build_environment(world, frame, &visibility);
-    add_plan(world, &environment, reference.id(), false, true).map_err(io::Error::other)
+    add_plan_ref(world, &environment, units.world, &reference, false, true).map_err(io::Error::other)
 }
 
 fn finish_schedule_derelict(
@@ -339,9 +349,6 @@ fn core_within(
 ) -> bool {
     state.teams.cores(team).iter().any(|reference| {
         let core = world.resolve_building_ref(units, reference, None);
-        within(core.x, core.y, x, y, range)
+        Mathf::within(core.x, core.y, x, y, range)
     })
-}
-fn within(x: f32, y: f32, other_x: f32, other_y: f32, range: f32) -> bool {
-    (x - other_x) * (x - other_x) + (y - other_y) * (y - other_y) <= range * range
 }

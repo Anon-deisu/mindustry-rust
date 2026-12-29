@@ -3,6 +3,7 @@ use super::{
     Rules, TeamUnitCount, TeamUnitCountRef, TeamUnitCounts,
     team::{CRUX, DERELICT, NEOPLASTIC},
 };
+use crate::arc::math::Mathf;
 use crate::ctype::ContentRef;
 use crate::entities::unit_ref::UnitRef;
 use crate::{ContentId, EntityId, TeamId};
@@ -191,7 +192,7 @@ impl TeamData {
             .unwrap_or(0)
     }
     fn cluster_key(x: f32, y: f32) -> i32 {
-        (((x / 70.0).floor() as i32 & 0xfff) << 12) | ((y / 70.0).floor() as i32 & 0xfff)
+        ((Mathf::floor(x / 70.0) & 0xfff) << 12) | (Mathf::floor(y / 70.0) & 0xfff)
     }
 }
 
@@ -281,10 +282,10 @@ impl Teams {
             .copied()
             .filter(|&other| other != team && rules.teams.get(other).protect_cores)
             .any(|other| {
-                let radius = rules.build_radius(other) + crate::world::TILE_SIZE;
                 self.cores(other).iter().any(|reference| {
                     let core = world.resolve_building_ref(units, reference, None);
-                    (core.x - x) * (core.x - x) + (core.y - y) * (core.y - y) <= radius * radius
+                    let radius = rules.build_radius(core.team) + crate::world::TILE_SIZE;
+                    Mathf::within(core.x, core.y, x, y, radius)
                 })
             })
     }
@@ -305,7 +306,7 @@ impl Teams {
             .any(|other| {
                 self.cores(other).iter().any(|reference| {
                     let core = world.resolve_building_ref(units, reference, None);
-                    (core.x - x) * (core.x - x) + (core.y - y) * (core.y - y) <= radius * radius
+                    Mathf::within(core.x, core.y, x, y, radius)
                 })
             })
     }
