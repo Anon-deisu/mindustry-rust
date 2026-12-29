@@ -1329,10 +1329,20 @@ mod plan_tests {
         let unit = logic.units.units.get_mut(&7).unwrap();
         let first = unit.plans.front().unwrap().clone();
         unit.controller = UnitControllerKind::Player(42);
+        unit.x = 12.0;
+        unit.rotation = 45.0;
         receive(&mut logic, &null_sync, 42)?;
-        assert!(logic.units.units[&7].plans.front().unwrap().ptr_eq(&first));
+        let unit = &logic.units.units[&7];
+        assert!(unit.plans.front().unwrap().ptr_eq(&first));
+        assert_eq!((unit.x, unit.x_last, unit.x_target), (12.0, 12.0, 12.0));
+        assert_eq!(
+            (unit.rotation, unit.rotation_last, unit.rotation_target),
+            (45.0, 45.0, 45.0)
+        );
         receive(&mut logic, &null_sync, 43)?;
-        assert!(logic.units.units[&7].plans.is_null());
+        let unit = &logic.units.units[&7];
+        assert!(unit.plans.is_null());
+        assert_eq!((unit.x, unit.x_last, unit.x_target), (12.0, 12.0, 0.0));
         Ok(())
     }
 

@@ -807,54 +807,26 @@ fn read_position_field(
     local: bool,
     input: &mut Reads<&mut dyn Read>,
 ) -> io::Result<()> {
-    let value = input.read_f32()?;
-    // EntityIO treats these four fields as @SyncField + @SyncLocal.  A local
-    // packet still assigns the incoming value to the live field, then snaps
-    // both interpolation endpoints to it.  Remote packets retain the current
-    // value as the interpolation origin and put the wire value in target.
-    match field {
-        Field::BaseRotation => {
-            if local {
-                unit.base_rotation = value;
-                unit.base_rotation_last = value;
-                unit.base_rotation_target = value;
-            } else {
-                unit.base_rotation_last = unit.base_rotation;
-                unit.base_rotation_target = value;
-            }
-        }
-        Field::Rotation => {
-            if local {
-                unit.rotation = value;
-                unit.rotation_last = value;
-                unit.rotation_target = value;
-            } else {
-                unit.rotation_last = unit.rotation;
-                unit.rotation_target = value;
-            }
-        }
-        Field::X => {
-            if local {
-                unit.x = value;
-                unit.x_last = value;
-                unit.x_target = value;
-            } else {
-                unit.x_last = unit.x;
-                unit.x_target = value;
-            }
-        }
-        Field::Y => {
-            if local {
-                unit.y = value;
-                unit.y_last = value;
-                unit.y_target = value;
-            } else {
-                unit.y_last = unit.y;
-                unit.y_target = value;
-            }
-        }
+    let (current, last, target) = match field {
+        Field::BaseRotation => (
+            unit.base_rotation,
+            &mut unit.base_rotation_last,
+            &mut unit.base_rotation_target,
+        ),
+        Field::Rotation => (
+            unit.rotation,
+            &mut unit.rotation_last,
+            &mut unit.rotation_target,
+        ),
+        Field::X => (unit.x, &mut unit.x_last, &mut unit.x_target),
+        Field::Y => (unit.y, &mut unit.y_last, &mut unit.y_target),
         _ => unreachable!(),
-    }
+    };
+    // EntityIO.writeSync reads and discards @SyncLocal floats for the controlled
+    // unit. Both interpolation endpoints then follow its live pose on release.
+    let received = input.read_f32()?;
+    *last = current;
+    *target = if local { current } else { received };
     Ok(())
 }
 
