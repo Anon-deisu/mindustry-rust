@@ -512,7 +512,7 @@ impl super::Application {
             .or_else(|| self.ui.custom.list.maps.iter().find(|map| map.file == path));
         let map = match selected {
             Some(map) => map.clone(),
-            None => mindustry::io::map_io::read_map_info(path, &self.logic.world, &self.content)?,
+            None => mindustry::io::map_io::read_map_info(path, &mut self.logic.world, &self.content)?,
         };
         let mut rules = match edited_rules {
             Some(rules) => rules,

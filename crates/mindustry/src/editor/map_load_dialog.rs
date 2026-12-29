@@ -323,7 +323,7 @@ impl MapLoadDialog {
                     false,
                 );
                 list.text_wrapped(
-                    map.name(),
+                    map.localized(bundle).name(),
                     [b.x + 82. * s, b.y + b.height / 2.],
                     160. * s,
                     s,

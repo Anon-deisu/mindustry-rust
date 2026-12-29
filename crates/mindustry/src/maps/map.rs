@@ -3,6 +3,7 @@ use crate::{
     arc::util::strings::{equals_ignore_case, strip_colors},
     content::{ContentRegistry, Planets},
     game::{Gamemode, Rules, Waves},
+    ui::Bundle,
     world::meta::env,
 };
 use std::{
@@ -71,6 +72,34 @@ pub struct Map {
     identity: Arc<MapIdentity>,
 }
 
+/// Map.tag resolves empty metadata against the current bundle at read time.
+#[derive(Clone, Copy)]
+pub struct MapLabels<'a> {
+    map: &'a Map,
+    unknown: &'a str,
+}
+
+impl<'a> MapLabels<'a> {
+    pub fn name(self) -> &'a str {
+        self.map.tag("name", self.unknown)
+    }
+    pub fn author(self) -> &'a str {
+        self.map.tag("author", self.unknown)
+    }
+    pub fn description(self) -> &'a str {
+        self.map.tag("description", self.unknown)
+    }
+    pub fn plain_name(self) -> String {
+        strip_colors(self.name())
+    }
+    pub fn plain_author(self) -> String {
+        strip_colors(self.author())
+    }
+    pub fn plain_description(self) -> String {
+        strip_colors(self.description())
+    }
+}
+
 impl Map {
     pub fn new(
         file: PathBuf,
@@ -127,6 +156,13 @@ impl Map {
             &self.tags[name]
         } else {
             unknown_localized
+        }
+    }
+
+    pub fn localized<'a>(&'a self, bundle: &'a Bundle) -> MapLabels<'a> {
+        MapLabels {
+            map: self,
+            unknown: bundle.get("unknown").unwrap_or("unknown"),
         }
     }
 

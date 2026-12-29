@@ -258,7 +258,7 @@ impl MapListDialog {
         ]
     }
 
-    pub fn filtered_indices(&self) -> Vec<usize> {
+    pub fn filtered_indices(&self, bundle: &Bundle) -> Vec<usize> {
         let settings = self.settings.borrow();
         let search = self.search_string.to_lowercase();
         let mut distinct = HashSet::new();
@@ -287,7 +287,12 @@ impl MapListDialog {
         result.sort_by(|&a, &b| {
             let a = &self.maps[a];
             let b = &self.maps[b];
-            let name = || a.name().encode_utf16().cmp(b.name().encode_utf16());
+            let name = || {
+                a.localized(bundle)
+                    .name()
+                    .encode_utf16()
+                    .cmp(b.localized(bundle).name().encode_utf16())
+            };
             let recent = || self.modified[&b.reference()].cmp(&self.modified[&a.reference()]);
             match settings.priority {
                 MapPriority::Name => name(),
@@ -307,15 +312,16 @@ impl MapListDialog {
                     return false;
                 }
             }
+            let labels = map.localized(bundle);
             self.modes
                 .iter()
                 .all(|mode| mode.valid(map.spawns, map.teams.len()))
                 && (search.is_empty()
-                    || map.plain_name().to_lowercase().contains(&search)
+                    || labels.plain_name().to_lowercase().contains(&search)
                     || (settings.search_author
-                        && map.plain_author().to_lowercase().contains(&search))
+                        && labels.plain_author().to_lowercase().contains(&search))
                     || (settings.search_description
-                        && map.plain_description().to_lowercase().contains(&search))
+                        && labels.plain_description().to_lowercase().contains(&search))
                     || (settings.search_modname
                         && map.source_mod.as_ref().is_some_and(|source| {
                             crate::arc::util::strings::strip_colors(&source.display_name)
@@ -518,7 +524,7 @@ impl MapListDialog {
             layout.cont.width - 28.0 * s,
             field_y - bottom,
         );
-        let indices = self.filtered_indices();
+        let indices = self.filtered_indices(bundle);
         let columns = self.columns();
         let rows = indices.len().div_ceil(columns);
         let card_width = 200.0 * s;
@@ -595,7 +601,13 @@ impl MapListDialog {
                 );
             }
             list.text(
-                ellipsis(map.name(), 182.0 * s, FontKind::Default, metrics, s),
+                ellipsis(
+                    map.localized(bundle).name(),
+                    182.0 * s,
+                    FontKind::Default,
+                    metrics,
+                    s,
+                ),
                 [bounds.x + bounds.width * 0.5, top - 33.0 * s - line * 0.5],
                 s,
                 0.0,

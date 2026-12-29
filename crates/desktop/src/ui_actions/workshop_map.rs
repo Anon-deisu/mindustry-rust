@@ -100,12 +100,12 @@ impl Application {
         id: &str,
     ) -> Result<WorkshopData, Box<dyn Error>> {
         let data = absolute(self.ui.settings.settings.get_data_directory())?;
-        let unknown = self.ui.bundle.get("unknown").unwrap_or("unknown");
+        let labels = map.localized(&self.ui.bundle);
         let mut tags: Vec<_> = map.extra_tags().into_iter().map(str::to_owned).collect();
         tags.push(map.steam_tag().to_owned());
         Ok(WorkshopData {
-            title: map.tag("name", unknown).to_owned(),
-            description: Some(map.tag("description", unknown).to_owned()),
+            title: labels.name().to_owned(),
+            description: Some(labels.description().to_owned()),
             tags,
             preview: map.create_steam_preview(&data.join("previews")),
             folder: map.create_steam_folder(id, &data.join("tmp"))?,

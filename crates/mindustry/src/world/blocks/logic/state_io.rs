@@ -121,6 +121,32 @@ impl LogicState {
         }
     }
 
+    /// These fields are read directly from the stream, including in the
+    /// detached MapIO preview where boxed object owners are not installed.
+    pub(crate) fn read_without_objects<R: Read>(
+        &mut self,
+        definition: &LogicDefinition,
+        input: &mut Reads<R>,
+        revision: u8,
+    ) -> io::Result<bool> {
+        match (self, definition) {
+            (Self::Canvas(state), LogicDefinition::Canvas(_)) => state.read_saved(input)?,
+            (Self::Light(state), LogicDefinition::Light(_)) => state.read_saved(input)?,
+            (Self::TileableDisplay(state), LogicDefinition::TileableDisplay(_)) => {
+                state.read(input, revision)?;
+            }
+            (Self::Message(state), LogicDefinition::Message(_)) => state.read_saved(input)?,
+            (Self::Display(state), LogicDefinition::Display(_)) => state.read(input, revision)?,
+            (Self::Memory(state), LogicDefinition::Memory(_)) if revision == 0 => {
+                state.read_v0(input)?;
+            }
+            (Self::Processor(_), LogicDefinition::Processor(_))
+            | (Self::Memory(_), LogicDefinition::Memory(_)) => return Ok(false),
+            _ => unreachable!("logic state belongs to its block definition"),
+        }
+        Ok(true)
+    }
+
     pub fn read_saved<R: Read>(
         &mut self,
         definition: &LogicDefinition,
@@ -130,20 +156,16 @@ impl LogicState {
         content: &crate::io::type_io::ObjectContent<'_>,
         resolve: &impl Fn(crate::io::type_io::WireObject) -> io::Result<crate::io::type_io::Object>,
     ) -> io::Result<()> {
+        if self.read_without_objects(definition, input, revision)? {
+            return Ok(());
+        }
         match (self, definition) {
-            (Self::Canvas(state), LogicDefinition::Canvas(_)) => state.read_saved(input),
-            (Self::Light(state), LogicDefinition::Light(_)) => state.read_saved(input),
-            (Self::TileableDisplay(state), LogicDefinition::TileableDisplay(_)) => {
-                state.read(input, revision)
-            }
             (Self::Processor(state), LogicDefinition::Processor(definition)) => {
                 state.read_saved(input, revision, definition, block.privileged, content, resolve)
             }
             (Self::Memory(state), LogicDefinition::Memory(_)) => {
                 state.read_saved(input, revision, content, resolve)
             }
-            (Self::Message(state), LogicDefinition::Message(_)) => state.read_saved(input),
-            (Self::Display(state), LogicDefinition::Display(_)) => state.read(input, revision),
             _ => unreachable!("logic state belongs to its block definition"),
         }
     }

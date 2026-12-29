@@ -26,7 +26,10 @@ use crate::{
     maps::Map,
     world::{
         Building, CachedTile, Tile, TileKind, TileRef,
-        blocks::distribution::runtime::LogisticsBlock, modules::BlockModule,
+        blocks::{
+            distribution::runtime::LogisticsBlock, logic::SwitchBlock, power::placement_callbacks,
+        },
+        modules::BlockModule,
     },
 };
 use std::{
@@ -62,7 +65,7 @@ pub fn create_map(file: &Path, custom: bool, current_build: i32) -> io::Result<M
 
 /// Read exact spawn and core-team information, without installing a grid
 /// or running DataPatchLoadEvent in the active game.
-pub fn read_map_info(file: &Path, world: &World, registry: &ContentRegistry) -> io::Result<Map> {
+pub fn read_map_info(file: &Path, world: &mut World, registry: &ContentRegistry) -> io::Result<Map> {
     let mut input = save_io::get_stream(file)?;
     save_io::read_preview(&mut input, |input, version, tags, mut header, width, height| {
         let build = parse_int(tags.get("build").map_or("", String::as_str), 0);
@@ -76,9 +79,8 @@ pub fn read_map_info(file: &Path, world: &World, registry: &ContentRegistry) -> 
             build,
         );
         header.install_mapper(registry);
-        let mut context = PreviewContext::new(world, &mut map, None);
         MapInput { version, header: &header, registry }
-            .read_tiles(input, width, height, &mut context)?;
+            .read_tiles(input, width, height, &mut PreviewContext::begin(world, &mut map, None))?;
         Ok(map)
     })
 }
@@ -87,7 +89,7 @@ pub fn read_map_info(file: &Path, world: &World, registry: &ContentRegistry) -> 
 /// floor pixmaps and a preview-only content mapper; no map is reinstalled.
 pub fn generate_preview(
     map: &mut Map,
-    world: &World,
+    world: &mut World,
     registry: &ContentRegistry,
 ) -> io::Result<RgbaImage> {
     map.spawns = 0;
@@ -96,9 +98,12 @@ pub fn generate_preview(
     save_io::read_preview(&mut input, |input, version, _, mut header, width, height| {
         header.install_mapper(registry);
         let mut pixels = PreviewPixels::new(map.width, map.height);
-        let mut context = PreviewContext::new(world, map, Some(&mut pixels));
-        MapInput { version, header: &header, registry }
-            .read_tiles(input, width, height, &mut context)?;
+        MapInput { version, header: &header, registry }.read_tiles(
+            input,
+            width,
+            height,
+            &mut PreviewContext::begin(world, map, Some(&mut pixels)),
+        )?;
         pixels.floors.draw(&pixels.walls, 0, 0, true);
         Ok(pixels.floors)
     })
@@ -124,20 +129,31 @@ impl PreviewPixels {
 }
 
 struct PreviewContext<'a> {
-    world: &'a World,
+    world: &'a mut World,
     map: &'a mut Map,
     pixels: Option<&'a mut PreviewPixels>,
     cached: CachedTile,
 }
 
 impl<'a> PreviewContext<'a> {
-    fn new(world: &'a World, map: &'a mut Map, pixels: Option<&'a mut PreviewPixels>) -> Self {
+    /// MapIO's context always reports isGenerating() == false. Its begin/end
+    /// toggle only the live flag, not the WorldLoad event or active grid.
+    fn begin(world: &'a mut World, map: &'a mut Map, pixels: Option<&'a mut PreviewPixels>) -> Self {
+        let cached = CachedTile::new(world.block_ref(Blocks::AIR));
+        world.set_generating(true);
         Self {
             world,
             map,
             pixels,
-            cached: CachedTile::new(world.block_ref(Blocks::AIR)),
+            cached,
         }
+    }
+}
+
+impl Drop for PreviewContext<'_> {
+    fn drop(&mut self) {
+        // SaveVersion.readMap calls context.end() from finally.
+        self.world.set_generating(false);
     }
 }
 
@@ -188,10 +204,30 @@ impl MapContext for PreviewContext<'_> {
         block: &ContentRef,
         _: BlockRead,
     ) -> io::Result<()> {
-        self.cached.set_preview_block(
-            self.world.resolve_block(block),
+        let definition = self.world.blocks.resolve(block);
+        let body = self.cached.set_preview_block(
+            definition,
             (self.world.item_count, self.world.liquid_count),
         );
+        body.logistics = self.world.logistics
+            .create_payload_state(definition, self.world.item_count, &mut self.world.rng)
+            .map(Box::new);
+        body.production = self.world.production
+            .create_payload_state(block, body.build.tile)
+            .map(Box::new);
+        body.cargo = self.world.cargo.create_state(block);
+        if let Some(logic) = self.world.processors.definitions.get(&block.object_id()) {
+            body.logic = Some(Box::new(logic.borrow().new_saved_state(
+                body.build.object_ref(),
+                definition.privileged,
+                &self.world.processors.globals,
+            )));
+        }
+        // PowerNode and Separator run created() even when shouldAdd is false.
+        placement_callbacks::created(self.world, block);
+        if let Some(state) = &mut body.production {
+            state.state.created(body.build.tile);
+        }
         if let Some(pixels) = self.pixels.as_mut() {
             let air = self.world.block_ref(Blocks::AIR);
             let color = map_color_for(self.world, block, &air, &air, self.cached.team());
@@ -249,7 +285,8 @@ impl MapContext for PreviewContext<'_> {
         length: i32,
         revision: i8,
     ) -> io::Result<()> {
-        let build = self.cached.building_mut().unwrap();
+        let body = self.cached.body_mut().unwrap();
+        let build = &mut body.build;
         let block = self.world.resolve_block(&build.block);
         let counts = (self.world.item_count, self.world.liquid_count);
         let start = input.position();
@@ -266,10 +303,33 @@ impl MapContext for PreviewContext<'_> {
             )?;
         }
         if let Some(legacy) = &block.legacy {
-            legacy.read_saved(input, revision as u8)?;
+            return legacy.read_saved(input, revision as u8);
         }
-        // The passive preview has no game entity groups. Subclass data not
-        // used by MapIO's colors stays on the stream until this point.
+        if let Some(state) = &mut body.logistics {
+            state.read_saved(input, revision as u8)?;
+            state.remap_item_ids(|id| map.header.map_id(map.registry, ContentType::Item, id));
+            state.remap_liquid_ids(|id| map.header.map_id(map.registry, ContentType::Liquid, id));
+            state.after_saved_read(build);
+            return Ok(());
+        }
+        if let Some(state) = &mut body.production {
+            return self.world.production.read_payload_state(&build.block, state, input, revision);
+        }
+        if let Some(state) = &body.cargo {
+            return state.borrow_mut().read(input, &mut |id| {
+                map.header.map_id(map.registry, ContentType::Item, id)
+            });
+        }
+        if block.subclass.as_deref() == Some("SwitchBlock") {
+            return SwitchBlock::read_saved(build, input, revision as u8);
+        }
+        if let Some(state) = &mut body.logic {
+            let definition = self.world.processors.definitions[&build.block.object_id()].borrow();
+            if state.read_without_objects(&definition, input, revision as u8)? {
+                return Ok(());
+            }
+        }
+        // Object, unit-frame and payload readers are not yet available here.
         let consumed = input.position() - start + 1;
         let remaining = i64::from(length) - consumed as i64;
         super::save_file_reader::skip(input, remaining.try_into().map_err(io::Error::other)?)

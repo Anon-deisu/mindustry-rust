@@ -329,13 +329,14 @@ impl EditorMapsDialog {
     }
     fn description_rows<'a>(&'a self, bundle: &'a Bundle) -> Vec<(&'a str, &'a str)> {
         let map = self.selected.as_ref().unwrap();
+        let labels = map.localized(bundle);
         let author = if !map.custom && map.tags.get("author").is_none_or(String::is_empty) {
             "Anuke"
         } else {
-            map.author()
+            labels.author()
         };
         let mut rows = vec![
-            (bundle.resolve("@editor.mapname"), map.name()),
+            (bundle.resolve("@editor.mapname"), labels.name()),
             (bundle.resolve("@editor.author"), author),
         ];
         if map
@@ -343,7 +344,7 @@ impl EditorMapsDialog {
             .get("description")
             .is_some_and(|value| !value.is_empty())
         {
-            rows.push((bundle.resolve("@editor.description"), map.description()));
+            rows.push((bundle.resolve("@editor.description"), labels.description()));
         }
         rows
     }
@@ -549,7 +550,9 @@ impl EditorMapsDialog {
         }
         for confirmation in &self.confirmations {
             let text = match confirmation {
-                Confirmation::Delete(map) => bundle.format("map.delete", &[map.name()]),
+                Confirmation::Delete(map) => {
+                    bundle.format("map.delete", &[map.localized(bundle).name()])
+                }
                 Confirmation::Import { imported_name, .. } => {
                     bundle.format("editor.overwrite.confirm", &[imported_name])
                 }

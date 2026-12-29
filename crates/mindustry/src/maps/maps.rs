@@ -443,7 +443,7 @@ pub fn import_map(
     maps: &mut Vec<Map>,
     source: &std::path::Path,
     custom_map_directory: &std::path::Path,
-    world: &World,
+    world: &mut World,
     registry: &ContentRegistry,
     current_build: i32,
 ) -> io::Result<ImportedMap> {

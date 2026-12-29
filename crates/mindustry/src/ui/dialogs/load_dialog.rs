@@ -630,9 +630,10 @@ impl LoadDialog {
         let mut cards = Vec::with_capacity(slots.len());
         for (index, &id) in slots.iter().enumerate() {
             let slot = saves.slot(id);
-            let map = slot
-                .map()
-                .map_or_else(|| bundle.get("unknown").unwrap(), |map| map.name());
+            let map = slot.map().map_or_else(
+                || bundle.get("unknown").unwrap(),
+                |map| map.localized(bundle).name(),
+            );
             let current = saves.get_current().map(|slot| slot.id);
             let lines = [
                 bundle.format("save.map", &[&format!("[lightgray]{map}")]),

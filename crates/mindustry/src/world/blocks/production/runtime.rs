@@ -365,6 +365,15 @@ pub enum ProductionState {
     HeatConductor,
 }
 
+impl ProductionState {
+    /// SeparatorBuild.created runs before read, including MapIO's detached init.
+    pub(crate) fn created(&mut self, tile: TilePosition) {
+        if let Self::Separator { seed, .. } = self {
+            *seed = crate::arc::math::Mathf::random_seed_i32(tile as i64, 0, i32::MAX - 1);
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum ProductionEvent {
     BurstDrill {
@@ -1303,10 +1312,7 @@ impl ProductionRuntime {
             .get(&block.object_id())
             .is_some_and(|config| matches!(&*config.borrow(), ProductionBlock::Separator(_)))
         {
-            let ProductionState::Separator { seed, .. } = self.states.get_mut(&id).unwrap() else {
-                unreachable!()
-            };
-            *seed = crate::arc::math::Mathf::random_seed_i32(tile as i64, 0, i32::MAX - 1);
+            self.states.get_mut(&id).unwrap().created(tile);
         }
     }
     pub fn proximity_updated_ref(

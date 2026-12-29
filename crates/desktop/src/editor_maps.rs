@@ -177,7 +177,7 @@ impl super::Application {
                 self.ui.editor_maps.show_import_conflict(
                     path.to_owned(),
                     conflict.clone(),
-                    map.name().to_owned(),
+                    map.localized(&self.ui.bundle).name().to_owned(),
                     show_after_import,
                 );
             }
@@ -197,7 +197,7 @@ impl super::Application {
             &mut self.ui.custom.list.maps,
             source,
             &data.join("maps"),
-            &self.logic.world,
+            &mut self.logic.world,
             &self.content,
             self.version.build,
         )?;

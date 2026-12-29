@@ -122,7 +122,7 @@ impl super::Application {
             let map = &mut list.maps[index];
             let result = (|| -> Result<(), Box<dyn Error>> {
                 let image =
-                    mindustry::io::map_io::generate_preview(map, &self.logic.world, &self.content)?;
+                    mindustry::io::map_io::generate_preview(map, &mut self.logic.world, &self.content)?;
                 let name = format!("map-preview:{}", reference.object_id());
                 renderer.register_nearest_rgba(&name, image.width, image.height, &image.pixels)?;
                 list.previews
