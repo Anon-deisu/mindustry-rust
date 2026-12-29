@@ -32,6 +32,7 @@ impl LogicBlock {
     pub const MAX_BYTE_LEN: usize = 1024 * 100;
     pub const MAX_COMPRESSED_LEN: usize = 16000;
     pub const MAX_LINKS: i32 = 6000;
+    const MAX_LINK_NAME_LENGTH: usize = 64;
     pub const MAX_NAME_LENGTH: usize = 32;
     pub fn apply(&self, block: &mut Block) {
         block.update = true;
@@ -81,6 +82,23 @@ impl LogicBlock {
         }
         output.into_inner().finish()
     }
+    /// readLinkName uses the unsigned byte count of writeUTF but decodes
+    /// with the game's UTF-8 charset. A discarded link still owns its x/y.
+    pub(super) fn read_link(
+        input: &mut crate::io::data::Reads<impl io::Read>,
+    ) -> io::Result<Option<(String, i16, i16)>> {
+        let length = input.read_u16()? as usize;
+        if length > Self::MAX_LINK_NAME_LENGTH {
+            if input.skip_bytes(length + 4)? != length + 4 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            return Ok(None);
+        }
+        let mut bytes = [0; Self::MAX_LINK_NAME_LENGTH];
+        input.read_exact(&mut bytes[..length])?;
+        let name = String::from_utf8_lossy(&bytes[..length]).into_owned();
+        Ok(Some((name, input.read_i16()?, input.read_i16()?)))
+    }
     pub fn decompress(data: &[u8]) -> io::Result<(String, Vec<LogicLink>)> {
         use crate::io::data::Reads;
         let mut input = Reads::new(flate2::read::ZlibDecoder::new(data));
@@ -99,10 +117,7 @@ impl LogicBlock {
         for _ in 0..total {
             if version == 0 {
                 input.read_i32()?;
-            } else {
-                let name = input.read_utf()?;
-                let x = input.read_i16()?;
-                let y = input.read_i16()?;
+            } else if let Some((name, x, y)) = Self::read_link(&mut input)? {
                 links.push(LogicLink::new(x as i32, y as i32, name, false));
             }
         }

@@ -96,8 +96,10 @@ fn read_point_config(
     let total = input.read_i32()?.min(LogicBlock::MAX_LINKS);
     let mut links = Vec::new();
     for _ in 0..total {
-        let name = input.read_utf()?;
-        let mut point = Point2::new(input.read_i16()? as i32, input.read_i16()? as i32);
+        let Some((name, x, y)) = LogicBlock::read_link(&mut input)? else {
+            continue;
+        };
+        let mut point = Point2::new(x as i32, y as i32);
         transformer(&mut point);
         links.push(LogicLink::new(point.x, point.y, name, true));
     }
@@ -486,10 +488,9 @@ fn read_compressed_links(
         for _ in 0..total {
             if version == 0 {
                 input.read_i32()?;
-            } else {
-                let mut name = input.read_utf()?;
-                let x = input.read_i16()?.wrapping_add(base.tile_x() as i16) as i32;
-                let y = input.read_i16()?.wrapping_add(base.tile_y() as i16) as i32;
+            } else if let Some((mut name, x, y)) = LogicBlock::read_link(&mut input)? {
+                let x = x.wrapping_add(base.tile_x() as i16) as i32;
+                let y = y.wrapping_add(base.tile_y() as i16) as i32;
                 if let Some(building) = world.build(x, y) {
                     if !used.insert(building.id) {
                         continue;
