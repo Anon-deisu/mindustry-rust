@@ -1,12 +1,17 @@
+// Source: Arc/arc-core/src/arc/util/I18NBundle.java
+// Source: Arc/arc-core/src/arc/util/TextFormatter.java
 //! Java properties bundles used by the original UI. Locale bundles overlay the base bundle.
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap, fmt::Write};
 
 #[derive(Clone, Debug, Default)]
 pub struct Bundle {
     entries: BTreeMap<String, String>,
     locale: String,
     parent: Option<Box<Bundle>>,
+    // createEmptyBundle uses the simple formatter. setLocale selects MessageFormat
+    // for files, including the root bundle whose locale is also the empty string.
+    use_message_format: bool,
 }
 
 impl Bundle {
@@ -18,6 +23,7 @@ impl Bundle {
             entries: BTreeMap::new(),
             locale: locale.into(),
             parent: Some(Box::new(parent)),
+            use_message_format: true,
         }
     }
     pub fn locale(&self) -> &str {
@@ -34,7 +40,16 @@ impl Bundle {
         self.entries = entries;
     }
     pub fn parse(source: &str) -> Result<Self, String> {
-        let mut bundle = Self::default();
+        Self::parse_locale(source, "")
+    }
+
+    /// A locale file can be the first available layer, without a root file.
+    pub fn parse_locale(source: &str, locale: &str) -> Result<Self, String> {
+        let mut bundle = Self {
+            locale: locale.to_owned(),
+            use_message_format: true,
+            ..Self::default()
+        };
         bundle.overlay(source)?;
         Ok(bundle)
     }
@@ -216,9 +231,17 @@ impl Bundle {
         };
         self.format_string(pattern, arguments).unwrap()
     }
-    /// Arc TextFormatter.simpleFormat's IllegalArgumentException path is exposed so source
-    /// callers such as MapObjective.Timer can perform their own documented recovery.
+    /// Both format(key) and formatString use the receiving bundle's formatter,
+    /// even when get(key) found the pattern in a parent.
     pub fn format_string(&self, pattern: &str, arguments: &[&str]) -> Result<String, String> {
+        if self.use_message_format {
+            message_format(pattern, arguments)
+        } else {
+            Self::simple_format(pattern, arguments)
+        }
+    }
+
+    fn simple_format(pattern: &str, arguments: &[&str]) -> Result<String, String> {
         let mut output = String::new();
         let mut placeholder = -1_i32;
         let mut previous = '\0';
@@ -261,6 +284,92 @@ impl Bundle {
         }
         Ok(output)
     }
+}
+
+/// Arc's replaceEscapeChars quotes a whole run of escaped left braces together.
+/// A literal apostrophe must survive MessageFormat's own quote processing.
+fn escape_message_pattern(pattern: &str) -> Cow<'_, str> {
+    if !pattern.contains('\'') && !pattern.contains("{{") {
+        return Cow::Borrowed(pattern);
+    }
+    let mut escaped = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\'' => escaped.push_str("''"),
+            '{' => {
+                let mut count = 1;
+                while chars.next_if_eq(&'{').is_some() {
+                    count += 1;
+                }
+                if count >= 2 {
+                    escaped.push('\'');
+                    escaped.extend(std::iter::repeat_n('{', count / 2));
+                    escaped.push('\'');
+                }
+                if count % 2 != 0 {
+                    escaped.push('{');
+                }
+            }
+            _ => escaped.push(ch),
+        }
+    }
+    Cow::Owned(escaped)
+}
+
+/// MessageFormat.applyPattern and subformat for the string arguments supplied by Bundle.
+/// The inserted text is not itself a pattern. Absent arguments use the parsed decimal
+/// index, not an exception or an empty replacement.
+fn message_format(pattern: &str, arguments: &[&str]) -> Result<String, String> {
+    let pattern = escape_message_pattern(pattern);
+    let mut output = String::with_capacity(pattern.len());
+    let mut chars = pattern.char_indices().peekable();
+    let mut quoted = false;
+    while let Some((start, ch)) = chars.next() {
+        match ch {
+            '\'' if chars.next_if(|&(_, c)| c == '\'').is_some() => output.push('\''),
+            '\'' => quoted = !quoted,
+            '{' if !quoted => {
+                let mut depth = 0;
+                let end = loop {
+                    match chars.next() {
+                        Some((_, '\'')) => quoted = !quoted,
+                        Some((_, '{')) if !quoted => depth += 1,
+                        Some((end, '}')) if !quoted && depth == 0 => break end,
+                        Some((_, '}')) if !quoted => depth -= 1,
+                        Some(_) => {}
+                        // applyPattern only raises an unmatched-brace error at depth zero.
+                        None if depth != 0 => return Ok(output),
+                        None => return Err("Unmatched braces in the pattern.".into()),
+                    }
+                };
+                let mut fields = pattern[start + 1..end].splitn(3, ',');
+                let raw = fields.next().unwrap();
+                let index = i32::try_from(crate::arc::util::strings::parse_long(raw, i64::MIN))
+                    .map_err(|_| format!("can't parse argument number: {raw}"))?;
+                if index < 0 {
+                    return Err(format!("negative argument number: {index}"));
+                }
+                let kind = fields.next().unwrap_or("").trim_matches(|c| c <= ' ');
+                let numeric =
+                    kind.eq_ignore_ascii_case("number") || kind.eq_ignore_ascii_case("choice");
+                let date = kind.eq_ignore_ascii_case("date") || kind.eq_ignore_ascii_case("time");
+                if !kind.is_empty() && !numeric && !date {
+                    return Err(format!("unknown format type: {kind}"));
+                }
+                match arguments.get(index as usize) {
+                    None => write!(output, "{{{index}}}").unwrap(),
+                    Some(_) if numeric => {
+                        return Err("Cannot format given Object as a Number".into());
+                    }
+                    Some(_) if date => return Err("Cannot format given Object as a Date".into()),
+                    Some(value) => output.push_str(value),
+                }
+            }
+            _ => output.push(ch),
+        }
+    }
+    Ok(output)
 }
 
 pub(super) fn java_whitespace(character: impl Into<u32>) -> bool {
