@@ -22,6 +22,9 @@ pub(super) struct TooltipData {
     pub always: Cell<bool>,
     pub allow_mobile: Cell<bool>,
     pub attached: Cell<bool>,
+    /// A custom setContainerPosition override can anchor the tooltip's top
+    /// left to the actor's stage-space bottom left, independently of hit clipping.
+    pub below_actor: Cell<Option<Bounds>>,
 }
 
 #[derive(Clone)]
@@ -48,6 +51,7 @@ impl Tooltip {
             always: Cell::new(false),
             allow_mobile: Cell::new(false),
             attached: Cell::new(true),
+            below_actor: Cell::new(None),
         }))
     }
     pub fn set_instant(&self, instant: bool) {
@@ -58,6 +62,9 @@ impl Tooltip {
     }
     pub fn set_allow_mobile(&self, mobile: bool) {
         self.0.allow_mobile.set(mobile);
+    }
+    pub fn set_below_actor(&self, actor: Bounds) {
+        self.0.below_actor.set(Some(actor));
     }
     /// The actor's scene attachment, independent of its visibility and of
     /// external handles retaining this listener after its parent is removed.

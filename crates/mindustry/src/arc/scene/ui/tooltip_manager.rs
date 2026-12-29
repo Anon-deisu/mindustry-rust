@@ -359,28 +359,35 @@ impl TooltipManager {
         let text = target.tooltip.0.text.borrow();
         let width = metrics.width(&text, font, self.ui_scale) + margin * 2.0;
         let height = metrics.wrapped_height(&text, font, self.ui_scale, 0.0) + margin * 2.0;
-        let mut point = [
-            self.pointer[0] + self.offset_x,
-            self.pointer[1] - self.offset_y - height,
-        ];
-        let dist = self.edge_distance;
-        if point[1] < dist {
-            point[1] = self.pointer[1] + self.offset_y;
-        }
-        if point[0] < dist {
-            point[0] = dist;
-        }
-        if point[0] + width > self.viewport[0] - dist {
-            point[0] = self.viewport[0] - dist - width;
-        }
-        if point[1] + height > self.viewport[1] - dist {
-            point[1] = self.viewport[1] - dist - height;
-        }
+        let (point, origin) = if let Some(actor) = target.tooltip.0.below_actor.get() {
+            // UI.addDescTooltip calls setPosition(..., Align.topLeft) and
+            // setOrigin(0, element.getHeight()) instead of Arc's pointer path.
+            ([actor.x, actor.y - height], [0.0, actor.height])
+        } else {
+            let mut point = [
+                self.pointer[0] + self.offset_x,
+                self.pointer[1] - self.offset_y - height,
+            ];
+            let dist = self.edge_distance;
+            if point[1] < dist {
+                point[1] = self.pointer[1] + self.offset_y;
+            }
+            if point[0] < dist {
+                point[0] = dist;
+            }
+            if point[0] + width > self.viewport[0] - dist {
+                point[0] = self.viewport[0] - dist - width;
+            }
+            if point[1] + height > self.viewport[1] - dist {
+                point[1] = self.viewport[1] - dist - height;
+            }
+            let origin = [
+                target.bounds.x + target.bounds.width / 2.0 - point[0],
+                target.bounds.y + target.bounds.height / 2.0 - point[1],
+            ];
+            (point, origin)
+        };
         let bounds = Bounds::new(point[0], point[1], width, height);
-        let origin = [
-            target.bounds.x + target.bounds.width / 2.0 - point[0],
-            target.bounds.y + target.bounds.height / 2.0 - point[1],
-        ];
         if let Some(container) = self
             .containers
             .iter_mut()
