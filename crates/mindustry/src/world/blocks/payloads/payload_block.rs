@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/payloads/PayloadBlock.java
 use super::Payload;
 use crate::{
-    arc::math::{Angles, Vec2},
+    arc::math::{Angles, Mathf, Vec2},
     world::{
         Block, Building, TILE_SIZE,
         meta::{BlockGroup, env},
@@ -80,7 +80,7 @@ impl PayloadBlockState {
         &mut self,
         building: &Building,
         base: &Block,
-        block: &PayloadBlock,
+        _block: &PayloadBlock,
         source_position: (f32, f32),
         payload: Payload,
     ) {
@@ -130,7 +130,7 @@ impl PayloadBlockState {
         }
     }
     pub fn has_arrived(&self) -> bool {
-        self.pay_vector.x.abs() < 0.01 && self.pay_vector.y.abs() < 0.01
+        self.pay_vector.is_zero_margin(0.01)
     }
     pub fn move_in_payload(
         &mut self,
@@ -155,11 +155,8 @@ impl PayloadBlockState {
                 block.payload_rotate_speed * building.delta(delta),
             );
         }
-        approach_vector(
-            &mut self.pay_vector,
-            Vec2::new(0.0, 0.0),
-            block.payload_speed * building.delta(delta),
-        );
+        self.pay_vector
+            .approach(Vec2::ZERO, block.payload_speed * building.delta(delta));
         self.has_arrived()
     }
     pub fn approach_out(
@@ -172,37 +169,20 @@ impl PayloadBlockState {
         self.update_payload(building);
         let angle = building.rotation as f32 * 90.0;
         let extent = base.size as f32 * TILE_SIZE / 2.0;
-        let dest = Vec2::new(
-            crate::arc::math::Mathf::cos_deg(angle) * extent,
-            crate::arc::math::Mathf::sin_deg(angle) * extent,
-        );
+        let mut dest = Vec2::ZERO;
+        dest.trns(angle, extent);
         self.pay_rotation = Angles::move_toward(
             self.pay_rotation,
             angle,
             block.payload_rotate_speed * building.delta(delta),
         );
-        approach_vector(
-            &mut self.pay_vector,
-            dest,
-            block.payload_speed * building.delta(delta),
-        );
-        let arrived = (self.pay_vector.x - dest.x).powi(2) + (self.pay_vector.y - dest.y).powi(2)
-            <= 0.001 * 0.001;
+        self.pay_vector
+            .approach(dest, block.payload_speed * building.delta(delta));
+        let arrived = Mathf::within(self.pay_vector.x, self.pay_vector.y, dest.x, dest.y, 0.001);
         if arrived {
             self.pay_vector.x = self.pay_vector.x.clamp(-extent, extent);
             self.pay_vector.y = self.pay_vector.y.clamp(-extent, extent);
         }
         (dest, arrived)
-    }
-}
-fn approach_vector(value: &mut Vec2, target: Vec2, amount: f32) {
-    let dx = target.x - value.x;
-    let dy = target.y - value.y;
-    let length = (dx * dx + dy * dy).sqrt();
-    if length <= amount {
-        *value = target;
-    } else {
-        value.x += dx / length * amount;
-        value.y += dy / length * amount;
     }
 }

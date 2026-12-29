@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/world/blocks/units/UnitAssembler.java
 use crate::{
     ContentId, EntityId, TeamId,
-    arc::math::{Mathf, Vec2, geom::Rect},
+    arc::math::{Mathf, Vec2, geom::{Geometry, Rect}},
     core::World,
     ctype::ContentType,
     entities::unit_world::UnitWorld,
@@ -79,19 +79,21 @@ impl UnitAssembler {
             create_sound_volume: 1.0,
         }
     }
-    pub fn spawn_position(&self, base: &Block, building: &Building) -> Vec2 {
+    fn area_offset(&self, base: &Block, rotation: i32) -> Vec2 {
         let distance = TILE_SIZE * (self.area_size + base.size) as f32 / 2.0;
-        let (dx, dy) =
-            [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][building.rotation as usize];
-        Vec2::new(building.x + dx * distance, building.y + dy * distance)
+        let direction = Geometry::d4(rotation);
+        Vec2::new(direction.x as f32 * distance, direction.y as f32 * distance)
+    }
+    pub fn spawn_position(&self, base: &Block, building: &Building) -> Vec2 {
+        let offset = self.area_offset(base, building.rotation);
+        Vec2::new(building.x + offset.x, building.y + offset.y)
     }
     pub fn get_rect(&self, base: &Block, x: f32, y: f32, rotation: i32) -> Rect {
-        let distance = TILE_SIZE * (self.area_size + base.size) as f32 / 2.0;
-        let (dx, dy) = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][rotation as usize];
+        let offset = self.area_offset(base, rotation);
         let size = self.area_size as f32 * TILE_SIZE;
         Rect::new(
-            x + dx * distance - size / 2.0,
-            y + dy * distance - size / 2.0,
+            x - size / 2.0 + offset.x,
+            y - size / 2.0 + offset.y,
             size,
             size,
         )
@@ -110,10 +112,10 @@ impl UnitAssembler {
             return false;
         }
         let distance = (other.size as f32 / 2.0 + 0.5) * TILE_SIZE;
-        let (dx, dy) = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][rotation as usize];
-        let distance = (x + dx * distance - spawn.x)
+        let direction = Geometry::d4(rotation);
+        let distance = (x + direction.x as f32 * distance - spawn.x)
             .abs()
-            .max((y + dy * distance - spawn.y).abs());
+            .max((y + direction.y as f32 * distance - spawn.y).abs());
         Mathf::equal(
             distance,
             TILE_SIZE * self.area_size as f32 / 2.0 - TILE_SIZE / 2.0,

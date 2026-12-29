@@ -98,12 +98,19 @@ impl PayloadRuntime {
         read_payload: &mut dyn FnMut(&mut dyn Read) -> io::Result<Option<Payload>>,
         map_content: &mut dyn FnMut(ContentType, ContentId) -> Option<PayloadContent>,
     ) -> io::Result<bool> {
-        let Some(state) =
-            self.read_payload_state(block, rotation, input, revision, read_payload, map_content)?
-        else {
+        if !self.states.contains_key(&id) {
+            self.install_new_state(id, block, rotation);
+        }
+        let Some(handle) = self.definitions.get(&block.object_id()) else {
             return Ok(false);
         };
-        self.states.insert(id, state);
+        self.states.get_mut(&id).unwrap().read_fields(
+            handle,
+            input,
+            revision,
+            read_payload,
+            map_content,
+        )?;
         Ok(true)
     }
     pub fn read_payload_state(
@@ -115,12 +122,33 @@ impl PayloadRuntime {
         read_payload: &mut dyn FnMut(&mut dyn Read) -> io::Result<Option<Payload>>,
         map_content: &mut dyn FnMut(ContentType, ContentId) -> Option<PayloadContent>,
     ) -> io::Result<Option<PayloadState>> {
-        let Some(handle) = self.definitions.get(&block.object_id()) else {
+        let Some(mut state) = self.create_payload_state(block, rotation) else {
             return Ok(None);
         };
+        state.read_fields(
+            &self.definitions[&block.object_id()],
+            input,
+            revision,
+            read_payload,
+            map_content,
+        )?;
+        Ok(Some(state))
+    }
+}
+
+impl PayloadState {
+    /// Building.readAll updates the existing receiver. Keep nonserialized
+    /// references, interpolation, timers and fields omitted by older revisions.
+    pub(crate) fn read_fields(
+        &mut self,
+        handle: &crate::world::Definition<PayloadDefinition>,
+        input: &mut dyn Read,
+        revision: i8,
+        read_payload: &mut dyn FnMut(&mut dyn Read) -> io::Result<Option<Payload>>,
+        map_content: &mut dyn FnMut(ContentType, ContentId) -> Option<PayloadContent>,
+    ) -> io::Result<()> {
         let is_constructor = matches!(&*handle.borrow(), PayloadDefinition::Constructor(_));
-        let mut state = self.create_payload_state(block, rotation).unwrap();
-        match &mut state {
+        match self {
             PayloadState::Block(state) | PayloadState::Void(state) => {
                 read_block(state, input, read_payload)?
             }
@@ -186,7 +214,7 @@ impl PayloadRuntime {
                 state.read_extra(input, revision as u8, map_content)?;
             }
         }
-        Ok(Some(state))
+        Ok(())
     }
 }
 fn write_block(

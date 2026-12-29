@@ -442,7 +442,7 @@ pub fn read_building_all(
                     "payload-bearing map buildings require the entity-aware loader",
                 )
             })?;
-            let rotation = world.buildings[&id].rotation;
+            let mut state = world.payloads.states.remove(&id).unwrap();
             let mut random = std::mem::replace(&mut world.rng, crate::arc::math::Rand::new(0));
             let mut power_graphs = Vec::new();
             let mut reader = super::entity_save::EntityReader {
@@ -454,9 +454,8 @@ pub fn read_building_all(
                 random: &mut random,
                 time: context.time,
             };
-            let state = world.payloads.read_payload_state(
-                &block,
-                rotation,
+            let result = state.read_fields(
+                &world.payloads.definitions[&block.object_id()],
                 &mut input,
                 revision,
                 &mut |input| reader.read_payload(input),
@@ -466,8 +465,8 @@ pub fn read_building_all(
             for graph in power_graphs {
                 world.logistics.graphs.insert(graph.id(), graph);
             }
-            let state = state?.unwrap();
             world.payloads.states.insert(id, state);
+            result?;
         }
         if !handled && world.blocks.resolve(&block).subclass.as_deref() == Some("ConstructBlock") {
             let mut state = crate::world::blocks::construct_block::ConstructState::new(

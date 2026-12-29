@@ -41,6 +41,21 @@ impl PayloadRuntime {
         let building = resolve_payload_build(world, units, receiver, detached.as_deref());
         let definition = world.payloads.definitions[&building.block.object_id()].clone();
         let holder = building.id;
+        // Only UnitBuild inherits PayloadBlockBuild.updateTile. Its factory and
+        // reconstructor subclasses, the assembler and its module override it
+        // without calling super; moveInPayload still updates the position.
+        use crate::world::blocks::units::UnitDefinition;
+        if matches!(
+            &*definition.borrow(),
+            PayloadDefinition::Units(unit) if !matches!(unit, UnitDefinition::Block(_))
+        ) {
+            if let Some(event) = UnitDefinition::update_tile_ref(
+                world, units, combat, frame, receiver, delta, detached,
+            )? {
+                world.payloads.events.push(PayloadEvent::UnitCreated(event));
+            }
+            return Ok(());
+        }
         let reference_update = payload_state(world, units, receiver, detached.as_deref())
             .payload()
             .and_then(|payload| super::reference_update::needs_reference_update(payload, world));
@@ -123,10 +138,9 @@ impl PayloadRuntime {
             let config = definition.borrow();
             match &*config {
                 PayloadDefinition::Extra(_) => 0,
-                PayloadDefinition::Units(_) => 1,
                 PayloadDefinition::Conveyor(_) => 2,
                 PayloadDefinition::Router(_) => 3,
-                PayloadDefinition::Block(_) => 4,
+                PayloadDefinition::Units(_) | PayloadDefinition::Block(_) => 4,
                 PayloadDefinition::Constructor(_) => 5,
                 PayloadDefinition::SingleBlockProducer(_) => 6,
                 PayloadDefinition::Loader(_) => 7,
@@ -150,19 +164,6 @@ impl PayloadRuntime {
                     .payloads
                     .events
                     .extend(events.into_iter().map(PayloadEvent::Extra));
-            }
-            1 => {
-                if let Some(event) = crate::world::blocks::units::UnitDefinition::update_tile_ref(
-                    world,
-                    units,
-                    combat,
-                    frame,
-                    receiver,
-                    delta,
-                    detached.as_deref_mut(),
-                )? {
-                    world.payloads.events.push(PayloadEvent::UnitCreated(event));
-                }
             }
             2 => Self::update_conveyor_ref(
                 world,

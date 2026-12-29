@@ -228,7 +228,11 @@ impl Payload {
         use super::runtime::PayloadRuntimeError;
         use crate::world::{
             BlockClass,
-            blocks::{distribution::runtime::LogisticsState, logic::runtime::LogicState},
+            blocks::{
+                distribution::runtime::{LogisticsBlock, LogisticsState},
+                liquid::transfer_refs::{dump_liquid_ref, move_liquid_forward_ref},
+                logic::runtime::LogicState,
+            },
             consumers::{ConsumerContext, ConsumptionState},
         };
         let build = &mut payload.build;
@@ -242,6 +246,12 @@ impl Payload {
                     | LogisticsState::LiquidSource(_)
                     | LogisticsState::LiquidVoid
                     | LogisticsState::LiquidBlock
+                    | LogisticsState::LiquidRouter
+                    | LogisticsState::LiquidJunction
+                    | LogisticsState::Conduit(_)
+                    | LogisticsState::DirectionBridge(_)
+                    | LogisticsState::OverflowGate
+                    | LogisticsState::Sorter(_)
                     | LogisticsState::Storage { .. }
                     | LogisticsState::PowerNode
                     | LogisticsState::PowerVoid
@@ -256,7 +266,8 @@ impl Payload {
                     | LogicState::Canvas(_)
                     | LogicState::Light(_)
             )
-        ) || block.legacy.is_some()
+        ) || block.switch.is_some()
+            || block.legacy.is_some()
             || world.blocks.class(&build.block) == BlockClass::Block;
         if !supported {
             return Err(PayloadRuntimeError::RuntimeUnavailable(build.block.id()));
@@ -293,6 +304,58 @@ impl Payload {
             return Ok(());
         }
         match payload.logistics.as_deref_mut() {
+            Some(LogisticsState::LiquidRouter) => {
+                let reference = build.object_ref();
+                let liquid = build.liquids.as_ref().unwrap().current();
+                dump_liquid_ref(
+                    world,
+                    combat,
+                    &mut access,
+                    frame,
+                    &reference,
+                    liquid,
+                    2.0,
+                    -1,
+                    detached_unit,
+                    Some(build),
+                )
+                .map_err(event)?;
+            }
+            Some(LogisticsState::Conduit(state)) => {
+                let (leaks, timer) = match &*world.logistics.definition(&build.block).unwrap() {
+                    LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config) => {
+                        (config.leaks, config.timer_flow as usize)
+                    }
+                    _ => unreachable!(),
+                };
+                let liquids = build.liquids.as_ref().unwrap();
+                let (amount, liquid) = (liquids.current_amount(), liquids.current());
+                state.smooth_liquid = crate::arc::math::Mathf::lerp_delta(
+                    state.smooth_liquid,
+                    amount / world.resolve_block(&build.block).liquid_capacity,
+                    0.05,
+                    delta,
+                );
+                if amount > 0.0001 && build.timer(timer, 1.0, world.time) {
+                    let reference = build.object_ref();
+                    move_liquid_forward_ref(
+                        world,
+                        combat,
+                        &mut access,
+                        frame,
+                        &reference,
+                        leaks,
+                        liquid,
+                        delta,
+                        detached_unit,
+                        Some(build),
+                    )
+                    .map_err(event)?;
+                    build.no_sleep();
+                } else {
+                    build.sleep(delta);
+                }
+            }
             Some(LogisticsState::BeamNode(state)) => {
                 crate::world::blocks::power::beam_node::update_payload(
                     world,

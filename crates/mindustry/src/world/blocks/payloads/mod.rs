@@ -27,6 +27,8 @@ pub mod state_io;
 pub mod stats;
 pub mod update;
 pub mod update_ref;
+#[cfg(test)]
+mod tests;
 pub use block_producer::{BlockProducer, BlockProducerState};
 pub use constructor::Constructor;
 pub use payload_block::{PayloadBlock, PayloadBlockState};

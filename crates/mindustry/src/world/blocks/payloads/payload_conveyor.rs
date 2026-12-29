@@ -157,11 +157,12 @@ impl PayloadConveyorState {
                     (fraction - 0.5) * TILE_SIZE * base.size as f32,
                 )
             };
-            self.item.as_mut().unwrap().set(
-                building.x + Mathf::cos_deg(angle) * distance,
-                building.y + Mathf::sin_deg(angle) * distance,
-                rotation,
-            );
+            let mut offset = Vec2::ZERO;
+            offset.trns(angle, distance);
+            self.item
+                .as_mut()
+                .unwrap()
+                .set(building.x + offset.x, building.y + offset.y, rotation);
         }
     }
 }
