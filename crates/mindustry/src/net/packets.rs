@@ -118,7 +118,8 @@ impl Packet for Disconnect {
     }
 }
 
-static LAST_ID: AtomicI32 = AtomicI32::new(0);
+// Net.registerPacket calls the StreamBegin constructor once to record its class.
+static LAST_ID: AtomicI32 = AtomicI32::new(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamBegin {
     pub id: i32,
@@ -146,6 +147,8 @@ impl PacketCodec for StreamBegin {
         output.write_i8(self.type_id)
     }
     fn read<R: Read>(input: &mut Reads<R>) -> io::Result<Self> {
+        // Net.newPacket constructs an instance before read replaces its ID.
+        LAST_ID.fetch_add(1, Ordering::Relaxed);
         Ok(Self {
             id: input.read_i32()?,
             total: input.read_i32()?,

@@ -84,6 +84,13 @@ pub enum NetEvent {
     },
 }
 
+enum CurrentStream {
+    Receiving(i32),
+    // Net.handleClientReceived removes the incremental builder from streams,
+    // but getCurrentStream still exposes it after IncrementalStream.finish().
+    FinishedIncremental(StreamBuilder),
+}
+
 pub struct Net {
     pub provider: ArcNetProvider,
     pub connections: ConnectionStore,
@@ -94,7 +101,7 @@ pub struct Net {
     client_loaded: bool,
     packet_queue: VecDeque<RpcPacket>,
     streams: HashMap<i32, StreamBuilder>,
-    current_stream: Option<i32>,
+    current_stream: Option<CurrentStream>,
     transport_pending: VecDeque<TransportEvent>,
     event_pending: VecDeque<NetEvent>,
 }
@@ -165,7 +172,10 @@ impl Net {
         Ok(false)
     }
     pub fn current_stream(&self) -> Option<&StreamBuilder> {
-        self.current_stream.and_then(|id| self.streams.get(&id))
+        match self.current_stream.as_ref()? {
+            CurrentStream::Receiving(id) => self.streams.get(id),
+            CurrentStream::FinishedIncremental(builder) => Some(builder),
+        }
     }
     pub fn set_client_loaded(&mut self, loaded: bool) -> Vec<NetEvent> {
         self.client_loaded = loaded;
@@ -195,14 +205,14 @@ impl Net {
         self.connect_host(address.ip().to_string(), address.port())
     }
     pub fn connect_host(&mut self, host: String, port: u16) -> io::Result<()> {
+        self.streams.clear();
+        self.current_stream = None;
         if self.active {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "alreadyconnected",
             ));
         }
-        self.streams.clear();
-        self.current_stream = None;
         self.provider.connect_host(host, port)?;
         self.active = true;
         self.server = false;
@@ -484,7 +494,7 @@ impl Net {
             if server {
                 // Server.update logs UDP deserialization errors without closing
                 // the sender or forwarding a packet to its listeners.
-                eprintln!("Error reading UDP from connection {address}: {error}");
+                crate::arc::util::log::error!("Error reading UDP from connection {address}: {error}");
                 return Ok(());
             }
             if self.client() && self.provider.allow_client_udp_error(&error) {
@@ -576,7 +586,7 @@ impl Net {
                 let mut builder =
                     StreamBuilder::new(begin, begin.type_id as u8 == PACKET_ID_ASSET_STREAM);
                 let incremental = builder.take_incremental_stream();
-                self.current_stream = Some(begin.id);
+                self.current_stream = Some(CurrentStream::Receiving(begin.id));
                 self.streams.insert(begin.id, builder);
                 events.push(NetEvent::StreamBegin { begin, incremental });
             }
@@ -596,6 +606,9 @@ impl Net {
                     let builder = self.streams.remove(&chunk.id).unwrap();
                     if builder.incremental {
                         builder.finish();
+                        if matches!(self.current_stream, Some(CurrentStream::Receiving(id)) if id == chunk.id) {
+                            self.current_stream = Some(CurrentStream::FinishedIncremental(builder));
+                        }
                     } else {
                         events.push(NetEvent::Stream(builder.build()));
                         self.current_stream = None;
