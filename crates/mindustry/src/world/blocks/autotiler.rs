@@ -217,9 +217,11 @@ pub fn outputs_items(world: &World, block: &Block) -> bool {
         .map(|handle| handle.borrow());
     match logistics.as_deref() {
         Some(definition) if definition.power_generator().is_some() => false,
-        Some(
-            LogisticsBlock::Storage(_) | LogisticsBlock::LaunchPad(_) | LogisticsBlock::Core(_),
-        ) => false,
+        Some(LogisticsBlock::Storage(_) | LogisticsBlock::Core(_)) => false,
+        Some(LogisticsBlock::Accelerator(config)) => config.outputs_items(),
+        Some(LogisticsBlock::LaunchPad(config)) => config.outputs_items(),
+        Some(LogisticsBlock::LandingPad(config)) => config.outputs_items(),
+        Some(LogisticsBlock::ItemSource(config)) => config.outputs_items(),
         Some(
             LogisticsBlock::Sorter(_)
             | LogisticsBlock::OverflowGate(_)

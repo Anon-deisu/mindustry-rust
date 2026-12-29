@@ -2,12 +2,19 @@
 // Source: core/src/mindustry/world/blocks/logic/MemoryBlock.java
 // Source: core/src/mindustry/world/blocks/logic/MessageBlock.java
 // Source: core/src/mindustry/world/blocks/logic/LogicDisplay.java
+// Source: core/src/mindustry/world/blocks/ConstructBlock.java
+// Source: core/src/mindustry/world/blocks/campaign/LaunchPad.java
+// Source: core/src/mindustry/world/blocks/payloads/BlockProducer.java
+// Source: core/src/mindustry/world/blocks/payloads/PayloadBlock.java
+// Source: core/src/mindustry/world/blocks/payloads/PayloadConveyor.java
+// Source: core/src/mindustry/world/blocks/payloads/PayloadDeconstructor.java
+// Source: core/src/mindustry/world/blocks/payloads/PayloadMassDriver.java
 use super::{
     CanvasBlock, CanvasBuild, LogicBlock, LogicBuild, LogicDisplay, LogicDisplayBuild, MemoryBlock,
     MemoryBuild, MessageBlock, MessageBuild, TileableLogicDisplay, TileableLogicDisplayBuild,
 };
 use crate::game::objective_markers::TextureReference;
-use crate::world::blocks::distribution::runtime::LogisticsState;
+use crate::world::blocks::distribution::runtime::{LogisticsBlock, LogisticsState};
 use crate::world::blocks::payloads::PayloadExtraState;
 use crate::{
     ContentId, EntityId, TeamId,
@@ -3434,8 +3441,8 @@ impl WorldLogicHost<'_, '_, '_> {
             runtime::DefenseRuntime, turrets::runtime::TurretRuntime,
         };
         use crate::world::blocks::payloads::{
-            PayloadContent,
-            runtime::{PayloadDefinition, PayloadState},
+            Payload, PayloadContent,
+            runtime::{PayloadDefinition, PayloadSlot, PayloadState},
         };
         let payload_definition = self
             .world
@@ -3453,20 +3460,23 @@ impl WorldLogicHost<'_, '_, '_> {
             Some((_, state)) => state.get_payloads(),
             None => turret_state.and_then(TurretRuntime::get_payloads_state),
         };
-        if let Some(state @ (PayloadState::Conveyor(_) | PayloadState::Router(_))) = payload_state {
-            let matches = match (state.payload(), property) {
-                (
-                    Some(crate::world::blocks::payloads::Payload::Build(payload)),
-                    LogicObject::Block(block),
-                ) => payload.build.block == *block,
-                (
-                    Some(crate::world::blocks::payloads::Payload::Unit(payload)),
-                    LogicObject::Content { kind, id },
-                ) => *kind == ContentType::Unit as u8 && payload.unit.type_id == *id,
+        if let Some(state) = payload_state
+            && matches!(property, LogicObject::Block(_) | LogicObject::Content { .. })
+        {
+            // A deconstructor senses its active payload exclusively. Other payload
+            // blocks also consult Building.sense when the carried type differs.
+            let active = state.payload_in_slot(PayloadSlot::Deconstructing);
+            let matches = match (active.or_else(|| state.payload()), property) {
+                (Some(Payload::Build(payload)), LogicObject::Block(block)) => {
+                    payload.build.block == *block
+                }
+                (Some(Payload::Unit(payload)), LogicObject::Content { kind, id }) => {
+                    *kind == ContentType::Unit as u8 && payload.unit.type_id == *id
+                }
                 _ => false,
             };
-            if matches {
-                output.setnum(1.0);
+            if matches || active.is_some() {
+                output.setnum(f64::from(matches));
                 return;
             }
         }
@@ -3497,6 +3507,51 @@ impl WorldLogicHost<'_, '_, '_> {
             output.setobj(None);
             return;
         };
+        let construction = match payload {
+            Some(payload) => payload.construction.as_deref(),
+            None => self.world.construction.states.get(&base.id),
+        };
+        if let Some(state) = construction {
+            match access {
+                LAccess::Progress => {
+                    output.setnum(state.sensed_progress());
+                    return;
+                }
+                LAccess::Breaking => {
+                    output.setnum(state.sensed_breaking());
+                    return;
+                }
+                LAccess::Building => {
+                    output.setobj(Some(LogicObject::Block(state.current.clone())));
+                    return;
+                }
+                LAccess::Solid => {
+                    output.setnum(f64::from(block.solid || state.check_solid(&self.world.blocks)));
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if *access == LAccess::Progress {
+            let progress = match (payload_state, payload_definition.as_deref()) {
+                (Some(PayloadState::Producer(state)), _) => Some(state.progress),
+                (Some(PayloadState::Extra(state)), Some(PayloadDefinition::Extra(definition))) => {
+                    state.progress(definition)
+                }
+                _ => None,
+            };
+            if let Some(progress) = progress {
+                output.setnum(progress as f64);
+                return;
+            }
+            if let Some(LogisticsState::LaunchPad(state)) = logistics_state
+                && let Some(LogisticsBlock::LaunchPad(config)) =
+                    self.world.logistics.definition(&base.block).as_deref()
+            {
+                output.setnum(state.progress(config) as f64);
+                return;
+            }
+        }
         if *access == LAccess::Heat
             && let Some(heat) = carried_production.and_then(|production| production.heat.as_ref())
         {
@@ -3805,7 +3860,7 @@ impl WorldLogicHost<'_, '_, '_> {
             | LAccess::PowerNetOut
             | LAccess::PowerNetStored
             | LAccess::PowerNetCapacity => base.power.as_ref().map_or(0.0, |power| {
-                let graph = &self.world.logistics.graphs[&power.graph];
+                let graph = self.world.power_graph(power.graph);
                 match access {
                     LAccess::PowerNetIn => (graph.last_scaled_power_in() * 60.0) as f64,
                     LAccess::PowerNetOut => (graph.last_scaled_power_out() * 60.0) as f64,
