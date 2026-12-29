@@ -1686,24 +1686,13 @@ impl super::Application {
                 })
             }
             RpcId::AdminRequest => {
-                let (target, action, params) = packet.read(|input| {
-                    let target = input.read_i32()?;
-                    let ordinal = input.read_u8()?;
-                    let action = *AdminAction::ALL.get(ordinal as usize).ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::InvalidData, "Unknown AdminAction ordinal")
-                    })?;
-                    Ok((target, action, type_io::read_object(input)?))
-                })?;
-                let params = mindustry::io::type_io::resolve_object_entities(
-                    params.resolve_blocks(&self.logic.world.blocks, Some),
-                    &|position| {
-                        self.logic
-                            .world
-                            .build_at(position)
-                            .map(mindustry::world::Building::object_ref)
-                    },
-                    &|id| self.logic.units.units.contains_key(&id),
-                );
+                let (target, action, params) = NetServer::read_admin_request(
+                    &packet,
+                    &self.logic,
+                    &self.content,
+                    &self.planets,
+                    &self.sector_presets,
+                )?;
                 let actor = self
                     .net
                     .connections
@@ -1711,15 +1700,8 @@ impl super::Application {
                     .unwrap()
                     .player
                     .unwrap();
-                let target = self
-                    .logic
-                    .players
-                    .players
-                    .get(&target)
-                    .filter(|player| player.added)
-                    .map(|player| player.id);
                 self.with_simulation(|logic, services| {
-                    admin_request(logic, services, actor, target, action, &params)
+                    NetServer::admin_request(logic, services, actor, target, action, &params)
                 })?;
                 Ok(())
             }
@@ -1821,7 +1803,7 @@ impl super::Application {
         let actor = self.local_player_id;
         if let AdminRequestResult::Trace { player, info } =
             self.with_simulation(|logic, services| {
-                admin_request(logic, services, actor, Some(target), action, &params)
+                NetServer::admin_request(logic, services, actor, Some(target), action, &params)
             })?
         {
             self.ui
@@ -2042,82 +2024,6 @@ enum WorldRequest {
     Initial,
     Assets(Vec<i16>),
     Requested,
-}
-
-fn admin_request(
-    logic: &mut Logic,
-    services: &mut RuntimeServices<'_>,
-    actor: EntityId,
-    target: Option<EntityId>,
-    action: AdminAction,
-    params: &Object,
-) -> io::Result<AdminRequestResult> {
-    let RuntimeServices {
-        announcements,
-        announcement_text,
-        events,
-        script_runtime,
-        script_bundle,
-        net,
-        net_server,
-        net_client,
-        planets,
-        presets,
-        universe,
-        registry,
-        settings,
-        service,
-        achievement,
-        regions,
-        blocks,
-        fog_renderer,
-        minimap,
-        player_units,
-        local_player_id,
-        command_selection,
-        headless,
-        effect_viewport,
-    } = services;
-    net_server.admin_request(
-        net,
-        logic,
-        actor,
-        target,
-        action,
-        params,
-        |server, net, logic| {
-            let mut services = RuntimeServices {
-                announcements: announcements.clone(),
-                announcement_text: *announcement_text,
-                events: events.clone(),
-                script_runtime: script_runtime.as_deref_mut(),
-                script_bundle: *script_bundle,
-                net,
-                net_server: server,
-                net_client: net_client.as_deref_mut(),
-                planets: &mut **planets,
-                presets: *presets,
-                universe: &mut **universe,
-                registry: *registry,
-                settings: &mut **settings,
-                service: service.as_deref_mut(),
-                achievement: mindustry::service::AchievementContext {
-                    console_shown: achievement.console_shown,
-                    username: achievement.username,
-                },
-                regions: *regions,
-                blocks: blocks.as_deref_mut(),
-                fog_renderer: fog_renderer.as_deref_mut(),
-                minimap: minimap.as_deref_mut(),
-                player_units: &mut **player_units,
-                local_player_id: *local_player_id,
-                command_selection: command_selection.clone(),
-                headless: *headless,
-                effect_viewport: *effect_viewport,
-            };
-            logic.skip_wave(&mut services)
-        },
-    )
 }
 
 fn present_chat(

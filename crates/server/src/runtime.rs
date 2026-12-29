@@ -762,28 +762,14 @@ impl ServerRuntime {
                 })
             }
             RpcId::AdminRequest => {
-                let (target, action, params) = packet.read(|input| {
-                    let target = input.read_i32()?;
-                    let action = *mindustry::net::packets::AdminAction::ALL
-                        .get(input.read_u8()? as usize)
-                        .ok_or_else(|| {
-                            io::Error::new(
-                                io::ErrorKind::InvalidData,
-                                "Unknown AdminAction ordinal",
-                            )
-                        })?;
-                    Ok((target, action, mindustry::io::type_io::read_object(input)?))
-                })?;
-                let params = mindustry::io::type_io::resolve_object_entities(
-                    params.resolve_blocks(&self.logic.world.blocks, Some),
-                    &|position| {
-                        self.logic
-                            .world
-                            .build_at(position)
-                            .map(mindustry::world::Building::object_ref)
-                    },
-                    &|id| self.logic.units.units.contains_key(&id),
-                );
+                let (target, action, params) =
+                    mindustry::core::net_server::NetServer::read_admin_request(
+                        packet,
+                        &self.logic,
+                        &self.content,
+                        &self.planets,
+                        &self.sector_presets,
+                    )?;
                 let actor = self
                     .network
                     .connections
@@ -791,58 +777,11 @@ impl ServerRuntime {
                     .unwrap()
                     .player
                     .unwrap();
-                let target = self
-                    .logic
-                    .players
-                    .players
-                    .get(&target)
-                    .filter(|player| player.added)
-                    .map(|player| player.id);
-                self.net_server.admin_request(
-                    &mut self.network,
-                    &mut self.logic,
-                    actor,
-                    target,
-                    action,
-                    &params,
-                    |server, net, logic| {
-                        let mut services = mindustry::core::runtime_context::RuntimeServices {
-                            announcements: None,
-                            announcement_text: Some(
-                                mindustry::ui::announcements::AnnouncementText {
-                                    bundle: &self.script_bundle,
-                                    icons: &self.icons,
-                                },
-                            ),
-                            events: self.simulation_events.clone(),
-                            script_runtime: Some(&mut self.scripts),
-                            script_bundle: Some(&self.script_bundle),
-                            net,
-                            net_server: server,
-                            net_client: None,
-                            planets: &mut self.planets.all,
-                            presets: &self.sector_presets.all,
-                            universe: &mut self.universe,
-                            registry: &self.content,
-                            settings: &mut self.settings,
-                            service: None,
-                            achievement: mindustry::service::AchievementContext {
-                                console_shown: false,
-                                username: &self.username,
-                            },
-                            regions: None,
-                            blocks: None,
-                            fog_renderer: None,
-                            minimap: None,
-                            player_units: &mut self.player_units,
-                            local_player_id: None,
-                            command_selection: None,
-                            headless: true,
-                            effect_viewport: None,
-                        };
-                        logic.skip_wave(&mut services)
-                    },
-                )?;
+                self.with_runtime_services(|logic, services| {
+                    mindustry::core::net_server::NetServer::admin_request(
+                        logic, services, actor, target, action, &params,
+                    )
+                })?;
                 Ok(())
             }
             RpcId::PingLocation => {

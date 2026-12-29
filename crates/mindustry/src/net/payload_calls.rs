@@ -16,10 +16,11 @@ use crate::{
     },
     game::{Rules, Teams},
     input::InputHandler,
-    io::{player_serialization, type_io},
+    io::player_serialization,
     net::{
-        administration::{ActionDecision, ActionType, PlayerAction},
+        administration::{ActionType, PlayerAction},
         arc_net_provider::ConnectionId,
+        input_calls::allow_action,
         rpc::RpcPacket,
         rpc_schema::RpcId,
         validate_exception::ValidateException,
@@ -42,84 +43,6 @@ pub fn handles(id: RpcId) -> bool {
             | RpcId::UnitBlockSpawn
             | RpcId::UnitEnteredPayload
     )
-}
-
-fn action<'a>(player: EntityId, action_type: ActionType) -> PlayerAction<'a> {
-    PlayerAction {
-        player: Some(player),
-        action_type,
-        tile: None,
-        block: None,
-        rotation: 0,
-        config: None,
-        item: None,
-        item_amount: 0,
-        unit: None,
-        payload: None,
-        plans: None,
-        unit_ids: None,
-        unit_command: None,
-        building_positions: None,
-        ping_text: None,
-        ping_x: 0.0,
-        ping_y: 0.0,
-    }
-}
-
-fn allow_action(
-    world: &World,
-    frame: &mut UnitFrameContext<'_, '_>,
-    action: &PlayerAction<'_>,
-) -> io::Result<bool> {
-    let net = &mut *frame.services.net;
-    let admins = &mut frame.services.net_server.admins;
-    let local = frame.players.player(action.player.unwrap()).local;
-    let connection = net
-        .connections
-        .values()
-        .find(|session| session.player == action.player)
-        .map(|session| session.id);
-    let uuid = connection.map_or_else(
-        || "[LOCAL]".to_owned(),
-        |id| net.connections.get(&id).unwrap().uuid.clone(),
-    );
-    let now = Time::millis();
-    match admins.allow_action(
-        &uuid,
-        local,
-        action,
-        now,
-        world.time,
-        frame.services.settings,
-    ) {
-        ActionDecision::Allowed => Ok(true),
-        ActionDecision::Denied { message, kick } => {
-            // Administration's interaction filter sends its warning or kick
-            // before InputHandler rejects the request with ValidateException.
-            if let Some(message) = message {
-                net.send_rpc_to(
-                    connection.unwrap(),
-                    &RpcPacket::new(RpcId::SendMessage2, |out| {
-                        type_io::write_string(out, Some(&message))?;
-                        type_io::write_string(out, None)?;
-                        out.write_i32(-1)
-                    })?,
-                )?;
-            }
-            if let Some((reason, duration)) = kick {
-                let id = connection.unwrap();
-                let session = net.connections.reference(id);
-                if !session.borrow().kicked {
-                    if duration > 0 {
-                        admins.handle_kicked(&uuid, &session.borrow().address, duration, now);
-                    }
-                    net.kick_message(id, &reason)?;
-                    admins.save();
-                }
-            }
-            Ok(false)
-        }
-    }
 }
 
 fn player_from_connection(
@@ -171,11 +94,11 @@ fn request_item(
     }
     let bid = b.id;
     if frame.services.net.server() {
-        let mut a = action(player, ActionType::WithdrawItem);
+        let mut a = PlayerAction::new(Some(player), ActionType::WithdrawItem);
         a.tile = Some(b.tile);
         a.item = Some(item);
         a.item_amount = amount;
-        if !allow_action(world, frame, &a)? {
+        if !allow_action(frame, &a, world.time)? {
             return Err(ValidateException::io(
                 player,
                 "Player cannot request items.",
@@ -254,14 +177,14 @@ fn transfer_inventory(
         unit.y,
     );
     if frame.services.net.server() {
-        let mut a = action(player, ActionType::DepositItem);
+        let mut a = PlayerAction::new(Some(player), ActionType::DepositItem);
         a.tile = Some(b.tile);
         a.item = Some(item);
         a.item_amount = amount;
         if amount <= 0
             || !(Teams::can_interact(actor.team, b.team) || frame.state.rules.editor)
             || !allow_deposit_rate(actor, &frame.state.rules, Time::millis())
-            || !allow_action(world, frame, &a)?
+            || !allow_action(frame, &a, world.time)?
         {
             return Err(ValidateException::io(
                 player,
@@ -487,10 +410,10 @@ pub(crate) fn request_build_payload(
             return Ok(());
         }
         if frame.services.net.server() {
-            let mut a = action(player, ActionType::PickupBlock);
+            let mut a = PlayerAction::new(Some(player), ActionType::PickupBlock);
             a.tile = Some(building.tile);
             a.unit = Some(carrier.id);
-            if !allow_action(world, frame, &a)? {
+            if !allow_action(frame, &a, world.time)? {
                 return Err(ValidateException::io(
                     player,
                     "Player cannot pick up a block.",
@@ -651,10 +574,10 @@ pub(crate) fn request_drop_payload(
             return Ok(());
         };
         if frame.services.net.server() {
-            let mut a = action(player, ActionType::DropPayload);
+            let mut a = PlayerAction::new(Some(player), ActionType::DropPayload);
             a.tile = world.tile_world(carrier.x, carrier.y).map(|t| t.pos());
             a.payload = Some(payload);
-            if !allow_action(world, frame, &a)? {
+            if !allow_action(frame, &a, world.time)? {
                 return Err(ValidateException::io(
                     player,
                     "Player cannot drop a payload.",

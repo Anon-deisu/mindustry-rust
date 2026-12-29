@@ -1351,15 +1351,65 @@ impl NetServer {
             .count()
             < 2
     }
+    // Source: core/src/mindustry/io/TypeIO.java:readEntity,readObjectSafe
+    pub fn read_admin_request(
+        packet: &RpcPacket,
+        logic: &Logic,
+        registry: &crate::content::ContentRegistry,
+        planets: &crate::content::Planets,
+        presets: &crate::content::SectorPresets,
+    ) -> io::Result<(Option<EntityId>, AdminAction, type_io::Object)> {
+        packet.read(|input| {
+            let target = match logic.world.sync_entities.get_by_id(input.read_i32()?) {
+                Some(crate::entities::sync_group::SyncEntity::Player(player)) => Some(player.id()),
+                None => None,
+                Some(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Groups.sync entity is not a Player",
+                    ));
+                }
+            };
+            let action = *AdminAction::ALL.get(input.read_u8()? as usize).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "Unknown AdminAction ordinal")
+            })?;
+            let params = type_io::read_object_net(
+                input,
+                &logic.world,
+                &logic.units,
+                registry,
+                &|key| {
+                    if key.content_type == crate::ctype::ContentType::Team {
+                        return Ok(registry
+                            .team_entry(key.id)
+                            .ok_or_else(|| {
+                                io::Error::new(io::ErrorKind::InvalidData, "Missing TeamEntry owner")
+                            })?
+                            .tech_node
+                            .is_some());
+                    }
+                    Ok(crate::content::runtime_context::unlockable_content(
+                        &logic.world,
+                        &logic.units,
+                        &logic.weather.definitions,
+                        planets,
+                        presets,
+                        key,
+                    )
+                    .tech_node
+                    .is_some())
+                },
+            )?;
+            Ok((target, action, params))
+        })
+    }
     pub fn admin_request(
-        &mut self,
-        net: &mut Net,
         logic: &mut Logic,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
         actor: EntityId,
         other: Option<EntityId>,
         action: AdminAction,
         params: &type_io::Object,
-        skip_wave: impl FnOnce(&mut Self, &mut Net, &mut Logic) -> io::Result<()>,
     ) -> io::Result<AdminRequestResult> {
         let player = logic.players.player(actor);
         if !player.admin && !player.local {
@@ -1372,9 +1422,20 @@ impl NetServer {
         if other.admin && !player.local && other_id != actor {
             return Ok(AdminRequestResult::Denied);
         }
+        let target = other.reference.clone();
+        fire_network_event(
+            logic,
+            services,
+            &mut crate::game::event_type::AdminRequestEvent {
+                player: actor,
+                other: Some(other_id),
+                action,
+            },
+        )?;
         match action {
-            AdminAction::Wave => skip_wave(self, net, logic)?,
+            AdminAction::Wave => logic.skip_wave(services)?,
             AdminAction::Kick | AdminAction::Ban => {
+                let net = &mut *services.net;
                 let (id, uuid, address) = net
                     .connections
                     .values()
@@ -1393,10 +1454,10 @@ impl NetServer {
                         )
                     })?;
                 if action == AdminAction::Ban {
-                    self.admins.ban_player_id(&uuid);
-                    self.admins.ban_player_ip(&address);
+                    services.net_server.admins.ban_player_id(&uuid);
+                    services.net_server.admins.ban_player_ip(&address);
                 }
-                self.kick(
+                services.net_server.kick(
                     net,
                     id,
                     if action == AdminAction::Ban {
@@ -1408,7 +1469,7 @@ impl NetServer {
             }
             AdminAction::SwitchTeam => {
                 if let type_io::Object::Team(team) = params {
-                    logic.players.player_mut(other_id).set_team(
+                    logic.players.resolve_handle_mut(&target).set_team(
                         *team,
                         &mut logic.world,
                         &mut logic.units,
@@ -1416,6 +1477,7 @@ impl NetServer {
                 }
             }
             AdminAction::Trace => {
+                let net = &mut *services.net;
                 let (target_uuid, target_address, target_modclient, target_mobile) = net
                     .connections
                     .values()
@@ -1434,11 +1496,11 @@ impl NetServer {
                             "Trace target has no network connection",
                         )
                     })?;
-                let stats = self.admins.get_info(&target_uuid);
+                let stats = services.net_server.admins.get_info(&target_uuid);
                 let info = TraceInfo {
                     ip: target_address,
                     uuid: target_uuid,
-                    locale: other.locale.clone(),
+                    locale: logic.players.resolve_handle(&target).locale.clone(),
                     modded: target_modclient,
                     mobile: target_mobile,
                     times_joined: stats.times_joined,
@@ -1498,64 +1560,17 @@ impl NetServer {
         text: Option<&str>,
         settings: &Settings,
     ) -> io::Result<()> {
-        use crate::net::administration::{ActionDecision, ActionType, PlayerAction};
+        use crate::net::administration::{ActionType, PlayerAction};
         if net.server() {
-            let connection = actor.and_then(|actor| {
-                net.connections
-                    .values()
-                    .find(|session| session.player == Some(actor))
-                    .map(|session| session.id)
-            });
             let local = actor.is_none_or(|actor| logic.players.player(actor).local);
-            let uuid = connection
-                .map(|id| net.connections.get(&id).unwrap().uuid.clone())
-                .unwrap_or_default();
-            let action = PlayerAction {
-                player: actor,
-                action_type: ActionType::PingLocation,
-                tile: None,
-                block: None,
-                rotation: 0,
-                config: None,
-                item: None,
-                item_amount: 0,
-                unit: None,
-                payload: None,
-                plans: None,
-                unit_ids: None,
-                unit_command: None,
-                building_positions: None,
-                ping_text: text,
-                ping_x: x,
-                ping_y: y,
-            };
-            if let ActionDecision::Denied { message, kick } = self.admins.allow_action(
-                &uuid,
-                local,
-                &action,
-                now_millis(),
-                logic.state.tick as f32,
-                settings,
-            ) {
-                if let Some(id) = connection {
-                    if let Some(message) = message {
-                        net.send_rpc_to(
-                            id,
-                            &RpcPacket::new(RpcId::SendMessage, |out| {
-                                type_io::write_string(out, Some(&message))
-                            })?,
-                        )?;
-                    }
-                    if let Some((reason, duration)) = kick {
-                        let (uuid, address) = {
-                            let session = net.connections.get(&id).unwrap();
-                            (session.uuid.clone(), session.address.clone())
-                        };
-                        self.admins
-                            .handle_kicked(&uuid, &address, duration, now_millis());
-                        net.kick_message(id, &reason)?;
-                    }
-                }
+            let mut action = PlayerAction::new(actor, ActionType::PingLocation);
+            action.ping_text = text;
+            action.ping_x = x;
+            action.ping_y = y;
+            if !self
+                .admins
+                .allow_player_action(net, local, &action, logic.world.time, settings)?
+            {
                 return Err(crate::net::validate_exception::ValidateException::io(
                     actor.unwrap(),
                     "Player was not allowed to ping a location.",

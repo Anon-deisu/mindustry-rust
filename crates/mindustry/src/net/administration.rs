@@ -1,5 +1,15 @@
 // Source: core/src/mindustry/net/Administration.java
-use crate::{EntityId, arc::settings::Settings, arc::util::strings::strip_colors};
+// Source: core/src/mindustry/entities/comp/PlayerComp.java:uuid,sendMessage
+// Source: core/src/mindustry/net/NetConnection.java:kick
+use super::{Net, rpc::RpcPacket, rpc_schema::RpcId};
+use crate::{
+    EntityId,
+    arc::{
+        settings::Settings,
+        util::{Interval, Time, strings::strip_colors},
+    },
+    io::type_io,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -45,7 +55,7 @@ pub struct PlayerInfo {
     #[serde(skip)]
     pub rate: Ratekeeper,
     #[serde(skip)]
-    pub last_interaction_message_tick: f32,
+    pub message_timer: Interval,
 }
 impl Default for PlayerInfo {
     fn default() -> Self {
@@ -66,7 +76,7 @@ impl Default for PlayerInfo {
             last_sent_message: None,
             message_infractions: 0,
             rate: Ratekeeper::default(),
-            last_interaction_message_tick: 0.0,
+            message_timer: Interval::default(),
         }
     }
 }
@@ -222,13 +232,64 @@ impl Administration {
         }
         ChatDecision::Allowed(current)
     }
+    /// The built-in interaction filter sends its warning or kick synchronously,
+    /// before InputHandler rejects the action and decides whether to forward it.
+    pub fn allow_player_action(
+        &mut self,
+        net: &mut Net,
+        local: bool,
+        action: &PlayerAction<'_>,
+        game_time: f32,
+        settings: &Settings,
+    ) -> io::Result<bool> {
+        let Some(player) = action.player else {
+            return Ok(true);
+        };
+        let connection = net
+            .connections
+            .values()
+            .find(|session| session.player == Some(player))
+            .map(|session| session.id);
+        let uuid = connection.map_or_else(
+            || "[LOCAL]".to_owned(),
+            |id| net.connections.get(&id).unwrap().uuid.clone(),
+        );
+        let now = Time::millis();
+        match self.allow_action(&uuid, local, action, now, game_time, settings) {
+            ActionDecision::Allowed => Ok(true),
+            ActionDecision::Denied { message, kick } => {
+                if let Some(message) = message {
+                    net.send_rpc_to(
+                        connection.unwrap(),
+                        &RpcPacket::new(RpcId::SendMessage2, |out| {
+                            type_io::write_string(out, Some(&message))?;
+                            type_io::write_string(out, None)?;
+                            out.write_i32(-1)
+                        })?,
+                    )?;
+                }
+                if let Some((reason, duration)) = kick {
+                    let id = connection.unwrap();
+                    let session = net.connections.reference(id);
+                    if !session.borrow().kicked {
+                        if duration > 0 {
+                            self.handle_kicked(&uuid, &session.borrow().address, duration, now);
+                        }
+                        net.kick_message(id, &reason)?;
+                        self.save();
+                    }
+                }
+                Ok(false)
+            }
+        }
+    }
     pub fn allow_action(
         &mut self,
         id: &str,
         local: bool,
         action: &PlayerAction<'_>,
         now_ms: i64,
-        tick: f32,
+        game_time: f32,
         settings: &Settings,
     ) -> ActionDecision {
         if action.player.is_none() {
@@ -252,10 +313,7 @@ impl Administration {
                         kick: Some(("You are interacting with too many blocks.".into(), 30_000)),
                     };
                 }
-                let show = tick - info.last_interaction_message_tick >= 120.0;
-                if show {
-                    info.last_interaction_message_tick = tick;
-                }
+                let show = info.message_timer.get_first(120.0, game_time);
                 return ActionDecision::Denied {
                     message: show
                         .then(|| "[scarlet]You are interacting with blocks too quickly.".into()),
@@ -777,6 +835,30 @@ pub struct PlayerAction<'a> {
     pub ping_text: Option<&'a str>,
     pub ping_x: f32,
     pub ping_y: f32,
+}
+
+impl<'a> PlayerAction<'a> {
+    pub fn new(player: Option<EntityId>, action_type: ActionType) -> Self {
+        Self {
+            player,
+            action_type,
+            tile: None,
+            block: None,
+            rotation: 0,
+            config: None,
+            item: None,
+            item_amount: 0,
+            unit: None,
+            payload: None,
+            plans: None,
+            unit_ids: None,
+            unit_command: None,
+            building_positions: None,
+            ping_text: None,
+            ping_x: 0.0,
+            ping_y: 0.0,
+        }
+    }
 }
 
 // Source: core/src/mindustry/net/Administration.java (Config)

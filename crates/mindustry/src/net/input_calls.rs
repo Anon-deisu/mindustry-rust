@@ -29,9 +29,8 @@ use crate::{
         type_io::{self, Object},
     },
     net::{
-        administration::{ActionDecision, ActionType, PlayerAction},
+        administration::{ActionType, PlayerAction},
         arc_net_provider::ConnectionId,
-        net::now_millis,
         rpc::RpcPacket,
         rpc_schema::{RpcId, RpcType},
         validate_exception::ValidateException,
@@ -387,10 +386,11 @@ pub fn call_ping_location(
     y: f32,
 ) -> io::Result<()> {
     if frame.services.net.server() {
-        let mut decision = action(Some(actor), ActionType::PingLocation);
+        let mut decision = PlayerAction::new(Some(actor), ActionType::PingLocation);
         decision.ping_x = x;
         decision.ping_y = y;
-        if !allow_action(frame, &decision)? {
+        let game_time = frame.state.tick as f32;
+        if !allow_action(frame, &decision, game_time)? {
             return Err(ValidateException::io(
                 actor,
                 "Player was not allowed to ping a location.",
@@ -955,9 +955,9 @@ fn input_body(
         } => set_unit_stance_body(frame, world, units, player, unit_ids, *stance, *enable),
         InputCall::DeletePlans { positions } => {
             if frame.services.net.server() {
-                let mut action = action(player, ActionType::RemovePlanned);
+                let mut action = PlayerAction::new(player, ActionType::RemovePlanned);
                 action.plans = Some(positions);
-                if !allow_action(frame, &action)? {
+                if !allow_action(frame, &action, world.time)? {
                     return Err(ValidateException::io(player, "Player cannot remove plans."));
                 }
             }
@@ -1098,85 +1098,21 @@ fn input_body(
     }
 }
 
-fn action<'a>(player: Option<EntityId>, action_type: ActionType) -> PlayerAction<'a> {
-    PlayerAction {
-        player,
-        action_type,
-        tile: None,
-        block: None,
-        rotation: 0,
-        config: None,
-        item: None,
-        item_amount: 0,
-        unit: None,
-        payload: None,
-        plans: None,
-        unit_ids: None,
-        unit_command: None,
-        building_positions: None,
-        ping_text: None,
-        ping_x: 0.0,
-        ping_y: 0.0,
-    }
-}
-
-fn allow_action(
+pub(super) fn allow_action(
     frame: &mut UnitFrameContext<'_, '_>,
     action: &PlayerAction<'_>,
+    game_time: f32,
 ) -> io::Result<bool> {
-    let connection = action.player.and_then(|player| {
-        frame
-            .services
-            .net
-            .connections
-            .values()
-            .find(|session| session.player == Some(player))
-            .map(|session| session.id)
-    });
     let local = action
         .player
         .is_none_or(|player| frame.players.player(player).local);
-    let uuid = connection
-        .map(|id| frame.services.net.connections.reference(id).borrow().uuid.clone())
-        .unwrap_or_default();
-    match frame.services.net_server.admins.allow_action(
-        &uuid,
+    frame.services.net_server.admins.allow_player_action(
+        frame.services.net,
         local,
         action,
-        now_millis(),
-        frame.state.tick as f32,
+        game_time,
         frame.services.settings,
-    ) {
-        ActionDecision::Allowed => Ok(true),
-        ActionDecision::Denied { message, kick } => {
-            if let Some(connection) = connection {
-                if let Some(message) = message {
-                    frame.services.net.send_rpc_to(
-                        connection,
-                        &RpcPacket::new(RpcId::SendMessage, |output| {
-                            type_io::write_string(output, Some(&message))
-                        })?,
-                    )?;
-                }
-                if let Some((message, duration)) = kick {
-                    let session = frame.services.net.connections.reference(connection);
-                    let (uuid, address) = {
-                        let session = session.borrow();
-                        (session.uuid.clone(), session.address.clone())
-                    };
-                    frame.services.net_server.admins.handle_kicked(
-                        &uuid,
-                        &address,
-                        duration,
-                        now_millis(),
-                    );
-                    frame.services.net.kick_message(connection, &message)?;
-                    frame.services.net_server.admins.save();
-                }
-            }
-            Ok(false)
-        }
-    }
+    )
 }
 
 fn can_interact(
@@ -1242,7 +1178,7 @@ fn tile_config_body_detached(
         return Ok(());
     };
     if frame.services.net.server() {
-        let mut action = action(player, ActionType::Configure);
+        let mut action = PlayerAction::new(player, ActionType::Configure);
         action.tile = Some(
             world
                 .resolve_building_ref_with_detached(
@@ -1256,7 +1192,7 @@ fn tile_config_body_detached(
         );
         action.config = (!matches!(value, Object::Null)).then_some(value);
         if !can_interact_detached(frame, world, units, player, build, detached_unit.as_deref())
-            || !allow_action(frame, &action)?
+            || !allow_action(frame, &action, world.time)?
         {
             let player = player.unwrap();
             let connection = frame
@@ -1362,10 +1298,12 @@ fn rotate_block_body(
         + if direction { 1 } else { -1 })
     .rem_euclid(4);
     if frame.services.net.server() {
-        let mut action = action(player, ActionType::Rotate);
+        let mut action = PlayerAction::new(player, ActionType::Rotate);
         action.tile = Some(world.resolve_building_ref(units, build, None).tile);
         action.rotation = next;
-        if !can_interact(frame, world, units, player, build) || !allow_action(frame, &action)? {
+        if !can_interact(frame, world, units, player, build)
+            || !allow_action(frame, &action, world.time)?
+        {
             return Err(ValidateException::io(
                 player,
                 "Player cannot rotate a block.",
@@ -1431,9 +1369,9 @@ fn command_building_body(
     };
     let player_reference = frame.players.player(player).reference.clone();
     if frame.services.net.server() {
-        let mut action = action(Some(player), ActionType::CommandBuilding);
+        let mut action = PlayerAction::new(Some(player), ActionType::CommandBuilding);
         action.building_positions = Some(positions);
-        if !allow_action(frame, &action)? {
+        if !allow_action(frame, &action, world.time)? {
             return Err(ValidateException::io(
                 player,
                 "Player cannot command buildings.",
@@ -1507,9 +1445,9 @@ fn command_units_body(
     };
     let player_reference = frame.players.player(player).reference.clone();
     if frame.services.net.server() {
-        let mut action = action(Some(player), ActionType::CommandUnits);
+        let mut action = PlayerAction::new(Some(player), ActionType::CommandUnits);
         action.unit_ids = Some(ids);
-        if !allow_action(frame, &action)? {
+        if !allow_action(frame, &action, world.time)? {
             return Err(ValidateException::io(
                 player,
                 "Player cannot command units.",
@@ -1722,9 +1660,9 @@ fn set_unit_stance_body(
         return Ok(());
     };
     if frame.services.net.server() {
-        let mut action = action(Some(player), ActionType::CommandUnits);
+        let mut action = PlayerAction::new(Some(player), ActionType::CommandUnits);
         action.unit_ids = Some(ids);
-        if !allow_action(frame, &action)? {
+        if !allow_action(frame, &action, world.time)? {
             return Err(ValidateException::io(
                 player,
                 "Player cannot command units.",
@@ -1783,10 +1721,10 @@ fn set_unit_command_body(
         return Ok(());
     };
     if frame.services.net.server() {
-        let mut action = action(Some(player), ActionType::CommandUnits);
+        let mut action = PlayerAction::new(Some(player), ActionType::CommandUnits);
         action.unit_ids = Some(ids);
         action.unit_command = Some(command);
-        if !allow_action(frame, &action)? {
+        if !allow_action(frame, &action, world.time)? {
             return Err(ValidateException::io(
                 player,
                 "Player cannot command units.",
