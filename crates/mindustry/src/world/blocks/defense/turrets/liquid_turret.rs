@@ -47,15 +47,7 @@ impl LiquidTurret {
     pub fn init(&mut self, block: &mut crate::world::Block, bullets: &[BulletDefinition]) {
         self.ammo_multipliers = ammo_multipliers(&self.ammo_types, bullets);
         TurretLiquidAmmo::install(block, &self.ammo_multipliers, None);
-        for &(_, bullet) in &self.ammo_types {
-            if self.turret.target_ground {
-                block.place_overlap_range = block.place_overlap_range.max(
-                    self.turret.range
-                        + bullets[bullet as usize].range_change
-                        + self.turret.place_overlap_margin,
-                );
-            }
-        }
+        self.turret.init_ammo_range(block, &self.ammo_types, bullets);
         self.turret.init(block);
     }
     pub fn accept_liquid(&self, building: &Building, liquid: ContentId) -> bool {

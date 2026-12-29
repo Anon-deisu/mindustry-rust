@@ -12,6 +12,7 @@ use crate::{
         TriangleEffect, WaveEffect,
     },
     entities::{abilities::Ability, unit_sorts::UnitSort},
+    graphics::draw::TextureRegion,
     io::json_reader::Jval,
     type_::{
         ControllerFactory, ControllerSelection, ItemStack, LiquidStack, UnitEngine, UnitEntityKind,
@@ -148,6 +149,8 @@ pub(crate) enum Field<'a> {
     Color(&'a mut Color),
     Colors(&'a mut Vec<Color>),
     OptionalColor(&'a mut Option<Color>),
+    TextureRegion(&'a mut Option<TextureRegion>),
+    TextureRegions(&'a mut Option<Vec<Option<TextureRegion>>>),
     Block(&'a mut ContentRef),
     OptionalBlock(&'a mut Option<ContentRef>),
     Floor(&'a mut Option<ContentRef>),
@@ -244,6 +247,8 @@ pub(crate) enum Stored {
     Color(Color),
     Colors(Vec<Color>),
     OptionalColor(Option<Color>),
+    TextureRegion(Option<TextureRegion>),
+    TextureRegions(Option<Vec<Option<TextureRegion>>>),
     Block(ContentRef),
     OptionalBlock(Option<ContentRef>),
     Blocks(Vec<ContentRef>),
@@ -346,6 +351,47 @@ impl Stored {
 }
 
 impl<'a> Field<'a> {
+    pub(super) fn read_regions(
+        self,
+        value: &Jval,
+        registry: &ContentRegistry,
+        append: bool,
+        mut warn: impl FnMut(String),
+    ) -> Result<(), String> {
+        let mut read = |value: &Jval| -> Result<Option<TextureRegion>, String> {
+            // ContentParser checks Core.atlas before calling JsonValue.asString.
+            let Some((atlas, ui_scale)) = registry.region_source() else {
+                return Ok(None);
+            };
+            Ok(Some(super::content_parser::ContentParser::texture_region_with_warn(
+                &string(value)?, atlas, ui_scale, &mut warn,
+            )))
+        };
+        match self {
+            Self::TextureRegion(_) if append => {
+                return Err("'+' is valid only for arrays, sequences and sets".into());
+            }
+            Self::TextureRegion(slot) => *slot = read(value)?,
+            Self::TextureRegions(slots) if append => {
+                let target = slots.as_mut().ok_or("Cannot append to null array")?;
+                let values = match value {
+                    Jval::Array(values) => values.as_slice(),
+                    value => std::slice::from_ref(value),
+                };
+                let added = values.iter().map(read).collect::<Result<Vec<_>, _>>()?;
+                target.extend(added);
+            }
+            Self::TextureRegions(slots) => {
+                *slots = match value {
+                    Jval::Null => None,
+                    _ => Some(array(value)?.iter().map(read).collect::<Result<_, _>>()?),
+                };
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
     pub(crate) fn consumer_ref(&self) -> Option<&ConsumerRef> {
         match self {
             Self::Consumer(Some(consumer), _) => Some(consumer),
@@ -622,6 +668,12 @@ impl<'a> Field<'a> {
                 let index = index(name, values.len())?;
                 Ok(Self::Color(&mut values[index]))
             }
+            Self::TextureRegions(slots) => {
+                let slots = slots.as_mut().ok_or("Cannot index a null TextureRegion array")?;
+                let index = index(name, slots.len())?;
+                Ok(Self::TextureRegion(&mut slots[index]))
+            }
+            Self::TextureRegion(_) => Err("'arc.graphics.g2d.TextureRegion' cannot be edited.".into()),
             Self::OptionalColor(color) => color
                 .as_mut()
                 .ok_or("Cannot resolve field on null Color")?
@@ -792,6 +844,8 @@ impl<'a> Field<'a> {
                 | Self::Color(_)
                 | Self::Colors(_)
                 | Self::OptionalColor(Some(_))
+                | Self::TextureRegions(Some(_))
+                | Self::TextureRegion(Some(_))
                 | Self::OptionalPattern(Some(_))
                 | Self::Consumer(Some(_), _)
                 | Self::TurretCoolant(Some(_))
@@ -868,6 +922,8 @@ impl<'a> Field<'a> {
             Self::Color(v) => Stored::Color(**v),
             Self::Colors(v) => Stored::Colors((**v).clone()),
             Self::OptionalColor(v) => Stored::OptionalColor(**v),
+            Self::TextureRegion(v) => Stored::TextureRegion((**v).clone()),
+            Self::TextureRegions(v) => Stored::TextureRegions((**v).clone()),
             Self::Block(v) => Stored::Block((**v).clone()),
             Self::OptionalBlock(v) | Self::Floor(v) => Stored::OptionalBlock((**v).clone()),
             Self::Blocks(v) => Stored::Blocks((**v).clone()),
@@ -992,6 +1048,8 @@ impl<'a> Field<'a> {
             (Self::Color(v), Stored::Color(p)) => *v = p,
             (Self::Colors(v), Stored::Colors(p)) => *v = p,
             (Self::OptionalColor(v), Stored::OptionalColor(p)) => *v = p,
+            (Self::TextureRegion(v), Stored::TextureRegion(p)) => *v = p,
+            (Self::TextureRegions(v), Stored::TextureRegions(p)) => *v = p,
             (Self::Block(v), Stored::Block(p)) => *v = p,
             (Self::OptionalBlock(v) | Self::Floor(v), Stored::OptionalBlock(p)) => *v = p,
             (Self::Blocks(v), Stored::Blocks(p)) => *v = p,
@@ -1169,6 +1227,11 @@ impl<'a> Field<'a> {
             }
             Self::Color(v) => *v = color(value)?,
             Self::Colors(v) => *v = array(value)?.iter().map(color).collect::<Result<_, _>>()?,
+            field @ (Self::TextureRegion(_) | Self::TextureRegions(_)) => {
+                field.read_regions(value, registry, false, |warning| {
+                    crate::arc::util::log::warn!("{warning}");
+                })?;
+            }
             Self::OptionalColor(v) => {
                 *v = if matches!(value, Jval::Null) {
                     None
@@ -1485,6 +1548,11 @@ impl<'a> Field<'a> {
             ),
             Self::Colors(target) => {
                 target.extend(values.iter().map(color).collect::<Result<Vec<_>, _>>()?)
+            }
+            field @ Self::TextureRegions(_) => {
+                field.read_regions(value, registry, true, |warning| {
+                    crate::arc::util::log::warn!("{warning}");
+                })?;
             }
             Self::ContentVec(target, kind) => target.extend(
                 values
@@ -2682,9 +2750,10 @@ pub(crate) fn weapon_subtype_field<'a>(
             "laserTopColor" => Field::Color(&mut value.laser_top_color),
             "healColor" => Field::Color(&mut value.heal_color),
             "healEffect" => Field::EffectName(&mut value.heal_effect),
-            "laser" | "laserEnd" | "laserTop" | "laserTopEnd" => {
-                return Err(format!("Unmapped RepairBeamWeapon field '{name}'"));
-            }
+            "laser" => Field::TextureRegion(&mut value.laser),
+            "laserEnd" => Field::TextureRegion(&mut value.laser_end),
+            "laserTop" => Field::TextureRegion(&mut value.laser_top),
+            "laserTopEnd" => Field::TextureRegion(&mut value.laser_top_end),
             _ => {
                 return Err(format!(
                     "Unknown RepairBeamWeapon field '{name}'"
@@ -2797,7 +2866,8 @@ pub(crate) fn unlockable_field<'a>(
         "databaseTabs" => Field::UnlockableSet(&mut content.database_tabs),
         "databaseCategory" => Field::OptionalText(&mut content.database_category),
         "databaseTag" => Field::OptionalText(&mut content.database_tag),
-        "uiIcon" | "fullIcon" => return Err(format!("Unmapped UnlockableContent field '{name}'")),
+        "uiIcon" => Field::TextureRegion(&mut content.ui_icon),
+        "fullIcon" => Field::TextureRegion(&mut content.full_icon),
         _ => return Err(format!("Unknown field '{name}'")),
     })
 }

@@ -72,6 +72,8 @@ pub fn fix_maps(assets: &Path) -> Result<()> {
         if fix_map(&mut runtime, &mut map, target_name, hidden) {
             runtime.write_editor_map(&map)?;
         }
+        // HeadlessSetup has no frame loop to collect the previous map's grid.
+        runtime.logic.collect_retired();
     }
     Ok(())
 }
@@ -172,7 +174,7 @@ fn fix_map(runtime: &mut ServerRuntime, map: &mut Map, target: String, hidden: b
         let buildings = teams.get(team).unwrap().get_buildings(&processor);
         for reference in buildings.iter() {
             let LogicState::Processor(build) =
-                logic.world.processors.states.get_mut(&reference.id()).unwrap()
+                &logic.world.processors.states[&reference.id()]
             else {
                 unreachable!("World processor owns a LogicBuild")
             };
@@ -186,6 +188,9 @@ fn fix_map(runtime: &mut ServerRuntime, map: &mut Map, target: String, hidden: b
                 let text = match object {
                     LogicObject::String(text) => String::from_utf16_lossy(text),
                     LogicObject::Block(block) => logic.world.blocks.resolve(block).name.clone(),
+                    LogicObject::Resource(resource) => {
+                        LogicObject::resource_name(&logic.world, resource).to_owned()
+                    }
                     LogicObject::Content { kind, id } => runtime
                         .content
                         .name(ContentType::ALL[*kind as usize], *id)
@@ -202,6 +207,11 @@ fn fix_map(runtime: &mut ServerRuntime, map: &mut Map, target: String, hidden: b
                 }
             }
             if prints && hidden {
+                let LogicState::Processor(build) =
+                    logic.world.processors.states.get_mut(&reference.id()).unwrap()
+                else {
+                    unreachable!("World processor owns a LogicBuild")
+                };
                 build.code = build
                     .code
                     .trim_end_matches('\n')

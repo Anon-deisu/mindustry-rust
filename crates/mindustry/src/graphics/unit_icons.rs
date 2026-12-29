@@ -774,8 +774,13 @@ pub fn create_icons(
                 && mod_name.is_none_or(|name| weapon.name.starts_with(name))
                 && (weapon.top || !packer.is_outlined(&weapon.name) || under)
             {
-                let region = packer.region(&weapon.name);
-                make_outline(unit, packer, &region, !weapon.top || under, linear)?;
+                make_outline(
+                    unit,
+                    packer,
+                    weapon.region.as_ref().unwrap(),
+                    !weapon.top || under,
+                    linear,
+                )?;
             }
         }
     }

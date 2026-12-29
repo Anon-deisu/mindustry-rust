@@ -1,10 +1,12 @@
 // Source: core/src/mindustry/entities/comp/BuilderComp.java
 use super::unit_comp::{Unit, UnitEvent};
 use crate::{
+    arc::math::Mathf,
     core::World,
     entities::units::{BuildPlan, BuildPlanRef},
     game::Rules,
     type_::UnitType,
+    world::{BuildingRef, modules::ItemModule},
 };
 impl Unit {
     pub fn can_build(&self, def: &UnitType) -> bool {
@@ -107,7 +109,7 @@ impl Unit {
             let Some(tile) = world.tile(plan.x, plan.y) else {
                 return false;
             };
-            let build = tile.build_id().and_then(|id| world.buildings.get(&id));
+            let build = plan.build(world);
             let same_derelict = build.is_some_and(|b| {
                 plan.block.as_ref() == Some(&tile.block)
                     && b.tile_x() == plan.x
@@ -128,11 +130,25 @@ impl Unit {
                     || (block.is_floor() && &tile.floor == reference)))
         });
     }
+    fn builder_core_items<'a>(
+        &'a self,
+        world: &'a World,
+        units: &'a crate::entities::UnitWorld,
+        core: &BuildingRef,
+    ) -> &'a ItemModule {
+        world
+            .resolve_building_ref_with_detached(units, core, &[], &[self], &[])
+            .items
+            .as_ref()
+            .unwrap()
+    }
+
     pub fn should_skip_build(
         &self,
         plan: &BuildPlan,
-        core: Option<crate::EntityId>,
+        core: Option<&BuildingRef>,
         world: &World,
+        units: &crate::entities::UnitWorld,
         rules: &Rules,
     ) -> bool {
         if rules.is_infinite_resources(self.team)
@@ -143,12 +159,12 @@ impl Unit {
         {
             return false;
         }
-        let items = world.buildings[&core.unwrap()].items.as_ref().unwrap();
+        let items = self.builder_core_items(world, units, core.unwrap());
         let block = world.resolve_block(plan.block.as_ref().unwrap());
         plan.stuck && !items.has_stacks(&block.requirements, 1.0)
             || block.requirements.iter().any(|stack| {
                 !items.has_amount(stack.item, stack.amount.min(15))
-                    && (stack.amount as f32 * rules.build_cost_multiplier + 0.5).floor() > 0.0
+                    && Mathf::round(stack.amount as f32 * rules.build_cost_multiplier) > 0
             })
     }
 }
@@ -167,7 +183,6 @@ impl Unit {
         network_client: bool,
     ) -> std::io::Result<()> {
         use crate::{
-            arc::math::Mathf,
             net::construction_calls,
             world::{
                 blocks::{
@@ -214,7 +229,7 @@ impl Unit {
         if !self.build_counter.is_finite() {
             self.build_counter = 0.0;
         }
-        self.build_counter = self.build_counter.min(10.0);
+        self.build_counter = Mathf::min(self.build_counter, 10.0);
         let instant = frame.state.rules.instant_build && frame.state.rules.infinite_resources;
         let max_per_frame = if instant { self.plans.len() } else { 10 };
         let core = frame
@@ -222,19 +237,11 @@ impl Unit {
             .teams
             .get(self.team)
             .and_then(|data| data.core())
-            .map(|reference| {
-                world.resolve_building_ref_with_detached(units, reference, &[], &[self], &[])
-            })
-            .map(|build| build.id);
+            .cloned();
         if core.is_none() && !infinite {
             return Ok(());
         }
-        let actor = ConstructActor {
-            id: self.id,
-            unit: self.unit_ref(),
-            team: self.team,
-            is_player: self.is_player(),
-        };
+        let builder = self.unit_ref();
         let mut count = 0;
         while (self.build_counter >= 1.0 || instant)
             && count < max_per_frame
@@ -258,7 +265,11 @@ impl Unit {
                     let distance =
                         Mathf::dst2(plan.draw_x(world), plan.draw_y(world), self.x, self.y);
                     let within = distance <= range * range;
-                    if within && !self.should_skip_build(&plan, core, world, &frame.state.rules) {
+                    if within
+                        && !self.should_skip_build(
+                            &plan, core.as_ref(), world, units, &frame.state.rules,
+                        )
+                    {
                         found = true;
                         break;
                     } else if within && distance < best_dst {
@@ -343,7 +354,7 @@ impl Unit {
                 }
             } else if !current.initialized
                 && !current.breaking
-                && allow
+                && let Some(reference) = current.block.as_ref()
                 && Build::valid_place_ignore_units(
                     &crate::world::build::BuildEnvironment {
                         state: &*frame.state,
@@ -353,7 +364,7 @@ impl Unit {
                         sun_id: crate::content::Planets::SUN,
                     }
                     .context(world, units),
-                    current.block.as_ref().unwrap(),
+                    reference,
                     self.team,
                     current.x,
                     current.y,
@@ -361,8 +372,9 @@ impl Unit {
                     true,
                     true,
                 )
+                && allow
             {
-                let block = world.resolve_block(current.block.as_ref().unwrap());
+                let block = world.resolve_block(reference);
                 if Build::check_no_unit_overlap_with(
                     block,
                     current.x,
@@ -371,20 +383,12 @@ impl Unit {
                     units,
                     Some(self),
                 ) {
-                    let derelict = world.build(current.x, current.y).is_some_and(|build| {
-                        build.team == 0
-                            && current.block.as_ref() == Some(&build.block)
-                            && block.allow_derelict_repair
-                            && frame.state.rules.derelict_repair
-                    });
                     let has_all = infinite
                         || current.is_rotation(self.team, world)
-                        || derelict
+                        || (block.allow_derelict_repair
+                            && current.is_derelict_repair(world, &frame.state.rules))
                         || block.requirements.iter().all(|stack| {
-                            world.buildings[&core.unwrap()]
-                                .items
-                                .as_ref()
-                                .unwrap()
+                            self.builder_core_items(world, units, core.as_ref().unwrap())
                                 .has_amount(
                                     stack.item,
                                     Mathf::round(
@@ -413,7 +417,7 @@ impl Unit {
                             &mut crate::entities::UnitCombatAccess::new(units),
                             combat,
                             frame,
-                            Some(&actor.unit),
+                            Some(&builder),
                             result,
                             self.team,
                             x,
@@ -462,7 +466,7 @@ impl Unit {
                     &mut crate::entities::UnitCombatAccess::new(units),
                     combat,
                     frame,
-                    Some(&actor.unit),
+                    Some(&builder),
                     self.team,
                     x,
                     y,
@@ -494,15 +498,24 @@ impl Unit {
             let Some(id) = construction_id(world) else {
                 continue;
             };
+            let entity = world.buildings[&id].object_ref();
+            let actor = ConstructActor {
+                id: self.id,
+                unit: builder.clone(),
+                team: self.team,
+                is_player: self.is_player(),
+            };
             let build_cost = world.construction.states[&id].build_cost;
             let bs = 1.0 / build_cost
-                * definition.build_speed
+                * units.unit_type(self.type_id).build_speed
                 * self.build_speed_multiplier
                 * frame.state.rules.build_speed(self.team);
-            let finished = if current.breaking {
-                let capacity = core.map_or(0, |id| {
-                    match &world.logistics.states[&world.buildings[&id].tile] {
-                        LogisticsState::Core(core) => core.storage_capacity,
+            if current.breaking {
+                let capacity = core.as_ref().map_or(0, |reference| {
+                    match crate::world::blocks::distribution::state_refs::state(
+                        world, units, reference, Some(self), None,
+                    ) {
+                        Some(LogisticsState::Core(core)) => core.storage_capacity,
                         _ => unreachable!("Team core points at a CoreBuild"),
                     }
                 });
@@ -518,11 +531,11 @@ impl Unit {
                     })
                     .collect();
                 drop(current);
-                let finished = ConstructRuntime::deconstruct(
+                ConstructRuntime::deconstruct(
                     world,
                     id,
-                    actor.clone(),
-                    core,
+                    actor,
+                    core.as_ref(),
                     capacity,
                     bs,
                     &unlocked,
@@ -532,28 +545,23 @@ impl Unit {
                     Some(self),
                 )?;
                 current = current_handle.borrow_mut();
-                finished
             } else if allow {
-                let reference = current.block.as_ref().unwrap();
-                let block = world.resolve_block(reference);
-                let placed = frame
-                    .state
-                    .teams
-                    .get(self.team)
-                    .map_or(0, |data| data.get_count(reference));
-                let over = block.is_over_placement_limit(
-                    self.team,
+                let target = &world.construction.states[&id].current;
+                let team = world.buildings[&id].team;
+                let placed = frame.state.teams.get(team).map_or(0, |data| data.get_count(target));
+                let over = world.resolve_block(target).is_over_placement_limit(
+                    team,
                     &frame.state.rules,
                     frame.state.is_campaign(),
                     placed,
                 );
                 let config = current.config.clone();
                 drop(current);
-                let finished = ConstructRuntime::construct(
+                ConstructRuntime::construct(
                     world,
                     id,
-                    actor.clone(),
-                    core,
+                    actor,
+                    core.as_ref(),
                     bs,
                     config,
                     over,
@@ -564,14 +572,23 @@ impl Unit {
                     Some(self),
                 )?;
                 current = current_handle.borrow_mut();
-                finished
+            }
+            // ConstructBuild can be replaced by a synchronous finish RPC before
+            // BuilderComp reads its progress (threshold and infinite-resource cases).
+            let progress = if world
+                .buildings
+                .get(&entity.id())
+                .is_some_and(|build| build.reference == entity)
+            {
+                world.construction.states[&entity.id()].progress
             } else {
-                false
-            };
-            let progress = if finished && !network_client {
-                if current.breaking { 0.0 } else { 1.0 }
-            } else {
-                world.construction.states[&id].progress
+                crate::world::building_ref::find_in_unit(self, &entity)
+                    .or_else(|| world.building_ref_parts(units).find_payload(&entity))
+                    .unwrap()
+                    .construction
+                    .as_deref()
+                    .unwrap()
+                    .progress
             };
             current.stuck = Mathf::equal(current.progress, progress);
             current.progress = progress;

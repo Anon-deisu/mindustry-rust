@@ -1691,37 +1691,9 @@ impl LiquidWorld for World {
 
 /// Canonical body lookup for power operations whose owners are in World.
 /// Unit-carried graph updates use the actual UnitCombatAccess adapter instead.
-pub(crate) fn world_power_payload<'a>(
-    world: &'a World,
-    reference: &crate::world::BuildingRef,
-) -> Option<&'a crate::world::blocks::payloads::BuildPayload> {
-    use crate::world::building_ref::{find_in_build_payload, find_in_state};
-    world
-        .retired_buildings
-        .values()
-        .find_map(|payload| find_in_build_payload(payload, reference))
-        .or_else(|| {
-            world
-                .payloads
-                .states
-                .values()
-                .find_map(|state| find_in_state(state, reference))
-        })
-}
-
-pub(crate) fn world_power_building<'a>(
-    world: &'a World,
-    reference: &crate::world::BuildingRef,
-) -> &'a Building {
-    if let Some(building) = world
-        .buildings
-        .get(&reference.id())
-        .filter(|build| build.reference == *reference)
-    {
-        return building;
-    }
-    &world_power_payload(world, reference).unwrap().build
-}
+pub(crate) use crate::world::building_ref::{
+    world_owned_building as world_power_building, world_owned_payload as world_power_payload,
+};
 
 pub(crate) fn world_power_building_mut<'a>(
     world: &'a mut World,

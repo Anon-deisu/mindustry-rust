@@ -10,17 +10,6 @@ use crate::gl_profiler as glow;
 use std::{ffi::CString, num::NonZeroU32};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use mindustry::net::crash_handler::Runtime;
-
-#[cfg(any(target_os = "android", target_os = "ios"))]
-pub(super) struct NativeDisplay {
-    pub window: Rc<crate::client_window::MobileWindow>,
-    pub platform: crate::platform::PlatformServices,
-    pub gl: Rc<RefCell<Rc<glow::Context>>>,
-    pub locale: String,
-    pub username: String,
-    pub local: std::path::PathBuf,
-    pub pause_requested: Cell<bool>,
-}
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use glutin::{
     config::{ConfigTemplateBuilder, GlConfig},
@@ -57,6 +46,19 @@ use winit::{
     event_loop::{ActiveEventLoop, ControlFlow},
     window::{Icon, Window, WindowId},
 };
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(super) struct NativeDisplay {
+    pub window: Rc<crate::client_window::MobileWindow>,
+    pub platform: crate::platform::PlatformServices,
+    pub gl: Rc<RefCell<Rc<glow::Context>>>,
+    pub locale: String,
+    pub username: String,
+    #[cfg(target_os = "ios")]
+    pub ios_version: i32,
+    pub local: std::path::PathBuf,
+    pub pause_requested: Cell<bool>,
+}
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) struct NativeDisplay {
@@ -326,14 +328,36 @@ impl StartupLoader {
             capture_loading: None,
         })
     }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(super) fn log_platform(&self) -> Result<(), Box<dyn Error>> {
+        let crash = self.crash.borrow();
+        crate::mobile_crash::install(crash.clone());
+        #[cfg(target_os = "android")]
+        {
+            crate::native_log::info!("[JAVA] Version: {}", crash.java_version.as_ref().unwrap());
+            crate::native_log::info!("[ANDROID] API level: {}", crash.android_api.unwrap());
+            let bytes = with_android_runtime(|env, runtime| {
+                env.call_method(runtime, "maxMemory", "()J", &[])?.j()
+            })?;
+            crate::native_log::info!(
+                "[RAM] Available: {}",
+                mindustry::arc::util::strings::format_byte_count(bytes)
+            );
+        }
+        #[cfg(target_os = "ios")]
+        crate::native_log::info!("[iOS] OS version: {}", self.display.ios_version);
+        Ok(())
+    }
     pub async fn stage(&mut self, name: &str) -> Result<(), Box<dyn Error>> {
+        // The OS can recreate EGL before the first frame is ever drawn.
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.restore_loading_context()?;
         self.checkpoint(name, None).await
     }
     async fn checkpoint(
         &mut self,
         name: &str,
-        #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(unused_variables, unused_mut))]
-        mut settings: Option<&mut mindustry::arc::settings::Settings>,
+        _settings: Option<&mut mindustry::arc::settings::Settings>,
     ) -> Result<(), Box<dyn Error>> {
         if let Some(index) = self.current.take() {
             self.completed = index + 1;
@@ -348,27 +372,46 @@ impl StartupLoader {
         {
             self.render()?;
             YieldFrame(false).await;
-            // Android may pause while the startup future owns the only Settings.
-            // A pause poll saves the launch marker without running the next task.
+            // ClientLauncher.pause also finishes the launch while the startup
+            // future owns the only Settings, without starting the next task.
             #[cfg(any(target_os = "android", target_os = "ios"))]
-            while self.display.pause_requested.replace(false) {
-                if let Some(settings) = settings.as_deref_mut() {
-                    let path = settings.get_data_directory().join("launchid.dat");
-                    mindustry::entities::application_tasks::finish_launch(settings, &path, &self.version)?;
-                    settings.force_save()?;
+            {
+                let mut settings = _settings;
+                while self.display.pause_requested.replace(false) {
+                    if let Some(settings) = settings.as_deref_mut() {
+                        self.finish_launch(settings)?;
+                    }
+                    YieldFrame(false).await;
                 }
-                YieldFrame(false).await;
             }
         }
         if self.cancelled.get() {
             return Err(Box::new(LoadingCancelled));
         }
         #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.restore_loading_context()?;
+        Ok(())
+    }
+    fn finish_launch(
+        &self,
+        settings: &mut mindustry::arc::settings::Settings,
+    ) -> Result<(), Box<dyn Error>> {
+        let path = settings.get_data_directory().join("launchid.dat");
+        mindustry::entities::application_tasks::finish_launch(settings, &path, &self.version)?;
+        settings.force_save()?;
+        Ok(())
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    fn restore_loading_context(&mut self) -> Result<(), Box<dyn Error>> {
         if self.gl.is_lost() {
             let gl = self.display.gl.borrow().clone();
             crate::planet_gpu::NativeCubemap::restore_all(&self.gl, &gl)?;
             self.gpu.take().unwrap().dispose(&self.gl);
             self.gl = gl;
+            let version = self.gl.version();
+            self.gles = version.is_embedded;
+            self.gl_major = version.major as i32;
+            self.gl_minor = version.minor as i32;
             self.gpu = Some(LoadRendererGpu::new(&self.gl, &self.assets)?);
             if self.tech_scale.is_some() {
                 let scale = self.display.window.scale_factor() as f32 * self.ui_scale;
@@ -387,13 +430,7 @@ impl StartupLoader {
         match self.checkpoint(name, Some(settings)).await {
             Err(error) if error.is::<LoadingCancelled>() => {
                 if !self.application_ready {
-                    let path = settings.get_data_directory().join("launchid.dat");
-                    mindustry::entities::application_tasks::finish_launch(
-                        settings,
-                        &path,
-                        &self.version,
-                    )?;
-                    settings.force_save()?;
+                    self.finish_launch(settings)?;
                 }
                 Err(error)
             }
@@ -711,9 +748,10 @@ pub(super) fn hud_heaps() -> Result<Option<HudMemory>, Box<dyn Error>> {
     Ok(heap_bytes()?.map(HudMemory::Single))
 }
 
-// Arc Application.getJavaHeap and AndroidApplication.getNativeHeap.
 #[cfg(target_os = "android")]
-fn android_heaps() -> jni::errors::Result<(u64, u64)> {
+fn with_android_runtime<T>(
+    action: impl FnOnce(&mut jni::JNIEnv<'_>, &jni::objects::JObject<'_>) -> jni::errors::Result<T>,
+) -> jni::errors::Result<T> {
     // The Activity initializes ndk-context before starting the GL-thread client.
     let vm = unsafe { jni::JavaVM::from_raw(ndk_context::android_context().vm().cast())? };
     let mut env = vm.get_env()?;
@@ -721,8 +759,16 @@ fn android_heaps() -> jni::errors::Result<(u64, u64)> {
         let runtime = env
             .call_static_method("java/lang/Runtime", "getRuntime", "()Ljava/lang/Runtime;", &[])?
             .l()?;
-        let total = env.call_method(&runtime, "totalMemory", "()J", &[])?.j()?;
-        let free = env.call_method(&runtime, "freeMemory", "()J", &[])?.j()?;
+        action(env, &runtime)
+    })
+}
+
+// Arc Application.getJavaHeap and AndroidApplication.getNativeHeap.
+#[cfg(target_os = "android")]
+fn android_heaps() -> jni::errors::Result<(u64, u64)> {
+    with_android_runtime(|env, runtime| {
+        let total = env.call_method(runtime, "totalMemory", "()J", &[])?.j()?;
+        let free = env.call_method(runtime, "freeMemory", "()J", &[])?.j()?;
         let native = env
             .call_static_method("android/os/Debug", "getNativeHeapAllocatedSize", "()J", &[])?
             .j()?;
@@ -958,7 +1004,8 @@ impl ClientLauncher {
         }
     }
     pub(super) fn take_error(&mut self) -> Option<Crash> {
-        self.error.take().or_else(|| self.application.as_mut().and_then(|app| app.error.take()))
+        let application_error = self.application.as_mut().and_then(|app| app.error.take());
+        self.error.take().or(application_error)
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn result(&mut self) -> Result<(), Box<dyn Error>> {

@@ -16,8 +16,8 @@ pub struct Camera {
     pub y: f32,
     pub scale: f32,
     pub target_scale: f32,
-    /// Camera.mat/inv retain the world projection after Pixelator and shake
-    /// restore position. Input unprojects through that same last drawn view.
+    /// Camera.mat/inv change only at Renderer.draw's camera.update(). Moving
+    /// the camera, restoring shake or finishing Pixelator leaves them intact.
     pub pixelated_view: Option<Viewport>,
 }
 impl Default for Camera {
@@ -65,15 +65,15 @@ impl Camera {
         self.target_scale = (self.target_scale * (1.0 + amount / 4.0)).clamp(bounds[0], bounds[1]);
     }
     pub fn view(&self, width: u32, height: u32) -> Viewport {
-        if let Some(view) = self.pixelated_view {
-            Viewport {
-                x: self.x,
-                y: self.y,
-                ..view
-            }
-        } else {
-            self.display_view(width, height)
+        Viewport {
+            x: self.x,
+            y: self.y,
+            ..self.input_view(width, height)
         }
+    }
+    pub fn input_view(&self, width: u32, height: u32) -> Viewport {
+        self.pixelated_view
+            .unwrap_or_else(|| self.display_view(width, height))
     }
     /// Renderer.update replaces camera dimensions from the current display
     /// scale before Pixelator truncates them for this frame.
@@ -113,8 +113,6 @@ impl Camera {
             self.target_scale = frame.target_scale;
             frame
         });
-        self.pixelated_view =
-            (pixelator.is_some() || offset.x != 0.0 || offset.y != 0.0).then_some(view);
         (view, pixelator)
     }
     pub fn end_world_frame(&mut self, pixelator: Option<&Pixelator>, offset: Vec2) {
@@ -127,15 +125,10 @@ impl Camera {
         self.y -= offset.y;
     }
     pub fn world_point(&self, point: [f32; 2], width: u32, height: u32) -> [f32; 2] {
-        if let Some(view) = self.pixelated_view {
-            return [
-                view.x + (point[0] / width as f32 - 0.5) * view.width,
-                view.y + (point[1] / height as f32 - 0.5) * view.height,
-            ];
-        }
+        let view = self.input_view(width, height);
         [
-            self.x + (point[0] - width as f32 * 0.5) / self.scale,
-            self.y + (point[1] - height as f32 * 0.5) / self.scale,
+            view.x + (point[0] / width as f32 - 0.5) * view.width,
+            view.y + (point[1] / height as f32 - 0.5) * view.height,
         ]
     }
     pub fn project(&self, list: &mut DrawList, width: u32, height: u32) {
@@ -294,6 +287,7 @@ mod tests {
         let center = [401.0, 302.0];
         let offset = Vec2::new(2.75, -1.5);
         let (view, pixelator) = camera.begin_world_frame(offset, screen, None, false, 1.0);
+        camera.pixelated_view = Some(view);
         assert_eq!([view.x, view.y], [13.25, 18.75]);
         let mut list = DrawList::new();
         list.rect(10.5, 20.25, 1.0, 1.0);
@@ -308,6 +302,7 @@ mod tests {
 
         let (view, pixelator) =
             camera.begin_world_frame(offset, screen, Some([1.5, 6.0]), true, 4.0);
+        camera.pixelated_view = Some(view);
         assert_eq!([view.x, view.y], [13.0, 18.5]);
         assert_eq!(
             pixelator.as_ref().unwrap().previous_position,
@@ -320,7 +315,10 @@ mod tests {
         );
         assert_eq!(camera.world_point(center, 802, 604), [13.0, 18.5]);
         let (view, _) = camera.begin_world_frame(Vec2::ZERO, screen, None, false, 1.0);
+        camera.pixelated_view = Some(view);
         assert_eq!([view.x, view.y], [10.5, 20.25]);
+        camera.x += 8.0;
+        assert_eq!(camera.view(802, 604).x, 18.5);
         assert_eq!(camera.world_point(center, 802, 604), [10.5, 20.25]);
     }
 

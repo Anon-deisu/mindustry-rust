@@ -5,6 +5,7 @@ use super::*;
 /// replaying it must not make any old voice ID valid again.
 pub(super) struct BusState {
     pub(super) id: i32,
+    pub(super) voice: i32,
     pub(super) valid: bool,
     pub(super) playing: bool,
     paused: bool,
@@ -17,6 +18,7 @@ impl BusState {
     pub(super) fn new(valid: bool) -> Self {
         Self {
             id: 0,
+            voice: 0,
             valid,
             playing: false,
             paused: false,
@@ -45,8 +47,8 @@ pub(super) struct Voice {
 }
 
 impl Voice {
-    fn apply_mix(&self, buses: &[BusState; 3]) {
-        let bus = self.bus.map(|b| &buses[b as usize]);
+    fn apply_mix(&self, buses: &[BusState]) {
+        let bus = self.bus.map(|b| &buses[b.0]);
         self.pan_control.set(self.pan, bus.map_or(0.0, |b| b.pan));
         self.sink.set_volume(self.volume * bus.map_or(1.0, |b| b.volume));
         self.sink.set_speed(self.pitch * bus.map_or(1.0, |b| b.pitch));
@@ -60,21 +62,37 @@ impl Voice {
 
 impl NativeMixer {
     pub(super) fn play_bus(&mut self, bus: AudioBus) {
-        let state = &mut self.buses[bus as usize];
-        if !state.valid || state.playing {
+        let state = &self.buses[bus.0];
+        if self.output.is_none() || !state.valid || self.is_voice_playing(state.id) {
             return;
         }
-        *state = BusState {
-            playing: true,
-            id: self.next_voice,
-            ..BusState::new(true)
-        };
+        let voice = self.start_bus_voice(bus, 1.0, 1.0, 0.0);
+        self.buses[bus.0].id = voice;
+    }
+
+    // Audio.play(AudioSource, ...) returns a voice without assigning the Java
+    // AudioBus.id field. Only AudioBus.init / AudioBus.play assign that field.
+    pub(super) fn start_bus_voice(
+        &mut self, bus: AudioBus, volume: f32, pitch: f32, pan: f32,
+    ) -> i32 {
+        let state = &mut self.buses[bus.0];
+        if self.output.is_none() || !state.valid {
+            return -1;
+        }
+        let voice = self.next_voice;
         self.next_voice += 1;
+        state.playing = true;
+        state.paused = false;
+        state.voice = voice;
+        state.volume = volume;
+        state.pitch = pitch;
+        state.pan = pan;
         self.apply_bus(bus);
+        voice
     }
 
     pub(super) fn stop_bus(&mut self, bus: AudioBus) {
-        let state = &mut self.buses[bus as usize];
+        let state = &mut self.buses[bus.0];
         state.playing = false;
         self.voices.retain(|_, voice| {
             if voice.bus == Some(bus) {
@@ -87,12 +105,7 @@ impl NativeMixer {
     }
 
     pub(super) fn bus_for_id(&self, id: i32) -> Option<AudioBus> {
-        [AudioBus::Sound, AudioBus::Music, AudioBus::Ui]
-            .into_iter()
-            .find(|&bus| {
-                let state = &self.buses[bus as usize];
-                state.playing && state.id == id
-            })
+        self.buses.iter().position(|state| state.playing && state.voice == id).map(AudioBus)
     }
 
     fn apply_bus(&self, bus: AudioBus) {
@@ -103,7 +116,7 @@ impl NativeMixer {
 
     pub(super) fn pause_voice(&mut self, id: i32, paused: bool) {
         if let Some(bus) = self.bus_for_id(id) {
-            let state = &mut self.buses[bus as usize];
+            let state = &mut self.buses[bus.0];
             if state.paused != paused {
                 state.paused = paused;
                 self.apply_bus(bus);
@@ -128,7 +141,7 @@ impl NativeMixer {
 
     pub(super) fn mix_voice(&mut self, id: i32, pan: Option<f32>, volume: Option<f32>, pitch: Option<f32>) {
         if let Some(bus) = self.bus_for_id(id) {
-            let state = &mut self.buses[bus as usize];
+            let state = &mut self.buses[bus.0];
             if let Some(pan) = pan {
                 state.pan = pan;
             }
@@ -238,9 +251,7 @@ impl NativeMixer {
         let pan_control = Arc::new(PanControl::new(pan));
         let samples: Box<dyn Source<Item = f32> + Send> = match source {
             MapAudioSource::Sound(id) => {
-                if !matches!(&self.sounds[&id].data, SoundAssetData::Decoded(_) | SoundAssetData::Stream(_))
-                    || !self.admit_sound(id)
-                {
+                if !self.sounds[&id].valid() || !self.admit_sound(id) {
                     return -1;
                 }
                 let samples: Box<dyn Source<Item = f32> + Send> = match &self.sounds[&id].data {
@@ -249,9 +260,9 @@ impl NativeMixer {
                         cursor: 0,
                         looping: Arc::clone(&looping),
                     }),
-                    SoundAssetData::Stream(path) => Box::new(StreamSoundSamples {
-                        path: path.clone(),
-                        decoder: decode_stream(path).expect("registered sound stream must decode"),
+                    SoundAssetData::Stream(media) => Box::new(StreamSoundSamples {
+                        media: media.clone(),
+                        decoder: decode_stream(media).expect("registered sound stream must decode"),
                         looping: Arc::clone(&looping),
                     }),
                     _ => unreachable!(),
@@ -259,16 +270,16 @@ impl NativeMixer {
                 Box::new(SoundSamples::new(
                     samples,
                     Arc::clone(&pan_control),
-                    (bus == Some(AudioBus::Sound)).then(|| Arc::clone(&self.filter)),
+                    (bus == Some(self.routes.sound)).then(|| Arc::clone(&self.filter)),
                 ))
             }
             MapAudioSource::Music(id) => {
                 let track = &self.music[&id];
-                if !track.valid {
+                let Some(media) = &track.stream else {
                     return -1;
-                }
+                };
                 Box::new(MusicStream::new(
-                    track.file.clone().unwrap(),
+                    media.clone(),
                     Arc::clone(&looping),
                     Arc::clone(&pan_control),
                 ))

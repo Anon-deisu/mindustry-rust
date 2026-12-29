@@ -9,6 +9,7 @@ use crate::{
         data::Writes,
         type_io::{self, Object},
     },
+    type_::{Item, Liquid},
     world::building_ref::BuildingRef,
 };
 use std::{
@@ -22,13 +23,13 @@ pub enum ResolvedValue {
 }
 impl ResolvedValue {
     /// LExecutor.syncVariable converts only the top-level Number to a double.
-    pub fn from_runtime(object: Object) -> Self {
+    pub fn from_runtime(object: Object, items: &[Item], liquids: &[Liquid]) -> Self {
         match object {
             Object::Integer(n) => Self::Number(n as f64),
             Object::Long(n) => Self::Number(n as f64),
             Object::Float(n) => Self::Number(n as f64),
             Object::Double(n) => Self::Number(n),
-            object => Self::Object(logic_object(object)),
+            object => Self::Object(logic_object(object, items, liquids)),
         }
     }
     pub fn apply(self, variable: &mut LVar) {
@@ -44,7 +45,7 @@ impl ResolvedValue {
         }
     }
 }
-pub(crate) fn logic_object(object: Object) -> Option<LogicObject> {
+pub(crate) fn logic_object(object: Object, items: &[Item], liquids: &[Liquid]) -> Option<LogicObject> {
     Some(match object {
         Object::Null => return None,
         Object::String(s) => LogicObject::string(&s),
@@ -54,7 +55,7 @@ pub(crate) fn logic_object(object: Object) -> Option<LogicObject> {
         Object::Unit(reference) => LogicObject::Unit(reference),
         Object::Team(id) => LogicObject::Team(id),
         Object::Block(reference) => LogicObject::Block(reference),
-        Object::Content(kind, id) => LogicObject::Content { kind: kind as u8, id },
+        Object::Content(kind, id) => LogicObject::from_content(kind, id, items, liquids),
         Object::UnitCommand(id) => LogicObject::Content {
             kind: ContentType::UnitCommand as u8,
             id: id as ContentId,
@@ -62,6 +63,23 @@ pub(crate) fn logic_object(object: Object) -> Option<LogicObject> {
         Object::LAccess(access) => LogicObject::Access(access),
         object => LogicObject::Data(Rc::new(LogicData(object))),
     })
+}
+
+/// LogicBlock.read and MemoryBlock.afterReadAll unbox only the outer value.
+/// Content is already a strong reference to the object mapped at read time.
+pub(crate) fn unbox_entity(
+    value: &mut Option<LogicObject>,
+    building: &impl Fn(TilePosition) -> Option<BuildingRef>,
+    unit: &impl Fn(crate::EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
+) {
+    let Some(LogicObject::Data(data)) = value else {
+        return;
+    };
+    *value = match &data.0 {
+        Object::BuildingBox(pos) => building(*pos).map(LogicObject::Building),
+        Object::UnitBox(id) => unit(*id).map(LogicObject::Unit),
+        _ => return,
+    };
 }
 pub fn write_var<W: Write>(
     output: &mut Writes<W>,
@@ -101,9 +119,9 @@ pub fn write_object<W: Write>(
             output.write_u8(20)?;
             output.write_u8(*id)
         }
-        Some(LogicObject::Block(reference)) => {
+        Some(LogicObject::Block(reference) | LogicObject::Resource(reference)) => {
             output.write_u8(5)?;
-            output.write_u8(ContentType::Block as u8)?;
+            output.write_u8(reference.key().content_type as u8)?;
             output.write_i16(reference.id())
         }
         Some(LogicObject::Content { kind, id }) => {

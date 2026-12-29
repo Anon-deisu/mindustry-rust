@@ -18,21 +18,20 @@ use crate::{
             BaseGeneratorCallbacks, GenerationEnvironment, PlanetGenerator, PlanetGeneratorRuntime,
         },
     },
-    type_::{Planet, SectorId, SectorPreset, Weather, WeatherEntry},
+    type_::{Planet, PlanetGeneratorKind, SectorId, SectorPreset, Weather, WeatherEntry},
     world::{WorldParams, meta::VisibilityContext},
 };
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     io,
     path::Path,
     rc::Rc,
 };
 
-/// Persistent concrete generator instances and original blueprint resources.
-/// Planet/Sector gameplay state is always borrowed from the content registry.
+/// Keep the original blueprint resources. The current generator belongs to its
+/// Planet and may have been replaced by a patch since application startup.
 pub struct SectorLoader {
-    pub generators: BTreeMap<ContentId, PlanetGeneratorRuntime>,
     pub bases: Rc<RefCell<BaseRegistry>>,
     pub loadouts: Loadouts,
 }
@@ -58,21 +57,8 @@ pub trait CampaignRuntimeHooks: SaveRuntimeHooks {
 }
 
 impl SectorLoader {
-    pub fn new(planets: &[Planet], bases: Rc<RefCell<BaseRegistry>>, loadouts: Loadouts) -> Self {
-        let generators = planets
-            .iter()
-            .filter_map(|planet| {
-                planet
-                    .generator
-                    .as_ref()
-                    .map(|kind| (planet.id, PlanetGeneratorRuntime::from_kind(kind)))
-            })
-            .collect();
-        Self {
-            generators,
-            bases,
-            loadouts,
-        }
+    pub fn new(bases: Rc<RefCell<BaseRegistry>>, loadouts: Loadouts) -> Self {
+        Self { bases, loadouts }
     }
 
     pub fn load_sector<H: CampaignRuntimeHooks>(
@@ -85,7 +71,7 @@ impl SectorLoader {
     ) -> io::Result<()> {
         let planet_index = key.planet as usize;
         let sector_index = key.id as usize;
-        let (preset_id, size, default_env, has_enemy_base, geometry, default_loadout) = {
+        let (preset_id, size, default_env, has_enemy_base, geometry, default_loadout, mut generator) = {
             let resources = runtime.hooks.campaign_resources();
             self.set_sector_rules(
                 &mut runtime.logic.world,
@@ -108,13 +94,12 @@ impl SectorLoader {
                 &runtime.logic.state,
                 preset_id.map(|id| &resources.presets[id as usize]),
             );
-            let default_loadout = self.generators.get(&key.planet)
-                .map(|generator| {
-                    planet.generator_loadout.clone()
-                        .unwrap_or_else(|| generator.default_loadout(&self.loadouts))
-                })
+            let generator = planet.generator.as_ref()
+                .map(PlanetGeneratorRuntime::from_kind)
                 .ok_or_else(|| io::Error::other(format!(
                     "Sector {} on planet {} has no generator or preset defined. Provide a planet generator or preset map.", key.id, planet.name)))?;
+            let default_loadout = planet.generator_loadout.clone()
+                .unwrap_or_else(|| generator.default_loadout(&self.loadouts));
             (
                 preset_id,
                 size,
@@ -122,6 +107,7 @@ impl SectorLoader {
                 has_enemy_base,
                 (sector.rect.rotation, sector.tile.corners.len(), size),
                 default_loadout,
+                generator,
             )
         };
         // Generation changes no map-boundary settings. The boundary provider
@@ -188,7 +174,7 @@ impl SectorLoader {
                         placed: &mut placed,
                     };
                     let registry = frame.services.registry;
-                    self.generators.get_mut(&key.planet).unwrap().generate(
+                    generator.generate(
                         world,
                         combat,
                         access,
@@ -229,7 +215,7 @@ impl SectorLoader {
                     placed: &mut placed,
                 };
                 let registry = frame.services.registry;
-                self.generators.get_mut(&key.planet).unwrap().post_generate(
+                generator.post_generate(
                     world,
                     combat,
                     access,
@@ -346,13 +332,13 @@ impl SectorLoader {
         );
         state.map = Map::from_tags(HashMap::from([("name".into(), name)]), custom_map_directory);
         state.rules.sector = Some(key);
-        let runtime = self
-            .generators
-            .get(&key.planet)
+        let generator = planet
+            .generator
+            .as_ref()
             .ok_or_else(|| io::Error::other("Sector planet has no generator"))?;
         if !matches!(
-            runtime,
-            PlanetGeneratorRuntime::Tantros(_) | PlanetGeneratorRuntime::Asteroid(_)
+            generator,
+            PlanetGeneratorKind::Tantros(_) | PlanetGeneratorKind::Asteroid { .. }
         ) {
             let entries = PlanetGenerator::weather_types(world, &|world, x, y| {
                 world.get_darkness_sector(x, y, &state.rules, sector, planet)

@@ -10,6 +10,7 @@ pub type TeamUnitCounts = [TeamUnitCountRef; 256];
 pub struct TeamUnitCount {
     pub unit_count: i32,
     pub type_counts: Vec<i32>,
+    pub(crate) count_owner: super::teams::TeamOwner<Vec<i32>>,
 }
 
 impl TeamUnitCount {
@@ -30,6 +31,9 @@ impl TeamUnitCount {
         };
         self.unit_count = self.unit_count.wrapping_add(amount).max(0);
         if self.type_counts.len() <= unit_type as usize {
+            if let Some(previous) = self.count_owner.detach() {
+                previous.replace(Some(self.type_counts.clone()));
+            }
             self.type_counts.resize(content_unit_count, 0);
         }
         let count = &mut self.type_counts[unit_type as usize];

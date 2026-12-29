@@ -21,7 +21,14 @@ pub(super) fn file_call(path: &Path, file: &Path, name: &str) -> Result<HostValu
             path.with_extension("").to_string_lossy().replace('\\', "/"),
         )),
         "exists" => return Ok(HostValue::Bool(file.exists())),
-        "length" => return Ok(number(file.metadata().map_err(io_error)?.len() as f64)),
+        "readBytes" => return Ok(HostValue::Array(
+            std::fs::read(file).map_err(io_error)?.into_iter().map(|v| number(v as i8)).collect(),
+        )),
+        "length" => return match file.metadata() {
+            Ok(metadata) => Ok(number(metadata.len() as f64)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(number(0)),
+            Err(error) => Err(io_error(error)),
+        },
         _ => return Err(HostError::new(format!("Unknown Fi method '{name}'"))),
     };
     Ok(HostValue::String(text.replace('\\', "/")))
@@ -56,11 +63,11 @@ pub(super) fn bus_call(
     use HostValue::{Bool, Number, Undefined};
     let id = device.bus_id(bus);
     match (method, args) {
-        ("playing", []) => return Ok(Bool(device.is_voice_playing(id))),
+        ("playing", []) => return Ok(Bool(device.bus_valid(bus) && device.is_voice_playing(id))),
         ("valid", []) => return Ok(Bool(device.bus_valid(bus))),
         ("isLazy", []) => return Ok(Bool(false)),
         ("getLength", []) => return Ok(number(0)),
-        ("countPlaying", []) => return Ok(number(i32::from(device.is_voice_playing(id)))),
+        ("countPlaying", []) => return Ok(number(i32::from(device.is_voice_playing(device.bus_voice(bus))))),
         ("play", []) => device.bus_play(bus),
         ("stop", []) => device.bus_stop(bus),
         ("dispose", []) => device.bus_dispose(bus),
@@ -78,7 +85,14 @@ pub(super) fn audio_call(
     use HostValue::{Bool, Number, Undefined};
     match (method, args) {
         ("initialized", []) => return Ok(Bool(device.initialized())),
+        ("dispose", []) => device.dispose_audio(),
         ("isPlaying", [Number(id)]) => return Ok(Bool(device.is_voice_playing(*id as i32))),
+        ("play", [HostValue::Object(handle), Number(v), Number(p), Number(pan), Bool(_)])
+            if bus_handle(handle).is_some() => {
+                return Ok(number(device.play_bus_source(
+                    bus_handle(handle).unwrap(), *v as f32, *p as f32, *pan as f32,
+                )));
+            }
         ("play", [value, Number(v), Number(p), Number(pan), Bool(looping)]) => {
             return Ok(number(device.play_source(source(value)?, *v as f32, *p as f32, *pan as f32, *looping)));
         }
@@ -90,7 +104,7 @@ pub(super) fn audio_call(
         ("protect", [Number(id), Bool(protect)]) => device.protect_voice(*id as i32, *protect),
         ("stop", [Number(id)]) => device.stop_voice(*id as i32),
         ("stop", [HostValue::Object(handle)]) if handle.class() == "arc.audio.AudioBus" => {
-            device.stop_voice(device.bus_id(bus_handle(handle).unwrap()));
+            device.stop_voice(device.bus_voice(bus_handle(handle).unwrap()));
         }
         ("stop", [value]) => stop(device, source(value)?),
         ("setPaused", [Number(id), Bool(paused)]) => device.voice_set_paused(*id as i32, *paused),

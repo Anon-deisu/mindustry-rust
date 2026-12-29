@@ -233,7 +233,7 @@ impl ServerControl {
                 match self.runtime.reload_map(map, self.last_mode) {
                     Ok(()) => self.in_game_over_wait = false,
                     Err(error) => {
-                        self.log(&format!("[E] {error}"))?;
+                        self.log_map_exception(error)?;
                         self.runtime.network.close_server()?;
                     }
                 }
@@ -446,9 +446,13 @@ impl ServerControl {
                     self.runtime
                         .settings
                         .put("lastServerMode", SettingValue::String(mode.name().into()));
-                    self.runtime.load_map(map, mode)?;
-                    self.log("Map loaded.")?;
-                    self.open_server()?;
+                    match self.runtime.load_map(map, mode) {
+                        Ok(()) => {
+                            self.log("Map loaded.")?;
+                            self.open_server()?;
+                        }
+                        Err(error) => self.log_map_exception(error)?,
+                    }
                 }
             }
             "maps" => {
@@ -869,7 +873,7 @@ impl ServerControl {
                     return Err(io::Error::other("Not playing a map."));
                 }
                 self.log("Core destroyed.")?;
-                self.cancel_play_task();
+                self.in_game_over_wait = false;
                 self.runtime.with_runtime_services(|logic, services| {
                     logic.fire_game_over_event(logic.state.rules.wave_team, services)
                 })?;
@@ -1404,7 +1408,11 @@ impl ServerControl {
         if let Some(task) = self.next_game.take() {
             task.cancel();
         }
-        self.in_game_over_wait = false;
+    }
+
+    fn log_map_exception(&mut self, error: io::Error) -> io::Result<()> {
+        let exception = error.downcast::<mindustry::maps::MapException>()?;
+        self.log(&format!("[E] {}: {exception}", exception.map.plain_name()))
     }
 
     fn open_server(&mut self) -> io::Result<()> {
@@ -1489,8 +1497,8 @@ impl ServerControl {
                     )?)?;
             }
             self.log(&format!("Selected next map to be {}.", map.plain_name()))?;
-            self.cancel_play_task();
             self.in_game_over_wait = true;
+            self.cancel_play_task();
             self.next_game = Some(self.runtime.logic.world.app_tasks.timer().schedule(
                 self.runnable(ServerTask::Reload(map)),
                 self.runtime.settings.get_int("roundExtraTime") as f32,

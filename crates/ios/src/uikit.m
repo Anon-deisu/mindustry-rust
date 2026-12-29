@@ -286,6 +286,7 @@ static void importDocument(NSURL *url) {
     currentScene = self;
     self.window = [[UIWindow alloc] initWithWindowScene:windowScene];
     EAGLContext *context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES3];
+    if (!context) context = [[EAGLContext alloc] initWithAPI:kEAGLRenderingAPIOpenGLES2];
     [EAGLContext setCurrentContext:context];
     self.game = [[MIGameView alloc] initWithFrame:self.window.bounds context:context];
     self.game.delegate = self;
@@ -466,6 +467,10 @@ float mi_native_scale(void) {
 
 const char *mi_username(void) {
     return getpwuid(getuid())->pw_name;
+}
+
+int32_t mi_ios_version(void) {
+    return (int32_t)NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
 }
 
 const char *mi_system_locale(void) {

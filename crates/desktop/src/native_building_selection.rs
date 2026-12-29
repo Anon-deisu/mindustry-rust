@@ -85,16 +85,12 @@ impl Application {
         .draw_configure(reference, &mut self.draw_list);
     }
 
-    pub(super) fn append_native_item_selection(
+    pub(super) fn append_native_building_selection(
         &mut self,
         view: Viewport,
         pixelate: bool,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let player_id = self.local_player_id;
-        let player = self.logic.players.player(player_id);
-        if player.dead(&self.logic.world, &self.logic.units) {
-            return Ok(());
-        }
         let handler = &self.desktop_input.handler;
         let placing = match &self.mobile_input {
             Some(mobile) => mobile.input.is_placing(handler),
@@ -117,6 +113,14 @@ impl Application {
         if !handler.is_placing() && !self.native_world_mouse_captured() {
             self.append_hovered_building(pixelate)?;
         }
+        Ok(())
+    }
+
+    pub(super) fn append_native_item_selection(
+        &mut self,
+        pixelate: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let player_id = self.local_player_id;
         if let Some(reference) = self.ui.placement.hovered_unit_ref() {
             overlay_renderer::draw_logic_control(&self.logic, reference, &mut self.draw_list);
         }

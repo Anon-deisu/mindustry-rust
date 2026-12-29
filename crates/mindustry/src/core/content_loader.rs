@@ -43,11 +43,7 @@ impl ContentLoader {
         let liquids = Liquids::load(&mut self.registry)?;
         crate::content::UnitTypes::register_names(&mut self.registry)?;
         let blocks = Blocks::load(&mut self.registry, &items.all)?;
-        let weathers = crate::content::Weathers::load(&mut self.registry)?;
-        for weather in &weathers.all {
-            self.registry.bind_weather(weather.clone());
-        }
-        self.weather_defs = weathers.all;
+        self.weather_defs = crate::content::Weathers::load(&mut self.registry)?.all;
         let planets = crate::content::Planets::load(&mut self.registry, items.all.len())?;
         // The shared init pass runs after deferred mod reads. At this point
         // even a built-in status can still have its init block replaced.
@@ -56,7 +52,7 @@ impl ContentLoader {
         world.unit_stances = stances;
         world
             .processors
-            .register_blocks(&world.blocks, &self.registry, None);
+            .register_blocks(&world.blocks, &world.items, &world.liquids, &self.registry, None);
         Ok(BaseContent {
             world,
             statuses: statuses.all,

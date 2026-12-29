@@ -78,7 +78,8 @@ impl Renderer {
         weather: &WeatherWorld,
         planets: Option<&mut PlanetRenderer>,
     ) -> Result<(), Box<dyn Error>> {
-        let mut renderer = Renderer::new(gl, assets, files)?;
+        let atlas = super::ClientAtlas::load(assets, &gl)?;
+        let mut renderer = Renderer::new(gl, assets, files, atlas)?;
         renderer.linear = self.linear;
         // These two standalones are loaded together in the fonts stage.
         // Earlier yields must not publish their regions or replace their UVs.
@@ -121,7 +122,8 @@ impl Renderer {
     fn restore_atlas(&mut self, old: &mut Renderer) -> Result<(), Box<dyn Error>> {
         // Look up generated textures by their published region's path. A
         // map asset rename changes its label without changing this allocation.
-        let generated: HashMap<&Path, &RgbaImage> = old.regions.iter().filter_map(|(name, region)| {
+        let regions = old.regions.entries.borrow();
+        let generated: HashMap<&Path, &RgbaImage> = regions.iter().filter_map(|(name, region)| {
             let path = region.image.to_string_lossy();
             // Environment patch crops may share this path; only the
             // complete allocation owns all texels, including page gutters.
@@ -181,14 +183,11 @@ impl Renderer {
             );
         }
 
-        self.regions = mem::take(&mut old.regions);
-        self.error_region = old.error_region.take();
+        self.regions = old.regions.clone();
         self.source_images = mem::take(&mut old.source_images);
         self.managed_pages = mem::take(&mut old.managed_pages);
         self.packed_atlas = old.packed_atlas;
         self.base_generated = old.base_generated;
-        self.atlas_order = mem::take(&mut old.atlas_order);
-        self.mod_region_scales = mem::take(&mut old.mod_region_scales);
         self.patch_regions = mem::take(&mut old.patch_regions);
         self.patch_atlases = mem::take(&mut old.patch_atlases);
         self.stream_textures = mem::take(&mut old.stream_textures);

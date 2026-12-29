@@ -7,7 +7,7 @@ use super::{
 use crate::{
     ContentId, TeamId,
     arc::math::Mathf,
-    graphics::cache_layer::CacheLayer,
+    graphics::{TextureRegion, cache_layer::CacheLayer},
     type_::{Category, ItemStack},
 };
 
@@ -53,6 +53,7 @@ pub struct Block {
     pub break_effect: String,
     pub place_effect: String,
     pub ambient_sound: String,
+    /// Stable key of the CacheLayer object, independent of its mutable array id.
     pub cache_layer: i32,
     pub building_cache_layer: crate::graphics::building_cache_layer::BuildingCacheLayer,
     pub subclass: Option<String>,
@@ -232,9 +233,44 @@ pub struct Block {
     pub(crate) generated_icons: std::cell::RefCell<Option<GeneratedIcons>>,
     pub region_rotated1: i32,
     pub region_rotated2: i32,
+    pub region: Option<TextureRegion>,
+    pub custom_shadow_region: Option<TextureRegion>,
+    pub team_region: Option<TextureRegion>,
+    pub team_regions: Option<Vec<Option<TextureRegion>>>,
+    pub variant_regions: Option<Vec<Option<TextureRegion>>>,
+    pub variant_shadow_regions: Option<Vec<Option<TextureRegion>>>,
     pub dump_time: i32,
 }
 impl Block {
+    /// Block.load overrides use the same atlas and live definition for
+    /// startup, mod packing, data patches and editor sprite regeneration.
+    pub fn load_block_regions(
+        world: &mut crate::core::World,
+        reference: &crate::ctype::ContentRef,
+        regions: &dyn crate::graphics::draw::RegionSource,
+    ) -> Result<(), String> {
+        Self::load_tile_regions(world, reference, regions);
+        super::draw::Drawer::load_for(world, reference, regions)
+    }
+
+    pub fn load_tile_regions(
+        world: &mut crate::core::World,
+        reference: &crate::ctype::ContentRef,
+        regions: &dyn crate::graphics::draw::RegionSource,
+    ) {
+        use super::blocks::distribution::runtime::LogisticsBlock;
+        let block = world.blocks.resolve_mut(reference);
+        if !block.is_air() {
+            block.load_base_regions(regions);
+        }
+        world.environment.load(block, regions);
+        if let Some(LogisticsBlock::DuctJunction(duct)) =
+            world.logistics.definition(reference).as_deref()
+        {
+            duct.load(block);
+        }
+    }
+
     pub(crate) fn indexed_flags(&self) -> (i32, &[BlockFlag]) {
         match &self.flag_indices {
             Some(set) => (set.size, &set.array),
@@ -443,6 +479,12 @@ impl Block {
             generated_icons: std::cell::RefCell::new(None),
             region_rotated1: -1,
             region_rotated2: -1,
+            region: None,
+            custom_shadow_region: None,
+            team_region: None,
+            team_regions: None,
+            variant_regions: None,
+            variant_shadow_regions: None,
             dump_time: 5,
         }
     }

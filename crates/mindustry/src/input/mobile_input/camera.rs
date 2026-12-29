@@ -4,7 +4,7 @@ use super::{MobileContext, MobileInput};
 use crate::{
     arc::math::Vec2,
     graphics::Viewport,
-    input::{Binding, BindingValue},
+    input::Binding,
     world::TILE_SIZE,
 };
 
@@ -14,6 +14,8 @@ use crate::{
 #[derive(Clone, Copy, Debug)]
 pub struct MobileCamera {
     pub view: Viewport,
+    /// Arc Camera.inv keeps the last draw's projection across touch callbacks.
+    pub projection: Viewport,
     pub screen_size: [f32; 2],
     pub target_scale: f32,
     pub ui_scale: f32,
@@ -27,9 +29,10 @@ impl MobileCamera {
     }
 
     pub fn world_point(&self, screen: [f32; 2]) -> Vec2 {
+        let view = self.projection;
         Vec2::new(
-            self.view.x + (screen[0] / self.screen_size[0] - 0.5) * self.view.width,
-            self.view.y + (screen[1] / self.screen_size[1] - 0.5) * self.view.height,
+            view.x + (screen[0] / self.screen_size[0] - 0.5) * view.width,
+            view.y + (screen[1] / self.screen_size[1] - 0.5) * view.height,
         )
     }
 
@@ -170,11 +173,7 @@ impl MobileInput {
                 }
             }
         } else {
-            let released = match keys.get(Binding::Select) {
-                BindingValue::Key(key) => input.released(key),
-                BindingValue::Axis(a, b) => input.released(a) || input.released(b),
-            };
-            if released {
+            if input.release(keys, Binding::Select) {
                 player.shooting = false;
             }
             if player.shooting

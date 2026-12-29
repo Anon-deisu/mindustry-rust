@@ -92,6 +92,7 @@ impl MemoryBuild {
         &mut self,
         input: &mut crate::io::data::Reads<R>,
         revision: u8,
+        content: &type_io::ObjectContent<'_>,
         resolve: &impl Fn(WireObject) -> std::io::Result<Object>,
     ) -> std::io::Result<()> {
         if revision == 0 {
@@ -105,7 +106,7 @@ impl MemoryBuild {
                 MemoryValue::Number(input.read_f64()?)
             } else {
                 let object = type_io::read_object_type(input, kind, false, true)?;
-                MemoryValue::Object(logic_object(resolve(object)?))
+                MemoryValue::Object(logic_object(resolve(object)?, content.items, content.liquids))
             };
             if let Some(slot) = self.memory.get_mut(i as usize) {
                 *slot = value;
@@ -119,15 +120,9 @@ impl MemoryBuild {
         unit: &impl Fn(crate::EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) {
         for slot in &mut self.memory {
-            let MemoryValue::Object(Some(LogicObject::Data(data))) = slot else {
-                continue;
-            };
-            let live = match &data.0 {
-                Object::BuildingBox(pos) => building(*pos).map(LogicObject::Building),
-                Object::UnitBox(id) => unit(*id).map(LogicObject::Unit),
-                _ => continue,
-            };
-            *slot = MemoryValue::Object(live);
+            if let MemoryValue::Object(value) = slot {
+                crate::logic::value_io::unbox_entity(value, building, unit);
+            }
         }
     }
     pub fn write_saved<W: std::io::Write>(

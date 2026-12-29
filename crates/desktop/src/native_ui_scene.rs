@@ -713,6 +713,7 @@ impl Application {
             height: size.height as f32,
         };
         self.fire_render_trigger(Trigger::UiDrawBegin, screen)?;
+        self.ui.act_notifications(delta_ticks / 60.0, self.logic.state.is_menu());
         let clipboard = if self.ui.schematics.importing()
             || self.ui.logic_dialog.shown
             || self.ui.editor.locales.active()
@@ -794,6 +795,7 @@ impl Application {
                 result
             });
         let renderer = &self.native.as_ref().unwrap().renderer;
+        self.ui.sync_entry_pointer(self.input.pointer);
         self.ui.prepare(renderer.font_metrics(), renderer);
         self.draw_list.z = Layer::MAX + 1.0;
         self.draw_list.reset();
@@ -1514,10 +1516,10 @@ impl Application {
             &self.content,
             &self.ui.bundle,
             self.native.as_ref().unwrap().renderer.content_icons(),
-            match self.ui.settings.settings.get_string("locale") {
-                Some("default") | None => &self.ui.system_locale,
-                Some(locale) => locale,
-            },
+            mindustry::type_::MapLocales::current_locale(
+                self.ui.settings.settings.get_string_or("locale", "default"),
+                self.ui.bundle.default_locale(),
+            ),
             |key| match key.content_type {
                 ContentType::Planet => &self.planets.all[key.id as usize].localized_name,
                 ContentType::Sector => &self.sector_presets.all[key.id as usize].localized_name,

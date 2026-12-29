@@ -44,12 +44,6 @@ pub trait WaveSpawnHost {
     ) -> std::io::Result<EntityId>;
 }
 
-/// Unit access for the standard wave-spawn customization callback.
-pub trait WaveSpawnUnit {
-    fn apply_status(&mut self, effect: ContentId, duration: f32);
-    fn unloaded(&mut self);
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct GroundSpawn {
     pub x: f32,
@@ -75,7 +69,7 @@ pub fn core_command_position(
 pub struct WaveSpawner {
     spawns: Vec<TilePosition>,
     spawning: bool,
-    /// The original wave diagnostic queue, also reached by world-processor spawning.
+    /// Script callbacks collected while a processor or a spawn group owns the frame.
     pub events: Vec<super::WaveSpawnEvent>,
 }
 
@@ -446,21 +440,5 @@ impl WaveSpawner {
         let team = group.team.unwrap_or(state.rules.wave_team);
         let wave = state.wave - 1;
         host.spawn_wave_unit(world, state, self, group, team, x, y, rotation, wave)
-    }
-
-    /// The caller's event and RPC closures run after the statuses and unloaded()
-    /// callback, preserving the server-side spawnEffect order.
-    pub fn spawn_effect<U: WaveSpawnUnit>(
-        unit: &mut U,
-        unmoving: ContentId,
-        invincible: ContentId,
-        fire_spawn_event: impl FnOnce(&mut U),
-        send_spawn_effect: impl FnOnce(&U),
-    ) {
-        unit.apply_status(unmoving, 30.0);
-        unit.apply_status(invincible, 60.0);
-        unit.unloaded();
-        fire_spawn_event(unit);
-        send_spawn_effect(unit);
     }
 }

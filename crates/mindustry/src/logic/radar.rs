@@ -9,6 +9,7 @@ use crate::{
         CombatWorld, Unit, UnitWorld, unit_ref::UnitRef, units::unit_controller::UnitControllerKind,
     },
     game::GameState,
+    type_::UnitType,
     world::blocks::logic::runtime::{LogicDefinition, LogicRuntime},
 };
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -155,14 +156,16 @@ impl RadarInstruction {
                     Rect::new(x - range, y - range, range * 2.0, range * 2.0),
                 ) {
                     let unit = units.resolve_ref(world, &reference, None);
+                    let definition = units.unit_type(unit.type_id);
                     if !unit.within(x, y, range)
-                        || !unit.targetable(units.unit_type(unit.type_id), searched_team)
+                        || !unit.targetable(definition, searched_team)
                         || matches!(&source,Some(LogicObject::Unit(current)) if *current==reference)
                     {
                         continue;
                     }
                     let sensed = RadarUnitView {
                         unit,
+                        definition,
                         boss: units.boss_status,
                     };
                     if !self.targets.iter().all(|target| target.test(team, &sensed)) {
@@ -250,6 +253,7 @@ pub(crate) fn building_range(
 
 struct RadarUnitView<'a> {
     unit: &'a Unit,
+    definition: &'a UnitType,
     boss: ContentId,
 }
 impl RadarUnit for RadarUnitView<'_> {
@@ -260,7 +264,7 @@ impl RadarUnit for RadarUnitView<'_> {
         self.unit.is_player()
     }
     fn can_shoot(&self) -> bool {
-        self.unit.can_shoot()
+        self.unit.can_shoot(self.definition)
     }
     fn is_flying(&self) -> bool {
         self.unit.is_flying()

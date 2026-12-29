@@ -158,9 +158,13 @@ impl GameHost<'_> {
             "build" => read!(world.building_group, index, |id| Self::building_value(
                 &world.buildings[&id].reference
             )),
-            "weather" => read!(logic.weather.group, index, |id| draw(DrawEntity::Weather(
-                logic.weather.states[&id].identity.clone()
-            ))),
+            "weather" => read!(
+                logic.weather.group,
+                index,
+                |weather: crate::entities::weather_world::WeatherGroupRef| {
+                    draw(DrawEntity::Weather(weather.0))
+                }
+            ),
             "all" => read!(world.all_entities, index, all),
             "sync" => read!(world.sync_entities, index, sync),
             "draw" => read!(world.draw_entities, index, draw),

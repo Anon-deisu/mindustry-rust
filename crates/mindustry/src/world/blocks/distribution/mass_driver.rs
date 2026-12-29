@@ -459,7 +459,7 @@ impl MassDriverBuild {
                 self.rotation + 180.0,
                 self.reload_counter * config.knockback,
             );
-        let region = regions.region(&block.name);
+        let region = block.base_region(regions);
         Drawf::shadow_region(
             draw,
             &region,
@@ -467,14 +467,7 @@ impl MassDriverBuild {
             y - (block.size / 2) as f32,
             self.rotation - 90.0,
         );
-        draw.sprite(
-            &region.name,
-            x,
-            y,
-            region.width * region.scale,
-            region.height * region.scale,
-            self.rotation - 90.0,
-        );
+        crate::world::draw::sprite(draw, &region, x, y, self.rotation - 90.0);
     }
     pub fn draw_configure(
         &self,

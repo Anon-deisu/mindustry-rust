@@ -313,7 +313,7 @@ impl SpritePacker for ModIconPacker<'_> {
         if let Some(image) = self.atlas.source_images.get(&name) {
             return Ok(Some(sprite(image.clone())));
         }
-        let region = &self.atlas.regions[&name];
+        let region = self.atlas.regions.get(&name).unwrap();
         let image = load_image(&region.image).map_err(|error| error.to_string())?;
         Ok(Some(sprite(image.crop(
             (region.uv[0].min(region.uv[2]) * image.width as f32).round() as i32,
@@ -419,7 +419,7 @@ pub(crate) fn create_block_icons(
         ));
     }
     let block = world.resolve_block(reference);
-    let team_region = packer.region(&format!("{}-team", block.name));
+    let team_region = block.team_base_region(packer);
     if packer.is_found(&team_region) {
         for team in mindustry::game::Team::all() {
             let name = format!("{}-team-{}", block.name, team.name);
@@ -451,7 +451,9 @@ pub(crate) fn create_block_icons(
                 packer.add(IconPage::Main, name, image)?;
             }
         }
+        world.resolve_block_mut(reference).load_team_regions(&team_region, packer);
     }
+    let block = world.resolve_block(reference);
     let icons = mindustry::graphics::BlockRenderer::icons(world, reference, packer);
     let mut last = None;
     if block.outline_icon {
@@ -674,7 +676,7 @@ impl Renderer {
         log::debug!("Total sprites: {total_sprites}");
         let mut base_environment = HashSet::new();
         if !self.packed_atlas && !self.base_generated {
-            let before: HashSet<_> = self.regions.keys().cloned().collect();
+            let before: HashSet<_> = self.regions.entries.borrow().keys().cloned().collect();
             self.prepare_base_unit_images(&units.unit_types)?;
             self.prepare_content_icons(world, &units.status_effects)?;
             // This call is the standalone equivalent of the original build-time
@@ -684,12 +686,14 @@ impl Renderer {
             }
             let mut generated: Vec<_> = self
                 .regions
+                .entries
+                .borrow()
                 .keys()
                 .filter(|name| !before.contains(*name))
                 .cloned()
                 .collect();
             generated.sort();
-            self.atlas_order.extend(generated);
+            self.regions.order.borrow_mut().extend(generated);
             self.base_generated = true;
         }
         let markers = [
@@ -701,7 +705,7 @@ impl Renderer {
         let pages: Vec<_> = if self.packed_atlas {
             markers
                 .iter()
-                .map(|(name, page)| (self.regions[*name].image.clone(), *page))
+                .map(|(name, page)| (self.regions.get(name).unwrap().image.clone(), *page))
                 .collect()
         } else {
             Vec::new()
@@ -709,8 +713,8 @@ impl Renderer {
         let mut entries: [Vec<(String, RgbaImage, PatchAtlasRegion)>; 4] =
             std::array::from_fn(|_| Vec::new());
         let mut source_pages = HashMap::new();
-        for name in &self.atlas_order {
-            let region = &self.regions[name];
+        for name in self.regions.order.borrow().iter() {
+            let region = self.regions.get(name).unwrap();
             let page = if self.packed_atlas {
                 pages
                     .iter()
@@ -818,7 +822,7 @@ impl Renderer {
                 .meta
                 .pregenerated;
             let reference = world.blocks.current_ref(index as mindustry::ContentId);
-            Self::load_block_regions(world, &reference, &shadow)?;
+            mindustry::world::Block::load_block_regions(world, &reference, &shadow)?;
             world.blocks[index].load_icon(&shadow);
             if world.blocks[index].generate_icons && !pregenerated {
                 create_block_icons(world, &reference, &mut shadow, linear)?;
@@ -899,11 +903,11 @@ impl Renderer {
         linear: bool,
     ) -> Result<(), Box<dyn Error>> {
         let old_paths: HashSet<_> = self
-            .atlas_order
+            .regions.order.borrow()
             .iter()
-            .map(|name| self.regions[name].image.clone())
+            .map(|name| self.regions.get(name).unwrap().image.clone())
             .collect();
-        for name in self.atlas_order.drain(..) {
+        for name in self.regions.order.borrow_mut().drain(..) {
             self.regions.remove(&name);
             self.source_images.remove(&name);
         }
@@ -916,7 +920,7 @@ impl Renderer {
                 }
             }
         }
-        self.mod_region_scales.clear();
+        self.regions.scales.borrow_mut().clear();
         for (page_index, (page, regions)) in pages
             .into_iter()
             .filter(|(_, regions)| !regions.is_empty())
@@ -930,7 +934,7 @@ impl Renderer {
             for rect in regions {
                 let image = page.crop(rect.x as i32, rect.y as i32, rect.width, rect.height);
                 self.source_images.insert(rect.name.clone(), image);
-                self.atlas_order.push(rect.name.clone());
+                self.regions.order.borrow_mut().push(rect.name.clone());
                 self.regions.insert(
                     rect.name.clone(),
                     Region {
@@ -964,9 +968,9 @@ impl Renderer {
             } else {
                 "error".to_owned()
             };
-            self.mod_region_scales.insert(resolved, scale);
+            self.regions.scales.borrow_mut().insert(resolved, scale);
         }
-        self.error_region = Some(("error".into(), self.regions["error"].clone()));
+        self.regions.publish_error("error");
         Ok(())
     }
 

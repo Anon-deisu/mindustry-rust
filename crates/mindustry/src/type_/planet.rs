@@ -11,12 +11,15 @@ use crate::{
     ctype::{ContentRef, ContentType, ContentValue, UnlockableContent},
     game::{CampaignRules, CampaignStats, GameState, Rules},
     graphics::g3d::planet_grid::PlanetGrid,
+    maps::planet::{ErekirPlanetGenerator, SerpuloPlanetGenerator, TantrosPlanetGenerator},
     world::{BlockStore, blocks::Attributes, meta::env},
 };
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     io,
     path::Path,
+    rc::Rc,
     sync::{Arc,},
 };
 
@@ -39,12 +42,13 @@ impl std::ops::Deref for RuleSetter {
     }
 }
 
-/// Source generator factory identity; the map generator owner executes its concrete algorithm.
+/// Patches, mesh snapshots and sector generation all use the instance assigned
+/// by Planets.load. The runtime can hold its handle while borrowing the planet.
 #[derive(Clone, Debug)]
 pub enum PlanetGeneratorKind {
-    Serpulo,
-    Erekir,
-    Tantros,
+    Serpulo(Rc<RefCell<SerpuloPlanetGenerator>>),
+    Erekir(Rc<RefCell<ErekirPlanetGenerator>>),
+    Tantros(Rc<RefCell<TantrosPlanetGenerator>>),
     Asteroid {
         base_seed: i32,
         seed: i32,
@@ -425,9 +429,9 @@ impl Planet {
             return 1;
         };
         let scale = match generator {
-            PlanetGeneratorKind::Serpulo => 3200.0,
-            PlanetGeneratorKind::Erekir => 2000.0 * 1.07 * 6.0 / 5.0,
-            PlanetGeneratorKind::Tantros => 2000.0,
+            PlanetGeneratorKind::Serpulo(_) => 3200.0,
+            PlanetGeneratorKind::Erekir(_) => 2000.0 * 1.07 * 6.0 / 5.0,
+            PlanetGeneratorKind::Tantros(_) => 2000.0,
             PlanetGeneratorKind::Asteroid { .. } => return 500,
         };
         let size = (sector.rect.radius * scale) as i32;

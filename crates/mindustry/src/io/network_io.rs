@@ -374,7 +374,6 @@ pub fn read_world(
             &mut install_entities,
         )?,
     }
-    logic.refresh_team_stats();
     logic.state.markers = MapMarkers::read(&mut input, context.registry, &logic.world)?;
     context.custom_chunks.read(&mut input, logic)
 }

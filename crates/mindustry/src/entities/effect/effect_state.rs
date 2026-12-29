@@ -13,6 +13,7 @@ use crate::{
         light_renderer::{LightRenderer, Lighting},
     },
 };
+use std::{cell::Cell, rc::Rc};
 
 pub struct EffectState {
     pub id: EntityId,
@@ -21,7 +22,7 @@ pub struct EffectState {
     pub effect: i32,
     pub position: Vec2,
     pub rotation: f32,
-    pub color: Color,
+    pub color: Rc<Cell<Color>>,
     pub data: Option<EffectData>,
     pub child: ChildComp,
     pub timed: TimedComp,
@@ -36,7 +37,7 @@ impl EffectState {
             effect: -1,
             position: Vec2::ZERO,
             rotation: 0.0,
-            color: Color::WHITE,
+            color: Rc::new(Cell::new(Color::WHITE)),
             data: None,
             child: ChildComp::default(),
             timed: TimedComp::default(),
@@ -78,7 +79,7 @@ impl EffectState {
             time: self.timed.time,
             lifetime: self.timed.lifetime,
             rotation: self.rotation,
-            color: self.color,
+            color: self.color.get(),
             data: self.data.clone(),
             definition_data: effect.definition_data.clone(),
             definition: effect,

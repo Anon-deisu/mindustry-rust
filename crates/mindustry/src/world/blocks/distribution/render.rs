@@ -5,6 +5,7 @@
 // Source: core/src/mindustry/world/blocks/distribution/OverflowDuct.java
 // Source: core/src/mindustry/world/blocks/distribution/Sorter.java
 use super::runtime::{LogisticsBlock, LogisticsRuntime, LogisticsState};
+use crate::world::draw::sprite as draw_texture;
 use crate::{
     ContentId,
     arc::{graphics::Color, math::Vec2},
@@ -201,7 +202,13 @@ impl LogisticsRuntime {
                 LogisticsState::DirectionalUnloader(state),
             ) => {
                 draw.z = Layer::BLOCK;
-                sprite(regions, draw, &block.name, building.x, building.y, 0.0);
+                draw_texture(
+                    draw,
+                    &block.base_region(regions),
+                    building.x,
+                    building.y,
+                    0.0,
+                );
                 sprite(
                     regions,
                     draw,
@@ -435,7 +442,13 @@ impl LogisticsRuntime {
             }
             (LogisticsBlock::DuctRouter(_), LogisticsState::DuctRouter(state)) => {
                 draw.z = Layer::BLOCK;
-                sprite(regions, draw, &block.name, building.x, building.y, 0.0);
+                draw_texture(
+                    draw,
+                    &block.base_region(regions),
+                    building.x,
+                    building.y,
+                    0.0,
+                );
                 if let Some(item) = state.sort_item {
                     draw.color = world.items[item as usize].color;
                     sprite(regions, draw, "center", building.x, building.y, 0.0);
@@ -457,7 +470,13 @@ impl LogisticsRuntime {
                 // adds only the power glow. Both feed the same sorted DrawList.
                 if phase.cached() {
                     draw.z = Layer::BLOCK;
-                    sprite(regions, draw, &block.name, building.x, building.y, 0.0);
+                    draw_texture(
+                        draw,
+                        &block.base_region(regions),
+                        building.x,
+                        building.y,
+                        0.0,
+                    );
                     if let Some(item) = state.router.sort_item {
                         draw.color = world.items[item as usize].color;
                         sprite(regions, draw, "center", building.x, building.y, 0.0);
@@ -506,7 +525,13 @@ impl LogisticsRuntime {
             }
             (LogisticsBlock::OverflowDuct(_), LogisticsState::OverflowDuct(_)) => {
                 draw.z = Layer::BLOCK;
-                sprite(regions, draw, &block.name, building.x, building.y, 0.0);
+                draw_texture(
+                    draw,
+                    &block.base_region(regions),
+                    building.x,
+                    building.y,
+                    0.0,
+                );
                 sprite(
                     regions,
                     draw,
@@ -558,63 +583,45 @@ impl LogisticsRuntime {
     ) -> Option<Vec<TextureRegion>> {
         let config = world.logistics.definition(reference)?;
         let block = world.resolve_block(reference);
-        let names = match &*config {
-            LogisticsBlock::MassDriver(_) => {
-                vec![format!("{}-base", block.name), block.name.clone()]
-            }
-            LogisticsBlock::StackConveyor(_) => vec![format!("{}-0", block.name)],
+        let base = || block.base_region(regions);
+        let part = |suffix: &str| regions.region(&format!("{}-{suffix}", block.name));
+        Some(match &*config {
+            LogisticsBlock::MassDriver(_) => vec![part("base"), base()],
+            LogisticsBlock::StackConveyor(_) => vec![part("0")],
             LogisticsBlock::LaunchPad(_) => {
                 let preview = format!("{}-preview", block.name);
-                vec![if regions.has_region(&preview) {
-                    preview
+                vec![regions.region(if regions.has_region(&preview) {
+                    &preview
                 } else {
-                    block.name.clone()
-                }]
+                    &block.name
+                })]
             }
             LogisticsBlock::DirectionBridge(_) | LogisticsBlock::DuctBridge(_) => {
-                vec![block.name.clone(), format!("{}-dir", block.name)]
+                vec![base(), part("dir")]
             }
-            LogisticsBlock::DirectionLiquidBridge(_) => vec![
-                format!("{}-bottom", block.name),
-                block.name.clone(),
-                format!("{}-dir", block.name),
-            ],
-            LogisticsBlock::DirectionalUnloader(_) => vec![
-                block.name.clone(),
-                format!("{}-top", block.name),
-                format!("{}-arrow", block.name),
-            ],
-            LogisticsBlock::Conveyor(_) | LogisticsBlock::ArmoredConveyor(_) => {
-                vec![format!("{}-0-0", block.name)]
-            }
-            LogisticsBlock::Duct(_) => vec!["duct-bottom".into(), format!("{}-top-0", block.name)],
+            LogisticsBlock::DirectionLiquidBridge(_) => vec![part("bottom"), base(), part("dir")],
+            LogisticsBlock::DirectionalUnloader(_) => vec![base(), part("top"), part("arrow")],
+            LogisticsBlock::Conveyor(_) | LogisticsBlock::ArmoredConveyor(_) => vec![part("0-0")],
+            LogisticsBlock::Duct(_) => vec![regions.region("duct-bottom"), part("top-0")],
             LogisticsBlock::DuctRouter(_)
             | LogisticsBlock::StackRouter(_)
-            | LogisticsBlock::OverflowDuct(_) => {
-                vec![block.name.clone(), format!("{}-top", block.name)]
-            }
+            | LogisticsBlock::OverflowDuct(_) => vec![base(), part("top")],
             LogisticsBlock::Conduit(_) | LogisticsBlock::ArmoredConduit(_) => {
-                vec!["conduit-bottom".into(), format!("{}-top-0", block.name)]
+                vec![regions.region("conduit-bottom"), part("top-0")]
             }
-            LogisticsBlock::LiquidBlock => {
-                vec![
-                    format!("{}-bottom", block.name),
-                    format!("{}-top", block.name),
-                ]
-            }
-            LogisticsBlock::LiquidRouter(_) => {
-                vec![format!("{}-bottom", block.name), block.name.clone()]
-            }
-            LogisticsBlock::LiquidSource(_) => vec!["source-bottom".into(), block.name.clone()],
-            LogisticsBlock::Sorter(_) | LogisticsBlock::ItemSource(_) => {
-                vec!["source-bottom".into(), block.name.clone()]
+            LogisticsBlock::LiquidBlock => vec![part("bottom"), part("top")],
+            LogisticsBlock::LiquidJunction => vec![base()],
+            LogisticsBlock::LiquidRouter(_) => vec![part("bottom"), base()],
+            LogisticsBlock::LiquidSource(_)
+            | LogisticsBlock::Sorter(_)
+            | LogisticsBlock::ItemSource(_) => {
+                vec![regions.region("source-bottom"), base()]
             }
             LogisticsBlock::Battery(config) => {
-                return Some(config.drawer.as_ref().unwrap().final_icons(block, regions));
+                config.drawer.as_ref().unwrap().final_icons(block, regions)
             }
-            _ => return Some(config.power_generator()?.drawer.final_icons(block, regions)),
-        };
-        Some(names.iter().map(|name| regions.region(name)).collect())
+            _ => config.power_generator()?.drawer.final_icons(block, regions),
+        })
     }
 }
 fn duct_region(name: &str, bits: i32, under: bool, regions: &impl RegionSource) -> String {

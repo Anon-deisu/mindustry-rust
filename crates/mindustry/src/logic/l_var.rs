@@ -1,6 +1,12 @@
 // Source: core/src/mindustry/logic/LVar.java
 use super::LAccess;
-use crate::{ContentId, TeamId, world::BuildingRef};
+use crate::{
+    ContentId, TeamId,
+    core::World,
+    ctype::{ContentKey, ContentRef, ContentType},
+    type_::{Item, Liquid},
+    world::BuildingRef,
+};
 use std::{cell::RefCell, rc::Rc};
 pub type VarRef = Rc<RefCell<LVar>>;
 
@@ -14,8 +20,11 @@ pub enum LogicObject {
     /// Bullet objects are ephemeral identity handles; TypeIO writes them as null.
     Bullet(crate::entities::entity_pool::EntityHandle),
     Team(TeamId),
-    Block(crate::ctype::ContentRef),
-    /// Non-Block content retains its current numeric representation.
+    Block(ContentRef),
+    /// Data patches may reuse an Item/Liquid ID while a variable still owns
+    /// the previous object. Both equality operators use ContentRef identity.
+    Resource(ContentRef),
+    /// Remaining non-Block, non-resource content.
     Content {
         kind: u8,
         id: ContentId,
@@ -38,6 +47,7 @@ impl PartialEq for LogicData {
         }
         match (&self.0, &other.0) {
             (Object::Integer(a), Object::Integer(b)) => a == b,
+            (Object::Character(a), Object::Character(b)) => a == b,
             (Object::Long(a), Object::Long(b)) => a == b,
             (Object::Float(a), Object::Float(b)) => {
                 (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits()
@@ -61,12 +71,62 @@ impl PartialEq for LogicData {
 }
 
 impl LogicObject {
+    /// Bind mapped IDs at the loader, sensor or TypeIO boundary, before a
+    /// subsequent map can publish a different object in the same slot.
+    pub(crate) fn from_content(
+        kind: ContentType,
+        id: ContentId,
+        items: &[Item],
+        liquids: &[Liquid],
+    ) -> Self {
+        match kind {
+            ContentType::Item => Self::Resource(items[id as usize].reference()),
+            ContentType::Liquid => Self::Resource(liquids[id as usize].reference()),
+            _ => Self::Content { kind: kind as u8, id },
+        }
+    }
+
+    /// An ordinal-only gameplay store can be addressed only by its actual
+    /// member. Retired objects are still printable, comparable and senseable.
+    pub(crate) fn current_content_key(&self, world: &World) -> Option<ContentKey> {
+        match self {
+            Self::Resource(reference) => {
+                let key = reference.key();
+                let index = key.id as usize;
+                let identity = match key.content_type {
+                    ContentType::Item => world.items.get(index)?.object_id(),
+                    ContentType::Liquid => world.liquids.get(index)?.object_id(),
+                    _ => unreachable!(),
+                };
+                (identity == reference.object_id()).then_some(key)
+            }
+            Self::Content { kind, id } => Some(ContentKey {
+                content_type: ContentType::ALL[*kind as usize],
+                id: *id,
+            }),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn current_item(&self, world: &World) -> Option<ContentId> {
+        let key = self.current_content_key(world)?;
+        (key.content_type == ContentType::Item).then_some(key.id)
+    }
+
+    pub fn resource_name<'a>(world: &'a World, reference: &ContentRef) -> &'a str {
+        match reference.key().content_type {
+            ContentType::Item => &world.resolve_item(reference).name,
+            ContentType::Liquid => &world.resolve_liquid(reference).name,
+            _ => unreachable!(),
+        }
+    }
+
     /// Only UnlockableContent implements both the logic-image and printchar
     /// contracts. Unit commands and stances are MappableContent, not icons.
     pub(crate) fn unlockable_key(&self) -> Option<crate::ctype::ContentKey> {
-        use crate::ctype::{ContentKey, ContentType};
         let (content_type, id) = match self {
             Self::Block(block) => (ContentType::Block, block.id()),
+            Self::Resource(reference) => return Some(reference.key()),
             Self::Content { kind, id } => (ContentType::ALL[*kind as usize], *id),
             _ => return None,
         };

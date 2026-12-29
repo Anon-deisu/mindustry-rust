@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/BaseTurret.java
 use crate::{
+    arc::math::Mathf,
     entities::target_priority,
     type_::Liquid,
     world::{
@@ -147,13 +148,12 @@ impl BaseTurret {
         }
         self.check_init_coolant(block);
         if !self.disable_overlap_check {
-            block.place_overlap_range = block
-                .place_overlap_range
-                .max(self.range + self.place_overlap_margin);
+            block.place_overlap_range =
+                Mathf::max(block.place_overlap_range, self.range + self.place_overlap_margin);
         }
         block.fog_radius = block
             .fog_radius
-            .max((self.range / 8.0 * self.fog_radius_multiplier + 0.5).floor() as i32);
+            .max(Mathf::round(self.range / 8.0 * self.fog_radius_multiplier));
     }
     /// Source checkInitCoolant; also called before reinitializeConsumers.
     pub fn check_init_coolant(&self, block: &mut crate::world::Block) {

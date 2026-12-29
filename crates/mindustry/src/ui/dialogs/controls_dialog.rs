@@ -162,7 +162,7 @@ struct Row {
 pub struct ControlsDialog {
     pub shown: bool,
     pub search: String,
-    frame: DialogFrame,
+    pub(super) frame: DialogFrame,
     scene: Bounds,
     dialog: BaseDialogLayout,
     fade: DialogFade,

@@ -26,6 +26,8 @@ pub enum Object<B = ContentRef> {
     Float(f32),
     String(String),
     StringUtf16(Vec<u16>),
+    /// Java Character is accepted by local LogicBlock.configured only.
+    Character(u16),
     Block(B),
     Content(ContentType, ContentId),
     IntSeq(Vec<i32>),
@@ -74,6 +76,7 @@ impl<B> Object<B> {
             Self::Float(value) => Object::Float(value),
             Self::String(value) => Object::String(value),
             Self::StringUtf16(value) => Object::StringUtf16(value),
+            Self::Character(value) => Object::Character(value),
             Self::Block(value) => bind(value).map_or(Object::Null, Object::Block),
             Self::Content(kind, id) => Object::Content(kind, id),
             Self::IntSeq(value) => Object::IntSeq(value),
@@ -420,6 +423,10 @@ pub fn write_object<W: Write>(
             output.write_u8(4)?;
             write_string_utf16(output, Some(value))
         }
+        Object::Character(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Unknown object type: class java.lang.Character",
+        )),
         Object::Content(kind, id) => {
             output.write_u8(5)?;
             write_content(output, *kind, *id)

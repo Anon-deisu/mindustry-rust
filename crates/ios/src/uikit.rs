@@ -56,6 +56,7 @@ unsafe extern "C" {
     fn mi_machine() -> *const c_char;
     fn mi_native_scale() -> f32;
     fn mi_username() -> *const c_char;
+    fn mi_ios_version() -> i32;
     fn mi_system_locale() -> *const c_char;
     fn mi_directory(index: i32) -> *const c_char;
     fn mi_open_browser(multiple: bool, cancel_title: *const c_char);
@@ -143,6 +144,10 @@ impl UIKitHost {
             .to_str()
             .unwrap()
             .to_owned()
+    }
+
+    pub fn ios_version(&self) -> i32 {
+        unsafe { mi_ios_version() }
     }
 
     pub fn system_locale(&self) -> String {

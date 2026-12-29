@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/world/blocks/environment/TallBlock.java
-use super::{tree_block::shadow_name, wobble_prop::variant_region};
+use super::wobble_prop::variant_region;
 use crate::{
     arc::{graphics::Color, math::Mathf},
     graphics::{
@@ -45,7 +45,7 @@ impl TallBlock {
         draw.color = Color::new(0.0, 0.0, 0.0, self.shadow_alpha);
         sprite(
             draw,
-            &regions.region(&shadow_name(block, tile)),
+            &block.shadow_region(tile.pos() as i64, regions),
             tile.worldx() + self.shadow_offset,
             tile.worldy() + self.shadow_offset,
             rotation,

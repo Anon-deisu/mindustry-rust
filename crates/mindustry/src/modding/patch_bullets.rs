@@ -120,6 +120,11 @@ fn read_fields(
     combat: &mut CombatWorld,
     warnings: &mut Vec<String>,
 ) -> Result<(), String> {
+    enum BulletField {
+        Required,
+        Optional,
+        Array,
+    }
     for (name, value) in fields {
         if name == "type" || name == "research" {
             continue;
@@ -132,25 +137,32 @@ fn read_fields(
         // Constructing a child can relocate the bullet table. Release the
         // field borrow and reacquire it by the original registration ID.
         let name = name.replace(' ', "_");
-        let field = match field_at(&mut combat.bullet_types[id as usize], &name, registry) {
+        let kind = match field_at(&mut combat.bullet_types[id as usize], &name, registry) {
             Err(error) if error.starts_with("Unknown ") => {
                 warnings.push(error);
                 continue;
             }
-            result => result?,
+            Err(error) => return Err(error),
+            Ok(Field::Content(_, ContentType::Bullet)) => BulletField::Required,
+            Ok(Field::OptionalContent(_, ContentType::Bullet)) => BulletField::Optional,
+            Ok(Field::ContentVec(_, ContentType::Bullet)) => BulletField::Array,
+            Ok(field) => {
+                assign_declared(field, value, registry, warnings)?;
+                continue;
+            }
         };
-        let content = match field {
-            Field::Content(_, ContentType::Bullet) => {
+        let content = match kind {
+            BulletField::Required => {
                 Stored::Content(bullet_value(value, registry, bullets, combat, warnings)?)
             }
-            Field::OptionalContent(_, ContentType::Bullet) => {
+            BulletField::Optional => {
                 Stored::OptionalContent(if matches!(value, Jval::Null) {
                     None
                 } else {
                     Some(bullet_value(value, registry, bullets, combat, warnings)?)
                 })
             }
-            Field::ContentVec(_, ContentType::Bullet) => {
+            BulletField::Array => {
                 let Jval::Array(values) = value else {
                     return Err(format!("BulletType.{name} requires an array"));
                 };
@@ -160,10 +172,6 @@ fn read_fields(
                         .map(|child| bullet_value(child, registry, bullets, combat, warnings))
                         .collect::<Result<_, _>>()?,
                 )
-            }
-            field => {
-                assign_declared(field, value, registry, warnings)?;
-                continue;
             }
         };
         field_at(&mut combat.bullet_types[id as usize], &name, registry)?

@@ -1,11 +1,14 @@
 // Source: core/src/mindustry/audio/SoundControl.java
 // Source: core/src/mindustry/core/Control.java (WaveEvent)
-use super::{MusicId, SoundBackend, SoundId};
+use super::{ClientAudio, MusicId, SoundBackend, SoundId};
 use crate::{
     arc::{events::EventListener, math::Mathf},
-    core::simulation_events::{SimulationEventBus, SimulationEvents},
-    entities::{combat_world::CombatEvent, simulation_timers::SimulationTask},
-    game::{GameState, event_type::WaveEvent},
+    core::{
+        World, runtime_context::UnitFrameContext,
+        simulation_events::{SimulationEventBus, SimulationEvents},
+    },
+    entities::{PlayerWorld, UnitWorld, simulation_timers::SimulationTask},
+    game::{GameState, event_type::{ResetEvent, WaveEvent}},
 };
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use std::sync::{
@@ -61,13 +64,26 @@ impl<'a> MusicSelection<'a> {
         player: Option<crate::EntityId>,
         music_volume_percent: i32,
     ) -> Self {
+        Self::from_parts(
+            &mut logic.state, &logic.world, &logic.units, &logic.players, player, music_volume_percent,
+        )
+    }
+
+    fn from_parts(
+        state: &'a mut GameState,
+        world: &World,
+        units: &UnitWorld,
+        players: &PlayerWorld,
+        player: Option<crate::EntityId>,
+        music_volume_percent: i32,
+    ) -> Self {
         let core_health_fraction = player
-            .and_then(|id| logic.players.player(id).core(&logic.state, &logic.world, &logic.units))
+            .and_then(|id| players.player(id).core(state, world, units))
             .map(|core| core.healthf());
         Self {
             core_health_fraction,
-            volume: Self::volume(&logic.state, music_volume_percent),
-            state: &mut logic.state,
+            volume: Self::volume(state, music_volume_percent),
+            state,
         }
     }
 
@@ -127,19 +143,60 @@ impl SoundData {
 
 /// Runs on the same Time queue as the spawned groups. Reset clears queued
 /// callbacks, and a loaded map's tick value never shifts their deadlines.
-#[derive(Clone, Debug, Default)]
-pub struct WaveMusicTask(Rc<RefCell<Vec<bool>>>);
+#[derive(Clone)]
+pub struct WaveMusicTask(Rc<ClientAudio>);
 
 impl WaveMusicTask {
-    pub(crate) fn run(&self, state: &mut GameState) {
-        if state.rules.disable_music {
+    pub(crate) fn run(
+        &self,
+        world: &World,
+        units: &UnitWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        if frame.state.rules.disable_music {
             return;
         }
-        let wave = state.wave.wrapping_sub(2);
-        let boss = state.rules.spawns.iter_mut().any(|group| {
+        let wave = frame.state.wave.wrapping_sub(2);
+        let boss = frame.state.rules.spawns.iter_mut().any(|group| {
             group.get_spawned(wave) > 0 && group.effect == Some(crate::content::StatusEffects::BOSS)
         });
-        self.0.borrow_mut().push(boss);
+        let mut control = self.0.control.borrow_mut();
+        let planet = frame.state.get_planet() as usize;
+        control.sync_planet(planet, &frame.services.planets[planet]);
+        let mut selection = MusicSelection::from_parts(
+            frame.state, world, units, frame.players, frame.services.local_player_id,
+            frame.services.settings.get_int("musicvol"),
+        );
+        control.on_wave_music(&mut *self.0.device.borrow_mut(), boss, &mut selection);
+    }
+}
+
+impl ClientAudio {
+    pub fn register_events(self: &Rc<Self>, events: &SimulationEventBus) {
+        let client = self.clone();
+        events.on(&EventListener::<SimulationEvents, WaveEvent>::new(
+            move |_, context, _| {
+                context.world.timers.run(
+                    Mathf::random_range(8.0, 15.0) * 60.0,
+                    SimulationTask::WaveMusic(WaveMusicTask(client.clone())),
+                );
+                let mut device = client.device.borrow_mut();
+                let wave = device.generated_sound("waveSpawn").unwrap();
+                let volume = device.audio_settings().sfx_volume;
+                let bus = device.sound_bus(wave);
+                device.play_sound_on_bus(wave, volume, 1.0, 0.0, false, true, bus);
+                Ok(())
+            },
+        ));
+        let client = self.clone();
+        events.on(&EventListener::<SimulationEvents, ResetEvent>::new(
+            move |_, _, _| {
+                let mut device = client.device.borrow_mut();
+                client.control.borrow_mut().reset(&mut *device, crate::arc::util::Time::millis());
+                device.reset_ambient();
+                Ok(())
+            },
+        ));
     }
 }
 
@@ -162,7 +219,6 @@ pub struct SoundControl {
     was_playing: bool,
     last_filter_tick: f32,
     pub sounds: BTreeMap<SoundId, SoundData>,
-    wave_music: WaveMusicTask,
     planet_music: Vec<PlanetMusic>,
 }
 
@@ -186,7 +242,6 @@ impl Default for SoundControl {
             was_playing: false,
             last_filter_tick: 0.0,
             sounds: BTreeMap::new(),
-            wave_music: WaveMusicTask::default(),
             planet_music: Vec::new(),
         }
     }
@@ -232,7 +287,6 @@ impl SoundControl {
 
     pub fn reset(&mut self, audio: &mut (impl MusicBackend + ?Sized), now_millis: i64) {
         self.last_played = now_millis;
-        self.wave_music.0.borrow_mut().clear();
         audio.sound_bus_stop();
         audio.sound_bus_play();
     }
@@ -276,10 +330,6 @@ impl SoundControl {
         audio: &mut (impl MusicBackend + MusicAssets + SoundBackend),
         frame: &mut MusicFrame<'_>,
     ) {
-        let due = self.wave_music.0.take();
-        for boss in due {
-            self.on_wave_music(audio, boss, &mut frame.selection);
-        }
         if self.current.is_some_and(|id| !audio.music_is_playing(id)) {
             self.current = None;
             self.fade = 0.0;
@@ -436,26 +486,6 @@ impl SoundControl {
         } else if audio.random_chance(self.music_wave_chance as f64) {
             self.play_random(audio, selection);
         }
-    }
-
-    pub fn register_wave_events(&self, events: &SimulationEventBus) {
-        let wave_music = self.wave_music.clone();
-        events.on(&EventListener::<SimulationEvents, WaveEvent>::new(
-            move |_, context, _| {
-                context.world.timers.run(
-                    Mathf::random_range(8.0, 15.0) * 60.0,
-                    SimulationTask::WaveMusic(wave_music.clone()),
-                );
-                let combat = &mut context.combat.as_mut().unwrap().combat;
-                combat.events.push(CombatEvent::SoundGlobal {
-                    name: "waveSpawn".into(),
-                    pitch: 1.0,
-                    volume: 1.0,
-                    pan: 0.0,
-                });
-                Ok(())
-            },
-        ));
     }
 
     pub(crate) fn random_except(

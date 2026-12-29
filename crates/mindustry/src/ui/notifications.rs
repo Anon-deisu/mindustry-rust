@@ -1,4 +1,4 @@
-// Source: core/src/mindustry/core/UI.java (showErrorMessage, showException, showInfo, showInfoFade, showText, showSmall)
+// Source: core/src/mindustry/core/UI.java (showErrorMessage, showException, showInfo, showStartupInfo, showInfoText, showInfoFade, showText, showSmall)
 use super::{
     Bundle, Styles, UiInput,
     dialogs::{base_dialog::DialogFade, load_dialog::MissingAssets},
@@ -7,44 +7,124 @@ use super::{
     menu_builder::MenuAssetSource,
 };
 use crate::{
-    arc::{graphics::Color, scene::ui::scroll_pane::ScrollPane},
+    arc::{graphics::Color, math::Interp, scene::ui::scroll_pane::ScrollPane},
     graphics::{
         Pal,
         draw::{DrawList, FontKind, align},
     },
 };
+use std::{cell::RefCell, rc::Rc};
 
-pub struct InfoFade {
-    pub text: String,
-    pub duration: f32,
+// Arc Element.actions uses SequenceAction: each act runs exactly one of
+// delay, fadeOut or remove. Excess delay time never advances the next action.
+pub(super) struct NoticeActions {
     pub elapsed: f32,
-    margin_top: f32,
+    pub alpha: f32,
+    duration: f32,
+    step: NoticeStep,
 }
-impl InfoFade {
-    pub(super) fn new(text: impl Into<String>, duration: f32, margin_top: f32) -> Self {
+
+enum NoticeStep {
+    Delay { fade: Option<f32> },
+    Fade(Interp),
+    Remove,
+}
+
+impl NoticeActions {
+    pub fn delay(duration: f32, fade: Option<f32>) -> Self {
         Self {
-            text: text.into(),
-            duration,
             elapsed: 0.0,
-            margin_top,
+            alpha: 1.0,
+            duration,
+            step: NoticeStep::Delay { fade },
         }
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, scene: Bounds, scale: f32) {
-        let p = (self.elapsed / self.duration).clamp(0.0, 1.0);
-        list.color = alpha(WHITE, 1.0 - crate::arc::math::Interp::FADE.apply(p));
-        list.text(
-            bundle.resolve(&self.text),
-            [
-                scene.x + scene.width / 2.0,
-                scene.y + scene.height - self.margin_top - 10.0 * scale,
-            ],
-            scale,
-            0.0,
-            align::CENTER | align::TOP,
-            FontKind::Outline,
-        );
-        list.reset();
+    pub fn fade(duration: f32, interp: Interp) -> Self {
+        Self {
+            elapsed: 0.0,
+            alpha: 1.0,
+            duration,
+            step: NoticeStep::Fade(interp),
+        }
     }
+    pub fn act(&mut self, delta: f32) -> bool {
+        match self.step {
+            NoticeStep::Delay { fade } => {
+                if self.elapsed < self.duration {
+                    self.elapsed += delta;
+                    if self.elapsed < self.duration {
+                        return true;
+                    }
+                }
+                if let Some(seconds) = fade {
+                    *self = Self::fade(seconds, Interp::FADE);
+                } else {
+                    self.step = NoticeStep::Remove;
+                }
+            }
+            NoticeStep::Fade(interp) => {
+                self.elapsed += delta;
+                if self.elapsed >= self.duration {
+                    self.alpha = 0.0;
+                    self.step = NoticeStep::Remove;
+                } else {
+                    self.alpha = 1.0 - interp.apply(self.elapsed / self.duration);
+                }
+            }
+            NoticeStep::Remove => return false,
+        }
+        true
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct InfoFades(Rc<RefCell<Vec<InfoFade>>>);
+
+impl InfoFades {
+    pub(crate) fn show(&self, text: impl Into<String>, duration: f32, margin_top: f32) {
+        self.0.borrow_mut().push(InfoFade {
+            text: text.into(),
+            actions: NoticeActions::fade(duration, Interp::FADE),
+            margin_top,
+        });
+    }
+    pub(super) fn update(&self, delta: f32) {
+        self.0.borrow_mut().retain_mut(|info| info.actions.act(delta));
+    }
+    pub(super) fn draw(
+        &self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        metrics: &impl TextMetrics,
+        scene: Bounds,
+        scale: f32,
+    ) {
+        for info in self.0.borrow().iter() {
+            let text = bundle.resolve(&info.text);
+            let width = metrics.width(text, FontKind::Outline, scale);
+            let height = metrics.wrapped_height(text, FontKind::Outline, scale, f32::INFINITY);
+            list.color = alpha(WHITE, info.actions.alpha);
+            // Table.top centers the label; its individual lines remain left aligned.
+            list.text(
+                text,
+                [
+                    scene.x + (scene.width - width) / 2.0,
+                    scene.y + scene.height - info.margin_top - 10.0 * scale - height / 2.0,
+                ],
+                scale,
+                0.0,
+                align::LEFT,
+                FontKind::Outline,
+            );
+            list.reset();
+        }
+    }
+}
+
+struct InfoFade {
+    text: String,
+    actions: NoticeActions,
+    margin_top: f32,
 }
 
 // Source: core/src/mindustry/ui/fragments/FadeInFragment.java
@@ -70,6 +150,7 @@ impl FadeInFragment {
 
 pub(super) enum MessageKind {
     Info,
+    InfoText(String),
     MissingAssets(MissingAssets),
     SerpuloRework,
     Small(String),
@@ -132,8 +213,11 @@ enum Button {
     Details,
 }
 
+#[derive(Clone, Default)]
+pub struct MessageDialogs(Rc<RefCell<MessageDialogState>>);
+
 #[derive(Default)]
-pub struct MessageDialogs {
+struct MessageDialogState {
     dialogs: Vec<Message>,
     pointer: [f32; 2],
     pressed: Option<Button>,
@@ -141,16 +225,32 @@ pub struct MessageDialogs {
 
 impl MessageDialogs {
     pub fn shown(&self) -> bool {
-        !self.dialogs.is_empty()
+        !self.0.borrow().dialogs.is_empty()
     }
-    pub(super) fn show(&mut self, text: String, kind: MessageKind) {
-        self.pressed = None;
-        self.dialogs.push(Message {
+    pub(super) fn show(&self, text: String, kind: MessageKind) {
+        let mut state = self.0.borrow_mut();
+        state.pressed = None;
+        state.dialogs.push(Message {
             kind,
             text,
             ok: Bounds::default(),
             fade: DialogFade::Queued,
         });
+    }
+    pub(crate) fn show_error_message(&self, text: String) {
+        self.show(text, MessageKind::Error);
+    }
+    pub(crate) fn show_info(&self, text: String) {
+        self.show(text, MessageKind::Info);
+    }
+    pub(crate) fn show_info_text(&self, title: String, text: String) {
+        self.show(text, MessageKind::InfoText(title));
+    }
+    pub(crate) fn show_small(&self, title: String, text: String) {
+        self.show(text, MessageKind::Small(title));
+    }
+    pub(crate) fn show_text(&self, title: String, text: String, align: i32) {
+        self.show(text, MessageKind::Text { title, align });
     }
     pub fn show_serpulo_rework(&mut self) {
         self.show("@campaign.rework.serpulo".into(), MessageKind::SerpuloRework);
@@ -176,7 +276,7 @@ impl MessageDialogs {
         );
     }
     pub(super) fn update(&mut self, delta_seconds: f32) {
-        self.dialogs.retain_mut(|dialog| {
+        self.0.borrow_mut().dialogs.retain_mut(|dialog| {
             match &mut dialog.kind {
                 MessageKind::MissingAssets(assets) => assets.update(delta_seconds),
                 MessageKind::Exception(details) => details.update(delta_seconds),
@@ -187,28 +287,29 @@ impl MessageDialogs {
         });
     }
     pub(super) fn input(&mut self, input: UiInput, scroll_x: f32) {
-        let dialog = self.dialogs.last_mut().unwrap();
+        let state = &mut *self.0.borrow_mut();
+        let dialog = state.dialogs.last_mut().unwrap();
         if !dialog.fade.active() {
             return;
         }
-        let [x, y] = self.pointer;
+        let [x, y] = state.pointer;
         match &mut dialog.kind {
-            MessageKind::MissingAssets(assets) => assets.input(&input, self.pointer, scroll_x),
-            MessageKind::Exception(details) => details.input(&input, self.pointer, scroll_x),
+            MessageKind::MissingAssets(assets) => assets.input(&input, state.pointer, scroll_x),
+            MessageKind::Exception(details) => details.input(&input, state.pointer, scroll_x),
             _ => {}
         }
         match input {
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
+            UiInput::PointerMoved { x, y } => state.pointer = [x, y],
             UiInput::KeyEscape
                 if !matches!(dialog.kind, MessageKind::SerpuloRework | MessageKind::MissingAssets(_)) =>
             {
                 dialog.fade.hide()
             }
             UiInput::KeyEnter if matches!(dialog.kind, MessageKind::Info) => dialog.fade.hide(),
-            UiInput::PointerDown => self.pressed = dialog.hit(x, y),
+            UiInput::PointerDown => state.pressed = dialog.hit(x, y),
             UiInput::PointerUp => {
                 let hit = dialog.hit(x, y);
-                if self.pressed.take() == hit {
+                if state.pressed.take() == hit {
                     match hit {
                         Some(Button::Ok) => dialog.fade.hide(),
                         Some(Button::Details) => {
@@ -244,8 +345,9 @@ impl MessageDialogs {
             height - platform.margin_top - platform.margin_bottom,
         );
         let style = styles.get("defaultDialog");
-        let count = self.dialogs.len();
-        for (index, dialog) in self.dialogs.iter_mut().enumerate() {
+        let state = &mut *self.0.borrow_mut();
+        let count = state.dialogs.len();
+        for (index, dialog) in state.dialogs.iter_mut().enumerate() {
             let start = list.commands.len();
             style
                 .drawable("stageBackground")
@@ -341,12 +443,12 @@ impl MessageDialogs {
                 }
             }
             let hovered = (index + 1 == count)
-                .then(|| dialog.hit(self.pointer[0], self.pointer[1]))
+                .then(|| dialog.hit(state.pointer[0], state.pointer[1]))
                 .flatten();
             let mut draw_button =
                 |id: Button, bounds: Bounds, label: &str, style: &str, checked: bool| {
                     list.cursor_hit(bounds.rect(), super::fonts::Cursor::Hand);
-                    let state = if hovered == Some(id) && self.pressed == Some(id) {
+                    let drawable = if hovered == Some(id) && state.pressed == Some(id) {
                         "down"
                     } else if checked {
                         "checked"
@@ -357,7 +459,7 @@ impl MessageDialogs {
                     };
                     styles
                         .get(style)
-                        .drawable(state)
+                        .drawable(drawable)
                         .unwrap()
                         .draw(list, bounds, scale, 1.0);
                     list.color = WHITE;
@@ -427,6 +529,7 @@ fn draw_message(
     let font = FontKind::Default;
     let (title, width, margin, separator, alignment) = match kind {
         MessageKind::Info => ("", 400.0 * s, 15.0, 0.0, align::CENTER),
+        MessageKind::InfoText(title) => (bundle.resolve(title), 400.0 * s, 15.0, 0.0, align::LEFT),
         MessageKind::Small(title) => (
             bundle.resolve(title),
             metrics.width(text, font, s),

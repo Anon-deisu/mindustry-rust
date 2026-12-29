@@ -421,8 +421,7 @@ impl UnitRenderer {
         draw.mix = Color::CLEAR;
     }
     /// Original Weapon.draw followed immediately by its subclass override.
-    /// The temporary ownership move is restored; healing lastEnd/offset remains
-    /// in the one canonical mount, never in a detached clone.
+    /// Healing lastEnd/offset remains in the canonical mount.
     pub fn draw_weapons(
         unit: &mut Unit,
         def: &UnitType,
@@ -437,10 +436,7 @@ impl UnitRenderer {
         draw: &mut DrawList,
         lod: &super::Lod,
     ) {
-        use crate::{
-            entities::units::weapon_mount::WeaponTargetRef,
-            type_::{weapon::WeaponBehavior, weapons::repair_beam_weapon::HealBeamTarget},
-        };
+        use crate::type_::weapon::WeaponBehavior;
         Self::apply_color(unit, def, draw);
         for handle in &unit.mounts {
             let mount = &mut *handle.borrow_mut();
@@ -451,43 +447,7 @@ impl UnitRenderer {
                 | WeaponBehavior::PointDefense(_)
                 | WeaponBehavior::PointDefenseBullet(_) => {}
                 WeaponBehavior::RepairBeam(repair) => {
-                    let target = if unit.can_shoot() && !weapon.controllable {
-                        mount.target.as_ref().and_then(|target| match target {
-                            WeaponTargetRef::Unit(reference) => {
-                                let target = units.resolve_ref(world, reference, Some(unit));
-                                Some(HealBeamTarget {
-                                    id: target.id,
-                                    x: target.x,
-                                    y: target.y,
-                                    hit_size: target.hit_size,
-                                    rotation: target.rotation,
-                                })
-                            }
-                            WeaponTargetRef::Building(reference) => {
-                                let target = world.resolve_building_ref_with_detached(
-                                    units,
-                                    reference,
-                                    &[],
-                                    &[unit],
-                                    &[],
-                                );
-                                Some(HealBeamTarget {
-                                    id: target.id,
-                                    x: target.x,
-                                    y: target.y,
-                                    hit_size: world
-                                        .resolve_block(&world.resolve_tile(target.tile_ref()).block)
-                                        .size as f32
-                                        * 8.0,
-                                    rotation: 0.0,
-                                })
-                            }
-                            WeaponTargetRef::Bullet(_) | WeaponTargetRef::Position { .. } => None,
-                        })
-                    } else {
-                        None
-                    };
-                    repair.draw(weapon, unit, mount, target, time, regions, draw, lod);
+                    repair.draw(weapon, unit, mount, world, units, time, draw, lod);
                 }
                 WeaponBehavior::Mine(mine) => mine.draw(
                     weapon,
@@ -896,13 +856,16 @@ impl UnitRenderer {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        let name = format!("{}-outline", weapon.name);
-        if !regions.has_region(&name) {
+        let outline = weapon
+            .outline_region
+            .as_ref()
+            .expect("Weapon regions loaded before rendering");
+        if !regions.is_found(outline) {
             return;
         }
         let [x, y, rotation] = weapon_transform(unit, weapon, mount);
         draw.scale[0] = if weapon.flip_sprite { -1.0 } else { 1.0 };
-        sprite(draw, regions, &name, x, y, rotation);
+        region(draw, outline, x, y, rotation);
         draw.scale[0] = 1.0;
     }
     pub fn draw_weapon(
@@ -942,23 +905,33 @@ impl UnitRenderer {
         let previous = draw.scale[0];
         draw.scale[0] *= if weapon.flip_sprite { -1.0 } else { 1.0 };
         Self::apply_color(unit, def, draw);
-        if regions.has_region(&weapon.name) {
-            sprite(draw, regions, &weapon.name, x, y, rotation);
+        let body = weapon
+            .region
+            .as_ref()
+            .expect("Weapon regions loaded before rendering");
+        if regions.is_found(body) {
+            region(draw, body, x, y, rotation);
         }
-        let cell = format!("{}-cell", weapon.name);
-        if regions.has_region(&cell) {
+        let cell = weapon
+            .cell_region
+            .as_ref()
+            .expect("Weapon regions loaded before rendering");
+        if regions.is_found(cell) {
             draw.color = Self::cell_color(unit, time);
-            sprite(draw, regions, &cell, x, y, rotation);
+            region(draw, cell, x, y, rotation);
             draw.color = Color::WHITE;
         }
-        let heat = format!("{}-heat", weapon.name);
-        if regions.has_region(&heat) && mount.heat > 0.0 {
+        let heat = weapon
+            .heat_region
+            .as_ref()
+            .expect("Weapon regions loaded before rendering");
+        if regions.is_found(heat) && mount.heat > 0.0 {
             draw.color = Color {
                 a: mount.heat,
                 ..weapon.heat_color
             };
             draw.blend = BlendMode::Additive;
-            sprite(draw, regions, &heat, x, y, rotation);
+            region(draw, heat, x, y, rotation);
             draw.blend = BlendMode::Normal;
             draw.color = Color::WHITE;
         }
@@ -1134,25 +1107,6 @@ fn weapon_transform(unit: &Unit, weapon: &Weapon, mount: &WeaponMount) -> [f32; 
         wr,
     ]
 }
-fn sprite(
-    draw: &mut DrawList,
-    regions: &impl RegionSource,
-    name: &str,
-    x: f32,
-    y: f32,
-    rotation: f32,
-) {
-    let region = regions.region(name);
-    draw.sprite(
-        name,
-        x,
-        y,
-        region.width * region.scale,
-        region.height * region.scale,
-        rotation,
-    );
-}
-
 fn region(draw: &mut DrawList, region: &TextureRegion, x: f32, y: f32, rotation: f32) {
     draw.sprite(
         &region.name,
@@ -1216,6 +1170,8 @@ mod tests {
         gun.shadow = 0.0;
         def.weapons.push(gun);
         def.load_regions(&Atlas, false);
+        let def = std::sync::Arc::new(def);
+        logic.units.unit_types.insert(def.id, def.clone());
         let mut unit = Unit::new(1, &def, CRUX);
         unit.added = true;
         unit.x = 32.0;

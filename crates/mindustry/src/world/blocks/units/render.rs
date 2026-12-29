@@ -45,7 +45,7 @@ impl UnitDefinition {
         block: &Block,
         regions: &impl RegionSource,
     ) -> Vec<TextureRegion> {
-        let mut icons = vec![regions.region(&block.name)];
+        let mut icons = vec![block.base_region(regions)];
         match self {
             Self::Block(_) => return base_icons(block, regions),
             Self::Factory(_) => icons.push(self.region(block, "-out", regions)),
@@ -70,13 +70,7 @@ impl UnitDefinition {
         let block = context.block;
         let rotation = context.rotation as f32 * 90.0;
         if !matches!(self, Self::Block(_)) {
-            sprite(
-                draw,
-                &regions.region(&block.name),
-                context.x,
-                context.y,
-                0.0,
-            );
+            sprite(draw, &block.base_region(regions), context.x, context.y, 0.0);
         }
         match self {
             Self::Block(_) => return DrawDefault.draw_plan(context, regions, draw),
@@ -140,7 +134,7 @@ impl UnitDefinition {
             return;
         }
         let (x, y, rotation) = (building.x, building.y, building.rotation as f32 * 90.0);
-        sprite(draw, &regions.region(&block.name), x, y, 0.0);
+        sprite(draw, &block.base_region(regions), x, y, 0.0);
         let draw_payload = match (self, &mut *state) {
             (Self::Factory(config), UnitState::Factory(state)) => {
                 sprite(draw, &self.region(block, "-out", regions), x, y, rotation);

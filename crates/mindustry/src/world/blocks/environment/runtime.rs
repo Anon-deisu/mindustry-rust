@@ -161,7 +161,7 @@ pub struct EnvironmentRuntime {
     pub recache_tiles: std::cell::RefCell<Vec<crate::TilePosition>>,
 }
 impl EnvironmentRuntime {
-    pub fn load(&self, block: &mut Block, regions: &impl RegionSource) {
+    pub fn load(&self, block: &mut Block, regions: &dyn RegionSource) {
         let Some(definition) = self.definitions.get(&block.object_id()) else {
             return;
         };

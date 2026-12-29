@@ -127,15 +127,6 @@ impl super::Application {
         self.ui.editor.editor.end_load();
         loaded?;
         self.ui.editor.editor.resize_renderer(&mut self.logic.world);
-        let added = self
-            .logic
-            .state
-            .data
-            .borrow()
-            .patcher
-            .added_content()
-            .to_vec();
-        self.load_editor_content_regions(&added)?;
         self.ui.editor.rebuild_block_selection();
         self.map_render_dirty = true;
         Ok(())

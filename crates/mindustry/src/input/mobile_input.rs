@@ -435,7 +435,6 @@ impl MobileInput {
             self.last_line_x = World::to_tile(self.cursor_world.x);
             self.last_line_y = World::to_tile(self.cursor_world.y);
             ctx.camera.auto_pan(pointer);
-            self.cursor_world = ctx.camera.world_point(pointer);
         }
         if self.last_block != block && self.mode == PlaceMode::Breaking && block.is_some() {
             self.mode = PlaceMode::Placing;
@@ -445,7 +444,6 @@ impl MobileInput {
             self.line_scale = Mathf::lerp_delta(self.line_scale, 1.0, 0.1, delta);
             if self.detector.touched(0) {
                 ctx.camera.auto_pan(pointer);
-                self.cursor_world = ctx.camera.world_point(pointer);
             }
             let (x, y) = self.tile_position(ctx, self.cursor_world);
             if (self.last_line_x, self.last_line_y) != (x, y) && self.is_placing(ctx.handler) {

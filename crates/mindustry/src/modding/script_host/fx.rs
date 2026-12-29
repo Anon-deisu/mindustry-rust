@@ -1,23 +1,221 @@
 // Source: core/src/mindustry/content/Fx.java
 // Source: core/src/mindustry/entities/Effect.java
+// Source: core/src/mindustry/entities/comp/EffectStateComp.java
+// Source: core/src/mindustry/entities/LegDestroyData.java
+// Source: core/src/mindustry/world/blocks/units/UnitAssembler.java
+// Source: core/src/mindustry/world/blocks/payloads/PayloadMassDriver.java
 // Source: core/src/mindustry/mod/Scripts.java
 //! The script realm and game share the same effect definitions, IDs and live entities.
 use super::{
-    EventObject, GameHost, HostError, HostHandle, HostReference, HostValue, bool_value, number_arg,
-    number_value, renderer,
+    EventObject, GameHost, HostError, HostEventHub, HostHandle, HostReference, HostValue,
+    bool_value, call_global, into_js, number_arg, number_value, renderer, with_runtime,
 };
 use crate::{
     EntityId,
-    arc::{graphics::Color, math::Vec2},
+    arc::{
+        graphics::Color,
+        math::{Rect, Vec2},
+    },
     content::Fx,
     core::logic::effect_parent_with_data,
     ctype::ContentType,
     entities::{
-        effect::{BlockEffectData, EffectData, EffectSpawn, EffectSystem, ItemEffectData},
+        abilities::{AbilityHealthRef, ShieldEffectData},
+        damage_suppression::SuppressionSource,
+        decals::Decals,
+        effect::{
+            BlockEffectData, Effect, EffectContainer, EffectData, EffectSpawn, EffectSystem,
+            ItemEffectData, LegDestroyData, PayloadDepositData, PayloadEffectContent,
+        },
+        entity_pool::EntityHandle,
         units::weapon_mount::WeaponEvent,
     },
+    graphics::{
+        DrawList, TextureRegion, Trail,
+        light_renderer::{LightRenderer, Lighting},
+    },
+    world::blocks::payloads::payload_mass_driver::{PayloadDriverReference, PayloadMassDriverData},
 };
-use std::rc::Rc;
+use boa_engine::{Context, JsResult, JsValue};
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+};
+
+/// The native renderer runs with World and Units borrowed by EffectContainer.
+/// The draw group consumes this call immediately after draw_ref releases those
+/// borrows, before it advances to the next entity.
+#[derive(Default)]
+pub(super) struct ScriptEffects {
+    pending: RefCell<Option<RenderCall>>,
+    released: RefCell<Vec<u64>>,
+}
+
+struct RenderCall {
+    callback: u64,
+    id: EntityId,
+    time: f32,
+    lifetime: f32,
+    rotation: f32,
+    x: f32,
+    y: f32,
+    data: Option<EffectData>,
+}
+
+/// Definitions and delayed/live effect data retain a callback in their own
+/// realm, not a borrowed GameHost, Context or World.
+struct Callback {
+    id: u64,
+    owner: Weak<ScriptEffects>,
+}
+
+impl Callback {
+    fn new(hub: &HostEventHub, id: u64) -> Self {
+        Self {
+            id,
+            owner: Rc::downgrade(&hub.effects),
+        }
+    }
+}
+
+impl Drop for Callback {
+    fn drop(&mut self) {
+        if let Some(owner) = self.owner.upgrade() {
+            owner.released.borrow_mut().push(self.id);
+        }
+    }
+}
+
+fn render_script(e: &mut EffectContainer, _: &mut DrawList, _: &mut LightRenderer, _: &Lighting) {
+    let callback = e.definition_data::<Callback>().unwrap();
+    if let Some(owner) = callback.owner.upgrade() {
+        owner.pending.replace(Some(RenderCall {
+            callback: callback.id,
+            id: e.id,
+            time: e.time,
+            lifetime: e.lifetime,
+            rotation: e.rotation,
+            x: e.x,
+            y: e.y,
+            data: e.data.clone(),
+        }));
+    }
+}
+
+fn is_script_effect(effect: &Effect) -> bool {
+    effect.definition_data.as_ref().is_some_and(|def| {
+        def.is::<Callback>() || def.downcast_ref::<Effect>().is_some_and(is_script_effect)
+    })
+}
+
+impl HostEventHub {
+    pub(in crate::modding) fn has_pending_effect(&self) -> bool {
+        self.effects.pending.borrow().is_some()
+    }
+
+    pub(in crate::modding) fn release_effect_callbacks(
+        &self,
+        context: &mut Context,
+    ) -> JsResult<()> {
+        for id in self.effects.released.take() {
+            call_global(
+                context,
+                "__releaseHostCallback",
+                &[JsValue::from(id as f64)],
+            )?;
+        }
+        Ok(())
+    }
+}
+
+fn region_value(region: &TextureRegion) -> HostValue {
+    HostHandle::new(
+        "arc.graphics.g2d.TextureRegion",
+        format!("graphics:region:{:?}", region.identity),
+    )
+    .retaining(HostReference::Drawing(renderer::DrawObject::Region(
+        region.clone(),
+    )))
+}
+
+fn position_value(position: &Vec2) -> HostValue {
+    EventObject::position(&Rc::new(RefCell::new(*position)))
+}
+
+fn data_handle(class: &str, data: &EffectData) -> HostValue {
+    HostHandle::new(class, format!("fx:data:{class}:{:p}", Rc::as_ptr(data)))
+        .retaining(HostReference::EffectData(data.clone()))
+}
+
+const DRIVER_DATA: &str = "mindustry.world.blocks.payloads.PayloadMassDriver.PayloadMassDriverData";
+const UNIT_PAYLOAD: &str = "mindustry.world.blocks.payloads.UnitPayload";
+const BUILD_PAYLOAD: &str = "mindustry.world.blocks.payloads.BuildPayload";
+
+fn data_field(class: &str, data: &EffectData, name: &str) -> Result<HostValue, HostError> {
+    let unknown = || HostError::new(format!("Unknown {class} field '{name}'"));
+    Ok(if let Some(leg) = data.downcast_ref::<LegDestroyData>() {
+        match name {
+            "a" => position_value(&leg.a),
+            "b" => position_value(&leg.b),
+            "region" => region_value(&leg.region),
+            _ => return Err(unknown()),
+        }
+    } else if let Some(deposit) = data.downcast_ref::<PayloadDepositData>() {
+        match name {
+            "target" => position_value(&deposit.target),
+            "item" => match &deposit.item {
+                PayloadEffectContent::Block(block) => GameHost::block_value(block),
+                PayloadEffectContent::UnitType(unit) => {
+                    GameHost::content(ContentType::Unit, unit.unlockable.mappable.content.id)
+                }
+            },
+            _ => return Err(unknown()),
+        }
+    } else if let Some(driver) = data.downcast_ref::<PayloadMassDriverData>() {
+        match (class, name, &driver.payload) {
+            (UNIT_PAYLOAD, "unit", PayloadDriverReference::Unit(unit)) => {
+                GameHost::unit_value(unit)
+            }
+            (BUILD_PAYLOAD, "build", PayloadDriverReference::Build(build)) => {
+                GameHost::building_value(build)
+            }
+            (DRIVER_DATA, "x", _) => number(driver.x),
+            (DRIVER_DATA, "y", _) => number(driver.y),
+            (DRIVER_DATA, "ox", _) => number(driver.ox),
+            (DRIVER_DATA, "oy", _) => number(driver.oy),
+            (DRIVER_DATA, "payload", PayloadDriverReference::Unit(_)) => {
+                data_handle(UNIT_PAYLOAD, data)
+            }
+            (DRIVER_DATA, "payload", PayloadDriverReference::Build(_)) => {
+                data_handle(BUILD_PAYLOAD, data)
+            }
+            _ => return Err(unknown()),
+        }
+    } else if let Some(rect) = data.downcast_ref::<Rect>() {
+        match name {
+            "x" => number(rect.x),
+            "y" => number(rect.y),
+            "width" => number(rect.width),
+            "height" => number(rect.height),
+            _ => return Err(unknown()),
+        }
+    } else if let Some(ShieldEffectData::ForceField { sides, rotation }) =
+        data.downcast_ref::<ShieldEffectData>()
+    {
+        match name {
+            "sides" => HostValue::Number((*sides).into()),
+            "rotation" => number(*rotation),
+            _ => return Err(unknown()),
+        }
+    } else if let Some(trail) = data.downcast_ref::<RefCell<Trail>>() {
+        match name {
+            "length" => HostValue::Number(trail.borrow().length.into()),
+            _ => return Err(unknown()),
+        }
+    } else {
+        return Err(unknown());
+    })
+}
 
 pub(super) fn effect_value(id: i32) -> HostValue {
     HostHandle::new("mindustry.entities.Effect", format!("fx:definition:{id}"))
@@ -50,7 +248,118 @@ fn number(n: f32) -> HostValue {
 }
 
 impl GameHost<'_> {
+    pub(super) fn effect_data_value(
+        &self,
+        data: Option<&EffectData>,
+    ) -> Result<HostValue, HostError> {
+        let Some(data) = data else {
+            return Ok(HostValue::Null);
+        };
+        Ok(if let Some(callback) = data.downcast_ref::<Callback>() {
+            if !callback
+                .owner
+                .ptr_eq(&Rc::downgrade(&self.event_hub.effects))
+            {
+                return Err(HostError::new(
+                    "Effect data belongs to another script realm",
+                ));
+            }
+            HostValue::EffectValue(callback.id)
+        } else if let Some(value) = data.downcast_ref::<HostValue>() {
+            value.clone()
+        } else if let Some(unit) = data.downcast_ref::<crate::entities::UnitRef>() {
+            Self::unit_value(unit)
+        } else if let Some(building) = data.downcast_ref::<crate::world::BuildingRef>() {
+            Self::building_value(building)
+        } else if let Some(block) = data.downcast_ref::<BlockEffectData>() {
+            Self::block_value(&block.block)
+        } else if let Some(item) = data.downcast_ref::<ItemEffectData>() {
+            self.catalog_value(ContentType::Item, item.item)
+        } else if let Some(unit) = data.downcast_ref::<std::sync::Arc<crate::type_::UnitType>>() {
+            Self::content(ContentType::Unit, unit.unlockable.mappable.content.id)
+        } else if let Some(position) = data.downcast_ref::<Vec2>() {
+            position_value(position)
+        } else if let Some(positions) = data.downcast_ref::<Vec<Vec2>>() {
+            HostValue::Array(positions.iter().map(position_value).collect())
+        } else if let Some(region) = data.downcast_ref::<TextureRegion>() {
+            region_value(region)
+        } else if let Some(value) = data.downcast_ref::<f32>() {
+            number(*value)
+        } else if let Some(value) = data.downcast_ref::<i32>() {
+            HostValue::Number((*value).into())
+        } else if let Some(value) = data.downcast_ref::<crate::logic::LogicObject>() {
+            Self::script_value(Some(value))?
+        } else if let Some(source) = data.downcast_ref::<SuppressionSource>() {
+            match source {
+                SuppressionSource::None => HostValue::Null,
+                SuppressionSource::Position(position) => position_value(position),
+                SuppressionSource::Unit(unit) => Self::unit_value(unit),
+            }
+        } else if let Some(shield) = data.downcast_ref::<ShieldEffectData>() {
+            match shield {
+                ShieldEffectData::Unit(unit)
+                | ShieldEffectData::Target(AbilityHealthRef::Unit(unit)) => Self::unit_value(unit),
+                ShieldEffectData::Target(AbilityHealthRef::Building(building)) => {
+                    Self::building_value(building)
+                }
+                ShieldEffectData::Block(block) => Self::block_value(block),
+                ShieldEffectData::Integer(value) => HostValue::Number((*value).into()),
+                ShieldEffectData::ForceField { .. } => {
+                    data_handle("mindustry.entities.abilities.ForceFieldAbility", data)
+                }
+            }
+        } else if data.is::<LegDestroyData>() {
+            data_handle("mindustry.entities.LegDestroyData", data)
+        } else if data.is::<PayloadDepositData>() {
+            data_handle("mindustry.world.blocks.units.UnitAssembler.YeetData", data)
+        } else if data.is::<PayloadMassDriverData>() {
+            data_handle(DRIVER_DATA, data)
+        } else if data.is::<RefCell<Trail>>() {
+            data_handle("mindustry.graphics.Trail", data)
+        } else if data.is::<Rect>() {
+            data_handle("arc.math.geom.Rect", data)
+        } else {
+            return Err(HostError::new("Unbound native Effect.data type"));
+        })
+    }
+
+    pub(in crate::modding) fn draw_script_effect(
+        &mut self,
+        context: &mut Context,
+        reference: &EntityHandle,
+    ) -> JsResult<()> {
+        let call = self.event_hub.effects.pending.take().unwrap();
+        let color = self.logic.effects.resolve(reference).color.clone();
+        let data = self.effect_data_value(call.data.as_ref())?;
+        let lifetime = with_runtime(self, || {
+            let color = into_js(renderer::color_handle(color), context)?;
+            let data = into_js(data, context)?;
+            call_global(
+                context,
+                "__dispatchEffect",
+                &[
+                    JsValue::from(call.callback as f64),
+                    JsValue::from(call.id),
+                    color,
+                    JsValue::from(call.time as f64),
+                    JsValue::from(call.lifetime as f64),
+                    JsValue::from(call.rotation as f64),
+                    JsValue::from(call.x as f64),
+                    JsValue::from(call.y as f64),
+                    data,
+                ],
+            )?
+            .to_number(context)
+        })?;
+        let state = self.logic.effects.states.get_mut(reference).unwrap();
+        state.timed.lifetime = lifetime as f32;
+        Ok(())
+    }
+
     pub(super) fn fx_field(&self, object: &HostHandle, name: &str) -> Result<HostValue, HostError> {
+        if let Some(HostReference::EffectData(data)) = &object.reference {
+            return data_field(object.class(), data, name);
+        }
         let effects = &self.logic.effects;
         match object.key() {
             "fx:Fx" => {
@@ -69,6 +378,7 @@ impl GameHost<'_> {
         }
         let effect = &effects.definitions[&effect_id(object)?];
         Ok(match name {
+            "__script" => HostValue::Bool(is_script_effect(effect)),
             "id" => HostValue::Number(effect.id.into()),
             "lifetime" => number(effect.lifetime),
             "clip" => number(effect.clip),
@@ -158,10 +468,12 @@ impl GameHost<'_> {
     fn fx_data(
         &self,
         value: &HostValue,
+        script: bool,
     ) -> Result<(Option<EffectData>, Option<EntityId>), HostError> {
         let mut parent = None;
         let data: EffectData = match value {
             HostValue::Null | HostValue::Undefined => return Ok((None, None)),
+            HostValue::Number(_) if script => Rc::new(value.clone()),
             HostValue::Number(value) => Rc::new(*value as f32),
             HostValue::Array(values) if matches!(values.first(), Some(HostValue::Number(_))) => {
                 Rc::new(self.fx_position(value)?)
@@ -183,8 +495,14 @@ impl GameHost<'_> {
                 }
                 Some(HostReference::EventObject(EventObject::Bullet(bullet))) => {
                     parent = Some(bullet.id());
-                    Rc::new(self.fx_position(value)?)
+                    if script {
+                        Rc::new(value.clone())
+                    } else {
+                        Rc::new(self.fx_position(value)?)
+                    }
                 }
+                _ if script => Rc::new(value.clone()),
+                Some(HostReference::EffectData(data)) => data.clone(),
                 Some(
                     HostReference::Player(_)
                     | HostReference::Tile(_)
@@ -214,6 +532,14 @@ impl GameHost<'_> {
 
     fn fx_at(&mut self, id: i32, args: &[HostValue]) -> Result<HostValue, HostError> {
         use HostValue::{Bool, Null, Number, Object};
+        // Root arbitrary JS data for the same lifetime as the actual spawn,
+        // including a delayed add. Clipped and disabled calls release it too.
+        let retained = match args.last() {
+            Some(HostValue::Callback(callback)) => {
+                Some(Rc::new(Callback::new(&self.event_hub, *callback)) as EffectData)
+            }
+            _ => None,
+        };
         let mut color = Color::WHITE;
         let mut rotation = 0.0;
         let mut data = &Null;
@@ -263,7 +589,10 @@ impl GameHost<'_> {
             return Ok(HostValue::Undefined);
         }
         let camera = self.graphics_view()?.0;
-        let (data, parent) = self.fx_data(data)?;
+        let (data, parent) = match retained {
+            Some(data) => (Some(data), None),
+            None => self.fx_data(data, is_script_effect(&self.logic.effects.definitions[&id]))?,
+        };
         let logic = &mut *self.logic;
         logic.effects.create(
             EffectSpawn {
@@ -322,6 +651,18 @@ impl GameHost<'_> {
             }
             "fx:Effect" => {
                 match (name, args) {
+                    ("new", [Number(life), Number(clip), HostValue::Callback(renderer)]) => {
+                        let system = &mut self.logic.effects;
+                        let mut effect = Effect::new(
+                            format!("script:effect:{}", system.definitions.len()),
+                            *life as f32,
+                            *clip as f32,
+                            render_script,
+                        );
+                        effect.definition_data =
+                            Some(Rc::new(Callback::new(&self.event_hub, *renderer)));
+                        return Ok(effect_value(system.register(effect)));
+                    }
                     ("get", [Number(id)]) => {
                         return Ok(self
                             .logic
@@ -329,13 +670,58 @@ impl GameHost<'_> {
                             .get(*id as i32)
                             .map_or(Null, |effect| effect_value(effect.id)));
                     }
+                    ("decal", [region, Number(x), Number(y), Number(rotation), style @ ..]) => {
+                        if self.headless || matches!(region, Null) {
+                            return Ok(Undefined);
+                        }
+                        let Object(HostHandle {
+                            reference:
+                                Some(HostReference::Drawing(renderer::DrawObject::Region(region))),
+                            ..
+                        }) = region
+                        else {
+                            return Err(HostError::new("Expected TextureRegion"));
+                        };
+                        let (lifetime, color) = match style {
+                            [] => (3600.0, crate::graphics::Pal::RUBBLE),
+                            [Number(life), color] => (
+                                *life as f32,
+                                renderer::color(&self.resolve_color_arg(color.clone())?)?,
+                            ),
+                            _ => return Err(HostError::new("Expected decal lifetime and color")),
+                        };
+                        Decals::decal(
+                            &mut self.logic.world,
+                            self.event_hub.atlas().as_ref(),
+                            false,
+                            Some(region.clone()),
+                            *x as f32,
+                            *y as f32,
+                            *rotation as f32,
+                            lifetime,
+                            color,
+                        );
+                    }
+                    ("scorch" | "rubble", [Number(x), Number(y), Number(size)]) => {
+                        if self.headless {
+                            return Ok(Undefined);
+                        }
+                        let atlas = self.event_hub.atlas();
+                        let world = &mut self.logic.world;
+                        let (x, y, size) = (*x as f32, *y as f32, *size as i32);
+                        if name == "scorch" {
+                            Effect::scorch(world, atlas.as_ref(), false, x, y, size);
+                        } else {
+                            Effect::rubble(world, atlas.as_ref(), false, x, y, size);
+                        }
+                    }
                     ("shockwaveDust", [Number(x), Number(y), Number(radius), density @ ..]) => {
                         let density = match density {
                             [] => 1.0,
                             [Number(n)] => *n as f32,
                             _ => return Err(HostError::new("Expected shockwave dust density")),
                         };
-                        crate::entities::effect::Effect::shockwave_dust(
+                        Effect::shockwave_dust(
                             &self.logic.world,
                             *x as f32,
                             *y as f32,

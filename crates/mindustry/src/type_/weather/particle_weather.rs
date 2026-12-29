@@ -79,7 +79,7 @@ impl ParticleWeather {
         weather.kind = WeatherKind::Particle(Self::default());
         weather
     }
-    pub fn load(&mut self, atlas: &impl RegionSource) -> Option<String> {
+    pub fn load(&mut self, atlas: &dyn RegionSource) -> Option<String> {
         self.region = Some(atlas.region(&self.particle_region));
         self.draw_noise
             .then(|| format!("sprites/{}.png", self.noise_path))

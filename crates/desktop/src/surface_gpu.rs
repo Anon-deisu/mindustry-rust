@@ -7,9 +7,9 @@
 use crate::gl_profiler as glow;
 use mindustry::graphics::{
     Layer,
-    cache_layer::{CacheLayer, SurfaceShader},
+    cache_layer::{CacheLayers, CacheShader, CacheShaderSource, SurfaceShader},
 };
-use std::{collections::HashMap, error::Error, path::Path};
+use std::{collections::HashMap, error::Error, path::Path, rc::Rc};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum EffectShader {
@@ -18,61 +18,32 @@ pub(super) enum EffectShader {
     Shield,
 }
 
-struct Pass {
-    program: glow::Program,
-    noise: Option<glow::Texture>,
-    stars: Option<glow::Texture>,
-}
-
 pub(super) struct SurfaceGpu {
     framebuffer: glow::Framebuffer,
     texture: glow::Texture,
     size: [u32; 2],
     vao: glow::VertexArray,
     vertices: glow::Buffer,
-    passes: HashMap<EffectShader, Pass>,
+    floors: HashMap<SurfaceShader, Rc<dyn CacheShader>>,
+    passes: HashMap<EffectShader, glow::Program>,
 }
 
 impl SurfaceGpu {
     pub(super) fn new(
-        gl: &glow::Context,
-        _assets: &Path,
+        gl: &Rc<glow::Context>,
         files: &mindustry::core::FileTree,
     ) -> Result<Self, Box<dyn Error>> {
+        let mut floors = HashMap::new();
+        for (kind, _) in SurfaceShader::BUILTINS {
+            let shader = super::cache_shader_gpu::NativeCacheShader::load(
+                gl,
+                files,
+                CacheShaderSource::Builtin(kind),
+            )?;
+            floors.insert(kind, shader);
+        }
         let vertex = std::fs::read_to_string(files.get("shaders/screenspace.vert"))?;
         let mut passes = HashMap::new();
-        for (kind, name, noise, stars) in [
-            (SurfaceShader::Water, "water", false, false),
-            (SurfaceShader::Mud, "mud", true, false),
-            (SurfaceShader::Cryofluid, "cryofluid", true, false),
-            (SurfaceShader::Tar, "tar", true, false),
-            (SurfaceShader::Slag, "slag", true, false),
-            (SurfaceShader::Arkycite, "arkycite", true, false),
-            (SurfaceShader::Space, "space", false, true),
-        ] {
-            let fragment = std::fs::read_to_string(files.get(&format!("shaders/{name}.frag")))?;
-            let program = crate::planet_gpu::program(gl, &vertex, &fragment, true)?;
-            let noise = noise
-                .then(|| Self::load_texture(gl, files.get("sprites/noise.png"), true, false))
-                .transpose()?;
-            let stars = stars
-                .then(|| Self::load_texture(gl, files.get("sprites/space.png"), true, true))
-                .transpose()?;
-            unsafe {
-                gl.use_program(Some(program));
-                gl.uniform_1_i32(gl.get_uniform_location(program, "u_texture").as_ref(), 0);
-                gl.uniform_1_i32(gl.get_uniform_location(program, "u_noise").as_ref(), 1);
-                gl.uniform_1_i32(gl.get_uniform_location(program, "u_stars").as_ref(), 1);
-            }
-            passes.insert(
-                EffectShader::Floor(kind),
-                Pass {
-                    program,
-                    noise,
-                    stars,
-                },
-            );
-        }
         for (kind, name) in [
             (EffectShader::Shield, "shield"),
             (EffectShader::BuildBeam, "buildbeam"),
@@ -90,7 +61,7 @@ impl SurfaceGpu {
                 gl.use_program(Some(program));
                 gl.uniform_1_i32(gl.get_uniform_location(program, "u_texture").as_ref(), 0);
             }
-            passes.insert(kind, Pass { program, noise: None, stars: None });
+            passes.insert(kind, program);
         }
         unsafe {
             let vao = gl.create_vertex_array()?;
@@ -124,13 +95,19 @@ impl SurfaceGpu {
                 size: [0, 0],
                 vao,
                 vertices,
+                floors,
                 passes,
             })
         }
     }
 
-    pub(super) fn shader_for(&self, layer: Option<i32>, z: f32) -> Option<EffectShader> {
-        if let Some(shader) = layer.and_then(CacheLayer::shader_for_id) {
+    pub(super) fn shader_for(
+        &self,
+        layers: &CacheLayers,
+        layer: Option<i32>,
+        z: f32,
+    ) -> Option<EffectShader> {
+        if let Some(shader) = layer.and_then(|key| layers.layer(key).shader) {
             return Some(EffectShader::Floor(shader));
         }
         // Draw.drawRange enqueues begin and end before the actual commands
@@ -142,10 +119,12 @@ impl SurfaceGpu {
         } else {
             return None;
         };
-        self.passes.contains_key(&EffectShader::Shield).then_some(pass)
+        self.passes
+            .contains_key(&EffectShader::Shield)
+            .then_some(pass)
     }
 
-    fn load_texture(
+    pub(super) fn load_texture(
         gl: &glow::Context,
         path: impl AsRef<Path>,
         repeat: bool,
@@ -237,6 +216,7 @@ impl SurfaceGpu {
     pub(super) fn blit(
         &self,
         gl: &glow::Context,
+        layers: &CacheLayers,
         shader: EffectShader,
         target: Option<glow::Framebuffer>,
         extent: [u32; 2],
@@ -244,7 +224,6 @@ impl SurfaceGpu {
         time: f32,
         ui_scale: f32,
     ) {
-        let pass = &self.passes[&shader];
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, target);
             gl.viewport(0, 0, extent[0] as i32, extent[1] as i32);
@@ -257,41 +236,31 @@ impl SurfaceGpu {
                 glow::ONE,
                 glow::ONE_MINUS_SRC_ALPHA,
             );
-            gl.use_program(Some(pass.program));
             gl.bind_vertex_array(Some(self.vao));
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(self.texture));
-            let uniform = |key| gl.get_uniform_location(pass.program, key);
-            let [x, y, width, height] = camera;
-            let left = x - width / 2.0;
-            let bottom = y - height / 2.0;
             match shader {
+                EffectShader::Floor(kind) => {
+                    let shader = match kind {
+                        SurfaceShader::Custom(_) => &layers.shader_programs[&kind],
+                        _ => &self.floors[&kind],
+                    };
+                    shader.bind();
+                    shader.apply(camera, self.size, time);
+                }
                 EffectShader::BuildBeam | EffectShader::Shield => {
+                    let program = self.passes[&shader];
+                    gl.use_program(Some(program));
+                    let uniform = |key| gl.get_uniform_location(program, key);
+                    let [x, y, width, height] = camera;
+                    let left = x - width / 2.0;
+                    let bottom = y - height / 2.0;
                     gl.uniform_1_f32(uniform("u_dp").as_ref(), ui_scale);
                     gl.uniform_1_f32(uniform("u_time").as_ref(), time / ui_scale);
                     gl.uniform_2_f32(uniform("u_offset").as_ref(), left, bottom);
                     gl.uniform_2_f32(uniform("u_texsize").as_ref(), width, height);
                     gl.uniform_2_f32(uniform("u_invsize").as_ref(), 1.0 / width, 1.0 / height);
                 }
-                EffectShader::Floor(SurfaceShader::Space) => {
-                    gl.uniform_2_f32(uniform("u_campos").as_ref(), x, y);
-                    gl.uniform_2_f32(uniform("u_ccampos").as_ref(), x, y);
-                    gl.uniform_2_f32(
-                        uniform("u_resolution").as_ref(),
-                        self.size[0] as f32,
-                        self.size[1] as f32,
-                    );
-                    gl.uniform_1_f32(uniform("u_time").as_ref(), time);
-                }
-                EffectShader::Floor(_) => {
-                    gl.uniform_2_f32(uniform("u_campos").as_ref(), left, bottom);
-                    gl.uniform_2_f32(uniform("u_resolution").as_ref(), width, height);
-                    gl.uniform_1_f32(uniform("u_time").as_ref(), time);
-                }
-            }
-            if let Some(texture) = pass.noise.or(pass.stars) {
-                gl.active_texture(glow::TEXTURE1);
-                gl.bind_texture(glow::TEXTURE_2D, Some(texture));
             }
             gl.draw_arrays(glow::TRIANGLES, 0, 6);
             gl.active_texture(glow::TEXTURE0);
@@ -304,11 +273,8 @@ impl SurfaceGpu {
             gl.delete_texture(self.texture);
             gl.delete_vertex_array(self.vao);
             gl.delete_buffer(self.vertices);
-            for pass in self.passes.values() {
-                gl.delete_program(pass.program);
-                if let Some(texture) = pass.noise.or(pass.stars) {
-                    gl.delete_texture(texture);
-                }
+            for &program in self.passes.values() {
+                gl.delete_program(program);
             }
         }
     }

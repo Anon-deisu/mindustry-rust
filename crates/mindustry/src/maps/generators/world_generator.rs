@@ -15,21 +15,21 @@ use crate::{
     type_::{ItemSeq, Planet, PlanetGeneratorKind, Sector, SectorId, SectorPreset, Weather},
     world::WorldParams,
 };
-use std::{io, rc::Rc};
+use std::{cell::RefCell, io, rc::Rc};
 
 pub enum PlanetGeneratorRuntime {
-    Serpulo(SerpuloPlanetGenerator),
-    Erekir(ErekirPlanetGenerator),
-    Tantros(TantrosPlanetGenerator),
+    Serpulo(Rc<RefCell<SerpuloPlanetGenerator>>),
+    Erekir(Rc<RefCell<ErekirPlanetGenerator>>),
+    Tantros(Rc<RefCell<TantrosPlanetGenerator>>),
     Asteroid(AsteroidGenerator),
 }
 
 impl PlanetGeneratorRuntime {
     pub fn from_kind(kind: &PlanetGeneratorKind) -> Self {
         match *kind {
-            PlanetGeneratorKind::Serpulo => Self::Serpulo(SerpuloPlanetGenerator::new()),
-            PlanetGeneratorKind::Erekir => Self::Erekir(ErekirPlanetGenerator::new()),
-            PlanetGeneratorKind::Tantros => Self::Tantros(TantrosPlanetGenerator::new()),
+            PlanetGeneratorKind::Serpulo(ref generator) => Self::Serpulo(Rc::clone(generator)),
+            PlanetGeneratorKind::Erekir(ref generator) => Self::Erekir(Rc::clone(generator)),
+            PlanetGeneratorKind::Tantros(ref generator) => Self::Tantros(Rc::clone(generator)),
             PlanetGeneratorKind::Asteroid {
                 base_seed,
                 seed,
@@ -91,12 +91,12 @@ impl PlanetGeneratorRuntime {
 
     pub fn sector_size(&self, sector: &Sector) -> i32 {
         match self {
-            Self::Serpulo(generator) => generator.sector_size(sector),
+            Self::Serpulo(generator) => generator.borrow().sector_size(sector),
             Self::Erekir(generator) => {
-                PlanetGenerator::sector_size_with_scale(sector, generator.get_size_scl())
+                PlanetGenerator::sector_size_with_scale(sector, generator.borrow().get_size_scl())
             }
             Self::Tantros(generator) => {
-                PlanetGenerator::sector_size_with_scale(sector, generator.get_size_scl())
+                PlanetGenerator::sector_size_with_scale(sector, generator.borrow().get_size_scl())
             }
             Self::Asteroid(generator) => generator.get_sector_size(sector),
         }
@@ -135,7 +135,7 @@ impl PlanetGeneratorRuntime {
         sector: &Sector,
         reload_planet_mesh: impl FnMut(ContentId),
     ) {
-        if matches!(kind, PlanetGeneratorKind::Serpulo) {
+        if matches!(kind, PlanetGeneratorKind::Serpulo(_)) {
             SerpuloPlanetGenerator::before_save_write(sector, reload_planet_mesh);
         }
     }
@@ -239,7 +239,7 @@ impl PlanetGeneratorRuntime {
         world: &World,
         units: &UnitWorld,
     ) -> bool {
-        if matches!(kind, PlanetGeneratorKind::Serpulo) {
+        if matches!(kind, PlanetGeneratorKind::Serpulo(_)) {
             SerpuloPlanetGenerator::allow_landing(
                 planet,
                 sector,
@@ -266,7 +266,7 @@ impl PlanetGeneratorRuntime {
         items: impl FnMut(&Sector) -> ItemSeq,
         units: &UnitWorld,
     ) -> Option<SectorId> {
-        if matches!(kind, PlanetGeneratorKind::Serpulo) {
+        if matches!(kind, PlanetGeneratorKind::Serpulo(_)) {
             SerpuloPlanetGenerator::find_launch_candidate(
                 planet,
                 destination,
@@ -304,7 +304,7 @@ impl PlanetGeneratorRuntime {
         output: &mut String,
         bundle: impl FnMut(&str) -> String,
     ) {
-        if matches!(kind, PlanetGeneratorKind::Serpulo) {
+        if matches!(kind, PlanetGeneratorKind::Serpulo(_)) {
             SerpuloPlanetGenerator::get_locked_text(
                 planet,
                 hovered,
@@ -382,7 +382,7 @@ impl PlanetGeneratorRuntime {
         count_ground_spawns: impl Fn(&World, &UnitCombatAccess<'_>, &UnitFrameContext<'_, '_>) -> usize,
     ) -> io::Result<()> {
         match self {
-            Self::Serpulo(generator) => generator.generate(
+            Self::Serpulo(generator) => generator.borrow_mut().generate(
                 world,
                 combat,
                 access,
@@ -400,7 +400,7 @@ impl PlanetGeneratorRuntime {
                 place_launch_loadout,
                 count_ground_spawns,
             ),
-            Self::Erekir(generator) => generator.generate(
+            Self::Erekir(generator) => generator.borrow_mut().generate(
                 world,
                 combat,
                 access,
@@ -411,7 +411,7 @@ impl PlanetGeneratorRuntime {
                 darkness,
                 place_launch_loadout,
             ),
-            Self::Tantros(generator) => generator.generate(
+            Self::Tantros(generator) => generator.borrow_mut().generate(
                 world,
                 combat,
                 access,
@@ -449,7 +449,7 @@ impl PlanetGeneratorRuntime {
         count_ground_spawns: impl Fn(&World, &UnitCombatAccess<'_>, &UnitFrameContext<'_, '_>) -> usize,
     ) -> io::Result<()> {
         if let Self::Serpulo(generator) = self {
-            generator.post_generate(
+            generator.borrow_mut().post_generate(
                 world,
                 combat,
                 access,

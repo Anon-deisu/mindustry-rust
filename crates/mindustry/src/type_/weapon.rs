@@ -17,6 +17,7 @@ use crate::{
             WeaponEvent, WeaponMount, WeaponMountRef, WeaponSoundLoop, WeaponTarget, WeaponTargetRef,
         },
     },
+    graphics::draw::{RegionSource, TextureRegion},
     type_::{
         UnitType,
         weapons::{
@@ -166,6 +167,10 @@ pub struct Weapon {
     pub shoot_sound_volume: f32,
     pub initial_shoot_sound: String,
     pub charge_sound: String,
+    pub region: Option<TextureRegion>,
+    pub heat_region: Option<TextureRegion>,
+    pub cell_region: Option<TextureRegion>,
+    pub outline_region: Option<TextureRegion>,
     pub heat_color: Color,
     pub shoot_status: ContentId,
     pub shoot_status_duration: f32,
@@ -246,6 +251,10 @@ impl Weapon {
             shoot_sound_volume: 1.0,
             initial_shoot_sound: "none".into(),
             charge_sound: "none".into(),
+            region: None,
+            heat_region: None,
+            cell_region: None,
+            outline_region: None,
             heat_color: Color::rgba8888(0xab3400ff),
             shoot_status: 0,
             shoot_status_duration: 300.0,
@@ -313,10 +322,17 @@ impl Weapon {
             self.continuous = true;
         }
     }
-    pub fn load_parts(&mut self) {
+    pub fn load(&mut self, atlas: &dyn RegionSource) {
+        self.region = Some(atlas.region(&self.name));
+        self.heat_region = Some(atlas.region(&format!("{}-heat", self.name)));
+        self.cell_region = Some(atlas.region(&format!("{}-cell", self.name)));
+        self.outline_region = Some(atlas.region(&format!("{}-outline", self.name)));
         for part in &mut self.parts {
             part.turret_shading = false;
             part.load(&self.name);
+        }
+        if let WeaponBehavior::RepairBeam(repair) = &mut self.behavior {
+            repair.load(atlas);
         }
     }
     pub fn flip(&mut self) {
@@ -450,7 +466,7 @@ impl Weapon {
         let mut guard = handle.borrow_mut();
         let mount = &mut *guard;
         let bullet = &combat.bullet_types[self.bullet as usize].clone();
-        let can = unit.can_shoot();
+        let can = unit.can_shoot(units.unit_type(unit.type_id));
         let last_reload = mount.reload;
         mount.reload = Mathf::max_zero(mount.reload - delta * unit.reload_multiplier);
         mount.recoil = Mathf::approach_delta(

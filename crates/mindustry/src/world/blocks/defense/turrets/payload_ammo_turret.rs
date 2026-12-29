@@ -2,6 +2,7 @@
 use super::Turret;
 use crate::{
     ContentId,
+    arc::structs::ObjectMap,
     ctype::{ContentRef, ContentType},
     entities::bullet::BulletDefinition,
     io::data::{Reads, Writes},
@@ -47,18 +48,38 @@ impl PayloadAmmoTurret {
             .find(|entry| &entry.0 == content)
             .map(|entry| entry.1)
     }
-    pub fn init(&mut self, block: &mut crate::world::Block, _bullets: &[BulletDefinition]) {
+    pub fn init(
+        &mut self,
+        block: &mut crate::world::Block,
+        unit_reference: impl Fn(ContentId) -> Result<ContentRef, String>,
+    ) -> Result<(), String> {
         use crate::world::consumers::{ConsumePayloadFilter, Consumer};
-        self.ammo_keys = self
-            .ammo_types
-            .iter()
-            .map(|entry| entry.0.clone())
+        // Unlike ItemTurret's OrderedMap, this ObjectMap chooses the next
+        // payload by the backing slots of the original Block and UnitType.
+        let mut types = ObjectMap::new();
+        for (content, _) in &self.ammo_types {
+            let reference = match content {
+                PayloadContent::Block(block) => block.clone(),
+                PayloadContent::Unit(id) => unit_reference(*id)?,
+                PayloadContent::Other(_) => continue,
+            };
+            types.put(reference, content);
+        }
+        // PayloadSeq can also read non-payload unlockables from a save.
+        self.ammo_keys = types
+            .values()
+            .map(|content| *content.unwrap())
+            .chain(self.ammo_types.iter().filter_map(|(content, _)| {
+                matches!(content, PayloadContent::Other(_)).then_some(content)
+            }))
+            .cloned()
             .collect();
         block.remove_consumers(|c| matches!(c, Consumer::PayloadFilter(filter) if filter.turret_ammo));
         block.add_consumer(Consumer::PayloadFilter(
             ConsumePayloadFilter::turret_ammo(&self.ammo_keys),
         ));
         self.turret.init(block);
+        Ok(())
     }
     pub fn limit_range(&self, bullets: &mut [BulletDefinition], margin: f32) {
         for (_, id) in &self.ammo_types {

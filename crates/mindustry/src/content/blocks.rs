@@ -28224,6 +28224,10 @@ impl Blocks {
             config.recoil_time = 30.0;
             config.shake = 3.0;
         }
+        // Scathe declares four UnitTypes during Blocks.load, before scripts
+        // can query TeamData or resize a team's per-type counts.
+        units.content_unit_count = registry.count(ContentType::Unit);
+        registry.sync_internal_units(units);
         Ok(())
     }
 }

@@ -64,6 +64,18 @@ impl Weather {
     pub fn is_hidden(&self) -> bool {
         true
     }
+    /// Load the atlas fields before applying patches to these live objects.
+    /// ParticleWeather also requests a standalone noise texture when enabled.
+    pub fn load(
+        &mut self,
+        atlas: &dyn crate::graphics::draw::RegionSource,
+    ) -> Result<Option<String>, String> {
+        match &mut self.kind {
+            WeatherKind::Particle(particle) => Ok(particle.load(atlas)),
+            WeatherKind::Rain(rain) => rain.load(atlas).map(|()| None),
+            WeatherKind::Base => Ok(None),
+        }
+    }
 }
 impl std::ops::Deref for Weather {
     type Target = UnlockableContent;

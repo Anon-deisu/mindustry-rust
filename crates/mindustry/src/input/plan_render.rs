@@ -180,6 +180,7 @@ impl DesktopInput {
         context: &BuildContext<'_>,
         player: &Player,
         view: Viewport,
+        cursor_world: Vec2,
         global_time: f32,
         renderer: &mut PlanRenderer<'_>,
         draw: &mut DrawList,
@@ -189,6 +190,12 @@ impl DesktopInput {
             return;
         }
         let handler = &self.handler;
+        let cursor = handler.tile_position(
+            context.world,
+            cursor_world.x,
+            cursor_world.y,
+            self.mode == PlaceMode::Breaking,
+        );
         let placing_line = player.is_builder(context.world, context.units)
             && self.mode == PlaceMode::Placing
             && handler.is_placing();
@@ -208,7 +215,7 @@ impl DesktopInput {
             }
         }
         pass.with_plans(view, |pass, all, select_lines| {
-            pass.draw_desktop(self, all, select_lines, draw_place);
+            pass.draw_desktop(self, cursor, all, select_lines, draw_place);
         });
         pass.draw.reset();
     }
@@ -328,6 +335,7 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
     fn draw_desktop(
         &mut self,
         input: &DesktopInput,
+        cursor: (i32, i32),
         all: QueryEachable<'_>,
         select_lines: &[&BuildPlan],
         draw_place: impl FnOnce(&BuildPlan, &mut DrawList),
@@ -344,8 +352,8 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
                 self.player,
                 context.units,
                 world,
-                input.cursor_x,
-                input.cursor_y,
+                cursor.0,
+                cursor.1,
                 1,
             ) {
                 self.select_plan(&hover.borrow(), Pal::ACCENT);
@@ -402,7 +410,7 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
                 self.draw_over(plan, QueryEachable::sequence(select_lines), self.valid(plan, None));
             }
         } else {
-            self.draw_cursor(input, block, all, draw_place);
+            self.draw_cursor(cursor, block, all, draw_place);
         }
     }
 
@@ -507,14 +515,14 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
 
     fn draw_cursor(
         &mut self,
-        input: &DesktopInput,
+        cursor: (i32, i32),
         block: &Block,
         all: QueryEachable<'_>,
         draw_place: impl FnOnce(&BuildPlan, &mut DrawList),
     ) {
         let mut plan = BuildPlan::configured(
-            input.cursor_x,
-            input.cursor_y,
+            cursor.0,
+            cursor.1,
             self.handler.rotation,
             block,
             block.next_config(),
@@ -582,7 +590,12 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
         network_client: bool,
     ) {
         use super::Binding;
-        let cursor = (input.cursor_x, input.cursor_y);
+        let cursor = self.handler.tile_position(
+            self.context.world,
+            cursor_world.x,
+            cursor_world.y,
+            input.mode == PlaceMode::Breaking,
+        );
         let schematics = keys.down(bindings, Binding::SchematicSelect)
             && input.schem_x != -1
             && input.schem_y != -1;
@@ -1250,8 +1263,6 @@ mod tests {
         input.handler.update_select_quadtree(&world);
         *input.handler.block_mut() = Some(reference);
         input.handler.rotation = 1;
-        input.cursor_x = 7;
-        input.cursor_y = 7;
         let view = Viewport {
             x: 40.0,
             y: 40.0,
@@ -1265,6 +1276,7 @@ mod tests {
             &context,
             &player,
             view,
+            Vec2::new(60.0, 60.0),
             0.0,
             &mut renderer,
             &mut draw,

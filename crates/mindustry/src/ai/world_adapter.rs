@@ -262,6 +262,7 @@ impl Logic {
         if self.network_client
             || !Team::get(team.into()).needs_flow_field(&self.state.rules, self.state.is_campaign())
         {
+            self.pathfinder.pathfinder.start();
             return;
         }
         let world = &self.world;
@@ -279,25 +280,32 @@ impl Logic {
             if cost == PathCost::Naval && !naval {
                 continue;
             }
+            let no_input = |building: &Building| {
+                super::types::building_status(world, &self.units, &self.combat, building, &self.state)
+                    == BlockStatus::NoInput
+            };
             let mut field = self.pathfinder.ensure_core_field(
                 &adapter,
                 &self.state,
                 self.spawner.get_spawns(),
                 team,
                 cost,
-                |building| {
-                    super::types::building_status(
-                        world,
-                        &self.units,
-                        &self.combat,
-                        building,
-                        &self.state,
-                    ) == BlockStatus::NoInput
-                },
+                no_input,
             );
-            field.register();
+            field.replace_targets(adapter.core_targets(
+                self.pathfinder.core_fields.borrow_mut().get_mut(&(team, cost)).unwrap(),
+                team,
+                &self.state,
+                self.spawner.get_spawns(),
+                no_input,
+            ));
+            drop(field);
+            self.pathfinder.pathfinder.preload_path(
+                world,
+                (team, cost, super::pathfinder::FIELD_CORE),
+            );
         }
-        self.pathfinder.pathfinder.update(None);
+        self.pathfinder.pathfinder.start();
     }
 
     /// Pathfinder's afterGameUpdate listener sees the targets remaining after
@@ -404,7 +412,9 @@ impl WorldPathfinder {
     /// WorldLoadEvent always rebuilds the grid, including same-size maps whose
     /// change counters have been reset to the same values by World.end_map_load.
     pub fn world_loaded(&mut self, adapter: &WorldPathAdapter<'_>) {
+        let last_refresh_time = self.pathfinder.last_refresh_time;
         *self = Self::new(adapter);
+        self.pathfinder.last_refresh_time = last_refresh_time;
     }
 
     pub fn ensure_core_field(
@@ -420,11 +430,12 @@ impl WorldPathfinder {
             team,
             cost,
             super::pathfinder::FIELD_CORE,
+            0,
             || {
                 let mut fields = self.core_fields.borrow_mut();
                 let target = fields
                     .entry((team, cost))
-                    .or_insert_with(|| EnemyCoreField::new(team as i32 * 6 + cost as i32));
+                    .or_insert_with(EnemyCoreField::new);
                 adapter.core_targets(target, team, state, spawns, no_input)
             },
         )

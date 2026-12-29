@@ -700,11 +700,26 @@ impl ConstructRuntime {
             .unwrap()
             .update_tile(delta);
     }
+    /// BuilderComp keeps this CoreBuild across all build attempts in the frame.
+    /// Sharing the current ItemModule preserves linked-storage inventory identity.
+    fn core_inventory(
+        world: &World,
+        access: &UnitCombatAccess<'_>,
+        core: &BuildingRef,
+        detached: Option<&crate::entities::Unit>,
+    ) -> ItemModule {
+        super::defense::block_unit_world::resolve_building(world, access, core, detached, None)
+            .items
+            .as_ref()
+            .unwrap()
+            .share()
+    }
+
     pub fn construct(
         world: &mut World,
         id: EntityId,
         actor: ConstructActor,
-        core: Option<EntityId>,
+        core: Option<&BuildingRef>,
         amount: f32,
         config: Option<Rc<Object>>,
         over_placement_limit: bool,
@@ -715,23 +730,17 @@ impl ConstructRuntime {
         detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<bool> {
         Self::refresh_requirements(world, id, false, access, frame);
+        let mut inventory = core.map(|reference| {
+            Self::core_inventory(world, access, reference, detached.as_deref())
+        });
         let team = world.buildings[&id].team;
         let state = world.construction.states.get_mut(&id).unwrap();
         let block = world.blocks.resolve(&state.current);
-        let inventory = core.map(|id| {
-            world
-                .buildings
-                .get_mut(&id)
-                .unwrap()
-                .items
-                .as_mut()
-                .unwrap()
-        });
         let finished = state.construct(
             block,
             actor.clone(),
             team,
-            inventory,
+            inventory.as_mut(),
             amount,
             config.clone(),
             &frame.state.rules,
@@ -757,7 +766,7 @@ impl ConstructRuntime {
         world: &mut World,
         id: EntityId,
         actor: ConstructActor,
-        core: Option<EntityId>,
+        core: Option<&BuildingRef>,
         core_capacity: i32,
         amount: f32,
         unlocked_items: &[bool],
@@ -767,21 +776,15 @@ impl ConstructRuntime {
         detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<bool> {
         Self::refresh_requirements(world, id, true, access, frame);
+        let mut inventory = core.map(|reference| {
+            Self::core_inventory(world, access, reference, detached.as_deref())
+        });
         let state = world.construction.states.get_mut(&id).unwrap();
         let block = world.blocks.resolve(&state.current);
-        let inventory = core.map(|id| {
-            world
-                .buildings
-                .get_mut(&id)
-                .unwrap()
-                .items
-                .as_mut()
-                .unwrap()
-        });
         let finished = state.deconstruct(
             block,
             actor.clone(),
-            inventory,
+            inventory.as_mut(),
             core_capacity,
             amount,
             &frame.state.rules,

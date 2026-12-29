@@ -6,6 +6,7 @@ pub use map_loader::{CustomMapLoader, MapLoadContext, MapGenerator};
 use crate::{
     ContentId, EntityId, TeamId, TilePosition,
     ctype::ContentRef,
+    type_::{Item, Liquid},
     world::{
         Block, Building, TILE_SIZE, Tile, Tiles,
         blocks::{
@@ -57,6 +58,7 @@ pub struct World {
     pub entity_free_queue:
         crate::entities::entity_pool::EntityFreeQueue<crate::entities::entity_pool::EntityPoolTask>,
     pub tiles: Tiles,
+    pub cache_layers: crate::graphics::cache_layer::CacheLayers,
     pub buildings: BTreeMap<EntityId, Building>,
     /// Removed objects remain in their original complete state bundle while referenced.
     pub retired_buildings: BTreeMap<u64, crate::world::blocks::payloads::BuildPayload>,
@@ -74,8 +76,11 @@ pub struct World {
     pub environment: crate::world::blocks::environment::EnvironmentRuntime,
     pub item_count: usize,
     pub liquid_count: usize,
-    pub items: Vec<crate::type_::Item>,
-    pub liquids: Vec<crate::type_::Liquid>,
+    pub items: Vec<Item>,
+    pub liquids: Vec<Liquid>,
+    // Removed patch content can outlive its loader slot through a script or mlog reference.
+    retired_items: BTreeMap<u64, Item>,
+    retired_liquids: BTreeMap<u64, Liquid>,
     pub unit_commands: Vec<crate::ai::unit_command::UnitCommand>,
     pub unit_stances: crate::ai::unit_stance::UnitStances,
     pub rng: crate::arc::math::Rand,
@@ -141,6 +146,7 @@ impl World {
         let air = blocks.current_ref(crate::content::Blocks::AIR);
         Self {
             tiles: Tiles::new(0, 0, air.clone()),
+            cache_layers: crate::graphics::cache_layer::CacheLayers::init(),
             entity_free_queue: crate::entities::entity_pool::EntityFreeQueue::default(),
             buildings: BTreeMap::new(),
             retired_buildings: BTreeMap::new(),
@@ -159,6 +165,8 @@ impl World {
             liquid_count,
             items: Vec::new(),
             liquids: Vec::new(),
+            retired_items: BTreeMap::new(),
+            retired_liquids: BTreeMap::new(),
             unit_commands: Vec::new(),
             unit_stances: crate::ai::unit_stance::UnitStances::default(),
             rng: crate::arc::math::Rand::new(
@@ -425,6 +433,48 @@ impl World {
     pub fn resolve_block_mut(&mut self, reference: &crate::ctype::ContentRef) -> &mut Block {
         self.blocks.resolve_mut(reference)
     }
+    pub fn resolve_item(&self, reference: &ContentRef) -> &Item {
+        match self.items.get(reference.id() as usize) {
+            Some(item) if item.object_id() == reference.object_id() => item,
+            _ => &self.retired_items[&reference.object_id()],
+        }
+    }
+    pub fn resolve_item_mut(&mut self, reference: &ContentRef) -> &mut Item {
+        match self.items.get_mut(reference.id() as usize) {
+            Some(item) if item.object_id() == reference.object_id() => item,
+            _ => self.retired_items.get_mut(&reference.object_id()).unwrap(),
+        }
+    }
+    pub fn resolve_liquid(&self, reference: &ContentRef) -> &Liquid {
+        match self.liquids.get(reference.id() as usize) {
+            Some(liquid) if liquid.object_id() == reference.object_id() => liquid,
+            _ => &self.retired_liquids[&reference.object_id()],
+        }
+    }
+    pub fn resolve_liquid_mut(&mut self, reference: &ContentRef) -> &mut Liquid {
+        match self.liquids.get_mut(reference.id() as usize) {
+            Some(liquid) if liquid.object_id() == reference.object_id() => liquid,
+            _ => self.retired_liquids.get_mut(&reference.object_id()).unwrap(),
+        }
+    }
+    /// DataPatcher restores active ordinals. Move referenced originals out of
+    /// the reusable suffix; each body owns one strong identity token itself.
+    pub fn retire_resources(&mut self, item_count: usize, liquid_count: usize) {
+        for item in self.items.drain(item_count..) {
+            if item.reference_count() > 1 {
+                self.retired_items.insert(item.object_id(), item);
+            }
+        }
+        for liquid in self.liquids.drain(liquid_count..) {
+            if liquid.reference_count() > 1 {
+                self.retired_liquids.insert(liquid.object_id(), liquid);
+            }
+        }
+    }
+    pub(crate) fn sweep_retired_resources(&mut self) {
+        self.retired_items.retain(|_, item| item.reference_count() > 1);
+        self.retired_liquids.retain(|_, liquid| liquid.reference_count() > 1);
+    }
     pub fn tile(&self, x: i32, y: i32) -> Option<&Tile> {
         self.tiles.get(x, y)
     }
@@ -605,7 +655,7 @@ impl World {
 
     pub fn clear_buildings(&mut self) {
         // World.clearBuildings walks tiles, including multiblock proxies;
-        // generated Building.remove changes membership, not tile contents.
+        // virtual remove changes membership and render resources, not tile contents.
         let ids: Vec<_> = self
             .tiles
             .iter()
@@ -635,10 +685,16 @@ impl World {
                             .unwrap()
                             .check_add(&self.logistics.power_graph_group);
                     }
-                    building.added = true;
+                    if !building.added {
+                        building.added = true;
+                        self.processors.added(building.id);
+                    }
                 }
             } else {
                 building.update_group = None;
+                if building.added {
+                    self.processors.remove_render_state(building.id);
+                }
                 building.added = false;
             }
         }
@@ -732,11 +788,20 @@ impl World {
         let mut indexer = std::mem::take(&mut self.block_indexer);
         indexer.world_loaded(self, &combat.bullet_types);
         self.block_indexer = indexer;
+        // BlockIndexer is registered before the other WorldLoadEvent listeners.
+        for team in 0..=255u8 {
+            let data = frame.state.teams.get_mut(team);
+            if frame.state.rules.teams.get(team).prebuild_ai && data.has_core() {
+                crate::ai::types::PrebuildAI::sort_plans(&mut data.plans.borrow_mut(), self);
+            }
+        }
         self.events.push(WorldEvent::Loaded);
-        frame.fire_event(
+        frame.fire_combat_event(
             self,
             access,
+            combat,
             &mut crate::game::event_type::WorldLoadEvent,
+            None,
             None,
             None,
         )
@@ -1312,7 +1377,13 @@ impl World {
                 }
             }
             let mut indexer = std::mem::take(&mut self.block_indexer);
-            indexer.add_index(self, self.resolve_tile(&original_tile), &combat.bullet_types);
+            indexer.add_index_with(
+                self,
+                self.resolve_tile(&original_tile),
+                &combat.bullet_types,
+                None,
+                Some((access.world, detached_unit.as_deref())),
+            );
             self.block_indexer = indexer;
             self.tile_changes = self.tile_changes.wrapping_add(1);
             self.events
@@ -1337,21 +1408,20 @@ impl World {
         );
         Ok(self.resolve_tile(&original_tile).build_id())
     }
-    /// Generated Building.remove only removes group membership. Tile removal
-    /// and Building.onRemoved are separate source operations. World.clearBuildings
-    /// deliberately leaves the old tiles and their original bodies intact.
+    /// Building.remove is distinct from Tile.remove and Building.onRemoved.
+    /// Its overrides release render resources even on an unadded editor build.
     pub fn remove_building(&mut self, id: EntityId) {
         let building = self.buildings.get_mut(&id).unwrap();
-        if !building.added {
-            return;
+        if building.added {
+            if let Some(group) = building.update_group.take() {
+                group.remove(id);
+            }
+            self.building_group.remove(id);
+            building.added = false;
+            self.defense.turrets.stop_sound_loop(building.block.object_id(), building.object_id);
+            self.events.push(WorldEvent::BuildingRemoved(id));
         }
-        if let Some(group) = building.update_group.take() {
-            group.remove(id);
-        }
-        self.building_group.remove(id);
-        building.added = false;
-        self.defense.turrets.stop_sound_loop(building.block.object_id(), building.object_id);
-        self.events.push(WorldEvent::BuildingRemoved(id));
+        self.processors.remove_render_state(id);
     }
     /// Removes membership and moves the original body and every runtime state.
     /// Payload pickup and permanent removal share these onRemoved hooks, not
@@ -1486,13 +1556,13 @@ impl World {
         }
         self.buildings.get_mut(&id).unwrap().proximity.clear();
         if !self.generating {
-            let mut indexer = std::mem::take(&mut self.block_indexer);
-            indexer.remove_index_with(
+            observe(
                 self,
-                self.resolve_tile(&original_center),
-                Some(&self.buildings[&id]),
-            );
-            self.block_indexer = indexer;
+                units,
+                detached_unit.as_deref_mut(),
+                frame,
+                Step::RemoveIndex(original_center.clone()),
+            )?;
         }
         // Tile.preChanged clears every linked non-target tile with its own
         // synchronous before/after event while the original object still lives.
@@ -1665,6 +1735,11 @@ impl World {
                     Step::ProximityRebuild(reference) => {
                         world.update_building_proximity_ref(&reference, combat, units, frame)?;
                     }
+                    Step::RemoveIndex(position) => {
+                        let mut indexer = std::mem::take(&mut world.block_indexer);
+                        indexer.remove_index(world, world.resolve_tile(&position), &combat.bullet_types);
+                        world.block_indexer = indexer;
+                    }
                     Step::BeforeTile(position) if !world.generating => {
                         frame.fire_event(
                             world,
@@ -1678,7 +1753,13 @@ impl World {
                     }
                     Step::AfterTile(position) if !world.generating => {
                         let mut indexer = std::mem::take(&mut world.block_indexer);
-                        indexer.add_index(world, world.resolve_tile(&position), &combat.bullet_types);
+                        indexer.add_index_with(
+                            world,
+                            world.resolve_tile(&position),
+                            &combat.bullet_types,
+                            None,
+                            Some((units.world, detached_unit.as_deref())),
+                        );
                         world.block_indexer = indexer;
                         world.tile_changes = world.tile_changes.wrapping_add(1);
                         world.events.push(WorldEvent::TileChanged(position.pos()));
@@ -1835,6 +1916,13 @@ impl World {
                     Step::ProximityRebuild(reference) => {
                         world.update_building_proximity_ref(&reference, combat, units, frame)?;
                     }
+                    Step::RemoveIndex(position) => {
+                        let mut indexer = std::mem::take(&mut world.block_indexer);
+                        indexer.remove_index_with(
+                            world, world.resolve_tile(&position), &combat.bullet_types, Some(building),
+                        );
+                        world.block_indexer = indexer;
+                    }
                     Step::BeforeTile(position) if !world.generating => frame.fire_event(
                         world,
                         units,
@@ -1846,7 +1934,13 @@ impl World {
                     )?,
                     Step::AfterTile(position) if !world.generating => {
                         let mut indexer = std::mem::take(&mut world.block_indexer);
-                        indexer.add_index(world, world.resolve_tile(&position), &combat.bullet_types);
+                        indexer.add_index_with(
+                            world,
+                            world.resolve_tile(&position),
+                            &combat.bullet_types,
+                            Some(building),
+                            Some((units.world, detached_unit.as_deref())),
+                        );
                         world.block_indexer = indexer;
                         world.tile_changes = world.tile_changes.wrapping_add(1);
                         world.events.push(WorldEvent::TileChanged(position.pos()));
@@ -2000,9 +2094,15 @@ impl World {
         }
         building.proximity.clear();
         if !self.generating {
-            let mut indexer = std::mem::take(&mut self.block_indexer);
-            indexer.remove_index_with(self, self.resolve_tile(building.tile_ref()), Some(building));
-            self.block_indexer = indexer;
+            let center = building.tile_ref().clone();
+            observe(
+                self,
+                building,
+                units,
+                detached_unit.as_deref_mut(),
+                frame,
+                Step::RemoveIndex(center),
+            )?;
         }
         for dx in 0..size {
             for dy in 0..size {
@@ -2067,8 +2167,8 @@ impl World {
         self.events.push(WorldEvent::BuildingRemoved(id));
         Ok(())
     }
-    /// Called after the update owner restores its borrowed subclass state.
-    /// onRemoved has already executed, so this only moves canonical fields.
+    /// Ownership transfer only. The removal path already ran its callbacks;
+    /// MapEditor.updateRenderer also uses this to rebind a still-live object.
     pub fn finish_removed_building(&mut self, building: Building) {
         let id = building.id;
         let position = building.tile;

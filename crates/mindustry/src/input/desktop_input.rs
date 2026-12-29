@@ -16,6 +16,7 @@ use crate::{
         CombatWorld, UnitWorld, comp::Player, entity_pool::EntityHandle, units::BuildPlanRef,
     },
     game::{SchematicHandle, Teams},
+    graphics::Viewport,
     net::{
         input_calls::{InputCall, call_input},
         net::now_millis,
@@ -136,9 +137,9 @@ impl DesktopInput {
         position
     }
 
-    /// The original super.update camera/lock statements followed by DesktopInput's camera phase.
-    /// Returns that phase's single locked() sample, shared by its remaining input branches.
-    pub fn update_camera(
+    /// The part of DesktopInput.update before the game menu shortcuts. Opening
+    /// a dialog later in the same tick does not cancel control or movement.
+    pub fn begin_update(
         &mut self,
         input: &InputState,
         bindings: &KeyBindings,
@@ -147,12 +148,16 @@ impl DesktopInput {
         scene_has_mouse: bool,
         chat_shown: bool,
         screen_size: [f32; 2],
+        view: Viewport,
         camera: &mut Vec2,
         cursor_world: Vec2,
         player_handle: &EntityHandle,
         logic: &mut Logic,
         services: &mut RuntimeServices<'_>,
         renderer_is_cutscene: bool,
+        visibility: &VisibilityContext,
+        advanced_launch_pad_unlocked: bool,
+        sun_id: ContentId,
     ) -> io::Result<bool> {
         let delta = logic.time.delta;
         logic.with_frame(services, |world, units, combat, frame| {
@@ -287,16 +292,11 @@ impl DesktopInput {
             BindingValue::Key(key) => Some(key),
             BindingValue::Axis(_, _) => None,
         };
-        // KeyBind.Axis has no single `key`; Java's comparison therefore only
-        // disables command mode when both bindings are actual identical keys.
         let boost_conflict = !player.dead(world, units)
             && units
                 .unit_type(player.unit(world, units).unwrap().type_id)
                 .can_boost
-            && matches!(
-                (binding_key(Binding::CommandMode), binding_key(Binding::Boost)),
-                (Some(command), Some(boost)) if command == boost
-            );
+            && binding_key(Binding::CommandMode) == binding_key(Binding::Boost);
         if !locked
             && !self.handler.is_placing()
             && !scene_has_field
@@ -311,15 +311,45 @@ impl DesktopInput {
         } else {
             self.handler.command_mode = false;
         }
+        self.update_command_selection(
+            input,
+            bindings,
+            scene_has_field,
+            scene_has_dialog,
+            world,
+            units,
+            state,
+            settings,
+            player.team,
+            Viewport { x: camera.x, y: camera.y, ..view },
+            camera,
+            now_millis(),
+        );
+        services.effect_viewport = Some(Viewport { x: camera.x, y: camera.y, ..view });
+        logic.with_frame(services, |world, units, combat, frame| {
+            self.update_control(
+                input,
+                bindings,
+                cursor_world,
+                scene_has_mouse,
+                scene_has_field,
+                locked,
+                delta,
+                InputWorld {
+                    player: player_handle,
+                    world,
+                    units,
+                    combat,
+                    frame,
+                    visibility,
+                    advanced_launch_pad_unlocked,
+                    sun_id,
+                },
+            )
+        })?;
         Ok(locked)
     }
 
-    fn release(input: &InputState, bindings: &KeyBindings, binding: Binding) -> bool {
-        match bindings.get(binding) {
-            BindingValue::Key(key) => input.released(key),
-            BindingValue::Axis(a, b) => input.released(a) || input.released(b),
-        }
-    }
     /// DesktopInput.update camera branch, after its menu/dialog early return.
     /// Scroll ownership is distinct from mouse ownership: category buttons and
     /// configuration controls without a ScrollPane do not capture wheel zoom.
@@ -352,28 +382,27 @@ impl DesktopInput {
             0.0
         }
     }
-    pub fn update(
+    fn update_control(
         &mut self,
         input: &InputState,
         bindings: &KeyBindings,
         cursor_world: Vec2,
         mouse_captured: bool,
-        minimap_shown: bool,
         scene_has_field: bool,
-        scene_has_dialog: bool,
         locked: bool,
         delta: f32,
-        player_handle: &EntityHandle,
-        world: &mut World,
-        units: &mut UnitWorld,
-        combat: &mut CombatWorld,
-        frame: &mut UnitFrameContext<'_, '_>,
-        visibility: &VisibilityContext,
-        advanced_launch_pad_unlocked: bool,
-        sun_id: ContentId,
-        config: &mut BlockConfigFragment,
-        mut unlocked_event: impl FnMut(ContentValue),
-    ) -> io::Result<Vec<DesktopInputEvent>> {
+        action: InputWorld<'_, '_, '_>,
+    ) -> io::Result<()> {
+        let InputWorld {
+            player: player_handle,
+            world,
+            units,
+            combat,
+            frame,
+            visibility,
+            advanced_launch_pad_unlocked,
+            sun_id,
+        } = action;
         if !mouse_captured
             && !locked
             && frame.state.rules.possession_allowed
@@ -520,6 +549,31 @@ impl DesktopInput {
                 )?;
             }
         }
+        Ok(())
+    }
+
+    /// Poll world interaction after the global shortcuts and camera zoom.
+    pub fn poll_input(
+        &mut self,
+        input: &InputState,
+        bindings: &KeyBindings,
+        cursor_world: Vec2,
+        mouse_captured: bool,
+        minimap_shown: bool,
+        scene_has_field: bool,
+        scene_has_dialog: bool,
+        locked: bool,
+        player_handle: &EntityHandle,
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+        visibility: &VisibilityContext,
+        advanced_launch_pad_unlocked: bool,
+        sun_id: ContentId,
+        config: &mut BlockConfigFragment,
+        mut unlocked_event: impl FnMut(ContentValue),
+    ) -> io::Result<Vec<DesktopInputEvent>> {
         if !scene_has_dialog && !mouse_captured && input.tap(bindings, Binding::Select) {
             if let Some(tile) = world.tile_world(cursor_world.x, cursor_world.y) {
                 let tile = tile.object_ref();
@@ -536,7 +590,7 @@ impl DesktopInput {
         // Gesture callbacks have already marked tappedOne before the original
         // key-release rectangle phase. They retain the original selection.
         if !scene_has_dialog
-            && Self::release(input, bindings, Binding::Select)
+            && input.release(bindings, Binding::Select)
             && self.handler.command_rect
         {
             self.select_units_rect(cursor_world, world, units, frame, player_handle)?;
@@ -640,7 +694,7 @@ impl DesktopInput {
                     && self.schem_x != -1
                     && self.schem_y != -1
                 {
-                    if Self::release(input, bindings, Binding::SchematicSelect) {
+                    if input.release(bindings, Binding::SchematicSelect) {
                         let schematic =
                             self.capture_schematic(cursor_world, player, world, environment)?;
                         self.use_schematic(
@@ -657,7 +711,7 @@ impl DesktopInput {
                             self.schem_x = -1;
                             self.schem_y = -1;
                         }
-                    } else if Self::release(input, bindings, Binding::RebuildSelect) {
+                    } else if input.release(bindings, Binding::RebuildSelect) {
                         self.rebuild_selection(
                             cursor_world,
                             player,
@@ -704,7 +758,7 @@ impl DesktopInput {
                     && (self.cursor_x != self.last_line_x
                         || self.cursor_y != self.last_line_y
                         || input.tap(bindings, Binding::DiagonalPlacement)
-                        || Self::release(input, bindings, Binding::DiagonalPlacement))
+                        || input.release(bindings, Binding::DiagonalPlacement))
                 {
                     self.update_line(
                         world,
@@ -719,7 +773,7 @@ impl DesktopInput {
 
                 // Reprioritize the existing plan under the cursor before release
                 // flushes a new line or finishes dragging the selected plan.
-                if Self::release(input, bindings, Binding::Select)
+                if input.release(bindings, Binding::Select)
                     && !mouse_captured
                     && !self.moved_plan
                 {
@@ -898,8 +952,8 @@ impl DesktopInput {
                 } else {
                     self.handler.override_line_rotation = false;
                 }
-                if Self::release(input, bindings, Binding::Select)
-                    || Self::release(input, bindings, Binding::BreakBlock)
+                if input.release(bindings, Binding::Select)
+                    || input.release(bindings, Binding::BreakBlock)
                 {
                     let environment = &BuildEnvironment {
                         state: frame.state,
@@ -908,7 +962,7 @@ impl DesktopInput {
                         advanced_launch_pad_unlocked,
                         sun_id,
                     };
-                    if Self::release(input, bindings, Binding::BreakBlock)
+                    if input.release(bindings, Binding::BreakBlock)
                         && input.down(bindings, Binding::SchematicSelect)
                         && self.mode == PlaceMode::Breaking
                     {
@@ -1156,8 +1210,7 @@ impl DesktopInput {
             if self.mode == PlaceMode::Placing && !input.down(bindings, Binding::Select) {
                 self.mode = PlaceMode::None;
             }
-        }
-        if Self::release(input, bindings, Binding::Select) {
+        } else if input.release(bindings, Binding::Select) {
             player.shooting = false;
         }
         config

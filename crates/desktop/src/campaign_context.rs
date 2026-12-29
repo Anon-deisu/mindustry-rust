@@ -2,6 +2,9 @@
 // Source: core/src/mindustry/core/Logic.java
 // Source: core/src/mindustry/io/SaveVersion.java
 // Source: core/src/mindustry/maps/planet/SerpuloPlanetGenerator.java
+// Source: core/src/mindustry/graphics/FogRenderer.java
+// Source: core/src/mindustry/ui/fragments/{BlockInventoryFragment,PlacementFragment}.java
+use crate::native_app_tasks::NativeAppTasks;
 use mindustry::{
     EntityId,
     arc::{math::Mathf, settings::Settings},
@@ -32,7 +35,12 @@ use mindustry::{
     net::Net,
     service::AchievementContext,
     type_::{Planet, SectorId, SectorPreset},
-    ui::WorldUiReset,
+    ui::{
+        WorldUiReset,
+        fragments::{
+            block_inventory_fragment::BlockInventoryFragment, placement_fragment::PlacementContext,
+        },
+    },
 };
 use std::io;
 
@@ -167,15 +175,22 @@ pub(super) fn prepare_campaign_save(
     Ok(())
 }
 
-/// Control and MinimapRenderer share the same WorldLoadEvent on local and network loads.
-pub fn world_loaded(
+/// Local saves, generated sectors and network streams all end their map read
+/// here, before entity data or queued network calls can access the new world.
+pub(super) fn world_loaded(
     logic: &mut Logic,
     net: &Net,
     events: &mut CampaignEvents,
     client: Option<&mut SaveClient<'_>>,
     planets: &Planets,
     minimap: Option<&mut minimap_renderer::MinimapRenderer>,
+    inventory: &mut BlockInventoryFragment,
+    fog_renderer: &mut FogRenderer,
+    app_tasks: &NativeAppTasks,
 ) -> io::Result<()> {
+    // Inventory cells refer to the previous map's content IDs. Detach both
+    // their item listeners and the held withdrawal before borrowing new tiles.
+    inventory.force_hide();
     if let Some(client) = client {
         let player = logic.players.player_mut(client.player_id);
         if Mathf::zero(player.x) && Mathf::zero(player.y) {
@@ -206,6 +221,34 @@ pub fn world_loaded(
             darkness: &|x, y| super::map_darkness(world, rules, planets, x, y),
         });
     }
+    fog_renderer.world_loaded();
+    // PlacementFragment posts the rebuild; Control's PvP post is already in
+    // the queue and the active input handler can change before this executes.
+    logic.world.app_tasks.post(app_tasks.repeating(|app| {
+        app.ui
+            .placement
+            .world_loaded(&mut app.desktop_input.handler.block_mut());
+        let logic = &app.logic;
+        let player = logic.players.player(app.local_player_id);
+        let unlock = mindustry::ctype::RuntimeUnlockContext {
+            state: &logic.state,
+            network_client: logic.network_client,
+            settings: &mut app.ui.settings.settings,
+            unlocked_event: |key| app.unlock_events.push(key),
+        };
+        app.ui.placement.rebuild(&PlacementContext {
+            logic,
+            unlock: &unlock,
+            visibility: &logic.build_visibility(),
+            core: player
+                .core(&logic.state, &logic.world, &logic.units)
+                .and_then(|build| build.items.as_ref()),
+            player_is_builder: player.is_builder(&logic.world, &logic.units),
+            advanced_launch_pad_unlocked: logic.advanced_launch_pad_unlocked(),
+            sun_id: Planets::SUN,
+        });
+        Ok(())
+    }));
     Ok(())
 }
 
@@ -234,6 +277,7 @@ pub struct DesktopCampaignHooks<'a> {
     pub local_player_id: EntityId,
     pub command_selection: mindustry::input::CommandSelection,
     pub(super) mobile_input: Option<&'a mut super::native_mobile_input::NativeMobileInput>,
+    pub(super) app_tasks: &'a NativeAppTasks,
     pub world_ui: WorldUiReset<'a>,
     pub effect_viewport: Option<mindustry::graphics::Viewport>,
 }
@@ -308,6 +352,9 @@ impl SaveRuntimeHooks for DesktopCampaignHooks<'_> {
             client,
             self.planets,
             resources.map(|(_, minimap, _)| minimap),
+            self.world_ui.inventory,
+            self.fog_renderer,
+            self.app_tasks,
         )
     }
 
@@ -498,6 +545,9 @@ mod minimap_world_load_tests {
         let planets = Planets { all: Vec::new() };
         let net = Net::default();
         let mut events = CampaignEvents::default();
+        let mut inventory = BlockInventoryFragment::default();
+        let mut fog = FogRenderer::new();
+        let tasks = NativeAppTasks::default();
         world_loaded(
             &mut logic,
             &net,
@@ -505,6 +555,9 @@ mod minimap_world_load_tests {
             None,
             &planets,
             Some(&mut minimap),
+            &mut inventory,
+            &mut fog,
+            &tasks,
         )
         .unwrap();
 
@@ -534,6 +587,9 @@ mod minimap_world_load_tests {
             None,
             &planets,
             Some(&mut minimap),
+            &mut inventory,
+            &mut fog,
+            &tasks,
         )
         .unwrap();
         let replacement = minimap.get_pixmap().unwrap();

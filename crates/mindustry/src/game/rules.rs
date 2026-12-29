@@ -319,32 +319,38 @@ macro_rules! team_rule {
     };
 }
 
-team_rule! {
-    ai_core_spawn: bool = true => "aiCoreSpawn",
-    protect_cores: bool = true => "protectCores",
-    check_placement: bool = true => "checkPlacement",
-    cheat: bool = false => "cheat",
-    fill_items: bool = false => "fillItems",
-    infinite_resources: bool = false => "infiniteResources",
-    prebuild_ai: bool = false => "prebuildAi",
-    build_ai: bool = false => "buildAi",
-    build_ai_tier: f32 = 1.0 => "buildAiTier",
-    rts_ai: bool = false => "rtsAi",
-    rts_min_squad: i32 = 4 => "rtsMinSquad",
-    rts_max_squad: i32 = 50 => "rtsMaxSquad",
-    rts_min_weight: f32 = 1.2 => "rtsMinWeight",
-    unit_factory_activation_delay: f32 = 0.0 => "unitFactoryActivationDelay",
-    unit_build_speed_multiplier: f32 = 1.0 => "unitBuildSpeedMultiplier",
-    unit_damage_multiplier: f32 = 1.0 => "unitDamageMultiplier",
-    unit_crash_damage_multiplier: f32 = 1.0 => "unitCrashDamageMultiplier",
-    unit_mine_speed_multiplier: f32 = 1.0 => "unitMineSpeedMultiplier",
-    unit_cost_multiplier: f32 = 1.0 => "unitCostMultiplier",
-    unit_health_multiplier: f32 = 1.0 => "unitHealthMultiplier",
-    block_health_multiplier: f32 = 1.0 => "blockHealthMultiplier",
-    block_damage_multiplier: f32 = 1.0 => "blockDamageMultiplier",
-    build_speed_multiplier: f32 = 1.0 => "buildSpeedMultiplier",
-    extra_core_build_radius: f32 = 0.0 => "extraCoreBuildRadius",
+macro_rules! team_rule_fields {
+    ($visitor:ident) => {
+        $visitor! {
+            ai_core_spawn: bool = true => "aiCoreSpawn",
+            protect_cores: bool = true => "protectCores",
+            check_placement: bool = true => "checkPlacement",
+            cheat: bool = false => "cheat",
+            fill_items: bool = false => "fillItems",
+            infinite_resources: bool = false => "infiniteResources",
+            prebuild_ai: bool = false => "prebuildAi",
+            build_ai: bool = false => "buildAi",
+            build_ai_tier: f32 = 1.0 => "buildAiTier",
+            rts_ai: bool = false => "rtsAi",
+            rts_min_squad: i32 = 4 => "rtsMinSquad",
+            rts_max_squad: i32 = 50 => "rtsMaxSquad",
+            rts_min_weight: f32 = 1.2 => "rtsMinWeight",
+            unit_factory_activation_delay: f32 = 0.0 => "unitFactoryActivationDelay",
+            unit_build_speed_multiplier: f32 = 1.0 => "unitBuildSpeedMultiplier",
+            unit_damage_multiplier: f32 = 1.0 => "unitDamageMultiplier",
+            unit_crash_damage_multiplier: f32 = 1.0 => "unitCrashDamageMultiplier",
+            unit_mine_speed_multiplier: f32 = 1.0 => "unitMineSpeedMultiplier",
+            unit_cost_multiplier: f32 = 1.0 => "unitCostMultiplier",
+            unit_health_multiplier: f32 = 1.0 => "unitHealthMultiplier",
+            block_health_multiplier: f32 = 1.0 => "blockHealthMultiplier",
+            block_damage_multiplier: f32 = 1.0 => "blockDamageMultiplier",
+            build_speed_multiplier: f32 = 1.0 => "buildSpeedMultiplier",
+            extra_core_build_radius: f32 = 0.0 => "extraCoreBuildRadius",
+        }
+    };
 }
+pub(crate) use team_rule_fields;
+team_rule_fields!(team_rule);
 
 impl TeamRule {
     pub fn new(team: TeamId) -> Self {
@@ -360,12 +366,22 @@ impl TeamRule {
 #[derive(Clone, Debug)]
 pub struct TeamRules {
     values: Box<[OnceLock<Box<TeamRule>>; 256]>,
+    pub(crate) owner: super::teams::TeamOwner<TeamRules>,
 }
 
 impl Default for TeamRules {
     fn default() -> Self {
         Self {
             values: Box::new(std::array::from_fn(|_| OnceLock::new())),
+            owner: Default::default(),
+        }
+    }
+}
+
+impl Drop for TeamRules {
+    fn drop(&mut self) {
+        if let Some(handle) = self.owner.detach() {
+            handle.replace(Some(std::mem::take(self)));
         }
     }
 }

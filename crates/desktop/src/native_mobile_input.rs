@@ -438,6 +438,7 @@ impl Application {
         );
         let mut camera = MobileCamera {
             view: self.camera.view(size.width, size.height),
+            projection: self.camera.input_view(size.width, size.height),
             screen_size: [size.width as f32, size.height as f32],
             target_scale: self.camera.target_scale,
             ui_scale,

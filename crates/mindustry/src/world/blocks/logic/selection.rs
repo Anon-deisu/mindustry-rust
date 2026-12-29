@@ -145,14 +145,15 @@ impl LogicSelection<'_> {
                 });
                 if !self.pixelate && block.privileged {
                     if let Some(tag) = processor.tag.as_deref().filter(|tag| !tag.is_empty()) {
-                        let [width, _] = (self.measure)(tag, Some(90.0));
+                        let label = String::from_utf16_lossy(tag);
+                        let [width, _] = (self.measure)(&label, Some(90.0));
                         draw.color = Color {
                             a: 0.5,
                             ..Color::WHITE
                         };
                         draw_label(
                             draw,
-                            tag,
+                            &label,
                             building.x - width / 2.0,
                             building.y + TILE_SIZE + 1.0,
                         );

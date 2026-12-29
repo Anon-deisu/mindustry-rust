@@ -46,19 +46,9 @@ impl super::Application {
     }
 
     fn reload_editor_content_arrays(&mut self, reload_arrays: bool) -> io::Result<PatchReport> {
-        let report = self.with_editor_patch_context(|data, context| {
+        self.with_editor_patch_context(|data, context| {
             data.reload_content_with_arrays(context, reload_arrays)
-        })?;
-        let added = self
-            .logic
-            .state
-            .data
-            .borrow()
-            .patcher
-            .added_content()
-            .to_vec();
-        self.load_editor_content_regions(&added)?;
-        Ok(report)
+        })
     }
 
     pub(super) fn load_editor_assets(&mut self, assets: Vec<Asset>) -> io::Result<PatchReport> {

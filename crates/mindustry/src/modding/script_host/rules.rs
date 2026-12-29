@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/game/Rules.java
 // RulesLoadEvent and Vars.state.rules expose the same live Rules instance.
 use super::{EventObject, GameHost, HostError, HostValue, bool_value, number_value, renderer};
-use crate::{TeamId, ctype::ContentType, game::Rules};
+use crate::{TeamId, ctype::ContentType, game::{Rules, TeamRule}};
 
 trait Scalar {
     fn read(&self) -> HostValue;
@@ -52,6 +52,24 @@ impl Scalar for Option<String> {
         Ok(())
     }
 }
+
+macro_rules! team_rule_access {
+    ($($field:ident: $ty:ident = $default:expr => $key:literal,)*) => {
+        pub(super) fn team_get(rule: &TeamRule, name: &str) -> Result<HostValue, HostError> {
+            Ok(match name {
+                $($key => Scalar::read(&rule.$field),)*
+                _ => return Err(HostError::new(format!("Unknown TeamRule field '{name}'"))),
+            })
+        }
+        pub(super) fn team_set(rule: &mut TeamRule, name: &str, value: HostValue) -> Result<(), HostError> {
+            match name {
+                $($key => Scalar::write(&mut rule.$field, value),)*
+                _ => Err(HostError::new(format!("Unknown TeamRule field '{name}'"))),
+            }
+        }
+    };
+}
+crate::game::rules::team_rule_fields!(team_rule_access);
 
 macro_rules! rule_fields {
     ($($name:literal => $field:ident,)*) => {

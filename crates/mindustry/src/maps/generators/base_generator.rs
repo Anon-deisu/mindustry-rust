@@ -100,7 +100,7 @@ pub struct BaseGeneratorCallbacks<'a, E> {
     pub placed: &'a mut PlacedCallback<'a, E>,
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Debug)]
 pub struct BaseGenerator {
     initialized: bool,
     cores: Vec<(i32, i32)>,

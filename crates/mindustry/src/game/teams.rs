@@ -11,8 +11,43 @@ use crate::{entities::UnitWorld, world::BuildingRef};
 use std::collections::{HashMap, VecDeque};
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
+
+/// A mod can keep the original Teams or TeamRules after a map reset. While
+/// attached, access uses the live owner directly. Replacement transfers the
+/// original object only when a script still holds a reference.
+pub(crate) type TeamHandle<T> = Rc<RefCell<Option<T>>>;
+#[derive(Debug)]
+pub(crate) struct TeamOwner<T>(Weak<RefCell<Option<T>>>);
+
+impl<T> Default for TeamOwner<T> {
+    fn default() -> Self {
+        Self(Weak::new())
+    }
+}
+
+impl<T> Clone for TeamOwner<T> {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl<T> TeamOwner<T> {
+    pub(crate) fn handle(&mut self) -> TeamHandle<T> {
+        if let Some(active) = self.0.upgrade() {
+            return active;
+        }
+        let handle = Rc::new(RefCell::new(None));
+        self.0 = Rc::downgrade(&handle);
+        handle
+    }
+    pub(crate) fn detach(&mut self) -> Option<TeamHandle<T>> {
+        std::mem::take(&mut self.0).upgrade()
+    }
+}
+
+pub(crate) type UnitBuckets = Vec<Option<Vec<UnitRef>>>;
 
 /// The one building membership index shared by TeamData and BlockIndexer.
 pub type TeamBuildingIndexRef = Rc<RefCell<TeamBuildingIndex>>;
@@ -25,12 +60,6 @@ pub struct TeamBuildingIndex {
     pub unit_cap: i32,
 }
 impl TeamBuildingIndex {
-    pub fn clear(&mut self) {
-        self.buildings.clear();
-        self.building_types.clear();
-        self.unit_cap = 0;
-    }
-
     /// BlockIndexer.process: append to both unordered sequences and cache their indices.
     pub fn process(&mut self, build: &BuildingRef, block: &ContentRef, unit_cap_modifier: i32) {
         let target_types = self.building_types.entry(block.clone()).or_default();
@@ -76,6 +105,7 @@ pub struct TeamData {
     pub build_ai: Option<Rc<RefCell<crate::ai::BaseBuilderAI>>>,
     pub rts_ai: Option<Rc<RefCell<crate::ai::RtsAI>>>,
     pub core_enemies: Vec<TeamId>,
+    pub(crate) enemy_owner: TeamOwner<Vec<TeamId>>,
     pub plans: RefCell<VecDeque<BlockPlanRef>>,
     pub cores: Vec<BuildingRef>,
     pub last_core: Option<BuildingRef>,
@@ -84,6 +114,7 @@ pub struct TeamData {
     pub units: Vec<UnitRef>,
     pub players: Vec<EntityHandle>,
     pub units_by_type: Vec<Option<Vec<UnitRef>>>,
+    pub(crate) type_owner: TeamOwner<UnitBuckets>,
     present_flag: bool,
     clustered_counts: HashMap<i32, i32>,
     last_cluster_update_timer: f32,
@@ -95,6 +126,7 @@ impl TeamData {
             build_ai: None,
             rts_ai: None,
             core_enemies: Vec::new(),
+            enemy_owner: TeamOwner::default(),
             plans: RefCell::new(VecDeque::with_capacity(16)),
             cores: Vec::new(),
             last_core: None,
@@ -103,6 +135,7 @@ impl TeamData {
             units: Vec::new(),
             players: Vec::new(),
             units_by_type: Vec::new(),
+            type_owner: TeamOwner::default(),
             present_flag: false,
             clustered_counts: HashMap::new(),
             last_cluster_update_timer: -100.0,
@@ -195,6 +228,7 @@ impl TeamData {
 #[derive(Clone, Debug)]
 pub struct Teams {
     map: Box<[Option<Box<TeamData>>; 256]>,
+    pub(crate) owner: TeamOwner<Teams>,
     pub active: Vec<TeamId>,
     pub present: Vec<TeamId>,
     pub bosses: Vec<UnitRef>,
@@ -203,12 +237,20 @@ impl Default for Teams {
     fn default() -> Self {
         let mut teams = Self {
             map: Box::new(std::array::from_fn(|_| None)),
+            owner: TeamOwner::default(),
             active: vec![CRUX],
             present: Vec::new(),
             bosses: Vec::new(),
         };
         teams.get_mut(CRUX);
         teams
+    }
+}
+impl Drop for Teams {
+    fn drop(&mut self) {
+        if let Some(handle) = self.owner.detach() {
+            handle.replace(Some(std::mem::take(self)));
+        }
     }
 }
 impl Teams {
@@ -381,7 +423,11 @@ impl Teams {
         }
         let active = self.active.clone();
         for &id in &active {
-            self.get_mut(id).core_enemies = active
+            let data = self.get_mut(id);
+            if let Some(previous) = data.enemy_owner.detach() {
+                previous.replace(Some(std::mem::take(&mut data.core_enemies)));
+            }
+            data.core_enemies = active
                 .iter()
                 .copied()
                 .filter(|&other| other != id)
@@ -421,6 +467,9 @@ impl Teams {
         // unitsByType array on growth. typeCounts retains its earlier counts.
         let index = unit_type as usize;
         if data.units_by_type.len() <= index {
+            if let Some(previous) = data.type_owner.detach() {
+                previous.replace(Some(std::mem::take(&mut data.units_by_type)));
+            }
             data.units_by_type = vec![None; unit_type_count];
         }
         data.units_by_type[index]

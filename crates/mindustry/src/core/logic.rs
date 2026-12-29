@@ -25,7 +25,7 @@ use crate::{
     content::StatusEffects,
     entities::{CombatWorld, FireContext, Fires, PuddleContext, Puddles, UnitRef, UnitWorld, WeatherWorld},
     game::{
-        FogControl, FogEvent, GameState, GameStats, State, StateChangeEvent, event_type::Trigger,
+        FogControl, GameState, GameStats, State, StateChangeEvent, event_type::Trigger,
     },
     type_::StatusEffect,
     world::{
@@ -108,8 +108,6 @@ pub struct Logic {
     pub bases: std::rc::Rc<std::cell::RefCell<crate::ai::BaseRegistry>>,
     pub weather: WeatherWorld,
     pub fog: FogControl,
-    pub fog_render_events: Vec<FogEvent>,
-    pub fog_discovered_buildings: Vec<EntityId>,
     pub physics: PhysicsProcess,
     pub events: Vec<LogicEvent>,
     pub script_mouse_world: Option<(f32, f32)>,
@@ -173,8 +171,6 @@ impl Logic {
             bases: Default::default(),
             weather: WeatherWorld::default(),
             fog: FogControl::default(),
-            fog_render_events: Vec::new(),
-            fog_discovered_buildings: Vec::new(),
             physics,
             events: Vec::new(),
             script_mouse_world: None,
@@ -200,9 +196,21 @@ impl Logic {
     /// updates enqueue on the same list until their Logic borrow is available.
     pub fn flush_script_events(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
         self.events.append(&mut self.world.script_events);
-        let Some(scripts) = services.script_runtime.as_deref_mut() else {
+        if services.script_runtime.is_none() {
             return Ok(());
-        };
+        }
+        self.with_script_host(services, |scripts, host| scripts.pump_events(host))
+    }
+
+    fn with_script_host(
+        &mut self,
+        services: &mut RuntimeServices<'_>,
+        dispatch: impl FnOnce(
+            &mut crate::modding::scripts::Scripts,
+            &mut crate::modding::script_host::GameHost<'_>,
+        ) -> Result<(), crate::modding::scripts::ScriptError>,
+    ) -> io::Result<()> {
+        let scripts = services.script_runtime.as_deref_mut().unwrap();
         let mut consumed = 0;
         let mut host = crate::modding::script_host::GameHost::new(
             self,
@@ -215,7 +223,7 @@ impl Logic {
             scripts.event_hub(),
             &mut consumed,
         ).with_net_server(services.net_server);
-        let result = scripts.pump_events(&mut host);
+        let result = dispatch(scripts, &mut host);
         self.events.drain(..consumed);
         result.map_err(io::Error::other)
     }
@@ -270,24 +278,12 @@ impl Logic {
         self.physics.init(&context);
         context.register_added_units(&mut self.physics);
         self.units.ai.avoidance.init(self.world.width(), self.world.height());
-        self.fog
-            .world_loaded(self.world.width(), self.world.height());
-        self.fog.world_load_static(&self.world, &self.combat, &self.state.rules);
         self.pathfinder.world_loaded(&WorldPathAdapter {
             world: &self.world,
             rules: &self.state.rules,
             status_damage: &|id| self.units.status_effects[id as usize].damage,
             building_solid: &Building::check_solid,
         });
-        self.refresh_building_teams();
-        for team in 0..=255u8 {
-            let data = self.state.teams.get(team).unwrap();
-            if self.state.rules.teams.get(team).prebuild_ai && data.has_core() {
-                crate::ai::types::PrebuildAI::sort_plans(&mut data.plans.borrow_mut(), &self.world);
-            }
-        }
-        self.refresh_team_stats();
-        self.refresh_pathfinder();
         self.preload_wave_paths();
     }
 
@@ -394,7 +390,7 @@ impl Logic {
         let all = self.world.all_entities.clone();
         all.try_clear(|entity| {
             match entity {
-                AllEntity::Weather(handle) => self.weather.remove_ref(&mut self.world, &handle),
+                AllEntity::Weather(handle) => self.weather.remove_ref(&mut self.world, &handle, services),
                 AllEntity::Puddle(handle) => Puddles::remove_ref(&mut self.world, &handle, services),
                 AllEntity::Fire(handle) => {
                     let mut frame = UnitFrameContext {
@@ -456,7 +452,11 @@ impl Logic {
             self.units
                 .remove_ref(&mut self.world, &mut self.combat, &reference, None);
         });
-        self.world.clear_buildings();
+        // Groups.build.clear visits its members in group order. Unlike
+        // World.clearBuildings, it does not walk proxies or unadded editor tiles.
+        for id in self.world.building_group.copy() {
+            self.world.remove_building(id);
+        }
         let sync = self.world.sync_entities.clone();
         sync.try_clear(|entity| {
             match entity {
@@ -482,7 +482,7 @@ impl Logic {
                     Fires::remove_ref(&mut self.world, &handle, &mut frame);
                 }
                 SyncEntity::Puddle(handle) => Puddles::remove_ref(&mut self.world, &handle, services),
-                SyncEntity::Weather(handle) => self.weather.remove_ref(&mut self.world, &handle),
+                SyncEntity::Weather(handle) => self.weather.remove_ref(&mut self.world, &handle, services),
                 SyncEntity::WorldLabel(handle) => {
                     let mut context = crate::net::world_label_context::NetworkWorldLabelContext {
                         net: &mut *services.net,
@@ -570,7 +570,7 @@ impl Logic {
                     );
                 }
                 DrawEntity::Weather(reference) => {
-                    self.weather.remove_ref(&mut self.world, &reference)
+                    self.weather.remove_ref(&mut self.world, &reference, services)
                 }
             }
             Ok::<(), io::Error>(())
@@ -599,14 +599,13 @@ impl Logic {
         self.units.unit_index = Default::default();
         self.queue_script_event(LogicEvent::Reset);
         self.world.processors.unit_timeouts.clear();
+        self.world.processors.displays.clear();
+        self.fog.stop();
         reset_event(self).map_err(LogicResetError::ResetEvent)?;
         self.world.resize(0, 0);
         self.world.events.clear();
         self.world.pending_ambient.clear();
         self.spawner = WaveSpawner::new();
-        self.fog.stop();
-        self.fog_render_events.clear();
-        self.fog_discovered_buildings.clear();
         unload(self).map_err(LogicResetError::Unload)?;
         let previous = self.state.get_state();
         self.state = GameState::default();
@@ -617,7 +616,7 @@ impl Logic {
         };
         self.queue_script_event(LogicEvent::StateChanged(event));
         reset_completed(self, event).map_err(LogicResetError::ResetCompleted)?;
-        self.pathfinder = WorldPathfinder::new(&WorldPathAdapter {
+        self.pathfinder.world_loaded(&WorldPathAdapter {
             world: &self.world,
             rules: &self.state.rules,
             status_damage: &|id| self.units.status_effects[id as usize].damage,
@@ -850,20 +849,18 @@ impl Logic {
                 (delta_seconds * 60.0) as f64
             };
             self.state.update_id = self.state.update_id.wrapping_add(1);
-            self.refresh_building_teams();
             self.refresh_team_stats();
             self.check_previews();
             if self.state.rules.fog {
-                let events = &mut self.fog_render_events;
-                self.fog_discovered_buildings.extend(self.fog.update_world(
+                self.fog.update_world(
                     &mut self.world,
                     &mut self.units,
                     &self.combat,
                     &self.state,
                     now_millis() as i64,
-                    (!services.headless).then_some(self.player_team),
-                    |event| events.push(event),
-                ));
+                    &self.players,
+                    services,
+                );
             }
             if let Some(sector) = self.state.rules.sector {
                 crate::game::SectorInfo::update_sector_stats(
@@ -1027,8 +1024,14 @@ impl Logic {
             self.check_game_state(services, sector_save)?;
         }
         self.perf.end_excluding(PerfCounter::StateUpdate, PerfCounter::EntityUpdate);
-        crate::world::retained_objects::collect(&mut self.world, &mut self.units);
+        self.collect_retired();
         Ok(())
+    }
+
+    /// Run at a completed frame or editor load boundary, after all borrowed
+    /// bodies have returned to their owners. Live identity handles remain roots.
+    pub fn collect_retired(&mut self) {
+        crate::world::retained_objects::collect(&mut self.world, &mut self.units);
     }
 
     fn sync_runtime_rules(&mut self) {
@@ -1078,7 +1081,7 @@ impl Logic {
                 SimulationTask::Wave(task) => frame.spawner.execute_task(task),
                 SimulationTask::WaveVisual(task) => task.execute(&self.world, &mut frame),
                 SimulationTask::PathfinderExpire(task) => task.run(&mut self.units.ai.control_pathfinder),
-                SimulationTask::WaveMusic(task) => task.run(frame.state),
+                SimulationTask::WaveMusic(task) => task.run(&self.world, &self.units, &mut frame),
                 SimulationTask::ShockwaveDust(task) => task.run(&mut self.world, &mut frame),
                 SimulationTask::UnitSpirit(task) => {
                     task.run(&mut self.world, &self.units, &self.combat, &mut frame)
@@ -1214,6 +1217,12 @@ impl Logic {
         use crate::entities::application_tasks::ApplicationTask;
         match task {
             ApplicationTask::Runnable(runnable) => runnable(),
+            ApplicationTask::Script(id) => {
+                self.with_script_host(services, |scripts, host| {
+                    scripts.dispatch_posted_runnable(host, id)?;
+                    scripts.pump_events(host)
+                })?;
+            }
             ApplicationTask::PathDebug(task) => {
                 self.with_frame(services, |world, units, _, frame| {
                     task.run(world, units, frame);
@@ -1580,13 +1589,6 @@ impl Logic {
         Ok(())
     }
 
-    fn refresh_building_teams(&mut self) {
-        self.state.teams.get_active(&self.state.rules);
-        for id in 0..=255u8 {
-            self.state.teams.update_active(id, &self.state.rules);
-        }
-    }
-
     /// Rebind immediately after replacing GameState, before the map loader can
     /// fire WorldLoad and populate the canonical building indices.
     pub fn bind_team_building_indices(&mut self) {
@@ -1599,6 +1601,8 @@ impl Logic {
         );
     }
 
+    /// Logic.update calls this only on unpaused ticks. TeamData.active()
+    /// contributes to present; it does not register a team in Teams.active.
     pub fn refresh_team_stats(&mut self) {
         self.state.teams.begin_stats_update();
         let type_count = self.units.content_unit_count;
@@ -1628,7 +1632,7 @@ impl Logic {
 
     fn refresh_pathfinder(&mut self) {
         if !self.network_client && self.state.is_playing() {
-            self.pathfinder.pathfinder.run_if_due();
+            self.pathfinder.pathfinder.run_if_due(&self.world);
         }
     }
 
@@ -2165,9 +2169,8 @@ pub fn build_visibility_for(
         game: state.is_game(),
         campaign: state.is_campaign(),
         core_zone_present: world
-            .tiles
-            .iter()
-            .any(|tile| world.resolve_block(&tile.floor).name == "core-zone"),
+            .block_indexer
+            .is_block_present(crate::content::Blocks::CORE_ZONE),
         allow_edit_world_processors: state.rules.allow_edit_world_processors,
         infinite_resources: state.rules.infinite_resources,
         legacy_launch_pads,

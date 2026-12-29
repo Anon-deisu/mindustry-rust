@@ -2,15 +2,27 @@
 // Source: core/src/mindustry/core/FileTree.java
 // Source: annotations/src/main/java/mindustry/annotations/impl/AssetsProcess.java
 use super::*;
-use mindustry::audio::{AudioDevice, AudioSettings, AudioSource, SoundParameter};
+use mindustry::audio::{AudioDevice, AudioLoad, AudioSettings, AudioSource, SoundParameter};
+use std::io;
 
 impl AudioDevice for NativeMixer {
     fn initialized(&self) -> bool {
         self.output.is_some()
     }
 
+    fn dispose_audio(&mut self) {
+        for (_, voice) in std::mem::take(&mut self.voices) {
+            voice.sink.stop();
+        }
+        for bus in &mut self.buses {
+            bus.playing = false;
+        }
+        self.output = None;
+    }
+
     fn audio_settings(&self) -> AudioSettings {
         AudioSettings {
+            routes: self.routes,
             sfx_volume: self.sfx_volume,
             global_pitch: self.global_pitch,
             falloff: self.falloff,
@@ -19,6 +31,7 @@ impl AudioDevice for NativeMixer {
     }
 
     fn set_audio_settings(&mut self, settings: AudioSettings) {
+        self.routes = settings.routes;
         self.sfx_volume = settings.sfx_volume;
         self.global_pitch = settings.global_pitch;
         self.falloff = settings.falloff;
@@ -29,6 +42,148 @@ impl AudioDevice for NativeMixer {
         (self.camera_x, self.camera_y)
     }
 
+    fn file_tree(&self) -> &FileTree {
+        &self.file_tree
+    }
+
+    fn create_sound(&mut self, file: Option<&Path>, mode: AudioLoad) -> io::Result<SoundId> {
+        let mut sound = SoundAsset::empty(self.routes.sound);
+        if let Some(path) = file
+            && (mode != AudioLoad::Factory || self.initialized())
+        {
+            if mode == AudioLoad::Stream {
+                sound.file = Some(path.to_owned());
+                sound.data = stream_data(path);
+            } else if let Err(error) = sound.load_file(
+                path, mode == AudioLoad::Lazy, self.default_sound_max_concurrent,
+            ) {
+                if mode != AudioLoad::Factory {
+                    return Err(error);
+                }
+                crate::native_log::error!("Error loading sound: {}: {error}", path.display());
+                sound.file = None;
+            }
+        }
+        let id = self.file_tree.allocate_sound_object();
+        self.sounds.insert(id, sound);
+        Ok(id)
+    }
+
+    fn create_music(&mut self, file: Option<&Path>, mode: AudioLoad) -> io::Result<MusicId> {
+        let path = file.filter(|_| mode != AudioLoad::Factory || self.initialized());
+        let mut track = MusicAsset::new(path.map(Path::to_owned));
+        if let Some(path) = path && track.stream.is_none() {
+            match mode {
+                AudioLoad::Constructor => return Err(io::Error::other(format!(
+                    "Error loading music: {}", path.display()
+                ))),
+                AudioLoad::Factory => track.file = None,
+                AudioLoad::Stream => {}
+                AudioLoad::Lazy => unreachable!(),
+            }
+        }
+        Ok(self.insert_music(track))
+    }
+
+    fn load_audio_file(&mut self, source: AudioSource, path: &Path, lazy: bool) -> io::Result<()> {
+        match source {
+            AudioSource::Sound(id) => {
+                // RandomSound only overrides load(Fi), not loadLazy or load(byte[], boolean).
+                if lazy || !self.file_tree.is_random_sound(id) {
+                    self.sounds.get_mut(&id).unwrap()
+                        .load_file(path, lazy, self.default_sound_max_concurrent)?;
+                }
+            }
+            AudioSource::Music(id) => {
+                let track = self.music.get_mut(&id).unwrap();
+                track.file = Some(path.to_owned());
+                let media = Media::File(path.to_owned());
+                media.decode()?;
+                track.stream = Some(media);
+                track.inspected_duration = None;
+            }
+        }
+        Ok(())
+    }
+
+    fn load_audio_bytes(&mut self, source: AudioSource, bytes: Vec<u8>, stream: bool) -> io::Result<()> {
+        let media = Media::Bytes(bytes.into());
+        match source {
+            AudioSource::Sound(id) => {
+                let sound = self.sounds.get_mut(&id).unwrap();
+                if stream {
+                    media.decode()?;
+                    sound.inspected_duration = if sound.min_interrupt_fraction != 0.0 {
+                        Some(inspect_audio_duration(&media)?)
+                    } else {
+                        None
+                    };
+                    sound.data = SoundAssetData::Stream(media);
+                    if self.default_sound_max_concurrent > 0 {
+                        sound.max_concurrent = self.default_sound_max_concurrent as usize;
+                    }
+                } else {
+                    sound.load_clip(decode_clip(&media)?, self.default_sound_max_concurrent);
+                }
+            }
+            AudioSource::Music(id) => {
+                media.decode()?;
+                let track = self.music.get_mut(&id).unwrap();
+                track.stream = Some(media);
+                track.inspected_duration = None;
+            }
+        }
+        Ok(())
+    }
+
+    fn set_source_file(&mut self, source: AudioSource, file: Option<&Path>) {
+        let file = file.map(Path::to_owned);
+        match source {
+            AudioSource::Sound(id) => self.sounds.get_mut(&id).unwrap().file = file,
+            AudioSource::Music(id) => self.music.get_mut(&id).unwrap().file = file,
+        }
+    }
+
+    fn check_lazy_load(&mut self, sound: SoundId, complete: Box<dyn FnOnce(bool)>) -> bool {
+        let asset = self.sounds.get_mut(&sound).unwrap();
+        if self.file_tree.is_random_sound(sound) && !asset.valid() && asset.lazy && asset.file.is_some() {
+            // checkLazyLoad invokes RandomSound.load(Fi), which has an empty body.
+            asset.lazy = false;
+            complete(true);
+            return true;
+        }
+        asset.start_loading(None, Some(complete))
+    }
+
+    fn create_random_sound(&mut self, children: Vec<SoundId>) -> SoundId {
+        let id = self.file_tree.random_sound_objects(children);
+        self.sounds.insert(id, SoundAsset::empty(self.routes.sound));
+        id
+    }
+
+    fn set_sound_children(&mut self, sound: SoundId, children: Vec<SoundId>) {
+        self.file_tree.set_random_sound_children(sound, children);
+    }
+
+    /// GlobalVars.update resolves patch files against this map's DataManager,
+    /// otherwise it uses the actual Music.file without its extension.
+    fn logic_music_name(
+        &self,
+        owner: &mindustry::modding::data_manager::DataManagerHandle,
+        music: MusicId,
+    ) -> Option<String> {
+        let file = self.music[&music].file.as_deref()?;
+        let owner = crate::asset_runtime::NativeAssetState::owner_key(owner);
+        Some(match self.patch_audio_name(owner, file) {
+            Some(name) => name.to_owned(),
+            None => file.file_stem().unwrap().to_string_lossy().into_owned(),
+        })
+    }
+
+    fn reset_ambient(&mut self) {
+        NativeMixer::reset_ambient(self);
+    }
+
     fn route_ui_sounds(&mut self) {
         for sound in self.sounds.values_mut() {
             if Path::new(&sound.entry_name)
@@ -36,7 +191,7 @@ impl AudioDevice for NativeMixer {
                 .and_then(Path::file_name)
                 .is_some_and(|name| name == "ui")
             {
-                sound.bus = Some(AudioBus::Ui);
+                sound.bus = Some(self.routes.ui);
             }
         }
     }
@@ -52,7 +207,7 @@ impl AudioDevice for NativeMixer {
         }
         if let Some(id) = self.file_tree.random_sound_id(name) {
             self.file_tree.bind_random_sounds(&self.sound_names);
-            self.sounds.entry(id).or_insert_with(SoundAsset::empty);
+            self.sounds.entry(id).or_insert_with(|| SoundAsset::empty(self.routes.sound));
             return Some(id);
         }
         let logical = self.file_tree.load_sound(name)?;
@@ -83,8 +238,7 @@ impl AudioDevice for NativeMixer {
         {
             return id;
         }
-        let id = self.file_tree.random_sound_objects(children);
-        self.sounds.insert(id, SoundAsset::empty());
+        let id = self.create_random_sound(children);
         self.content_groups.insert(owner.to_owned(), id);
         id
     }
@@ -119,12 +273,31 @@ impl AudioDevice for NativeMixer {
         }
     }
 
+    fn create_bus(&mut self) -> AudioBus {
+        let bus = AudioBus(self.buses.len());
+        self.buses.push(BusState::new(self.initialized()));
+        self.play_bus(bus);
+        bus
+    }
+
     fn bus_id(&self, bus: AudioBus) -> i32 {
-        self.buses[bus as usize].id
+        self.buses[bus.0].id
+    }
+
+    fn set_bus_id(&mut self, bus: AudioBus, id: i32) {
+        self.buses[bus.0].id = id;
+    }
+
+    fn bus_voice(&self, bus: AudioBus) -> i32 {
+        self.buses[bus.0].voice
+    }
+
+    fn play_bus_source(&mut self, bus: AudioBus, volume: f32, pitch: f32, pan: f32) -> i32 {
+        self.start_bus_voice(bus, volume, pitch, pan)
     }
 
     fn bus_valid(&self, bus: AudioBus) -> bool {
-        self.buses[bus as usize].valid
+        self.buses[bus.0].valid
     }
 
     fn bus_play(&mut self, bus: AudioBus) {
@@ -132,13 +305,13 @@ impl AudioDevice for NativeMixer {
     }
 
     fn bus_stop(&mut self, bus: AudioBus) {
-        self.stop_bus(bus);
-        self.buses[bus as usize].id = 0;
+        self.stop_voice(self.buses[bus.0].id);
+        self.buses[bus.0].id = 0;
     }
 
     fn bus_dispose(&mut self, bus: AudioBus) {
         self.stop_bus(bus);
-        self.buses[bus as usize].valid = false;
+        self.buses[bus.0].valid = false;
     }
 
     fn sound_bus(&self, sound: SoundId) -> Option<AudioBus> {
@@ -160,14 +333,12 @@ impl AudioDevice for NativeMixer {
             SoundParameter::MinInterrupt { seconds, fraction } => {
                 asset.min_interrupt = seconds;
                 asset.min_interrupt_fraction = fraction;
-                if fraction != 0.0 && let SoundAssetData::Stream(path) = &asset.data {
-                    asset.inspected_duration = Some(inspect_audio_duration(path).unwrap());
+                if fraction != 0.0 && let SoundAssetData::Stream(media) = &asset.data {
+                    asset.inspected_duration = Some(inspect_audio_duration(media).unwrap());
                 }
             }
             SoundParameter::SingleInstance(single) => {
-                if self.output.is_some()
-                    && matches!(asset.data, SoundAssetData::Decoded(_) | SoundAssetData::Stream(_))
-                {
+                if self.output.is_some() && asset.valid() {
                     asset.single_instance = single;
                 }
             }
@@ -211,20 +382,14 @@ impl AudioDevice for NativeMixer {
 
     fn source_valid(&self, source: AudioSource) -> bool {
         match source {
-            AudioSource::Sound(id) => matches!(
-                self.sounds[&id].data,
-                SoundAssetData::Decoded(_) | SoundAssetData::Stream(_)
-            ),
-            AudioSource::Music(id) => self.music[&id].valid,
+            AudioSource::Sound(id) => self.sounds[&id].valid(),
+            AudioSource::Music(id) => self.music[&id].stream.is_some(),
         }
     }
 
     fn source_is_lazy(&self, source: AudioSource) -> bool {
         match source {
-            AudioSource::Sound(id) => matches!(
-                self.sounds[&id].data,
-                SoundAssetData::Lazy(_) | SoundAssetData::Loading { .. }
-            ),
+            AudioSource::Sound(id) => self.sounds[&id].is_lazy(),
             AudioSource::Music(_) => false,
         }
     }
@@ -250,7 +415,7 @@ impl AudioDevice for NativeMixer {
         self.stop_editor_audio_source(source);
         match source {
             AudioSource::Sound(id) => self.sounds.get_mut(&id).unwrap().data = SoundAssetData::Empty,
-            AudioSource::Music(id) => self.music.get_mut(&id).unwrap().valid = false,
+            AudioSource::Music(id) => self.music.get_mut(&id).unwrap().stream = None,
         }
     }
 

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     arc::graphics::Color,
-    graphics::{multi_packer::AtlasPacker, unit_icons::RgbaImage},
+    graphics::{multi_packer::AtlasPacker, unit_icons::{RgbaImage, blend}},
     modding::scripts::{ScriptError, Scripts},
 };
 use std::{cell::RefCell, rc::Rc};
@@ -124,9 +124,11 @@ fn rgba(value: &HostValue) -> Result<u32, HostError> {
 }
 
 impl Pixmap {
-    fn with<R>(&self, host: &mut GameHost<'_>, use_image: impl FnOnce(&mut RgbaImage) -> R)
-        -> Result<R, HostError>
-    {
+    fn with<R>(
+        &self,
+        host: &mut GameHost<'_>,
+        use_image: impl FnOnce(&mut RgbaImage) -> R,
+    ) -> Result<R, HostError> {
         Ok(match self {
             Self::Page(page) => use_image(host.packer()?.page(*page)),
             Self::Owned(data) => use_image(&mut data.borrow_mut()),
@@ -139,6 +141,86 @@ impl Pixmap {
         let w = number_arg(args, 2)? as u32;
         let h = number_arg(args, 3)? as u32;
         self.with(host, |image| image.crop(x, y, w, h))
+    }
+
+    /// Arc uses a 16.16 step for nearest-neighbor draws. The bilinear path
+    /// samples using a rounded source stride, including for cropped regions.
+    /// Reading the source before each write preserves overlap on a single page.
+    fn draw(&self, host: &mut GameHost<'_>, args: &[HostValue]) -> Result<(), HostError> {
+        let src = pixmap_arg(args, 0)?;
+        let n = |index| number_arg(args, index).map(|n| n as i32);
+        let (sx, sy, sw, sh) = (n(1)?, n(2)?, n(3)?, n(4)?);
+        let (dx, dy, dw, dh) = (n(5)?, n(6)?, n(7)?, n(8)?);
+        if sw == 0 || sh == 0 || dw == 0 || dh == 0 {
+            return Ok(());
+        }
+        let scaled = sw != dw || sh != dh;
+        let filtered = scaled && matches!(args[9], HostValue::Bool(true));
+        let blending = matches!(args[10], HostValue::Bool(true));
+        let dimensions = |image: &mut RgbaImage| (image.width as i32, image.height as i32);
+        let (source_width, source_height) = src.with(host, dimensions)?;
+        let (width, height) = self.with(host, dimensions)?;
+        let axis = |size: i32, dest: i32, offset: i32| {
+            let ratio = (size as f32 - 1.0) / dest as f32;
+            let stride = crate::arc::math::Mathf::round(ratio).max(1);
+            let fixed = (size << 16).wrapping_div(dest).wrapping_add(1);
+            move |i: i32| {
+                if filtered {
+                    let relative = i as f32 * ratio;
+                    let position = relative as i32 + offset;
+                    (position, relative + offset as f32 - position as f32, stride)
+                } else {
+                    let delta = if scaled { i.wrapping_mul(fixed) >> 16 } else { i };
+                    (offset + delta, 0.0, 0)
+                }
+            }
+        };
+        let column = axis(sw, dw, sx);
+        let row = axis(sh, dh, sy);
+        for i in 0..dh {
+            let (y, fy, ry) = row(i);
+            let ty = dy + i;
+            if y < 0 || ty < 0 {
+                continue;
+            }
+            if y >= source_height || ty >= height {
+                break;
+            }
+            for j in 0..dw {
+                let (x, fx, rx) = column(j);
+                let tx = dx + j;
+                if x < 0 || tx < 0 {
+                    continue;
+                }
+                if x >= source_width || tx >= width {
+                    break;
+                }
+                let pixel = src.with(host, |image| {
+                    let get = |x, y| image.get_raw(x as u32, y as u32);
+                    let a = get(x, y);
+                    if !filtered {
+                        return a;
+                    }
+                    let b = if x + rx < sw { get(x + rx, y) } else { a };
+                    let c = if y + ry < sh { get(x, y + ry) } else { a };
+                    let d = if x + rx < sw && y + ry < sh { get(x + rx, y + ry) } else { a };
+                    let wa = (1.0 - fx) * (1.0 - fy);
+                    let wb = fx * (1.0 - fy);
+                    let wc = (1.0 - fx) * fy;
+                    let wd = fx * fy;
+                    std::array::from_fn(|k| {
+                        (a[k] as f32 * wa + b[k] as f32 * wb
+                            + c[k] as f32 * wc + d[k] as f32 * wd) as u8
+                    })
+                })?;
+                self.with(host, |image| {
+                    let (tx, ty) = (tx as u32, ty as u32);
+                    let color = if blending { blend(pixel, image.get_raw(tx, ty)) } else { pixel };
+                    image.set_raw(tx, ty, color);
+                })?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn field(&self, host: &mut GameHost<'_>, name: &str) -> Result<HostValue, HostError> {
@@ -159,9 +241,30 @@ impl Pixmap {
         match name {
             "getWidth" => self.field(host, "width"),
             "getHeight" => self.field(host, "height"),
+            "getGLFormat" | "getGLInternalFormat" => Ok(Number(0x1908 as f64)),
+            "getGLType" => Ok(Number(0x1401 as f64)),
+            "dispose" => self.with(host, |image| {
+                image.pixels = Vec::new();
+                Undefined
+            }),
+            "isDisposed" => {
+                if matches!(self, Self::Page(_)) && host.multi_packer.is_none() {
+                    return Ok(Bool(true));
+                }
+                self.with(host, |image| Bool(image.pixels.is_empty()))
+            }
             "copy" => self.with(host, |image| owned(image.clone())),
             "crop" => self.crop(host, args).map(owned),
             "flipX" => self.with(host, |image| owned(image.flip_x())),
+            "flipY" => self.with(host, |image| {
+                let mut copy = RgbaImage::new(image.width, image.height);
+                for y in 0..image.height {
+                    for x in 0..image.width {
+                        copy.set_raw(x, image.height - 1 - y, image.get_raw(x, y));
+                    }
+                }
+                owned(copy)
+            }),
             "outline" => {
                 let color = Color::rgba8888(rgba(&args[0])?);
                 let radius = number_arg(args, 1)? as i32;
@@ -177,14 +280,8 @@ impl Pixmap {
                 })
             }
             "draw" => {
-                let source = pixmap_arg(args, 0)?.crop(host, &args[1..])?;
-                let x = number_arg(args, 5)? as i32;
-                let y = number_arg(args, 6)? as i32;
-                let blend = matches!(args[7], Bool(true));
-                self.with(host, |image| {
-                    image.draw(&source, x, y, blend);
-                    Undefined
-                })
+                self.draw(host, args)?;
+                Ok(Undefined)
             }
             "get" | "getRaw" | "getClamp" | "getA" | "empty" | "in" | "set" | "setRaw" => {
                 let x = number_arg(args, 0)? as i32;

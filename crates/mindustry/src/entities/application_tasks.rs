@@ -7,6 +7,7 @@ use super::comp::payload_comp::PayloadUnitIdTask;
 #[derive(Clone)]
 pub enum ApplicationTask {
     Runnable(std::rc::Rc<dyn Fn()>),
+    Script(u64),
     PathDebug(crate::ai::control_pathfinder::PathDebugTask),
     VoteTimeout(std::rc::Rc<crate::net::client_commands::VoteSession>),
     FinishLaunch {

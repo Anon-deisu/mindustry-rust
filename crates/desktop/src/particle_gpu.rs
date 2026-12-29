@@ -12,7 +12,7 @@ uniform mat4 u_mat;
 uniform float u_scaling;
 
 attribute vec4 a_position;
-layout(location=1) attribute float a_size;
+attribute float a_size;
 attribute vec4 a_color;
 
 varying vec4 v_color;

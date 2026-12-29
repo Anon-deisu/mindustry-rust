@@ -114,8 +114,10 @@ impl Application {
                 let mut scripts = Scripts::with_arc_logger()?;
                 scripts.event_hub().bind_console(&self.ui.menu.console, native_log::flush_console);
                 scripts.event_hub().bind_audio(&self.sound);
+                scripts.event_hub().set_atlas(self.atlas.clone());
                 scripts.event_hub().set_key_bindings(&self.bindings);
                 scripts.event_hub().set_settings_menu(&self.ui.settings);
+                scripts.event_hub().bind_ui_notifications(&self.ui);
                 self.install_console_cubemap_loader(&scripts.event_hub());
                 let assets = self.config.assets.clone();
                 scripts.load_global(&assets, &mut self.script_host(scripts.event_hub()))?;

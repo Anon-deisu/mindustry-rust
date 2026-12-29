@@ -82,6 +82,19 @@ impl FileTree {
     pub fn clear(&mut self) {
         self.files.borrow_mut().clear();
     }
+    /// Audio Fi handles supplied to the script host remain inside the
+    /// sound/music namespace, just like paths returned by getAudioPath.
+    pub(crate) fn audio_file(&self, name: &str) -> Option<PathBuf> {
+        let path = name.strip_prefix("sounds/").or_else(|| name.strip_prefix("music/"))?;
+        if !sound_name(path) || !matches!(
+            Path::new(path).extension().and_then(|s| s.to_str()),
+            Some("ogg" | "mp3" | "wav" | "flac")
+        ) {
+            return None;
+        }
+        Some(self.resolve(name))
+    }
+
     pub fn audio_path(&self, name: &str) -> Option<String> {
         if !sound_name(name) {
             return None;
@@ -182,6 +195,10 @@ impl FileTree {
         }
         let sounds = self.sounds.borrow();
         sounds.random_children.contains_key(&sound) || sounds.pending_groups.contains_key(&sound)
+    }
+
+    pub fn set_random_sound_children(&self, sound: SoundId, children: Vec<SoundId>) {
+        *self.sounds.borrow_mut().random_children.get_mut(&sound).unwrap() = children;
     }
 
     pub fn random_sound_children(&self, sound: SoundId) -> Option<Vec<SoundId>> {

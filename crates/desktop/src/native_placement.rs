@@ -1,12 +1,10 @@
-// Source: core/src/mindustry/graphics/OverlayRenderer.java (drawBottom)
+// Source: core/src/mindustry/graphics/OverlayRenderer.java (drawBottom, drawTop)
 // Source: core/src/mindustry/input/InputHandler.java (drawOtherBuildPlans)
-// Source: core/src/mindustry/input/DesktopInput.java (drawBottom)
+// Source: core/src/mindustry/input/DesktopInput.java (drawBottom, drawTop)
 // Source: core/src/mindustry/input/MobileInput.java (drawBottom, drawTop, drawOverSelect)
-use crate::renderer::Renderer;
 use mindustry::{
-    EntityId,
+    arc::math::Vec2,
     content::Planets,
-    core::Logic,
     entities::{UnitCombatAccess, units::BuildPlan},
     graphics::{
         DrawList, FontKind, Layer, Viewport,
@@ -14,10 +12,10 @@ use mindustry::{
         draw::align,
         schematic_renderer::{PlanRenderOptions, PlanRenderer},
     },
-    input::{Binding, BindingValue, DesktopInput, InputHandler, MobileInput},
+    input::{Binding, BindingValue, InputHandler},
     net::net::now_millis,
     ui::{
-        Ui, UiInput,
+        UiInput,
         element::{Bounds, TextMetrics, WHITE},
         fonts::icon_code,
         icon_draw,
@@ -260,24 +258,35 @@ impl super::Application {
     }
 }
 
-pub fn draw_bottom(
-    logic: &mut Logic,
-    input: &DesktopInput,
-    mobile: Option<&mut MobileInput>,
-    camera_scale: f32,
-    keys: &mindustry::input::InputState,
-    bindings: &mindustry::input::KeyBindings,
-    keyboard_focused: bool,
-    player_id: EntityId,
-    ui: &Ui,
-    renderer: &mut Renderer,
-    view: Viewport,
-    options: PlanRenderOptions,
-    pixelate: bool,
-    ui_scale: f32,
-    draw: &mut DrawList,
-    textures: &mut Vec<String>,
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum PlacementLayer {
+    Bottom,
+    Top,
+    OverSelect,
+}
+
+pub(super) struct PlacementFrame<'a> {
+    pub view: Viewport,
+    pub cursor: Vec2,
+    pub options: PlanRenderOptions,
+    pub pixelate: bool,
+    pub ui_scale: f32,
+    pub keyboard_focused: bool,
+    pub textures: &'a mut Vec<String>,
+}
+
+pub(super) fn draw_layer(
+    app: &mut super::Application,
+    frame: &mut PlacementFrame<'_>,
+    layer: PlacementLayer,
 ) -> Result<(), Box<dyn Error>> {
+    let logic = &mut app.logic;
+    let input = &app.desktop_input;
+    let mobile = app.mobile_input.as_mut().map(|mobile| &mut mobile.input);
+    let player_id = app.local_player_id;
+    let ui = &app.ui;
+    let renderer = &mut app.native.as_mut().unwrap().renderer;
+    let draw = &mut app.draw_list;
     let visibility = logic.build_visibility();
     let environment = BuildEnvironment {
         state: &logic.state,
@@ -289,32 +298,34 @@ pub fn draw_bottom(
     let world = &logic.world;
     let access = UnitCombatAccess::new(&mut logic.units);
     let context = environment.context(world, &access);
-    let mut plans = PlanRenderer::new(world, &access, renderer, options, "input-preview");
+    // Canvas texture names are local to a PlanRenderer; the mobile selection
+    // pass may draw additional canvases after the lower pass was submitted.
+    let namespace = match layer {
+        PlacementLayer::Bottom => "input-preview",
+        PlacementLayer::Top => "input-top",
+        PlacementLayer::OverSelect => "input-select",
+    };
+    let mut plans = PlanRenderer::new(world, &access, renderer, frame.options, namespace);
     let measure = |text: &str| {
         renderer
             .font_metrics()
-            .glyph_layout_metrics(FontKind::Outline, text, 0.25 / ui_scale)
+            .glyph_layout_metrics(FontKind::Outline, text, 0.25 / frame.ui_scale)
     };
-    if ui
-        .settings
-        .settings
-        .get_bool_or("showotherbuildplans", true)
+    if layer == PlacementLayer::Bottom
+        && ui.settings.settings.get_bool_or("showotherbuildplans", true)
     {
-        let cursor = mobile
-            .as_ref()
-            .map_or(input.raw_cursor_world, |mobile| mobile.cursor_world);
         InputHandler::draw_other_build_plans(
             &context,
             &mut logic.players,
             player_id,
-            view,
-            cursor,
+            frame.view,
+            frame.cursor,
             &logic.time,
             now_millis(),
             &mut plans,
             draw,
-            pixelate,
-            measure,
+            frame.pixelate,
+            &measure,
         );
     }
     let player = logic.players.player(player_id);
@@ -333,7 +344,7 @@ pub fn draw_bottom(
             rotation: plan.rotation,
             valid: plan.cached_valid,
             bundle: &ui.bundle,
-            pixelate,
+            pixelate: frame.pixelate,
             measure: &measure,
         }
         .draw_place(
@@ -341,51 +352,70 @@ pub fn draw_bottom(
             &access,
             player.team,
             selected,
-            options,
+            frame.options,
             renderer,
             draw,
         );
     };
-    if let Some(mobile) = mobile {
-        mobile.draw_plans(
+    match (layer, mobile) {
+        (PlacementLayer::Bottom, Some(mobile)) => mobile.draw_bottom(
             &input.handler,
             &context,
             player,
-            view,
-            camera_scale,
+            frame.view,
+            frame.cursor,
+            &logic.time,
+            &mut plans,
+            draw,
+        ),
+        (PlacementLayer::Bottom, None) => input.draw_bottom(
+            &context,
+            player,
+            frame.view,
+            frame.cursor,
+            logic.time.global_time,
+            &mut plans,
+            draw,
+            draw_place,
+        ),
+        (PlacementLayer::Top, Some(mobile)) => mobile.draw_top(
+            &input.handler,
+            &context,
+            player,
+            frame.cursor,
+            app.camera.scale,
             &logic.time,
             logic.network_client,
             &mut plans,
             draw,
-            draw_place,
-        );
-    } else {
-        input.draw_bottom(
+        ),
+        (PlacementLayer::Top, None) => input.draw_top(
             &context,
             player,
-            view,
-            logic.time.global_time,
-            &mut plans,
-            draw,
-            draw_place,
-        );
-        input.draw_top(
-            &context,
-            player,
-            keys,
-            bindings,
-            mindustry::arc::math::Vec2::new(input.raw_cursor_world.x, input.raw_cursor_world.y),
-            camera_scale,
-            keyboard_focused,
+            &app.input,
+            &app.bindings,
+            frame.cursor,
+            app.camera.scale,
+            frame.keyboard_focused,
             logic.network_client,
             logic.time.global_time,
             &mut plans,
             draw,
-        );
+        ),
+        (PlacementLayer::OverSelect, Some(mobile)) => mobile.draw_over_select(
+            &input.handler,
+            &context,
+            player,
+            &logic.time,
+            &mut plans,
+            draw,
+            draw_place,
+        ),
+        (PlacementLayer::OverSelect, None) => {}
     }
     for texture in plans.textures {
         renderer.upload_logic_pixels(&texture.region, &texture.image)?;
-        textures.push(texture.region);
+        frame.textures.push(texture.region);
     }
     Ok(())
 }

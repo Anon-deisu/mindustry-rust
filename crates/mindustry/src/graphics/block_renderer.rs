@@ -295,6 +295,15 @@ impl BlockRenderer {
         rules: &Rules,
         visible: &impl Fn(&World, &Building) -> bool,
     ) {
+        if self.floor.layer_revision != world.cache_layers.revision {
+            self.index = Some(index::BlockIndex::new(world, rules));
+            self.static_tiles.clear();
+            for tile in &world.tiles {
+                self.static_tiles.push(world.resolve_block(&tile.block).is_static());
+            }
+            self.update_darkness();
+            self.reload_shadows = true;
+        }
         if self.restore_visibility {
             let mask = 1i64.wrapping_shl(u32::from(viewer));
             for building in world.buildings.values_mut() {
@@ -773,12 +782,8 @@ impl BlockRenderer {
             if block.custom_shadow && !world.environment.draws_own_shadow(&block_id) {
                 draw.z = Layer::BLOCK - 1.0;
                 draw.color = Self::SHADOW_COLOR;
-                let name = if block.variants == 0 {
-                    format!("{}-shadow", block.name)
-                } else {
-                    format!("{}-shadow{}", block.name, variant(tile, block) + 1)
-                };
-                sprite(regions, draw, &name, x, y, 0.0);
+                let shadow = block.shadow_region(tile.pos() as i64, regions);
+                crate::world::draw::sprite(draw, &shadow, x, y, 0.0);
                 draw.reset();
             }
             if let Some(id) = build_id {
@@ -1018,20 +1023,14 @@ impl BlockRenderer {
         ) {
             return icons;
         }
-        let name = if block.variants > 0 {
-            format!("{}1", block.name)
+        let base = if block.variants > 0 {
+            regions.region(&format!("{}1", block.name))
         } else {
-            block.name.clone()
+            block.base_region(regions)
         };
-        let mut result = vec![regions.region(&name)];
-        let team = format!("{}-team", block.name);
-        if block.minfo.origin.is_none() && regions.has_region(&team) {
-            let sharded = format!("{}-team-sharded", block.name);
-            result.push(regions.region(if regions.has_region(&sharded) {
-                &sharded
-            } else {
-                &team
-            }));
+        let mut result = vec![base];
+        if block.minfo.origin.is_none() && regions.is_found(&block.team_base_region(regions)) {
+            result.push(block.team_overlay(crate::game::team::SHARDED, regions).1);
         }
         result
     }
@@ -1075,11 +1074,6 @@ impl BlockRenderer {
             Self::draw_static_wall(world, block, &wall, tile, regions, draw);
             return;
         }
-        let name = if block.variants == 0 {
-            block.name.clone()
-        } else {
-            format!("{}{}", block.name, variant(tile, block) + 1)
-        };
         if let Some(id) = tile.build_id() {
             let building = &world.buildings[&id];
             let block = world.resolve_block(&building.block);
@@ -1089,14 +1083,8 @@ impl BlockRenderer {
                 Self::draw_building_default(building, block, regions, draw);
             }
         } else {
-            sprite(
-                regions,
-                draw,
-                &name,
-                tile.drawx(block),
-                tile.drawy(block),
-                0.0,
-            );
+            let region = block.variant_region(tile.pos() as i64, regions);
+            crate::world::draw::sprite(draw, &region, tile.drawx(block), tile.drawy(block), 0.0);
         }
     }
     pub fn draw_static_wall(
@@ -1165,12 +1153,7 @@ impl BlockRenderer {
                 let region = regions.region(&large);
                 let size = (region.width as i32 / 2) as f32;
                 if size > 0.0 && region.width / size >= 2.0 && region.height / size >= 2.0 {
-                    let base_name = if block.variants > 0 {
-                        format!("{}1", block.name)
-                    } else {
-                        block.name.clone()
-                    };
-                    let scale = regions.region(&base_name).scale;
+                    let scale = block.base_region(regions).scale;
                     draw.sprite_slice(
                         large,
                         [
@@ -1209,12 +1192,8 @@ impl BlockRenderer {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        let name = if block.variants > 0 {
-            format!("{}{}", block.name, variant(tile, block) + 1)
-        } else {
-            block.name.clone()
-        };
-        sprite(regions, draw, &name, tile.worldx(), tile.worldy(), 0.0);
+        let region = block.variant_region(tile.pos() as i64, regions);
+        crate::world::draw::sprite(draw, &region, tile.worldx(), tile.worldy(), 0.0);
     }
     /// BuildingComp.draw, also used by real subclass super.draw calls.
     pub fn draw_building_default(
@@ -1223,21 +1202,13 @@ impl BlockRenderer {
         regions: &(impl RegionSource + ?Sized),
         draw: &mut DrawList,
     ) {
-        let name = if block.variants == 0 {
-            block.name.clone()
-        } else {
-            format!(
-                "{}{}",
-                block.name,
-                Mathf::random_seed_int(building.tile as i64, 0, (block.variants - 1).max(0)) + 1
-            )
-        };
+        let region = block.variant_region(building.tile as i64, regions);
         let rotation = if block.rotate && block.rotate_draw {
             building.rotation as f32 * 90.0
         } else {
             0.0
         };
-        sprite(regions, draw, &name, building.x, building.y, rotation);
+        crate::world::draw::sprite(draw, &region, building.x, building.y, rotation);
         Self::draw_team_top(building, block, regions, draw);
         if block.switch.is_some() && building.enabled {
             sprite(
@@ -1256,17 +1227,12 @@ impl BlockRenderer {
         regions: &(impl RegionSource + ?Sized),
         draw: &mut DrawList,
     ) {
-        let basic = format!("{}-team", block.name);
-        if regions.has_region(&basic) {
-            let team = Team::get(building.team as i32);
-            let tinted = format!("{}-team-{}", block.name, team.name);
-            let name = if team.has_palette && regions.has_region(&tinted) {
-                tinted
-            } else {
-                draw.color = team.color;
-                basic
-            };
-            sprite(regions, draw, &name, building.x, building.y, 0.0);
+        if regions.is_found(&block.team_base_region(regions)) {
+            let (base, overlay) = block.team_overlay(building.team, regions);
+            if overlay.identity == base.identity {
+                draw.color = Team::get(building.team as i32).color;
+            }
+            crate::world::draw::sprite(draw, &overlay, building.x, building.y, 0.0);
             draw.color = Color::WHITE;
         }
     }
@@ -1318,9 +1284,6 @@ impl BlockRenderer {
         );
         draw.reset();
     }
-}
-fn variant(tile: &Tile, block: &Block) -> i32 {
-    Mathf::random_seed_int(tile.pos() as i64, 0, (block.variants - 1).max(0))
 }
 fn sprite(
     regions: &(impl RegionSource + ?Sized),

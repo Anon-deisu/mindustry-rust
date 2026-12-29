@@ -61,8 +61,10 @@ impl ContinuousTurret {
                 _ => None,
             };
             if let Some(liquid) = liquid {
-                fraction = fraction
-                    .min(building.liquids.as_ref().unwrap().get(liquid) / block.liquid_capacity);
+                fraction = Mathf::min(
+                    fraction,
+                    building.liquids.as_ref().unwrap().get(liquid) / block.liquid_capacity,
+                );
             }
         }
         fraction
@@ -147,8 +149,10 @@ impl ContinuousState {
                     config.shoot_x + entry.x,
                     config.shoot_y + entry.y,
                 );
-            let shoot_length =
-                Mathf::dst(building.x, building.y, target_pos.x, target_pos.y).min(config.range);
+            let shoot_length = Mathf::min(
+                Mathf::dst(building.x, building.y, target_pos.x, target_pos.y),
+                config.range,
+            );
             let current_length = Mathf::dst(building.x, building.y, bullet.aim_x, bullet.aim_y);
             self.last_length =
                 Mathf::approach_delta(current_length, shoot_length, config.aim_change_speed, delta);
@@ -156,13 +160,14 @@ impl ContinuousState {
             bullet.aim_y = building.y + Angles::trnsy(rotation, self.last_length);
             if config.scale_damage_efficiency {
                 bullet.damage = damage
-                    * building.efficiency.min(1.0)
+                    * Mathf::min(building.efficiency, 1.0)
                     * building.time_scale
                     * rules.block_damage(bullet.team);
             }
             if is_shooting && has_ammo {
-                bullet.time =
-                    bullet.lifetime * optimal_life_fract * shoot_warmup.min(building.efficiency);
+                bullet.time = bullet.lifetime
+                    * optimal_life_fract
+                    * Mathf::min(shoot_warmup, building.efficiency);
                 bullet.keep_alive = true;
             }
         }

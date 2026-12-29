@@ -199,7 +199,8 @@ pub fn read_client(
                 .get_mut(id)
                 .and_then(|m| m.texture_mut())
             {
-                holder.value = runtime::marker_texture(value_io::logic_object(texture).as_ref());
+                let texture = value_io::logic_object(texture, &logic.world.items, &logic.world.liquids);
+                holder.value = runtime::marker_texture(texture.as_ref(), &logic.world);
             }
         }
         _ => unreachable!(),
@@ -234,7 +235,8 @@ fn read_sync_variable(
     if let Some(variable) = processor.executor.optional_var(variable) {
         let mut variable = variable.borrow_mut();
         if !variable.constant {
-            value_io::ResolvedValue::from_runtime(value).apply(&mut variable);
+            value_io::ResolvedValue::from_runtime(value, &logic.world.items, &logic.world.liquids)
+                .apply(&mut variable);
         }
     }
     Ok(())

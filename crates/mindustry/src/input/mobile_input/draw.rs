@@ -2,7 +2,7 @@
 use super::MobileInput;
 use crate::{
     arc::{
-        math::{Interp, Mathf},
+        math::{Interp, Mathf, Vec2},
         util::Time,
     },
     entities::{comp::Player, units::BuildPlan},
@@ -12,20 +12,16 @@ use crate::{
 };
 
 impl MobileInput {
-    /// Submit the lower and upper touch overlays in one pass over the same live
-    /// plans. Command selection uses this handler in the shared world overlay.
-    pub fn draw_plans(
-        &mut self,
+    pub fn draw_bottom(
+        &self,
         handler: &InputHandler,
         context: &BuildContext<'_>,
         player: &Player,
         view: Viewport,
-        camera_scale: f32,
+        cursor_world: Vec2,
         time: &Time,
-        network_client: bool,
         renderer: &mut PlanRenderer<'_>,
         draw: &mut DrawList,
-        draw_place: impl FnMut(&BuildPlan, &mut DrawList),
     ) {
         if player.dead(context.world, context.units) {
             return;
@@ -39,6 +35,53 @@ impl MobileInput {
                 plan.anim_scale = Mathf::lerp_delta(plan.anim_scale, 0.0, 0.2, time.delta);
             }
         }
+        if self.line_mode && self.mode == PlaceMode::Placing {
+            for reference in &handler.line_plans {
+                let valid = pass.valid(&reference.borrow(), None);
+                reference.borrow_mut().cached_valid = valid;
+            }
+        }
+        pass.with_plans(view, |pass, all, select_lines| {
+            pass.draw_mobile_bottom(self, cursor_world, all, select_lines);
+        });
+        pass.draw.reset();
+    }
+
+    pub fn draw_top(
+        &self,
+        handler: &InputHandler,
+        context: &BuildContext<'_>,
+        player: &Player,
+        cursor_world: Vec2,
+        camera_scale: f32,
+        time: &Time,
+        network_client: bool,
+        renderer: &mut PlanRenderer<'_>,
+        draw: &mut DrawList,
+    ) {
+        if player.dead(context.world, context.units) {
+            return;
+        }
+        let mut pass = PlanPass::new(handler, context, player, time.global_time, renderer, draw);
+        pass.draw.z = Layer::OVERLAY_UI;
+        pass.draw_mobile_top(self, cursor_world, camera_scale, network_client);
+        pass.draw.reset();
+    }
+
+    /// OverlayRenderer submits this after building hover, not with the
+    /// lower line/removal pass or the upper schematic rectangle.
+    pub fn draw_over_select(
+        &mut self,
+        handler: &InputHandler,
+        context: &BuildContext<'_>,
+        player: &Player,
+        time: &Time,
+        renderer: &mut PlanRenderer<'_>,
+        draw: &mut DrawList,
+        draw_place: impl FnMut(&BuildPlan, &mut DrawList),
+    ) {
+        let mut pass = PlanPass::new(handler, context, player, time.global_time, renderer, draw);
+        pass.draw.z = Layer::OVERLAY_UI;
         for reference in &handler.select_plans {
             let valid = {
                 let plan = reference.borrow();
@@ -59,21 +102,11 @@ impl MobileInput {
             let size = Mathf::lerp_delta(plan.anim_scale, scale, speed, time.delta);
             plan.anim_scale = Mathf::lerp_delta(size, 1.0, 0.1, time.delta);
         }
-        if self.line_mode && self.mode == PlaceMode::Placing {
-            for reference in &handler.line_plans {
-                let valid = pass.valid(&reference.borrow(), None);
-                reference.borrow_mut().cached_valid = valid;
-            }
-        }
-        pass.with_plans(view, |pass, all, select_lines| {
-            pass.draw_mobile_bottom(self, all, select_lines);
-            pass.draw.reset();
-            pass.draw.z = Layer::OVERLAY_UI;
-            pass.draw_mobile_top(self, camera_scale, network_client);
+        handler.with_all_plans(context.world, |all, _, select_lines| {
             pass.draw_over_select(self, all, select_lines, draw_place);
-            self.draw_crosshair(context, time, pass.draw);
-            pass.draw.reset();
         });
+        self.draw_crosshair(context, time, pass.draw);
+        pass.draw.reset();
     }
 
     fn draw_crosshair(&mut self, context: &BuildContext<'_>, time: &Time, draw: &mut DrawList) {
@@ -104,6 +137,7 @@ impl PlanPass<'_, '_> {
     fn draw_mobile_bottom(
         &mut self,
         input: &MobileInput,
+        cursor_world: Vec2,
         all: QueryEachable<'_>,
         select_lines: &[&BuildPlan],
     ) {
@@ -126,8 +160,7 @@ impl PlanPass<'_, '_> {
             return;
         }
         if input.mode == PlaceMode::Breaking {
-            let point = input.cursor_world;
-            let end = handler.tile_position(world, point.x, point.y, true);
+            let end = handler.tile_position(world, cursor_world.x, cursor_world.y, true);
             self.draw_break_selection(
                 (input.line_start_x, input.line_start_y),
                 end,
@@ -224,12 +257,18 @@ impl PlanPass<'_, '_> {
         }
     }
 
-    fn draw_mobile_top(&mut self, input: &MobileInput, camera_scale: f32, network_client: bool) {
+    fn draw_mobile_top(
+        &mut self,
+        input: &MobileInput,
+        cursor_world: Vec2,
+        camera_scale: f32,
+        network_client: bool,
+    ) {
         let start = (input.line_start_x, input.line_start_y);
         let end = (input.last_line_x, input.last_line_y);
         match input.mode {
             PlaceMode::SchematicSelect => {
-                self.draw_schematic_selection(start, end, input.cursor_world, camera_scale)
+                self.draw_schematic_selection(start, end, cursor_world, camera_scale)
             }
             PlaceMode::RebuildSelect => self.draw_rebuild_selection(start, end, network_client),
             _ => {}
@@ -241,7 +280,6 @@ impl PlanPass<'_, '_> {
 mod tests {
     use super::*;
     use crate::{
-        arc::math::Vec2,
         core::{World, logic::build_visibility_for},
         entities::{Unit, UnitWorld, units::BuildPlanRef},
         game::{BlockPlan, GameState, fog_control::FogControl},
@@ -336,14 +374,22 @@ mod tests {
             height: 128.0,
         };
         let mut placements = Vec::new();
-        input.draw_plans(
+        let time = Time::default();
+        input.draw_bottom(
             &handler,
             &context,
             &player,
             view,
-            4.0,
-            &Time::default(),
-            false,
+            Vec2::ZERO,
+            &time,
+            &mut plans,
+            &mut draw,
+        );
+        input.draw_over_select(
+            &handler,
+            &context,
+            &player,
+            &time,
             &mut plans,
             &mut draw,
             |plan, draw| placements.push((plan.x, plan.y, plan.rotation, draw.z)),
@@ -380,19 +426,18 @@ mod tests {
         input.mode = PlaceMode::SchematicSelect;
         (input.line_start_x, input.line_start_y) = (2, 3);
         (input.last_line_x, input.last_line_y) = (6, 2);
-        input.cursor_world = Vec2::new(49.0, 15.0);
+        let cursor = Vec2::new(49.0, 15.0);
         draw.commands.clear();
-        input.draw_plans(
+        input.draw_top(
             &handler,
             &context,
             &player,
-            view,
+            cursor,
             4.0,
-            &Time::default(),
+            &time,
             false,
             &mut plans,
             &mut draw,
-            |_, _| unreachable!(),
         );
         assert_eq!(draw.commands.len(), 9);
         assert_eq!(draw.commands[0].color, Pal::ACCENT_BACK);
@@ -410,17 +455,26 @@ mod tests {
             input.mode = mode;
             input.line_mode = mode == PlaceMode::Breaking;
             draw.commands.clear();
-            input.draw_plans(
+            input.draw_bottom(
                 &handler,
                 &context,
                 &player,
                 view,
+                cursor,
+                &time,
+                &mut plans,
+                &mut draw,
+            );
+            input.draw_top(
+                &handler,
+                &context,
+                &player,
+                cursor,
                 4.0,
-                &Time::default(),
+                &time,
                 false,
                 &mut plans,
                 &mut draw,
-                |_, _| unreachable!(),
             );
             assert_eq!(draw.commands.len(), 12);
             assert!(draw.commands.iter().all(|command| command.z == layer));

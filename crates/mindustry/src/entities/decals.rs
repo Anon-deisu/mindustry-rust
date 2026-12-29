@@ -236,7 +236,7 @@ impl Decals {
 
     pub fn rubble(
         world: &mut World,
-        regions: &impl RegionSource,
+        regions: &(impl RegionSource + ?Sized),
         headless: bool,
         x: f32,
         y: f32,

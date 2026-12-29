@@ -67,7 +67,7 @@ pub fn generate(
     }
     let team_name = format!("{}-team", block.name);
     let mut sharded_top = None;
-    let team_region = atlas.region(&team_name);
+    let team_region = block.team_base_region(atlas);
     if atlas.is_found(&team_region) {
         let team_region = required(&team_region)?;
         for team in Team::all() {

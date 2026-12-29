@@ -12,7 +12,7 @@ use mindustry::{
     content::{ContentRegistry, Planets, SectorPresets},
     core::{ContentLoader, Logic, Version},
     game::{Gamemode, Waves},
-    maps::Map,
+    maps::{Map, MapException},
     modding::{
         data::{Asset, ContentAsset, DataAssetType},
         data_asset_cache::DataAssetCache,
@@ -110,9 +110,13 @@ impl ServerRuntime {
         settings.defaults("locale", SettingValue::String("default".into()));
         settings.defaults("playerlimit", SettingValue::Int(30));
         settings.defaults("blocksync", SettingValue::Bool(true));
-        settings.load()?;
-        if settings.get_int("uiscale") == 5 {
-            settings.put("uiscale", SettingValue::Int(100));
+        // HeadlessSetup calls Vars.init directly, without Vars.loadSettings.
+        // Its MapEditor resets must not persist a server settings file.
+        if !tools {
+            settings.load()?;
+            if settings.get_int("uiscale") == 5 {
+                settings.put("uiscale", SettingValue::Int(100));
+            }
         }
         let version = Version::load(&assets)?;
         crash.version = version.clone();
@@ -136,6 +140,7 @@ impl ServerRuntime {
         // ServerLauncher disables loadLocales: Core.bundle starts empty and
         // Mods adds only the mods' root locale entries before content creation.
         let mut script_bundle = tool_bundle.unwrap_or_default();
+        script_bundle.set_default_locale(&mindustry::ui::bundle::system_locale());
         initial_messages.extend(report_mod_load(mods.load_bundles(&mut script_bundle)));
         mindustry::ui::Ui::load_colors();
         let icons = mindustry::ui::fonts::ContentIcons::load_headless(&fs::read_to_string(
@@ -280,6 +285,8 @@ impl ServerRuntime {
             &assets,
             &loader.registry,
             &logic.world.blocks,
+            &logic.world.items,
+            &logic.world.liquids,
         );
         mods.fire_java_load_event("ContentInitEvent")?;
         scripts.dispatch_load_event(
@@ -1009,6 +1016,7 @@ impl ServerRuntime {
         // The host command always applies the originally selected Map.
         self.play_map(&map, mode)
     }
+    // Source: core/src/mindustry/core/World.java (loadMap)
     fn load_map_world(&mut self, map: &Map, mode: Gamemode) -> io::Result<()> {
         // World.loadMap(map, map.applyRules(mode)) evaluates the mode before
         // calling a custom loader, including its writes to the live TeamRules.
@@ -1017,9 +1025,15 @@ impl ServerRuntime {
         if let Some(loader) = self.logic.world.map_loader(map) {
             self.with_save_runtime(true, |runtime| loader(runtime))?;
         } else {
-            self.with_save_runtime(true, |runtime| {
+            if let Err(error) = self.with_save_runtime(true, |runtime| {
                 runtime.load_with_filter(map, &mut apply_map_filters)
-            })?;
+            }) {
+                // World catches SaveIO failures before assigning state.map. The
+                // headless path does not mark these as a coreless map.
+                log::error!("{error}");
+                self.logic.world.set_generating(false);
+                return Ok(());
+            }
             self.logic.state.map = map.clone();
             let active = self
                 .logic
@@ -1032,10 +1046,7 @@ impl ServerRuntime {
                 .any(|team| !self.logic.state.teams.cores(team).is_empty());
             self.logic.world.set_invalid_map(invalid);
             if invalid {
-                return Err(io::Error::other(format!(
-                    "{}: Map has no cores!",
-                    self.logic.state.map.plain_name()
-                )));
+                return Err(io::Error::other(MapException::new(map.clone(), "Map has no cores!")));
             }
         }
         Ok(())

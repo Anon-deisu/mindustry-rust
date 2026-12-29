@@ -152,7 +152,6 @@ impl super::Application {
             basic_bastion: Rc::clone(&self.loadouts.basic_bastion),
         };
         self.native_campaign.loader = Some(SectorLoader::new(
-            &self.planets.all,
             Rc::clone(&self.logic.bases),
             loadouts,
         ));
@@ -245,9 +244,10 @@ impl super::Application {
     }
 
     fn refresh_sector_mesh(&mut self, key: SectorId, captured: bool) -> io::Result<()> {
-        let loader = self.native_campaign.loader.as_ref().unwrap();
-        if let Some(generator) = loader.generators.get(&key.planet) {
-            let sector = &self.planets.all[key.planet as usize].sectors[key.id as usize];
+        let planet = &self.planets.all[key.planet as usize];
+        if let Some(kind) = &planet.generator {
+            let generator = mindustry::maps::generators::PlanetGeneratorRuntime::from_kind(kind);
+            let sector = &planet.sectors[key.id as usize];
             let mut result = Ok(());
             let reload = |planet: mindustry::ContentId| {
                 result = self.planet_renderer.reload_mesh_async(

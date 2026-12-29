@@ -10,7 +10,7 @@ use crate::{
         logic::LogicEvent,
         simulation_events::{SimulationEventBus, SimulationEvents},
     },
-    ctype::{ContentType, ContentValue},
+    ctype::ContentValue,
     game::event_type as events,
 };
 use std::rc::Rc;
@@ -54,10 +54,10 @@ impl GameEvent {
     }
 }
 
-fn content(value: &ContentValue) -> HostValue {
+fn content(world: &crate::core::World, value: &ContentValue) -> HostValue {
     match value {
         ContentValue::Block(block) => GameHost::block_value(block),
-        ContentValue::Other(key) => GameHost::content(key.content_type, key.id),
+        ContentValue::Other(key) => GameHost::world_content(world, key.content_type, key.id),
     }
 }
 
@@ -93,8 +93,8 @@ pub fn register_simulation_events(events: &SimulationEventBus, hub: HostEventHub
         "spawner" => e.spawner.as_ref().map_or(HostValue::Null, GameHost::building_value),
         "spawnerUnit" => e.spawner_unit.as_ref().map_or(HostValue::Null, GameHost::unit_value),
     });
-    on!(UnlockEvent, |ctx, e| {"content" => content(&e.content)});
-    on!(ResearchEvent, |ctx, e| {"content" => content(&e.content)});
+    on!(UnlockEvent, |ctx, e| {"content" => content(ctx.world, &e.content)});
+    on!(ResearchEvent, |ctx, e| {"content" => content(ctx.world, &e.content)});
 
     on!(BlockBuildBeginEvent, |ctx, e| {
         "tile" => GameHost::tile_value(e.tile.clone()),
@@ -107,7 +107,7 @@ pub fn register_simulation_events(events: &SimulationEventBus, hub: HostEventHub
         "team" => GameHost::team_value(e.team),
         "unit" => e.unit.as_ref().map_or(HostValue::Null, GameHost::unit_value),
         "breaking" => HostValue::Bool(e.breaking),
-        "config" => GameHost::packet_value(&e.config),
+        "config" => GameHost::packet_value(ctx.world, &e.config),
     });
     on!(BlockDestroyEvent, |ctx, e| {
         "tile" => GameHost::tile_value(e.tile.reference().clone()),
@@ -192,22 +192,24 @@ pub fn register_simulation_events(events: &SimulationEventBus, hub: HostEventHub
     on!(ConfigEvent, |ctx, e| {
         "tile" => GameHost::building_value(&e.tile),
         "player" => e.player.as_ref().map_or(HostValue::Null, GameHost::player_value),
-        "value" => GameHost::packet_value(&e.value),
+        "value" => GameHost::packet_value(ctx.world, &e.value),
     });
     on!(WithdrawEvent, |ctx, e| {
         "tile" => GameHost::building_value(&e.tile),
         "player" => GameHost::player_value(&e.player),
-        "item" => GameHost::content(ContentType::Item, e.item),
+        "item" => GameHost::resource_value(ctx.world.items[e.item as usize].reference()),
         "amount" => HostValue::Number(e.amount.into()),
     });
     on!(DepositEvent, |ctx, e| {
         "tile" => GameHost::building_value(&e.tile),
         "player" => GameHost::player_value(&e.player),
-        "item" => GameHost::content(ContentType::Item, e.item),
+        "item" => GameHost::resource_value(ctx.world.items[e.item as usize].reference()),
         "amount" => HostValue::Number(e.amount.into()),
     });
 
-    on!(LaunchItemEvent, |ctx, e| {"stack" => EventObject::stack(e.stack)});
+    on!(LaunchItemEvent, |ctx, e| {
+        "stack" => EventObject::stack(ctx.world.items[e.stack.item as usize].reference(), e.stack.amount)
+    });
     on!(SchematicCreateEvent, |ctx, e| {"schematic" => EventObject::schematic(&e.schematic)});
     on!(SectorLaunchLoadoutEvent, |ctx, e| {
         "sector" => EventObject::sector(e.sector),

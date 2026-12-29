@@ -8,8 +8,8 @@
 // Source: Arc/arc-core/src/arc/graphics/g2d/Lines.java
 // Source: Arc/arc-core/src/arc/graphics/Color.java
 // Source: Arc/arc-core/src/arc/mock/MockGraphics.java
-//! Script drawing borrows the caller's real layer and atlas only for the
-//! duration of the callback. Cubemaps are owned independently of a draw batch.
+//! Draw calls borrow the caller's batch, while the client owns Core.atlas
+//! throughout script loading, event dispatch and rendering.
 use super::{
     GameHost, HostError, HostEventHub, HostHandle, HostReference, HostValue, number_arg,
     number_value, string_arg, string_value,
@@ -39,6 +39,7 @@ type CubemapLoader = Box<dyn Fn(&str) -> Result<Rc<dyn Cubemap>, String>>;
 #[derive(Clone, Default)]
 pub(super) struct Graphics {
     backgrounds: Rc<RefCell<HashMap<String, u64>>>,
+    atlas: Rc<OnceCell<Rc<dyn RegionSource>>>,
     colors: Rc<RefCell<HashMap<String, Rc<Cell<Color>>>>>,
     last_view: Rc<Cell<Option<(Viewport, [u32; 2])>>>,
     headless: Rc<OnceCell<Rc<MockGraphics>>>,
@@ -53,6 +54,14 @@ pub(super) struct Frame<'a> {
 }
 
 impl HostEventHub {
+    pub fn set_atlas(&self, atlas: Rc<dyn RegionSource>) {
+        assert!(self.graphics.atlas.set(atlas).is_ok());
+    }
+
+    pub fn atlas(&self) -> Rc<dyn RegionSource> {
+        self.graphics.atlas.get().unwrap().clone()
+    }
+
     pub fn bind_mock_graphics(&self, graphics: &Rc<MockGraphics>) {
         self.graphics.headless.set(graphics.clone()).unwrap();
     }
@@ -257,6 +266,7 @@ impl<'a> GameHost<'a> {
             return Ok(packer.atlas());
         }
         self.render_frame.as_ref().map(|frame| frame.atlas)
+            .or_else(|| self.event_hub.graphics.atlas.get().map(Rc::as_ref))
             .ok_or_else(|| HostError::new("No active texture atlas"))
     }
 
@@ -544,20 +554,30 @@ impl<'a> GameHost<'a> {
             ("graphics:Atlas", "has") => Ok(HostValue::Bool(
                 self.atlas()?.has_region(string_arg(args, 0)?),
             )),
+            ("graphics:Atlas", "isFound") => {
+                let [HostValue::Object(handle)] = args else {
+                    return Err(HostError::new("TextureAtlas.isFound expects a TextureRegion"));
+                };
+                let Some(HostReference::Drawing(DrawObject::Region(region))) = &handle.reference else {
+                    return Err(HostError::new("TextureAtlas.isFound expects a TextureRegion"));
+                };
+                Ok(HostValue::Bool(self.atlas()?.is_found(region)))
+            }
             ("graphics:Atlas", "white" | "find") => {
                 let atlas = self.atlas()?;
-                let mut key = if name == "white" {
+                let key = if name == "white" {
                     "white"
                 } else {
                     string_arg(args, 0)?
                 };
-                if args.len() == 2 && !atlas.has_region(key) {
-                    if let HostValue::Object(_) = &args[1] {
-                        return Ok(args[1].clone());
-                    }
-                    key = string_arg(args, 1)?;
+                let mut region = atlas.region(key);
+                if args.len() == 2 && !atlas.is_found(&region) {
+                    region = match &args[1] {
+                        HostValue::String(name) => atlas.region(name),
+                        HostValue::Null | HostValue::Object(_) => return Ok(args[1].clone()),
+                        _ => return Err(HostError::new("Expected a region name or TextureRegion")),
+                    };
                 }
-                let region = atlas.region(key);
                 Ok(HostHandle::new(
                     "arc.graphics.g2d.TextureRegion",
                     format!("graphics:region:{:?}", region.identity),

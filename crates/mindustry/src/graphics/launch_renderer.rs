@@ -101,14 +101,7 @@ impl CoreRegions {
         team: crate::TeamId,
         regions: &(impl RegionSource + ?Sized),
     ) -> Self {
-        let base = regions.region(&format!("{}-team", block.name));
-        let team = Team::get(team as i32);
-        let name = format!("{}-team-{}", block.name, team.name);
-        let team_region = if team.has_palette && regions.has_region(&name) {
-            regions.region(&name)
-        } else {
-            base.clone()
-        };
+        let (base, team_region) = block.team_overlay(team, regions);
         let thruster = |suffix: &str| {
             let name = format!("{}-{suffix}", block.name);
             regions.region(if regions.has_region(&name) {
@@ -118,7 +111,7 @@ impl CoreRegions {
             })
         };
         Self {
-            region: regions.region(&block.name),
+            region: block.base_region(regions),
             team_region,
             team_base_region: base,
             thruster1: thruster("thruster1"),

@@ -105,6 +105,30 @@ fn read_point_config(
     Ok((bytes, links))
 }
 
+impl LogicBuild {
+    /// String and Character are different Java handler keys. A one-unit
+    /// String names the processor; only a Character changes its icon.
+    fn configure_label(&mut self, value: &Object, block: &crate::world::Block, rules: &Rules) {
+        if !LogicBlock::accessible(block, rules) || !block.privileged {
+            return;
+        }
+        match value {
+            Object::Character(icon) => self.icon_tag = *icon,
+            Object::String(tag) => {
+                if tag.encode_utf16().count() < LogicBlock::MAX_NAME_LENGTH {
+                    self.tag = Some(tag.encode_utf16().collect());
+                }
+            }
+            Object::StringUtf16(tag) => {
+                if tag.len() < LogicBlock::MAX_NAME_LENGTH {
+                    self.tag = Some(tag.clone());
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
 impl LogicRuntime {
     /// The same configured handlers for a building owned by a payload/retired
     /// bundle. The caller resolves configuration copying before this dispatch.
@@ -162,14 +186,9 @@ impl LogicRuntime {
             (
                 LogicDefinition::Processor(_),
                 LogicState::Processor(processor),
-                Object::String(tag),
+                Object::String(_) | Object::StringUtf16(_) | Object::Character(_),
             ) => {
-                if LogicBlock::accessible(block, rules)
-                    && block.privileged
-                    && tag.encode_utf16().count() < LogicBlock::MAX_NAME_LENGTH
-                {
-                    processor.tag = Some(tag.clone());
-                }
+                processor.configure_label(value, block, rules);
                 Ok(true)
             }
             (
@@ -285,7 +304,7 @@ impl LogicRuntime {
             let LogicState::Processor(processor) = state else {
                 unreachable!("LogicDialog owns a LogicBuild reference")
             };
-            processor.tag = Some(tag);
+            processor.tag = Some(tag.encode_utf16().collect());
         });
     }
     /// Building.configured dispatches the registered value type against the
@@ -381,19 +400,17 @@ impl LogicRuntime {
                 }
                 Ok(true)
             }
-            (ConfigKind::Processor, Object::String(tag)) => {
+            (
+                ConfigKind::Processor,
+                Object::String(_) | Object::StringUtf16(_) | Object::Character(_),
+            ) => {
                 let block = world.blocks.resolve(&reference);
-                if LogicBlock::accessible(block, rules)
-                    && block.privileged
-                    && tag.encode_utf16().count() < LogicBlock::MAX_NAME_LENGTH
-                {
-                    let LogicState::Processor(processor) =
-                        world.processors.states.get_mut(&id).unwrap()
-                    else {
-                        unreachable!()
-                    };
-                    processor.tag = Some(tag.clone());
-                }
+                let LogicState::Processor(processor) =
+                    world.processors.states.get_mut(&id).unwrap()
+                else {
+                    unreachable!()
+                };
+                processor.configure_label(value, block, rules);
                 Ok(true)
             }
             (ConfigKind::Processor, Object::Integer(position)) => {

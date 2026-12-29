@@ -130,11 +130,7 @@ impl GameHost<'_> {
     }
 
     pub(super) fn catalog_value(&self, kind: ContentType, id: ContentId) -> HostValue {
-        if kind == ContentType::Block {
-            Self::block_value(&self.logic.world.block_ref(id))
-        } else {
-            Self::content(kind, id)
-        }
+        Self::world_content(&self.logic.world, kind, id)
     }
 
     pub(super) fn catalog_constant(
@@ -150,7 +146,7 @@ impl GameHost<'_> {
         };
         if let Some(ids) = items {
             return Ok(HostValue::Array(
-                ids.iter().map(|&id| Self::content(kind, id)).collect(),
+                ids.iter().map(|&id| self.catalog_value(kind, id)).collect(),
             ));
         }
         if kind == ContentType::Bullet {
@@ -223,7 +219,7 @@ impl GameHost<'_> {
             }
             "byName" => match self.registry.by_name_value(string_arg(args, 0)?) {
                 Some(ContentValue::Block(block)) => Self::block_value(&block),
-                Some(ContentValue::Other(key)) => Self::content(key.content_type, key.id),
+                Some(ContentValue::Other(key)) => self.catalog_value(key.content_type, key.id),
                 None => HostValue::Null,
             },
             "getLastAdded" => self.registry.last_added().map_or(HostValue::Null, |key| {

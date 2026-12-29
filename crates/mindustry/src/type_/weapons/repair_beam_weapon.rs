@@ -7,7 +7,7 @@ use crate::{
     },
     core::{World, runtime_context::UnitFrameContext},
     entities::{
-        CombatWorld, UnitCombatAccess,
+        CombatWorld, UnitCombatAccess, UnitWorld,
         comp::unit_comp::Unit,
         units::weapon_mount::{WeaponMount, WeaponMountRef, WeaponTarget, WeaponTargetRef},
     },
@@ -31,6 +31,10 @@ pub struct RepairBeamWeapon {
     pub width_sin_mag: f32,
     pub width_sin_scl: f32,
     pub recent_damage_multiplier: f32,
+    pub laser: Option<TextureRegion>,
+    pub laser_end: Option<TextureRegion>,
+    pub laser_top: Option<TextureRegion>,
+    pub laser_top_end: Option<TextureRegion>,
     pub laser_color: Color,
     pub laser_top_color: Color,
     pub heal_color: Color,
@@ -49,6 +53,10 @@ impl Default for RepairBeamWeapon {
             width_sin_mag: 0.0,
             width_sin_scl: 4.0,
             recent_damage_multiplier: 0.1,
+            laser: None,
+            laser_end: None,
+            laser_top: None,
+            laser_top_end: None,
             laser_color: Color::rgba8888(0x98ffa9ff),
             laser_top_color: Color::WHITE,
             heal_color: Pal::HEAL,
@@ -84,6 +92,12 @@ impl RepairBeamWeapon {
     }
     pub fn init(&self, base: &Weapon, combat: &mut CombatWorld) {
         combat.bullet_types[base.bullet as usize].heal_percent = self.fraction_repair_speed;
+    }
+    pub fn load(&mut self, atlas: &dyn RegionSource) {
+        self.laser = Some(atlas.region("laser-white"));
+        self.laser_end = Some(atlas.region("laser-white-end"));
+        self.laser_top = Some(atlas.region("laser-top"));
+        self.laser_top_end = Some(atlas.region("laser-top-end"));
     }
     pub fn find_target(
         &self,
@@ -343,20 +357,55 @@ impl RepairBeamWeapon {
         base: &Weapon,
         unit: &Unit,
         mount: &mut WeaponMount,
-        target: Option<HealBeamTarget>,
+        world: &World,
+        units: &UnitWorld,
         time: f32,
-        regions: &impl RegionSource,
         draw: &mut DrawList,
         lod: &Lod,
     ) {
-        if !unit.can_shoot() {
+        if !unit.can_shoot(units.unit_type(unit.type_id)) {
             return;
         }
+        let target = if !base.controllable {
+            mount.target.as_ref().and_then(|target| match target {
+                WeaponTargetRef::Unit(reference) => {
+                    let target = units.resolve_ref(world, reference, Some(unit));
+                    Some(HealBeamTarget {
+                        id: target.id,
+                        x: target.x,
+                        y: target.y,
+                        hit_size: target.hit_size,
+                        rotation: target.rotation,
+                    })
+                }
+                WeaponTargetRef::Building(reference) => {
+                    let target = world.resolve_building_ref_with_detached(
+                        units,
+                        reference,
+                        &[],
+                        &[unit],
+                        &[],
+                    );
+                    Some(HealBeamTarget {
+                        id: target.id,
+                        x: target.x,
+                        y: target.y,
+                        hit_size: world
+                            .resolve_block(&world.resolve_tile(target.tile_ref()).block)
+                            .size as f32
+                            * 8.0,
+                        rotation: 0.0,
+                    })
+                }
+                WeaponTargetRef::Bullet(_) | WeaponTargetRef::Position { .. } => None,
+            })
+        } else {
+            None
+        };
         let heal = mount.heal.as_mut().unwrap();
         let rotation = unit.rotation - 90.0;
         let x = unit.x + Angles::trnsx_xy(rotation, base.x, base.y);
         let y = unit.y + Angles::trnsy_xy(rotation, base.x, base.y);
-        let target = if base.controllable { None } else { target };
         let z = draw.z;
         draw_repair_beam(
             x,
@@ -373,10 +422,10 @@ impl RepairBeamWeapon {
             &mut heal.offset,
             self.laser_color,
             self.laser_top_color,
-            &regions.region("laser-white"),
-            &regions.region("laser-white-end"),
-            &regions.region("laser-top"),
-            &regions.region("laser-top-end"),
+            self.laser.as_ref().unwrap(),
+            self.laser_end.as_ref().unwrap(),
+            self.laser_top.as_ref().unwrap(),
+            self.laser_top_end.as_ref().unwrap(),
             time,
             draw,
             lod,

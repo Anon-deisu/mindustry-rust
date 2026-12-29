@@ -1108,7 +1108,12 @@ impl Mods {
         mut combat: Option<&mut CombatWorld>,
         weather: &mut crate::entities::WeatherWorld,
     ) -> io::Result<ModLoadReport> {
-        use super::content_parser::{ContentParser, unlockable_mut};
+        use super::content_parser::{ContentParser, edit_metadata};
+        // ContentParser.locate must edit the same weather objects already seen
+        // by scripts, including built-in definitions such as rain and snowing.
+        for definition in weather.definitions.drain(..) {
+            registry.bind_weather(definition);
+        }
         // Java loadContent follows the scripts stage, ahead of the first
         // JSON declaration, and is skipped for hidden mods/plugins.
         self.load_java_content(
@@ -1127,6 +1132,7 @@ impl Mods {
         };
         let mut pending = Vec::new();
         for run in runs {
+            let current = registry.last_added();
             let result = fs::read_to_string(&run.file)
                 .map_err(|e| e.to_string())
                 .and_then(|json| {
@@ -1160,7 +1166,17 @@ impl Mods {
                     pending.push((run, content));
                 }
                 Err(message) => {
-                    self.content_error(&run, None, message.clone());
+                    let key = ContentParser::mark_declaration_error(
+                        current,
+                        self.get_mod(&run.mod_name).unwrap(),
+                        &run.file,
+                        &message,
+                        world,
+                        units.as_deref_mut(),
+                        registry,
+                        campaign.as_deref_mut(),
+                    ).map_err(io::Error::other)?;
+                    self.content_error(&run, Some(key), message.clone());
                     report.failures.push(ModLoadFailure {
                         file: run.file,
                         message,
@@ -1207,66 +1223,18 @@ impl Mods {
                     }
                 }
                 Err(message) => {
-                    let error_text = format!("{}: {message}", run.file.display());
-                    let marked = match &content.target {
-                        super::data_patcher::PatchTarget::Other(key)
-                            if key.content_type == crate::ctype::ContentType::Planet =>
-                        {
-                            campaign
-                                .as_deref_mut()
-                                .and_then(|owners| owners.planets.all.get_mut(key.id as usize))
-                                .map(|planet| {
-                                    planet.minfo.error = Some(error_text.clone());
-                                    planet.minfo.base_error = Some(message.clone());
-                                })
-                                .is_some()
-                        }
-                        super::data_patcher::PatchTarget::Other(key)
-                            if key.content_type == crate::ctype::ContentType::Sector =>
-                        {
-                            campaign
-                                .as_deref_mut()
-                                .and_then(|owners| owners.presets.all.get_mut(key.id as usize))
-                                .map(|preset| {
-                                    preset.minfo.error = Some(error_text.clone());
-                                    preset.minfo.base_error = Some(message.clone());
-                                })
-                                .is_some()
-                        }
-                        super::data_patcher::PatchTarget::Other(key)
-                            if key.content_type == crate::ctype::ContentType::Weather =>
-                        {
-                            registry
-                                .with_weather_mut(key.id, |weather| {
-                                    weather.minfo.error = Some(error_text.clone());
-                                    weather.minfo.base_error = Some(message.clone());
-                                })
-                                .is_some()
-                        }
-                        super::data_patcher::PatchTarget::Other(key)
-                            if key.content_type == crate::ctype::ContentType::Team =>
-                        {
-                            registry
-                                .with_team_entry_mut(key.id, |entry| {
-                                    entry.minfo.error = Some(error_text.clone());
-                                    entry.minfo.base_error = Some(message.clone());
-                                })
-                                .is_some()
-                        }
-                        _ => {
-                            let value = unlockable_mut(world, units.as_deref_mut(), &content.target)
-                                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                            value.minfo.error = Some(error_text);
+                    edit_metadata(
+                        world,
+                        units.as_deref_mut(),
+                        registry,
+                        campaign.as_deref_mut(),
+                        &content.target,
+                        |value| {
+                            value.minfo.error = Some(format!("{}: {message}", run.file.display()));
                             value.minfo.base_error = Some(message.clone());
-                            true
-                        }
-                    };
-                    if !marked {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            format!("Missing {} owner", content.key.content_type),
-                        ));
-                    }
+                            Ok(())
+                        },
+                    ).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
                     self.content_error(&run, Some(content.key), message.clone());
                     report.failures.push(ModLoadFailure {
                         file: run.file,
@@ -1279,6 +1247,10 @@ impl Mods {
         // modules and the consumer filters must see the final item/liquid set.
         world.item_count = world.items.len();
         world.liquid_count = world.liquids.len();
+        if let Some(units) = units.as_deref_mut() {
+            units.content_unit_count = registry.count(ContentType::Unit);
+            registry.sync_internal_units(units);
+        }
         // Mods.loadContent publishes a mining stance for every mod item before
         // ModContentLoadEvent. The current mod namespace has already been reset.
         world
@@ -1286,12 +1258,12 @@ impl Mods {
             .load_after_mods(registry, &world.items)
             .map_err(io::Error::other)?;
         self.fire_java_load_event("ModContentLoadEvent")?;
+        weather
+            .reconcile_definitions(registry.take_weather_definitions())
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         world
             .processors
-            .register_blocks(&world.blocks, registry, units.as_deref());
-        weather
-            .reconcile_definitions(registry.weather_definitions())
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            .register_blocks(&world.blocks, &world.items, &world.liquids, registry, units.as_deref());
         Ok(report)
     }
 
@@ -1537,7 +1509,9 @@ mod tests {
         logic
             .world
             .processors
-            .register_blocks(&logic.world.blocks, &registry, None);
+            .register_blocks(
+                &logic.world.blocks, &logic.world.items, &logic.world.liquids, &registry, None,
+            );
         let globals = &logic.world.processors.globals.vars;
         let worker = globals["@worker"].clone();
         let sensor = globals["@health"].clone();

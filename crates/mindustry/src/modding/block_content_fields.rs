@@ -71,14 +71,6 @@ pub(crate) fn read_fields(
                 *block.generated_icons.get_mut() = declared_regions(value, registry)?
                     .map(crate::world::block::GeneratedIcons::Declared);
             }
-            // Block.load, Floor.load and UnlockableContent.loadIcon replace
-            // these references before drawing; only generatedIcons survives.
-            "fullIcon" | "uiIcon" | "region" | "customShadowRegion" | "teamRegion" => {
-                read_loaded_region(value, registry)?;
-            }
-            "teamRegions" | "variantRegions" | "variantShadowRegions" => {
-                declared_regions(value, registry)?;
-            }
             // Block.forceTeam is a Team object in Java; the native block keeps
             // its canonical TeamId, while ContentParser accepts both names and
             // numeric team ids.
@@ -204,6 +196,9 @@ pub(crate) fn assign_declared(
     warnings: &mut Vec<String>,
 ) -> Result<(), String> {
     match field {
+        field @ (Field::TextureRegion(_) | Field::TextureRegions(_)) => {
+            field.read_regions(value, registry, false, |warning| warnings.push(warning))
+        }
         Field::I32(target) => {
             *target = declared_int(value, registry)?;
             Ok(())
@@ -433,27 +428,14 @@ pub(super) fn env_bits(name: &str) -> Result<i32, String> {
 pub(super) fn assign_cache_layer(
     target: &mut i32,
     value: &Jval,
-    registry: &ContentRegistry,
+    _registry: &ContentRegistry,
 ) -> Result<(), String> {
-    match value {
-        Jval::Number(_) => Field::I32(target).assign(value, registry),
-        Jval::String(name) => {
-            *target = match name.as_str() {
-                "water" => crate::graphics::cache_layer::CacheLayer::WATER,
-                "mud" => crate::graphics::cache_layer::CacheLayer::MUD,
-                "tar" => crate::graphics::cache_layer::CacheLayer::TAR,
-                "slag" => crate::graphics::cache_layer::CacheLayer::SLAG,
-                "arkycite" => crate::graphics::cache_layer::CacheLayer::ARKYCITE,
-                "cryofluid" => crate::graphics::cache_layer::CacheLayer::CRYOFLUID,
-                "space" => crate::graphics::cache_layer::CacheLayer::SPACE,
-                "normal" => crate::graphics::cache_layer::CacheLayer::NORMAL,
-                "walls" => crate::graphics::cache_layer::CacheLayer::WALLS,
-                _ => return Err(format!("Unknown CacheLayer: '{name}'")),
-            };
-            Ok(())
-        }
-        _ => Err("CacheLayer must be a name or integer".into()),
-    }
+    let Jval::String(name) = value else {
+        return Err("CacheLayer must be a name".into());
+    };
+    *target = crate::graphics::cache_layer::CacheLayer::named(name)
+        .ok_or_else(|| format!("Unknown CacheLayer: '{name}'"))?;
+    Ok(())
 }
 
 pub(super) fn group(name: &str) -> Result<BlockGroup, String> {

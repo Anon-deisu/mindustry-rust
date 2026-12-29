@@ -29,7 +29,7 @@ impl RepairTurret {
     pub fn icons(&self, block: &Block, regions: &dyn RegionSource) -> Vec<TextureRegion> {
         vec![
             self.base_region.as_ref().unwrap().clone(),
-            regions.region(&block.name),
+            block.base_region(regions),
         ]
     }
 
@@ -74,7 +74,7 @@ impl RepairPointBuild {
             0.0,
         );
         draw.z = Layer::TURRET;
-        let region = regions.region(&block.name);
+        let region = block.base_region(regions);
         Drawf::shadow_region(
             draw,
             &region,

@@ -203,6 +203,7 @@ struct Application {
     net_server: mindustry::core::net_server::NetServer,
     mods: mindustry::modding::Mods,
     file_tree: std::rc::Rc<mindustry::core::FileTree>,
+    atlas: std::rc::Rc<renderer::ClientAtlas>,
     scripts: Option<mindustry::modding::scripts::Scripts>,
     script_event_cursor: usize,
     mod_messages: Vec<String>,
@@ -231,7 +232,6 @@ struct Application {
     audio: Option<NativeAudio>,
     native_assets: asset_runtime::NativeAssetState,
     sound: std::rc::Rc<ClientAudio>,
-    audio_reset_pending: std::rc::Rc<std::cell::Cell<bool>>,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     clipboard: Option<arboard::Clipboard>,
     ui_scale: f32,
@@ -309,6 +309,8 @@ impl Application {
             &vendor,
             intel_gpu_check::was_intel(&intel_marker),
         ));
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        loading.log_platform()?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let steam_enabled = steam.active();
         #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -339,7 +341,7 @@ impl Application {
             .stage_settings("bundles", &mut settings.settings)
             .await?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let system_locale = system_locale();
+        let system_locale = mindustry::ui::bundle::system_locale();
         #[cfg(any(target_os = "android", target_os = "ios"))]
         let system_locale = loading.display.locale.clone();
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -461,11 +463,6 @@ impl Application {
             world.block_ref(mindustry::content::Blocks::STONE),
             settings,
         );
-        ui.system_locale = if external_bundle.is_some() {
-            system_locale
-        } else {
-            locale.clone()
-        };
         ui.menu.platform.steam = steam_enabled;
         let mobile_input = native_mobile_input::configure_platform(&mut ui);
         ui.language.set_locales(locales);
@@ -537,8 +534,14 @@ impl Application {
         loading
             .stage_settings("scripts", &mut ui.settings.settings)
             .await?;
+        let atlas = renderer::ClientAtlas::load(&config.assets, &loading.gl)?;
         let mut bindings = mindustry::input::KeyBindings::default();
         bindings.load(&ui.settings.settings)?;
+        loader.registry.set_region_source(
+            atlas.clone(),
+            loading.display.window.scale_factor() as f32 * ui_scale,
+            ui.settings.settings.get_bool("linear"),
+        );
         let mixer = audio_backend::NativeMixer::new(
             &config.assets,
             std::rc::Rc::clone(&file_tree),
@@ -547,6 +550,7 @@ impl Application {
         )?;
         mixer.borrow_mut().set_sfx_volume(ui.settings.settings.get_int("sfxvol"));
         let sound = ClientAudio::new(mixer.clone());
+        logic.world.processors.audio = Some(sound.clone());
         sound.control.borrow_mut().set_planets(&planets.all);
         let mut scripts = if mods.has_scripts() {
             Some(mindustry::modding::scripts::Scripts::with_arc_logger()?)
@@ -556,8 +560,10 @@ impl Application {
         let mut script_event_cursor = 0;
         if let Some(scripts) = &mut scripts {
             scripts.event_hub().bind_audio(&sound);
+            scripts.event_hub().set_atlas(atlas.clone());
             scripts.event_hub().set_key_bindings(&bindings);
             scripts.event_hub().set_settings_menu(&ui.settings);
+            scripts.event_hub().bind_ui_notifications(&ui);
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             planet_gpu::install_cubemap_loader(&scripts.event_hub(), &loading.gl, file_tree.clone());
             #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -692,16 +698,7 @@ impl Application {
         }
         mindustry::maps::map_preview_loader::setup_loaders(&simulation_events);
         visual_effects.register_camera_events(&simulation_events);
-        sound.control.borrow().register_wave_events(&simulation_events);
-        let audio_reset_pending = std::rc::Rc::new(std::cell::Cell::new(false));
-        let reset_pending = std::rc::Rc::clone(&audio_reset_pending);
-        simulation_events.on(&mindustry::arc::events::EventListener::<
-            mindustry::core::simulation_events::SimulationEvents,
-            mindustry::game::event_type::ResetEvent,
-        >::new(move |_, _, _| {
-            reset_pending.set(true);
-            Ok(())
-        }));
+        sound.register_events(&simulation_events);
         mindustry::world::blocks::campaign::landing_runtime::register_reset_listener(
             &simulation_events,
         );
@@ -784,6 +781,7 @@ impl Application {
             net_server,
             mods,
             file_tree,
+            atlas,
             scripts,
             script_event_cursor,
             mod_messages,
@@ -813,7 +811,6 @@ impl Application {
             audio,
             native_assets: asset_runtime::NativeAssetState::default(),
             sound,
-            audio_reset_pending,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             clipboard: None,
             ui_scale,
@@ -869,7 +866,9 @@ impl Application {
         loading
             .stage_settings("renderer", &mut self.ui.settings.settings)
             .await?;
-        let mut renderer = Renderer::new(loading.gl.clone(), &self.config.assets, &self.file_tree)?;
+        let mut renderer = Renderer::new(
+            loading.gl.clone(), &self.config.assets, &self.file_tree, self.atlas.clone(),
+        )?;
         renderer.set_mobile_schematic_cache(self.ui.menu.platform.mobile);
         loading.stage_renderer("mod-atlas", self, Some(&mut renderer)).await?;
         renderer.repack_mod_atlas(
@@ -909,7 +908,7 @@ impl Application {
         renderer.load_fonts(
             &self.config.assets,
             window.scale_factor() as f32 * self.ui_scale,
-            &self.ui.system_locale,
+            self.ui.bundle.default_locale(),
         )?;
         renderer.register_linear_rgba(
             mindustry::ui::dialogs::color_picker::HUE_REGION,
@@ -940,6 +939,8 @@ impl Application {
             &self.config.assets,
             &self.content,
             &self.logic.world.blocks,
+            &self.logic.world.items,
+            &self.logic.world.liquids,
         );
         self.dispatch_load_event("ContentInitEvent")?;
         loading.stage_renderer("saves", self, Some(&mut renderer)).await?;
@@ -975,15 +976,13 @@ impl Application {
         self.logic.world.blocks.for_each_active_mut(|block| {
             block.load_icon(&renderer);
         });
+        // Loose asset trees generate splash-0..11 here. Weather.load must
+        // resolve them before a mod patch can replace individual regions.
+        renderer.prepare_effect_regions()?;
         for weather in &mut self.logic.weather.definitions {
             weather.load_icon(&renderer);
-            if let mindustry::type_::WeatherKind::Particle(particle) = &weather.kind {
-                if particle.draw_noise {
-                    renderer.preload_weather_noise(
-                        &format!("sprites/{}.png", particle.noise_path),
-                        &self.file_tree,
-                    )?;
-                }
+            if let Some(path) = weather.load(&renderer)? {
+                renderer.preload_weather_noise(&path, &self.file_tree)?;
             }
         }
         for id in 0..self.content.count(mindustry::ctype::ContentType::Team) {
@@ -1025,7 +1024,6 @@ impl Application {
         }
         loading.stage_renderer("uiicons", self, Some(&mut renderer)).await?;
         renderer.load_content_icons(&self.config.assets)?;
-        renderer.prepare_effect_regions()?;
         renderer.prepare_large_icons(
             mindustry::ui::dialogs::planet_dialog::PlanetDialog::projection_icon_names(),
         )?;
@@ -1078,6 +1076,7 @@ impl Application {
         loading.stage_renderer("map-previews", self, None).await?;
         self.prepare_editor_map_previews()?;
         loading.stage_renderer("launch", self, None).await?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         eprintln!(
             "[Desktop] OpenGL window, original fonts, sprites and menu cache initialized; visible={}",
             self.config.visible
@@ -1395,6 +1394,7 @@ impl Application {
     }
     fn ui_input(&mut self, event: UiInput, event_loop: &dyn ApplicationEventLoop) {
         self.ui_input_inner(event, event_loop);
+        self.ui.sync_entry_pointer(self.input.pointer);
         if let Some(audio) = &mut self.audio {
             audio.borrow_mut().sync_dialog_sounds(&self.ui);
         }
@@ -2019,6 +2019,7 @@ impl Application {
                 }
             }
             "linear" => {
+                self.content.set_region_linear(settings.get_bool("linear"));
                 if let Some(native) = &mut self.native {
                     native.renderer.set_linear(settings.get_bool("linear"));
                 }
@@ -2045,10 +2046,8 @@ impl Application {
         playtest: Option<mindustry::maps::Map>,
     ) -> Result<(), Box<dyn Error>> {
         self.visual_effects.reset(&mut self.audio);
-        self.ui.inventory.force_hide();
         let testing = playtest.is_some();
         self.load_custom_map(path, mode, edited_rules, playtest)?;
-        self.fog_renderer.world_loaded();
         self.refresh_minimap()?;
         self.with_simulation(|logic, services| logic.play(services))?;
         if self.ui.settings.settings.get_bool("savecreate")
@@ -2068,11 +2067,6 @@ impl Application {
             self.resume_after_playtest(path.to_path_buf());
         }
         self.map_render_dirty = true;
-        self.ui
-            .placement
-            .world_loaded(&mut self.desktop_input.handler.block_mut());
-        self.ui.placement.reset();
-        self.ui.hud.core_items.reset_used();
         Ok(())
     }
     fn inventory_access(&self) -> (bool, bool) {
@@ -2122,24 +2116,6 @@ impl Application {
             self.logic.state.is_game(),
         )
     }
-    fn refresh_fog_discovered_buildings(&mut self) {
-        let discovered = std::mem::take(&mut self.logic.fog_discovered_buildings);
-        if discovered.is_empty() {
-            return;
-        }
-        let world = &self.logic.world;
-        let minimap = &mut self.native.as_mut().unwrap().renderer.minimap;
-        for id in discovered {
-            let building = &world.buildings[&id];
-            let tile = world.tile_at(building.tile).unwrap();
-            minimap.update_tile(world, tile, true);
-            let block = world.resolve_block(&building.block);
-            self.blocks.update_shadow(building, block);
-            if block.draw_cached {
-                self.blocks.recache_building(building, block);
-            }
-        }
-    }
     fn update_input(
         &mut self,
         now_ns: u64,
@@ -2159,6 +2135,7 @@ impl Application {
                 self.desktop_input.update_state(&self.logic.state);
             }
             self.ui.config.force_hide();
+            self.ui.inventory.force_hide();
             return Ok(());
         }
         let size = self.native.as_ref().unwrap().window.inner_size();
@@ -2346,11 +2323,12 @@ impl Application {
             self.native_text_focus() || self.ui.config.has_keyboard_focus() || self.ui.chat.shown;
         let mut scene_has_dialog = self.ui.has_dialog();
         let mut position = mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y);
+        let command_view = self.camera.view(size.width, size.height);
         let chat_shown = self.ui.chat.shown;
         let renderer_is_cutscene = self.native_launch.renderer.is_cutscene();
         let locked = self.with_input_simulation(
             |desktop, _, input, bindings, _, _, _, logic, services| {
-                desktop.update_camera(
+                desktop.begin_update(
                     input,
                     bindings,
                     scene_has_field,
@@ -2358,19 +2336,21 @@ impl Application {
                     mouse_captured,
                     chat_shown,
                     [size.width as f32, size.height as f32],
+                    command_view,
                     &mut position,
                     mindustry::arc::math::Vec2::new(cursor[0], cursor[1]),
                     &player,
                     logic,
                     services,
                     renderer_is_cutscene,
+                    &visibility,
+                    advanced,
+                    mindustry::content::Planets::SUN,
                 )
             },
         )?;
-        // DesktopInput.update handles the global game shortcuts before the
-        // remaining command/input phases. These bindings are consumed only
-        // when no other dialog has the keyboard, matching the desktop input
-        // handler's scene gate.
+        self.camera.x = position.x;
+        self.camera.y = position.y;
         if self.net.active()
             && self
                 .input
@@ -2447,32 +2427,10 @@ impl Application {
                 }
             }
         }
-        self.camera.x = position.x;
-        self.camera.y = position.y;
         self.update_native_minimap_input(mouse_captured)?;
-        // A shortcut can open a dialog in this same update. Keep the later
-        // movement/placement phases behind the newly opened modal, while
-        // preserving the pre-existing modal state when PlayerList closes.
+        // A newly opened dialog gates world taps and placement, not this
+        // frame's earlier selection, possession, movement or respawn.
         scene_has_dialog |= self.ui.has_dialog();
-        let command_view = self.camera.view(size.width, size.height);
-        self.desktop_input.update_command_selection(
-            &self.input,
-            &self.bindings,
-            scene_has_field,
-            scene_has_dialog,
-            &self.logic.world,
-            &self.logic.units,
-            &self.logic.state,
-            &self.ui.settings.settings,
-            self.logic.players.player(self.local_player_id).team,
-            command_view,
-            &mut position,
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_millis() as i64,
-        );
-        self.camera.x = position.x;
-        self.camera.y = position.y;
         let zoom = self.desktop_input.camera_zoom_amount(
             &self.input,
             &self.bindings,
@@ -2526,7 +2484,7 @@ impl Application {
                     unit_physics: &mut logic.physics,
                     services,
                 };
-                desktop.update(
+                desktop.poll_input(
                     input,
                     bindings,
                     mindustry::arc::math::Vec2::new(cursor[0], cursor[1]),
@@ -2535,7 +2493,6 @@ impl Application {
                     scene_has_field,
                     scene_has_dialog,
                     locked,
-                    logic.time.delta,
                     &player,
                     &mut logic.world,
                     &mut logic.units,
@@ -2584,13 +2541,6 @@ impl Application {
     fn sample_logic_control(&mut self) {
         let control = &mut self.logic.world.processors.client_control;
         control.mobile = self.ui.menu.platform.mobile;
-        control.music_playing = self
-            .audio
-            .as_ref()
-            .is_some_and(|audio| self.sound.control.borrow().is_playing(&*audio.borrow()));
-        control.current_music = self.audio.as_ref().and_then(|audio| {
-            audio.borrow().logic_music_name(&self.logic.state.data, self.sound.control.borrow().current()?)
-        });
     }
     fn update_audio(&mut self, delta: f32) {
         self.keep_editor_audio_silent();
@@ -2612,10 +2562,6 @@ impl Application {
         audio.set_sfx_volume(self.ui.settings.settings.get_int("sfxvol"));
         audio.sync_dialog_sounds(&self.ui);
         let now_millis = mindustry::arc::util::Time::millis();
-        if self.audio_reset_pending.replace(false) {
-            audio.reset_ambient();
-            sound.reset(audio, now_millis);
-        }
         let planet_id = self.logic.state.get_planet() as usize;
         let planet = &self.planets.all[planet_id];
         sound.sync_planet(planet_id, planet);
@@ -2649,11 +2595,6 @@ impl Application {
             ),
         };
         sound.update(audio, &mut frame);
-        let volume = frame.selection.volume;
-        for (name, interrupt) in std::mem::take(&mut self.logic.world.processors.music_requests) {
-            let music = SoundControl::find_music(Some(&name), audio);
-            sound.play_music(audio, music, interrupt, volume);
-        }
         audio.sync_world_ambient(
             &mut self.logic.world,
             &self.logic.units,
@@ -2790,7 +2731,6 @@ impl Application {
         }
         self.update_simulation_with_capture_save(delta)?;
         self.pump_script_events()?;
-        self.refresh_fog_discovered_buildings();
         if !self.logic.player_errors.is_empty() {
             let errors = self
                 .logic
@@ -2824,9 +2764,6 @@ impl Application {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         for label in traces {
             self.trace_input(&label);
-        }
-        for event in self.logic.fog_render_events.drain(..) {
-            self.fog_renderer.handle_event(event);
         }
         self.ui.sync_game(&self.logic.state);
         self.ui.sync_world_size(&self.logic.world);
@@ -2943,6 +2880,7 @@ impl Application {
                 .renderer
                 .capture(Path::new(&path), size.width, size.height)?;
         }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if self.frames == 1 {
             eprintln!(
                 "[Desktop] First native frame rendered: {}x{}",
@@ -3021,10 +2959,9 @@ impl Application {
                 self.camera.y = player.y;
                 world_view.x = player.x;
                 world_view.y = player.y;
-                if self.camera.pixelated_view.is_some() {
-                    self.camera.pixelated_view = Some(world_view);
-                }
             }
+            // Arc Camera.update publishes the projection only after preDraw.
+            self.camera.pixelated_view = Some(world_view);
         }
         let native_pre = self.native.as_mut().unwrap();
         let lighting = mindustry::graphics::light_renderer::Lighting {
@@ -3268,13 +3205,35 @@ impl Application {
                 &mut self.lights,
                 &lighting,
                 view,
-                &self.ui.settings.settings,
+                &mut self.ui.settings.settings,
                 draw_ui_scale,
                 self.camera.scale,
                 &mut self.blocks.random,
                 &self.ui.bundle,
                 [size.width, size.height],
                 weather_alpha,
+                |logic, settings, renderer, draw, reference| {
+                    let Some(scripts) = self.scripts.as_mut().filter(|s| s.has_pending_effect()) else {
+                        return Ok(());
+                    };
+                    let mut host = mindustry::modding::script_host::GameHost::new(
+                        logic,
+                        &self.content,
+                        settings,
+                        &self.ui.bundle,
+                        Some(&mut self.net),
+                        Some(self.local_player_id),
+                        false,
+                        scripts.event_hub(),
+                        &mut self.script_event_cursor,
+                    ).with_net_server(&mut self.net_server);
+                    let mouse = self.camera.world_point(self.input.pointer, size.width, size.height);
+                    host.mouse_world = Some((mouse[0], mouse[1]));
+                    host.set_render_frame(view, [size.width, size.height], renderer, draw);
+                    let result = scripts.draw_effect(&mut host, reference);
+                    draw.reset();
+                    result.map_err(|error| error.to_string())
+                },
             )?;
             let plan_options = mindustry::graphics::schematic_renderer::PlanRenderOptions {
                 player_team: Some(self.logic.player_team),
@@ -3309,29 +3268,24 @@ impl Application {
                 &mut self.draw_list,
                 self.camera.scale,
             );
-            native_placement::draw_bottom(
-                &mut self.logic,
-                &self.desktop_input,
-                self.mobile_input.as_mut().map(|mobile| &mut mobile.input),
-                self.camera.scale,
-                &self.input,
-                &self.bindings,
-                placement_keyboard_focus,
-                self.local_player_id,
-                &self.ui,
-                &mut native_pre.renderer,
-                view,
-                plan_options,
-                pixelator.is_some(),
-                draw_ui_scale,
-                &mut self.draw_list,
-                &mut builder_plan_textures,
-            )?;
-            drop(native_pre);
-            self.append_native_indicators(view);
+            // Input ran before Renderer updated the camera. Query the current
+            // projection for all cursor overlays, including the placement tile.
             let command_cursor =
                 self.camera
                     .world_point(self.input.pointer, size.width, size.height);
+            let cursor_world = mindustry::arc::math::Vec2::new(command_cursor[0], command_cursor[1]);
+            use native_placement::{PlacementFrame, PlacementLayer, draw_layer};
+            let mut placement = PlacementFrame {
+                view,
+                cursor: cursor_world,
+                options: plan_options,
+                pixelate: pixelator.is_some(),
+                ui_scale: draw_ui_scale,
+                keyboard_focused: placement_keyboard_focus,
+                textures: &mut builder_plan_textures,
+            };
+            draw_layer(self, &mut placement, PlacementLayer::Bottom)?;
+            self.append_native_indicators(view);
             mindustry::graphics::overlay_renderer::draw_control_selection(
                 &mut self.logic,
                 self.local_player_id,
@@ -3341,6 +3295,7 @@ impl Application {
                 &mut self.draw_list,
             )?;
             self.append_native_power_configuration(pixelator.is_some());
+            draw_layer(self, &mut placement, PlacementLayer::Top)?;
             self.draw_list.z = mindustry::graphics::Layer::OVERLAY_UI;
             mindustry::input::command_selection_render::draw_unit_selection(
                 &mut self.draw_list,
@@ -3349,10 +3304,17 @@ impl Application {
                 &self.logic.units,
                 self.logic.players.player(self.local_player_id).team,
                 &self.logic.state.rules,
-                mindustry::arc::math::Vec2::new(command_cursor[0], command_cursor[1]),
+                cursor_world,
                 self.logic.world.time,
             );
-            self.append_native_item_selection(view, pixelator.is_some())?;
+            let player = self.logic.players.player(self.local_player_id);
+            if !player.dead(&self.logic.world, &self.logic.units) {
+                self.append_native_building_selection(view, pixelator.is_some())?;
+                if self.mobile_input.is_some() {
+                    draw_layer(self, &mut placement, PlacementLayer::OverSelect)?;
+                }
+                self.append_native_item_selection(pixelator.is_some())?;
+            }
             self.append_native_launch();
             self.fire_render_trigger(Trigger::DrawOver, view)?;
             // Weather callbacks are deferred in world command order. Resolve
@@ -3377,7 +3339,9 @@ impl Application {
             // visible liquid cache layer.  Expand them only after all entity
             // commands have been registered, preserving Java's deferred
             // drawLayer ordering before projection/sort.
-            self.blocks.floor.expand_underwater(&mut self.draw_list);
+            self.blocks.floor.expand_underwater(
+                &mut self.draw_list, &self.logic.world.cache_layers,
+            );
             if pixelator.is_some() || screenshot.is_some() {
                 self.camera
                     .project_view(&mut self.draw_list, size.width, size.height, world_view);
@@ -3505,6 +3469,7 @@ impl Application {
             };
             native.renderer.draw_world(
                 &mut self.draw_list,
+                &self.logic.world.cache_layers,
                 size.width,
                 size.height,
                 masks.as_ref().map(|(shadows, darkness)| (shadows, darkness)),
@@ -3937,11 +3902,13 @@ impl Application {
         {
             self.ui.safe_insets = self.native.as_ref().unwrap().window.safe_insets();
         }
+        self.content.set_region_scale(scale_factor as f32 * self.ui_scale);
         self.ui.resize(
             size.width as f32,
             size.height as f32,
             scale_factor as f32 * self.ui_scale,
         );
+        self.net_server.fire_java_event(&mut self.net, &self.logic, "ResizeEvent")?;
         self.fire_native_ui_event(&mut mindustry::game::event_type::ResizeEvent)
     }
 
@@ -4110,31 +4077,6 @@ impl Application {
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
         std::process::Command::new("xdg-open").arg(uri).spawn()?;
         Ok(())
-    }
-}
-
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn system_locale() -> String {
-    #[cfg(target_os = "windows")]
-    {
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            fn GetUserDefaultLocaleName(name: *mut u16, length: i32) -> i32;
-        }
-        let mut name = [0u16; 85];
-        let length = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), name.len() as i32) };
-        String::from_utf16(&name[..(length - 1) as usize])
-            .unwrap()
-            .replace('-', "_")
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        std::env::var("LANG")
-            .unwrap_or_else(|_| "en".into())
-            .split('.')
-            .next()
-            .unwrap()
-            .replace('-', "_")
     }
 }
 

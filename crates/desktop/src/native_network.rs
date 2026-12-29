@@ -111,6 +111,7 @@ impl Default for NativeNetworkState {
 
 struct DesktopReadHooks<'a> {
     announcements: mindustry::ui::announcements::Announcements,
+    inventory: &'a mut mindustry::ui::fragments::block_inventory_fragment::BlockInventoryFragment,
     app_tasks: &'a crate::native_app_tasks::NativeAppTasks,
     script_runtime: Option<&'a mut mindustry::modding::scripts::Scripts>,
     console_shown: bool,
@@ -215,16 +216,12 @@ impl NetworkReadHooks for DesktopReadHooks<'_> {
             }),
             self.planets,
             resources.map(|(_, minimap, _)| minimap),
+            self.inventory,
+            self.fog_renderer,
+            self.app_tasks,
         )?;
         self.camera.x = camera.x;
         self.camera.y = camera.y;
-        self.fog_renderer.world_loaded();
-        logic.world.app_tasks.post(self.app_tasks.repeating(|app| {
-            app.ui
-                .placement
-                .world_loaded(&mut app.desktop_input.handler.block_mut());
-            Ok(())
-        }));
         Ok(())
     }
 }
@@ -534,6 +531,7 @@ impl DesktopClientContext<'_> {
                 player_units: self.player_units,
                 hooks: &mut DesktopReadHooks {
                     announcements: self.ui.announcements.clone(),
+                    inventory: &mut self.ui.inventory,
                     app_tasks: self.app_tasks,
                     script_runtime: self.script_runtime.as_deref_mut(),
                     console_shown: self.ui.menu.console_shown(),
@@ -606,10 +604,13 @@ impl DesktopClientContext<'_> {
             local_player_id: *self.local_player,
             command_selection: self.input.command_units.clone(),
             mobile_input: self.mobile_input.as_deref_mut(),
+            app_tasks: self.app_tasks,
             world_ui: mindustry::ui::WorldUiReset {
                 announcements: self.ui.announcements.clone(),
                 labels: &mut self.ui.labels,
                 config: &mut self.ui.config,
+                inventory: &mut self.ui.inventory,
+                placement: &mut self.ui.placement,
                 research_dialog: &mut self.ui.research_dialog,
                 planet_dialog: &mut self.ui.planet_dialog,
                 restart: &mut self.ui.restart,
@@ -637,7 +638,6 @@ impl DesktopClientContext<'_> {
         self.camera.x = camera_position.x;
         self.camera.y = camera_position.y;
         result?;
-        self.ui.placement.reset();
         *self.render_dirty = true;
         Ok(())
     }
@@ -1065,7 +1065,6 @@ impl super::Application {
 
     fn start_native_connect(&mut self, host: String, port: u16) -> io::Result<()> {
         self.reset_logic().map_err(io::Error::other)?;
-        self.ui.placement.reset();
         if self.net.server() {
             self.net.close_server()?;
         }
@@ -1190,7 +1189,7 @@ impl super::Application {
                         &uuid,
                         &mods,
                         self.ui.menu.platform.mobile,
-                        &self.ui.system_locale,
+                        self.ui.bundle.default_locale(),
                         |client, net, logic, settings| {
                             let size = self.native.as_ref().unwrap().window.inner_size();
                             let viewport = self.camera.view(size.width, size.height);
@@ -1573,7 +1572,6 @@ impl super::Application {
         self.reset_logic().map_err(io::Error::other)?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.update_platform_presence();
-        self.ui.placement.reset();
         let player = self.logic.players.player_mut(self.local_player_id);
         player.name = Some(self.ui.settings.settings.get_string_or("name", "").into());
         player.color = Color::rgba8888(self.ui.settings.settings.get_int("color-0") as u32);
@@ -2480,12 +2478,10 @@ fn receive_client_rpc(
                 packet.read(|input| Ok((type_io::read_string(input)?, input.read_bool()?)))?;
             // A null wire name is ignored. Unresolved names still reach SoundControl
             // so an interrupt can stop the current track without starting another.
-            if let (Some(name), Some(_)) = (name, &context.audio) {
-                logic
-                    .world
-                    .processors
-                    .music_requests
-                    .push((name, interrupt));
+            if let (Some(name), Some(audio)) = (name, &logic.world.processors.audio) {
+                audio.play_music_named(
+                    &name, interrupt, &logic.state, context.ui.settings.settings.get_int("musicvol"),
+                );
             }
         }
         RpcId::SpawnEffect => {

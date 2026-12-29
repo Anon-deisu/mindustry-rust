@@ -71,15 +71,7 @@ impl SteamVent {
             tile.x as i32,
             tile.y as i32,
         ) {
-            let region_name = if block.variants > 0 {
-                let index = self
-                    .floor
-                    .variant(tile.x as i32, tile.y as i32, block.variants);
-                format!("{}{}", block.name, index + 1)
-            } else {
-                block.name.clone()
-            };
-            let region = regions.region(&region_name);
+            let region = block.seeded_variant(tile.pos() as i64, regions);
             draw.sprite(
                 region.name,
                 tile.worldx() - TILE_SIZE,

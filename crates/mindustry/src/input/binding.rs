@@ -1483,6 +1483,12 @@ impl InputState {
             BindingValue::Axis(_, _) => false,
         }
     }
+    pub fn release(&self, bindings: &KeyBindings, binding: Binding) -> bool {
+        match bindings.get(binding) {
+            BindingValue::Key(key) => self.released(key),
+            BindingValue::Axis(_, _) => false,
+        }
+    }
     pub fn end_frame(&mut self) {
         self.tapped.clear();
         self.released.clear();

@@ -8,7 +8,7 @@ mod batch;
 
 use super::{
     Layer,
-    cache_layer::CacheLayer,
+    cache_layer::{CacheLayer, CacheLayers},
     draw::{DrawList, Primitive, RegionSource},
 };
 use crate::{
@@ -61,7 +61,8 @@ pub struct FloorRenderer {
     dirty: BTreeSet<(i32, i32)>,
     chunks_x: i32,
     chunks_y: i32,
-    visible_liquids: Vec<i32>,
+    visible_liquids: Vec<(i32, i32)>,
+    pub(super) layer_revision: u64,
 }
 
 impl FloorRenderer {
@@ -95,6 +96,7 @@ impl FloorRenderer {
         Self::default()
     }
     pub fn reload(&mut self, world: &World, regions: &impl RegionSource, ignore_walls: bool) {
+        self.layer_revision = world.cache_layers.revision;
         self.cache.clear();
         self.dirty.clear();
         self.visible_liquids.clear();
@@ -122,6 +124,9 @@ impl FloorRenderer {
         process_changes: bool,
         ignore_walls: bool,
     ) {
+        if self.layer_revision != world.cache_layers.revision {
+            self.reload(world, regions, ignore_walls);
+        }
         let mut visible = self.chunk_range(view);
         let mut layers = BTreeSet::new();
         let bounds = view.bounds();
@@ -134,16 +139,16 @@ impl FloorRenderer {
         for &(x, y) in &visible {
             for &layer in self.cache[&(x, y)].keys() {
                 if layer != CacheLayer::WALLS {
-                    layers.insert(layer);
+                    layers.insert((world.cache_layers.layer(layer).id, layer));
                 }
             }
         }
         self.visible_liquids.clear();
-        for layer in layers {
+        for (id, layer) in layers {
             // Java draws a layer even if its visible ChunkMesh has zero
             // vertices (e.g. all actual liquid tiles lie across a chunk edge).
-            if CacheLayer::is_liquid_id(layer) {
-                self.visible_liquids.push(layer);
+            if world.cache_layers.layer(layer).liquid {
+                self.visible_liquids.push((id, layer));
             }
             for key in &visible {
                 if let Some(batch) = self.cache[key].get(&layer) {
@@ -269,7 +274,7 @@ impl FloorRenderer {
     /// cache layer.  Java's FloorRenderer executes the deferred runnable from
     /// drawLayer(layer), after that layer's mesh and before ShaderLayer.end;
     /// command expansion preserves that ordering in the retained DrawList.
-    pub fn expand_underwater(&self, draw: &mut DrawList) {
+    pub fn expand_underwater(&self, draw: &mut DrawList, cache: &CacheLayers) {
         let mut lights = Vec::new();
         draw.lights.retain(|request| {
             let underwater = match request {
@@ -310,8 +315,13 @@ impl FloorRenderer {
             if command.cache_layer.is_some() || in_floor {
                 // The current layer's underwater callback executes after its
                 // geometry, before the first command of the following layer.
-                let next = command.cache_layer.unwrap_or(i32::MAX);
-                while let Some(layer) = layers.next_if(|&layer| layer < next) {
+                // Walls are drawn in the later BlockRenderer pass, including
+                // when a mod has appended floor layers after walls.id.
+                let next = match command.cache_layer {
+                    None | Some(CacheLayer::WALLS) => i32::MAX,
+                    Some(key) => cache.layer(key).id,
+                };
+                while let Some((_, layer)) = layers.next_if(|&(id, _)| id < next) {
                     for copy in &mut queued {
                         copy.cache_layer = Some(layer);
                     }
@@ -321,7 +331,7 @@ impl FloorRenderer {
             in_floor = command.cache_layer.is_some();
             expanded.push(command);
         }
-        for layer in layers {
+        for (_, layer) in layers {
             for copy in &mut queued {
                 copy.cache_layer = Some(layer);
             }
@@ -432,7 +442,7 @@ impl FloorRenderer {
                 0.0,
             );
         } else {
-            let region_name = if floor.autotile {
+            let region = if floor.autotile {
                 let mut bits = 0;
                 for (i, [dx, dy]) in D8.into_iter().enumerate() {
                     let other = world.tile(x + dx, y + dy);
@@ -454,7 +464,7 @@ impl FloorRenderer {
                     }
                 }
                 let bit = TileBitmask::VALUES[bits];
-                if bit == 13 && floor.autotile_mid_variants > 1 {
+                let name = if bit == 13 && floor.autotile_mid_variants > 1 {
                     let variant = floor.variant(x, y, floor.autotile_mid_variants);
                     if variant == 0 {
                         format!("{name}-13")
@@ -468,15 +478,13 @@ impl FloorRenderer {
                     )
                 } else {
                     format!("{name}-{bit}")
-                }
-            } else if block.variants > 0 {
-                format!("{name}{}", floor.variant(x, y, block.variants) + 1)
+                };
+                regions.region(&name)
             } else {
-                name.clone()
+                block.variant_at(floor.variant(x, y, block.variant_count()), regions)
             };
-            let region = regions.region(&region_name);
             draw.sprite(
-                region_name,
+                region.name,
                 tile.worldx(),
                 tile.worldy(),
                 region.width * region.scale,

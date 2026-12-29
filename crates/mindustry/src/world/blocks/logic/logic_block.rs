@@ -201,7 +201,7 @@ pub struct LogicBuild {
     pub links: Vec<LogicLink>,
     pub checked_duplicates: bool,
     pub ipt: i32,
-    pub tag: Option<String>,
+    pub tag: Option<Vec<u16>>,
     pub icon_tag: u16,
     pub links_var: Option<VarRef>,
     pub pending_load: Option<LogicSavedState>,
@@ -215,7 +215,7 @@ pub(super) struct PreparedLogicCode {
     team: crate::TeamId,
 }
 pub struct LogicSavedState {
-    pub variables: Vec<(String, crate::io::type_io::Object)>,
+    pub variables: Vec<(String, crate::logic::value_io::ResolvedValue)>,
     pub waits: Vec<(usize, f32)>,
 }
 impl LogicBuild {
@@ -549,6 +549,7 @@ impl LogicBuild {
         revision: u8,
         definition: &LogicBlock,
         privileged: bool,
+        content: &crate::io::type_io::ObjectContent<'_>,
         resolve: &impl Fn(crate::io::type_io::WireObject) -> io::Result<crate::io::type_io::Object>,
     ) -> io::Result<()> {
         use crate::io::type_io;
@@ -574,7 +575,12 @@ impl LogicBuild {
         for _ in 0..var_count {
             // TypeIO.readObjectBoxed binds the current content mapper now.
             // Only entity boxes are held for the deferred code update.
-            variables.push((input.read_utf()?, resolve(type_io::read_object(input)?)?));
+            let name = input.read_utf()?;
+            let mapped = resolve(type_io::read_object(input)?)?;
+            let value = crate::logic::value_io::ResolvedValue::from_runtime(
+                mapped, content.items, content.liquids,
+            );
+            variables.push((name, value));
         }
         let memory = input.read_i32()?;
         input.skip_bytes(memory.wrapping_mul(8).max(0) as usize)?;
@@ -588,7 +594,7 @@ impl LogicBuild {
             }
         }
         if revision >= 3 {
-            self.tag = type_io::read_string(input)?;
+            self.tag = type_io::read_string_utf16(input)?;
             self.icon_tag = input.read_u16()?;
         }
         let mut waits = Vec::new();
@@ -645,7 +651,7 @@ impl LogicBuild {
         } else {
             self.ipt.clamp(1, definition.instructions_per_tick)
         } as i16)?;
-        type_io::write_string(output, self.tag.as_deref())?;
+        type_io::write_string_utf16(output, self.tag.as_deref())?;
         output.write_u16(self.icon_tag)?;
         let waits: Vec<_> = self
             .executor
@@ -712,12 +718,14 @@ impl LogicBuild {
             if let Some(var) = prepared.assembler.get_var(&name) {
                 let mut var = var.borrow_mut();
                 if !var.constant || name == "@unit" {
-                    crate::io::type_io::unbox_entity(
-                        &mut value,
-                        &|position| world.current_build_ref(position),
-                        unit_exists,
-                    );
-                    crate::logic::value_io::ResolvedValue::from_runtime(value).apply(&mut var);
+                    if let crate::logic::value_io::ResolvedValue::Object(object) = &mut value {
+                        crate::logic::value_io::unbox_entity(
+                            object,
+                            &|position| world.current_build_ref(position),
+                            unit_exists,
+                        );
+                    }
+                    value.apply(&mut var);
                 }
             }
         }

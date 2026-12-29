@@ -154,7 +154,7 @@ impl Renderer {
             let scroll_y = -sy + rules.background_offset_y;
             if name == "sprites/clouds.png" {
                 // Renderer.load registered this asset with repeat, not mirroredRepeat.
-                let region = &self.regions[name];
+                let region = self.regions.get(name).unwrap();
                 let (u, u2) = scroll(scroll_x, w, region.width);
                 let (v, v2) = scroll(scroll_y, h, region.height);
                 layer.sprite_slice(

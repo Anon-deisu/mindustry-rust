@@ -73,7 +73,7 @@ pub struct PausedDialog {
     title: Bounds,
     content: Bounds,
     scale: f32,
-    pointer: [f32; 2],
+    pub(super) pointer: [f32; 2],
     pressed: Option<usize>,
 }
 

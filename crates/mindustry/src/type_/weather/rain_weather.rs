@@ -18,7 +18,7 @@ pub struct RainWeather {
     pub size_max: f32,
     pub splash_time_scale: f32,
     pub liquid: ContentId,
-    pub splashes: Vec<TextureRegion>,
+    pub splashes: Option<Vec<Option<TextureRegion>>>,
     pub color: Color,
 }
 impl Default for RainWeather {
@@ -33,7 +33,7 @@ impl Default for RainWeather {
             size_max: 40.0,
             splash_time_scale: 22.0,
             liquid: Liquids::WATER,
-            splashes: Vec::new(),
+            splashes: Some(vec![None; 12]),
             color: Color::rgba8888(0x7a95eaff),
         }
     }
@@ -44,9 +44,13 @@ impl RainWeather {
         weather.kind = WeatherKind::Rain(Self::default());
         weather
     }
-    pub fn load(&mut self, atlas: &impl RegionSource) {
-        self.splashes = (0..12)
-            .map(|i| atlas.region(&format!("splash-{i}")))
-            .collect();
+    pub fn load(&mut self, atlas: &dyn RegionSource) -> Result<(), String> {
+        // The constructor allocates twelve null entries even headless. A
+        // content file may replace the array before load, changing its length.
+        let splashes = self.splashes.as_mut().ok_or("RainWeather.splashes is null")?;
+        for (i, slot) in splashes.iter_mut().enumerate() {
+            *slot = Some(atlas.region(&format!("splash-{i}")));
+        }
+        Ok(())
     }
 }

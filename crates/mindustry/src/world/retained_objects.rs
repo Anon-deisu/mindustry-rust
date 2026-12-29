@@ -296,6 +296,7 @@ pub(crate) fn scan_type_io_object(g: &mut Graph, owner: Node, object: &Object) {
         | Object::Float(_)
         | Object::String(_)
         | Object::StringUtf16(_)
+        | Object::Character(_)
         | Object::Content(..)
         | Object::IntSeq(_)
         | Object::Point2(_)
@@ -1299,6 +1300,7 @@ pub(crate) fn collect(world: &mut World, units: &mut UnitWorld) {
         world.processors.definitions.remove(&object);
         world.environment.definitions.remove(&object);
     }
+    world.sweep_retired_resources();
 }
 
 fn preserve_children(

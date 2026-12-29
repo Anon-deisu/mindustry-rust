@@ -202,7 +202,7 @@ pub struct JoinDialog {
     pub last_address: Option<SavedServer>,
     pub error: Option<String>,
     pub generation: u64,
-    frame: DialogFrame,
+    pub(super) frame: DialogFrame,
     version: Version,
     remote: Vec<RemoteServer>,
     remote_generation: u64,

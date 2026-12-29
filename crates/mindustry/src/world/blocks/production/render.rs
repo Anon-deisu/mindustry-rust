@@ -83,18 +83,21 @@ impl ProductionRuntime {
             }
             ProductionBlock::Drill(_)
             | ProductionBlock::SolidPump(_)
-            | ProductionBlock::Fracker(_) => &["", "-rotator", "-top"],
+            | ProductionBlock::Fracker(_) => &["-rotator", "-top"],
             ProductionBlock::BurstDrill(_)
             | ProductionBlock::BeamDrill(_)
             | ProductionBlock::WallCrafter(_)
-            | ProductionBlock::ItemIncinerator(_) => &["", "-top"],
-            ProductionBlock::Incinerator(_) => &[""],
+            | ProductionBlock::ItemIncinerator(_) => &["-top"],
+            ProductionBlock::Incinerator(_) => return None, // Inherits Block.icons().
             _ => unreachable!("crafter family handled above"),
         };
         Some(
-            suffixes
-                .iter()
-                .map(|suffix| regions.region(&format!("{}{suffix}", block.name)))
+            std::iter::once(block.base_region(regions))
+                .chain(
+                    suffixes
+                        .iter()
+                        .map(|suffix| regions.region(&format!("{}{suffix}", block.name))),
+                )
                 .collect(),
         )
     }
@@ -291,7 +294,6 @@ impl ProductionRuntime {
         }
         let block = world.resolve_block(&building.block);
         let (x, y) = (building.x, building.y);
-        let region = regions.region(&block.name);
         match &*definition {
             ProductionBlock::Drill(drill) => {
                 let ProductionState::Drill {
@@ -303,7 +305,7 @@ impl ProductionRuntime {
                 else {
                     unreachable!()
                 };
-                sprite(draw, &region, x, y, 0.0);
+                sprite(draw, &block.base_region(regions), x, y, 0.0);
                 draw.z = Layer::BLOCK_CRACKS;
                 BlockRenderer::draw_cracks(building, block, regions, draw);
                 draw.z = Layer::BLOCK_AFTER_CRACKS;
@@ -348,7 +350,7 @@ impl ProductionRuntime {
                 else {
                     unreachable!()
                 };
-                sprite(draw, &region, x, y, 0.0);
+                sprite(draw, &block.base_region(regions), x, y, 0.0);
                 draw.z = Layer::BLOCK_CRACKS;
                 BlockRenderer::draw_cracks(building, block, regions, draw);
                 draw.z = Layer::BLOCK;
@@ -427,7 +429,7 @@ impl ProductionRuntime {
                     | ProductionState::Fracker { pump_time, .. } => pump_time,
                     _ => unreachable!(),
                 };
-                sprite(draw, &region, x, y, 0.0);
+                sprite(draw, &block.base_region(regions), x, y, 0.0);
                 draw.z = Layer::BLOCK_CRACKS;
                 BlockRenderer::draw_cracks(building, block, regions, draw);
                 draw.z = Layer::BLOCK_AFTER_CRACKS;
@@ -456,18 +458,7 @@ impl ProductionRuntime {
                 );
             }
             ProductionBlock::Incinerator(incinerator) => {
-                sprite(
-                    draw,
-                    &region,
-                    x,
-                    y,
-                    if block.rotate && block.rotate_draw {
-                        building.rotation as f32 * 90.0
-                    } else {
-                        0.0
-                    },
-                );
-                BlockRenderer::draw_team_top(building, block, regions, draw);
+                BlockRenderer::draw_building_default(building, block, regions, draw);
                 let ProductionState::Incinerator { heat } = *state else {
                     unreachable!()
                 };
@@ -484,18 +475,7 @@ impl ProductionRuntime {
                 }
             }
             ProductionBlock::ItemIncinerator(_) => {
-                sprite(
-                    draw,
-                    &region,
-                    x,
-                    y,
-                    if block.rotate && block.rotate_draw {
-                        building.rotation as f32 * 90.0
-                    } else {
-                        0.0
-                    },
-                );
-                BlockRenderer::draw_team_top(building, block, regions, draw);
+                BlockRenderer::draw_building_default(building, block, regions, draw);
                 let liquid = format!("{}-liquid", block.name);
                 if regions.has_region(&liquid) {
                     let module = building.liquids.as_ref().unwrap();
@@ -519,7 +499,7 @@ impl ProductionRuntime {
                 let ProductionState::WallCrafter(state) = state else {
                     unreachable!()
                 };
-                sprite(draw, &region, x, y, 0.0);
+                sprite(draw, &block.base_region(regions), x, y, 0.0);
                 sprite(
                     draw,
                     &regions.region(&format!("{}-top", block.name)),
@@ -677,7 +657,7 @@ fn draw_beam(
     let (x, y) = (building.x, building.y);
     let block = world.resolve_block(&building.block);
     let name = &block.name;
-    sprite(draw, &regions.region(name), x, y, 0.0);
+    sprite(draw, &block.base_region(regions), x, y, 0.0);
     sprite(
         draw,
         &regions.region(&format!("{name}-top")),

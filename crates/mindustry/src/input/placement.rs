@@ -369,17 +369,8 @@ impl Placement {
         let world = context.world;
         let placeable = |reference: &BuildPlanRef| {
             let plan = reference.borrow();
-            let block = plan.block.as_ref().unwrap();
-            (Build::valid_place(
-                context,
-                block,
-                team,
-                plan.x,
-                plan.y,
-                plan.rotation,
-                true,
-                true,
-            ) || plan.tile(world).is_some_and(|tile| &tile.block == block))
+            (plan.placeable(context, team)
+                || plan.tile(world).is_some_and(|tile| plan.block.as_ref() == Some(&tile.block)))
                 && !(!reference.ptr_eq(&plans[0])
                     && plan.build(world).is_some_and(|build| {
                         build.rotation != plan.rotation && avoid(&plan.tile(world).unwrap().block)

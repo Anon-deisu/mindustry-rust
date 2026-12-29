@@ -213,6 +213,8 @@ impl Scripts {
             message: error.to_string(),
         })?;
         let result = script_host::with_runtime(runtime, || {
+            self.event_hub.release_effect_callbacks(&mut self.context)?;
+            self.event_hub.dispatch_audio_callbacks(&mut self.context)?;
             script_host::dispatch_events(&mut self.context, &self.event_hub, events)
         })
         .map_err(|error| script_error("event", error));
@@ -268,7 +270,7 @@ impl Scripts {
         value: &crate::io::type_io::Object,
     ) -> Result<(), ScriptError> {
         let player = script_host::GameHost::player_value(player);
-        let value = script_host::GameHost::packet_value(value);
+        let value = script_host::GameHost::packet_value(&runtime.logic.world, value);
         let result = script_host::with_runtime(runtime, || {
             let player = script_host::into_js(player, &mut self.context)?;
             let value = script_host::into_js(value, &mut self.context)?;
@@ -285,6 +287,24 @@ impl Scripts {
         }
         result
     }
+    pub fn has_pending_effect(&self) -> bool {
+        self.event_hub.has_pending_effect()
+    }
+
+    pub fn draw_effect(
+        &mut self,
+        runtime: &mut script_host::GameHost<'_>,
+        reference: &crate::entities::entity_pool::EntityHandle,
+    ) -> Result<(), ScriptError> {
+        let result = runtime.draw_script_effect(&mut self.context, reference)
+            .map_err(|error| script_error("Effect.renderer", error));
+        self.context.clear_kept_objects();
+        if result.is_err() {
+            self.errored = true;
+        }
+        result
+    }
+
     pub fn draw_background(
         &mut self,
         runtime: &mut dyn HostRuntime,
@@ -298,6 +318,23 @@ impl Scripts {
                 .map(|_| ())
         })
         .map_err(|error| script_error("customBackground", error));
+        self.context.clear_kept_objects();
+        if result.is_err() {
+            self.errored = true;
+        }
+        result
+    }
+
+    pub(crate) fn dispatch_posted_runnable(
+        &mut self,
+        runtime: &mut dyn HostRuntime,
+        id: u64,
+    ) -> Result<(), ScriptError> {
+        let result = script_host::with_runtime(runtime, || {
+            call_global(&mut self.context, "__dispatchPostedRunnable", &[JsValue::from(id as f64)])
+                .map(|_| ())
+        })
+        .map_err(|error| script_error("Core.app.post", error));
         self.context.clear_kept_objects();
         if result.is_err() {
             self.errored = true;

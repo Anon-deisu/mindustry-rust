@@ -46,8 +46,59 @@ impl WaveVisualTask {
 }
 
 impl WaveSpawner {
+    /// Both wave groups and SpawnUnitI with effects use this callback.
+    pub fn spawn_effect(
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        reference: &UnitRef,
+        context: &mut UnitCreateContext<'_, '_, '_>,
+    ) -> std::io::Result<()> {
+        units.apply_status_ref(
+            context.world,
+            combat,
+            context.frame,
+            reference,
+            StatusEffects::UNMOVING,
+            30.0,
+            None,
+        )?;
+        units.apply_status_ref(
+            context.world,
+            combat,
+            context.frame,
+            reference,
+            StatusEffects::INVINCIBLE,
+            60.0,
+            None,
+        )?;
+        Self::fire_unit_spawn(units, reference, context)?;
+        Self::call_spawn_effect(units, reference, context)
+    }
+
+    pub(crate) fn fire_unit_spawn(
+        units: &mut UnitWorld,
+        reference: &UnitRef,
+        context: &mut UnitCreateContext<'_, '_, '_>,
+    ) -> std::io::Result<()> {
+        let definition =
+            units.unit_type_ref(units.resolve_ref(context.world, reference, None).type_id);
+        units.with_unit_ref_mut(context.world, reference, |unit, world| {
+            unit.unloaded(&definition, &mut world.rng);
+        });
+        let mut event = UnitSpawnEvent {
+            unit: reference.clone(),
+        };
+        context
+            .frame
+            .fire_event(context.world, units, &mut event, None, None)?;
+        context.frame.spawner.events.push(WaveSpawnEvent::UnitSpawn {
+            unit: reference.clone(),
+        });
+        Ok(())
+    }
+
     /// Call.spawnEffect reads the unit after UnitSpawnEvent listeners run.
-    pub(crate) fn call_spawn_effect(
+    fn call_spawn_effect(
         units: &UnitWorld,
         reference: &crate::entities::UnitRef,
         context: &mut UnitCreateContext<'_, '_, '_>,
@@ -225,45 +276,7 @@ impl WaveSpawnHost for UnitWaveSpawnHost<'_, '_> {
                 world,
                 frame: &mut frame,
             },
-            &mut |units, combat, reference, context| {
-                units.apply_status_ref(
-                    context.world,
-                    combat,
-                    context.frame,
-                    reference,
-                    StatusEffects::UNMOVING,
-                    30.0,
-                    None,
-                )?;
-                units.apply_status_ref(
-                    context.world,
-                    combat,
-                    context.frame,
-                    reference,
-                    StatusEffects::INVINCIBLE,
-                    60.0,
-                    None,
-                )?;
-                let definition =
-                    units.unit_type_ref(units.resolve_ref(context.world, reference, None).type_id);
-                units.with_unit_ref_mut(context.world, reference, |unit, world| {
-                    unit.unloaded(&definition, &mut world.rng);
-                });
-                let mut event = UnitSpawnEvent {
-                    unit: reference.clone(),
-                };
-                context
-                    .frame
-                    .fire_event(context.world, units, &mut event, None, None)?;
-                context
-                    .frame
-                    .spawner
-                    .events
-                    .push(WaveSpawnEvent::UnitSpawn {
-                        unit: reference.clone(),
-                    });
-                WaveSpawner::call_spawn_effect(units, reference, context)
-            },
+            &mut WaveSpawner::spawn_effect,
         )
     }
 }

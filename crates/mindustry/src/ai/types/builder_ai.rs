@@ -163,7 +163,7 @@ impl BuilderAI {
             }
             world
                 .block_indexer
-                .any_turret(world, &context.combat.bullet_types, team, rect)
+                .any_turret(world, &context.combat.bullet_types, context.units, unit, team, rect)
         })
     }
     pub fn update_targeting(

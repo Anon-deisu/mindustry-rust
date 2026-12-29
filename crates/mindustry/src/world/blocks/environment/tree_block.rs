@@ -35,7 +35,7 @@ impl TreeBlock {
             + Mathf::sin_scaled(time - y, 65.0, 0.9)
             + Mathf::sin_scaled(time + y - x, 85.0, 0.9);
         let region = base_region(block, regions);
-        let shadow = regions.region(&shadow_name(block, tile));
+        let shadow = block.shadow_region(tile.pos() as i64, regions);
         if regions.is_found(&shadow) {
             draw.z = Layer::POWER - 1.0;
             sprite(
@@ -65,15 +65,4 @@ impl TreeBlock {
     }
     /// TreeBlock draws its custom shadow in drawBase, not Block.drawShadow.
     pub fn draw_shadow(&self, _tile: &Tile, _draw: &mut DrawList) {}
-}
-pub(super) fn shadow_name(block: &Block, tile: &Tile) -> String {
-    if block.variants == 0 {
-        format!("{}-shadow", block.name)
-    } else {
-        format!(
-            "{}-shadow{}",
-            block.name,
-            Mathf::random_seed_int(tile.pos() as i64, 0, block.variants - 1) + 1
-        )
-    }
 }

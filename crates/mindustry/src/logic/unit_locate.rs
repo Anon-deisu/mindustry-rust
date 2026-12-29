@@ -94,12 +94,9 @@ impl UnitLocateInstruction {
         if ai.check_target_timer(self.identity) {
             let mut building_result = false;
             let result = match self.locate {
-                LLocate::Ore => match self.ore.borrow().obj() {
-                    Some(LogicObject::Content { kind: 0, id }) => {
-                        world.block_indexer.find_closest_ore(world, x, y, *id)
-                    }
-                    _ => None,
-                },
+                LLocate::Ore => self.ore.borrow().obj()
+                    .and_then(|ore| ore.current_item(world))
+                    .and_then(|item| world.block_indexer.find_closest_ore(world, x, y, item)),
                 LLocate::Building => {
                     building_result = true;
                     let candidates = if self.enemy.borrow().bool() {

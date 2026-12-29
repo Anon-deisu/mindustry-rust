@@ -18,6 +18,9 @@ pub struct Context {
     gl: ::glow::Context,
     drawable: Cell<Option<Framebuffer>>,
     lost: Cell<bool>,
+    pub(super) cache_shaders: RefCell<std::collections::HashMap<
+        Program, std::rc::Weak<crate::renderer::cache_shader_gpu::NativeCacheShader>,
+    >>,
     #[cfg(any(target_os = "android", target_os = "ios"))]
     pub(super) cubemaps: RefCell<std::collections::HashMap<Texture, std::rc::Weak<crate::planet_gpu::NativeCubemap>>>,
     buffers: Option<RefCell<vertex_data::VertexBuffers>>,
@@ -88,6 +91,7 @@ impl Context {
             gl,
             drawable: Cell::new(None),
             lost: Cell::new(false),
+            cache_shaders: RefCell::default(),
             #[cfg(any(target_os = "android", target_os = "ios"))]
             cubemaps: RefCell::default(),
             profiler: trace.then(Cell::default),
@@ -189,20 +193,35 @@ impl Context {
         unsafe { self.gl.get_error() }
     }
 
-    pub(super) unsafe fn shader_source(&self, shader: Shader, source: &str) {
-        let version = self.version();
-        let translated;
-        let source = if version.is_embedded {
-            translated = gles_source(source);
-            &translated
-        } else if !self.gl30() || (version.major, version.minor) < (3, 3) {
-            translated = desktop_source(source, version, self.gl30());
-            &translated
-        } else {
-            source
-        };
-        unsafe { self.gl.shader_source(shader, source) };
+    pub(super) unsafe fn shader_source(&self, shader: Shader, kind: u32, source: &str) {
+        let source = preprocess_shader(source, kind == FRAGMENT_SHADER, self.version(), self.gl30());
+        unsafe { self.gl.shader_source(shader, &source) };
         self.after("glShaderSource", Call::Other);
+    }
+
+    pub(super) unsafe fn tex_image_2d(
+        &self,
+        target: u32,
+        level: i32,
+        internal_format: i32,
+        width: i32,
+        height: i32,
+        border: i32,
+        format: u32,
+        ty: u32,
+        pixels: PixelUnpackData<'_>,
+    ) {
+        // GL ES 2.0 uses the same unsized RGB(A) enum for both formats.
+        // The supplied pixel type still distinguishes RGB565 from RGBA8888.
+        let internal = if self.version().is_embedded && !self.gl30() {
+            format as i32
+        } else {
+            internal_format
+        };
+        unsafe {
+            self.gl.tex_image_2d(target, level, internal, width, height, border, format, ty, pixels)
+        };
+        self.after("glTexImage2D", Call::Other);
     }
 
     pub(super) unsafe fn bind_framebuffer(&self, target: u32, framebuffer: Option<Framebuffer>) {
@@ -256,9 +275,11 @@ impl Context {
         bind_attrib_location(program: Program, index: u32, name: &str) => "glBindAttribLocation";
         renderbuffer_storage(target: u32, internal_format: u32, width: i32, height: i32) => "glRenderbufferStorage";
         generate_mipmap(target: u32) => "glGenerateMipmap";
-        tex_image_2d(target: u32, level: i32, internal_format: i32, width: i32, height: i32, border: i32, format: u32, ty: u32, pixels: PixelUnpackData<'_>) => "glTexImage2D";
         get_uniform_f32(program: Program, location: &UniformLocation, v: &mut [f32]) => "glGetUniformfv";
         uniform_1_i32(location: Option<&UniformLocation>, x: i32) => "glUniform1i";
+        uniform_2_i32(location: Option<&UniformLocation>, x: i32, y: i32) => "glUniform2i";
+        uniform_3_i32(location: Option<&UniformLocation>, x: i32, y: i32, z: i32) => "glUniform3i";
+        uniform_4_i32(location: Option<&UniformLocation>, x: i32, y: i32, z: i32, w: i32) => "glUniform4i";
         uniform_1_f32(location: Option<&UniformLocation>, x: f32) => "glUniform1f";
         uniform_2_f32(location: Option<&UniformLocation>, x: f32, y: f32) => "glUniform2f";
         uniform_3_f32(location: Option<&UniformLocation>, x: f32, y: f32, z: f32) => "glUniform3f";
@@ -291,57 +312,56 @@ impl Context {
     }
 }
 
-/// Arc Shader.preprocess chooses precision only for fragment shaders.
-/// All native passes reach this boundary with desktop-core input/output names.
-fn gles_source(source: &str) -> String {
-    if source.contains("out vec4 out_color;") {
-        let precision = if source.contains("#define HIGHP") && !source.contains("//#define HIGHP") {
-            "highp"
-        } else {
-            "mediump"
-        };
-        source
-            .replacen(
-                "#version 330 core",
-                &format!("#version 300 es\nprecision {precision} float;\nprecision mediump int;"),
-                1,
-            )
-            .replacen("out vec4 out_color;", "out lowp vec4 out_color;", 1)
-    } else {
-        source.replacen("#version 330 core", "#version 300 es", 1)
-    }
-}
-
-/// The renderer uses canonical locations for its vertex attributes. Before
-/// GLSL 330 these locations are bound at link time instead of in the shader.
-fn desktop_source(source: &str, version: &Version, gl30: bool) -> String {
-    let glsl = match (gl30, version.major, version.minor) {
-        (true, 3, 2) => "#version 150",
-        (true, _, _) => "#version 130",
-        (false, 2, 0) => "#version 110",
-        (false, _, _) => "#version 120",
+/// Arc shaders and mod overrides start with ES 2.0 syntax. Only GL30 changes
+/// the input/output names and texture calls. Attribute slots are bound at link.
+fn preprocess_shader(source: &str, fragment: bool, version: &Version, gl30: bool) -> String {
+    let embedded = version.is_embedded;
+    let glsl = match (embedded, gl30, version.major, version.minor) {
+        (true, false, _, _) => "100",
+        (true, true, _, _) => "300 es",
+        (false, false, 2, 0) => "110",
+        (false, false, _, _) => "120",
+        (false, true, 3, 0 | 1) => "130",
+        (false, true, 3, 2) => "150",
+        (false, true, _, _) => "330 core",
     };
-    let mut source = source.replace("#version 330 core", glsl);
-    for location in 0..=3 {
-        source = source.replace(&format!("layout(location={location}) "), "");
+    let mut result = format!("#version {glsl}\n");
+    let mut source = if embedded {
+        source.to_owned()
+    } else {
+        source.replace("lowp ", "").replace("mediump ", "").replace("highp ", "")
+    };
+    if embedded && fragment {
+        let highp = source.contains("#define HIGHP") && !source.contains("//#define HIGHP");
+        // ES 2.0 devices may lack high precision in the fragment stage.
+        if !gl30 && (highp || source.contains("highp ")) {
+            result.push_str(
+                "#ifdef GL_FRAGMENT_PRECISION_HIGH\n#define ARC_HIGHP highp\n#else\n#define ARC_HIGHP mediump\n#endif\n",
+            );
+            source = source.replace("highp ", "ARC_HIGHP ");
+        }
+        let precision = match (highp, gl30) {
+            (false, _) => "mediump",
+            (true, true) => "highp",
+            (true, false) => "ARC_HIGHP",
+        };
+        result.push_str(&format!("precision {precision} float;\nprecision mediump int;\n"));
     }
     if gl30 {
-        return source;
+        if fragment {
+            result.push_str(if embedded {
+                "out lowp vec4 out_color;\n"
+            } else {
+                "out vec4 out_color;\n"
+            });
+        }
+        source = source
+            .replace("attribute ", "in ")
+            .replace("varying ", if fragment { "in " } else { "out " })
+            .replace("texture2D(", "texture(")
+            .replace("textureCube(", "texture(")
+            .replace("gl_FragColor", "out_color");
     }
-
-    // The GL20 API does not have user-defined fragment outputs or a
-    // polymorphic texture() function. The skybox uses a cube sampler.
-    let fragment = source.contains("out vec4 out_color;");
-    let input = if fragment { "varying" } else { "attribute" };
-    for ty in ["vec", "float", "mat"] {
-        source = source.replace(&format!("in {ty}"), &format!("{input} {ty}"));
-    }
-    if fragment {
-        source.replace("out vec4 out_color;", "")
-            .replace("out_color", "gl_FragColor")
-            .replace("texture(u_cubemap,", "textureCube(u_cubemap,")
-            .replace("texture(", "texture2D(")
-    } else {
-        source.replace("out ", "varying ")
-    }
+    result.push_str(&source);
+    result
 }

@@ -108,10 +108,11 @@ impl Floor {
     }
     /// Floor.load uses the current atlas scale to split both tiled sprites
     /// and edge sheets. The last variant sets the common grid dimensions.
-    pub fn load(&mut self, block: &mut Block, regions: &impl RegionSource, tile_size_pixels: i32) {
+    pub fn load(&mut self, block: &mut Block, regions: &dyn RegionSource, tile_size_pixels: i32) {
         if self.autotile {
             block.variants = 0;
         }
+        block.load_variants(regions);
         self.tile_size_pixels = tile_size_pixels;
         if self.tiling_variants > 0 {
             let last = regions.region(&format!("{}-tile{}", block.name, self.tiling_variants));

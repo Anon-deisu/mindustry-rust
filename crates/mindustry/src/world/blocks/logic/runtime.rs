@@ -2,6 +2,7 @@
 // Source: core/src/mindustry/world/blocks/logic/MemoryBlock.java
 // Source: core/src/mindustry/world/blocks/logic/MessageBlock.java
 // Source: core/src/mindustry/world/blocks/logic/LogicDisplay.java
+// Source: core/src/mindustry/world/blocks/logic/CanvasBlock.java
 // Source: core/src/mindustry/world/blocks/ConstructBlock.java
 // Source: core/src/mindustry/world/blocks/campaign/LaunchPad.java
 // Source: core/src/mindustry/world/blocks/payloads/BlockProducer.java
@@ -81,8 +82,9 @@ pub struct LogicRuntime {
     pub displays: Vec<EntityId>,
     /// Client presentation state written by privileged cutscene instructions.
     pub cutscene: LogicCutsceneState,
-    /// Last logic music request, consumed by the desktop audio update.
-    pub music_requests: Vec<(String, bool)>,
+    /// LExecutor.PlayMusicI, GlobalVars.update and NetClient.playMusic all
+    /// address the same Control.sound. Headless has no client controller.
+    pub audio: Option<std::rc::Rc<crate::audio::ClientAudio>>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct LogicCutsceneState {
@@ -155,7 +157,7 @@ impl Default for LogicRuntime {
             payload_weather: Default::default(),
             displays: Vec::new(),
             cutscene: LogicCutsceneState::default(),
-            music_requests: Vec::new(),
+            audio: None,
         }
     }
 }
@@ -169,6 +171,13 @@ impl LogicRuntime {
         services: &crate::core::runtime_context::RuntimeServices<'_>,
     ) {
         self.net_client = services.net.client();
+        if let Some(client) = &self.audio {
+            let control = client.control.borrow();
+            let device = client.device.borrow();
+            self.client_control.music_playing = control.is_playing(&*device);
+            self.client_control.current_music = control.current()
+                .and_then(|music| device.logic_music_name(&state.data, music));
+        }
         self.globals.update(
             state,
             width,
@@ -233,6 +242,7 @@ impl LogicRuntime {
         let name = match object {
             LogicObject::String(text) => return text.to_vec(),
             LogicObject::Block(reference) => world.resolve_block(reference).name.as_str(),
+            LogicObject::Resource(reference) => LogicObject::resource_name(world, reference),
             LogicObject::Access(access) => access.name(),
             LogicObject::Team(id) => &Team::all()[*id as usize].name,
             LogicObject::Building(reference) => {
@@ -285,30 +295,30 @@ impl LogicRuntime {
             _ => None,
         }
     }
-    /// Moves the exact subclass state with the building payload. Display
-    /// membership is detached just as LogicDisplayBuild.remove(), not serialized.
-    pub fn take_payload_state(&mut self, id: EntityId) -> Option<LogicState> {
-        let mut state = self.states.remove(&id)?;
-        if let Some(display) = state.display_mut().filter(|display| display.index != -1) {
-            let last = self.displays.pop().unwrap();
-            if (display.index as usize) < self.displays.len() {
-                self.displays[display.index as usize] = last;
-                self.states
-                    .get_mut(&last)
-                    .unwrap()
-                    .display_mut()
-                    .unwrap()
-                    .index = display.index;
+    /// LogicDisplayBuild.remove and CanvasBuild.remove run even when the
+    /// generated super.remove returned early. The Tile still owns its state.
+    pub(crate) fn remove_render_state(&mut self, id: EntityId) {
+        let index = match self.states.get_mut(&id) {
+            Some(LogicState::Canvas(canvas)) => return canvas.remove(),
+            Some(LogicState::Display(display)) => display.index,
+            Some(LogicState::TileableDisplay(display)) => display.index,
+            _ => return,
+        };
+        if index != -1 {
+            self.displays.swap_remove(index as usize);
+            if let Some(last) = self.displays.get(index as usize) {
+                let moved = self.states.get_mut(last).unwrap().display_mut().unwrap();
+                moved.index = index;
             }
-            display.index = -1;
         }
-        match &mut state {
-            LogicState::Display(display) => display.remove_buffer(),
-            LogicState::Canvas(canvas) => canvas.remove(),
-            LogicState::TileableDisplay(display) => display.remove(),
-            _ => {}
-        }
-        Some(state)
+        let display = self.states.get_mut(&id).unwrap().display_mut().unwrap();
+        display.index = -1;
+        display.remove_buffer();
+    }
+    /// Pickup transfers the same subclass object after its virtual remove.
+    pub fn take_payload_state(&mut self, id: EntityId) -> Option<LogicState> {
+        self.remove_render_state(id);
+        self.states.remove(&id)
     }
     pub fn restore_payload_state(
         &mut self,
@@ -327,6 +337,7 @@ impl LogicRuntime {
         block: &Block,
         input: &mut crate::io::data::Reads<R>,
         revision: i8,
+        content: &crate::io::type_io::ObjectContent<'_>,
         resolve: &impl Fn(crate::io::type_io::WireObject) -> std::io::Result<crate::io::type_io::Object>,
     ) -> std::io::Result<bool> {
         if block.subclass.as_deref() == Some("SwitchBlock") {
@@ -340,13 +351,14 @@ impl LogicRuntime {
             return Ok(false);
         }
         if !self.states.contains_key(&building.id) {
-            self.created(&building.object_ref(), &building.block, block.privileged);
+            self.construct_for_building(building, block.privileged);
         }
         self.states.get_mut(&building.id).unwrap().read_saved(
             &self.definitions[&block.reference().object_id()].borrow(),
             block,
             input,
             revision as u8,
+            content,
             resolve,
         )?;
         Ok(true)
@@ -471,7 +483,7 @@ impl LogicRuntime {
         let LogicState::Processor(processor) = self.states.get_mut(&id).unwrap() else {
             unreachable!()
         };
-        processor.tag = Some(tag.to_owned());
+        processor.tag = Some(tag.encode_utf16().collect());
     }
     pub fn set_logic_font(
         &mut self,
@@ -494,6 +506,8 @@ impl LogicRuntime {
     pub fn register_blocks(
         &mut self,
         blocks: &BlockStore,
+        items: &[crate::type_::Item],
+        liquids: &[crate::type_::Liquid],
         registry: &ContentRegistry,
         units: Option<&UnitWorld>,
     ) {
@@ -518,7 +532,7 @@ impl LogicRuntime {
             }
         }
         self.globals
-            .register_content(registry, blocks, |kind, id| match kind {
+            .register_content(registry, blocks, items, liquids, |kind, id| match kind {
                 ContentType::Unit => units.is_none_or(|units| !units.unit_type(id).internal),
                 ContentType::Block => blocks[id as usize].legacy.is_none(),
                 _ => true,
@@ -528,6 +542,12 @@ impl LogicRuntime {
     pub fn created(&mut self, reference: &BuildingRef, block: &ContentRef, privileged: bool) {
         self.construct(reference, block, privileged);
         self.added(reference.current_id());
+    }
+    fn construct_for_building(&mut self, building: &crate::world::Building, privileged: bool) {
+        self.construct(&building.reference, &building.block, privileged);
+        if building.added {
+            self.added(building.id);
+        }
     }
     /// Constructor only; Tile.init must not reconstruct a carried building.
     pub fn construct(&mut self, reference: &BuildingRef, block: &ContentRef, privileged: bool) {
@@ -595,11 +615,7 @@ impl LogicRuntime {
             if self.definitions.contains_key(&base.block.object_id())
                 && !self.states.contains_key(&base.id)
             {
-                self.created(
-                    &base.object_ref(),
-                    &base.block,
-                    world.resolve_block(&base.block).privileged,
-                );
+                self.construct_for_building(base, world.resolve_block(&base.block).privileged);
             }
         }
         let removed: Vec<_> = self
@@ -647,7 +663,7 @@ impl LogicRuntime {
     ) -> Result<(), LogicExecutionError> {
         self.delta = delta;
         if !world.buildings.contains_key(&id) {
-            self.states.remove(&id);
+            let _ = self.take_payload_state(id);
             return Ok(());
         }
         match self.states.get_mut(&id) {
@@ -1011,9 +1027,9 @@ impl<'a> LogicLocale<'a> {
             .map(|source| source.bundle)
             .or(services.script_bundle);
         let configured = services.settings.get_string_or("locale", "default");
-        let language = bundle.map_or("en", |bundle| bundle.locale().split('_').next().unwrap());
+        let default_locale = bundle.map_or("en", crate::ui::Bundle::default_locale);
         Self {
-            locale: crate::type_::MapLocales::current_locale(configured, language),
+            locale: crate::type_::MapLocales::current_locale(configured, default_locale),
             bundle,
             mobile: globals.vars["@clientMobile"].borrow().bool(),
         }
@@ -1061,8 +1077,8 @@ pub(crate) fn update_marker_text(
     }
 }
 
-pub(crate) fn marker_texture(object: Option<&LogicObject>) -> TextureReference {
-    use crate::ctype::{ContentKey, ContentValue};
+pub(crate) fn marker_texture(object: Option<&LogicObject>, world: &World) -> TextureReference {
+    use crate::ctype::ContentValue;
     match object {
         Some(LogicObject::String(value)) => {
             TextureReference::String(String::from_utf16_lossy(value))
@@ -1071,12 +1087,9 @@ pub(crate) fn marker_texture(object: Option<&LogicObject>) -> TextureReference {
             TextureReference::Content(ContentValue::Block(reference.clone()))
         }
         Some(LogicObject::Building(reference)) => TextureReference::Building(reference.clone()),
-        Some(LogicObject::Content { kind, id }) => {
-            TextureReference::Content(ContentValue::Other(ContentKey {
-                content_type: ContentType::ALL[*kind as usize],
-                id: *id,
-            }))
-        }
+        Some(object @ (LogicObject::Resource(_) | LogicObject::Content { .. })) =>
+            object.current_content_key(world)
+                .map_or(TextureReference::None, |key| TextureReference::Content(ContentValue::Other(key))),
         _ => TextureReference::None,
     }
 }
@@ -1272,40 +1285,15 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         let reference = self
             .units
             .spawn_ref(id, team, x, y, rotation, &mut context)?;
-        let show_effect = effect.borrow().bool();
-        if show_effect {
-            self.units.apply_status_ref(
-                context.world,
+        if effect.borrow().bool() {
+            crate::ai::WaveSpawner::spawn_effect(
+                self.units,
                 self.combat,
-                context.frame,
                 &reference,
-                crate::content::StatusEffects::UNMOVING,
-                30.0,
-                None,
+                &mut context,
             )?;
-            self.units.apply_status_ref(
-                context.world,
-                self.combat,
-                context.frame,
-                &reference,
-                crate::content::StatusEffects::INVINCIBLE,
-                60.0,
-                None,
-            )?;
-        }
-        let definition = self.units.unit_type_ref(id);
-        self.units
-            .with_unit_ref_mut(context.world, &reference, |unit, world| {
-                unit.unloaded(&definition, &mut world.rng);
-            });
-        let mut event = crate::game::event_type::UnitSpawnEvent {
-            unit: reference.clone(),
-        };
-        context
-            .frame
-            .fire_event(context.world, self.units, &mut event, None, None)?;
-        if show_effect {
-            crate::ai::WaveSpawner::call_spawn_effect(self.units, &reference, &mut context)?;
+        } else {
+            crate::ai::WaveSpawner::fire_unit_spawn(self.units, &reference, &mut context)?;
         }
         Ok(Some(LogicObject::Unit(reference)))
     }
@@ -1336,8 +1324,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             return Ok(());
         }
         let enabled = state.borrow().bool();
-        if let Some(instance_id) = self.weather.instance(id).map(|instance| instance.id) {
-            let instance = self.weather.states.get_mut(&instance_id).unwrap();
+        if let Some(instance) = self.weather.instance_mut(id) {
             if enabled || instance.life > WeatherState::FADE_TIME {
                 instance.life = WeatherState::FADE_TIME;
             }
@@ -1432,7 +1419,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
     ) -> Result<(), LogicExecutionError> {
         use crate::world::blocks::defense::turrets::TurretDefinition;
         let from = from.borrow().obj().cloned();
-        let weapon = index.borrow().obj().cloned();
+        let weapon = index.borrow().obj().and_then(|object| object.current_content_key(self.world));
         let weapon_index = index.borrow().numi();
         let bullet_type = match from {
             Some(LogicObject::Content { kind, id }) if kind == ContentType::Unit as u8 => self
@@ -1448,18 +1435,15 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 .blocks
                 .get(&block.object_id())
                 .and_then(|definition| match &*definition.borrow() {
-                    TurretDefinition::Item(turret) => match &weapon {
-                        Some(LogicObject::Content { kind: 0, id }) => turret.bullet(*id),
-                        _ => None,
-                    },
-                    TurretDefinition::Liquid(turret) => match &weapon {
-                        Some(LogicObject::Content { kind: 4, id }) => turret.bullet(*id),
-                        _ => None,
-                    },
-                    TurretDefinition::ContinuousLiquid(turret) => match &weapon {
-                        Some(LogicObject::Content { kind: 4, id }) => turret.bullet(*id),
-                        _ => None,
-                    },
+                    TurretDefinition::Item(turret) => weapon
+                        .filter(|key| key.content_type == ContentType::Item)
+                        .and_then(|key| turret.bullet(key.id)),
+                    TurretDefinition::Liquid(turret) => weapon
+                        .filter(|key| key.content_type == ContentType::Liquid)
+                        .and_then(|key| turret.bullet(key.id)),
+                    TurretDefinition::ContinuousLiquid(turret) => weapon
+                        .filter(|key| key.content_type == ContentType::Liquid)
+                        .and_then(|key| turret.bullet(key.id)),
                     TurretDefinition::Power(turret) => Some(turret.shoot_type),
                     TurretDefinition::Continuous(turret) => Some(turret.shoot_type),
                     TurretDefinition::Laser(turret) => Some(turret.power.shoot_type),
@@ -1847,12 +1831,13 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 }
                 _ => {}
             }
-        } else if let LogicObject::Content { kind, id } = property {
+        } else if let Some(key) = property.current_content_key(self.world) {
             // SetPropI passes value.num() for unlockables, even for object values.
             let number = value.num();
+            let id = &key.id;
             match target {
                 LogicObject::Unit(reference) => {
-                    if *kind == crate::ctype::ContentType::Status as u8 {
+                    if key.content_type == ContentType::Status {
                         self.units.set_duration_ref(
                             self.world,
                             self.combat,
@@ -1861,7 +1846,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                             *id,
                             number as f32 * 60.0,
                         )?;
-                    } else if *kind == crate::ctype::ContentType::Item as u8 {
+                    } else if key.content_type == ContentType::Item {
                         let type_id = self.units.resolve_ref(self.world, reference, None).type_id;
                         let item_capacity = self.units.unit_type(type_id).item_capacity;
                         let unit = self.units.resolve_ref_mut(self.world, reference, None);
@@ -1877,8 +1862,8 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                         .clone();
                     let block = self.world.resolve_block(&block_ref);
                     let liquid_capacity = block.liquid_capacity;
-                    match *kind {
-                        value if value == crate::ctype::ContentType::Item as u8 => {
+                    match key.content_type {
+                        ContentType::Item => {
                             use crate::world::blocks::distribution::state_refs;
                             let Some(items) = self
                                 .world
@@ -1947,7 +1932,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                                 );
                             }
                         }
-                        value if value == crate::ctype::ContentType::Liquid as u8 => {
+                        ContentType::Liquid => {
                             let building =
                                 self.world.resolve_building_ref(self.units, reference, None);
                             let Some(liquids) = &building.liquids else {
@@ -1990,12 +1975,14 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         Ok(())
     }
     fn play_music(&mut self, name: &LVar, interrupt: bool) {
-        if !self.frame.services.headless {
+        if let Some(client) = &self.runtime.audio {
             let name = match name.obj() {
                 Some(object) => String::from_utf16_lossy(&self.name(object)),
                 _ => "null".to_owned(),
             };
-            self.runtime.music_requests.push((name, interrupt));
+            client.play_music_named(
+                &name, interrupt, self.frame.state, self.frame.services.settings.get_int("musicvol"),
+            );
         }
     }
     fn set_rule(
@@ -2214,7 +2201,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 holder.value = if flush {
                     TextureReference::String(String::from_utf16_lossy(text_buffer))
                 } else {
-                    marker_texture(p2.borrow().obj())
+                    marker_texture(p2.borrow().obj(), self.world)
                 };
             }
             if flush {
@@ -2804,8 +2791,11 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             let value = match params[0].obj() {
                 None => Object::Null,
                 Some(LogicObject::Block(block)) => Object::Block(block.clone()),
-                Some(LogicObject::Content { kind, id }) => {
-                    Object::Content(ContentType::ALL[*kind as usize], *id)
+                Some(object @ (LogicObject::Resource(_) | LogicObject::Content { .. })) => {
+                    let Some(key) = object.current_content_key(self.world) else {
+                        return Ok(());
+                    };
+                    Object::Content(key.content_type, key.id)
                 }
                 Some(LogicObject::Building(build)) => Object::Building(build.clone()),
                 Some(LogicObject::Unit(unit)) => Object::Unit(unit.clone()),
@@ -3141,6 +3131,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         let key = object.unlockable_key()?;
         let name = match object {
             LogicObject::Block(reference) => &self.world.resolve_block(reference).name,
+            LogicObject::Resource(reference) => LogicObject::resource_name(self.world, reference),
             _ => self.frame.services.registry.name(key.content_type, key.id)?,
         };
         // Fonts.getUnicode uses the loaded icon table on both client and
@@ -3169,14 +3160,17 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
             }
             LogicObject::Block(reference) => {
                 let block = self.world.resolve_block(reference);
-                if let LogicObject::Content { kind: 0, id } = property {
+                if let LogicObject::Resource(reference) = property
+                    && reference.key().content_type == ContentType::Item
+                {
                     let amount = if self.frame.state.rules.infinite_resources {
                         0
                     } else {
+                        let item = property.current_item(self.world);
                         block
                             .requirements
                             .iter()
-                            .find(|stack| stack.item == *id)
+                            .find(|stack| Some(stack.item) == item)
                             .map_or(0, |stack| {
                                 crate::arc::math::Mathf::round(
                                     stack.amount as f32
@@ -3226,25 +3220,22 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     LogicObject::Access(access) => {
                         output.setnum(sense_bullet(bullet, *access, &self.combat.bullet_types))
                     }
-                    LogicObject::Block(_) | LogicObject::Content { .. } => output.setnum(0.0),
+                    LogicObject::Block(_) | LogicObject::Resource(_) | LogicObject::Content { .. } => output.setnum(0.0),
                     _ => output.setobj(None),
                 }
             }
             LogicObject::Team(id) => {
                 sense_content(&Team::all()[*id as usize], property, output, self.globals)
             }
-            LogicObject::Content { kind: 0, id } => sense_content(
-                &self.world.items[*id as usize],
-                property,
-                output,
-                self.globals,
-            ),
-            LogicObject::Content { kind: 4, id } => sense_content(
-                &self.world.liquids[*id as usize],
-                property,
-                output,
-                self.globals,
-            ),
+            LogicObject::Resource(reference) => match reference.key().content_type {
+                ContentType::Item => sense_content(
+                    self.world.resolve_item(reference), property, output, self.globals,
+                ),
+                ContentType::Liquid => sense_content(
+                    self.world.resolve_liquid(reference), property, output, self.globals,
+                ),
+                _ => unreachable!(),
+            },
             LogicObject::Content { kind: 6, id } => {
                 sense_content(self.units.unit_type(*id), property, output, self.globals)
             }
@@ -3510,7 +3501,7 @@ impl WorldLogicHost<'_, '_, '_> {
             None => turret_state.and_then(TurretRuntime::get_payloads_state),
         };
         if let Some(state) = payload_state
-            && matches!(property, LogicObject::Block(_) | LogicObject::Content { .. })
+            && matches!(property, LogicObject::Block(_) | LogicObject::Resource(_) | LogicObject::Content { .. })
         {
             // A deconstructor senses its active payload exclusively. Other payload
             // blocks also consult Building.sense when the carried type differs.
@@ -3535,18 +3526,18 @@ impl WorldLogicHost<'_, '_, '_> {
             }));
             return;
         }
-        if let LogicObject::Content { kind, id } = property {
-            output.setnum(match kind {
-                0 => base
+        if let Some(key) = property.current_content_key(self.world) {
+            output.setnum(match key.content_type {
+                ContentType::Item => base
                     .items
                     .as_ref()
-                    .map_or(f64::NAN, |items| items.get(*id) as f64),
-                4 => base
+                    .map_or(f64::NAN, |items| items.get(key.id) as f64),
+                ContentType::Liquid => base
                     .liquids
                     .as_ref()
-                    .map_or(f64::NAN, |liquids| liquids.get(*id) as f64),
-                6 => payload_sequence.map_or(f64::NAN, |payloads| {
-                    payloads.get(&PayloadContent::Unit(*id)) as f64
+                    .map_or(f64::NAN, |liquids| liquids.get(key.id) as f64),
+                ContentType::Unit => payload_sequence.map_or(f64::NAN, |payloads| {
+                    payloads.get(&PayloadContent::Unit(key.id)) as f64
                 }),
                 _ => f64::NAN,
             });
@@ -3752,7 +3743,7 @@ impl WorldLogicHost<'_, '_, '_> {
                     return;
                 }
                 LAccess::CurrentAmmoType => {
-                    output.setobj(TurretRuntime::ammo_content_state(&definition, base, turret));
+                    output.setobj(TurretRuntime::ammo_content_state(self.world, &definition, base, turret));
                     return;
                 }
                 _ => {}
@@ -3765,28 +3756,21 @@ impl WorldLogicHost<'_, '_, '_> {
             }
             LAccess::FirstItem => {
                 let item = first_item(logistics_state, production_state, base.items.as_ref());
-                output.setobj(item.map(|id| LogicObject::Content {
-                    kind: ContentType::Item as u8,
-                    id,
-                }));
+                output.setobj(item.map(|id| LogicObject::Resource(self.world.items[id as usize].reference())));
                 return;
             }
             LAccess::Config => {
                 use crate::world::blocks::units::CargoState;
-                let item = |id| LogicObject::Content {
-                    kind: ContentType::Item as u8,
-                    id,
-                };
+                let item = |id: ContentId| LogicObject::Resource(self.world.items[id as usize].reference());
                 let content = |content: &PayloadContent| match content {
                     PayloadContent::Block(block) => LogicObject::Block(block.clone()),
                     PayloadContent::Unit(id) => LogicObject::Content {
                         kind: ContentType::Unit as u8,
                         id: *id,
                     },
-                    PayloadContent::Other(key) => LogicObject::Content {
-                        kind: key.content_type as u8,
-                        id: key.id,
-                    },
+                    PayloadContent::Other(key) => LogicObject::from_content(
+                        key.content_type, key.id, &self.world.items, &self.world.liquids,
+                    ),
                 };
                 let value = match payload_state {
                     Some(PayloadState::Router(router)) => router.sorted.as_ref().map(content),
@@ -3804,10 +3788,7 @@ impl WorldLogicHost<'_, '_, '_> {
                     _ => match logistics_state {
                         Some(LogisticsState::ItemSource(state)) => state.output_item.map(item),
                         Some(LogisticsState::LiquidSource(state)) => {
-                            state.source.map(|id| LogicObject::Content {
-                                kind: ContentType::Liquid as u8,
-                                id,
-                            })
+                            state.source.map(|id| LogicObject::Resource(self.world.liquids[id as usize].reference()))
                         }
                         Some(LogisticsState::Sorter(state)) => state.sort_item.map(item),
                         Some(LogisticsState::DuctRouter(state)) => state.sort_item.map(item),
@@ -4008,6 +3989,10 @@ fn sense_content(
     globals: &GlobalVars,
 ) {
     match property {
+        LogicObject::Resource(reference) => {
+            output.setnum(content.sense_content(reference.key().content_type as u8, reference.id()));
+            return;
+        }
         LogicObject::Content { kind, id } => {
             output.setnum(content.sense_content(*kind, *id));
             return;
@@ -4056,11 +4041,16 @@ mod tests {
         let mut registry = ContentRegistry::new();
         registry.register(ContentType::Item, "copper").unwrap();
         let mut logic = Logic::new(World::new(blocks, 1, 0), Vec::new(), 0);
+        logic.world.items.push(crate::type_::Item::new(
+            0, "copper", crate::arc::graphics::Color::WHITE,
+        ));
         logic
             .world
             .processors
             .globals
-            .register_content(&registry, &logic.world.blocks, |_, _| true);
+            .register_content(
+                &registry, &logic.world.blocks, &logic.world.items, &logic.world.liquids, |_, _| true,
+            );
         let mut settings = Settings::new();
         let mut services = RuntimeServices {
             announcements: None,

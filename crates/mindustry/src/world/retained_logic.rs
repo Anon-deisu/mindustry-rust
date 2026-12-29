@@ -115,6 +115,7 @@ pub(crate) fn scan_object(graph: &mut Graph, owner: Node, object: &LogicObject) 
         // The remaining scalar/value objects contain no retained entity handle.
         LogicObject::String(_)
         | LogicObject::Team(_)
+        | LogicObject::Resource(_)
         | LogicObject::Content { .. }
         | LogicObject::Access(_)
         | LogicObject::Boolean(_)

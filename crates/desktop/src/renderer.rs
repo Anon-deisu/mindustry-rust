@@ -17,6 +17,9 @@
 //! Native OpenGL submission backend for the ported Arc draw command stream.
 #[path = "background_gpu.rs"]
 mod background_gpu;
+#[path = "client_atlas.rs"]
+mod client_atlas;
+pub(crate) use client_atlas::ClientAtlas;
 #[path = "darkness_gpu.rs"]
 mod darkness_gpu;
 #[path = "effect_assets.rs"]
@@ -52,6 +55,8 @@ mod schematic_gpu;
 pub(crate) mod sprite_batch_gpu;
 #[path = "surface_gpu.rs"]
 mod surface_gpu;
+#[path = "cache_shader_gpu.rs"]
+pub(crate) mod cache_shader_gpu;
 #[path = "weather_gpu.rs"]
 mod weather_gpu;
 use self::sprite_batch_gpu::Vertex;
@@ -177,8 +182,7 @@ pub struct Renderer {
     transform_cache: Option<Mat>,
     white: Texture,
     textures: HashMap<PathBuf, Texture>,
-    regions: HashMap<String, Region>,
-    error_region: Option<(String, Region)>,
+    regions: std::rc::Rc<ClientAtlas>,
     source_images: HashMap<String, mindustry::graphics::unit_icons::RgbaImage>,
     // Packed page gutters and hidden layers are not represented by the
     // per-region CPU crops. Preserve the source of these managed textures.
@@ -186,8 +190,6 @@ pub struct Renderer {
     managed_pages: HashMap<PathBuf, mindustry::graphics::unit_icons::RgbaImage>,
     packed_atlas: bool,
     base_generated: bool,
-    atlas_order: Vec<String>,
-    mod_region_scales: HashMap<String, f32>,
     patch_regions: HashMap<String, Vec<PatchRegionState>>,
     patch_atlases: HashMap<u64, PatchAtlasState>,
     stream_textures: HashMap<usize, HashMap<String, PathBuf>>,
@@ -229,9 +231,7 @@ pub struct Renderer {
 /// Borrowed view of the one atlas; no texture or region registry is copied.
 pub struct RuntimeRegionView<'a> {
     pub content_icons: &'a mindustry::ui::fonts::ContentIcons,
-    scales: &'a HashMap<String, f32>,
-    regions: &'a HashMap<String, Region>,
-    error_region: &'a Option<(String, Region)>,
+    regions: &'a ClientAtlas,
 }
 
 /// MapObjectives.lookupRegion uses the same resident assets for every channel.
@@ -278,35 +278,16 @@ fn floor_region(
 
 impl RegionSource for RuntimeRegionView<'_> {
     fn floor_region(&self, name: &str) -> (TextureRegion, [f32; 4]) {
-        floor_region(self, self.regions, name)
+        self.regions.floor_region(name)
     }
     fn region(&self, name: &str) -> TextureRegion {
-        let (name, region) = match self.regions.get(name) {
-            Some(region) => (name, region),
-            None => {
-                let (name, region) = self
-                    .error_region
-                    .as_ref()
-                    .expect("Atlas has an error region");
-                (name.as_str(), region)
-            }
-        };
-        {
-            let mut out =
-                TextureRegion::with_identity(name, region.width, region.height, region.identity);
-            if let Some(scale) = self.scales.get(name) {
-                out.scale *= *scale;
-            }
-            out
-        }
+        self.regions.region(name)
     }
     fn has_region(&self, name: &str) -> bool {
-        self.regions.contains_key(name)
+        self.regions.has_region(name)
     }
     fn is_found(&self, region: &TextureRegion) -> bool {
-        self.error_region
-            .as_ref()
-            .is_none_or(|(_, error)| region.identity != error.identity)
+        self.regions.is_found(region)
     }
 }
 
@@ -366,7 +347,7 @@ impl Renderer {
         }
         let mut scale =
             TextureRegion::with_identity(name, region.width, region.height, region.identity).scale;
-        if let Some(multiplier) = self.mod_region_scales.get(name) {
+        if let Some(multiplier) = self.regions.scales.borrow().get(name) {
             scale *= *multiplier;
         }
         let observation = format!(
@@ -409,9 +390,7 @@ impl Renderer {
         (
             RuntimeRegionView {
                 content_icons: self.fonts.content_icons(),
-                scales: &self.mod_region_scales,
                 regions: &self.regions,
-                error_region: &self.error_region,
             },
             &mut self.minimap,
         )
@@ -430,7 +409,7 @@ impl Renderer {
         use mindustry::game::objective_markers::QuadRegion;
         match binding {
             TextureBinding::Atlas(name) => {
-                let region = &self.regions[name];
+                let region = self.regions.get(name).unwrap();
                 QuadRegion {
                     uv: region.uv,
                     repeat: [region.image.ends_with("sprites/clouds.png"); 2],
@@ -515,14 +494,14 @@ impl Renderer {
     /// Fonts.loadContentIcons runs after the generated UI regions are published.
     pub fn load_content_icons(&mut self, assets: &Path) -> Result<(), Box<dyn Error>> {
         let source = std::fs::read_to_string(assets.join("icons/icons.properties"))?;
-        let packed = assets.join("sprites/sprites.aatls").exists();
-        let ui_image = &self.regions["logo"].image;
+        let logo = self.regions.get("logo").unwrap();
+        let ui_image = &logo.image;
         let raw_ui = assets.join("sprites-raw/ui");
         let staged_ui = assets.join("sprites/ui");
         let icons = mindustry::ui::fonts::ContentIcons::load_rendered(&source, |name| {
             let region = RegionSource::region(self, name);
-            let native = &self.regions[&region.name];
-            let on_ui_page = if packed || native.image.to_string_lossy().starts_with("mod-atlas:") {
+            let native = self.regions.get(&region.name).unwrap();
+            let on_ui_page = if self.packed_atlas || native.image.to_string_lossy().starts_with("mod-atlas:") {
                 &native.image == ui_image
             } else {
                 // Generators writes these exact content families to ../ui/.
@@ -546,25 +525,21 @@ impl Renderer {
         self.fonts.set_content_icons(icons);
         Ok(())
     }
-    pub fn new(
+    pub(super) fn new(
         gl: std::rc::Rc<glow::Context>,
         assets: &Path,
         files: &mindustry::core::FileTree,
+        regions: std::rc::Rc<ClientAtlas>,
     ) -> Result<Self, Box<dyn Error>> {
         nv_gpu_info::log_startup(&gl);
         let fonts = Fonts::load(assets)?;
         let schematics = schematic_gpu::SchematicGpu::new(&gl, 64)?;
-        let (regions, atlas_order) = load_regions(assets)?;
-        let error_region = regions
-            .get("error")
-            .cloned()
-            .map(|region| ("error".into(), region));
         let darkness = darkness_gpu::DarknessGpu::new(&gl, files)?;
         let fog = crate::fog_gpu::FogGpu::new(&gl, files)?;
         let light = crate::light_gpu::LightGpu::new(&gl, files)?;
         let pixelator = pixelator_gpu::PixelatorGpu::new(&gl, files)?;
         let environment = env_renderers_gpu::EnvironmentGpu::new(&gl, assets, files)?;
-        let surface = surface_gpu::SurfaceGpu::new(&gl, assets, files)?;
+        let surface = surface_gpu::SurfaceGpu::new(&gl, files)?;
         let construction = crate::construct_gpu::ConstructGpu::new(&gl, files)?;
         let planets = crate::planet_gpu::PlanetGpu::new(&gl, assets, files)?;
         let (program, vao, buffer, viewport, transform_uniform, white) = unsafe {
@@ -608,14 +583,11 @@ impl Renderer {
             transform_cache: None,
             white,
             textures: HashMap::new(),
+            packed_atlas: regions.packed,
             regions,
-            error_region,
             source_images: HashMap::new(),
             #[cfg(any(target_os = "android", target_os = "ios"))]
             managed_pages: HashMap::new(),
-            atlas_order,
-            mod_region_scales: HashMap::new(),
-            packed_atlas: assets.join("sprites/sprites.aatls").is_file(),
             base_generated: false,
             patch_regions: HashMap::new(),
             patch_atlases: HashMap::new(),
@@ -800,7 +772,10 @@ impl Renderer {
             mindustry::graphics::Viewport,
         )>,
     ) -> Result<(), Box<dyn Error>> {
-        self.draw_world(list, width, height, None, fog, None, None, None)
+        self.draw_world(
+            list, &mindustry::graphics::cache_layer::CacheLayers::init(),
+            width, height, None, fog, None, None, None,
+        )
     }
 
     pub(crate) fn prepare_world_bloom(
@@ -864,6 +839,7 @@ impl Renderer {
     pub fn draw_world(
         &mut self,
         list: &mut DrawList,
+        layers: &mindustry::graphics::cache_layer::CacheLayers,
         width: u32,
         height: u32,
         masks: Option<(
@@ -938,15 +914,16 @@ impl Renderer {
         let mut pixel_finished = pixel_size.is_none();
         let scene_target = target;
         let surface_extent = extent;
-        let mut surface_layer: Option<surface_gpu::EffectShader> = None;
+        let mut surface_layer: Option<(Option<i32>, surface_gpu::EffectShader)> = None;
         let mut ui_start = None;
         let surface_buffer_extent = [width, height];
         let finish_surface =
             |renderer: &mut Self,
-             active: &mut Option<surface_gpu::EffectShader>| {
-                if let Some(shader) = active.take() {
+             active: &mut Option<(Option<i32>, surface_gpu::EffectShader)>| {
+                if let Some((_, shader)) = active.take() {
                     renderer.surface.blit(
                         &renderer.gl,
+                        layers,
                         shader,
                         scene_target,
                         surface_extent,
@@ -970,7 +947,8 @@ impl Renderer {
         for command in &list.commands {
             let render_z = command.render_sort_z();
             let command_surface = if self.surface_animate {
-                self.surface.shader_for(command.cache_layer, render_z)
+                self.surface.shader_for(layers, command.cache_layer, render_z)
+                    .map(|shader| (command.cache_layer, shader))
             } else {
                 None
             };
@@ -1881,11 +1859,7 @@ impl Renderer {
     /// TextureAtlas.setErrorRegion initializes an unset error object once.
     /// The reference survives replacement of its old name in the atlas map.
     pub fn set_error_region(&mut self, name: &str) -> bool {
-        if self.error_region.is_some() || !self.regions.contains_key(name) {
-            return false;
-        }
-        self.error_region = Some((name.into(), self.regions[name].clone()));
-        true
+        self.regions.set_error_region(name)
     }
     pub fn prepare_units(
         &mut self,
@@ -1912,7 +1886,7 @@ impl Renderer {
     ) -> Result<(), Box<dyn Error>> {
         use mindustry::graphics::unit_icons::{self, RgbaImage};
         let mut images = self.source_images.clone();
-        for (name, region) in &self.regions {
+        for (name, region) in self.regions.entries.borrow().iter() {
             if self.patch_regions.contains_key(name)
                 || region
                     .image
@@ -1991,30 +1965,6 @@ impl Renderer {
     ) -> Result<Vec<mindustry::graphics::block_icons::MissingIconRegion>, Box<dyn Error>> {
         self.prepare_blocks_phase(world, assets, None)
     }
-    /// Client-only Block.load overrides shared by the startup atlas, the Mods
-    /// shadow atlas and DataPatcher's replacement content.
-    pub(crate) fn load_block_regions(
-        world: &mut mindustry::core::World,
-        reference: &mindustry::ctype::ContentRef,
-        regions: &impl RegionSource,
-    ) -> Result<(), String> {
-        Self::load_tile_regions(world, reference, regions);
-        mindustry::world::draw::Drawer::load_for(world, reference, regions)
-    }
-    fn load_tile_regions(
-        world: &mut mindustry::core::World,
-        reference: &mindustry::ctype::ContentRef,
-        regions: &impl RegionSource,
-    ) {
-        use mindustry::world::blocks::distribution::runtime::LogisticsBlock;
-        let block = world.blocks.resolve_mut(reference);
-        world.environment.load(block, regions);
-        if let Some(LogisticsBlock::DuctJunction(duct)) =
-            world.logistics.definition(reference).as_deref()
-        {
-            duct.load(block);
-        }
-    }
     fn prepare_blocks_phase(
         &mut self,
         world: &mut mindustry::core::World,
@@ -2050,7 +2000,7 @@ impl Renderer {
                 })?;
             missing.extend(source_images.missing);
             // Raw autotile sheets are packer inputs, never atlas regions.
-            self.atlas_order
+            self.regions.order.borrow_mut()
                 .retain(|name| !source_images.autotile_sources.contains(name));
             for name in source_images.autotile_sources {
                 self.source_images.remove(&name);
@@ -2169,9 +2119,9 @@ impl Renderer {
                 block.load_icon(self);
                 let reference = block.reference();
                 if base_only || block.has_errored() {
-                    Self::load_tile_regions(world, &reference, self);
+                    mindustry::world::Block::load_tile_regions(world, &reference, self);
                 } else {
-                    Self::load_block_regions(world, &reference, self)?;
+                    mindustry::world::Block::load_block_regions(world, &reference, self)?;
                 }
             }
         }
@@ -2980,44 +2930,22 @@ impl Renderer {
 
 impl RegionSource for Renderer {
     fn floor_region(&self, name: &str) -> (TextureRegion, [f32; 4]) {
-        floor_region(self, &self.regions, name)
+        self.regions.floor_region(name)
     }
     fn region(&self, name: &str) -> TextureRegion {
-        let (name, region) = if let Some(region) = self.regions.get(name) {
-            (name, region)
-        } else {
-            let (name, region) = self
-                .error_region
-                .as_ref()
-                .expect("Atlas has an error region");
-            (name.as_str(), region)
-        };
-        let mut out =
-            TextureRegion::with_identity(name, region.width, region.height, region.identity);
-        if let Some(scale) = self.mod_region_scales.get(name) {
-            out.scale *= *scale;
-        }
-        out
+        self.regions.region(name)
     }
     fn has_region(&self, name: &str) -> bool {
-        self.regions.contains_key(name)
+        self.regions.has_region(name)
     }
     fn is_found(&self, region: &TextureRegion) -> bool {
-        self.error_region
-            .as_ref()
-            .is_none_or(|(_, error)| region.identity != error.identity)
+        self.regions.is_found(region)
     }
 }
 
 impl mindustry::ui::menu_builder::MenuAssetSource for Renderer {
     fn drawable_padding(&self, name: &str) -> [f32; 4] {
-        let region = self.regions.get(name).unwrap_or_else(|| {
-            &self
-                .error_region
-                .as_ref()
-                .expect("Atlas has an error region")
-                .1
-        });
+        let region = self.regions.get(name).unwrap_or_else(|| self.regions.error());
         match region.splits {
             Some(splits) => match region.pads {
                 Some(pads) => std::array::from_fn(|index| {
@@ -3182,12 +3110,15 @@ fn glyph_rect(x: f32, y: f32, width: f32, height: f32, integer: bool) -> [[f32; 
     rect(x, y, width, height)
 }
 
-fn load_regions(assets: &Path) -> Result<(HashMap<String, Region>, Vec<String>), Box<dyn Error>> {
+fn load_regions(
+    assets: &Path,
+    packed: Option<&Path>,
+) -> Result<(HashMap<String, Region>, Vec<String>), Box<dyn Error>> {
     let mut result = HashMap::new();
     let mut order = Vec::new();
-    let packed = assets.join("sprites/sprites.aatls");
-    if packed.exists() {
-        let atlas = TextureAtlas::load(&packed, false)?;
+    if let Some(packed) = packed {
+        let atlas = TextureAtlas::load(packed, false)?;
+        let pages = packed.parent().unwrap();
         for region in &atlas.regions {
             order.push(region.name.clone());
             let page = &atlas.pages[region.page];
@@ -3195,7 +3126,7 @@ fn load_regions(assets: &Path) -> Result<(HashMap<String, Region>, Vec<String>),
                 region.name.clone(),
                 Region {
                     identity: region.identity,
-                    image: assets.join("sprites").join(&page.image),
+                    image: pages.join(&page.image),
                     uv: region.uv(page),
                     width: region.width as f32,
                     height: region.height as f32,

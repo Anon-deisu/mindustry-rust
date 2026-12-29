@@ -175,7 +175,7 @@ impl UnlockableContent {
     pub fn ui_icon_name(&self) -> String {
         format!("{}-{}-ui", self.content_type, self.name)
     }
-    pub fn load_icon(&mut self, atlas: &impl RegionSource) {
+    pub fn load_icon(&mut self, atlas: &(impl RegionSource + ?Sized)) {
         let candidates = self.full_icon_candidates();
         let mut full = atlas.region(&candidates[5]);
         for candidate in candidates[..5].iter().rev() {

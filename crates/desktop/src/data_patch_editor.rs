@@ -62,18 +62,7 @@ impl super::Application {
         &mut self,
         patches: Vec<PatchAsset>,
     ) -> io::Result<PatchReport> {
-        let report =
-            self.with_editor_patch_context(|data, context| data.reload_patches(patches, context))?;
-        let added = self
-            .logic
-            .state
-            .data
-            .borrow()
-            .patcher
-            .added_content()
-            .to_vec();
-        self.load_editor_content_regions(&added)?;
-        Ok(report)
+        self.with_editor_patch_context(|data, context| data.reload_patches(patches, context))
     }
 
     pub(super) fn with_editor_patch_context<T>(

@@ -280,6 +280,39 @@ impl<'a> BuildingRefPartsMut<'a> {
     }
 }
 
+/// World-owned objects only: in-world placement, retained buildings and their
+/// nested payloads. Unit-held targets use BuildingRefParts and the actual UnitWorld.
+pub(crate) fn world_owned_payload<'a>(
+    world: &'a World,
+    reference: &BuildingRef,
+) -> Option<&'a BuildPayload> {
+    world
+        .retired_buildings
+        .values()
+        .find_map(|payload| find_in_build_payload(payload, reference))
+        .or_else(|| {
+            world
+                .payloads
+                .states
+                .values()
+                .find_map(|state| find_in_state(state, reference))
+        })
+}
+
+pub(crate) fn world_owned_building<'a>(
+    world: &'a World,
+    reference: &BuildingRef,
+) -> &'a Building {
+    if let Some(building) = world
+        .buildings
+        .get(&reference.id())
+        .filter(|build| build.reference == *reference)
+    {
+        return building;
+    }
+    &world_owned_payload(world, reference).unwrap().build
+}
+
 impl World {
     /// Removal releases world membership, not the referenced Java object.
     pub fn retain_removed_building(&mut self, payload: BuildPayload) {

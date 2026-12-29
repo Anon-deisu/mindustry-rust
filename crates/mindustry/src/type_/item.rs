@@ -68,7 +68,7 @@ impl Item {
         // Item.loadIcon captures the actual frame array, not the mutable frame count.
         ((global_time / self.frame_time) as i32 % self.animated_regions.len() as i32) as usize
     }
-    pub fn load_icon(&mut self, atlas: &impl RegionSource) {
+    pub fn load_icon(&mut self, atlas: &dyn RegionSource) {
         self.unlockable.load_icon(atlas);
         self.animated_regions = self
             .animation_regions()

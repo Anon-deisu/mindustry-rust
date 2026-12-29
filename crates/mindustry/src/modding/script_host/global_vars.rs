@@ -99,13 +99,15 @@ impl GameHost<'_> {
             HostValue::Utf16(value) => LogicObject::String(value.as_slice().into()),
             HostValue::Object(handle) if handle.key().starts_with("content:") => {
                 let (kind, id) = Self::parse_content(handle)?;
-                if kind == ContentType::Block {
-                    LogicObject::Block(handle.block()?.clone())
-                } else {
-                    LogicObject::Content {
+                match kind {
+                    ContentType::Block => LogicObject::Block(handle.block()?.clone()),
+                    ContentType::Item | ContentType::Liquid => {
+                        LogicObject::Resource(handle.resource()?.clone())
+                    }
+                    _ => LogicObject::Content {
                         kind: kind as u8,
                         id,
-                    }
+                    },
                 }
             }
             HostValue::Object(handle) => match handle.class() {
@@ -126,7 +128,7 @@ impl GameHost<'_> {
         }))
     }
 
-    fn script_value(object: Option<&LogicObject>) -> Result<HostValue, HostError> {
+    pub(super) fn script_value(object: Option<&LogicObject>) -> Result<HostValue, HostError> {
         use crate::io::type_io::Object;
         Ok(match object {
             None => HostValue::Null,
@@ -136,6 +138,7 @@ impl GameHost<'_> {
             Some(LogicObject::Unit(unit)) => Self::unit_value(unit),
             Some(LogicObject::Building(building)) => Self::building_value(building),
             Some(LogicObject::Block(block)) => Self::block_value(block),
+            Some(LogicObject::Resource(reference)) => Self::resource_value(reference.clone()),
             Some(LogicObject::Content { kind, id }) => {
                 Self::content(ContentType::ALL[*kind as usize], *id)
             }

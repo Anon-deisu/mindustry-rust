@@ -46,7 +46,7 @@ impl Renderer {
         if name == ERROR_ASSET {
             // Java maps may share this exact asset. Disposing one does not
             // replace it, destroy the atlas, or silently recreate its texture.
-            let region = &self.regions[ERROR_ASSET];
+            let region = self.regions.get(ERROR_ASSET).unwrap();
             let texture = self.textures.get_mut(&region.image).unwrap();
             if !texture.disposed {
                 unsafe { self.gl.delete_texture(texture.id) };

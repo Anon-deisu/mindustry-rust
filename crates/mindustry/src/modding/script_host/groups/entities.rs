@@ -27,6 +27,8 @@ impl GameHost<'_> {
                     "time" => Number(effect.timed.time.into()),
                     "lifetime" => Number(effect.timed.lifetime.into()),
                     "rotation" => Number(effect.rotation.into()),
+                    "color" => super::super::renderer::color_handle(effect.color.clone()),
+                    "data" => self.effect_data_value(effect.data.as_ref())?,
                     "effect" if effect.effect < 0 => Null,
                     "effect" => super::super::fx::effect_value(effect.effect),
                     _ => return Err(unknown()),
@@ -78,7 +80,7 @@ impl GameHost<'_> {
                     "effectTime" => Number(puddle.effect_time.into()),
                     "tile" => puddle.tile.clone().map_or(Null, Self::tile_value),
                     "liquid" if puddle.liquid < 0 => Null,
-                    "liquid" => Self::content(ContentType::Liquid, puddle.liquid),
+                    "liquid" => self.catalog_value(ContentType::Liquid, puddle.liquid),
                     _ => return Err(unknown()),
                 }
             }

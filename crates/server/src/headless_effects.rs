@@ -13,8 +13,6 @@ use mindustry::{
 /// The server has no mixer or renderer. Gameplay events on mixed queues remain
 /// available to their dispatchers, including triggers emitted on the last tick.
 pub fn finish_frame(logic: &mut Logic) {
-    logic.fog_discovered_buildings.clear();
-    logic.fog_render_events.clear();
     logic.units.weapon_events.clear();
     logic.units.events.clear();
     logic.combat.events.clear();

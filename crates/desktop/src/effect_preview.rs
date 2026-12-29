@@ -8,10 +8,8 @@ use mindustry::{
 };
 use std::io;
 impl Renderer {
-    fn preview_region(&self, name: &str) -> &Region {
-        self.regions
-            .get(name)
-            .unwrap_or_else(|| &self.error_region.as_ref().unwrap().1)
+    fn preview_region(&self, name: &str) -> std::cell::Ref<'_, Region> {
+        self.regions.get(name).unwrap_or_else(|| self.regions.error())
     }
     fn preview_text_vertices(
         &self,

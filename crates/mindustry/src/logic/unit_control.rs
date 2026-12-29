@@ -254,12 +254,10 @@ pub fn control(
                     Some(LogicObject::Block(reference)) => Some(std::rc::Rc::new(
                         crate::io::type_io::Object::Block(reference.clone()),
                     )),
-                    Some(LogicObject::Content { kind, id }) => {
-                        Some(std::rc::Rc::new(crate::io::type_io::Object::Content(
-                            crate::ctype::ContentType::ALL[*kind as usize],
-                            *id,
-                        )))
-                    }
+                    Some(value @ (LogicObject::Resource(_) | LogicObject::Content { .. })) =>
+                        value.current_content_key(world).map(|key| {
+                            std::rc::Rc::new(crate::io::type_io::Object::Content(key.content_type, key.id))
+                        }),
                     Some(LogicObject::Building(reference)) => Some(std::rc::Rc::new(
                         crate::io::type_io::Object::Building(reference.clone()),
                     )),
@@ -401,10 +399,9 @@ pub fn control(
                 return Ok(());
             };
             let target = world.resolve_building_ref(units, &target_ref, None);
-            let Some(LogicObject::Content { kind: 0, id: item }) = p2.obj() else {
+            let Some(item) = p2.obj().and_then(|object| object.current_item(world)) else {
                 return Ok(());
             };
-            let item = *item;
             let Some(items) = &target.items else {
                 return Ok(());
             };

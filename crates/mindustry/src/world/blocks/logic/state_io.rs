@@ -127,6 +127,7 @@ impl LogicState {
         block: &Block,
         input: &mut Reads<R>,
         revision: u8,
+        content: &crate::io::type_io::ObjectContent<'_>,
         resolve: &impl Fn(crate::io::type_io::WireObject) -> io::Result<crate::io::type_io::Object>,
     ) -> io::Result<()> {
         match (self, definition) {
@@ -136,10 +137,10 @@ impl LogicState {
                 state.read(input, revision)
             }
             (Self::Processor(state), LogicDefinition::Processor(definition)) => {
-                state.read_saved(input, revision, definition, block.privileged, resolve)
+                state.read_saved(input, revision, definition, block.privileged, content, resolve)
             }
             (Self::Memory(state), LogicDefinition::Memory(_)) => {
-                state.read_saved(input, revision, resolve)
+                state.read_saved(input, revision, content, resolve)
             }
             (Self::Message(state), LogicDefinition::Message(_)) => state.read_saved(input),
             (Self::Display(state), LogicDefinition::Display(_)) => state.read(input, revision),

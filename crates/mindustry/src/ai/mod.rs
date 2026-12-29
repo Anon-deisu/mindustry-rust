@@ -25,12 +25,12 @@ pub use item_unit_stance::ItemUnitStance;
 pub use pathfind_queue::PathfindQueue;
 pub use pathfinder::{
     EnemyCoreField, EnemyTarget, Flowfield, PathCost, PathTile, PathTileProperties, PathWorld,
-    Pathfinder,
+    Pathfinder, PositionTarget,
 };
 pub use rts_ai::{RtsAI, RtsContext, RtsError};
 pub use unit_command::UnitCommand;
 pub use unit_group::{UnitGroup, UnitGroupRef};
 pub use unit_stance::{StanceBits, UnitStance, UnitStanceEntry, UnitStances};
 pub use unit_wave_spawn_host::{UnitWaveSpawnHost, WaveFrame, WaveSpawnEvent, WaveVisualTask};
-pub use wave_spawner::{WaveSpawnHost, WaveSpawnUnit, WaveSpawner, WaveTask};
+pub use wave_spawner::{WaveSpawnHost, WaveSpawner, WaveTask};
 pub use world_adapter::{WorldPathAdapter, WorldPathfinder};

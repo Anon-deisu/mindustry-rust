@@ -38,7 +38,10 @@ fn vector(vector: Vec2) -> HostValue {
 }
 
 impl GameHost<'_> {
-    pub(in crate::modding) fn packet_value(object: &Object) -> HostValue {
+    pub(in crate::modding) fn packet_value(
+        world: &crate::core::World,
+        object: &Object,
+    ) -> HostValue {
         match object {
             Object::Null => HostValue::Null,
             Object::Integer(value) => HostValue::Number((*value).into()),
@@ -48,17 +51,22 @@ impl GameHost<'_> {
             Object::Boolean(value) => HostValue::Bool(*value),
             Object::String(text) => HostValue::String(text.clone()),
             Object::StringUtf16(units) => HostValue::Utf16(units.clone()),
+            Object::Character(unit) => HostValue::Utf16(vec![*unit]),
             Object::Building(building) => Self::building_value(building),
-            Object::BuildingBox(pos) => container("BuildingBox", [HostValue::Number((*pos).into())]),
+            Object::BuildingBox(pos) => {
+                container("BuildingBox", [HostValue::Number((*pos).into())])
+            }
             Object::Unit(unit) => Self::unit_value(unit),
             Object::UnitBox(id) => container("UnitBox", [HostValue::Number((*id).into())]),
             Object::Team(id) => Self::team_value(*id),
             Object::Block(block) => Self::block_value(block),
-            Object::Content(kind, id) => Self::content(*kind, *id),
+            Object::Content(kind, id) => Self::world_content(world, *kind, *id),
             Object::UnitCommand(id) => Self::content(ContentType::UnitCommand, *id as i16),
             Object::LAccess(access) => global_vars::access(*access),
             Object::BlockTechNode(block) => container("TechNode", [Self::block_value(block)]),
-            Object::TechNode(kind, id) => container("TechNode", [Self::content(*kind, *id)]),
+            Object::TechNode(kind, id) => {
+                container("TechNode", [Self::world_content(world, *kind, *id)])
+            }
             Object::Point2(value) => point(*value),
             Object::Vec2(value) => vector(*value),
             Object::Point2Array(values) => container("Point2[]", values.iter().copied().map(point)),
@@ -77,7 +85,10 @@ impl GameHost<'_> {
             Object::Booleans(values) => {
                 container("boolean[]", values.iter().copied().map(HostValue::Bool))
             }
-            Object::Objects(values) => container("Object[]", values.iter().map(Self::packet_value)),
+            Object::Objects(values) => container(
+                "Object[]",
+                values.iter().map(|value| Self::packet_value(world, value)),
+            ),
         }
     }
 

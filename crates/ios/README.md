@@ -1,8 +1,9 @@
 # iOS
 
 Open `xcode/Mindustry.xcodeproj` on macOS with Xcode and the Rust toolchain
-installed. The target supports iOS 15+, OpenGL ES 3 and a single UIKit
-window scene. Select the app's signing team and bundle identifier for a
+installed. The target supports iOS 15+ and a single UIKit window scene.
+GLKView requests OpenGL ES 3 first and then ES 2, as in Arc's IOSGraphics.
+Select the app's signing team and bundle identifier for a
 device build.
 
 Install Rust targets for the selected destinations:

@@ -12,6 +12,7 @@ use crate::world::blocks::distribution::{
     render::sprite,
     runtime::{LogisticsBlock, LogisticsRuntime, LogisticsState},
 };
+use crate::world::draw::sprite as draw_texture;
 use crate::{
     arc::graphics::Color,
     core::World,
@@ -102,7 +103,7 @@ impl LogisticsRuntime {
                 } else {
                     sprite(regions, draw, "cross", build.x, build.y, 0.0);
                 }
-                sprite(regions, draw, &block.name, build.x, build.y, 0.0);
+                draw_texture(draw, &block.base_region(regions), build.x, build.y, 0.0);
                 true
             }
             (
@@ -183,7 +184,7 @@ impl LogisticsRuntime {
                 true
             }
             (LogisticsBlock::LiquidJunction, LogisticsState::LiquidJunction) => {
-                sprite(regions, draw, &block.name, build.x, build.y, 0.0);
+                draw_texture(draw, &block.base_region(regions), build.x, build.y, 0.0);
                 true
             }
             (LogisticsBlock::LiquidRouter(config), LogisticsState::LiquidRouter) => {
@@ -207,7 +208,7 @@ impl LogisticsRuntime {
                         module.current_amount() / block.liquid_capacity,
                     );
                 }
-                sprite(regions, draw, &block.name, build.x, build.y, 0.0);
+                draw_texture(draw, &block.base_region(regions), build.x, build.y, 0.0);
                 true
             }
             _ => false,

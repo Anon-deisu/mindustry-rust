@@ -17,7 +17,7 @@ use crate::{
     },
     type_::{PlanetData, PlanetGeneratorKind, SectorId},
 };
-use std::collections::HashMap;
+use std::{cell::RefMut, collections::HashMap};
 
 type Replacements = HashMap<ContentRef, ContentRef>;
 type Stats = HashMap<ContentId, ExportStat>;
@@ -28,6 +28,8 @@ pub(crate) enum CampaignField<'a> {
         &'a mut Option<PlanetGeneratorKind>,
         &'a mut Option<SchematicHandle>,
     ),
+    GeneratorSeed(RefMut<'a, i32>),
+    GeneratorHeight(RefMut<'a, f32>),
     Data(&'a mut Option<PlanetData>),
     Presets(&'a mut HashMap<String, i32>),
     Music(&'a mut Option<Vec<String>>),
@@ -48,6 +50,8 @@ pub(crate) enum CampaignField<'a> {
 #[derive(Clone)]
 pub(crate) enum CampaignSnapshot {
     Generator(Option<Box<PlanetGeneratorKind>>, Option<SchematicHandle>),
+    GeneratorSeed(i32),
+    GeneratorHeight(f32),
     Data(Option<Box<PlanetData>>),
     Presets(HashMap<String, i32>),
     Music(Option<Vec<String>>),
@@ -262,6 +266,8 @@ impl<'a> CampaignField<'a> {
             Self::Generator(v, loadout) => {
                 S::Generator((**v).clone().map(Box::new), (**loadout).clone())
             }
+            Self::GeneratorSeed(v) => S::GeneratorSeed(**v),
+            Self::GeneratorHeight(v) => S::GeneratorHeight(**v),
             Self::Data(v) => S::Data((**v).clone().map(Box::new)),
             Self::Presets(v) => S::Presets((**v).clone()),
             Self::Music(v) => S::Music((**v).clone()),
@@ -287,6 +293,8 @@ impl<'a> CampaignField<'a> {
                 *v = p.map(|g| *g);
                 *loadout = original;
             }
+            (Self::GeneratorSeed(mut v), S::GeneratorSeed(p)) => *v = p,
+            (Self::GeneratorHeight(mut v), S::GeneratorHeight(p)) => *v = p,
             (Self::Data(v), S::Data(p)) => *v = p.map(|v| *v),
             (Self::Presets(v), S::Presets(p)) => *v = p,
             (Self::Music(v), S::Music(p)) => *v = p,
@@ -318,6 +326,8 @@ impl<'a> CampaignField<'a> {
                 *v = parse_planet_generator(value)?;
                 *loadout = None;
             }
+            Self::GeneratorSeed(mut v) => *v = integer(value)?,
+            Self::GeneratorHeight(mut v) => *v = declared_float(value)?,
             Self::Data(v) => {
                 *v = serde_json::from_value(value.clone().into_serde())
                     .map_err(|e| format!("Planet.data: {e}"))?;

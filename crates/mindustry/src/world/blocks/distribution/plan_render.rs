@@ -30,6 +30,7 @@ use super::{
     render::sprite,
     runtime::{LogisticsBlock, LogisticsRuntime},
 };
+use crate::world::draw::sprite as draw_texture;
 use crate::{
     TeamId,
     arc::{
@@ -125,7 +126,7 @@ impl LogisticsRuntime {
             LogisticsBlock::DuctRouter(_)
             | LogisticsBlock::StackRouter(_)
             | LogisticsBlock::OverflowDuct(_) => {
-                sprite(regions, draw, &block.name, x, y, 0.0);
+                draw_texture(draw, &block.base_region(regions), x, y, 0.0);
                 sprite(
                     regions,
                     draw,
@@ -136,7 +137,7 @@ impl LogisticsRuntime {
                 );
             }
             LogisticsBlock::DirectionalUnloader(_) => {
-                sprite(regions, draw, &block.name, x, y, 0.0);
+                draw_texture(draw, &block.base_region(regions), x, y, 0.0);
                 sprite(
                     regions,
                     draw,
@@ -150,7 +151,7 @@ impl LogisticsRuntime {
             LogisticsBlock::DirectionBridge(_)
             | LogisticsBlock::DuctBridge(_)
             | LogisticsBlock::DirectionLiquidBridge(_) => {
-                sprite(regions, draw, &block.name, x, y, 0.0);
+                draw_texture(draw, &block.base_region(regions), x, y, 0.0);
                 sprite(
                     regions,
                     draw,

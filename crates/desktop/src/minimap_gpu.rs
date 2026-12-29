@@ -85,9 +85,7 @@ impl Renderer {
     ) -> MinimapFrame {
         let regions = super::RuntimeRegionView {
             content_icons: self.fonts.content_icons(),
-            scales: &self.mod_region_scales,
             regions: &self.regions,
-            error_region: &self.error_region,
         };
         let fonts = &self.fonts;
         let marker_assets = super::MarkerAssets {
@@ -149,7 +147,7 @@ impl Renderer {
             )?;
         } else if updates.full {
             let image = self.minimap.get_pixmap().unwrap();
-            let region = &self.regions[TEXTURE_NAME];
+            let region = self.regions.get(TEXTURE_NAME).unwrap();
             let texture = self.textures[&region.image];
             unsafe {
                 self.gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
@@ -166,7 +164,7 @@ impl Renderer {
                 );
             }
         } else if !updates.pixels.is_empty() {
-            let region = &self.regions[TEXTURE_NAME];
+            let region = self.regions.get(TEXTURE_NAME).unwrap();
             let texture = self.textures[&region.image];
             unsafe {
                 self.gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
@@ -197,7 +195,7 @@ impl Renderer {
         transform: &Mat,
         color: Color,
     ) -> Result<(), Box<dyn Error>> {
-        let texture = self.textures[&self.regions[TEXTURE_NAME].image];
+        let texture = self.textures[&self.regions.get(TEXTURE_NAME).unwrap().image];
         self.set_transform(Some(transform));
         self.mix_packed = Color::CLEAR.to_float_bits();
         unsafe {

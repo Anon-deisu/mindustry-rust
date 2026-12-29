@@ -581,7 +581,6 @@ impl<H: SaveRuntimeHooks> SaveRuntime<'_, H> {
                 },
             )
         })?;
-        self.logic.refresh_team_stats();
         if version >= 8 {
             read_region("markers", input, |input| {
                 self.logic.state.markers =

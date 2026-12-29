@@ -510,7 +510,7 @@ mod tests {
         assert_eq!(state.effect, frame.effects.find("itemTransfer").unwrap().id);
         assert_eq!(state.position, Vec2::new(3.25, -7.5));
         assert_eq!(state.rotation, 1.0);
-        assert_eq!(state.color, Color::RED);
+        assert_eq!(state.color.get(), Color::RED);
         assert_eq!(
             state.data.as_ref().unwrap().downcast_ref::<UnitRef>(),
             Some(&original)

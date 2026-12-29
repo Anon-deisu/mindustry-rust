@@ -45,7 +45,7 @@ pub fn processor_info(world: &World, units: &UnitWorld, reference: &BuildingRef)
     };
     ProcessorInfo {
         building: reference.clone(),
-        tag: processor.tag.clone(),
+        tag: processor.tag.as_deref().map(String::from_utf16_lossy),
         icon_tag: processor.icon_tag,
         x: building.tile_ref().x(),
         y: building.tile_ref().y(),

@@ -274,7 +274,7 @@ pub fn read_payload(
         })?;
     } else if let Some(state) = payload.logic.as_mut() {
         let definition = world.processors.definitions[&block_reference.object_id()].borrow();
-        state.read_saved(&definition, block, &mut input, revision as u8, &|object| {
+        state.read_saved(&definition, block, &mut input, revision as u8, &content, &|object| {
             header.resolve_boxed_object(&content, reader.units, object)
         })?;
     } else if block.subclass.as_deref() == Some("SwitchBlock") {
@@ -399,6 +399,7 @@ pub fn read_building_all(
             world.blocks.resolve(&block),
             &mut input,
             revision,
+            &content,
             &|object| header.resolve_boxed_object(&content, reader.units, object),
         )?;
         if !handled && world.payloads.definitions.contains_key(&block.object_id()) {

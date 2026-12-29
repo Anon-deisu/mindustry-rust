@@ -146,11 +146,7 @@ pub trait DrawBehavior {
 
 /// Block.load replaces the main region with variantRegions[0].
 pub(crate) fn block_region(block: &Block, regions: &dyn RegionSource) -> TextureRegion {
-    if block.variants != 0 {
-        regions.region(&format!("{}1", block.name))
-    } else {
-        regions.region(&block.name)
-    }
+    block.base_region(regions)
 }
 
 pub(crate) fn sprite(draw: &mut DrawList, region: &TextureRegion, x: f32, y: f32, rotation: f32) {

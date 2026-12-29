@@ -11,6 +11,48 @@ use crate::{
     },
 };
 
+impl Ui {
+    /// Arc Scene.act re-hit-tests the stationary mouse when a dialog opens
+    /// or closes. Only move the exposed actor's hit point: replaying mouse
+    /// motion here would also drag its scroll pane, slider or text selection.
+    pub fn sync_entry_pointer(&mut self, point: [f32; 2]) {
+        if !self.tooltips.mouse_over_scene() || self.loading.captures_input() || self.error_message.shown() {
+            return;
+        }
+        if self.settings.confirming_scale() {
+            self.settings.resume_pointer(point);
+        } else if self.file_chooser.is_some() || self.menus.visible() {
+            return;
+        } else if self.controls.shown {
+            self.controls.frame.pointer = point;
+        } else if self.game_data.shown {
+            self.game_data.frame.pointer = point;
+        } else if self.language.shown {
+            self.language.pointer = point;
+        } else if self.discord.shown {
+            self.discord.pointer = point;
+        } else if self.player_palette.shown || self.content_info.shown {
+            return;
+        } else if self.host.shown {
+            self.host.frame.pointer = point;
+        } else if self.join.shown {
+            self.join.frame.pointer = point;
+        } else if self.settings_active() {
+            self.settings.resume_pointer(point);
+        } else if self.mod_content.shown {
+            self.mod_content.resume_pointer(point);
+        } else if self.database.shown {
+            self.database.resume_pointer(point);
+        } else if self.about.shown {
+            self.about.pointer = point;
+        } else if self.pause_active() {
+            self.paused_dialog.pointer = point;
+        } else if self.menu.visible && !self.has_dialog() {
+            self.menu.pointer = point;
+        }
+    }
+}
+
 /// BaseDialog with its optional title table and a single addCloseButton(210).
 /// The inner bounds exclude the window drawable's content padding.
 #[derive(Default)]

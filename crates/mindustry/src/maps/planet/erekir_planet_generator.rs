@@ -23,7 +23,7 @@ use std::{
 };
 
 /// Erekir's terrain parameters and the generator's canonical random state.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ErekirPlanetGenerator {
     pub base: PlanetGenerator,
     pub height_scl: f32,

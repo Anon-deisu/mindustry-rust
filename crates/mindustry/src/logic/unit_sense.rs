@@ -58,9 +58,16 @@ pub fn sense(
         );
         return;
     }
+    if let LogicObject::Resource(_) = property {
+        output.setnum(if property.current_item(world) == Some(unit.stack.item) {
+            unit.stack.amount as f64
+        } else {
+            f64::NAN
+        });
+        return;
+    }
     if let LogicObject::Content { kind, id } = property {
         let value = match kind {
-            0 if unit.stack.item == *id => unit.stack.amount as f64,
             6 => unit
                 .payloads
                 .iter()
@@ -86,9 +93,8 @@ pub fn sense(
             return;
         }
         LAccess::FirstItem => {
-            output.setobj((unit.stack.amount != 0).then_some(LogicObject::Content {
-                kind: 0,
-                id: unit.stack.item,
+            output.setobj((unit.stack.amount != 0).then(|| {
+                LogicObject::Resource(world.items[unit.stack.item as usize].reference())
             }));
             return;
         }

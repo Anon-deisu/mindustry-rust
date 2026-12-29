@@ -20,7 +20,7 @@ use crate::{
     },
     core::World,
     ctype::{ContentRef, ModOrigin},
-    game::Team,
+    game::{Team, team::SHARDED},
     graphics::{
         block_renderer::BlockRenderer,
         draw::{DrawList, RegionSource, TextureRegion},
@@ -158,7 +158,7 @@ impl PayloadRuntime {
             }
             PayloadDefinition::Void(config) => {
                 vec![
-                    regions.region(&block.name),
+                    block.base_region(regions),
                     factory_region(&config.payload, block, "-top", regions),
                 ]
             }
@@ -223,7 +223,7 @@ impl PayloadRuntime {
     ) {
         let block = world.resolve_block(&building.block);
         let (x, y, rotation) = (building.x, building.y, building.rotation as f32 * 90.0);
-        let region = regions.region(&block.name);
+        let region = block.base_region(regions);
         match (definition, state) {
             (PayloadDefinition::Extra(config), PayloadState::Extra(state)) => {
                 config.draw(state, world, building, regions, draw, payload_draw, delta)
@@ -431,7 +431,7 @@ fn producer_icons(
     regions: &impl RegionSource,
 ) -> Vec<TextureRegion> {
     vec![
-        regions.region(&block.name),
+        block.base_region(regions),
         factory_region(config, block, "-out", regions),
         factory_region(config, block, "-top", regions),
     ]
@@ -442,7 +442,7 @@ fn loader_icons(
     regions: &impl RegionSource,
 ) -> Vec<TextureRegion> {
     vec![
-        regions.region(&block.name),
+        block.base_region(regions),
         factory_region(config, block, "-in", regions),
         factory_region(config, block, "-out", regions),
         factory_region(config, block, "-top", regions),
@@ -461,15 +461,15 @@ fn factory_region(
     config.factory_region(block, suffix, mod_name, regions)
 }
 pub(crate) fn base_icons(block: &Block, regions: &impl RegionSource) -> Vec<TextureRegion> {
-    let region = if block.variants == 0 {
-        regions.region(&block.name)
-    } else {
+    let region = if block.variants > 0 {
         regions.region(&format!("{}1", block.name))
+    } else {
+        block.base_region(regions)
     };
     let mut icons = vec![region];
-    let team = format!("{}-team", block.name);
-    if regions.has_region(&team) && !matches!(block.minfo.origin, Some(ModOrigin::Mod { .. })) {
-        icons.push(regions.region(&format!("{}-team-sharded", block.name)));
+    let (team, sharded) = block.team_overlay(SHARDED, regions);
+    if regions.is_found(&team) && block.minfo.origin.is_none() {
+        icons.push(sharded);
     }
     icons
 }
@@ -479,18 +479,9 @@ pub(crate) fn draw_base(
     regions: &impl RegionSource,
     draw: &mut DrawList,
 ) {
-    let name = if block.variants == 0 {
-        block.name.clone()
-    } else {
-        format!(
-            "{}{}",
-            block.name,
-            Mathf::random_seed_int(building.tile as i64, 0, block.variants - 1) + 1
-        )
-    };
     sprite(
         draw,
-        &regions.region(&name),
+        &block.variant_region(building.tile as i64, regions),
         building.x,
         building.y,
         if block.rotate && block.rotate_draw {
@@ -543,7 +534,7 @@ fn draw_loader(
 ) {
     let block = world.resolve_block(&building.block);
     let (x, y, rotation) = (building.x, building.y, building.rotation as f32 * 90.0);
-    sprite(draw, &regions.region(&block.name), x, y, 0.0);
+    sprite(draw, &block.base_region(regions), x, y, 0.0);
     let input = factory_region(config, block, "-in", regions);
     let mut connected = false;
     for direction in 0..4 {

@@ -93,6 +93,16 @@ impl ContentParser {
         regions: &dyn crate::graphics::draw::RegionSource,
         ui_scale: f32,
     ) -> crate::graphics::draw::TextureRegion {
+        Self::texture_region_with_warn(name, regions, ui_scale, |warning| {
+            crate::arc::util::log::warn!("{warning}");
+        })
+    }
+    pub(super) fn texture_region_with_warn(
+        name: &str,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        ui_scale: f32,
+        warn: impl FnOnce(String),
+    ) -> crate::graphics::draw::TextureRegion {
         if let Some(icon) = name
             .strip_prefix("icon-")
             .filter(|icon| crate::ui::fonts::icon_code(icon).is_some())
@@ -104,7 +114,7 @@ impl ContentParser {
         }
         let region = regions.region(name);
         if !regions.is_found(&region) {
-            crate::arc::util::log::warn!("Sprite not found: '{name}'");
+            warn(format!("Sprite not found: '{name}'"));
         }
         region
     }
@@ -253,7 +263,7 @@ impl ContentParser {
         }
         let class = fields
             .iter()
-            .find(|(key, _)| key == "type")
+            .find(|(key, _)| asset.content_type != ContentType::Unit && key == "type")
             .map(|(_, value)| string(value))
             .transpose()?;
         let mut warnings = Vec::new();
@@ -371,19 +381,29 @@ impl ContentParser {
                     "MissileUnitType" => |id, name| MissileUnitType::new(id, name),
                     _ => return Err(format!("Class '{template}' is not a UnitType")),
                 };
-                let mut constructor = crate::type_::UnitEntityKind::Unit;
-                if let Some(kind) = take_value(&mut fields, "type") {
-                    if !matches!(kind, Jval::String(_)) {
-                        return Err(format!("Unit '{name}' has an incorrect type. Types must be strings."));
-                    }
-                    Field::UnitKind(&mut constructor).assign(&kind, registry)?;
+                let constructor = take_value(&mut fields, "type")
+                    .map(|kind| {
+                        if !matches!(kind, Jval::String(_)) {
+                            let name = &asset.base.name;
+                            return Err(format!("Unit '{name}' has an incorrect type. Types must be strings."));
+                        }
+                        let mut constructor = crate::type_::UnitEntityKind::Unit;
+                        Field::UnitKind(&mut constructor).assign(&kind, registry)?;
+                        Ok(constructor)
+                    })
+                    .transpose();
+                // A failed data asset must not escape its rollback list. A mod
+                // constructor, however, has registered the UnitType before the
+                // parser checks its entity type (ContentParser.java:632-645).
+                if matches!(origin, ModOrigin::DataPatch) && let Err(error) = &constructor {
+                    return Err(error.clone());
                 }
                 let id = registry
                     .register(ContentType::Unit, name)
                     .map_err(|error| error.to_string())?;
                 let mut value = create(id, name);
-                if class.is_some() {
-                    value.constructor = constructor;
+                if let Ok(Some(kind)) = &constructor {
+                    value.constructor = *kind;
                 }
                 metadata(&mut value.unlockable, asset, origin, &mut fields)?;
                 units.unit_types.insert(id, Arc::new(value));
@@ -391,6 +411,7 @@ impl ContentParser {
                     content_type: ContentType::Unit,
                     id,
                 }));
+                constructor.map(|_| ())?;
             }
             ContentType::Weather => {
                 let class = class.as_deref().ok_or(
@@ -624,6 +645,52 @@ impl ContentParser {
             }
         }
         Ok(pending)
+    }
+
+    /// Bind a declaration failure to the object just constructed, or create
+    /// the non-mappable ErrorContent used for failures before construction.
+    pub(super) fn mark_declaration_error(
+        previous: Option<ContentKey>,
+        loaded: &super::mods::LoadedMod,
+        file: &Path,
+        message: &str,
+        world: &mut World,
+        units: Option<&mut UnitWorld>,
+        registry: &mut ContentRegistry,
+        campaign: Option<&mut CampaignContentOwners<'_>>,
+    ) -> Result<ContentKey, String> {
+        let mark = |content: &mut crate::ctype::Content| {
+            content.minfo.origin = Some(ModOrigin::Mod {
+                name: loaded.name.clone(),
+                display_name: loaded.meta.display_name.clone().unwrap(),
+            });
+            content.minfo.source_file = Some(file.to_owned());
+            content.minfo.error = Some(format!(
+                "[lightgray]File: {}[]\n\n{message}",
+                file.file_name().unwrap().to_string_lossy()
+            ));
+            content.minfo.base_error = Some(message.to_owned());
+        };
+        // A constructor rejected before publishing its Block rolls its ID
+        // back with removeLast; that reservation never became an object.
+        if let Some(key) = registry.last_added()
+            && Some(key) != previous
+            && (key.id as usize) < registry.count(key.content_type)
+        {
+            let target = match key.content_type {
+                ContentType::Block => PatchTarget::Block(registry.block_reference(key.id)),
+                _ => PatchTarget::Other(key),
+            };
+            edit_metadata(world, units, registry, campaign, &target, |content| {
+                mark(content);
+                Ok(())
+            })?;
+            Ok(key)
+        } else {
+            let error = registry.register_error();
+            mark(error);
+            Ok(error.key())
+        }
     }
 
     pub fn finish_mod_content(
@@ -1701,7 +1768,7 @@ pub(crate) fn parse_team(value: &Jval) -> Result<&'static crate::game::Team, Str
     }
 }
 
-fn edit_metadata(
+pub(super) fn edit_metadata(
     world: &mut World,
     units: Option<&mut UnitWorld>,
     registry: &ContentRegistry,

@@ -547,6 +547,12 @@ pub(super) fn with_mobile_context(
         .units
         .update_team_index(logic.world.get_quad_bounds(), &[SHARDED]);
     logic.units.update_physics(logic.world.get_quad_bounds());
+    let view = Viewport {
+        x: 80.0,
+        y: 80.0,
+        width: 320.0,
+        height: 240.0,
+    };
     run(&mut MobileContext {
         handler: &mut handler,
         player: &handle,
@@ -563,12 +569,8 @@ pub(super) fn with_mobile_context(
         unlock_events: &mut Vec::new(),
         scene: MobileScene::default(),
         camera: &mut MobileCamera {
-            view: Viewport {
-                x: 80.0,
-                y: 80.0,
-                width: 320.0,
-                height: 240.0,
-            },
+            view,
+            projection: view,
             screen_size: [640.0, 480.0],
             target_scale: 2.0,
             ui_scale: 1.0,

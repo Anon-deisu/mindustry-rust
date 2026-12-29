@@ -397,7 +397,7 @@ impl super::Application {
                     let changes = self
                         .ui
                         .language
-                        .show(&mut self.ui.settings.settings, &self.ui.system_locale);
+                        .show(&mut self.ui.settings.settings, self.ui.bundle.default_locale());
                     for action in changes {
                         let UiAction::SettingsChanged(change) = action else {
                             unreachable!()
@@ -447,10 +447,9 @@ impl super::Application {
                     Err(error) => (mindustry::type_::MapLocales::default(), Some(error)),
                 };
                 let configured = self.ui.settings.settings.get_string("locale").unwrap();
-                let system_language = self.ui.system_locale.split('_').next().unwrap();
-                let selected =
-                    mindustry::type_::MapLocales::current_locale(configured, system_language)
-                        .to_owned();
+                let selected = mindustry::type_::MapLocales::current_locale(
+                    configured, self.ui.bundle.default_locale(),
+                ).to_owned();
                 let names = mindustry::editor::map_locales_dialog::MapLocalesDialog::display_names(
                     self.ui.bundle.locale(),
                     &self.ui.language.locales,

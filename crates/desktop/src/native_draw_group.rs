@@ -36,13 +36,20 @@ pub fn draw_entities(
     lights: &mut LightRenderer,
     lighting: &Lighting,
     view: Viewport,
-    settings: &Settings,
+    settings: &mut Settings,
     ui_scale: f32,
     display_scale: f32,
     random: &mut mindustry::arc::math::Rand,
     bundle: &mindustry::ui::Bundle,
     screen_size: [u32; 2],
     weather_alpha: f32,
+    mut script_effect: impl FnMut(
+        &mut Logic,
+        &mut Settings,
+        &Renderer,
+        &mut DrawList,
+        &mindustry::entities::entity_pool::EntityHandle,
+    ) -> Result<(), String>,
 ) -> Result<(), String> {
     let viewport = Rect::new(
         view.x - view.width / 2.0,
@@ -156,6 +163,10 @@ pub fn draw_entities(
                     paused,
                     animate_shields,
                 );
+                let result = script_effect(logic, settings, renderer, draw, &reference);
+                if render_result.is_ok() {
+                    render_result = result;
+                }
                 let result = crate::native_payload_draw::draw_effect_transfers(
                     logic,
                     renderer,
@@ -259,7 +270,7 @@ pub(super) fn prepare_markers(
     let assets = renderer.marker_assets();
     let locale = mindustry::type_::MapLocales::current_locale(
         ui.settings.settings.get_string_or("locale", "default"),
-        ui.bundle.locale().split('_').next().unwrap(),
+        ui.bundle.default_locale(),
     );
     let prepare = |marker: &mut ObjectiveMarker| {
         marker.prepare_text(

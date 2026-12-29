@@ -5,7 +5,7 @@ use crate::{
     content::ContentRegistry,
     core::World,
     ctype::ContentRef,
-    entities::CombatWorld,
+    entities::{CombatWorld, UnitWorld},
     io::json_reader::Jval,
     modding::{
         block_content_fields::assign_declared,
@@ -188,6 +188,7 @@ pub(super) fn initialize(
     world: &mut World,
     reference: &ContentRef,
     combat: Option<&CombatWorld>,
+    units: Option<&UnitWorld>,
 ) -> Result<(), String> {
     let runtime = &world.defense.turrets;
     let id = reference.object_id();
@@ -223,7 +224,10 @@ pub(super) fn initialize(
             TurretDefinition::Liquid(c) => c.init(block, bullets),
             TurretDefinition::Continuous(c) => c.init(block, bullets),
             TurretDefinition::ContinuousLiquid(c) => c.init(block, bullets),
-            TurretDefinition::PayloadAmmo(c) => c.init(block, bullets),
+            TurretDefinition::PayloadAmmo(c) => c.init(block, |id| {
+                let units = units.ok_or("PayloadAmmoTurret requires the canonical UnitWorld")?;
+                Ok(units.unit_type(id).reference())
+            })?,
             TurretDefinition::Power(c) => c.init(block, bullets),
             TurretDefinition::Laser(c) => {
                 c.init(block, bullets, init_block);
@@ -281,7 +285,7 @@ mod tests {
         let warnings =
             read_fields(&mut world, &block, &fields, &registry, Some(&mut combat)).unwrap();
         assert!(warnings.is_empty());
-        initialize(&mut world, &block, Some(&combat)).unwrap();
+        initialize(&mut world, &block, Some(&combat), None).unwrap();
         let base = world.resolve_block(&block);
         let config = world.defense.turrets.blocks[&block.object_id()].borrow();
         let TurretDefinition::Item(item) = &*config else {
@@ -331,7 +335,7 @@ mod tests {
             unreachable!()
         };
         read_fields(&mut world, &block, &fields, &registry, Some(&mut combat)).unwrap();
-        initialize(&mut world, &block, Some(&combat)).unwrap();
+        initialize(&mut world, &block, Some(&combat), None).unwrap();
         let config = world.defense.turrets.blocks[&block.object_id()].borrow();
         let coolant = config.coolant.as_ref().unwrap();
         let base = world.resolve_block(&block);

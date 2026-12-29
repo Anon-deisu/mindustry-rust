@@ -580,7 +580,7 @@ impl Renderer {
                         buffers.insert(BufferKey(buffer.id));
                     }
                 }
-                LogicState::Canvas(_) => {
+                LogicState::Canvas(state) if state.texture.is_some() => {
                     canvases.insert(id);
                 }
                 LogicState::TileableDisplay(state) => {

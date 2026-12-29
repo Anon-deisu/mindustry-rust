@@ -37,6 +37,8 @@ pub struct MobileConfig {
     pub android_api: i32,
     #[cfg(target_os = "android")]
     pub java_version: String,
+    #[cfg(target_os = "ios")]
+    pub ios_version: i32,
     pub gl: fn(&str) -> *const c_void,
     pub width: u32,
     pub height: u32,
@@ -117,6 +119,8 @@ impl MobileClientHost {
             platform,
             locale: config.locale,
             username: config.username,
+            #[cfg(target_os = "ios")]
+            ios_version: config.ios_version,
             local: config.local,
             gl: Rc::new(RefCell::new(current_context(config.gl, config.framebuffer))),
             pause_requested: Cell::new(false),
@@ -124,6 +128,8 @@ impl MobileClientHost {
         let launcher = ClientLauncher::new(DesktopConfig {
             assets: config.assets,
             data_directory: Some(config.data),
+            width: config.width as i32,
+            height: config.height as i32,
             use_discord: false,
             ..DesktopConfig::default()
         });
@@ -219,8 +225,10 @@ impl MobileClientHost {
             if let Err(error) = app.redraw(window, now_ns, delta_seconds) {
                 return Err(self.log_crash(Crash::from_error(error.as_ref())));
             }
+            self.result()?;
         } else {
             self.launcher.advance(window);
+            self.result()?;
             if let Some(app) = &self.launcher.application {
                 let mut crash = self.launcher.crash.borrow_mut();
                 crash.record_mods(&app.mods, &app.ui.settings.settings);
@@ -228,7 +236,6 @@ impl MobileClientHost {
                 self.display.platform.request(PlatformRequest::ClientLoaded);
             }
         }
-        self.result()?;
         let platform = &self.display.platform;
         if let Some(app) = &self.launcher.application {
             let landscape = app.ui.settings.settings.get_bool("landscape") || app.ui.editor.shown;
@@ -278,13 +285,12 @@ impl MobileClientHost {
 
     pub fn dispose(&mut self) -> io::Result<()> {
         self.launcher.cancel_loading(&self.display.window);
-        if let Some(mut app) = self.launcher.application.take() {
+        if let Some(app) = &mut self.launcher.application {
             app.dispose_client();
-            if let Some(error) = app.error.take() {
-                return Err(self.log_crash(error));
-            }
         }
-        self.result()
+        let result = self.result();
+        self.launcher.application = None;
+        result
     }
 
     pub fn mobile_touch(&mut self, event: TouchEvent) -> io::Result<()> {

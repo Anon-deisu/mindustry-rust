@@ -22,7 +22,7 @@ use crate::{
     core::World,
     game::GameState,
     graphics::pal::Pal,
-    maps::planet::{ErekirPlanetGenerator, SerpuloPlanetGenerator, TantrosPlanetGenerator},
+    maps::planet::TantrosPlanetGenerator,
     type_::{
         Planet, SectorPreset,
         planet::{CloudMeshSpec, PlanetCloudSpec, PlanetGeneratorKind, PlanetMeshSpec},
@@ -215,9 +215,19 @@ impl PlanetMeshJob {
         world: &World,
         network_client: bool,
     ) -> Self {
-        let generator = match planet.generator.as_ref() {
-            Some(PlanetGeneratorKind::Serpulo) => {
-                let mut g = SerpuloPlanetGenerator::default();
+        // MeshBuilder.buildHex resets only a PlanetGenerator mesher's seed.
+        // Freeze its inputs here; the worker never borrows the live generator.
+        fn uses_generator(mesh: &PlanetMeshSpec) -> bool {
+            match mesh {
+                PlanetMeshSpec::Hex { .. } => true,
+                PlanetMeshSpec::Multi(children) => children.iter().any(uses_generator),
+                PlanetMeshSpec::Mat { mesh, .. } => uses_generator(mesh),
+                _ => false,
+            }
+        }
+        let generator = match planet.generator.as_ref().filter(|_| uses_generator(&planet.mesh_loader)) {
+            Some(PlanetGeneratorKind::Serpulo(generator)) => {
+                let mut g = generator.borrow_mut();
                 g.base.seed = g.base.base_seed;
                 Some(GeneratorMesher::Serpulo(g.visual_snapshot(
                     planet,
@@ -227,15 +237,15 @@ impl PlanetMeshJob {
                     world,
                 )))
             }
-            Some(PlanetGeneratorKind::Erekir) => {
-                let mut g = ErekirPlanetGenerator::default();
+            Some(PlanetGeneratorKind::Erekir(generator)) => {
+                let mut g = generator.borrow_mut();
                 g.base.seed = g.base.base_seed;
                 Some(GeneratorMesher::Erekir(g.visual_snapshot(world)))
             }
-            Some(PlanetGeneratorKind::Tantros) => {
-                let mut g = TantrosPlanetGenerator::default();
+            Some(PlanetGeneratorKind::Tantros(generator)) => {
+                let mut g = generator.borrow_mut();
                 g.base.seed = g.base.base_seed;
-                Some(GeneratorMesher::Tantros(g))
+                Some(GeneratorMesher::Tantros(g.clone()))
             }
             Some(PlanetGeneratorKind::Asteroid { .. }) => Some(GeneratorMesher::Base),
             _ => None,

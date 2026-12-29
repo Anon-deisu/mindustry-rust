@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/world/blocks/environment/OverlayFloor.java
-use super::{Floor, wobble_prop::variant_region};
+use super::Floor;
 use crate::{
     ctype::ContentRef,
     graphics::draw::{DrawList, RegionSource},
@@ -28,11 +28,7 @@ impl OverlayFloor {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
-        let region = if self.floor.autotile {
-            regions.region(&block.name)
-        } else {
-            variant_region(block, tile, regions)
-        };
+        let region = block.seeded_variant(tile.pos() as i64, regions);
         sprite(draw, &region, tile.worldx(), tile.worldy(), 0.0);
     }
 }

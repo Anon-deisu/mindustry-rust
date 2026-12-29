@@ -228,8 +228,8 @@ pub struct DrawCommand {
     pub color: Color,
     pub mix: Color,
     pub blend: BlendMode,
-    /// CacheLayer id that emitted this command.  FloorRenderer's Java
-    /// begin/end hooks are boundaries between these ids, not Z changes.
+    /// Stable CacheLayer object key. FloorRenderer's begin/end boundaries
+    /// follow object identity, even if adjacent layers use the same shader.
     pub cache_layer: Option<i32>,
     /// Marks commands queued by Drawf.underwater.  They are expanded once for
     /// every visible liquid layer before sorting, then rendered with the

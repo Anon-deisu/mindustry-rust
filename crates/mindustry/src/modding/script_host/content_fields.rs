@@ -18,7 +18,6 @@ use crate::{
         patch_blocks,
         patch_fields::{Field, PatchObject, RequirementMember},
     },
-    type_::ItemStack,
 };
 use std::rc::Rc;
 
@@ -26,6 +25,29 @@ use std::rc::Rc;
 pub(super) struct Member {
     owner: HostHandle,
     path: Vec<String>,
+}
+
+// PatchObject::field borrows the owner mutably. Resolve any referenced
+// definition immediately after releasing that borrow, before entering JS.
+enum Read {
+    Value(HostValue),
+    Content(ContentType, ContentId),
+    Entries(Vec<Read>),
+}
+
+impl Read {
+    fn resolve(self, host: &GameHost<'_>) -> HostValue {
+        match self {
+            Self::Value(value) => value,
+            Self::Content(kind, id) => host.catalog_value(kind, id),
+            Self::Entries(values) => HostValue::Array(
+                values
+                    .into_iter()
+                    .map(|value| value.resolve(host))
+                    .collect(),
+            ),
+        }
+    }
 }
 
 impl Member {
@@ -95,8 +117,20 @@ impl Member {
                 .map_err(HostError::new);
         }
         let object: &mut dyn PatchObject = match kind {
-            ContentType::Item => &mut world.items[index],
-            ContentType::Liquid => &mut world.liquids[index],
+            ContentType::Item => {
+                let item = world.resolve_item_mut(self.owner.resource()?);
+                if name == "removed" {
+                    return field(Field::Bool(&mut item.removed)).map_err(HostError::new);
+                }
+                item
+            }
+            ContentType::Liquid => {
+                let liquid = world.resolve_liquid_mut(self.owner.resource()?);
+                if name == "removed" {
+                    return field(Field::Bool(&mut liquid.removed)).map_err(HostError::new);
+                }
+                liquid
+            }
             ContentType::Status => &mut logic.units.status_effects[index],
             ContentType::Weather => &mut logic.weather.definitions[index],
             ContentType::Unit => logic
@@ -119,10 +153,9 @@ impl Member {
         field: Field<'_>,
         effects: &EffectSystem,
         audio: Option<&Rc<crate::audio::ClientAudio>>,
-    ) -> Result<HostValue, String> {
+    ) -> Result<Read, String> {
         use HostValue::{Array, Bool, Null, Number};
-        let content = GameHost::content;
-        Ok(match field {
+        Ok(Read::Value(match field {
             Field::I32(n) => Number((*n).into()),
             Field::F32(n) => Number((*n).into()),
             Field::F32Cell(n) => Number(n.get().into()),
@@ -148,9 +181,10 @@ impl Member {
             Field::OptionalBlock(block) | Field::Floor(block) => {
                 block.as_ref().map_or(Null, GameHost::block_value)
             }
-            Field::Content(id, kind) => content(kind, *id),
-            Field::MassDriverBoltRef(id) => content(ContentType::Bullet, *id),
-            Field::OptionalContent(id, kind) => id.map_or(Null, |id| content(kind, id)),
+            Field::Content(id, kind) => return Ok(Read::Content(kind, *id)),
+            Field::MassDriverBoltRef(id) => GameHost::content(ContentType::Bullet, *id),
+            Field::OptionalContent(Some(id), kind) => return Ok(Read::Content(kind, *id)),
+            Field::OptionalContent(None, _) => Null,
             Field::OptionalColor(None)
             | Field::OptionalItemStack(None)
             | Field::OptionalLiquidStack(None)
@@ -182,13 +216,13 @@ impl Member {
                 self.array(stacks.len(), "mindustry.type.LiquidStack")
             }
             Field::RequiredItemField(stack, RequirementMember::Content) => {
-                content(ContentType::Item, stack.borrow().item)
+                return Ok(Read::Content(ContentType::Item, stack.borrow().item));
             }
             Field::RequiredItemField(stack, RequirementMember::Amount) => {
                 Number(stack.borrow().amount.into())
             }
             Field::RequiredLiquidField(stack, RequirementMember::Content) => {
-                content(ContentType::Liquid, stack.borrow().liquid)
+                return Ok(Read::Content(ContentType::Liquid, stack.borrow().liquid));
             }
             Field::RequiredLiquidField(stack, RequirementMember::Amount) => {
                 Number(stack.borrow().amount.into())
@@ -219,11 +253,14 @@ impl Member {
             | Field::OptionalContentVec(Some(_), _)
             | Field::Blocks(_) => self.object("arc.struct.Seq"),
             _ => return Err(format!("No JavaScript binding for {}", self.path.join("."))),
-        })
+        }))
     }
     pub(super) fn get(&self, host: &mut GameHost<'_>) -> Result<HostValue, HostError> {
         let audio = host.event_hub.audio.get().cloned();
-        self.with(host, |field, effects| self.read(field, effects, audio.as_ref()))
+        let value = self.with(host, |field, effects| {
+            self.read(field, effects, audio.as_ref())
+        })?;
+        Ok(value.resolve(host))
     }
     pub(super) fn field(
         &self,
@@ -259,11 +296,11 @@ impl Member {
             _ => Err("Expected Color".into()),
         })
     }
-    fn entry(&self, field: &Field<'_>, index: usize) -> Result<HostValue, String> {
+    fn entry(&self, field: &Field<'_>, index: usize) -> Result<Read, String> {
         if index >= sequence_len(field)? {
             return Err(format!("Seq index {index} out of bounds"));
         }
-        Ok(match field {
+        Ok(Read::Value(match field {
             Field::Weapons(_) => self.child(index).object("mindustry.type.Weapon"),
             Field::Engines(_) => self
                 .child(index)
@@ -272,10 +309,12 @@ impl Member {
                 .child(index)
                 .object("mindustry.entities.abilities.Ability"),
             Field::Blocks(blocks) => GameHost::block_value(&blocks[index]),
-            Field::ContentVec(ids, kind) => GameHost::content(*kind, ids[index]),
-            Field::OptionalContentVec(Some(ids), kind) => GameHost::content(*kind, ids[index]),
+            Field::ContentVec(ids, kind) => return Ok(Read::Content(*kind, ids[index])),
+            Field::OptionalContentVec(Some(ids), kind) => {
+                return Ok(Read::Content(*kind, ids[index]));
+            }
             _ => unreachable!(),
-        })
+        }))
     }
 
     pub(super) fn call(
@@ -286,26 +325,29 @@ impl Member {
         args: &[HostValue],
     ) -> Result<HostValue, HostError> {
         match object.class() {
-            "arc.struct.Seq" => self.with(host, |field, _| {
-                let n = sequence_len(&field)?;
-                match method {
-                    "get" => self.entry(
-                        &field,
-                        super::number_arg(args, 0).map_err(|e| e.to_string())? as i32 as usize,
-                    ),
-                    "peek" | "first" if n == 0 => Err("Array is empty.".into()),
-                    "peek" => self.entry(&field, n - 1),
-                    "first" => self.entry(&field, 0),
-                    "isEmpty" => Ok(HostValue::Bool(n == 0)),
-                    "any" => Ok(HostValue::Bool(n != 0)),
-                    "toArray" => Ok(HostValue::Array(
-                        (0..n)
-                            .map(|i| self.entry(&field, i))
-                            .collect::<Result<_, _>>()?,
-                    )),
-                    _ => Err(format!("Unknown Seq method '{method}'")),
-                }
-            }),
+            "arc.struct.Seq" => {
+                let value = self.with(host, |field, _| {
+                    let n = sequence_len(&field)?;
+                    match method {
+                        "get" => self.entry(
+                            &field,
+                            super::number_arg(args, 0).map_err(|e| e.to_string())? as i32 as usize,
+                        ),
+                        "peek" | "first" if n == 0 => Err("Array is empty.".into()),
+                        "peek" => self.entry(&field, n - 1),
+                        "first" => self.entry(&field, 0),
+                        "isEmpty" => Ok(Read::Value(HostValue::Bool(n == 0))),
+                        "any" => Ok(Read::Value(HostValue::Bool(n != 0))),
+                        "toArray" => Ok(Read::Entries(
+                            (0..n)
+                                .map(|i| self.entry(&field, i))
+                                .collect::<Result<_, _>>()?,
+                        )),
+                        _ => Err(format!("Unknown Seq method '{method}'")),
+                    }
+                })?;
+                Ok(value.resolve(host))
+            }
             "arc.graphics.Color" => {
                 let HostValue::Object(color) = renderer::color_value(self.color(host)?) else {
                     unreachable!()
@@ -319,17 +361,19 @@ impl Member {
                 }
             }
             "mindustry.type.ItemStack" => {
-                let item = self.child("item").get(host)?;
-                let amount = self.child("amount").get(host)?;
-                let stack = ItemStack::new(
-                    content_id(item, ContentType::Item)?,
-                    number_value(amount)? as i32,
-                );
+                let HostValue::Object(item) = self.child("item").get(host)? else {
+                    return Err(HostError::new("Expected Item"));
+                };
+                let amount = number_value(self.child("amount").get(host)?)? as i32;
                 match method {
-                    "copy" => Ok(super::EventObject::stack(stack)),
+                    "copy" => Ok(super::EventObject::stack(item.resource()?.clone(), amount)),
                     "toString" => Ok(HostValue::String(format!(
                         "{}: {}",
-                        host.logic.world.items[stack.item as usize].localized_name, stack.amount
+                        host.logic
+                            .world
+                            .resolve_item(item.resource()?)
+                            .localized_name,
+                        amount
                     ))),
                     _ => Err(HostError::new(format!(
                         "Unknown ItemStack method '{method}'"

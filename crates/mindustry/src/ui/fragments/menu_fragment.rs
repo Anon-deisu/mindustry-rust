@@ -189,7 +189,7 @@ pub struct MenuFragment {
     width: f32,
     height: f32,
     scale: f32,
-    pointer: [f32; 2],
+    pub(in crate::ui) pointer: [f32; 2],
     pressed: Option<MenuTarget>,
     scroll: [f32; 2],
     visual_scroll: [f32; 2],

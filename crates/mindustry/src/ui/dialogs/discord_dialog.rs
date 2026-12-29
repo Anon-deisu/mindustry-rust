@@ -17,7 +17,7 @@ pub struct DiscordDialog {
     panel: Bounds,
     card: Bounds,
     scale: f32,
-    pointer: [f32; 2],
+    pub(super) pointer: [f32; 2],
     pressed: Option<usize>,
 }
 impl DiscordDialog {

@@ -2,6 +2,7 @@
 use super::{LAccess, LVar, LogicObject, VarRef};
 use crate::arc::{graphics::Colors, math::Rand};
 use crate::ctype::ContentType;
+use crate::type_::{Item, Liquid};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -66,6 +67,8 @@ impl GlobalVars {
         &mut self,
         registry: &crate::content::ContentRegistry,
         blocks: &crate::world::BlockStore,
+        items: &[Item],
+        liquids: &[Liquid],
         exposed: impl Fn(crate::ctype::ContentType, i16) -> bool,
     ) {
         for team in crate::game::Team::base_teams() {
@@ -102,10 +105,7 @@ impl GlobalVars {
                     Some(if kind == ContentType::Block {
                         LogicObject::Block(blocks.current_ref(id as i16))
                     } else {
-                        LogicObject::Content {
-                            kind: kind as u8,
-                            id: id as i16,
-                        }
+                        LogicObject::from_content(kind, id as i16, items, liquids)
                     }),
                     false,
                 );
@@ -119,11 +119,13 @@ impl GlobalVars {
         assets: &std::path::Path,
         registry: &crate::content::ContentRegistry,
         blocks: &crate::world::BlockStore,
+        items: &[Item],
+        liquids: &[Liquid],
     ) {
         let path = assets.join("logicids.dat");
         if path.exists() {
             if let Err(error) = std::fs::read(&path)
-                .and_then(|data| self.load_logic_ids(data.as_slice(), registry, blocks))
+                .and_then(|data| self.load_logic_ids(data.as_slice(), registry, blocks, items, liquids))
             {
                 crate::arc::util::log::error!(
                     "Error reading logic ID mapping '{}': {error}",
@@ -140,6 +142,8 @@ impl GlobalVars {
         reader: impl std::io::Read,
         registry: &crate::content::ContentRegistry,
         blocks: &crate::world::BlockStore,
+        items: &[Item],
+        liquids: &[Liquid],
     ) -> std::io::Result<()> {
         use crate::io::data::Reads;
         let mut input = Reads::new(reader);
@@ -159,10 +163,7 @@ impl GlobalVars {
                     *slot = Some(if kind == ContentType::Block {
                         LogicObject::Block(blocks.current_ref(id))
                     } else {
-                        LogicObject::Content {
-                            kind: kind as u8,
-                            id,
-                        }
+                        LogicObject::from_content(kind, id, items, liquids)
                     });
                     by_content[id as usize] = index as i32;
                 }
@@ -543,6 +544,8 @@ mod tests {
             data.get_ref().as_slice(),
             &loader.registry,
             &logic.world.blocks,
+            &logic.world.items,
+            &logic.world.liquids,
         )?;
         assert!(Rc::ptr_eq(&block, &globals.vars["@multi-press"]));
         for (name, count) in [
@@ -626,18 +629,12 @@ mod tests {
                 logic.world.block_ref(Blocks::MULTI_PRESS)
             ))
         );
-        for (name, kind, id) in [
-            ("l", ContentType::Liquid, Liquids::CYANOGEN),
-            ("u", ContentType::Unit, UnitTypes::MACE),
-            ("i", ContentType::Item, Items::GRAPHITE),
+        for (name, expected) in [
+            ("l", LogicObject::Resource(logic.world.liquids[Liquids::CYANOGEN as usize].reference())),
+            ("u", LogicObject::Content { kind: ContentType::Unit as u8, id: UnitTypes::MACE }),
+            ("i", LogicObject::Resource(logic.world.items[Items::GRAPHITE as usize].reference())),
         ] {
-            assert_eq!(
-                var(name).borrow().objval,
-                Some(LogicObject::Content {
-                    kind: kind as u8,
-                    id
-                })
-            );
+            assert_eq!(var(name).borrow().objval, Some(expected));
         }
         assert_eq!(var("bid").borrow().numi(), 1);
         assert_eq!(var("lid").borrow().numi(), 7);

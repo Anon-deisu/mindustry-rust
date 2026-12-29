@@ -238,7 +238,7 @@ pub(super) fn initialize(
         Family::Production => production::initialize(world, reference),
         Family::Power => power::initialize(world, reference),
         Family::Storage => storage::initialize(world, reference),
-        Family::Turrets => turrets::initialize(world, reference, combat),
+        Family::Turrets => turrets::initialize(world, reference, combat, units.as_deref()),
         Family::Logic => logic::initialize(world, reference),
         Family::Payloads => payloads::initialize(world, reference),
         Family::Units => units::initialize(world, reference),

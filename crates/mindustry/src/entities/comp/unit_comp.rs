@@ -66,14 +66,12 @@ pub struct Unit {
     pub vel: Vec2,
     pub elevation: f32,
     pub hit_size: f32,
-    pub can_boost: bool,
     pub drag: f32,
     pub delta_x: f32,
     pub delta_y: f32,
     pub(crate) movement_delta: f32,
     pub health_comp: HealthComp,
     pub shield_comp: ShieldComp,
-    pub shield_color: Color,
     pub physics: PhysicsComp,
     pub hitbox: HitboxComp,
     pub local: bool,
@@ -212,7 +210,6 @@ impl Unit {
             vel: Vec2::new(0.0, 0.0),
             elevation: if def.flying { 1.0 } else { 0.0 },
             hit_size: def.hit_size,
-            can_boost: def.can_boost,
             drag: def.drag,
             delta_x: 0.0,
             delta_y: 0.0,
@@ -226,9 +223,6 @@ impl Unit {
                 armor: def.armor,
                 ..ShieldComp::default()
             },
-            shield_color: def
-                .shield_color
-                .unwrap_or(crate::game::Team::get(team as i32).color),
             physics: PhysicsComp::default(),
             hitbox: HitboxComp {
                 hit_size: def.hit_size,
@@ -351,7 +345,6 @@ impl Unit {
             vel: Vec2::ZERO,
             elevation: 0.0,
             hit_size: 0.0,
-            can_boost: false,
             drag: 0.0,
             delta_x: 0.0,
             delta_y: 0.0,
@@ -363,7 +356,6 @@ impl Unit {
             },
             shield_comp: ShieldComp::default(),
             // Rust's derived rendering cache is filled by afterSync.setType.
-            shield_color: Color::new(0.0, 0.0, 0.0, 0.0),
             physics: PhysicsComp::default(),
             hitbox: HitboxComp {
                 hit_size: 0.0,
@@ -479,15 +471,19 @@ impl Unit {
     }
     pub fn set_type(&mut self, def: &UnitType) {
         self.type_id = def.id;
-        self.can_boost = def.can_boost;
         self.max_health = def.health;
         self.drag = def.drag;
         self.shield_comp.armor = def.armor;
-        self.shield_color = def
-            .shield_color
-            .unwrap_or(crate::game::Team::get(self.team as i32).color);
         self.hit_size = def.hit_size;
         self.hitbox.hit_size = def.hit_size;
+        if self.mounts.len() != def.weapons.len() {
+            self.mounts = def
+                .weapons
+                .iter()
+                .enumerate()
+                .map(|(i, w)| WeaponMount::new(def.id, i, w).into_ref())
+                .collect();
+        }
         if self.abilities.len() != def.abilities.len()
             || matches!(
                 self.abilities.first(),
@@ -498,14 +494,6 @@ impl Unit {
             for (new, old) in self.abilities.iter_mut().zip(previous) {
                 new.data_mut().data = old.data().data;
             }
-        }
-        if self.mounts.len() != def.weapons.len() {
-            self.mounts = def
-                .weapons
-                .iter()
-                .enumerate()
-                .map(|(i, w)| WeaponMount::new(def.id, i, w).into_ref())
-                .collect();
         }
     }
     pub fn unit_ref(&self) -> crate::entities::unit_ref::UnitRef {
@@ -679,8 +667,8 @@ impl Unit {
     pub fn moving(&self) -> bool {
         super::segment_comp::moving(self)
     }
-    pub fn can_shoot(&self) -> bool {
-        !self.disarmed && !(self.can_boost && self.is_flying())
+    pub fn can_shoot(&self, def: &UnitType) -> bool {
+        !self.disarmed && !(def.can_boost && self.is_flying())
     }
     pub fn within(&self, x: f32, y: f32, radius: f32) -> bool {
         Mathf::dst2(self.x, self.y, x, y) < radius * radius

@@ -362,8 +362,10 @@ pub fn draw_splashes(
                     draw.color = base.map_color;
                     draw.color.mul(1.5);
                     draw.color.a = state.opacity;
-                    let region =
-                        &config.splashes[(life * (config.splashes.len() - 1) as f32) as usize];
+                    let splashes = config.splashes.as_ref().unwrap();
+                    let region = splashes[(life * (splashes.len() - 1) as f32) as usize]
+                        .as_ref()
+                        .expect("RainWeather.load runs before drawing");
                     draw.sprite(
                         &region.name,
                         x,

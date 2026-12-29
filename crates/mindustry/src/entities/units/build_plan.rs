@@ -6,7 +6,11 @@ use crate::{
     ctype::ContentRef,
     game::{Rules, team::DERELICT},
     io::type_io::Object,
-    world::{Block, Building, TILE_SIZE, Tile},
+    world::{
+        Block, Building, TILE_SIZE, Tile,
+        build::{Build, BuildContext},
+        building_ref::world_owned_building,
+    },
 };
 use std::cell::{Ref, RefCell, RefMut};
 use std::collections::VecDeque;
@@ -262,36 +266,44 @@ impl BuildPlan {
             ..Self::default()
         }
     }
+    pub fn placeable(&self, context: &BuildContext<'_>, team: TeamId) -> bool {
+        self.block.as_ref().is_some_and(|block| {
+            Build::valid_place(context, block, team, self.x, self.y, self.rotation, true, true)
+        })
+    }
+    fn matching_building<'a>(&self, world: &'a World) -> Option<&'a Building> {
+        let tile = self.tile(world)?;
+        if self.block.as_ref() != Some(&tile.block) {
+            return None;
+        }
+        Some(world_owned_building(world, tile.build.as_ref()?))
+    }
     pub fn is_rotation(&self, team: TeamId, world: &World) -> bool {
         !self.breaking
-            && world.build(self.x, self.y).is_some_and(|b| {
-                b.team == team
-                    && self.block.as_ref() == Some(&b.block)
-                    && b.rotation != self.rotation
+            && self.matching_building(world).is_some_and(|build| {
+                build.team == team && build.rotation != self.rotation
             })
     }
     pub fn is_derelict_repair(&self, world: &World, rules: &Rules) -> bool {
         !self.breaking
             && rules.derelict_repair
-            && world
-                .build(self.x, self.y)
-                .is_some_and(|b| b.team == DERELICT && self.block.as_ref() == Some(&b.block))
+            && self.matching_building(world).is_some_and(|build| build.team == DERELICT)
     }
     pub fn tile<'a>(&self, world: &'a World) -> Option<&'a Tile> {
         world.tile(self.x, self.y)
     }
     pub fn build<'a>(&self, world: &'a World) -> Option<&'a Building> {
-        world.build(self.x, self.y)
+        Some(world_owned_building(world, self.tile(world)?.build.as_ref()?))
     }
     pub fn draw_x(&self, world: &World) -> f32 {
-        self.x as f32 * TILE_SIZE
+        self.x.wrapping_mul(TILE_SIZE as i32) as f32
             + self
                 .block
                 .as_ref()
                 .map_or(0.0, |block| world.resolve_block(block).offset)
     }
     pub fn draw_y(&self, world: &World) -> f32 {
-        self.y as f32 * TILE_SIZE
+        self.y.wrapping_mul(TILE_SIZE as i32) as f32
             + self
                 .block
                 .as_ref()
@@ -315,7 +327,7 @@ impl BuildPlan {
             return Rect::new(-100.0, -100.0, 0.0, 0.0);
         }
         let block = world.resolve_block(self.block.as_ref().expect("Placement plans have a block"));
-        let size = block.size as f32 * TILE_SIZE;
+        let size = block.size.wrapping_mul(TILE_SIZE as i32) as f32;
         Rect::new(
             self.draw_x(world) - size / 2.0,
             self.draw_y(world) - size / 2.0,
@@ -325,7 +337,7 @@ impl BuildPlan {
     }
     pub fn hitbox(&self, world: &World) -> Rect {
         let size = self.block.as_ref().map_or(TILE_SIZE, |block| {
-            world.resolve_block(block).size as f32 * TILE_SIZE
+            world.resolve_block(block).size.wrapping_mul(TILE_SIZE as i32) as f32
         });
         Rect::new(
             self.draw_x(world) - size / 2.0,

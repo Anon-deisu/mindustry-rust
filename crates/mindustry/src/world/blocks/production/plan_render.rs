@@ -88,13 +88,7 @@ impl ProductionRuntime {
                 config.drawer.draw_plan(&context, regions, draw)
             }
             ProductionBlock::BeamDrill(_) | ProductionBlock::WallCrafter(_) => {
-                sprite(
-                    draw,
-                    &regions.region(&block.name),
-                    context.x,
-                    context.y,
-                    0.0,
-                );
+                sprite(draw, &block.base_region(regions), context.x, context.y, 0.0);
                 sprite(
                     draw,
                     &regions.region(&format!("{}-top", block.name)),

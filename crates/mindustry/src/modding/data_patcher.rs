@@ -364,6 +364,7 @@ impl<'a> PatchContext<'a> {
     }
     fn after_patch(&mut self, target: &PatchTarget) -> Result<(), String> {
         if let PatchTarget::Block(reference) = target {
+            self.world.cache_layers.invalidate();
             let block = self.world.blocks.resolve_mut(reference);
             // On unapply, a retired factory still owns its original plans and
             // their patch item IDs. Its table lives until resetters finish;
@@ -484,6 +485,80 @@ impl<'a> PatchContext<'a> {
         }
         Ok(())
     }
+    /// DataPatcher loads new content before applying field overrides.
+    /// DataManager repeats this operation only for freshly repacked sprites.
+    pub fn load_content_regions(
+        &mut self,
+        target: &PatchTarget,
+        asset: Option<&mut ContentAsset>,
+    ) -> Result<(), String> {
+        if self.headless {
+            return Ok(());
+        }
+        let Some((atlas, _)) = self.registry.region_source() else {
+            return Ok(());
+        };
+        let key = target.key();
+        let id = key.id as usize;
+        let (content, result) = match target {
+            PatchTarget::Block(reference) => {
+                self.world.blocks.resolve_mut(reference).load_icon(atlas);
+                let loaded = crate::world::Block::load_block_regions(self.world, reference, atlas);
+                (&mut self.world.blocks.resolve_mut(reference).content, loaded)
+            }
+            PatchTarget::Other(_) => match key.content_type {
+                ContentType::Item => {
+                    let item = &mut self.world.items[id];
+                    item.load_icon(atlas);
+                    (&mut item.unlockable, Ok(()))
+                }
+                ContentType::Liquid => {
+                    let liquid = &mut self.world.liquids[id];
+                    liquid.load_icon(atlas);
+                    (&mut liquid.unlockable, Ok(()))
+                }
+                ContentType::Status => {
+                    let status = &mut self.units.as_deref_mut().unwrap().status_effects[id];
+                    status.load_icon(atlas);
+                    (&mut status.unlockable, Ok(()))
+                }
+                ContentType::Unit => {
+                    let unit = self.units.as_deref_mut().unwrap().canonical_unit_type_mut(key.id)?;
+                    unit.load_icon(atlas);
+                    unit.load_regions(atlas, self.registry.region_linear());
+                    (&mut unit.unlockable, Ok(()))
+                }
+                ContentType::Weather => {
+                    let weather = &mut self.weather.as_deref_mut().unwrap().definitions[id];
+                    weather.load_icon(atlas);
+                    let loaded = weather.load(atlas).map(|_| ());
+                    (&mut weather.unlockable, loaded)
+                }
+                _ => unreachable!("Only loadable content assets and inline statuses are loaded"),
+            },
+        };
+        if let Err(error) = result {
+            if let Some(asset) = asset {
+                // A client load failure must not remove the server's ID.
+                asset.errored = true;
+                asset.warnings.push(error.clone());
+                content.minfo.error = Some(format!("{}: {error}", asset.base.name));
+                content.minfo.base_error = Some(error);
+            } else {
+                crate::arc::util::log::error!("Failed to load icons for {}: {error}", content.name);
+            }
+        } else if let Some(asset) = asset
+            && key.content_type != ContentType::Weather
+            && !atlas.is_found(content.ui_icon.as_ref().unwrap())
+        {
+            asset.warnings.push(format!(
+                "[{}] Could not find an icon. Ensure that you have an image named '{}' loaded. Remember that imported images always have the 'dp-' prefix automatically applied.",
+                asset.base.name, content.name
+            ));
+        }
+        Ok(())
+    }
+
     fn refresh_ammo_views(&mut self) {
         if let Some(combat) = self.combat.as_deref() {
             // Java reads BulletType.ammoMultiplier directly through ammoTypes.
@@ -657,6 +732,7 @@ impl DataPatcher {
     fn created_weapon(
         &mut self,
         weapon: &mut crate::type_::Weapon,
+        registry: &ContentRegistry,
         combat: Option<&mut CombatWorld>,
         headless: bool,
     ) -> Result<(), String> {
@@ -671,8 +747,8 @@ impl DataPatcher {
             );
             weapon.init_behavior(combat);
         }
-        if !headless {
-            weapon.load_parts();
+        if !headless && let Some((atlas, _)) = registry.region_source() {
+            weapon.load(atlas);
         }
         Ok(())
     }
@@ -1082,16 +1158,25 @@ impl DataPatcher {
                         PatchTarget::Block(reference) => {
                             crate::logic::LogicObject::Block(reference.clone())
                         }
-                        PatchTarget::Other(key) => crate::logic::LogicObject::Content {
-                            kind: key.content_type as u8,
-                            id: key.id,
-                        },
+                        PatchTarget::Other(key) => crate::logic::LogicObject::from_content(
+                            key.content_type,
+                            key.id,
+                            &context.world.items,
+                            &context.world.liquids,
+                        ),
                     }),
                     false,
                 );
                 self.added_vars.push(added);
             }
             report.added_content.push(value.key);
+        }
+        for value in &pending {
+            // Inline statuses share the declaring asset's index but do not
+            // have their own minfo.asset for missing-icon warnings.
+            let asset = &mut content[value.asset_index];
+            let linked = asset.content.as_ref() == Some(&value.target);
+            context.load_content_regions(&value.target, linked.then_some(asset))?;
         }
         context.world.processors.registry = context.registry.clone();
         Self::load_new_bullets(context, self.original_bullet_count);
@@ -1190,13 +1275,15 @@ impl DataPatcher {
             }
         }
         let key = target.key();
-        let (content_target, nested, attributes, requirement_entry) = context
+        let (content_target, nested, attributes, requirement_entry, region_entry) = context
             .with_field(&target, &path, registry, |field| {
                 Ok((
                     field.content_target(),
                     field.nested(),
                     matches!(field, Field::Attributes(_)),
                     field.requirement_entry(),
+                    matches!(field, Field::TextureRegion(_))
+                        && path.last().is_some_and(|name| name.parse::<usize>().is_ok()),
                 ))
             })
             .inspect_err(|error| report.resolution_error(error))?;
@@ -1213,14 +1300,18 @@ impl DataPatcher {
         // the array branch. Only a terminal array index copies the parent array;
         // `items.0.amount` is an ItemStack field and must not replace its array.
         // This record precedes recursive mutation of an existing entry object.
-        if requirement_entry {
+        if requirement_entry || region_entry {
             let parent_path = path[..path.len() - 1].to_vec();
             if !self
                 .recorded
                 .contains(&(receiver.clone(), parent_path.clone()))
             {
                 let previous = context.with_field(&target, &parent_path, registry, |field| {
-                    Ok(field.requirement_parent_snapshot().unwrap())
+                    if region_entry {
+                        field.snapshot()
+                    } else {
+                        Ok(field.requirement_parent_snapshot().unwrap())
+                    }
                 })?;
                 self.recorded.insert((receiver.clone(), parent_path.clone()));
                 self.records.push(PatchRecord {
@@ -1272,7 +1363,11 @@ impl DataPatcher {
         let mut created_statuses = None;
         let result = context.with_assignment_field(&target, &path, registry, |field, mut combat| {
             let requirement_field = field.requirement_field_identity();
-            let record = if let Some(identity) = requirement_field {
+            let record = if region_entry {
+                // The array copy retains every region identity even if a
+                // later patch shrinks the array below this slot's index.
+                false
+            } else if let Some(identity) = requirement_field {
                 !self.recorded_requirement_fields.contains(&identity)
             } else if field.requirement_entry() {
                 // Array-slot resetters retain each original receiver/setter;
@@ -1309,6 +1404,15 @@ impl DataPatcher {
                     previous,
                 });
             }
+            if matches!(field, Field::TextureRegion(_) | Field::TextureRegions(_)) {
+                if matches!(field, Field::TextureRegions(_))
+                    && !headless && !append && matches!(value, Jval::Null)
+                {
+                    return Err(format!("Field '{}' cannot be null.", path.last().unwrap()));
+                }
+                field.read_regions(value, registry, append, |warning| report.warnings.push(warning))?;
+                return Ok(None);
+            }
             if matches!(field, Field::Abilities(_) | Field::Ability(_)) {
                 let first_effect = registry.inline_effects.borrow().len();
                 let first_bullet = combat.as_deref().map(|owner| owner.bullet_types.len());
@@ -1341,7 +1445,7 @@ impl DataPatcher {
                     values, registry, combat.as_deref_mut(), &mut report.warnings,
                 )?;
                 for weapon in &mut entries {
-                    self.created_weapon(weapon, combat.as_deref_mut(), headless)?;
+                    self.created_weapon(weapon, registry, combat.as_deref_mut(), headless)?;
                 }
                 if append {
                     target.extend(entries);
@@ -1360,7 +1464,7 @@ impl DataPatcher {
                 let mut weapon = super::patch_fields::read_weapon(
                     value, registry, combat.as_deref_mut(), &mut report.warnings,
                 )?;
-                self.created_weapon(&mut weapon, combat, headless)?;
+                self.created_weapon(&mut weapon, registry, combat, headless)?;
                 *target = weapon;
                 Ok(None)
             } else if let Field::Consumers(world, reference) = field {
@@ -1543,9 +1647,10 @@ impl DataPatcher {
                     .remove(&reference.object_id());
             }
         }
-        // Non-Block content retains its pre-existing representation in this migration.
-        context.world.items.truncate(self.original_item_count);
-        context.world.liquids.truncate(self.original_liquid_count);
+        // Unapply removes loader membership, not the objects retained by scripts or LVars.
+        context
+            .world
+            .retire_resources(self.original_item_count, self.original_liquid_count);
         if let Some(units) = context.units.as_deref_mut() {
             units.content_unit_count = context.registry.count(ContentType::Unit);
             // Includes the implicit unit declarations made by BuildTurret.init.
@@ -1580,9 +1685,9 @@ impl DataPatcher {
         // the removed suffix before another patch can reuse those ordinals.
         if let Some(start) = self.original_weather_count.take() {
             let weather = context.weather.as_deref_mut().unwrap();
-            for id in weather.group.copy() {
-                if weather.states[&id].weather as usize >= start {
-                    weather.remove(context.world, id);
+            for reference in weather.group.copy() {
+                if weather.resolve(&reference.0).weather as usize >= start {
+                    weather.discard_ref(context.world, &reference.0);
                 }
             }
             weather.definitions.truncate(start);
@@ -1873,7 +1978,8 @@ mod block_tests {
             assert_eq!(weather.definitions.len(), 1);
             assert_eq!(weather.definitions[base as usize].duration, 777.0);
             assert!(!weather.is_active(id));
-            assert_eq!(weather.group.copy(), vec![existing]);
+            assert_eq!(weather.group.size(), 1);
+            assert_eq!(weather.group.index(0).0, weather.states[&existing].identity);
             assert_eq!(weather.states.len(), 1);
             assert_eq!(weather.instance(base).unwrap().life, 400.0);
         }

@@ -3,7 +3,7 @@
 use super::{GameHost, HostError, HostHandle, HostReference, HostValue};
 use crate::{game::Gamemode, net::Host};
 
-fn mode_value(mode: Gamemode) -> HostValue {
+pub(super) fn mode_value(mode: Gamemode) -> HostValue {
     HostHandle::new("mindustry.game.Gamemode", format!("gamemode:{}", mode.name()))
         .retaining(HostReference::Gamemode(mode))
 }

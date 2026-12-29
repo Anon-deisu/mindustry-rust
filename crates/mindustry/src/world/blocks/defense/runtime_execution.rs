@@ -887,7 +887,7 @@ impl super::wall::WallPostContext for WallPostRuntimeContext<'_, '_, '_, '_> {
         );
     }
     fn chance(&mut self, probability: f64) -> bool {
-        self.world.rng.chance(probability)
+        Mathf::chance(&mut self.world.rng, probability)
     }
     fn lightning(
         &mut self,
@@ -980,7 +980,8 @@ mod tests {
         let mut bullet = BasicBulletType::new(2.0, 3.0);
         bullet.range_change = 8.0;
         let bullet = bullet.into();
-        turret.init(&mut block, std::slice::from_ref(&bullet));
+        let dagger = UnitType::new(UnitTypes::DAGGER, "dagger");
+        turret.init(&mut block, |_| Ok(dagger.reference())).unwrap();
         block.init_consumers(&[], &[]);
         let gun = blocks.declare(block, BlockClass::PayloadAmmoTurret);
         let items = vec![Item::new(0, "copper", Color::WHITE)];

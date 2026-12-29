@@ -37,7 +37,7 @@ pub struct AboutDialog {
     scale: f32,
     scroll: ScrollPane,
     credits_scroll: ScrollPane,
-    pointer: [f32; 2],
+    pub(super) pointer: [f32; 2],
     pressed: Option<Button>,
 }
 

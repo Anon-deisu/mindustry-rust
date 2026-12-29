@@ -50,6 +50,7 @@ impl IosLauncher {
             cache,
             locale: host.system_locale(),
             username: host.username(),
+            ios_version: host.ios_version(),
             gl,
             width: drawable.width as u32,
             height: drawable.height as u32,

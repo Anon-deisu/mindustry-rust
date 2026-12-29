@@ -824,7 +824,7 @@ pub fn on_destroyed_base(
             let amount = building.items.as_ref().unwrap().get(item.id).min(cap) as f32;
             explosiveness += item.explosiveness * amount;
             flammability += item.flammability * amount;
-            power += item.charge * amount.powf(1.1) * 150.0;
+            power += item.charge * Mathf::pow(amount, 1.1) * 150.0;
         }
     }
     let mut liquids = Vec::new();
@@ -918,7 +918,7 @@ pub fn on_destroyed_base(
             detached_building.as_deref_mut(),
         )?;
         let additional = if explosiveness > 40.0 {
-            Some(if world.rng.chance(0.5) {
+            Some(if Mathf::chance(&mut world.rng, 0.5) {
                 "blockExplodeExplosive"
             } else {
                 "blockExplodeExplosiveAlt"
@@ -1224,6 +1224,7 @@ thread_local! {
 pub(crate) enum BuildingRemovalStep {
     ProximityUpdate(BuildingRef),
     ProximityRebuild(BuildingRef),
+    RemoveIndex(crate::world::TileRef),
     BeforeTile(crate::world::TileRef),
     AfterTile(crate::world::TileRef),
 }
@@ -1490,6 +1491,7 @@ pub fn change_team_base(
         indexer.remove_index_with(
             world,
             world.resolve_tile(&source_tile),
+            &combat.bullet_types,
             detached_building.as_deref(),
         );
         world.block_indexer = indexer;
@@ -1517,6 +1519,7 @@ pub fn change_team_base(
             world.resolve_tile(&source_tile),
             &combat.bullet_types,
             detached_building.as_deref(),
+            Some((access.world, detached_unit.as_deref())),
         );
         world.block_indexer = indexer;
         let mut event = BuildTeamChangeEvent::default();

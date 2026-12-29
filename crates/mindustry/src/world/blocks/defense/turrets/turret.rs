@@ -6,7 +6,10 @@ use super::{
 };
 use crate::{
     ContentId, EntityId,
-    arc::{graphics::Color, math::Vec2},
+    arc::{
+        graphics::Color,
+        math::{Mathf, Vec2},
+    },
     entities::{
         Unit,
         bullet::{BulletDefinition, BulletType},
@@ -197,7 +200,22 @@ impl Turret {
             self.disable_overlap_check = true;
         }
         self.base.base.init(block);
-        self.tracking_range = self.range.max(self.tracking_range);
+        self.tracking_range = Mathf::max(self.range, self.tracking_range);
+    }
+    pub(super) fn init_ammo_range(
+        &self,
+        block: &mut crate::world::Block,
+        ammo: &[(ContentId, ContentId)],
+        bullets: &[BulletDefinition],
+    ) {
+        if self.target_ground {
+            for &(_, bullet) in ammo {
+                block.place_overlap_range = Mathf::max(
+                    block.place_overlap_range,
+                    self.range + bullets[bullet as usize].range_change + self.place_overlap_margin,
+                );
+            }
+        }
     }
     pub fn limit_range(&self, bullet: &mut BulletType, margin: f32) {
         bullet.lifetime =
@@ -678,7 +696,7 @@ impl TurretBuild {
         if let TurretDefinition::Laser(config) = config {
             config.progress(self.reload_counter)
         } else {
-            (self.reload_counter / config.reload).clamp(0.0, 1.0)
+            Mathf::clamp(self.reload_counter / config.reload)
         }
     }
     /// Between turret updates a player can acquire or release the proxy.
@@ -696,8 +714,7 @@ impl TurretBuild {
             return false;
         }
         self.logic_control_time = Turret::LOGIC_CONTROL_COOLDOWN;
-        self.logic_shooting =
-            shooting.abs() > f64::from(crate::arc::math::Mathf::FLOAT_ROUNDING_ERROR);
+        self.logic_shooting = !(shooting.abs() <= f64::from(Mathf::FLOAT_ROUNDING_ERROR));
         true
     }
     pub fn control_shoot(

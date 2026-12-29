@@ -35,7 +35,7 @@ pub struct HostDialog {
     pub port: String,
     pub friends_only: bool,
     pub hosting: bool,
-    frame: DialogFrame,
+    pub(super) frame: DialogFrame,
     fields: DialogFields<2>,
     tooltips: DialogTooltips,
 }

@@ -214,7 +214,7 @@ impl PlaneBatch {
     fn new(gl: &glow::Context) -> Result<Self, String> {
         let program = program(
             gl,
-            "layout(location=0) in vec3 a_position;\nlayout(location=1) in vec2 a_texCoord0;\nlayout(location=2) in vec4 a_color;\nuniform mat4 u_proj;\nvarying vec2 v_uv;\nvarying vec4 v_color;\nvoid main(){v_uv=a_texCoord0;v_color=a_color;gl_Position=u_proj*vec4(a_position,1.0);}",
+            "attribute vec3 a_position;\nattribute vec2 a_texCoord0;\nattribute vec4 a_color;\nuniform mat4 u_proj;\nvarying vec2 v_uv;\nvarying vec4 v_color;\nvoid main(){v_uv=a_texCoord0;v_color=a_color;gl_Position=u_proj*vec4(a_position,1.0);}",
             "varying vec2 v_uv;\nvarying vec4 v_color;\nuniform sampler2D u_texture;\nvoid main(){gl_FragColor=texture2D(u_texture,v_uv)*v_color;}",
             false,
         )?;
@@ -335,7 +335,11 @@ impl Target {
                     gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth));
                     gl.renderbuffer_storage(
                         glow::RENDERBUFFER,
-                        glow::DEPTH_COMPONENT24,
+                        if gl.version().is_embedded && !gl.gl30() {
+                            glow::DEPTH_COMPONENT16
+                        } else {
+                            glow::DEPTH_COMPONENT24
+                        },
                         size[0] as i32,
                         size[1] as i32,
                     );
@@ -445,6 +449,7 @@ impl NativeCubemap {
         old: &glow::Context,
         gl: &Rc<glow::Context>,
     ) -> Result<(), Box<dyn Error>> {
+        crate::renderer::cache_shader_gpu::NativeCacheShader::restore_all(old, gl)?;
         for map in old.cubemaps.take().into_values().filter_map(|weak| weak.upgrade()) {
             let images = Self::read_faces(&map.paths)?;
             let texture = unsafe { gl.create_texture()? };
@@ -517,6 +522,13 @@ pub(crate) fn install_cubemap_loader(
     files: Rc<FileTree>,
 ) {
     let context = Rc::downgrade(gl);
+    let shader_files = files.clone();
+    hub.set_cache_shader_loader(move |source| {
+        crate::renderer::cache_shader_gpu::NativeCacheShader::load(
+            &context.upgrade().unwrap(), &shader_files, source,
+        ).map_err(|error| error.to_string())
+    });
+    let context = Rc::downgrade(gl);
     hub.set_cubemap_loader(move |base| {
         NativeCubemap::load(&context.upgrade().unwrap(), |face| {
             files.resolve(&format!("{base}{face}.png"))
@@ -532,6 +544,13 @@ pub(crate) fn install_mobile_cubemap_loader(
     gl: Rc<RefCell<Rc<glow::Context>>>,
     files: Rc<FileTree>,
 ) {
+    let context = gl.clone();
+    let shader_files = files.clone();
+    hub.set_cache_shader_loader(move |source| {
+        crate::renderer::cache_shader_gpu::NativeCacheShader::load(
+            &context.borrow(), &shader_files, source,
+        ).map_err(|error| error.to_string())
+    });
     hub.set_cubemap_loader(move |base| {
         NativeCubemap::load(&gl.borrow(), |face| {
             files.resolve(&format!("{base}{face}.png"))
@@ -1072,48 +1091,40 @@ pub(crate) fn program(
     fragment: &str,
     screen: bool,
 ) -> Result<glow::Program, String> {
+    // Arc Shader.preprocess supplies the profile and platform declarations,
+    // including for file-tree overrides and shaders constructed by scripts.
+    for source in [vertex, fragment] {
+        let reason = if source.contains("#ifdef GL_ES") {
+            "GL_ES specific code"
+        } else if source.contains("#version") {
+            "explicit version requirement"
+        } else {
+            continue;
+        };
+        return Err(format!(
+            "Shader contains {reason}; this should be handled by the preprocessor. Code: \n```\n{source}\n```"
+        ));
+    }
     unsafe {
         let program = gl.create_program()?;
         for (kind, source) in [
             (glow::VERTEX_SHADER, vertex),
             (glow::FRAGMENT_SHADER, fragment),
         ] {
-            let shader = gl.create_shader(kind)?;
-            let desktop;
-            let source = if gl.version().is_embedded {
-                source
-            } else {
-                desktop = source
-                    .replace("lowp ", "")
-                    .replace("mediump ", "")
-                    .replace("highp ", "");
-                &desktop
-            };
-            let source = source
-                .replace("attribute ", "in ")
-                .replace(
-                    "varying ",
-                    if kind == glow::VERTEX_SHADER {
-                        "out "
-                    } else {
-                        "in "
-                    },
-                )
-                .replace("texture2D(", "texture(")
-                .replace("textureCube(", "texture(")
-                .replace("gl_FragColor", "out_color");
-            let source = format!(
-                "#version 330 core\n{}\n{source}",
-                if kind == glow::FRAGMENT_SHADER {
-                    "out vec4 out_color;"
-                } else {
-                    ""
+            let shader = match gl.create_shader(kind) {
+                Ok(shader) => shader,
+                Err(error) => {
+                    gl.delete_program(program);
+                    return Err(error);
                 }
-            );
-            gl.shader_source(shader, &source);
+            };
+            gl.shader_source(shader, kind, source);
             gl.compile_shader(shader);
             if !gl.get_shader_compile_status(shader) {
-                return Err(gl.get_shader_info_log(shader));
+                let error = gl.get_shader_info_log(shader);
+                gl.delete_shader(shader);
+                gl.delete_program(program);
+                return Err(error);
             }
             gl.attach_shader(program, shader);
             gl.delete_shader(shader);
@@ -1133,7 +1144,9 @@ pub(crate) fn program(
         }
         gl.link_program(program);
         if !gl.get_program_link_status(program) {
-            return Err(gl.get_program_info_log(program));
+            let error = gl.get_program_info_log(program);
+            gl.delete_program(program);
+            return Err(error);
         }
         Ok(program)
     }

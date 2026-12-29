@@ -165,7 +165,7 @@ impl GameHost<'_> {
             }
             Ok(id as ContentId)
         };
-        let item = |value: ContentId| Self::content(ContentType::Item, value);
+        let item = |value: ContentId| self.catalog_value(ContentType::Item, value);
         match (name, args) {
             ("length", []) => return Ok(HostValue::Number(items.length() as f64)),
             ("total", []) => return Ok(HostValue::Number(items.total().into())),

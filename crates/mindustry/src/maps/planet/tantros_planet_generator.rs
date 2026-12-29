@@ -16,7 +16,7 @@ use crate::{
 };
 use std::io;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct TantrosPlanetGenerator {
     pub base: PlanetGenerator,
     pub c1: Color,

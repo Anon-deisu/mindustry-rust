@@ -1038,12 +1038,10 @@ impl ContentInfoDialog {
                 let preview = format!("{}-preview", weapon.name);
                 let region = if atlas.has_region(&preview) {
                     Some(atlas.region(&preview))
-                } else if atlas.has_region(&weapon.name) {
-                    Some(atlas.region(&weapon.name))
                 } else {
-                    None
+                    weapon.region.clone()
                 };
-                if let Some(region) = region {
+                if let Some(region) = region.filter(|region| atlas.is_found(region)) {
                     card.rows.push(vec![InfoCell::Image {
                         region,
                         size: 60.0,

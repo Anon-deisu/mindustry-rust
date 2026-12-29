@@ -158,25 +158,15 @@ impl PointDefenseBuild {
         {
             self.target = None;
         }
-        if config.coolant.is_some() && self.reload_counter < config.reload {
-            let coolant = config.coolant.as_ref().unwrap();
-            if coolant.efficiency(building, delta, &world.liquids) > 0.0
-                && building.efficiency > 0.0
-            {
-                let capacity = coolant.heat_capacity(building, &world.liquids);
-                let amount = coolant.amount() * coolant.efficiency(building, delta, &world.liquids);
-                coolant.update(building, delta, &world.liquids);
-                self.reload_counter +=
-                    amount * building.edelta(delta) * capacity * config.coolant_multiplier;
-                if world.rng.chance(0.06 * amount as f64) {
-                    let size = world.resolve_block(&building.block).size;
-                    let name = config.cool_effect.clone();
-                    let x = building.x + world.rng.range(size as f32 * 4.0);
-                    let y = building.y + world.rng.range(size as f32 * 4.0);
-                    drop(config);
-                    frame.emit_plain_effect(&world.timers, &name, x, y, 0.0, Color::WHITE);
-                    config = definition.borrow();
-                }
+        if self.reload_counter < config.reload {
+            let effect = config.update_cooling(building, delta, world, |_, cooling| {
+                self.reload_counter += cooling;
+            });
+            if let Some(pos) = effect {
+                let name = config.cool_effect.clone();
+                drop(config);
+                frame.emit_plain_effect(&world.timers, &name, pos.x, pos.y, 0.0, Color::WHITE);
+                config = definition.borrow();
             }
         }
         if let Some(handle) = self.target.clone() {

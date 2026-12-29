@@ -5,9 +5,10 @@ use super::{
     element::{Bounds, TextMetrics},
     fonts::ContentIcons,
     fragments::hud_fragment::label_text,
+    notifications::NoticeActions,
 };
 use crate::{
-    arc::graphics::Color,
+    arc::{graphics::Color, math::Interp},
     graphics::{
         Layer,
         draw::{DrawList, FontKind, align},
@@ -31,12 +32,10 @@ struct AnnouncementState {
 struct Announcement {
     id: u64,
     text: String,
-    elapsed: f32,
-    duration: f32,
+    actions: NoticeActions,
     kind: AnnouncementKind,
 }
 enum AnnouncementKind {
-    Sector,
     Announce,
     Toast {
         margin_top: f32,
@@ -49,38 +48,26 @@ enum AnnouncementKind {
 }
 
 impl Announcement {
-    fn alpha(&self) -> f32 {
-        let fraction = self.elapsed / self.duration;
-        match self.kind {
-            AnnouncementKind::Popup { .. } => 1.0,
-            AnnouncementKind::Toast { .. } => {
-                let fade = ((fraction - 0.9) * 10.0).clamp(0.0, 1.0);
-                1.0 - crate::arc::math::Interp::FADE.apply(fade)
-            }
-            AnnouncementKind::Sector | AnnouncementKind::Announce => 1.0 - fraction.powi(4),
-        }
-    }
-
     // Table.align positions the padded cell, not the text inside it.
     fn center(&self, [w, h]: [f32; 2], [width, height]: [f32; 2], scale: f32) -> [f32; 2] {
         match self.kind {
-            AnnouncementKind::Sector | AnnouncementKind::Announce => [w / 2.0, h / 2.0],
+            AnnouncementKind::Announce => [w / 2.0, h / 2.0],
             AnnouncementKind::Toast { margin_top } => {
                 [w / 2.0, h - margin_top - 10.0 * scale - height / 2.0]
             }
             AnnouncementKind::Popup { align, padding, .. } => {
                 let [top, left, bottom, right] = padding.map(|pad| pad as f32 * scale);
-                let x = if align & align::LEFT != 0 {
-                    left + width / 2.0
-                } else if align & align::RIGHT != 0 {
+                let x = if align & align::RIGHT != 0 {
                     w - right - width / 2.0
+                } else if align & align::LEFT != 0 {
+                    left + width / 2.0
                 } else {
                     (w + left - right) / 2.0
                 };
-                let y = if align & align::TOP != 0 {
-                    h - top - height / 2.0
-                } else if align & align::BOTTOM != 0 {
+                let y = if align & align::BOTTOM != 0 {
                     bottom + height / 2.0
+                } else if align & align::TOP != 0 {
+                    h - top - height / 2.0
                 } else {
                     (h + bottom - top) / 2.0
                 };
@@ -135,14 +122,7 @@ impl Announcements {
             )
         };
         let text = format!("[accent]{sector_name}\n{resources}");
-        // Table.act(0.1f) occurs before adding the original announcement to the scene.
-        self.push(Announcement {
-            id: 0,
-            text,
-            elapsed: 0.1,
-            duration: 5.0,
-            kind: AnnouncementKind::Sector,
-        });
+        self.announce(text, 5.0);
     }
     pub fn has_announcement(&self) -> bool {
         let state = self.0.borrow();
@@ -151,25 +131,29 @@ impl Announcements {
             .is_some_and(|last| state.entries.iter().any(|entry| entry.id == last))
     }
     pub fn announce(&self, text: String, duration: f32) {
+        // UI.announce calls Table.act(0.1f) before adding it to the scene.
+        let mut actions = NoticeActions::fade(duration, Interp::POW4_IN);
+        actions.act(0.1);
         self.push(Announcement {
             id: 0,
             text,
-            elapsed: 0.1,
-            duration,
+            actions,
             kind: AnnouncementKind::Announce,
         });
     }
     pub(super) fn set_core_info_margin(&self, margin: f32) {
         self.0.borrow_mut().core_info_margin = margin;
     }
+    pub(crate) fn core_info_margin(&self) -> f32 {
+        self.0.borrow().core_info_margin
+    }
     pub fn toast(&self, text: String, duration: f32) {
         // UI.showInfoToast captures the current coreinfo height when the table is created.
-        let margin_top = self.0.borrow().core_info_margin;
+        let margin_top = self.core_info_margin();
         self.push(Announcement {
             id: 0,
             text,
-            elapsed: 0.0,
-            duration,
+            actions: NoticeActions::delay(duration * 0.9, Some(duration * 0.1)),
             kind: AnnouncementKind::Toast { margin_top },
         });
     }
@@ -190,8 +174,7 @@ impl Announcements {
             self.push(Announcement {
                 id: 0,
                 text,
-                elapsed: 0.0,
-                duration,
+                actions: NoticeActions::delay(duration, None),
                 kind: AnnouncementKind::Popup { id, align, padding },
             });
         }
@@ -208,21 +191,22 @@ impl Announcements {
         state.entries.push(entry);
     }
 
+    pub(super) fn update_hud_toasts(&self, delta_seconds: f32) {
+        self.0.borrow_mut().hud_toasts.update(delta_seconds);
+    }
+
     pub fn update(&self, delta_seconds: f32, hud_shown: bool) {
-        let mut state = self.0.borrow_mut();
-        state.hud_toasts.update(delta_seconds);
-        state.entries.retain_mut(|entry| {
-            entry.elapsed += delta_seconds;
-            entry.elapsed < entry.duration
-                && (hud_shown
-                    || matches!(
-                        entry.kind,
-                        AnnouncementKind::Toast { .. } | AnnouncementKind::Popup { .. }
-                    ))
+        self.0.borrow_mut().entries.retain_mut(|entry| {
+            // Group.act skips invisible actors. Only the center announcement
+            // uses update() rather than visible() and removes itself when hidden.
+            if !hud_shown {
+                return !matches!(entry.kind, AnnouncementKind::Announce);
+            }
+            entry.actions.act(delta_seconds)
         });
     }
 
-    pub fn draw(
+    pub(super) fn draw(
         &self,
         list: &mut DrawList,
         metrics: &impl TextMetrics,
@@ -230,29 +214,23 @@ impl Announcements {
         viewport: [f32; 2],
         scene: Bounds,
         scale: f32,
+        front: bool,
     ) {
         let state = self.0.borrow();
         let mut overlay = DrawList::default();
         overlay.z = Layer::MAX + 1.0;
         for entry in &state.entries {
+            // UI.announce moves its table to the front on every act.
+            if matches!(entry.kind, AnnouncementKind::Announce) != front {
+                continue;
+            }
             let text = label_text(bundle, &entry.text);
-            let margin = match entry.kind {
-                AnnouncementKind::Sector | AnnouncementKind::Announce => 8.0,
-                _ => 4.0,
-            } * scale;
-            let width = text
-                .lines()
-                .map(|line| metrics.width(line, FontKind::Outline, scale))
-                .fold(0.0_f32, f32::max)
+            let margin = if front { 8.0 } else { 4.0 } * scale;
+            let width = metrics.width(text, FontKind::Outline, scale) + margin * 2.0;
+            let height = metrics.wrapped_height(text, FontKind::Outline, scale, f32::INFINITY)
                 + margin * 2.0;
-            let height = metrics.line_height(FontKind::Outline, scale)
-                * text.split('\n').count() as f32
-                + margin * 2.0;
-            let alpha = entry.alpha();
-            let extent = match entry.kind {
-                AnnouncementKind::Sector | AnnouncementKind::Announce => viewport,
-                _ => [scene.width, scene.height],
-            };
+            let alpha = entry.actions.alpha;
+            let extent = if front { viewport } else { [scene.width, scene.height] };
             let [x, y] = entry.center(extent, [width, height], scale);
             let center = [scene.x + x, scene.y + y];
             overlay.color = Color::new(0.0, 0.0, 0.0, 0.3 * alpha);
@@ -263,7 +241,12 @@ impl Announcements {
                 height,
             );
             overlay.color = Color::new(1.0, 1.0, 1.0, alpha);
-            overlay.text(text, center, scale, 0.0, align::CENTER, FontKind::Outline);
+            let (anchor, align) = if front {
+                (center, align::CENTER)
+            } else {
+                ([center[0] - width / 2.0 + margin, center[1]], align::LEFT)
+            };
+            overlay.text(text, anchor, scale, 0.0, align, FontKind::Outline);
         }
         list.commands.append(&mut overlay.commands);
     }
@@ -311,7 +294,7 @@ mod tests {
             align::LEFT | align::BOTTOM,
         )?;
         deliver(RpcId::InfoPopup2, Some("old"), align::TOP)?;
-        messages.update(2.0, false);
+        messages.update(2.0, true);
         deliver(
             RpcId::InfoPopupReliable2,
             Some("new"),
@@ -326,20 +309,21 @@ mod tests {
             assert_eq!(center(1), [90.0, 80.0]);
             assert_eq!(center(2), [670.0, 560.0]);
             assert_eq!(state.entries[2].text, "new");
-            assert_eq!(state.entries[2].elapsed, 0.0);
+            assert_eq!(state.entries[2].actions.elapsed, 0.0);
         }
         deliver(RpcId::InfoPopup, None, 0)?;
         assert_eq!(messages.0.borrow().entries.len(), 3);
         messages.update(3.0, true);
+        messages.update(0.0, true);
         assert_eq!(messages.0.borrow().entries.len(), 1);
-        assert_eq!(messages.0.borrow().entries[0].alpha(), 1.0);
+        assert_eq!(messages.0.borrow().entries[0].actions.alpha, 1.0);
         deliver(RpcId::InfoPopup2, None, 0)?;
         assert!(messages.0.borrow().entries.is_empty());
         Ok(())
     }
 
     #[test]
-    fn hidden_toasts_age_but_center_announcements_are_removed() -> std::io::Result<()> {
+    fn hidden_toasts_pause_but_center_announcements_are_removed() -> std::io::Result<()> {
         let mut hud = HudFragment::default();
         let messages = Announcements::default();
         let announce = RpcPacket::new(RpcId::Announce, |out| {
@@ -347,7 +331,7 @@ mod tests {
         })?;
         read_client(&mut hud, &messages, &announce)?;
         assert!(messages.has_announcement());
-        assert_eq!(messages.0.borrow().entries[0].elapsed, 0.1);
+        assert_eq!(messages.0.borrow().entries[0].actions.elapsed, 0.1);
         messages.update(0.1, false);
         assert!(!messages.has_announcement());
         let toast = RpcPacket::new(RpcId::InfoToast, |out| {
@@ -357,10 +341,12 @@ mod tests {
         read_client(&mut hud, &messages, &toast)?;
         messages.update(9.0, false);
         assert!(messages.has_announcement());
-        assert_eq!(messages.0.borrow().entries[0].alpha(), 1.0);
+        messages.update(9.0, true);
+        assert_eq!(messages.0.borrow().entries[0].actions.alpha, 1.0);
         messages.update(0.5, true);
-        assert!((messages.0.borrow().entries[0].alpha() - 0.5).abs() < 0.00001);
+        assert!((messages.0.borrow().entries[0].actions.alpha - 0.5).abs() < 0.00001);
         messages.update(0.5, true);
+        messages.update(0.0, true);
         assert!(!messages.has_announcement());
         Ok(())
     }

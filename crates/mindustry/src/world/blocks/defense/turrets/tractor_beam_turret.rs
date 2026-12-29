@@ -253,13 +253,13 @@ impl TractorBeamBuild {
             if let Some(coolant) = &config.coolant {
                 let liquid = building.liquids.as_ref().unwrap().current();
                 let heat_capacity = world.liquids[liquid as usize].heat_capacity;
-                let used = building
-                    .liquids
-                    .as_ref()
-                    .unwrap()
-                    .get(liquid)
-                    .min(coolant.amount() * delta)
-                    .min(((1.0 / self.coolant_multiplier) / heat_capacity).max(0.0));
+                let used = Mathf::min(
+                    Mathf::min(
+                        building.liquids.as_ref().unwrap().get(liquid),
+                        coolant.amount() * delta,
+                    ),
+                    Mathf::max(0.0, (1.0 / self.coolant_multiplier) / heat_capacity),
+                );
                 building.liquids.as_mut().unwrap().remove(liquid, used);
                 if Mathf::chance(&mut world.rng, 0.06 * used as f64) {
                     let size = world.resolve_block(&building.block).size;

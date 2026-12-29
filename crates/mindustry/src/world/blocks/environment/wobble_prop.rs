@@ -53,26 +53,14 @@ impl WobbleProp {
 }
 /// Block.load replaces the base region with variantRegions[0] after @Load fields.
 pub(super) fn base_region(block: &Block, regions: &impl RegionSource) -> TextureRegion {
-    if block.variants == 0 {
-        regions.region(&block.name)
-    } else {
-        regions.region(&format!("{}1", block.name))
-    }
+    block.base_region(regions)
 }
 pub(super) fn variant_region(
     block: &Block,
     tile: &Tile,
     regions: &impl RegionSource,
 ) -> TextureRegion {
-    regions.region(&if block.variants > 0 {
-        format!(
-            "{}{}",
-            block.name,
-            Mathf::random_seed_int(tile.pos() as i64, 0, block.variants - 1) + 1
-        )
-    } else {
-        block.name.clone()
-    })
+    block.variant_region(tile.pos() as i64, regions)
 }
 pub(super) fn wobble(
     draw: &mut DrawList,

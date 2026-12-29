@@ -1,9 +1,20 @@
 // Source: core/src/mindustry/ai/Pathfinder.java
 
-use crate::TeamId;
-use crate::{arc::{math::Rand, util::Time}, game::GameState, world::meta::BlockFlag};
+use crate::{
+    TeamId,
+    arc::{
+        math::{Rand, Vec2},
+        util::Time,
+    },
+    core::World,
+    entities::application_tasks::ApplicationTask,
+    game::GameState,
+    world::meta::BlockFlag,
+};
 use std::cell::{RefCell, RefMut};
 use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 pub const IMPASSABLE: i32 = -1;
@@ -197,10 +208,11 @@ pub struct EnemyCoreField {
 }
 
 impl EnemyCoreField {
-    pub fn new(identity_hash: i32) -> Self {
+    pub fn new() -> Self {
+        static NEXT_FIELD: AtomicI32 = AtomicI32::new(1);
         Self {
             rand: Rand::new(0),
-            identity_hash,
+            identity_hash: NEXT_FIELD.fetch_add(1, Ordering::Relaxed),
         }
     }
 
@@ -254,6 +266,22 @@ impl EnemyCoreField {
             out.extend_from_slice(spawns);
         }
         out
+    }
+}
+
+/// PositionTarget retains a live position source, not a copy of its coordinates.
+pub struct PositionTarget<F> {
+    pub position: F,
+}
+
+impl<F: Fn(&World) -> Vec2> PositionTarget<F> {
+    pub fn new(position: F) -> Self {
+        Self { position }
+    }
+
+    pub fn positions(&self, world: &World) -> Vec<i32> {
+        let point = (self.position)(world);
+        vec![world.pack_array(World::to_tile(point.x), World::to_tile(point.y))]
     }
 }
 
@@ -476,6 +504,15 @@ impl Flowfield {
     }
 }
 
+type FlowKey = (TeamId, PathCost, u8);
+
+#[derive(Debug)]
+enum FlowTask {
+    Register(FlowKey),
+    UpdateTargets(FlowKey),
+    MarkDirty,
+}
+
 /// Owns the packed grid and cached flowfields. Target collection and frontier
 /// expansion run on different clocks, as in Pathfinder's listener and worker.
 #[derive(Debug)]
@@ -483,7 +520,10 @@ pub struct Pathfinder {
     pub width: i32,
     pub height: i32,
     pub tiles: Vec<PathTile>,
-    pub fields: RefCell<BTreeMap<(TeamId, PathCost, u8), Flowfield>>,
+    pub fields: RefCell<BTreeMap<FlowKey, Flowfield>>,
+    tasks: RefCell<Vec<FlowTask>>,
+    thread_list: Vec<FlowKey>,
+    main_list: Rc<RefCell<Vec<FlowKey>>>,
     pub needs_refresh: bool,
     pub last_refresh_time: i64,
     next_update: Instant,
@@ -496,6 +536,9 @@ impl Pathfinder {
             height: world.height(),
             tiles: vec![PathTile(0); (world.width() * world.height()) as usize],
             fields: RefCell::new(BTreeMap::new()),
+            tasks: RefCell::new(Vec::new()),
+            thread_list: Vec::new(),
+            main_list: Rc::default(),
             needs_refresh: false,
             last_refresh_time: 0,
             next_update: Instant::now(),
@@ -619,28 +662,31 @@ impl Pathfinder {
         }
     }
 
-    /// Main-thread refresh used by PositionTarget and other moving destinations.
-    pub fn refresh_field(
-        &mut self,
+    /// PositionTarget is a field provider, not a second built-in field type.
+    pub fn get_position_field(
+        &self,
+        world: &World,
         team: TeamId,
         cost: PathCost,
         field_type: u8,
-        positions: impl FnOnce() -> Vec<i32>,
-    ) {
-        let field = self
-            .fields
-            .get_mut()
-            .get_mut(&(team, cost, field_type))
-            .expect("The flowfield is registered before querying its target");
-        if field.refresh_rate > 0
+        target: &PositionTarget<impl Fn(&World) -> Vec2>,
+    ) -> RefMut<'_, Flowfield> {
+        let key = (team, cost, field_type);
+        let mut field = self.get_field(team, cost, field_type, 900, || target.positions(world));
+        if field.initialized
+            && field.has_targets()
+            && field.refresh_rate > 0
             && field.refresh_rate != NEVER_REFRESH
             && Time::time_since_millis(field.last_update_time) > i64::from(field.refresh_rate)
             && field.frontier.is_empty()
         {
             field.last_update_time = Time::millis();
-            field.replace_targets(positions());
-            field.update_targets();
+            // getTargetTile samples once into tmpArray, then again into targets.
+            let _ = target.positions(world);
+            field.replace_targets(target.positions(world));
+            self.tasks.borrow_mut().push(FlowTask::UpdateTargets(key));
         }
+        field
     }
 
     /// The first query records the field's actual targets. Registration and
@@ -650,12 +696,16 @@ impl Pathfinder {
         team: TeamId,
         cost: PathCost,
         field_type: u8,
+        refresh_rate: i32,
         targets: impl FnOnce() -> Vec<i32>,
     ) -> RefMut<'_, Flowfield> {
+        let key = (team, cost, field_type);
         RefMut::map(self.fields.borrow_mut(), |fields| {
-            fields.entry((team, cost, field_type)).or_insert_with(|| {
+            fields.entry(key).or_insert_with(|| {
                 let mut field = Flowfield::new(self.width, self.height, 1, team, cost);
+                field.refresh_rate = refresh_rate;
                 field.replace_targets(targets());
+                self.tasks.borrow_mut().push(FlowTask::Register(key));
                 field
             })
         })
@@ -665,39 +715,78 @@ impl Pathfinder {
         &mut self,
         mut positions: impl FnMut(TeamId, PathCost, u8) -> Vec<i32>,
     ) {
-        if !self.needs_refresh || Time::time_since_millis(self.last_refresh_time) < 100 {
+        if !self.needs_refresh {
             return;
         }
-        self.last_refresh_time = Time::millis();
+        let now = Time::millis();
+        if now - self.last_refresh_time < 100 {
+            return;
+        }
+        self.last_refresh_time = now;
         self.needs_refresh = false;
-        for (&(team, cost, kind), field) in self.fields.get_mut() {
-            if !field.initialized {
-                continue;
-            }
+        let fields = self.fields.get_mut();
+        for &key in self.main_list.borrow().iter() {
+            let field = fields.get_mut(&key).unwrap();
             if field.needs_refresh() {
+                let (team, cost, kind) = key;
                 field.replace_targets(positions(team, cost, kind));
             }
-            field.dirty = true;
         }
+        self.tasks.get_mut().push(FlowTask::MarkDirty);
     }
 
-    pub(crate) fn run_if_due(&mut self) {
+    fn register_path(&mut self, world: &World, key: FlowKey) {
+        self.fields.get_mut().get_mut(&key).unwrap().register();
+        self.thread_list.push(key);
+        let main_list = Rc::clone(&self.main_list);
+        world.app_tasks.post(ApplicationTask::Runnable(Rc::new(move || {
+            main_list.borrow_mut().push(key);
+        })));
+    }
+
+    pub(super) fn preload_path(&mut self, world: &World, key: FlowKey) {
+        self.register_path(world, key);
+        let field = self.fields.get_mut().get_mut(&key).unwrap();
+        field.update_frontier(&self.tiles, None);
+    }
+
+    pub(super) fn start(&mut self) {
+        // getField posted registrations that preloadPath has already completed.
+        self.tasks.get_mut().clear();
+        self.needs_refresh = false;
+        self.next_update = Instant::now();
+    }
+
+    pub(crate) fn run_if_due(&mut self, world: &World) {
         if Instant::now() >= self.next_update {
-            self.update(Some(MAX_UPDATE));
+            self.update(world);
             self.next_update = Instant::now() + Duration::from_millis(UPDATE_INTERVAL_MS);
         }
     }
 
-    pub fn update(&mut self, budget: Option<Duration>) {
-        for field in self.fields.get_mut().values_mut() {
-            if !field.initialized {
-                field.register();
+    fn update(&mut self, world: &World) {
+        for task in std::mem::take(self.tasks.get_mut()) {
+            match task {
+                FlowTask::Register(key) => self.register_path(world, key),
+                FlowTask::UpdateTargets(key) => {
+                    self.fields.get_mut().get_mut(&key).unwrap().update_targets();
+                }
+                FlowTask::MarkDirty => {
+                    let fields = self.fields.get_mut();
+                    for key in &self.thread_list {
+                        fields.get_mut(key).unwrap().dirty = true;
+                    }
+                }
             }
+        }
+        let fields = self.fields.get_mut();
+        for key in &self.thread_list {
+            let field = fields.get_mut(key).unwrap();
             if field.dirty && field.frontier.is_empty() {
                 field.update_targets();
                 field.dirty = false;
             }
-            field.update_frontier(&self.tiles, budget);
+            field.update_frontier(&self.tiles, Some(MAX_UPDATE));
         }
     }
 }

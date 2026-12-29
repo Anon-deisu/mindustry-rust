@@ -5,10 +5,12 @@ use super::patch_fields::{Field, PatchObject, unlockable_field};
 use crate::{
     ctype::ContentType,
     game::{CampaignRules, SectorInfo},
+    maps::{generators::PlanetGenerator, planet::ErekirPlanetGenerator},
     type_::{ItemSeq, Planet, PlanetGeneratorKind, Sector, SectorPreset, SectorRect},
 };
 pub(crate) use fields::{CampaignField, CampaignSnapshot};
 pub(super) use fields::{read_replacements, read_unlockables};
+use std::cell::RefMut;
 
 impl PatchObject for Planet {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
@@ -242,13 +244,22 @@ impl PatchObject for SectorInfo {
     }
 }
 
+fn generator_seed<'a>(
+    base: RefMut<'a, PlanetGenerator>,
+    name: &str,
+) -> Result<Field<'a>, String> {
+    let seed = match name {
+        "baseSeed" => RefMut::map(base, |generator| &mut generator.base_seed),
+        "seed" => RefMut::map(base, |generator| &mut generator.seed),
+        "rand" | "sector" => return Err(format!("Field '{name}' cannot be edited (non-public)")),
+        _ => return Err(format!("Unknown PlanetGenerator field '{name}'")),
+    };
+    Ok(Field::Campaign(CampaignField::GeneratorSeed(seed)))
+}
+
 impl PatchObject for PlanetGeneratorKind {
     fn field(&mut self, name: &str) -> Result<Field<'_>, String> {
-        if name == "defaultLoadout"
-            || (!matches!(self, Self::Asteroid { .. }) && matches!(name, "baseSeed" | "seed"))
-            || (matches!(self, Self::Erekir)
-                && matches!(name, "heightScl" | "octaves" | "persistence" | "heightPow" | "heightMult"))
-        {
+        if name == "defaultLoadout" {
             return Err(format!("Unmapped PlanetGenerator field '{name}'"));
         }
         let Self::Asteroid {
@@ -279,7 +290,25 @@ impl PatchObject for PlanetGeneratorKind {
             ..
         } = self
         else {
-            return Err(format!("Unknown PlanetGenerator field '{name}'"));
+            let base = match self {
+                Self::Serpulo(g) => RefMut::map(g.borrow_mut(), |g| &mut g.base),
+                Self::Tantros(g) => RefMut::map(g.borrow_mut(), |g| &mut g.base),
+                Self::Erekir(g) => {
+                    let height: fn(&mut ErekirPlanetGenerator) -> &mut f32 = match name {
+                        "heightScl" => |g| &mut g.height_scl,
+                        "octaves" => |g| &mut g.octaves,
+                        "persistence" => |g| &mut g.persistence,
+                        "heightPow" => |g| &mut g.height_pow,
+                        "heightMult" => |g| &mut g.height_mult,
+                        _ => return generator_seed(RefMut::map(g.borrow_mut(), |g| &mut g.base), name),
+                    };
+                    return Ok(Field::Campaign(CampaignField::GeneratorHeight(
+                        RefMut::map(g.borrow_mut(), height),
+                    )));
+                }
+                Self::Asteroid { .. } => unreachable!(),
+            };
+            return generator_seed(base, name);
         };
         Ok(match name {
             "baseSeed" => Field::I32(base_seed),

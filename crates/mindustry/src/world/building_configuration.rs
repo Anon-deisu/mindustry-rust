@@ -4,13 +4,14 @@
 // Source: core/src/mindustry/world/blocks/storage/CoreBlock.java
 // Source: core/src/mindustry/world/blocks/power/LightBlock.java
 use crate::{
-    ContentId, EntityId,
+    EntityId,
     arc::math::geom::Point2,
-    core::World,
-    ctype::{ContentRef, ContentType},
-    game::Rules,
+    core::{World, runtime_context::UnitFrameContext},
+    ctype::ContentType,
+    entities::{CombatWorld, UnitCombatAccess, UnitWorld, unit_ref::UnitRef},
     io::type_io::Object,
     world::{
+        Building, BuildingRef, Definition,
         blocks::{
             distribution::runtime::{LogisticsBlock, LogisticsState},
             logic::runtime::{LogicDefinition, LogicRuntime},
@@ -18,236 +19,14 @@ use crate::{
                 PayloadContent,
                 runtime::{PayloadDefinition, PayloadState},
             },
-            power::PowerNode,
             units::{CargoDefinition, CargoState},
         },
-        meta::VisibilityContext,
-    },
-};
-use crate::{
-    core::runtime_context::UnitFrameContext,
-    entities::{CombatWorld, UnitCombatAccess, UnitWorld, unit_ref::UnitRef},
-    world::{
-        Building, BuildingRef, Definition,
         building_ref::{BuildingRefTarget, with_building_ref_detached},
     },
 };
 use std::io;
 
-/// Live context used by content-dependent handlers such as Constructor.canProduce.
-pub struct BuildingConfigurationContext<'a> {
-    pub rules: &'a Rules,
-    pub unit_types:
-        &'a std::collections::BTreeMap<ContentId, std::sync::Arc<crate::type_::UnitType>>,
-    pub visibility: &'a VisibilityContext,
-    pub advanced_launch_pad_unlocked: bool,
-    pub planet: Option<ContentId>,
-    pub sun_id: ContentId,
-}
-
 impl World {
-    /// Applies the local Building.configured(null, value) branch of configureAny.
-    /// Network authorization and ConfigEvent delivery belong to the caller.
-    pub fn configure_any(
-        &mut self,
-        id: EntityId,
-        value: &Object,
-        units: &UnitWorld,
-        context: &BuildingConfigurationContext<'_>,
-    ) -> Result<(), String> {
-        if let Object::Building(source) = value {
-            let config = configuration_for_reference(self, units, source)
-                .map_err(|error| error.to_string())?;
-            if !matches!(config, Object::Null | Object::Building(_)) {
-                return self.configure_any(id, &config, units, context);
-            }
-            return Ok(());
-        }
-
-        let building = &self.buildings[&id];
-        let (block, position) = (building.block.clone(), building.tile);
-        if definition_matches(
-            self.logistics.definitions.get(&block.object_id()),
-            |definition| matches!(definition, LogisticsBlock::LiquidSource(_)),
-        ) {
-            let source = match value {
-                Object::Null => Some(None),
-                Object::Content(ContentType::Liquid, id) => {
-                    Some((!self.liquids[*id as usize].removed).then_some(*id))
-                }
-                _ => None,
-            };
-            if let Some(source) = source {
-                let LogisticsState::LiquidSource(state) =
-                    self.logistics.states.get_mut(&position).unwrap()
-                else {
-                    unreachable!()
-                };
-                state.source = source;
-                return Ok(());
-            }
-        }
-        if definition_matches(
-            self.cargo.definitions.get(&block.object_id()),
-            |definition| matches!(definition, CargoDefinition::UnloadPoint(_)),
-        ) {
-            let item = match value {
-                Object::Null => Some(None),
-                Object::Content(ContentType::Item, item) => Some(Some(*item)),
-                _ => None,
-            };
-            if let Some(item) = item {
-                self.cargo.configure_ref(&building.object_ref(), item);
-                return Ok(());
-            }
-        }
-        if let Some(definition) = self.payloads.definitions.get(&block.object_id()).cloned() {
-            let definition = definition.borrow();
-            if let PayloadDefinition::Units(definition) = &*definition {
-                let PayloadState::Units(state) = self.payloads.states.get_mut(&id).unwrap() else {
-                    unreachable!("unit block owns its unit production state");
-                };
-                if definition.configure(
-                    self.blocks.resolve(&block),
-                    state,
-                    value,
-                    context.unit_types,
-                ) {
-                    return Ok(());
-                }
-            }
-        }
-
-        if definition_matches(
-            self.logistics.definitions.get(&block.object_id()),
-            |definition| {
-                matches!(
-                    definition,
-                    LogisticsBlock::Sorter(_)
-                        | LogisticsBlock::DuctRouter(_)
-                        | LogisticsBlock::StackRouter(_)
-                        | LogisticsBlock::Unloader(_)
-                        | LogisticsBlock::DirectionalUnloader(_)
-                )
-            },
-        ) {
-            let item = match value {
-                Object::Null => Some(None),
-                Object::Content(ContentType::Item, item) => Some(Some(*item)),
-                _ => None,
-            };
-            if let Some(item) = item {
-                if !self.configure_sorter(position, item) {
-                    return Err(unavailable(self, &block, "item configuration state"));
-                }
-                return Ok(());
-            }
-        }
-        if definition_matches(
-            self.logistics.definitions.get(&block.object_id()),
-            |definition| {
-                matches!(
-                    definition,
-                    LogisticsBlock::ItemBridge(_)
-                        | LogisticsBlock::BufferedItemBridge(_)
-                        | LogisticsBlock::LiquidBridge(_)
-                )
-            },
-        ) {
-            let applied = match value {
-                Object::Integer(link) => Some(self.configure_item_bridge(position, *link)),
-                Object::Point2(offset) => {
-                    Some(self.configure_item_bridge_offset(position, [offset.x, offset.y]))
-                }
-                _ => None,
-            };
-            if let Some(applied) = applied {
-                if !applied {
-                    return Err(unavailable(self, &block, "bridge configuration state"));
-                }
-                return Ok(());
-            }
-        }
-        if PowerNode::definition(self, position).is_some() {
-            match value {
-                Object::Integer(target) => {
-                    // false means the source handler rejected an invalid link,
-                    // not that the handler is unavailable.
-                    self.configure_power_link(position, *target);
-                    return Ok(());
-                }
-                Object::Point2Array(offsets) => {
-                    let offsets: Vec<_> =
-                        offsets.iter().map(|offset| [offset.x, offset.y]).collect();
-                    self.configure_power_offsets(position, &offsets);
-                    return Ok(());
-                }
-                _ => {}
-            }
-        }
-        if definition_matches(
-            self.payloads.definitions.get(&block.object_id()),
-            |definition| matches!(definition, PayloadDefinition::Router(_)),
-        ) {
-            let sorted = match value {
-                Object::Null => Some(None),
-                Object::Block(block) => Some(Some(PayloadContent::Block(block.clone()))),
-                Object::Content(ContentType::Unit, unit) => Some(Some(PayloadContent::Unit(*unit))),
-                _ => None,
-            };
-            if let Some(sorted) = sorted {
-                if !self.configure_payload_router(id, sorted) {
-                    return Err(unavailable(
-                        self,
-                        &block,
-                        "payload router configuration state",
-                    ));
-                }
-                return Ok(());
-            }
-        }
-        if definition_matches(
-            self.payloads.definitions.get(&block.object_id()),
-            |definition| matches!(definition, PayloadDefinition::Constructor(_)),
-        ) {
-            let recipe = match value {
-                Object::Null => Some(None),
-                Object::Block(block) => Some(Some(block.clone())),
-                _ => None,
-            };
-            if let Some(recipe) = recipe {
-                // Rejected recipes still reset progress before canProduce is
-                // evaluated; the provider preserves that source side effect.
-                self.configure_payload_constructor(
-                    id,
-                    recipe,
-                    context.rules,
-                    Some(context.visibility),
-                    context.advanced_launch_pad_unlocked,
-                    context.planet,
-                    context.sun_id,
-                );
-                return Ok(());
-            }
-        }
-        if LogicRuntime::configure(id, value, self, context.rules)
-            .map_err(|error| error.to_string())?
-        {
-            return Ok(());
-        }
-
-        let subclass = self.resolve_block(&block).subclass.as_deref();
-        if registered_configuration(subclass, value) {
-            return Err(unavailable(
-                self,
-                &block,
-                "registered configuration handler",
-            ));
-        }
-        // Building.configured deliberately ignores types with no registered handler.
-        Ok(())
-    }
-
     /// Schematics and rebuilding read the same Building.config() overrides as RPCs.
     pub fn building_configuration(&self, id: EntityId) -> Result<Object, String> {
         if let Some(value) = LogicRuntime::configuration(self, id).map_err(|e| e.to_string())? {
@@ -266,14 +45,6 @@ fn definition_matches<T>(
         let body = definition.borrow();
         predicate(&body)
     })
-}
-
-fn unavailable(world: &World, block: &ContentRef, operation: &str) -> String {
-    format!(
-        "Unsupported {operation} for block '{}' ({:?})",
-        world.resolve_block(block).name,
-        world.resolve_block(block).subclass
-    )
 }
 
 fn payload_content_object(content: &PayloadContent) -> Object {
@@ -463,16 +234,6 @@ fn configuration_for_body(
             return Ok(Object::Ints(state.config(building.team).to_vec()));
         }
         _ => {}
-    }
-    if has_configuration(world.resolve_block(&building.block).subclass.as_deref()) {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            unavailable(
-                world,
-                &building.block,
-                "strong-reference Building.config override",
-            ),
-        ));
     }
     Ok(Object::Null)
 }
@@ -756,12 +517,6 @@ fn configured_base_parts_detached(
         }
         return Ok(());
     }
-    if registered_configuration(world.resolve_block(&block).subclass.as_deref(), value) {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            unavailable(world, &block, "strong-reference configuration handler"),
-        ));
-    }
     Ok(())
 }
 
@@ -1044,94 +799,4 @@ pub fn update_proximity_parts(
 ) -> io::Result<()> {
     let mut access = UnitCombatAccess::new(units);
     world.update_building_proximity_ref(reference, combat, &mut access, frame)
-}
-
-/// Exact registered parameter classes for the fixed official constructors,
-/// including registrations inherited by their concrete subclasses.
-fn registered_configuration(class: Option<&str>, value: &Object) -> bool {
-    match class {
-        Some(
-            "Sorter"
-            | "DuctRouter"
-            | "StackRouter"
-            | "Unloader"
-            | "DirectionalUnloader"
-            | "LandingPad"
-            | "UnitCargoUnloadPoint"
-            | "ItemSource",
-        ) => matches!(value, Object::Null | Object::Content(ContentType::Item, _)),
-        Some("LiquidSource") => matches!(
-            value,
-            Object::Null | Object::Content(ContentType::Liquid, _)
-        ),
-        Some(
-            "ItemBridge" | "BufferedItemBridge" | "LiquidBridge" | "MassDriver"
-            | "PayloadMassDriver",
-        ) => matches!(value, Object::Integer(_) | Object::Point2(_)),
-        Some("PowerNode" | "LongPowerNode" | "PowerSource") => {
-            matches!(value, Object::Integer(_) | Object::Point2Array(_))
-        }
-        Some("Door" | "SwitchBlock") => matches!(value, Object::Boolean(_)),
-        Some("TargetDummy") => matches!(value, Object::Ints(_)),
-        Some("CanvasBlock") => matches!(value, Object::Bytes(_)),
-        Some("LogicBlock") => matches!(
-            value,
-            Object::Bytes(_) | Object::String(_) | Object::Integer(_)
-        ),
-        Some("MessageBlock") => matches!(value, Object::String(_) | Object::StringUtf16(_)),
-        Some("LightBlock") => matches!(value, Object::Integer(_)),
-        Some("Constructor") => {
-            matches!(value, Object::Null | Object::Block(_))
-        }
-        Some("PayloadRouter" | "PayloadSource") => matches!(
-            value,
-            Object::Null | Object::Block(_) | Object::Content(ContentType::Unit, _)
-        ),
-        Some("Reconstructor") => matches!(value, Object::Null | Object::UnitCommand(_)),
-        Some("UnitFactory") => matches!(
-            value,
-            Object::Null
-                | Object::Integer(_)
-                | Object::Content(ContentType::Unit, _)
-                | Object::UnitCommand(_)
-        ),
-        _ => false,
-    }
-}
-
-fn has_configuration(class: Option<&str>) -> bool {
-    matches!(
-        class,
-        Some(
-            "Sorter"
-                | "DuctRouter"
-                | "StackRouter"
-                | "Unloader"
-                | "DirectionalUnloader"
-                | "LandingPad"
-                | "UnitCargoUnloadPoint"
-                | "ItemSource"
-                | "LiquidSource"
-                | "ItemBridge"
-                | "BufferedItemBridge"
-                | "LiquidBridge"
-                | "MassDriver"
-                | "PayloadMassDriver"
-                | "PowerNode"
-                | "LongPowerNode"
-                | "PowerSource"
-                | "Door"
-                | "SwitchBlock"
-                | "TargetDummy"
-                | "CanvasBlock"
-                | "LogicBlock"
-                | "MessageBlock"
-                | "LightBlock"
-                | "Constructor"
-                | "PayloadRouter"
-                | "PayloadSource"
-                | "Reconstructor"
-                | "UnitFactory"
-        )
-    )
 }

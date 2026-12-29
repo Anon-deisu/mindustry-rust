@@ -1,6 +1,10 @@
 // Source: core/src/mindustry/world/blocks/defense/turrets/ReloadTurret.java
 use super::base_turret::{BaseTurret, BaseTurretBuild};
-use crate::{arc::math::Rand, type_::Liquid, world::Building};
+use crate::{
+    arc::math::{Mathf, Vec2},
+    core::World,
+    world::Building,
+};
 #[derive(Debug)]
 pub struct ReloadTurret {
     pub base: BaseTurret,
@@ -41,36 +45,32 @@ impl std::ops::DerefMut for ReloadTurretBuild {
         &mut self.base
     }
 }
-impl ReloadTurretBuild {
+impl ReloadTurret {
     pub fn update_cooling(
-        &mut self,
-        config: &ReloadTurret,
-        block: &crate::world::Block,
+        &self,
         building: &mut Building,
         delta: f32,
-        ammo_reload_multiplier: f32,
-        liquids: &[Liquid],
-        random: &mut Rand,
-        mut effect: impl FnMut(&str, f32, f32),
-    ) {
-        if let Some(coolant) = &config.coolant {
-            if coolant.efficiency(building, delta, liquids) > 0.0 && building.efficiency > 0.0 {
-                let capacity = coolant.heat_capacity(building, liquids);
-                let amount = coolant.amount() * coolant.efficiency(building, delta, liquids);
-                coolant.update(building, delta, liquids);
-                self.reload_counter += amount
-                    * building.edelta(delta)
-                    * capacity
-                    * config.coolant_multiplier
-                    * ammo_reload_multiplier;
-                if random.chance(0.06 * amount as f64) {
-                    effect(
-                        &config.cool_effect,
-                        building.x + random.range(block.size as f32 * 4.0),
-                        building.y + random.range(block.size as f32 * 4.0),
-                    );
-                }
+        world: &mut World,
+        add_reload: impl FnOnce(&Building, f32),
+    ) -> Option<Vec2> {
+        let coolant = self.coolant.as_ref()?;
+        if coolant.efficiency(building, delta, &world.liquids) > 0.0 && building.efficiency > 0.0 {
+            let capacity = coolant.heat_capacity(building, &world.liquids);
+            let amount = coolant.amount() * coolant.efficiency(building, delta, &world.liquids);
+            coolant.update(building, delta, &world.liquids);
+            // Liquid ammo can change during coolant consumption.
+            add_reload(
+                building,
+                amount * building.edelta(delta) * capacity * self.coolant_multiplier,
+            );
+            if Mathf::chance(&mut world.rng, 0.06 * amount as f64) {
+                let radius = world.resolve_block(&building.block).size as f32 * 4.0;
+                return Some(Vec2::new(
+                    building.x + world.rng.range(radius),
+                    building.y + world.rng.range(radius),
+                ));
             }
         }
+        None
     }
 }

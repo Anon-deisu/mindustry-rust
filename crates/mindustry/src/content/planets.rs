@@ -80,7 +80,7 @@ impl Planets {
             registry.block_reference(Blocks::CORE_SHARD),
         );
         erekir.set_sector_grid(2, item_count, registry.block_reference(Blocks::CORE_SHARD));
-        erekir.generator = Some(PlanetGeneratorKind::Erekir);
+        erekir.generator = Some(PlanetGeneratorKind::Erekir(Default::default()));
         erekir.mesh_loader = PlanetMeshSpec::Hex { divisions: 5 };
         erekir.cloud_mesh_loader = vec![
             PlanetCloudSpec::Sky(CloudMeshSpec {
@@ -246,7 +246,7 @@ impl Planets {
             registry.block_reference(Blocks::CORE_SHARD),
         );
         tantros.set_sector_grid(2, item_count, registry.block_reference(Blocks::CORE_SHARD));
-        tantros.generator = Some(PlanetGeneratorKind::Tantros);
+        tantros.generator = Some(PlanetGeneratorKind::Tantros(Default::default()));
         tantros.mesh_loader = PlanetMeshSpec::Hex { divisions: 4 };
         tantros.accessible = false;
         tantros.visible = false;
@@ -267,7 +267,7 @@ impl Planets {
         );
         serpulo.set_sector_grid(3, item_count, registry.block_reference(Blocks::CORE_SHARD));
         serpulo.load_planet_data = true;
-        serpulo.generator = Some(PlanetGeneratorKind::Serpulo);
+        serpulo.generator = Some(PlanetGeneratorKind::Serpulo(Default::default()));
         serpulo.mesh_loader = PlanetMeshSpec::Hex { divisions: 6 };
         let mut cloud1 = Pal::SPORE;
         cloud1.mul(0.9);

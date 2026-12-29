@@ -1669,7 +1669,7 @@ impl UnitWorld {
         let item = &world.items[unit.item() as usize];
         let explosiveness = 2.0 + item.explosiveness * unit.stack.amount as f32 * 1.53;
         let flammability = item.flammability * unit.stack.amount as f32 / 1.9;
-        let power = item.charge * (unit.stack.amount as f32).powf(1.11) * 160.0;
+        let power = item.charge * Mathf::pow(unit.stack.amount as f32, 1.11) * 160.0;
         let fire = item.flammability > 1.0;
         if !unit.spawned_by_core {
             combat.dynamic_explosion(
@@ -1726,6 +1726,7 @@ impl UnitWorld {
             y: unit.y,
             volume: def.death_sound_volume,
         });
+        drop(def_ref);
         // UnitComp.destroy fires before shootOnDeath, abilities and remove().
         // Listeners must see the detached unit itself, including its controller.
         frame.fire_combat_event(
@@ -1785,13 +1786,13 @@ impl UnitWorld {
                 )?;
             }
         }
+        let def = self.unit_type_ref(unit.type_id);
         if def.flying
             && !unit.spawned_by_core
             && def.create_wreck
             && frame.state.rules.unit_crash_damage(unit.team) > 0.0
         {
-            let radius = unit.hit_size.powf(0.94) * 1.25;
-            let damage = unit.hit_size.powf(0.75)
+            let damage = Mathf::pow(unit.hit_size, 0.75)
                 * def.crash_damage_multiplier
                 * 2.5
                 * frame.state.rules.unit_crash_damage(unit.team);
@@ -1812,7 +1813,7 @@ impl UnitWorld {
                     Some(unit.team),
                     unit.x,
                     unit.y,
-                    radius,
+                    Mathf::pow(unit.hit_size, 0.94) * 1.25,
                     damage,
                     true,
                     false,

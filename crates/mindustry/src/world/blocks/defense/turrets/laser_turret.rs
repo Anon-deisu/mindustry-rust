@@ -52,7 +52,7 @@ impl LaserTurret {
         }
     }
     pub fn progress(&self, reload_counter: f32) -> f32 {
-        1.0 - (reload_counter / self.reload).clamp(0.0, 1.0)
+        1.0 - Mathf::clamp(reload_counter / self.reload)
     }
 }
 
@@ -91,7 +91,7 @@ impl LaserState {
             let bullet = combat.captured_bullet_ref(&entry.bullet);
             bullet.added
                 && bullet.type_id >= 0
-                && entry.life > 0.0
+                && !(entry.life <= 0.0)
                 && bullet.owner_building() == Some(&building.reference)
         });
         for entry in &mut self.bullets {
@@ -114,7 +114,7 @@ impl LaserState {
                 );
             bullet.time = time;
             bullet.keep_alive = true;
-            entry.life -= delta * building.time_scale / building.efficiency.max(0.00001);
+            entry.life -= delta * building.time_scale / Mathf::max(building.efficiency, 0.00001);
         }
         !self.bullets.is_empty()
     }
@@ -139,7 +139,7 @@ impl LaserState {
                 let used = if cheating {
                     max_used
                 } else {
-                    building.liquids.as_ref().unwrap().get(liquid).min(max_used)
+                    Mathf::min(building.liquids.as_ref().unwrap().get(liquid), max_used)
                 } * building.delta(delta);
                 *reload_counter -=
                     used * world.liquids[liquid as usize].heat_capacity * config.coolant_multiplier;

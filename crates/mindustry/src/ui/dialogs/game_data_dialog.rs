@@ -54,7 +54,7 @@ pub struct GameDataDialog {
     pub planets: Vec<GameDataPlanet>,
     pub selected_planet: String,
     pub pending: Option<GameDataCommand>,
-    frame: DialogFrame,
+    pub(super) frame: DialogFrame,
     page: Page,
     pub(super) scroll: SettingsScroll,
 }

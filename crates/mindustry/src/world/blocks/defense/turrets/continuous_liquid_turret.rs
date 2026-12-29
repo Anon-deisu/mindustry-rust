@@ -55,13 +55,7 @@ impl ContinuousLiquidTurret {
     pub fn init(&mut self, block: &mut crate::world::Block, bullets: &[BulletDefinition]) {
         self.ammo_multipliers = ammo_multipliers(&self.ammo_types, bullets);
         TurretLiquidAmmo::install(block, &self.ammo_multipliers, Some(self.liquid_consumed));
-        for &(_, bullet) in &self.ammo_types {
-            if self.target_ground {
-                block.place_overlap_range = block.place_overlap_range.max(
-                    self.range + bullets[bullet as usize].range_change + self.place_overlap_margin,
-                );
-            }
-        }
+        self.continuous.init_ammo_range(block, &self.ammo_types, bullets);
         self.continuous.init(block, bullets);
     }
     pub fn accept_liquid(&self, building: &Building, liquid: ContentId) -> bool {

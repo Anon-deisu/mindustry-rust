@@ -4,7 +4,7 @@ use crate::{
     arc::math::{Mathf, Rect, geom::QuadTree},
     core::World,
     ctype::ContentRef,
-    entities::bullet::BulletDefinition,
+    entities::{Unit, UnitWorld, bullet::BulletDefinition},
     game::{GameState, TeamBuildingIndices},
     world::{Building, BuildingRef, Tile, meta::BlockFlag},
 };
@@ -16,52 +16,49 @@ use std::{
 const QUADRANT_SIZE: i32 = 20;
 type OreQuadrants = Vec<Vec<Vec<TilePosition>>>;
 
-/// BlockIndexer.TurretQuadtree indexes the square of Ranged.range(), not
-/// the footprint used by the ordinary building tree. Ammo can change range
-/// between a split and removal, so retain each object's partition bounds.
-struct TurretQuadtree {
-    tree: QuadTree<BuildingRef>,
-    partitions: BTreeMap<u64, Rect>,
+/// BlockIndexer.TurretQuadtree re-evaluates Ranged.range() on insert,
+/// subdivision, query and removal. Changing ammo can change the fitting child.
+struct TurretBounds<'a> {
+    world: &'a World,
+    bullets: &'a [BulletDefinition],
+    detached: Option<&'a Building>,
+    carriers: Option<(&'a UnitWorld, Option<&'a Unit>)>,
+    firing: &'a BTreeMap<u64, Rect>,
 }
-impl TurretQuadtree {
-    fn new(world: &World) -> Self {
-        Self {
-            tree: QuadTree::new(Rect::new(0.0, 0.0, world.unit_width(), world.unit_height())),
-            partitions: BTreeMap::new(),
-        }
-    }
+impl TurretBounds<'_> {
     fn hitbox(building: &Building, range: f32) -> Rect {
         Rect::new(building.x - range, building.y - range, range * 2.0, range * 2.0)
     }
-    fn insert(
-        &mut self,
-        world: &World,
-        bullets: &[BulletDefinition],
-        building: &Building,
-        range: f32,
-        detached: Option<&Building>,
-    ) {
-        self.tree.insert(building.object_ref(), &mut |reference| {
-            let bounds = if reference == building.reference {
-                Self::hitbox(building, range)
-            } else {
-                let other = resolve_building(world, reference.id(), detached);
-                Self::hitbox(other, world.defense.range(other, bullets).unwrap())
-            };
-            self.partitions.insert(reference.object_id(), bounds);
-            bounds
-        });
-    }
-    fn remove(&mut self, building: &Building) {
-        if let Some(bounds) = self.partitions.remove(&building.object_id) {
-            self.tree.remove(building.object_ref(), &mut |_| bounds);
+    fn get(&self, reference: &BuildingRef) -> Option<Rect> {
+        if let Some(&bounds) = self.firing.get(&reference.object_id()) {
+            return Some(bounds);
         }
-    }
-    fn any(&self, world: &World, bullets: &[BulletDefinition], area: Rect) -> bool {
-        self.tree.any(area, &mut |reference| {
-            let building = &world.buildings[&reference.id()];
-            Self::hitbox(building, world.defense.range(building, bullets).unwrap())
-        })
+        let world = self.world;
+        if let Some(building) = self.detached
+            .filter(|build| build.reference == *reference)
+            .or_else(|| world.buildings.get(&reference.id())
+                .filter(|build| build.reference == *reference))
+        {
+            return world.defense.range(building, self.bullets)
+                .map(|range| Self::hitbox(building, range));
+        }
+
+        // Arc QuadTree.remove follows the *current* rectangle. If the old
+        // child still owns the reference, it follows the actual carried or
+        // removed turret, not a new building that reused its numeric ID.
+        let (units, detached_unit) = self.carriers.unwrap();
+        let payload = detached_unit
+            .and_then(|unit| crate::world::building_ref::find_in_unit(unit, reference))
+            .or_else(|| world.building_ref_parts(units).find_payload(reference))
+            .unwrap();
+        let building = &payload.build;
+        let range = if let Some(config) = world.defense.turrets.blocks.get(&building.block.object_id()) {
+            let state = payload.defense.as_ref().unwrap().turret.as_ref().unwrap();
+            state.range(&config.borrow(), building, self.bullets)
+        } else {
+            world.defense.range(building, self.bullets)?
+        };
+        Some(Self::hitbox(building, range))
     }
 }
 
@@ -81,7 +78,8 @@ pub struct BlockIndexer {
     active_teams: Vec<TeamId>,
     blocks_present: Option<Vec<bool>>,
     building_trees: BTreeMap<TeamId, QuadTree<EntityId>>,
-    turret_trees: BTreeMap<TeamId, TurretQuadtree>,
+    turret_trees: BTreeMap<TeamId, QuadTree<BuildingRef>>,
+    firing_turrets: BTreeMap<u64, Rect>,
     team_indices: Option<TeamBuildingIndices>,
 }
 impl Default for BlockIndexer {
@@ -102,21 +100,36 @@ impl Default for BlockIndexer {
             blocks_present: None,
             building_trees: BTreeMap::new(),
             turret_trees: BTreeMap::new(),
+            firing_turrets: BTreeMap::new(),
             team_indices: None,
         }
     }
 }
 impl BlockIndexer {
+    /// TurretBuild is borrowed outside its map while executing a shot or an
+    /// exploding consumer. Both can remove that same building synchronously.
+    pub(crate) fn with_detached_turret<T>(
+        world: &mut World,
+        building: &mut Building,
+        range: f32,
+        run: impl FnOnce(&mut World, &mut Building) -> T,
+    ) -> T {
+        let key = building.object_id;
+        world.block_indexer.firing_turrets.insert(key, TurretBounds::hitbox(building, range));
+        let result = run(world, building);
+        world.block_indexer.firing_turrets.remove(&key);
+        result
+    }
     pub fn bind_team_indices(&mut self, indices: TeamBuildingIndices) {
         self.team_indices = Some(indices);
     }
     pub fn world_loaded(&mut self, world: &World, bullets: &[BulletDefinition]) {
-        let indices = self.team_indices.take().unwrap();
-        for index in &indices {
-            index.borrow_mut().clear();
-        }
-        *self = Self::default();
-        self.team_indices = Some(indices);
+        // WorldLoadEvent clears the trees, not TeamData.buildings,
+        // buildingTypes or unitCap. They belong to the Teams instance.
+        *self = Self {
+            team_indices: self.team_indices.take(),
+            ..Self::default()
+        };
         self.quad_width = (world.width() as f32 / QUADRANT_SIZE as f32).ceil() as usize;
         self.quad_height = (world.height() as f32 / QUADRANT_SIZE as f32).ceil() as usize;
         self.ores = vec![None; world.items.len()];
@@ -127,7 +140,7 @@ impl BlockIndexer {
         self.floor_flags = Some(vec![Vec::new(); BlockFlag::ALL.len()]);
         let air = world.block_ref(crate::content::Blocks::AIR);
         for tile in &world.tiles {
-            self.process(world, tile, bullets, None);
+            self.process(world, tile, bullets, None, None);
             self.add_floor_index(world, tile, &tile.floor);
             let (qx, qy) = (
                 tile.x as usize / QUADRANT_SIZE as usize,
@@ -202,12 +215,18 @@ impl BlockIndexer {
         &self,
         world: &World,
         bullets: &[BulletDefinition],
+        units: &UnitWorld,
+        detached: &Unit,
         team: TeamId,
         area: Rect,
     ) -> bool {
+        let bounds = TurretBounds {
+            world, bullets, detached: None, carriers: Some((units, Some(detached))),
+            firing: &self.firing_turrets,
+        };
         self.turret_trees
             .get(&team)
-            .is_some_and(|tree| tree.any(world, bullets, area))
+            .is_some_and(|tree| tree.any(area, &mut |reference| bounds.get(&reference).unwrap()))
     }
     pub fn has_ore(&self, item: ContentId) -> bool {
         self.all_ores
@@ -252,7 +271,7 @@ impl BlockIndexer {
             .collect()
     }
     pub fn add_index(&mut self, world: &World, base: &Tile, bullets: &[BulletDefinition]) {
-        self.add_index_with(world, base, bullets, None);
+        self.add_index_with(world, base, bullets, None, None);
     }
     pub fn add_index_with(
         &mut self,
@@ -260,8 +279,9 @@ impl BlockIndexer {
         base: &Tile,
         bullets: &[BulletDefinition],
         detached: Option<&Building>,
+        carriers: Option<(&UnitWorld, Option<&Unit>)>,
     ) {
-        self.process(world, base, bullets, detached);
+        self.process(world, base, bullets, detached, carriers);
         let block = world.resolve_block(&base.block);
         if block.size > 1 {
             for dx in 0..block.size {
@@ -333,10 +353,16 @@ impl BlockIndexer {
             self.update_present_ores();
         }
     }
-    pub fn remove_index(&mut self, world: &World, tile: &Tile) {
-        self.remove_index_with(world, tile, None);
+    pub fn remove_index(&mut self, world: &World, tile: &Tile, bullets: &[BulletDefinition]) {
+        self.remove_index_with(world, tile, bullets, None);
     }
-    pub fn remove_index_with(&mut self, world: &World, tile: &Tile, detached: Option<&Building>) {
+    pub fn remove_index_with(
+        &mut self,
+        world: &World,
+        tile: &Tile,
+        bullets: &[BulletDefinition],
+        detached: Option<&Building>,
+    ) {
         if let Some(id) = tile.build_id() {
             let building = resolve_building(world, id, detached);
             if building.tile_ref().object_id() != tile.object_id() {
@@ -360,8 +386,13 @@ impl BlockIndexer {
                     building_hitbox(world, resolve_building(world, id, detached))
                 });
             }
-            if let Some(tree) = self.turret_trees.get_mut(&building.team) {
-                tree.remove(building);
+            if block.attacks {
+                if let Some(tree) = self.turret_trees.get_mut(&building.team) {
+                    let bounds = TurretBounds {
+                        world, bullets, detached, carriers: None, firing: &self.firing_turrets,
+                    };
+                    tree.remove(building.object_ref(), &mut |reference| bounds.get(&reference).unwrap());
+                }
             }
             if self.was_damaged.remove(&id) {
                 remove_unordered(&mut self.damaged.get_mut()[building.team as usize], id);
@@ -503,6 +534,7 @@ impl BlockIndexer {
         tile: &Tile,
         bullets: &[BulletDefinition],
         detached: Option<&Building>,
+        carriers: Option<(&UnitWorld, Option<&Unit>)>,
     ) {
         if let Some(id) = tile.build_id() {
             let building = resolve_building(world, id, detached);
@@ -527,11 +559,20 @@ impl BlockIndexer {
                     building_hitbox(world, resolve_building(world, id, detached))
                 });
                 if block.attacks {
-                    if let Some(range) = world.defense.range(building, bullets) {
-                        self.turret_trees
-                            .entry(building.team)
-                            .or_insert_with(|| TurretQuadtree::new(world))
-                            .insert(world, bullets, building, range, detached);
+                    let bounds = TurretBounds {
+                        world, bullets, detached, carriers, firing: &self.firing_turrets,
+                    };
+                    if let Some(current) = bounds.get(&building.reference) {
+                        let tree = self.turret_trees.entry(building.team).or_insert_with(|| {
+                            QuadTree::new(Rect::new(0.0, 0.0, world.unit_width(), world.unit_height()))
+                        });
+                        tree.insert(building.object_ref(), &mut |reference| {
+                            if reference == building.reference {
+                                current
+                            } else {
+                                bounds.get(&reference).unwrap()
+                            }
+                        });
                     }
                 }
                 self.notify_health_changed(building);

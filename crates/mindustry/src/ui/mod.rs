@@ -217,6 +217,8 @@ pub struct WorldUiReset<'a> {
     pub announcements: announcements::Announcements,
     pub labels: &'a mut crate::entities::world_labels::WorldLabelUi,
     pub config: &'a mut fragments::block_config_fragment::BlockConfigFragment,
+    pub inventory: &'a mut fragments::block_inventory_fragment::BlockInventoryFragment,
+    pub placement: &'a mut fragments::placement_fragment::PlacementFragment,
     pub research_dialog: &'a mut dialogs::research_dialog::ResearchDialog,
     pub planet_dialog: &'a mut dialogs::planet_dialog::PlanetDialog,
     pub restart: &'a mut dialogs::restart_dialog::RestartDialog,
@@ -226,6 +228,9 @@ impl WorldUiReset<'_> {
     pub fn reset(&mut self) {
         self.labels.clear();
         self.config.force_hide();
+        // ResetEvent clears the per-category choices. The active category
+        // and block change in PlacementFragment's posted WorldLoad callback.
+        self.placement.reset();
         self.research_dialog.shown = false;
         self.planet_dialog.shown = false;
         self.restart.hide(&mut self.hud.shown);
@@ -296,10 +301,9 @@ pub struct Ui {
     pub discord: dialogs::discord_dialog::DiscordDialog,
     pub settings: dialogs::settings_menu_dialog::SettingsMenuDialog,
     pub language: dialogs::language_dialog::LanguageDialog,
-    pub system_locale: String,
     pub error_message: notifications::MessageDialogs,
     fade_in: notifications::FadeInFragment,
-    pub info_fades: Vec<notifications::InfoFade>,
+    pub info_fades: notifications::InfoFades,
     /// Graphics.getSafeInsets: left, right, top, bottom in physical pixels, before UI padding.
     pub safe_insets: [i32; 4],
     viewport: [f32; 2],
@@ -488,6 +492,8 @@ impl Ui {
             announcements: self.announcements.clone(),
             labels: &mut self.labels,
             config: &mut self.config,
+            inventory: &mut self.inventory,
+            placement: &mut self.placement,
             research_dialog: &mut self.research_dialog,
             planet_dialog: &mut self.planet_dialog,
             restart: &mut self.restart,
@@ -958,7 +964,7 @@ impl Ui {
                     .collect::<Vec<_>>();
                 output.extend(
                     self.language
-                        .show(&mut self.settings.settings, &self.system_locale),
+                        .show(&mut self.settings.settings, self.bundle.default_locale()),
                 );
                 return output;
             }
@@ -1068,10 +1074,9 @@ impl Ui {
             discord: dialogs::discord_dialog::DiscordDialog::default(),
             settings,
             language: dialogs::language_dialog::LanguageDialog::new(),
-            system_locale: "en".into(),
             error_message: notifications::MessageDialogs::default(),
             fade_in: notifications::FadeInFragment::default(),
-            info_fades: Vec::new(),
+            info_fades: notifications::InfoFades::default(),
             safe_insets: [0; 4],
             viewport: [0.0, 0.0],
             scale: 1.0,
@@ -1790,12 +1795,11 @@ impl Ui {
         self.custom.play.custom_rules.loadout.act(delta_seconds);
         self.editor.info_rules.loadout.act(delta_seconds);
         self.full_text.update(delta_seconds);
-        self.error_message.update(delta_seconds);
         self.tooltips.update(delta_seconds);
         if self.schematics.shown {
             self.schematics.act(delta_seconds);
         }
-        self.announcements.update(delta_seconds, self.hud.shown);
+        self.announcements.update_hud_toasts(delta_seconds);
         if self.about.shown {
             self.about.update(delta_seconds);
         }
@@ -1815,10 +1819,16 @@ impl Ui {
             self.menu.update(delta_seconds);
         }
         self.hud.update(delta_seconds);
-        for info in &mut self.info_fades {
-            info.elapsed += delta_seconds;
+    }
+    /// UI.update fires uiDrawBegin before Scene.act advances newly added actors.
+    pub fn act_notifications(&mut self, delta_seconds: f32, in_menu: bool) {
+        self.error_message.update(delta_seconds);
+        self.info_fades.update(delta_seconds);
+        if in_menu {
+            self.announcements.clear_messages();
+        } else {
+            self.announcements.update(delta_seconds, self.hud.shown);
         }
-        self.info_fades.retain(|info| info.elapsed < info.duration);
     }
     pub fn take_actions(&mut self) -> Vec<UiAction> {
         std::mem::take(&mut self.pending_actions)
@@ -1874,20 +1884,22 @@ impl Ui {
         );
     }
     pub fn show_error_message(&mut self, text: impl Into<String>) {
-        self.error_message.show(text.into(), notifications::MessageKind::Error);
+        self.error_message.show_error_message(text.into());
     }
     pub fn show_info(&mut self, text: impl Into<String>) {
-        self.error_message.show(text.into(), notifications::MessageKind::Info);
+        self.error_message.show_info(text.into());
+    }
+    pub fn show_startup_info(&mut self, text: impl Into<String>) {
+        self.error_message.show_info_text(String::new(), text.into());
+    }
+    pub fn show_info_text(&mut self, title: impl Into<String>, text: impl Into<String>) {
+        self.error_message.show_info_text(title.into(), text.into());
     }
     pub fn show_small(&mut self, title: impl Into<String>, text: impl Into<String>) {
-        self.error_message
-            .show(text.into(), notifications::MessageKind::Small(title.into()));
+        self.error_message.show_small(title.into(), text.into());
     }
     pub fn show_text(&mut self, title: impl Into<String>, text: impl Into<String>, align: i32) {
-        self.error_message.show(
-            text.into(),
-            notifications::MessageKind::Text { title: title.into(), align },
-        );
+        self.error_message.show_text(title.into(), text.into(), align);
     }
     pub fn show_exception(&mut self, text: &str, error: &dyn std::error::Error) {
         self.loading.hide();
@@ -1902,8 +1914,7 @@ impl Ui {
         } else {
             self.hud.core_info_preferred_height() / 2.0
         };
-        self.info_fades
-            .push(notifications::InfoFade::new(text, duration, margin_top));
+        self.info_fades.show(text, duration, margin_top);
     }
     /// Recomputes canonical production/logistics stats on every show, as ContentInfoDialog requires.
     pub fn show_block_info(
@@ -2326,9 +2337,7 @@ impl Ui {
         metrics: &impl element::TextMetrics,
         in_menu: bool,
     ) {
-        if in_menu {
-            self.announcements.clear_messages();
-        } else {
+        if !in_menu {
             self.announcements
                 .set_core_info_margin(self.hud.core_info_preferred_height() / 2.0);
             if self.hud.shown {
@@ -2339,6 +2348,7 @@ impl Ui {
                     self.viewport,
                     self.scene_bounds(),
                     self.scale,
+                    false,
                 );
             }
         }
@@ -2362,8 +2372,17 @@ impl Ui {
             list, &self.bundle, &self.styles, atlas, metrics,
             self.viewport, self.scale, self.menu.platform,
         );
-        for info in &self.info_fades {
-            info.draw(list, &self.bundle, self.scene_bounds(), self.scale);
+        self.info_fades.draw(list, &self.bundle, metrics, self.scene_bounds(), self.scale);
+        if self.hud.shown {
+            self.announcements.draw(
+                list,
+                metrics,
+                &self.bundle,
+                self.viewport,
+                self.scene_bounds(),
+                self.scale,
+                true,
+            );
         }
     }
 }

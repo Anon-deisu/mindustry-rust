@@ -843,7 +843,7 @@ impl UnitType {
     /// Resolves actual atlas regions after load_icon and content initialization.
     pub fn load_regions(
         &mut self,
-        atlas: &impl crate::graphics::draw::RegionSource,
+        atlas: &dyn crate::graphics::draw::RegionSource,
         linear_filter: bool,
     ) {
         let name = self.name.clone();
@@ -851,7 +851,7 @@ impl UnitType {
             part.load(&name);
         }
         for weapon in &mut self.weapons {
-            weapon.load_parts();
+            weapon.load(atlas);
         }
         self.region = Some(atlas.region(&name));
         let preview = format!("{name}-preview");

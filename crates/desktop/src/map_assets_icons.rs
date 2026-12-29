@@ -13,7 +13,7 @@ use crate::{
 };
 use image::ImageEncoder;
 use mindustry::{
-    ctype::{ContentType, UnlockableContent},
+    ctype::ContentType,
     graphics::{
         draw::{RegionSource, TextureRegion},
         multi_packer::{ContentIconPacker, IconPage},
@@ -24,7 +24,6 @@ use mindustry::{
         data_asset_cache::DataAssetCache,
         data_patcher::{MAX_IMAGE_SIZE, PatchTarget},
     },
-    type_::WeatherKind,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -145,100 +144,6 @@ impl ContentIconPacker for ContentSpriteSaver<'_> {
 }
 
 impl Application {
-    /// DataPatcher reports missing icons on the originating ContentAsset. The
-    /// post-packing reload below only refreshes regions, not parse diagnostics.
-    pub(super) fn load_editor_content_regions(&mut self, keys: &[PatchTarget]) -> io::Result<()> {
-        let owner = self.logic.state.data.clone();
-        self.refresh_content_regions(keys, Some(&mut owner.borrow_mut().assets));
-        Ok(())
-    }
-
-    fn refresh_content_regions(&mut self, keys: &[PatchTarget], mut assets: Option<&mut [Asset]>) {
-        let renderer = &self.native.as_ref().unwrap().renderer;
-        let linear = self.ui.settings.settings.get_bool("linear");
-        for target in keys {
-            let key = target.key();
-            let id = key.id as usize;
-            let asset = assets.as_deref_mut().and_then(|assets| {
-                assets.iter_mut().find_map(|asset| match asset {
-                    Asset::Content(asset) if asset.content.as_ref() == Some(target) => Some(asset),
-                    _ => None,
-                })
-            });
-            let content: &UnlockableContent = match target {
-                PatchTarget::Block(reference) => {
-                    let world = &mut self.logic.world;
-                    world.blocks.resolve_mut(reference).load_icon(renderer);
-                    if let Err(error) = Renderer::load_block_regions(world, reference, renderer) {
-                        let block = world.blocks.resolve_mut(reference);
-                        if let Some(asset) = asset {
-                            // DataPatcher marks a client-side load error but
-                            // keeps the content registered for network parity.
-                            asset.errored = true;
-                            asset.warnings.push(error.clone());
-                            block.minfo.error = Some(format!("{}: {error}", asset.base.name));
-                            block.minfo.base_error = Some(error);
-                        } else {
-                            crate::native_log::error!("Failed to load icons for {}: {error}", block.name);
-                        }
-                        continue;
-                    }
-                    &world.blocks.resolve(reference).content
-                }
-                PatchTarget::Other(_) => match key.content_type {
-                    ContentType::Item => {
-                        let item = &mut self.logic.world.items[id];
-                        item.load_icon(renderer);
-                        &item.unlockable
-                    }
-                    ContentType::Liquid => {
-                        let liquid = &mut self.logic.world.liquids[id];
-                        liquid.load_icon(renderer);
-                        &liquid.unlockable
-                    }
-                    ContentType::Status => {
-                        let status = &mut self.logic.units.status_effects[id];
-                        status.load_icon(renderer);
-                        &status.unlockable
-                    }
-                    ContentType::Unit => {
-                        let unit = std::sync::Arc::make_mut(
-                            self.logic.units.unit_types.get_mut(&key.id).unwrap(),
-                        );
-                        unit.load_icon(renderer);
-                        unit.load_regions(renderer, linear);
-                        &unit.unlockable
-                    }
-                    ContentType::Weather => {
-                        let weather = &mut self.logic.weather.definitions[id];
-                        weather.load_icon(renderer);
-                        match &mut weather.kind {
-                            WeatherKind::Rain(rain) => rain.load(renderer),
-                            WeatherKind::Particle(particle) => {
-                                // Noise textures are requested by draw_weather.
-                                particle.load(renderer);
-                            }
-                            WeatherKind::Base => {}
-                        }
-                        continue;
-                    }
-                    // Nested definitions such as BulletType are not
-                    // UnlockableContent; their regions are bound by initialize.
-                    _ => continue,
-                },
-            };
-            let Some(asset) = asset else {
-                continue;
-            };
-            if !renderer.is_found(content.ui_icon.as_ref().unwrap()) {
-                asset.warnings.push(format!(
-                    "[{}] Could not find an icon. Ensure that you have an image named '{}' loaded. Remember that imported images always have the 'dp-' prefix automatically applied.",
-                    asset.base.name, content.name
-                ));
-            }
-        }
-    }
-
     pub(super) fn regenerate_editor_content_sprites(&mut self, force_pack: bool) -> io::Result<()> {
         let owner = self.logic.state.data.clone();
         let all_content = owner.borrow().patcher.added_content().to_vec();
@@ -361,8 +266,14 @@ impl Application {
         };
         if packed > 0 || force_pack {
             self.reload_editor_images()?;
-            let keys: Vec<_> = content_to_pack.into_iter().map(|(key, _)| key).collect();
-            self.refresh_content_regions(&keys, None);
+            self.with_editor_patch_context(|_, context| {
+                for (target, _) in content_to_pack {
+                    if let Err(error) = context.load_content_regions(&target, None) {
+                        crate::native_log::error!("Failed to load icons for {target:?}: {error}");
+                    }
+                }
+                Ok(())
+            })?;
         }
         Ok(())
     }

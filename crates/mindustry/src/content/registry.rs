@@ -3,11 +3,12 @@
 use crate::{
     ContentId,
     ctype::{ContentKey, ContentRef, ContentType, ContentValue},
-    type_::{TeamEntry, Weather},
+    graphics::draw::RegionSource,
+    type_::{ErrorContent, TeamEntry, Weather},
     world::meta::AttributeRegistry,
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     rc::Rc,
 };
@@ -36,6 +37,22 @@ enum ContentNamespace {
     },
 }
 
+// ContentLoader.copy shares Core.atlas and the current Scl value. A reset
+// restores content membership, not an earlier atlas or display scale.
+struct ContentRegions {
+    atlas: Rc<dyn RegionSource>,
+    ui_scale: Cell<f32>,
+    linear: Cell<bool>,
+}
+impl std::fmt::Debug for ContentRegions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ContentRegions")
+            .field("ui_scale", &self.ui_scale.get())
+            .field("linear", &self.linear.get())
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ContentRegistry {
     names: [Vec<String>; 18],
@@ -46,17 +63,20 @@ pub struct ContentRegistry {
     /// that are already loaded, even when it uses a clone of this registry.
     pub(crate) mod_sound_tree: crate::core::FileTree,
     pub(crate) mod_headless: bool,
+    regions: Option<Rc<ContentRegions>>,
     /// Field reads through cloned parser views share the construction order
     /// of Effect.all, including effects never drawn on a headless server.
     pub(crate) inline_effects: Rc<RefCell<Vec<String>>>,
     last_added: Option<ContentKey>,
+    // ErrorContent extends Content, not MappableContent. It has an ordinal
+    // and appears in getBy(error), but never in either name map or save header.
+    errors: Vec<ErrorContent>,
     block_membership: Vec<ContentRef>,
     // SpawnGroup.read runs with a registry, before it has a UnitWorld.
     // The internal flag follows the live definitions through patch/rollback.
     internal_units: Rc<RefCell<HashSet<ContentId>>>,
-    /// Mod declared weather and team entries have no owner in `World` or
-    /// `UnitWorld`.  Keep those concrete objects beside the name registry so
-    /// declaration and deferred field reads retain one canonical object.
+    /// During Mods.loadContent the parser owns the actual weather definitions.
+    /// Data patches stage just their newly declared weather here.
     weather_definitions: RefCell<HashMap<ContentId, Weather>>,
     // Loader snapshots copy membership, not the entry whose research, unlocks
     // and patched fields are observed by the world and the database.
@@ -81,8 +101,10 @@ impl ContentRegistry {
             namespace: None,
             mod_sound_tree: crate::core::FileTree::new(None),
             mod_headless: false,
+            regions: None,
             inline_effects: Rc::default(),
             last_added: None,
+            errors: Vec::new(),
             block_membership: Vec::new(),
             internal_units: Rc::new(RefCell::new(HashSet::new())),
             weather_definitions: RefCell::new(HashMap::new()),
@@ -92,6 +114,30 @@ impl ContentRegistry {
     }
     pub fn set_current_mod(&mut self, name: Option<String>) {
         self.namespace = name.map(ContentNamespace::Mod);
+    }
+    pub fn set_region_source(&mut self, atlas: Rc<dyn RegionSource>, ui_scale: f32, linear: bool) {
+        self.regions = Some(Rc::new(ContentRegions {
+            atlas,
+            ui_scale: Cell::new(ui_scale),
+            linear: Cell::new(linear),
+        }));
+    }
+    pub fn set_region_scale(&self, ui_scale: f32) {
+        self.regions.as_ref().unwrap().ui_scale.set(ui_scale);
+    }
+    pub fn set_region_linear(&self, linear: bool) {
+        self.regions.as_ref().unwrap().linear.set(linear);
+    }
+    pub(crate) fn region_linear(&self) -> bool {
+        self.regions.as_ref().unwrap().linear.get()
+    }
+    pub(crate) fn region_source(&self) -> Option<(&dyn RegionSource, f32)> {
+        let regions = self.regions.as_ref()?;
+        let headless = match &self.namespace {
+            Some(ContentNamespace::DataPatch { headless, .. }) => *headless,
+            _ => self.mod_headless,
+        };
+        (!headless).then(|| (regions.atlas.as_ref(), regions.ui_scale.get()))
     }
     pub(crate) fn set_data_patch_namespace<'a>(
         &mut self,
@@ -191,7 +237,19 @@ impl ContentRegistry {
         self.all_names.get(name).cloned()
     }
     pub fn count(&self, kind: ContentType) -> usize {
-        self.names[kind as usize].len()
+        match kind {
+            ContentType::Error => self.errors.len(),
+            _ => self.names[kind as usize].len(),
+        }
+    }
+    pub fn register_error(&mut self) -> &mut ErrorContent {
+        let error = ErrorContent::new(self.errors.len() as ContentId);
+        self.last_added = Some(error.key());
+        self.errors.push(error);
+        self.errors.last_mut().unwrap()
+    }
+    pub fn errors(&self) -> &[ErrorContent] {
+        &self.errors
     }
     pub fn names(&self, kind: ContentType) -> &[String] {
         &self.names[kind as usize]
@@ -201,6 +259,12 @@ impl ContentRegistry {
     }
     pub fn remove_last(&mut self) {
         if let Some(key) = self.last_added {
+            if key.content_type == ContentType::Error {
+                if self.errors.len() == key.id as usize + 1 {
+                    self.errors.pop();
+                }
+                return;
+            }
             let index = key.content_type as usize;
             if self.names[index].len() == key.id as usize + 1 {
                 let name = self.names[index].pop().unwrap();
@@ -224,7 +288,7 @@ impl ContentRegistry {
         }
     }
 
-    /// Stores the concrete owner for a newly declared mod weather.
+    /// Bind an existing or newly declared weather for deferred field reads.
     pub fn bind_weather(&self, weather: Weather) {
         self.weather_definitions.borrow_mut().insert(weather.id, weather);
     }
@@ -246,8 +310,16 @@ impl ContentRegistry {
         self.weather_definitions.borrow().get(&id).cloned()
     }
 
-    /// Returns all mod weather definitions in content ID order for the live
-    /// `WeatherWorld` owner to append after mod declaration.
+    /// Publish declarations and overrides together, before research and init.
+    pub(crate) fn take_weather_definitions(&mut self) -> Vec<Weather> {
+        self.weather_definitions
+            .get_mut()
+            .drain()
+            .map(|(_, weather)| weather)
+            .collect()
+    }
+
+    /// Read the current declarations in ID order without transferring ownership.
     pub fn weather_definitions(&self) -> Vec<Weather> {
         let mut values: Vec<_> = self.weather_definitions.borrow().values().cloned().collect();
         values.sort_by_key(|weather| weather.id);

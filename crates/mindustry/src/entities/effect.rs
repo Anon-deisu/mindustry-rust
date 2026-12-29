@@ -263,7 +263,7 @@ impl Effect {
     }
     pub fn rubble(
         world: &mut crate::core::World,
-        regions: &impl crate::graphics::draw::RegionSource,
+        regions: &(impl crate::graphics::draw::RegionSource + ?Sized),
         headless: bool,
         x: f32,
         y: f32,
@@ -897,7 +897,7 @@ impl EffectSystem {
         state.effect = spawn.effect;
         state.position = position;
         state.rotation = rotation;
-        state.color = spawn.color;
+        state.color.set(spawn.color);
         state.data = spawn.data;
         state.child = child;
         state.timed = TimedComp {

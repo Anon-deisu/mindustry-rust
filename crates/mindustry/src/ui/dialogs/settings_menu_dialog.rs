@@ -560,6 +560,14 @@ pub struct SettingsMenuDialog {
 }
 
 impl SettingsMenuDialog {
+    pub(super) fn resume_pointer(&mut self, pointer: [f32; 2]) {
+        if let Some(dialog) = &mut self.scale_confirmation {
+            dialog.frame.pointer = pointer;
+        } else {
+            self.pointer = pointer;
+        }
+    }
+
     pub fn cancel_native_repeat(&mut self, field_id: u64) {
         for widget in self.text_widgets.values_mut() {
             widget.field_mut().cancel_native_repeat(field_id);

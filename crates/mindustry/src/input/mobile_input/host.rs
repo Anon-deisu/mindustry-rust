@@ -129,7 +129,6 @@ impl MobileDriver {
         self.input.last_block = None;
         self.input.last_placed = None;
         self.input.last_schematic = None;
-        *handler.block_mut() = None;
         handler.command_mode = false;
         handler.controlled_type = None;
         handler.spectating = None;

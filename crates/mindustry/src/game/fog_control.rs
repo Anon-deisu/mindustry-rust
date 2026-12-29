@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/game/FogControl.java
 use super::{
     Rules, Team,
-    event_type::{TileChangeEvent, TilePreChangeEvent, UnitDestroyEvent},
+    event_type::{TileChangeEvent, TilePreChangeEvent, UnitDestroyEvent, WorldLoadEvent},
 };
 use crate::{
     TeamId,
@@ -129,6 +129,17 @@ impl FogControl {
     pub const DYNAMIC_UPDATE_INTERVAL: i64 = 1000 / 25;
 
     pub(crate) fn register_events(events: &SimulationEventBus) {
+        events.on(&EventListener::<SimulationEvents, WorldLoadEvent>::new(
+            |_, context, _| {
+                context.fog.world_loaded(context.world.width(), context.world.height());
+                context.fog.world_load_static(
+                    context.world,
+                    &*context.combat.as_ref().unwrap().combat,
+                    &context.state.rules,
+                );
+                Ok(())
+            },
+        ));
         events.on(&EventListener::<SimulationEvents, TileChangeEvent>::new(
             |_, context, event| {
                 Self::tile_change(context, event.tile.as_ref().unwrap(), true);
@@ -435,7 +446,8 @@ impl FogControl {
         }
     }
     /// Runs the source queues against the canonical world and entity stores.
-    /// Returns newly discovered buildings for shadow/minimap/cache invalidation.
+    /// BuildingComp.updateFogVisibility updates the renderers while this
+    /// particular building and its tile are still in the live group.
     pub fn update_world(
         &mut self,
         world: &mut crate::core::World,
@@ -443,9 +455,11 @@ impl FogControl {
         combat: &CombatWorld,
         state: &super::GameState,
         now_ms: i64,
-        player_team: Option<TeamId>,
-        mut render_event: impl FnMut(FogEvent),
-    ) -> Vec<crate::EntityId> {
+        players: &crate::entities::PlayerWorld,
+        services: &mut crate::core::runtime_context::RuntimeServices<'_>,
+    ) {
+        let player_team = services.local_player_id.map(|id| players.player(id).team);
+        let mut render_event = |event| services.fog_renderer.as_deref_mut().unwrap().handle_event(event);
         let rules = &state.rules;
         let campaign = state.is_campaign();
         self.fog
@@ -460,7 +474,6 @@ impl FogControl {
             self.loaded_static = true;
         }
 
-        let mut discovered = Vec::new();
         if let Some(viewer) = player_team {
             let ids = world.building_group.copy();
             let mut indices = Vec::new();
@@ -474,7 +487,16 @@ impl FogControl {
                     let build = world.buildings.get_mut(&id).unwrap();
                     build.visible_flags |= 1i64.wrapping_shl(u32::from(viewer));
                     build.was_visible = true;
-                    discovered.push(id);
+                    let build = &world.buildings[&id];
+                    let block = world.resolve_block(&build.block);
+                    let blocks = services.blocks.as_deref_mut().unwrap();
+                    blocks.update_shadow(build, block);
+                    services.minimap.as_deref_mut().unwrap().update_tile(
+                        world, world.tile_at(build.tile).unwrap(), state.is_game(),
+                    );
+                    if block.draw_cached {
+                        blocks.recache_building(build, block);
+                    }
                 }
             }
         }
@@ -528,7 +550,6 @@ impl FogControl {
         if rules.static_fog {
             self.update_static();
         }
-        discovered
     }
     pub fn building_in_fog(
         &self,

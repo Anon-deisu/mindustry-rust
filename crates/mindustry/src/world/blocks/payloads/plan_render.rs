@@ -145,7 +145,7 @@ fn draw_factory(
         Some(ModOrigin::Mod { name, .. }) => Some(name.as_str()),
         _ => None,
     };
-    sprite(draw, &regions.region(&block.name), x, y, 0.0);
+    sprite(draw, &block.base_region(regions), x, y, 0.0);
     if input {
         sprite(
             draw,

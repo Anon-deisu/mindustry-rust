@@ -9,6 +9,7 @@ use super::{
     runtime::{LogisticsBlock, LogisticsRuntime, LogisticsState},
     transfer_refs::TransferView,
 };
+use crate::world::draw::sprite as draw_texture;
 use crate::{
     TilePosition,
     arc::{
@@ -425,7 +426,7 @@ fn draw_direction_bridge(
         }
     }
     if liquid_config.is_some() || phase.cached() {
-        sprite(regions, draw, &block.name, build.x, build.y, 0.0);
+        draw_texture(draw, &block.base_region(regions), build.x, build.y, 0.0);
         sprite(
             regions,
             draw,

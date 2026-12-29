@@ -89,7 +89,8 @@ impl PatchObject for ParticleWeather {
             "noiseLayerSclM" => Field::F32(&mut self.noise_layer_scl_m),
             "noiseLayerColorM" => Field::F32(&mut self.noise_layer_color_m),
             "noisePath" => Field::Text(&mut self.noise_path),
-            "noise" | "region" => return Err(format!("Unmapped ParticleWeather field '{name}'")),
+            "region" => Field::TextureRegion(&mut self.region),
+            "noise" => return Err(format!("Unmapped ParticleWeather field '{name}'")),
             _ => return Err(format!("Unknown ParticleWeather field '{name}'")),
         })
     }
@@ -106,7 +107,7 @@ impl PatchObject for RainWeather {
             "sizeMin" => Field::F32(&mut self.size_min),
             "sizeMax" => Field::F32(&mut self.size_max),
             "splashTimeScale" => Field::F32(&mut self.splash_time_scale),
-            "splashes" => return Err("Unmapped RainWeather field 'splashes'".into()),
+            "splashes" => Field::TextureRegions(&mut self.splashes),
             "liquid" => Field::Content(&mut self.liquid, ContentType::Liquid),
             "color" => Field::Color(&mut self.color),
             _ => return Err(format!("Unknown RainWeather field '{name}'")),
@@ -442,10 +443,23 @@ impl PatchObject for UnitType {
             "buildTime" | "totalRequirements" | "cachedRequirements" | "firstRequirements" => {
                 return Err(format!("Field '{name}' cannot be edited (protected)"));
             }
-            "pathCost" | "sample" | "baseRegion" | "legRegion" | "region" | "previewRegion"
-            | "shadowRegion" | "cellRegion" | "itemCircleRegion" | "softShadowRegion"
-            | "jointRegion" | "footRegion" | "legBaseRegion" | "baseJointRegion"
-            | "outlineRegion" | "treadRegion" | "mineLaserRegion" | "mineLaserEndRegion"
+            "baseRegion" => Field::TextureRegion(&mut self.base_region),
+            "legRegion" => Field::TextureRegion(&mut self.leg_region),
+            "region" => Field::TextureRegion(&mut self.region),
+            "previewRegion" => Field::TextureRegion(&mut self.preview_region),
+            "shadowRegion" => Field::TextureRegion(&mut self.shadow_region),
+            "cellRegion" => Field::TextureRegion(&mut self.cell_region),
+            "itemCircleRegion" => Field::TextureRegion(&mut self.item_circle_region),
+            "softShadowRegion" => Field::TextureRegion(&mut self.soft_shadow_region),
+            "jointRegion" => Field::TextureRegion(&mut self.joint_region),
+            "footRegion" => Field::TextureRegion(&mut self.foot_region),
+            "legBaseRegion" => Field::TextureRegion(&mut self.leg_base_region),
+            "baseJointRegion" => Field::TextureRegion(&mut self.base_joint_region),
+            "outlineRegion" => Field::TextureRegion(&mut self.outline_region),
+            "treadRegion" => Field::TextureRegion(&mut self.tread_region),
+            "mineLaserRegion" => Field::TextureRegion(&mut self.mine_laser_region),
+            "mineLaserEndRegion" => Field::TextureRegion(&mut self.mine_laser_end_region),
+            "pathCost" | "sample"
             | "wreckRegions" | "segmentRegions" | "segmentCellRegions" | "segmentOutlineRegions"
             | "treadRegions" => return Err(format!("Unmapped UnitType field '{name}'")),
             _ => return unlockable_field(&mut self.unlockable, name),
@@ -508,10 +522,12 @@ impl PatchObject for Block {
             "timerDump" | "generatedIcons" => {
                 return Err(format!("Field '{name}' cannot be edited (protected)"));
             }
-            "region" | "customShadowRegion" | "teamRegion" | "teamRegions"
-            | "variantRegions" | "variantShadowRegions" => {
-                return Err(format!("Unmapped Block field '{name}'"));
-            }
+            "region" => Field::TextureRegion(&mut self.region),
+            "customShadowRegion" => Field::TextureRegion(&mut self.custom_shadow_region),
+            "teamRegion" => Field::TextureRegion(&mut self.team_region),
+            "teamRegions" => Field::TextureRegions(&mut self.team_regions),
+            "variantRegions" => Field::TextureRegions(&mut self.variant_regions),
+            "variantShadowRegions" => Field::TextureRegions(&mut self.variant_shadow_regions),
             "itemDrop" => Field::OptionalContent(&mut self.item_drop, ContentType::Item),
             "forceTeam" => Field::OptionalTeam(&mut self.force_team),
             "attributes" => Field::Attributes(&mut self.attributes),
@@ -796,9 +812,10 @@ impl PatchObject for Weapon {
             "shootStatusDuration" => Field::F32(&mut self.shoot_status_duration),
             "shootOnDeath" => Field::Bool(&mut self.shoot_on_death),
             "shootOnDeathEffect" => Field::OptionalEffectName(&mut self.shoot_on_death_effect),
-            "region" | "cellRegion" | "heatRegion" | "outlineRegion" => {
-                return Err(format!("Unmapped Weapon field '{name}'"));
-            }
+            "region" => Field::TextureRegion(&mut self.region),
+            "heatRegion" => Field::TextureRegion(&mut self.heat_region),
+            "cellRegion" => Field::TextureRegion(&mut self.cell_region),
+            "outlineRegion" => Field::TextureRegion(&mut self.outline_region),
             "mountType" => return Err("Weapon mount callbacks cannot be edited".into()),
             _ => return super::patch_fields::weapon_subtype_field(&mut self.behavior, name),
         })
