@@ -1,12 +1,9 @@
-// Source: core/src/mindustry/io/SaveVersion.java (readDataPatches/writeDataPatches)
+// Source: core/src/mindustry/io/SaveVersion.java
 // Source: core/src/mindustry/io/versions/Save11.java
 // Source: core/src/mindustry/io/versions/Save12.java
-use super::{
-    data::{Reads, Writes},
-    type_io::array_length,
-};
+use super::data::{Reads, Writes};
 use crate::modding::{
-    data::{Asset, DataAssetType, ImageAsset, PatchAsset},
+    data::{Asset, DataAsset, DataAssetType, ImageAsset, PatchAsset},
     data_asset_cache::DataAssetCache,
 };
 use std::io::{self, Read, Write};
@@ -30,8 +27,8 @@ pub fn read_data_patches<R: Read>(
             input.read_i32()?
         };
         for _ in 0..count {
-            let length = array_length(input.read_i32()?)?;
-            let bytes = input.read_bytes(length)?;
+            let length = input.read_i32()?;
+            let bytes = DataAsset::read_bytes(input, length)?;
             assets.push(Asset::Patch(PatchAsset::new(
                 String::from_utf8_lossy(&bytes).into_owned(),
                 &mut random_uuid,
@@ -43,9 +40,11 @@ pub fn read_data_patches<R: Read>(
                 let name = input.read_utf()?;
                 input.read_i16()?;
                 input.read_i16()?;
-                let length = array_length(input.read_i32()?)?;
-                let bytes = input.read_bytes(length)?;
-                assets.push(Asset::Image(ImageAsset::new(&name, cache.add(&bytes)?)));
+                let length = input.read_i32()?;
+                let bytes = DataAsset::read_bytes(input, length)?;
+                if DataAsset::valid_path(&name) {
+                    assets.push(Asset::Image(ImageAsset::new(&name, cache.add(&bytes)?)));
+                }
             }
         }
         return Ok(assets);
@@ -75,8 +74,15 @@ pub fn read_data_patches<R: Read>(
             let mut hash = [0; 32];
             input.read_exact(&mut hash)?;
             asset.base_mut().set_hash(hash);
+            if !asset.base().is_cached(cache) {
+                eprintln!("Asset {}: cache file not found.", asset.base().path);
+            }
         }
-        assets.push(asset);
+        if DataAsset::valid_path(&path) {
+            assets.push(asset);
+        } else {
+            eprintln!("Skipping asset with an invalid path: {path}");
+        }
     }
     Ok(assets)
 }
@@ -107,7 +113,7 @@ mod tests {
     }
 
     #[test]
-    fn save12_keeps_image_asset_paths_verbatim() {
+    fn save12_skips_images_with_invalid_paths() {
         let directory = cache_directory();
         let mut cache = DataAssetCache::new(&directory);
         let mut bytes = Writes::new(Vec::new());
@@ -127,21 +133,23 @@ mod tests {
             || "unused".into(),
         )
         .unwrap();
-        assert!(matches!(&assets[0], Asset::Image(image) if image.base.path == "../outside.png"));
+        assert!(assets.is_empty());
         fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
-    fn save13_keeps_asset_paths_verbatim() {
+    fn save13_consumes_invalid_entries_before_loading_the_next_asset() {
         let directory = cache_directory();
         let mut cache = DataAssetCache::new(&directory);
         let mut bytes = Writes::new(Vec::new());
         bytes.write_i32(0).unwrap(); // ignored patch format version
-        bytes.write_i32(1).unwrap(); // assets
-        bytes.write_u8(2).unwrap(); // bundle
-        bytes.write_utf("../outside.properties").unwrap();
-        bytes.write_bool(false).unwrap();
-        bytes.write_all(&[7; 32]).unwrap();
+        bytes.write_i32(2).unwrap(); // assets
+        for path in ["../outside.properties", "locale/inside.properties"] {
+            bytes.write_u8(2).unwrap(); // bundle
+            bytes.write_utf(path).unwrap();
+            bytes.write_bool(false).unwrap();
+            bytes.write_all(&[7; 32]).unwrap();
+        }
 
         let assets = read_data_patches(
             &mut Reads::new(bytes.into_inner().as_slice()),
@@ -150,9 +158,10 @@ mod tests {
             || "unused".into(),
         )
         .unwrap();
-        assert!(
-            matches!(&assets[0], Asset::Bundle(bundle) if bundle.base.path == "../outside.properties")
-        );
+        assert!(matches!(
+            assets.as_slice(),
+            [Asset::Bundle(bundle)] if bundle.base.path == "locale/inside.properties"
+        ));
         fs::remove_dir_all(directory).unwrap();
     }
 }

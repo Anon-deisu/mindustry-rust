@@ -109,10 +109,22 @@ impl DataAsset {
         if length == 0 {
             return Ok(false);
         }
-        let length = usize::try_from(length)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        self.update_data(&reader.read_bytes(length)?, cache)?;
+        self.update_data(&Self::read_bytes(reader, length)?, cache)?;
         Ok(true)
+    }
+    /// Grow the buffer as chunks arrive rather than allocating the declared size up front.
+    pub fn read_bytes(reader: &mut Reads<impl Read>, length: i32) -> io::Result<Vec<u8>> {
+        const CHUNK: usize = 1 << 20;
+        let length = usize::try_from(length).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, format!("Invalid data length: {length}"))
+        })?;
+        let mut data = Vec::new();
+        while data.len() < length {
+            let start = data.len();
+            data.resize((start + CHUNK).min(length), 0);
+            reader.read_exact(&mut data[start..])?;
+        }
+        Ok(data)
     }
     /// Missing files are encoded as a zero-sized asset, matching the save format.
     pub fn write(
@@ -132,10 +144,10 @@ impl DataAsset {
         Ok(true)
     }
     pub fn valid_path(path: &str) -> bool {
-        !path
-            .replace('\\', "/")
-            .split('/')
-            .any(|part| part == "." || part == "..")
+        !path.contains([':', '\0'])
+            && path
+                .split(['/', '\\'])
+                .all(|part| !matches!(part, "" | "." | ".."))
     }
     pub fn compare_to(&self, other: &Self) -> Ordering {
         self.asset_type

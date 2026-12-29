@@ -20,6 +20,7 @@ use crate::{
         util::floating_decimal::float_to_java_string,
     },
     graphics::draw::{DrawList, FontKind, align},
+    modding::data::DataAsset,
     ui::{
         Bundle, Styles, UiAction, UiInput,
         element::{Bounds, TextMetrics, WHITE, rgba},
@@ -1621,19 +1622,16 @@ impl SettingsMenuDialog {
         }
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index).map_err(io::Error::other)?;
-            let name = entry.enclosed_name().ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "Data archive entry leaves the game data directory",
-                )
-            })?;
-            let destination = base.join(name);
-            if entry.is_dir() {
-                fs::create_dir_all(destination)?;
-            } else {
-                fs::create_dir_all(destination.parent().unwrap())?;
-                io::copy(&mut entry, &mut fs::File::create(destination)?)?;
+            // ZipFi.walk visits files only; invalid entries do not abort the restore.
+            if entry.is_dir() || !DataAsset::valid_path(entry.name()) {
+                continue;
             }
+            let destination = base.join(entry.name().replace('\\', "/"));
+            fs::create_dir_all(destination.parent().unwrap())?;
+            if destination.is_file() {
+                fs::remove_file(&destination)?;
+            }
+            io::copy(&mut entry, &mut fs::File::create(destination)?)?;
         }
         self.settings.clear();
         self.settings.load()
