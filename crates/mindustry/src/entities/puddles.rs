@@ -17,10 +17,11 @@ use crate::{
     },
     core::{World, runtime_context::UnitFrameContext},
     entities::{Unit, UnitCombatAccess},
-    game::{GameState, event_type::Trigger},
+    game::{GameState, event_type::Trigger, team::DERELICT},
     type_::CellLiquidWorld,
     world::{
         Building,
+        blocks::defense::block_unit_world::resolve_building,
         meta::{Attribute, env},
     },
 };
@@ -332,7 +333,8 @@ impl Puddles {
         let tile_reference = tile.object_ref();
         let (tile_x, tile_y, tile_floor) = (tile.worldx(), tile.worldy(), tile.floor.clone());
         let source_tile = world
-            .tile_at(source)
+            .tiles
+            .getp(source)
             .expect("A liquid deposit source is an existing tile");
         let (source_x, source_y) = (source_tile.worldx(), source_tile.worldy());
         let (x, y) = ((tile_x + source_x) / 2.0, (tile_y + source_y) / 2.0);
@@ -353,10 +355,17 @@ impl Puddles {
         if context.env & env::SPACE != 0 {
             // The source evaluates chanceDelta before comparing the two tiles.
             if chance_delta(&mut world.rng, 0.11_f32 as f64, context.delta) && target != source {
-                let team = match owner_building.as_deref() {
-                    Some(building) => building.team,
-                    None => world.build_at(source).map_or(0, |building| building.team),
-                };
+                // Tile.team() follows the current occupant, not the caller of deposit.
+                let team = source_tile.build.as_ref().map_or(DERELICT, |reference| {
+                    resolve_building(
+                        world,
+                        access,
+                        reference,
+                        owner.as_deref(),
+                        owner_building.as_deref(),
+                    )
+                    .team
+                });
                 let rotation =
                     Mathf::angle(tile_x - source_x, tile_y - source_y) + world.rng.range(50.0);
                 let velocity_scale = world.rng.random(0.0, 0.2);
@@ -681,5 +690,134 @@ impl CellLiquidWorld for CellPuddleWorld<'_, '_, '_, '_> {
     fn neoplasm_reacted(&mut self) -> io::Result<()> {
         self.frame
             .fire_trigger(self.world, self.access, Trigger::NeoplasmReact)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        arc::settings::Settings,
+        content::Bullets,
+        core::{
+            Logic,
+            net_server::NetServer,
+            runtime_context::{RuntimePlayerUnitResolver, RuntimeServices},
+        },
+        entities::CombatEvent,
+        game::{
+            Universe,
+            team::{CRUX, SHARDED},
+        },
+        net::{Net, administration::Administration},
+        service::AchievementContext,
+        type_::Liquid,
+        world::{Block, BlockClass, BlockStore},
+    };
+
+    #[test]
+    fn space_liquid_uses_current_source_occupant_during_detached_deposit() -> io::Result<()> {
+        let mut blocks = BlockStore::new();
+        let air = blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let pipe = blocks.declare(Block::new(1, "pipe"), BlockClass::Conduit);
+        let mut logic = Logic::new(World::new(blocks, 0, 1), vec![], 0);
+        let world = &mut logic.world;
+        world.resize(2, 1);
+        world.liquids.push(Liquid::new(0, "water", Color::WHITE));
+        let bullets = Bullets::load(&mut logic.combat);
+        logic.state.rules.env = env::SPACE;
+        // 0.11 * delta > 1 so each distinct-tile deposit launches a bullet.
+        let context = PuddleContext::from_state(&logic.state, 10.0, false, true);
+        let mut settings = Settings::new();
+        let mut services = RuntimeServices {
+            announcements: None,
+            announcement_text: None,
+            events: Default::default(),
+            script_runtime: None,
+            script_bundle: None,
+            net: &mut Net::default(),
+            net_server: &mut NetServer::new(Administration::load(&settings)?, false),
+            net_client: None,
+            planets: &mut [],
+            presets: &[],
+            universe: &mut Universe::new(&settings, 0),
+            registry: &Default::default(),
+            settings: &mut settings,
+            service: None,
+            achievement: AchievementContext {
+                console_shown: false,
+                username: "",
+            },
+            regions: None,
+            blocks: None,
+            fog_renderer: None,
+            minimap: None,
+            player_units: &mut RuntimePlayerUnitResolver::new(),
+            local_player_id: None,
+            command_selection: None,
+            headless: true,
+            effect_viewport: None,
+        };
+        let mut frame = UnitFrameContext {
+            state: &mut logic.state,
+            paths: &mut logic.pathfinder,
+            fog: &mut logic.fog,
+            players: &mut logic.players,
+            effects: &mut logic.effects,
+            spawner: &mut logic.spawner,
+            unit_physics: &mut logic.physics,
+            services: &mut services,
+        };
+
+        let target = world.tiles.getn(1, 0).pos();
+        let source = world.tiles.getn_mut(0, 0);
+        source.block = pipe.clone();
+        let block = world.blocks.resolve(&pipe);
+        let mut detached = Building::new(block, SHARDED, (0, 1), 0);
+        detached.set_id(42);
+        detached.set_tile(source, block, 0);
+        source.build = Some(detached.object_ref());
+        let mut replacement = Building::new(block, CRUX, (0, 1), 0);
+        replacement.set_id(detached.id);
+        replacement.set_tile(source, block, 0);
+        let source = source.pos();
+        let mut launch = |world: &mut World| -> io::Result<TeamId> {
+            Puddles::deposit_with_detached(
+                world,
+                &mut logic.combat,
+                &mut UnitCombatAccess::new(&mut logic.units),
+                &mut frame,
+                target,
+                source,
+                0,
+                1.0,
+                true,
+                true,
+                context,
+                None,
+                Some(&mut detached),
+            )?;
+            let Some(CombatEvent::Created { id, bullet_type }) = logic.combat.events.pop() else {
+                panic!("space deposit must create a liquid bullet");
+            };
+            assert_eq!(bullet_type, bullets.space_liquid);
+            let bullet = &logic.combat.bullets[&id];
+            assert_eq!(bullet.data_liquid, Some(0));
+            assert_eq!(bullet.owner, None);
+            Ok(bullet.team)
+        };
+        assert_eq!(launch(world)?, SHARDED);
+
+        // A callback removes the pipe, then installs a new object with the same ID.
+        let tile = world.tiles.getn_mut(0, 0);
+        tile.build = None;
+        tile.block = air;
+        assert_eq!(launch(world)?, DERELICT);
+        let tile = world.tiles.getn_mut(0, 0);
+        tile.block = pipe;
+        tile.build = Some(replacement.object_ref());
+        world.buildings.insert(replacement.id, replacement);
+        assert_eq!(launch(world)?, CRUX);
+        Ok(())
     }
 }
