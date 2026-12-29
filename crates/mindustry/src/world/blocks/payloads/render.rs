@@ -4,8 +4,13 @@
 // Source: core/src/mindustry/world/blocks/payloads/BlockProducer.java
 // Source: core/src/mindustry/world/blocks/payloads/PayloadLoader.java
 // Source: core/src/mindustry/world/blocks/payloads/PayloadVoid.java
+// Source: core/src/mindustry/world/blocks/payloads/Constructor.java
+// Source: core/src/mindustry/world/blocks/units/UnitFactory.java
+// Source: core/src/mindustry/world/blocks/units/UnitAssembler.java
+// Source: core/src/mindustry/world/blocks/units/UnitAssemblerModule.java
 use super::{
-    Payload, PayloadBlock, PayloadBlockState, PayloadDefinition, PayloadRuntime, PayloadState,
+    Payload, PayloadBlock, PayloadBlockState, PayloadContent, PayloadDefinition, PayloadRuntime,
+    PayloadState,
 };
 use crate::{
     ContentId,
@@ -53,6 +58,87 @@ pub trait PayloadDraw {
 }
 
 impl PayloadRuntime {
+    pub(crate) fn draw_select(
+        &self,
+        world: &World,
+        units: &crate::entities::UnitWorld,
+        building: &Building,
+        regions: &impl RegionSource,
+        draw: &mut DrawList,
+    ) -> bool {
+        use crate::world::blocks::units::{UnitDefinition, UnitState};
+        let Some(handle) = self.definitions.get(&building.block.object_id()) else {
+            return false;
+        };
+        let block = world.resolve_block(&building.block);
+        let state = super::update::payload_state(world, units, &building.reference, None);
+        let highlight = |draw: &mut DrawList, reference: &crate::world::BuildingRef| {
+            let linked = world.resolve_building_ref(units, reference, None);
+            let tile = world.resolve_tile(linked.tile_ref());
+            let block = world.resolve_block(&tile.block);
+            Drawf::selected(
+                draw, tile.x as i32, tile.y as i32, block.size, block.offset,
+                Pal::ACCENT, &regions.region("block-select"),
+            );
+        };
+        match (&*handle.borrow(), state) {
+            (PayloadDefinition::Router(_), PayloadState::Router(state)) => {
+                let content = match &state.sorted {
+                    Some(PayloadContent::Block(reference)) => Some(&world.resolve_block(reference).content),
+                    Some(PayloadContent::Unit(id)) => Some(&units.unit_type(*id).unlockable),
+                    _ => None,
+                };
+                building.draw_item_selection(block, content, draw);
+            }
+            (PayloadDefinition::Constructor(_), PayloadState::Producer(state)) => {
+                if let Some(recipe) = &state.recipe {
+                    let icon = world.resolve_block(recipe).ui_icon.as_ref().unwrap();
+                    let offset = block.size as f32 * TILE_SIZE / 2.0;
+                    let (x, y) = (building.x - offset, building.y + offset);
+                    // Constructor fixes the dimensions even for non-square mod icons.
+                    let size = 24.0 / 4.0;
+                    draw.mix = Color::DARK_GRAY;
+                    draw.sprite(&icon.name, x - 0.7, y - 1.0, size, size, 0.0);
+                    draw.reset();
+                    draw.sprite(&icon.name, x, y, size, size, 0.0);
+                }
+            }
+            (
+                PayloadDefinition::Units(UnitDefinition::Factory(factory)),
+                PayloadState::Units(UnitState::Factory(state)),
+            ) => {
+                if factory.plans.len() > 1 {
+                    let plan = factory.plans.get(state.current_plan as usize);
+                    building.draw_item_selection(
+                        block, plan.map(|plan| &units.unit_type(plan.unit).unlockable), draw,
+                    );
+                }
+            }
+            (
+                PayloadDefinition::Units(UnitDefinition::Assembler(assembler)),
+                PayloadState::Units(UnitState::Assembler(state)),
+            ) => {
+                for module in &state.modules {
+                    highlight(draw, module);
+                }
+                let rect = assembler.get_rect(block, building.x, building.y, building.rotation);
+                let mut color = Pal::ACCENT;
+                color.lerp(Pal::REMOVE, state.invalid_warmup);
+                Drawf::dash_rect(draw, color, rect.x, rect.y, rect.width, rect.height);
+            }
+            (
+                PayloadDefinition::Units(UnitDefinition::AssemblerModule(_)),
+                PayloadState::Units(UnitState::AssemblerModule(state)),
+            ) => {
+                if let Some(link) = &state.link {
+                    highlight(draw, link);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     pub fn generated_icons(
         &self,
         block: &Block,

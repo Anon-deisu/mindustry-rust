@@ -12,7 +12,10 @@ use crate::{
         layer::Layer,
         pal::Pal,
     },
-    world::{Block, Building, BuildingRef, TILE_SIZE, draw::sprite, meta::BlockGroup},
+    world::{
+        Block, Building, BuildingRef, TILE_SIZE, blocks::distribution::mass_driver::DriverConfigureTap,
+        draw::sprite, meta::BlockGroup,
+    },
 };
 use std::{
     collections::VecDeque,
@@ -299,31 +302,32 @@ impl PayloadDriverStateData {
                 <= block.range * block.range)
             .then_some(other.id)
     }
-    /// Returns false when the tap has been consumed; deselect is separate UI state.
+    /// Only tileConfig applies the change, including for a local game.
     pub fn configure_tapped(
-        &mut self,
+        &self,
         building: &Building,
         other: &Building,
-        other_is_driver: bool,
+        world: &World,
         block: &PayloadMassDriver,
-    ) -> (bool, bool) {
-        if building.object_ref() == other.object_ref() {
-            let deselect = self.link == -1;
-            self.link = -1;
-            return (false, deselect);
+    ) -> DriverConfigureTap {
+        if building.reference == other.reference {
+            return DriverConfigureTap::Configure {
+                link: -1,
+                deselect: self.link == -1,
+            };
         }
-        if self.link == other.tile {
-            self.link = -1;
-            (false, false)
-        } else if other_is_driver
+        if self.link == other.pos() {
+            return DriverConfigureTap::Configure { link: -1, deselect: false };
+        }
+        let tile = world.resolve_tile(building.tile_ref());
+        let base = world.resolve_block(&tile.block);
+        if world.payloads.mass_driver(&other.block).is_some()
+            && Mathf::dst(other.x, other.y, tile.drawx(base), tile.drawy(base)) <= block.range
             && other.team == building.team
-            && (other.x - building.x).powi(2) + (other.y - building.y).powi(2)
-                <= block.range * block.range
         {
-            self.link = other.tile;
-            (false, false)
+            DriverConfigureTap::Configure { link: other.pos(), deselect: false }
         } else {
-            (true, false)
+            DriverConfigureTap::Continue
         }
     }
 

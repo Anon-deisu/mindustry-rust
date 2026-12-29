@@ -1609,17 +1609,15 @@ impl PayloadExtraDefinition {
             state.draw_configure(block, world, units, building, time, draw);
         }
     }
-    pub fn configure_tapped(
-        &self,
-        state: &mut PayloadExtraState,
-        building: &Building,
-        other: &Building,
-        other_is_driver: bool,
-    ) -> Option<(bool, bool)> {
-        if let (Self::MassDriver(block), PayloadExtraState::MassDriver(state)) = (self, state) {
-            Some(state.configure_tapped(building, other, other_is_driver, block))
-        } else {
-            None
-        }
+}
+
+impl PayloadRuntime {
+    pub(crate) fn mass_driver(&self, block: &ContentRef) -> Option<Ref<'_, PayloadMassDriver>> {
+        let definition = self.definitions.get(&block.object_id())?.borrow();
+        Ref::filter_map(definition, |definition| match definition {
+            PayloadDefinition::Extra(PayloadExtraDefinition::MassDriver(driver)) => Some(driver),
+            _ => None,
+        })
+        .ok()
     }
 }

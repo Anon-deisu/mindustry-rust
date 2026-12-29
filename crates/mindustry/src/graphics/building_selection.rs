@@ -7,6 +7,7 @@
 // Source: core/src/mindustry/world/blocks/distribution/ItemBridge.java
 // Source: core/src/mindustry/world/blocks/distribution/MassDriver.java
 // Source: core/src/mindustry/world/blocks/distribution/DirectionBridge.java
+// Source: core/src/mindustry/world/blocks/payloads/PayloadMassDriver.java
 use crate::{
     TeamId,
     arc::math::{Mathf, Vec2},
@@ -139,6 +140,9 @@ pub fn draw_item_select(
     if world.production.draw_select(world, units, building, draw) {
         return true;
     }
+    if world.payloads.draw_select(world, units, building, regions, draw) {
+        return true;
+    }
     if world
         .defense
         .draw_select(world, units, building, bullets, regions, draw)
@@ -218,6 +222,16 @@ pub fn draw_power_configure(
     draw: &mut DrawList,
 ) -> bool {
     let building = world.resolve_building_ref(units, reference, None);
+    if let Some(config) = world.payloads.mass_driver(&building.block) {
+        use crate::world::blocks::payloads::{PayloadExtraState, PayloadState, update};
+        let PayloadState::Extra(PayloadExtraState::MassDriver(state)) =
+            update::payload_state(world, units, reference, None)
+        else {
+            unreachable!()
+        };
+        state.draw_configure(&config, world, units, building, world.time, draw);
+        return true;
+    }
     if let Some(definition) = world.logistics.definitions.get(&building.block.object_id()) {
         let config = definition.borrow();
         if let Some(config) = config.power_node() {

@@ -8,6 +8,7 @@
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/payloads/Constructor.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/payloads/PayloadRouter.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/payloads/PayloadSource.java
+// Source: core/src/mindustry/world/blocks/payloads/PayloadMassDriver.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/LogicBlock.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/CanvasBlock.java
 // Source: reference/Mindustry/core/src/mindustry/world/blocks/logic/MessageBlock.java
@@ -50,7 +51,7 @@ use crate::{
                 state_refs,
             },
             logic::{LogicBlock, MessageBlock, SwitchBlock},
-            payloads::{PayloadDefinition, PayloadState},
+            payloads::{PayloadDefinition, PayloadExtraState, PayloadState},
             units::{CargoDefinition, CargoState, UnitDefinition, UnitState},
         },
         meta::VisibilityContext,
@@ -372,13 +373,27 @@ impl BlockConfigFragment {
             }
             return true;
         }
-        if let Some(LogisticsBlock::MassDriver(config)) = logistics.as_deref() {
+        let driver_tap = if let Some(LogisticsBlock::MassDriver(config)) = logistics.as_deref() {
             let LogisticsState::MassDriver(state) =
                 state_refs::state(world, context.units, &building.reference, None, None).unwrap()
             else {
                 unreachable!()
             };
-            match state.on_configure_build_tapped(config, building, other) {
+            Some(state.on_configure_build_tapped(config, building, other))
+        } else if let Some(config) = world.payloads.mass_driver(&building.block) {
+            let PayloadState::Extra(PayloadExtraState::MassDriver(state)) =
+                crate::ui::dialogs::building_view::payload_state(
+                    world, context.units, &building.reference,
+                )
+            else {
+                unreachable!()
+            };
+            Some(state.configure_tapped(building, other, world, &config))
+        } else {
+            None
+        };
+        if let Some(tap) = driver_tap {
+            match tap {
                 DriverConfigureTap::Configure { link, deselect } => {
                     if deselect {
                         self.hide_config();
@@ -532,6 +547,7 @@ impl BlockConfigFragment {
             return false;
         }
         let panel = match block.subclass.as_deref() {
+            _ if world.payloads.mass_driver(&build.block).is_some() => Panel::Links,
             _ if logistics.as_deref().is_some_and(|definition| {
                 definition.power_node().is_some()
                     || definition.item_bridge().is_some()

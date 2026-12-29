@@ -368,10 +368,7 @@ fn configuration_for_body(
             }));
         }
         let link = match state {
-            LogisticsState::MassDriver(_)
-                if building.tile_ref_opt().is_none()
-                    || building.tile_ref().object_id() == world.tiles.empty().object_id() =>
-            {
+            LogisticsState::MassDriver(_) if building.tile_ref_opt().is_none() => {
                 return Ok(Object::Null);
             }
             LogisticsState::MassDriver(state) => Some(state.link),

@@ -104,13 +104,9 @@ impl UnitTransportSourceBuild {
             self.unit = None;
         }
         if self.read_unit_id != -1 {
-            self.unit = if let Some(unit) =
-                detached_unit.filter(|unit| unit.added && unit.id == self.read_unit_id)
-            {
-                Some(unit.unit_ref())
-            } else {
-                units.unit_ref(self.read_unit_id)
-            };
+            // The detached carrier remains in Groups.unit. Its ID may already
+            // map to another object by the time a tether packet is applied.
+            self.unit = units.unit_ref(self.read_unit_id);
             if self.unit.is_some() || !network_client {
                 self.read_unit_id = -1;
             }
