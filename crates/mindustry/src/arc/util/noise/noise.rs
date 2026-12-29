@@ -147,9 +147,9 @@ fn curve(t: f64) -> f64 {
     t * t * (3.0 - t - t)
 }
 
-struct JavaRandom(u64);
+pub(super) struct JavaRandom(u64);
 impl JavaRandom {
-    fn new(seed: i64) -> Self {
+    pub(super) fn new(seed: i64) -> Self {
         Self((seed as u64 ^ 0x5deece66d) & ((1 << 48) - 1))
     }
     fn next(&mut self, bits: u32) -> u32 {
@@ -159,7 +159,7 @@ impl JavaRandom {
     fn next_double(&mut self) -> f64 {
         (((self.next(26) as u64) << 27) + self.next(27) as u64) as f64 / (1u64 << 53) as f64
     }
-    fn next_long(&mut self) -> i64 {
+    pub(super) fn next_long(&mut self) -> i64 {
         ((self.next(32) as i32 as i64) << 32).wrapping_add(self.next(32) as i32 as i64)
     }
 }

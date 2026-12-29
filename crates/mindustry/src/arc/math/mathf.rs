@@ -326,6 +326,9 @@ impl Mathf {
     pub fn round_step(value: f32, step: f32) -> f32 {
         (value / step) as i32 as f32 * step
     }
+    pub fn round_int_step(value: f32, step: i32) -> i32 {
+        ((value / step as f32) as i32).wrapping_mul(step)
+    }
     pub fn round_positive(value: f32) -> i32 {
         (value + 0.5) as i32
     }
