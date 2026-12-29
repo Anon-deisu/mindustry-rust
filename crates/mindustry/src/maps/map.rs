@@ -1,6 +1,9 @@
 // Source: core/src/mindustry/maps/Map.java
 use crate::{
-    arc::util::strings::{equals_ignore_case, strip_colors},
+    arc::{
+        files::name_without_extension,
+        util::strings::{equals_ignore_case, strip_colors},
+    },
     content::{ContentRegistry, Planets},
     game::{Gamemode, Rules, Waves},
     ui::Bundle,
@@ -215,7 +218,7 @@ impl Map {
     pub fn create_steam_preview(&self, preview_directory: &Path) -> PathBuf {
         // Map.createSteamPreview tests Fi.extEquals(".png"); Fi.extension()
         // omits the dot, so even a workshop upload uses the map filename.
-        let name = self.file.file_stem().unwrap().to_string_lossy();
+        let name = name_without_extension(&self.file);
         preview_directory.join(format!("{name}_v2.png"))
     }
 
@@ -322,37 +325,34 @@ impl Map {
     pub fn high_score_key(&self) -> String {
         format!(
             "hiscore{}{}",
-            self.file
-                .file_stem()
-                .expect("Map file has no name")
-                .to_string_lossy(),
+            name_without_extension(&self.file),
             self.steam_id().unwrap_or("")
         )
     }
 
-    pub fn preview_file(&self, preview_directory: &Path) -> PathBuf {
-        let name = if self.workshop {
+    fn preview_name(&self) -> String {
+        if self.workshop {
             self.file
                 .parent()
                 .and_then(Path::file_name)
                 .expect("Workshop map has no parent")
+                .to_string_lossy()
+                .into_owned()
         } else {
-            self.file.file_stem().expect("Map file has no name")
-        };
-        preview_directory.join(format!("{}_v2.png", name.to_string_lossy()))
+            name_without_extension(&self.file)
+        }
+    }
+
+    pub fn preview_file(&self, preview_directory: &Path) -> PathBuf {
+        preview_directory.join(format!("{}_v2.png", self.preview_name()))
     }
 
     pub fn cache_file(&self, preview_directory: &Path) -> PathBuf {
+        let name = self.preview_name();
         if self.workshop {
-            let name = self
-                .file
-                .parent()
-                .and_then(Path::file_name)
-                .expect("Workshop map has no parent");
-            preview_directory.join(format!("{}-workshop-cache.dat", name.to_string_lossy()))
+            preview_directory.join(format!("{name}-workshop-cache.dat"))
         } else {
-            let name = self.file.file_stem().expect("Map file has no name");
-            preview_directory.join(format!("{}-cache_v2.dat", name.to_string_lossy()))
+            preview_directory.join(format!("{name}-cache_v2.dat"))
         }
     }
 

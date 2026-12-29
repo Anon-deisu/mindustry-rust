@@ -149,13 +149,8 @@ impl FileChooserRequest {
     }
 }
 
-/// Fi.nameWithoutExtension removes the final dot even for names such as `.save`.
 pub(super) fn replace_extension(path: &mut PathBuf, extension: &str) {
-    let name = path.file_name().unwrap().to_string_lossy();
-    let stem = match name.rfind('.') {
-        Some(index) => &name[..index],
-        None => &name,
-    };
+    let stem = crate::arc::files::name_without_extension(path);
     let replacement = format!("{stem}.{extension}");
     path.set_file_name(replacement);
 }

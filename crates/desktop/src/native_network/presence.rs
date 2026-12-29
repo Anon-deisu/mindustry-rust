@@ -82,7 +82,7 @@ impl Application {
         let mut details = None;
         let mut wave = None;
         if game.is_game() {
-            let mut map = capitalize(&game.map.plain_name());
+            let mut map = capitalize(&game.map.localized(&self.ui.bundle).plain_name());
             if game.rules.waves {
                 let text = format!("Wave {}", game.wave);
                 map.push_str(" | ");
