@@ -171,6 +171,7 @@ struct InfoTable {
     gap: f32,
     min_width: f32,
     uniform: bool,
+    grow_column: Option<usize>,
     // Explicit Table.Cell.top() declarations; other cells retain Arc's center default.
     top_cells: Vec<(usize, usize)>,
     bottom_pads: Vec<(usize, usize, f32)>,
@@ -461,6 +462,13 @@ impl ContentInfoDialog {
                     size[1] + table.bottom_pad(row_index, column_index) * self.scale
                 })
                 .fold(0.0_f32, f32::max);
+            let extra = if table.grow_column.is_some() {
+                let used = sizes.iter().map(|s| s[0].max(uniform)).sum::<f32>()
+                    + row.len().saturating_sub(1) as f32 * table.gap * self.scale;
+                (size[0] - 2.0 * margin - used).max(0.0)
+            } else {
+                0.0
+            };
             for (column_index, (cell, &cell_size)) in row.iter().zip(&sizes).enumerate() {
                 let cy = if table.top_cells.contains(&(row_index, column_index)) {
                     cy
@@ -470,13 +478,13 @@ impl ContentInfoDialog {
                         - table.bottom_pad(row_index, column_index) * self.scale)
                         / 2.0
                 };
-                let width = cell_size[0]
-                    .max(uniform)
-                    .max(if row.len() == 1 && !table.uniform {
-                        size[0] - margin * 2.0
-                    } else {
-                        0.0
-                    });
+                let width = if table.grow_column == Some(column_index) {
+                    cell_size[0].max(uniform) + extra
+                } else if row.len() == 1 && !table.uniform {
+                    cell_size[0].max(size[0] - margin * 2.0)
+                } else {
+                    cell_size[0].max(uniform)
+                };
                 match cell {
                     InfoCell::Space { .. } => { /* Table padding occupies layout without a drawable. */
                     }
@@ -2894,37 +2902,98 @@ impl ContentInfoDialog {
                 floating,
                 scale,
                 start_zero,
+                check_floors,
+                output,
             } => {
+                if output.is_some() {
+                    cells.push(Cell::RowBreak);
+                }
                 if !in_game {
                     cells.push(Cell::Text(bundle.resolve("@stat.showinmap").to_owned()));
                     return;
                 }
-                let mut floors: Vec<_> = world
+                let mut blocks: Vec<_> = world
                     .blocks
                     .active()
                     .filter(|block| {
                         block.attributes.get(*attribute) != 0.0
                             && world
                                 .floor(&block.reference())
-                                .is_some_and(|floor| !floor.is_deep() || *floating)
+                                .map_or(!*check_floors, |floor| !floor.is_deep() || *floating)
                             && world.block_indexer.is_block_present(block.id)
                     })
                     .collect();
-                floors.sort_by(|a, b| {
+                blocks.sort_by(|a, b| {
                     a.attributes
                         .get(*attribute)
                         .total_cmp(&b.attributes.get(*attribute))
                 });
-                if floors.is_empty() {
+                if blocks.is_empty() {
                     cells.push(Cell::Text(bundle.resolve("@none.inmap").to_owned()));
+                    return;
                 }
-                for (index, block) in floors.into_iter().enumerate() {
+                if let Some(output) = output {
+                    let mut table = InfoTable {
+                        margin: 5.0,
+                        gap: 10.0,
+                        ..InfoTable::default()
+                    };
+                    for block in blocks {
+                        let value = block.attributes.get(*attribute);
+                        let efficiency = 1.0 + value * scale;
+                        let mut panel = InfoTable::panel(false);
+                        panel.gap = 10.0;
+                        panel.grow_column = Some(1);
+                        let mut items = InfoTable {
+                            gap: 14.0,
+                            ..InfoTable::default()
+                        };
+                        if let Some(stacks) = output.stacks.as_ref().filter(|s| !s.is_empty()) {
+                            let mut row = Vec::new();
+                            for stack in stacks {
+                                let amount = stack.amount as f32 * (1.0 + value * output.scale);
+                                row.push(InfoCell::Table(Self::scaled_item_table(
+                                    &world.items[stack.item as usize],
+                                    amount,
+                                    output.time_period / efficiency,
+                                    bundle,
+                                )));
+                            }
+                            items.rows.push(row);
+                        } else {
+                            items.text(bundle.resolve("@none"));
+                        }
+                        panel.rows.push(vec![
+                            InfoCell::Image {
+                                region: block.ui_icon.clone().expect("Block stat icon is loaded"),
+                                size: 40.0,
+                                bounded: false,
+                                link: None,
+                                amount: None,
+                                amount_padding: false,
+                            },
+                            InfoCell::Table(items),
+                            InfoCell::text(format!(
+                                "{}{}",
+                                if efficiency < 1.0 { "[negstat]" } else { "[stat]" },
+                                bundle.format(
+                                    "stat.efficiency",
+                                    &[&auto_fixed(efficiency * 100.0, 3)],
+                                )
+                            )),
+                        ]);
+                        table.table(panel);
+                    }
+                    cells.push(Cell::Table(table));
+                    return;
+                }
+                for (index, block) in blocks.into_iter().enumerate() {
                     if index > 0 && index % 5 == 0 {
                         cells.push(Cell::RowBreak);
                     }
                     let value = block.attributes.get(*attribute) * scale;
                     cells.push(Cell::Image {
-                        region: block.ui_icon.clone().expect("Floor stat icon is loaded"),
+                        region: block.ui_icon.clone().expect("Block stat icon is loaded"),
                         size: 64.0,
                         overlay: Some(format!(
                             "{}{}%",
@@ -2956,6 +3025,38 @@ impl ContentInfoDialog {
             }
         }
     }
+    fn scaled_item_table(
+        item: &crate::type_::Item,
+        amount: f32,
+        period: f32,
+        bundle: &Bundle,
+    ) -> InfoTable {
+        let mut icon = InfoCell::content(&item.unlockable, item.is_hidden(), 32.0);
+        if let InfoCell::Image { amount: label, .. } = &mut icon {
+            *label = (amount != 0.0).then(|| {
+                let integer = amount as i32;
+                if amount >= 1000.0 || crate::arc::math::Mathf::equal(amount, integer as f32) {
+                    crate::ui::format::format_amount(i64::from(integer), bundle)
+                } else {
+                    float_to_java_string(amount)
+                }
+            });
+        }
+        InfoTable {
+            gap: 8.0,
+            rows: vec![vec![
+                icon,
+                InfoCell::outline(format!(
+                    "{}\n[lightgray]{}{}",
+                    item.localized_name,
+                    auto_fixed(amount / (period / 60.0), 3),
+                    bundle.get("unit.persecond").unwrap(),
+                )),
+            ]],
+            ..InfoTable::default()
+        }
+    }
+
     fn item_stack_cells(
         stack: &crate::type_::ItemStack,
         world: &crate::core::World,

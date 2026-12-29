@@ -28,6 +28,13 @@ impl SpeedBoosterLiquids {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct AttributeOutput {
+    pub scale: f32,
+    pub stacks: Option<Vec<ItemStack>>,
+    pub time_period: f32,
+}
+
 /// Semantic stat cells consumed by the native content-information table.
 #[derive(Clone, Debug)]
 pub enum StatValue {
@@ -155,6 +162,8 @@ pub enum StatValue {
         floating: bool,
         scale: f32,
         start_zero: bool,
+        check_floors: bool,
+        output: Option<AttributeOutput>,
     },
     Sequence(Vec<StatValue>),
 }

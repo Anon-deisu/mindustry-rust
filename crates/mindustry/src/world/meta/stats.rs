@@ -78,6 +78,8 @@ impl Stats {
                 floating,
                 scale,
                 start_zero,
+                check_floors: true,
+                output: None,
             },
         );
     }

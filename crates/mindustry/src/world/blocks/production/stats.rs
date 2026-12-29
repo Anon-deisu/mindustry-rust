@@ -1,4 +1,5 @@
 // Source: core/src/mindustry/world/blocks/production/GenericCrafter.java
+// Source: core/src/mindustry/world/blocks/production/AttributeCrafter.java
 // Source: core/src/mindustry/world/blocks/production/WallCrafter.java
 // Source: core/src/mindustry/world/blocks/production/Drill.java
 // Source: core/src/mindustry/world/blocks/production/BeamDrill.java
@@ -17,7 +18,10 @@ use crate::{
     world::{
         Block,
         consumers::{Consumer, ConsumerContext},
-        meta::{SpeedBoosterLiquids, Stat, StatUnit, StatValue, Stats, stat_values},
+        meta::{
+            SpeedBoosterLiquids, Stat, StatUnit, StatValue, Stats, stat_value::AttributeOutput,
+            stat_values,
+        },
     },
 };
 use std::collections::BTreeMap;
@@ -208,21 +212,40 @@ impl ProductionRuntime {
                 stats.add_number(Stat::OUTPUT, heat.heat_output, StatUnit::HEAT_UNITS)
             }
             ProductionBlock::AttributeCrafter(attribute) => {
-                stats.add_attribute(
+                let size = block.size as f32;
+                stats.add(
                     if attribute.base_efficiency <= 0.0001 {
                         Stat::TILES
                     } else {
                         Stat::AFFINITIES
                     },
-                    attribute.attribute,
-                    block.floating,
-                    attribute.boost_scale * (block.size * block.size) as f32,
-                    !attribute.display_efficiency,
+                    StatValue::Attribute {
+                        attribute: attribute.attribute,
+                        floating: block.floating,
+                        scale: attribute.boost_scale * size * size,
+                        start_zero: !attribute.display_efficiency,
+                        check_floors: true,
+                        output: (attribute.output_scale > 0.0).then(|| AttributeOutput {
+                            scale: attribute.output_scale * size * size,
+                            stacks: attribute.crafter.output_items.clone(),
+                            time_period: attribute.crafter.craft_time,
+                        }),
+                    },
                 );
             }
             ProductionBlock::WallCrafter(crafter) => {
                 stats.add_item(Stat::OUTPUT, crafter.output);
-                stats.add_attribute(Stat::TILES, crafter.attribute, block.floating, 1.0, false);
+                stats.add(
+                    Stat::TILES,
+                    StatValue::Attribute {
+                        attribute: crafter.attribute,
+                        floating: block.floating,
+                        scale: 1.0,
+                        start_zero: true,
+                        check_floors: false,
+                        output: None,
+                    },
+                );
                 stats.add_number(
                     Stat::DRILL_SPEED,
                     60.0 / crafter.drill_time * block.size as f32,
