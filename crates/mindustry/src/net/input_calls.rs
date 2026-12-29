@@ -1109,6 +1109,7 @@ fn action<'a>(player: Option<EntityId>, action_type: ActionType) -> PlayerAction
         item: None,
         item_amount: 0,
         unit: None,
+        payload: None,
         plans: None,
         unit_ids: None,
         unit_command: None,

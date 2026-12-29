@@ -186,6 +186,11 @@ impl Net {
         self.active = true;
         self.server = false;
     }
+    #[cfg(test)]
+    pub(crate) fn set_server_hosted(&mut self) {
+        self.active = true;
+        self.server = true;
+    }
     pub fn connect(&mut self, address: SocketAddr) -> io::Result<()> {
         self.connect_host(address.ip().to_string(), address.port())
     }

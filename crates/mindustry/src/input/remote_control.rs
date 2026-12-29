@@ -619,6 +619,7 @@ fn allow_action(
         item: None,
         item_amount: 0,
         unit: unit.map(UnitRef::id),
+        payload: None,
         plans: None,
         unit_ids: None,
         unit_command: None,

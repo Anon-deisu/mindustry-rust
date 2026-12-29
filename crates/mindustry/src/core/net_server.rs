@@ -1520,6 +1520,7 @@ impl NetServer {
                 item: None,
                 item_amount: 0,
                 unit: None,
+                payload: None,
                 plans: None,
                 unit_ids: None,
                 unit_command: None,

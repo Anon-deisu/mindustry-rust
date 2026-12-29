@@ -55,6 +55,7 @@ fn action<'a>(player: EntityId, action_type: ActionType) -> PlayerAction<'a> {
         item: None,
         item_amount: 0,
         unit: None,
+        payload: None,
         plans: None,
         unit_ids: None,
         unit_command: None,
@@ -646,12 +647,13 @@ pub(crate) fn request_drop_payload(
         let Some(carrier) = carrier else {
             return Ok(());
         };
-        if carrier.payloads.is_empty() {
+        let Some(payload) = carrier.payloads.last() else {
             return Ok(());
-        }
+        };
         if frame.services.net.server() {
             let mut a = action(player, ActionType::DropPayload);
             a.tile = world.tile_world(carrier.x, carrier.y).map(|t| t.pos());
+            a.payload = Some(payload);
             if !allow_action(world, frame, &a)? {
                 return Err(ValidateException::io(
                     player,
@@ -1004,6 +1006,66 @@ mod tests {
             &mut logic.units,
             &mut logic.combat,
         )
+    }
+
+    #[test]
+    fn drop_payload_filter_borrows_the_stack_top_before_drop() -> io::Result<()> {
+        use crate::{
+            entities::entity_group::next_id, type_::UnitEntityKind,
+            world::blocks::payloads::UnitPayload,
+        };
+
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut logic = Logic::new(World::new(blocks, 0, 0), vec![], 1);
+        with_client_frame(&mut logic, |frame, world, units, combat| {
+            world.resize(2, 1);
+            let tile = world.tile(1, 0).unwrap().pos();
+            let mut def = UnitType::new(0, "carrier");
+            def.constructor = UnitEntityKind::Payload;
+            units.unit_types.insert(0, def.into());
+            let id = next_id();
+            let mut carrier = Unit::new(id, units.unit_type(0), SHARDED);
+            carrier.added = true;
+            carrier.x = TILE_SIZE;
+            for _ in 0..2 {
+                let unit = Unit::new(next_id(), units.unit_type(0), SHARDED);
+                carrier.add_payload(Payload::Unit(UnitPayload::new(unit)));
+            }
+            let top = std::ptr::from_ref(&carrier.payloads[1]);
+            let reference = carrier.unit_ref();
+            units.unit_group.add(reference.clone());
+            units.units.insert(id, carrier);
+            let player = frame.players.create();
+            frame.players.player_mut(player).local = true;
+            let handle = frame.players.player(player).reference.clone();
+            frame.set_player_unit(world, units, &handle, Some(reference))?;
+            frame
+                .services
+                .net_server
+                .admins
+                .add_action_filter(move |a| {
+                    assert_eq!(a.action_type, ActionType::DropPayload);
+                    assert_eq!(a.player, Some(player));
+                    assert_eq!(a.tile, Some(tile));
+                    assert_eq!(a.unit, None);
+                    assert!(std::ptr::eq(a.payload.unwrap(), top));
+                    false
+                });
+
+            request_drop_payload(frame, world, units, combat, player, 100.0, 0.0)?;
+            frame.services.net.set_server_hosted();
+            let error =
+                request_drop_payload(frame, world, units, combat, player, 100.0, 0.0).unwrap_err();
+            assert!(Net::is_validation_error(&error));
+            assert_eq!(error.to_string(), "Player cannot drop a payload.");
+            let carrier = units.units.get_mut(&id).unwrap();
+            assert_eq!(carrier.x, TILE_SIZE);
+            assert_eq!(carrier.payloads.len(), 2);
+            assert!(std::ptr::eq(&carrier.payloads[1], top));
+            carrier.payloads.clear();
+            request_drop_payload(frame, world, units, combat, player, 100.0, 0.0)
+        })
     }
 
     #[test]
