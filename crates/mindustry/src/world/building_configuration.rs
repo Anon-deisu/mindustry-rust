@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 // Source: core/src/mindustry/world/Block.java
 // Source: core/src/mindustry/input/InputHandler.java (local tileConfig dispatch)
+// Source: core/src/mindustry/world/blocks/storage/CoreBlock.java
 use crate::{
     ContentId, EntityId,
     arc::math::geom::Point2,
@@ -536,6 +537,14 @@ pub fn configured_parts_detached(
         value,
         detached.as_deref_mut(),
     )?;
+    if frame.state.rules.core_build_and_config
+        && let Object::Integer(team) = value
+        && matches!(world.logistics.definition(&block).as_deref(), Some(LogisticsBlock::Core(_)))
+    {
+        return crate::world::blocks::storage::CoreBlock::configure_team(
+            world, units, combat, frame, reference, builder, *team, detached,
+        );
+    }
     if recache && !frame.services.headless {
         let building = world.resolve_building_ref_with_detached(
             units,

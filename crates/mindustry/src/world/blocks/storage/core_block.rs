@@ -80,6 +80,34 @@ impl CoreBlock {
         units.resolve_ref(world, unit, None).is_player()
     }
 
+    /// CoreBuild.configured changes the player's team before transferring the core.
+    pub(crate) fn configure_team(
+        world: &mut crate::core::World,
+        units: &mut UnitWorld,
+        combat: &mut crate::entities::CombatWorld,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+        core: &crate::world::BuildingRef,
+        builder: Option<&crate::entities::UnitRef>,
+        team: i32,
+        mut detached: Option<&mut crate::entities::Unit>,
+    ) -> io::Result<()> {
+        let next = crate::game::Team::get(team).id;
+        if let Some(builder) = builder
+            && let crate::entities::units::UnitControllerKind::Player(id) =
+                units.resolve_ref(world, builder, detached.as_deref()).controller
+        {
+            units.resolve_ref_mut(world, builder, detached.as_deref_mut()).team = next;
+            let player = frame.players.player_mut(id);
+            player.team = next;
+            if let Some(unit) = &player.unit {
+                units.resolve_ref_mut(world, unit, detached.as_deref_mut()).team = next;
+            }
+        }
+        super::core_lifecycle::change_team(
+            world, combat, units, frame, core, next, true, detached, None,
+        )
+    }
+
     pub fn on_control_select(
         world: &mut crate::core::World,
         units: &mut crate::entities::UnitWorld,
