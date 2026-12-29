@@ -585,6 +585,7 @@ impl DefenseRuntime {
                 building
             }
             (ExecutionKind::BaseShield, DefenseState::BaseShield(state)) => {
+                let mut building = building;
                 let mut core = super::block_unit_world::BlockUnitWorldContext {
                     world: context.world,
                     combat,
@@ -596,7 +597,7 @@ impl DefenseRuntime {
                     detached_unit,
                     delta,
                 };
-                result = state.update_tile(&building, &config, delta, &mut leaf);
+                result = state.update_tile(&mut building, &config, delta, &mut leaf);
                 building
             }
             (ExecutionKind::Shockwave, DefenseState::Shockwave(state)) => {

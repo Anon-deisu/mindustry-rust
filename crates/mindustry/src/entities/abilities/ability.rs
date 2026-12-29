@@ -16,7 +16,7 @@ use super::{StatusFieldAbility, StatusFieldUnit, StatusFieldWorld};
 use crate::{
     ContentId, EntityId, TeamId, TilePosition,
     arc::{graphics::Color, math::Rand},
-    entities::UnitRef,
+    entities::{UnitRef, entity_pool::EntityHandle},
 };
 
 static NEXT_ABILITY_IDENTITY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
@@ -78,12 +78,18 @@ pub struct AbilityTarget {
 }
 #[derive(Clone, Copy, Debug)]
 pub struct ShieldBullet {
-    pub id: EntityId,
     pub team: TeamId,
     pub x: f32,
     pub y: f32,
+    pub delta_x: f32,
+    pub delta_y: f32,
+    pub vel_x: f32,
+    pub vel_y: f32,
     pub absorbable: bool,
+    pub reflectable: bool,
+    pub damage: f32,
     pub shield_damage: f32,
+    pub lifetime: f32,
 }
 #[derive(Clone, Debug)]
 pub enum ShieldEffectData {
@@ -131,8 +137,13 @@ pub trait AbilityWorld {
     fn set_unit_shield(&mut self, reference: &UnitRef, shield: f32, alpha: f32);
     fn unit_health_multiplier(&self, team: TeamId) -> f32;
     fn unit_shield_color(&self, owner: &impl AbilityUnit) -> Color;
-    fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<ShieldBullet>;
-    fn absorb_bullet(&mut self, owner: &mut Self::Unit, id: EntityId) -> std::io::Result<()>;
+    fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityHandle>;
+    fn shield_bullet(&self, handle: &EntityHandle) -> ShieldBullet;
+    fn absorb_bullet(
+        &mut self,
+        owner: &mut Self::Unit,
+        handle: &EntityHandle,
+    ) -> std::io::Result<()>;
     fn colored_effect(
         &mut self,
         owner: &Self::Unit,

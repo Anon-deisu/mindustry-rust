@@ -133,18 +133,18 @@ impl PointDefenseBuild {
         ) {
             let mut nearest = None;
             let mut distance = f32::MAX;
-            for id in combat.intersect_bullets(Rect::new(
+            for reference in combat.intersect_bullet_refs(Rect::new(
                 building.x - config.range,
                 building.y - config.range,
                 config.range * 2.0,
                 config.range * 2.0,
             )) {
-                let bullet = combat.bullet_ref(id);
+                let bullet = combat.captured_bullet_ref(&reference);
                 let definition = &combat.bullet_types[bullet.type_id as usize];
                 if bullet.team != building.team && definition.hittable {
                     let cost = Mathf::dst2(bullet.x, bullet.y, building.x, building.y);
                     if cost <= distance {
-                        nearest = Some(bullet.identity.clone());
+                        nearest = Some(reference);
                         distance = cost;
                     }
                 }

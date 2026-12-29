@@ -540,7 +540,8 @@ impl TurretRuntime {
         building: &Building,
         state: &TurretBuild,
     ) -> Option<crate::logic::LogicObject> {
-        use crate::{logic::LogicObject, world::blocks::payloads::PayloadContent};
+        use crate::logic::LogicObject;
+        // currentAmmoType reads senseObject, not the drawer's getAmmoContent.
         match config {
             TurretDefinition::Item(_) => state.current_item().map(|id| LogicObject::Content {
                 kind: ContentType::Item as u8,
@@ -550,22 +551,6 @@ impl TurretRuntime {
                 Some(LogicObject::Content {
                     kind: ContentType::Liquid as u8,
                     id: building.liquids.as_ref().unwrap().current(),
-                })
-            }
-            TurretDefinition::PayloadAmmo(config) => {
-                let TurretSpecialState::PayloadAmmo(state) = &state.special else {
-                    unreachable!()
-                };
-                state.current_ammo(config).map(|content| match content {
-                    PayloadContent::Block(reference) => LogicObject::Block(reference),
-                    PayloadContent::Unit(id) => LogicObject::Content {
-                        kind: ContentType::Unit as u8,
-                        id,
-                    },
-                    PayloadContent::Other(key) => LogicObject::Content {
-                        kind: key.content_type as u8,
-                        id: key.id,
-                    },
                 })
             }
             _ => None,

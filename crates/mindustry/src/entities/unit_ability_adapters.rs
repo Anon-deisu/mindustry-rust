@@ -4,7 +4,7 @@
 // Source: core/src/mindustry/entities/abilities/SuppressionFieldAbility.java
 // Source: core/src/mindustry/entities/abilities/UnitSpawnAbility.java
 use crate::{
-    ContentId, EntityId, TeamId,
+    ContentId, TeamId,
     arc::{
         graphics::Color,
         math::{Mathf, Vec2, geom::Rect},
@@ -12,6 +12,7 @@ use crate::{
     core::World,
     entities::{
         Unit, UnitCombatAccess, UnitRef, abilities::*, combat_world::BulletSpawn,
+        entity_pool::EntityHandle,
         unit_abilities::UnitAbilityContext,
     },
     type_::UnitEntityKind,
@@ -206,31 +207,6 @@ impl EnergyFieldWorld for UnitAbilityContext<'_, '_, '_> {
 }
 
 impl ShieldArcWorld for UnitAbilityContext<'_, '_, '_> {
-    fn arc_bullets(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<ArcShieldBullet> {
-        self.combat
-            .intersect_bullets(Rect::new(x, y, width, height))
-            .into_iter()
-            .map(|id| {
-                let bullet = self.combat.bullet_ref(id);
-                let definition = &self.combat.bullet_types[bullet.type_id as usize];
-                ArcShieldBullet {
-                    id,
-                    team: bullet.team,
-                    x: bullet.x,
-                    y: bullet.y,
-                    delta_x: bullet.delta_x,
-                    delta_y: bullet.delta_y,
-                    vel_x: bullet.vel.x,
-                    vel_y: bullet.vel.y,
-                    absorbable: definition.absorbable,
-                    reflectable: definition.reflectable,
-                    damage: bullet.damage,
-                    shield_damage: definition.shield_damage(bullet),
-                    lifetime: bullet.lifetime,
-                }
-            })
-            .collect()
-    }
     fn arc_enemies(
         &self,
         owner: &Unit,
@@ -270,7 +246,7 @@ impl ShieldArcWorld for UnitAbilityContext<'_, '_, '_> {
     fn reflect_bullet(
         &mut self,
         owner: &Unit,
-        id: EntityId,
+        handle: &EntityHandle,
         x: f32,
         y: f32,
         vel_x: f32,
@@ -278,7 +254,7 @@ impl ShieldArcWorld for UnitAbilityContext<'_, '_, '_> {
         time: f32,
         building_damage: Option<f32>,
     ) {
-        let bullet = self.combat.bullet_ref_mut(id);
+        let bullet = self.combat.captured_bullet_mut(handle);
         bullet.x = x;
         bullet.y = y;
         bullet.vel = Vec2::new(vel_x, vel_y);

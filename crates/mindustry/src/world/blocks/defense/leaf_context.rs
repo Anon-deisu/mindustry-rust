@@ -252,13 +252,13 @@ pub(super) fn check_suppression(
 }
 
 impl BaseShieldContext for LeafRuntimeContext<'_, '_, '_, '_> {
-    fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityId> {
+    fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityHandle> {
         self.core
             .combat
-            .intersect_bullets(Rect::new(x, y, width, height))
+            .intersect_bullet_refs(Rect::new(x, y, width, height))
     }
-    fn bullet(&self, id: EntityId) -> ShieldBulletSnapshot {
-        let bullet = self.core.combat.bullet_ref(id);
+    fn bullet(&self, reference: &EntityHandle) -> ShieldBulletSnapshot {
+        let bullet = self.core.combat.captured_bullet_ref(reference);
         let definition = &self.core.combat.bullet_types[bullet.type_id as usize];
         ShieldBulletSnapshot {
             x: bullet.x,
@@ -268,14 +268,18 @@ impl BaseShieldContext for LeafRuntimeContext<'_, '_, '_, '_> {
             absorbed: bullet.absorbed,
         }
     }
-    fn absorb_bullet(&mut self, id: EntityId) -> std::io::Result<()> {
-        self.core.combat.absorb_internal(
-            id,
+    fn absorb_bullet(
+        &mut self,
+        reference: &EntityHandle,
+        source: &mut Building,
+    ) -> std::io::Result<()> {
+        self.core.combat.absorb_captured_bullet_detached(
             self.core.world,
+            reference,
             UnitCombatAccess::new(self.core.units),
             self.core.frame,
             self.detached_unit.as_deref_mut(),
-            None,
+            Some(source),
         )
     }
     fn nearby_enemies(&self, team: TeamId, x: f32, y: f32, range: f32) -> Vec<UnitRef> {
@@ -410,19 +414,9 @@ impl ShockwaveContext for LeafRuntimeContext<'_, '_, '_, '_> {
     fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<ShockwaveBullet> {
         self.core
             .combat
-            .intersect_bullets(Rect::new(x, y, width, height))
+            .intersect_bullet_refs(Rect::new(x, y, width, height))
             .into_iter()
-            .map(|id| {
-                let bullet = self.core.combat.bullet_ref(id);
-                ShockwaveBullet {
-                    reference: bullet.identity.clone(),
-                    team: bullet.team,
-                    x: bullet.x,
-                    y: bullet.y,
-                    damage: bullet.damage,
-                    hittable: self.core.combat.bullet_types[bullet.type_id as usize].hittable,
-                }
-            })
+            .map(|reference| ShockwaveContext::bullet(self, &reference))
             .collect()
     }
     fn bullet(&self, reference: &EntityHandle) -> ShockwaveBullet {

@@ -16,6 +16,7 @@ use crate::{
         },
         comp::unit_comp::Unit,
         effect::{BlockEffectData, EffectData},
+        entity_pool::EntityHandle,
         puddles::{PuddleContext, Puddles},
     },
 };
@@ -242,27 +243,31 @@ impl AbilityWorld for UnitAbilityContext<'_, '_, '_> {
             .shield_color
             .unwrap_or(crate::game::Team::get(owner.team().into()).color)
     }
-    fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<ShieldBullet> {
+    fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityHandle> {
         self.combat
-            .intersect_bullets(Rect::new(x, y, width, height))
-            .into_iter()
-            .map(|id| {
-                let b = self.combat.bullet_ref(id);
-                let def = &self.combat.bullet_types[b.type_id as usize];
-                ShieldBullet {
-                    id: b.id,
-                    team: b.team,
-                    x: b.x,
-                    y: b.y,
-                    absorbable: def.absorbable,
-                    shield_damage: def.shield_damage(b),
-                }
-            })
-            .collect()
+            .intersect_bullet_refs(Rect::new(x, y, width, height))
     }
-    fn absorb_bullet(&mut self, owner: &mut Unit, id: EntityId) -> std::io::Result<()> {
+    fn shield_bullet(&self, handle: &EntityHandle) -> ShieldBullet {
+        let bullet = self.combat.captured_bullet_ref(handle);
+        let definition = &self.combat.bullet_types[bullet.type_id as usize];
+        ShieldBullet {
+            team: bullet.team,
+            x: bullet.x,
+            y: bullet.y,
+            delta_x: bullet.delta_x,
+            delta_y: bullet.delta_y,
+            vel_x: bullet.vel.x,
+            vel_y: bullet.vel.y,
+            absorbable: definition.absorbable,
+            reflectable: definition.reflectable,
+            damage: bullet.damage,
+            shield_damage: definition.shield_damage(bullet),
+            lifetime: bullet.lifetime,
+        }
+    }
+    fn absorb_bullet(&mut self, owner: &mut Unit, handle: &EntityHandle) -> std::io::Result<()> {
         self.combat.absorb_with_owner(
-            id,
+            handle,
             self.world,
             &mut crate::entities::UnitCombatAccess::new(self.units),
             owner,

@@ -112,8 +112,9 @@ impl ForceFieldAbility {
         if unit.shield() > 0.0 {
             self.radius_scale = Mathf::lerp_delta(self.radius_scale, 1.0, 0.06, delta);
             let radius = self.radius_scale * self.radius;
-            for bullet in world.bullets_in_rect(x - radius, y - radius, radius * 2.0, radius * 2.0)
+            for handle in world.bullets_in_rect(x - radius, y - radius, radius * 2.0, radius * 2.0)
             {
+                let bullet = world.shield_bullet(&handle);
                 if bullet.team != unit.team()
                     && bullet.absorbable
                     && Intersector::is_in_regular_polygon(
@@ -127,7 +128,8 @@ impl ForceFieldAbility {
                     )
                     && unit.shield() > 0.0
                 {
-                    world.absorb_bullet(unit, bullet.id)?;
+                    world.absorb_bullet(unit, &handle)?;
+                    let bullet = world.shield_bullet(&handle);
                     world.effect(unit, "absorb", bullet.x, bullet.y, 0.0, None);
                     let pitch = 1.0 + world.random_signed(0.1);
                     world.sound(

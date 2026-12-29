@@ -1812,13 +1812,15 @@ impl CombatWorld {
     }
     pub fn absorb_with_owner(
         &mut self,
-        id: EntityId,
+        handle: &super::entity_pool::EntityHandle,
         world: &mut World,
         units: &mut super::UnitCombatAccess<'_>,
         owner: &mut super::Unit,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
-        self.absorb_internal(id, world, units.reborrow(), frame, Some(owner), None)
+        self.absorb_captured_bullet_detached(
+            world, handle, units.reborrow(), frame, Some(owner), None,
+        )
     }
     pub(crate) fn absorb_internal<'u>(
         &mut self,
@@ -1830,7 +1832,20 @@ impl CombatWorld {
         detached_building: Option<&'u mut Building>,
     ) -> io::Result<()> {
         let handle = self.bullet_ref(id).identity.clone();
-        let mut bullet = self.take_captured_bullet(&handle);
+        self.absorb_captured_bullet_detached(
+            world, &handle, units, frame, detached, detached_building,
+        )
+    }
+    pub(crate) fn absorb_captured_bullet_detached<'u>(
+        &mut self,
+        world: &mut World,
+        handle: &super::entity_pool::EntityHandle,
+        units: super::UnitCombatAccess<'u>,
+        frame: &mut UnitFrameContext<'_, '_>,
+        detached: Option<&'u mut super::Unit>,
+        detached_building: Option<&'u mut Building>,
+    ) -> io::Result<()> {
+        let mut bullet = self.take_captured_bullet(handle);
         let definition = self.bullet_types[bullet.type_id as usize].clone();
         let mut context = CombatContext::new(self, world, units, frame);
         context.detached = detached;

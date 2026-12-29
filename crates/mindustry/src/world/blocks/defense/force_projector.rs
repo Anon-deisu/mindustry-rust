@@ -1,11 +1,12 @@
 // Source: core/src/mindustry/world/blocks/defense/ForceProjector.java
 use super::{lerp_delta, read_f32};
 use crate::{
-    EntityId, TeamId,
+    TeamId,
     arc::{
         graphics::Color,
         math::{Mathf, geom::Intersector},
     },
+    entities::entity_pool::EntityHandle,
     graphics::{
         draw::{BlendMode, DrawList, Primitive, TextureRegion},
         layer::Layer,
@@ -127,18 +128,11 @@ pub trait ForceContext {
     fn shield_break(&mut self, building: &Building, radius: f32);
     fn force_projector_break_trigger(&mut self, building: &mut Building) -> std::io::Result<()>;
     fn default_team(&self) -> TeamId;
-    fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityId>;
-    fn bullet(&self, id: EntityId) -> ShieldBulletSnapshot;
-    fn absorb_bullet(
-        &mut self,
-        id: EntityId,
-    ) -> std::io::Result<crate::entities::entity_pool::EntityHandle>;
-    fn absorbed_bullet(
-        &mut self,
-        bullet: &crate::entities::entity_pool::EntityHandle,
-        hit_sound_volume: f32,
-    );
-    fn absorbed_bullet_damage(&self, bullet: &crate::entities::entity_pool::EntityHandle) -> f32;
+    fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityHandle>;
+    fn bullet(&self, reference: &EntityHandle) -> ShieldBulletSnapshot;
+    fn absorb_bullet(&mut self, reference: &EntityHandle, source: &mut Building) -> std::io::Result<()>;
+    fn absorbed_bullet(&mut self, bullet: &EntityHandle, hit_sound_volume: f32);
+    fn absorbed_bullet_damage(&self, bullet: &EntityHandle) -> f32;
     fn absorb_explosion_effect(&mut self, x: f32, y: f32);
     fn force_shrink(&mut self, building: &Building, radius: f32);
 }
@@ -285,13 +279,13 @@ impl ForceBuild {
     ) -> std::io::Result<()> {
         let radius = definition.with_force(|config| self.real_radius(config));
         if radius > 0.0 && !self.broken {
-            for id in context.bullets_in_rect(
+            for reference in context.bullets_in_rect(
                 self.base.x - radius,
                 self.base.y - radius,
                 radius * 2.0,
                 radius * 2.0,
             ) {
-                let bullet = context.bullet(id);
+                let bullet = context.bullet(&reference);
                 if bullet.team != self.base.team
                     && bullet.absorbable
                     && !bullet.absorbed
@@ -305,13 +299,13 @@ impl ForceBuild {
                         bullet.y,
                     )
                 {
-                    let absorbed = context.absorb_bullet(id)?;
+                    context.absorb_bullet(&reference, &mut self.base)?;
                     context.absorbed_bullet(
-                        &absorbed,
+                        &reference,
                         definition.with_force(|config| config.hit_sound_volume),
                     );
                     self.hit = 1.0;
-                    self.buildup += context.absorbed_bullet_damage(&absorbed);
+                    self.buildup += context.absorbed_bullet_damage(&reference);
                 }
             }
         }

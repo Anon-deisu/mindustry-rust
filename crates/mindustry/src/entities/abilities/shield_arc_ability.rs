@@ -4,34 +4,18 @@ use super::{
     energy_field_ability::arc,
 };
 use crate::{
-    EntityId, TeamId,
+    TeamId,
     arc::{
         graphics::Color,
         math::{Angles, Mathf, Vec2},
     },
-    entities::UnitRef,
+    entities::{UnitRef, entity_pool::EntityHandle},
     graphics::{
         draw::{DrawList, RegionSource},
         layer::Layer,
     },
 };
 
-#[derive(Clone, Debug)]
-pub struct ArcShieldBullet {
-    pub id: EntityId,
-    pub team: TeamId,
-    pub x: f32,
-    pub y: f32,
-    pub delta_x: f32,
-    pub delta_y: f32,
-    pub vel_x: f32,
-    pub vel_y: f32,
-    pub absorbable: bool,
-    pub reflectable: bool,
-    pub damage: f32,
-    pub shield_damage: f32,
-    pub lifetime: f32,
-}
 #[derive(Clone, Debug)]
 pub struct ArcShieldUnit {
     pub reference: UnitRef,
@@ -48,7 +32,6 @@ pub struct ArcShieldUnit {
     pub health: f32,
 }
 pub trait ShieldArcWorld: StatusFieldWorld {
-    fn arc_bullets(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<ArcShieldBullet>;
     fn arc_enemies(
         &self,
         owner: &Self::Unit,
@@ -61,7 +44,7 @@ pub trait ShieldArcWorld: StatusFieldWorld {
     fn reflect_bullet(
         &mut self,
         owner: &Self::Unit,
-        id: EntityId,
+        handle: &EntityHandle,
         x: f32,
         y: f32,
         vel_x: f32,
@@ -208,7 +191,8 @@ impl ShieldArcAbility {
             let px = ux + Angles::trnsx_xy(unit.rotation() - 90.0, self.x, self.y);
             let py = uy + Angles::trnsy_xy(unit.rotation() - 90.0, self.x, self.y);
             let reach = self.radius + self.width;
-            for bullet in world.arc_bullets(px - reach, py - reach, reach * 2.0, reach * 2.0) {
+            for handle in world.bullets_in_rect(px - reach, py - reach, reach * 2.0, reach * 2.0) {
+                let bullet = world.shield_bullet(&handle);
                 if bullet.team != unit.team()
                     && bullet.absorbable
                     && self.base.data > 0.0
@@ -246,7 +230,7 @@ impl ShieldArcAbility {
                         let normal_y = out_dot * ny;
                         world.reflect_bullet(
                             unit,
-                            bullet.id,
+                            &handle,
                             bx,
                             by,
                             normal_x + (rx - normal_x) * self.reflect_vel,
@@ -259,7 +243,8 @@ impl ShieldArcAbility {
                             },
                         );
                     } else {
-                        world.absorb_bullet(unit, bullet.id)?;
+                        world.absorb_bullet(unit, &handle)?;
+                        let bullet = world.shield_bullet(&handle);
                         world.effect(unit, "absorb", bullet.x, bullet.y, 0.0, None);
                         let pitch = 1.0 + world.random_signed(0.1);
                         world.sound(
@@ -270,6 +255,7 @@ impl ShieldArcAbility {
                             self.hit_sound_volume,
                         );
                     }
+                    let bullet = world.shield_bullet(&handle);
                     if self.base.data <= bullet.damage {
                         self.base.data -= self.cooldown * self.regen;
                         world.colored_effect(

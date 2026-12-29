@@ -9,7 +9,7 @@ use crate::{
     EntityId, TeamId,
     arc::{graphics::Color, math::Mathf},
     core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, UnitWorld},
+    entities::{CombatWorld, UnitWorld, entity_pool::EntityHandle},
     world::{
         Building, Definition,
         consumers::{ConsumerContext, ConsumptionState},
@@ -137,12 +137,12 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
     fn default_team(&self) -> TeamId {
         self.common.frame.state.rules.default_team
     }
-    fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityId> {
+    fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityHandle> {
         self.combat
-            .intersect_bullets(crate::arc::math::Rect::new(x, y, width, height))
+            .intersect_bullet_refs(crate::arc::math::Rect::new(x, y, width, height))
     }
-    fn bullet(&self, id: EntityId) -> ShieldBulletSnapshot {
-        let bullet = self.combat.bullet_ref(id);
+    fn bullet(&self, reference: &EntityHandle) -> ShieldBulletSnapshot {
+        let bullet = self.combat.captured_bullet_ref(reference);
         let definition = &self.combat.bullet_types[bullet.type_id as usize];
         ShieldBulletSnapshot {
             x: bullet.x,
@@ -154,24 +154,19 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
     }
     fn absorb_bullet(
         &mut self,
-        id: EntityId,
-    ) -> std::io::Result<crate::entities::entity_pool::EntityHandle> {
-        let reference = self.combat.bullet_ref(id).identity.clone();
-        self.combat.absorb_internal(
-            id,
+        reference: &EntityHandle,
+        source: &mut Building,
+    ) -> std::io::Result<()> {
+        self.combat.absorb_captured_bullet_detached(
             self.common.world,
+            reference,
             crate::entities::UnitCombatAccess::new(self.units),
             self.common.frame,
             self.detached_unit.as_deref_mut(),
-            None,
-        )?;
-        Ok(reference)
+            Some(source),
+        )
     }
-    fn absorbed_bullet(
-        &mut self,
-        reference: &crate::entities::entity_pool::EntityHandle,
-        hit_sound_volume: f32,
-    ) {
+    fn absorbed_bullet(&mut self, reference: &EntityHandle, hit_sound_volume: f32) {
         let bullet = self.combat.captured_bullet_ref(reference);
         self.common.events.push(DefenseEvent::Sound {
             name: self.config.with_force(|config| config.hit_sound.clone()),
@@ -193,10 +188,7 @@ impl ForceContext for ForceRuntimeContext<'_, '_, '_, '_> {
             Color::WHITE,
         );
     }
-    fn absorbed_bullet_damage(
-        &self,
-        reference: &crate::entities::entity_pool::EntityHandle,
-    ) -> f32 {
+    fn absorbed_bullet_damage(&self, reference: &EntityHandle) -> f32 {
         let bullet = self.combat.captured_bullet_ref(reference);
         self.combat.bullet_types[bullet.type_id as usize].shield_damage(bullet)
     }

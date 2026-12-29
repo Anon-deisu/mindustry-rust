@@ -1,12 +1,12 @@
 // Source: core/src/mindustry/world/blocks/defense/BaseShield.java
 use super::{force_projector::ShieldBulletSnapshot, lerp_delta, read_f32};
 use crate::{
-    EntityId, TeamId,
+    TeamId,
     arc::{
         graphics::Color,
         math::{Mathf, Vec2},
     },
-    entities::unit_ref::UnitRef,
+    entities::{entity_pool::EntityHandle, unit_ref::UnitRef},
     graphics::{
         draw::{DrawList, Primitive},
         layer::Layer,
@@ -45,9 +45,9 @@ pub struct BaseShieldUnit {
     pub hit_size: f32,
 }
 pub trait BaseShieldContext {
-    fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityId>;
-    fn bullet(&self, id: EntityId) -> ShieldBulletSnapshot;
-    fn absorb_bullet(&mut self, id: EntityId) -> std::io::Result<()>;
+    fn bullets_in_rect(&self, x: f32, y: f32, width: f32, height: f32) -> Vec<EntityHandle>;
+    fn bullet(&self, reference: &EntityHandle) -> ShieldBulletSnapshot;
+    fn absorb_bullet(&mut self, reference: &EntityHandle, source: &mut Building) -> std::io::Result<()>;
     /// Enemy team-tree rectangle query in source order; radial inclusion is evaluated live.
     fn nearby_enemies(&self, team: TeamId, x: f32, y: f32, range: f32) -> Vec<UnitRef>;
     fn unit(&self, reference: &UnitRef) -> BaseShieldUnit;
@@ -72,7 +72,7 @@ impl BaseShieldBuild {
     }
     pub fn update_tile(
         &mut self,
-        building: &Building,
+        building: &mut Building,
         definition: &crate::world::Definition<super::runtime::DefenseBlock>,
         delta: f32,
         context: &mut impl BaseShieldContext,
@@ -85,19 +85,19 @@ impl BaseShieldBuild {
         );
         let radius = self.radius();
         if radius > 1.0 {
-            for id in context.bullets_in_rect(
+            for reference in context.bullets_in_rect(
                 building.x - radius,
                 building.y - radius,
                 radius * 2.0,
                 radius * 2.0,
             ) {
-                let bullet = context.bullet(id);
+                let bullet = context.bullet(&reference);
                 if bullet.team != building.team
                     && bullet.absorbable
                     && (bullet.x - building.x).powi(2) + (bullet.y - building.y).powi(2)
                         < radius * radius
                 {
-                    context.absorb_bullet(id)?;
+                    context.absorb_bullet(&reference, building)?;
                 }
             }
             for reference in
@@ -202,13 +202,13 @@ mod tests {
     }
 
     impl BaseShieldContext for ShieldProbe {
-        fn bullets_in_rect(&self, _: f32, _: f32, _: f32, _: f32) -> Vec<EntityId> {
+        fn bullets_in_rect(&self, _: f32, _: f32, _: f32, _: f32) -> Vec<EntityHandle> {
             Vec::new()
         }
-        fn bullet(&self, _: EntityId) -> ShieldBulletSnapshot {
+        fn bullet(&self, _: &EntityHandle) -> ShieldBulletSnapshot {
             unreachable!()
         }
-        fn absorb_bullet(&mut self, _: EntityId) -> std::io::Result<()> {
+        fn absorb_bullet(&mut self, _: &EntityHandle, _: &mut Building) -> std::io::Result<()> {
             unreachable!()
         }
         fn nearby_enemies(&self, _: TeamId, _: f32, _: f32, _: f32) -> Vec<UnitRef> {

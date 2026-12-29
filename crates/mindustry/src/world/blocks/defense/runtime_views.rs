@@ -1100,7 +1100,16 @@ impl DefenseRuntime {
                 DefenseBlock::TargetDummy(_)
                 | DefenseBlock::Radar(_)
                 | DefenseBlock::BaseShield(_) => {}
-                DefenseBlock::ShockMine(_) => {}
+                DefenseBlock::ShockMine(config) => {
+                    let text = bundle.format(
+                        "bullet.lightning",
+                        &[
+                            &config.tendrils.to_string(),
+                            &crate::arc::util::strings::auto_fixed(config.damage, 2),
+                        ],
+                    );
+                    stats.add(Stat::DAMAGE, StatValue::Text(text.replace("[stat]", "[white]")));
+                }
                 DefenseBlock::Regen(config) => {
                     stats.add_number(
                         Stat::REPAIR_TIME,
