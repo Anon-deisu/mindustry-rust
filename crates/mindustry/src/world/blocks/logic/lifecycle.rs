@@ -1,5 +1,9 @@
 // Source: core/src/mindustry/world/blocks/logic/CanvasBlock.java
 // Source: core/src/mindustry/world/blocks/logic/TileableLogicDisplay.java
+// Source: core/src/mindustry/world/blocks/logic/LogicBlock.java
+// Source: core/src/mindustry/world/blocks/logic/MemoryBlock.java
+// Source: core/src/mindustry/world/blocks/logic/MessageBlock.java
+// Source: core/src/mindustry/world/blocks/logic/SwitchBlock.java
 use super::{
     CanvasBuild, LogicDisplayBuild,
     runtime::{LogicDefinition, LogicRuntime, LogicState},
@@ -32,6 +36,20 @@ impl LogicState {
     }
 }
 impl LogicRuntime {
+    pub fn can_break(&self, block: &crate::world::Block, rules: &crate::game::Rules) -> Option<bool> {
+        match self
+            .definitions
+            .get(&block.reference().object_id())
+            .map(|definition| definition.borrow())
+            .as_deref()
+        {
+            Some(LogicDefinition::Processor(_)) => Some(super::LogicBlock::accessible(block, rules)),
+            Some(LogicDefinition::Memory(_)) => Some(super::MemoryBlock::accessible(block, rules)),
+            Some(LogicDefinition::Message(_)) => Some(super::MessageBlock::accessible(block, rules)),
+            _ if block.switch.is_some() => Some(super::SwitchBlock::accessible(block, rules)),
+            _ => None,
+        }
+    }
     pub fn proximity_update_ref(
         world: &mut World,
         access: &mut crate::entities::UnitCombatAccess<'_>,

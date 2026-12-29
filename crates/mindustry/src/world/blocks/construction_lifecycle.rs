@@ -23,6 +23,90 @@ use crate::{
 };
 use std::{cell::RefMut, io};
 
+/// CoreBlock.beforePlaceBegan saves the network inventory before the old core
+/// and its linked storage are removed. Other blocks have no before-place hook.
+pub(crate) fn before_place_began(
+    world: &World,
+    state: &crate::game::GameState,
+    tile: &TileRef,
+    block: &ContentRef,
+) -> Option<crate::world::modules::ItemModule> {
+    if !matches!(world.logistics.definition(block).as_deref(), Some(LogisticsBlock::Core(_))) {
+        return None;
+    }
+    let previous = &world.buildings[&world.resolve_tile(tile).build_id()?];
+    if !matches!(world.logistics.definition(&previous.block).as_deref(), Some(LogisticsBlock::Core(_))) {
+        return None;
+    }
+    let mut items = previous.items.as_ref().unwrap().copy();
+    if !state.rules.infinite_resources {
+        items.remove_stacks(&crate::type_::ItemStack::mult(
+            &world.resolve_block(block).requirements,
+            state.rules.build_cost_multiplier,
+        ));
+    }
+    Some(items)
+}
+
+/// Core upgrades finish immediately on both ends of the BeginPlace RPC.
+pub(crate) fn place_began(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    tile: &TileRef,
+    block: &ContentRef,
+    previous: &ContentRef,
+    next_items: Option<crate::world::modules::ItemModule>,
+    builder: Option<&UnitRef>,
+    mut detached: Option<&mut Unit>,
+) -> io::Result<()> {
+    use crate::{arc::graphics::Color, entities::effect::BlockEffectData};
+    if !matches!(world.logistics.definition(block).as_deref(), Some(LogisticsBlock::Core(_)))
+        || !matches!(world.logistics.definition(previous).as_deref(), Some(LogisticsBlock::Core(_)))
+    {
+        return Ok(());
+    }
+    let team = world.tile_build_ref(tile).map_or(crate::game::team::DERELICT, |receiver| {
+        resolve_building(world, access, &receiver, detached.as_deref(), None).team
+    });
+    world.set_block_on_tile(
+        tile, block.clone(), team, 0, combat, access, frame, detached.as_deref_mut(),
+    )?;
+    let target = world.resolve_tile(tile);
+    let current = world.resolve_block(&target.block);
+    let (x, y) = (target.drawx(current), target.drawy(current));
+    frame.emit_position_effect(world, &current.place_effect, x, y, current.size as f32, Color::WHITE);
+    frame.emit_effect_data(
+        &world.timers, "upgradeCore", x, y, 0.0, Color::WHITE,
+        Some(std::rc::Rc::new(BlockEffectData { block: target.block.clone() })),
+        None, None,
+    );
+    frame.emit_position_effect(world, "upgradeCoreBloom", x, y, current.size as f32, Color::WHITE);
+    let team = world.buildings[&target.build_id().unwrap()].team;
+    if let Some(items) = next_items {
+        if let Some(core) = frame.state.teams.cores(team).first() {
+            resolve_building_mut(world, access, core, detached.as_deref_mut(), None)
+                .items.as_mut().unwrap().copy_from(&items);
+        }
+    }
+    frame.fire_combat_event(
+        world,
+        access,
+        combat,
+        &mut crate::game::event_type::BlockBuildEndEvent {
+            tile: tile.clone(),
+            team,
+            unit: builder.cloned(),
+            breaking: false,
+            config: Object::Null,
+        },
+        detached,
+        None,
+        None,
+    )
+}
+
 pub(crate) fn update_last_access(
     world: &mut World,
     access: &mut UnitCombatAccess<'_>,

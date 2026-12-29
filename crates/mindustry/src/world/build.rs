@@ -443,6 +443,7 @@ impl Build {
         let allowed = world
             .logistics
             .can_break(world, &tile.block, x, y, rules)
+            .or_else(|| world.processors.can_break(block, rules))
             .unwrap_or(true);
         tile.block != world.block_ref(crate::content::Blocks::AIR)
             && allowed
@@ -717,6 +718,11 @@ impl Build {
                 None,
                 None,
             )?;
+            let previous = world.resolve_tile(&event_tile).block.clone();
+            construction_lifecycle::place_began(
+                world, combat, access, frame, &event_tile, &result, &previous, None, unit,
+                detached.as_deref_mut(),
+            )?;
             return ConstructRuntime::construct_finish_ref(
                 world,
                 &event_tile,
@@ -732,6 +738,9 @@ impl Build {
             );
         }
         let previous = world.raw_tile(x, y).block.clone();
+        let next_items = construction_lifecycle::before_place_began(
+            world, frame.state, &original_tile, &result,
+        );
         let mut previous_ids = std::collections::BTreeSet::new();
         let mut previous_builds = Vec::new();
         for dx in 0..size {
@@ -747,10 +756,10 @@ impl Build {
             world,
             x,
             y,
-            result,
+            result.clone(),
             team,
             rotation,
-            previous,
+            previous.clone(),
             previous_builds,
             combat,
             access,
@@ -776,7 +785,10 @@ impl Build {
             None,
             None,
         )?;
-        Ok(Some(id))
+        construction_lifecycle::place_began(
+            world, combat, access, frame, &event_tile, &result, &previous, next_items, unit, detached,
+        )?;
+        Ok(world.resolve_tile(&event_tile).build_id())
     }
 }
 
