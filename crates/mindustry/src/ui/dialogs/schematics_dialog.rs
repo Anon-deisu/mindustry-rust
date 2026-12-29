@@ -29,6 +29,7 @@ use crate::{
     type_::{Item, ItemSeq},
     ui::{
         Bundle, Styles, UiAction, UiInput,
+        bundle::FormatArgument::Integer,
         element::{Bounds, TextMetrics, WHITE, ellipsis},
         fonts::icon_code,
         menu_builder::MenuAssetSource,
@@ -1892,12 +1893,12 @@ impl SchematicsDialog {
         list.push_clip(pane.rect());
         list.color = Color::LIGHT_GRAY;
         list.text(
-            bundle.format(
+            bundle.format_values(
                 "schematic.info",
                 &[
-                    &schematic.width.to_string(),
-                    &schematic.height.to_string(),
-                    &schematic.tiles.len().to_string(),
+                    Integer(schematic.width.into()),
+                    Integer(schematic.height.into()),
+                    Integer(schematic.tiles.len() as i64),
                 ],
             ),
             [center, top - line / 2.0],

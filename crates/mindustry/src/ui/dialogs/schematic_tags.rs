@@ -16,6 +16,7 @@ use crate::{
     },
     ui::{
         Bundle, Styles, UiInput,
+        bundle::FormatArgument::Integer,
         element::{Bounds, TextMetrics, WHITE},
         fonts::icon_code,
         menu_builder::MenuAssetSource,
@@ -228,7 +229,7 @@ impl SchematicTags {
                         .iter()
                         .filter(|entry| entry.borrow().labels().contains(tag))
                         .count();
-                    let count = bundle.format("schematic.tagged", &[&count.to_string()]);
+                    let count = bundle.format_values("schematic.tagged", &[Integer(count as i64)]);
                     let count_width = metrics.width(&count, FontKind::Default, s);
                     let pref = metrics.width(tag, FontKind::Default, s).max(count_width) + 94.0 * s;
                     let step = pref + 9.0 * s;

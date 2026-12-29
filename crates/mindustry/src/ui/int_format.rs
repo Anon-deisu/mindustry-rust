@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/ui/IntFormat.java
-use super::bundle::Bundle;
+use super::bundle::{Bundle, FormatArgument};
 
 pub struct IntFormat {
     text: String,
@@ -34,7 +34,13 @@ impl IntFormat {
     }
     pub fn get_two(&mut self, first: i32, second: i32, bundle: &Bundle) -> &str {
         if self.last_value != first || self.last_value2 != second {
-            self.builder = bundle.format(&self.text, &[&first.to_string(), &second.to_string()]);
+            self.builder = bundle.format_values(
+                &self.text,
+                &[
+                    FormatArgument::Integer(i64::from(first)),
+                    FormatArgument::Integer(i64::from(second)),
+                ],
+            );
         }
         self.last_value = first;
         self.last_value2 = second;

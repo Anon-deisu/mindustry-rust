@@ -142,19 +142,7 @@ impl<'context, 'extra: 'context, F: Fn(ContentKey) -> &'extra str> MapObjectiveC
             })
             .map(String::as_str)
     }
-    fn format(&self, key: &str, args: &[String]) -> String {
-        let Some(pattern) = self.bundle.get(key) else {
-            return format!("???{key}???");
-        };
-        if args.is_empty() {
-            // Flag, DestroyCore and CommandMode use Core.bundle.get, not format.
-            return pattern.to_owned();
-        }
-        let args: Vec<_> = args.iter().map(String::as_str).collect();
-        self.bundle.format_string(pattern, &args).unwrap()
-    }
-    fn format_raw(&self, template: &str, args: &[String]) -> Result<String, String> {
-        let args: Vec<_> = args.iter().map(String::as_str).collect();
-        self.bundle.format_string(template, &args)
+    fn bundle(&self) -> &Bundle {
+        self.bundle
     }
 }

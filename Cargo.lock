@@ -2194,6 +2194,7 @@ dependencies = [
  "flate2",
  "icu_calendar",
  "icu_datetime",
+ "icu_decimal",
  "icu_locale",
  "if-addrs",
  "jiff",

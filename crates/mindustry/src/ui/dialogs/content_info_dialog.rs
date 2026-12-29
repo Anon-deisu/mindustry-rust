@@ -25,6 +25,7 @@
 use crate::arc::util::{floating_decimal::float_to_java_string, strings::auto_fixed};
 use crate::ui::{
     Bundle, Styles, UiAction, UiInput,
+    bundle::FormatArgument::{Float, Integer, Text},
     element::{Bounds, TextMetrics, WHITE},
     fonts::icon_code,
 };
@@ -911,7 +912,7 @@ impl ContentInfoDialog {
                     table.text(heal_multiplier(value.same_type_heal_mult));
                 }
                 if value.max_targets > 0 {
-                    table.text(stat("maxtargets", value.max_targets.to_string()));
+                    table.text(bundle.format_values("ability.stat.maxtargets", &[Integer(value.max_targets.into())]));
                 }
             }
             Ability::ShieldRegenField(value) => {
@@ -962,8 +963,8 @@ impl ContentInfoDialog {
             Ability::EnergyField(value) => {
                 table.text(bullet("range", value.range / crate::world::TILE_SIZE));
                 table.text(stat("firingrate", auto_fixed(60.0 / value.reload, 2)));
-                table.text(stat("maxtargets", value.max_targets.to_string()));
-                table.text(bundle.format("bullet.damage", &[&float_to_java_string(value.damage)]));
+                table.text(bundle.format_values("ability.stat.maxtargets", &[Integer(value.max_targets.into())]));
+                table.text(bundle.format_values("bullet.damage", &[Float(value.damage)]));
                 if value.status != crate::content::StatusEffects::NONE {
                     table.rows.push(status_line(value.status, true));
                 }
@@ -992,7 +993,7 @@ impl ContentInfoDialog {
                     "minspeed",
                     auto_fixed(value.min_speed * 60.0 / crate::world::TILE_SIZE, 2),
                 ));
-                table.text(bundle.format("bullet.damage", &[&float_to_java_string(value.damage)]));
+                table.text(bundle.format_values("bullet.damage", &[Float(value.damage)]));
             }
             Ability::ArmorPlate(value) => table.text(stat(
                 "damagereduction",
@@ -1181,14 +1182,11 @@ impl ContentInfoDialog {
             );
         }
         if bullet.damage > 0.0 && (bullet.collides || bullet.splash_damage <= 0.0) {
-            let mut damage = f("bullet.damage", &[float_to_java_string(bullet.damage)]);
+            let mut damage = bundle.format_values("bullet.damage", &[Float(bullet.damage)]);
             if bullet.continuous_damage() > 0.0 {
                 damage.push_str(&format!(
                     "[lightgray] ~ [stat]{}{}",
-                    f(
-                        "bullet.damage",
-                        &[float_to_java_string(bullet.continuous_damage())]
-                    ),
+                    bundle.format_values("bullet.damage", &[Float(bullet.continuous_damage())]),
                     bundle.get("unit.persecond").unwrap()
                 ));
             }
@@ -1217,11 +1215,11 @@ impl ContentInfoDialog {
             ));
         }
         if bullet.splash_damage > 0.0 {
-            table.text(f(
+            table.text(bundle.format_values(
                 "bullet.splashdamage",
                 &[
-                    (bullet.splash_damage as i32).to_string(),
-                    fixed(bullet.splash_damage_radius / TILE_SIZE, 1),
+                    Integer((bullet.splash_damage as i32).into()),
+                    Text(&fixed(bullet.splash_damage_radius / TILE_SIZE, 1)),
                 ],
             ));
         }
@@ -1231,9 +1229,9 @@ impl ContentInfoDialog {
             && bullet.display_ammo_multiplier
             && turret.is_none_or(|turret| turret.display_ammo_multiplier)
         {
-            table.text(f(
+            table.text(bundle.format_values(
                 "bullet.multiplier",
-                &[(bullet.ammo_multiplier as i32).to_string()],
+                &[Integer((bullet.ammo_multiplier as i32).into())],
             ));
         }
         if !compact && !Mathf::equal(bullet.reload_multiplier, 1.0) {
@@ -1260,7 +1258,7 @@ impl ContentInfoDialog {
             table.text(if bullet.pierce_cap == -1 {
                 bundle.get("bullet.infinitepierce").unwrap().to_owned()
             } else {
-                f("bullet.pierce", &[bullet.pierce_cap.to_string()])
+                bundle.format_values("bullet.pierce", &[Integer(bullet.pierce_cap.into())])
             });
         }
         if bullet.incend_amount > 0 {
@@ -1269,32 +1267,20 @@ impl ContentInfoDialog {
         if bullet.homing_power > 0.01 {
             table.text(bundle.get("bullet.homing").unwrap());
         }
+        let lightning = |count: i32| {
+            let damage = if bullet.lightning_damage < 0.0 {
+                bullet.damage
+            } else {
+                bullet.lightning_damage
+            };
+            bundle.format_values("bullet.lightning", &[Integer(count.into()), Float(damage)])
+        };
         if bullet.lightning > 0 {
-            table.text(f(
-                "bullet.lightning",
-                &[
-                    bullet.lightning.to_string(),
-                    float_to_java_string(if bullet.lightning_damage < 0.0 {
-                        bullet.damage
-                    } else {
-                        bullet.lightning_damage
-                    }),
-                ],
-            ));
+            table.text(lightning(bullet.lightning));
         }
         if let BulletDefinition::Laser(laser) = bullet {
             if laser.lightning_spacing > 0.0 {
-                table.text(f(
-                    "bullet.lightning",
-                    &[
-                        ((laser.length / laser.lightning_spacing) as i32 * 2 + 2).to_string(),
-                        float_to_java_string(if bullet.lightning_damage < 0.0 {
-                            bullet.damage
-                        } else {
-                            bullet.lightning_damage
-                        }),
-                    ],
-                ));
+                table.text(lightning((laser.length / laser.lightning_spacing) as i32 * 2 + 2));
                 let length = if bullet.lightning_length_rand > 0 {
                     format!(
                         "{}[]-[stat]{}",
@@ -1391,22 +1377,22 @@ impl ContentInfoDialog {
             ] {
                 if multiplier != 1.0 {
                     table.text(if multiplier > 1.0 {
-                        f(weakness, &[float_to_java_string(multiplier)])
+                        bundle.format_values(weakness, &[Float(multiplier)])
                     } else if multiplier >= 0.0 {
-                        f(
+                        bundle.format_values(
                             partial,
-                            &[(((1.0 - multiplier) * 100.0) as i32).to_string()],
+                            &[Integer((((1.0 - multiplier) * 100.0) as i32).into())],
                         )
                     } else {
-                        f(anti, &[float_to_java_string(-multiplier)])
+                        bundle.format_values(anti, &[Float(-multiplier)])
                     });
                 }
             }
         }
         if bullet.max_damage_fraction > 0.0 {
-            table.text(f(
+            table.text(bundle.format_values(
                 "bullet.maxdamagefraction",
-                &[((bullet.max_damage_fraction * 100.0) as i32).to_string()],
+                &[Integer(((bullet.max_damage_fraction * 100.0) as i32).into())],
             ));
         }
         if bullet.suppression_range > 0.0 {
@@ -1448,7 +1434,7 @@ impl ContentInfoDialog {
             ),
             (
                 "frag",
-                f("bullet.frags", &[bullet.frag_bullets.to_string()]),
+                bundle.format_values("bullet.frags", &[Integer(bullet.frag_bullets.into())]),
                 bullet.frag_bullet,
             ),
         ] {
@@ -1469,9 +1455,9 @@ impl ContentInfoDialog {
         }
         if !bullet.spawn_bullets.is_empty() {
             let path = format!("{path}/spawn");
-            let label = f(
+            let label = bundle.format_values(
                 "bullet.spawnBullets",
-                &[bullet.spawn_bullets.len().to_string()],
+                &[Integer(bullet.spawn_bullets.len() as i64)],
             );
             let shown: Vec<_> = bullet
                 .spawn_bullets

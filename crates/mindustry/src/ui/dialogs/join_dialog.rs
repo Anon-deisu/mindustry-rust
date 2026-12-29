@@ -20,6 +20,7 @@ use crate::{
     net::{Host, server_group::ServerGroup},
     ui::{
         Bundle, Styles, UiAction, UiInput,
+        bundle::FormatArgument::{Integer, Text},
         element::{Bounds, TextMetrics, WHITE},
         fonts::icon_code,
         menu_builder::MenuAssetSource,
@@ -947,9 +948,9 @@ impl JoinDialog {
             return vec![JoinCommand::Info(format!(
                 "[scarlet]{}\n[]{}",
                 bundle.resolve(reason),
-                bundle.format(
+                bundle.format_values(
                     "server.versions",
-                    &[&self.version.build.to_string(), &version.to_string()]
+                    &[Integer(self.version.build.into()), Integer(version.into())]
                 )
             ))];
         }
@@ -1316,9 +1317,9 @@ impl JoinDialog {
         } else if host.version != self.version.build && self.version.build != -1 {
             format!(
                 "\n{} {}",
-                bundle.format(
+                bundle.format_values(
                     "server.version",
-                    &[&host.version.to_string(), &host.version_type]
+                    &[Integer(host.version.into()), Text(&host.version_type)]
                 ),
                 bundle.resolve(if host.version < self.version.build {
                     "@server.outdated"
@@ -1329,15 +1330,15 @@ impl JoinDialog {
         } else if host.version == self.version.build && host.version_type == self.version.kind {
             String::new()
         } else {
-            bundle.format(
+            bundle.format_values(
                 "server.version",
                 &[
-                    &host.version.to_string(),
-                    if host.version_type == "official" {
+                    Integer(host.version.into()),
+                    Text(if host.version_type == "official" {
                         ""
                     } else {
                         &host.version_type
-                    },
+                    }),
                 ],
             )
         }

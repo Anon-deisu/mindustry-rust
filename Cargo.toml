@@ -39,6 +39,7 @@ uuid = { version = "=1.18.1", features = ["v4"] }
 ureq = { version = "=3.1.4", default-features = false, features = ["rustls"] }
 freetype-rs = { version = "=0.38.0", features = ["bundled"] }
 icu_datetime = { version = "=2.1.1", default-features = false, features = ["compiled_data"] }
+icu_decimal = { version = "=2.1.1", default-features = false, features = ["compiled_data"] }
 icu_calendar = { version = "=2.1.1", default-features = false, features = ["compiled_data"] }
 icu_locale = { version = "=2.1.1", default-features = false, features = ["compiled_data"] }
 writeable = "=0.6.2"

@@ -6,6 +6,7 @@ use crate::{
     net::administration::TraceInfo,
     ui::{
         Bundle, Styles, UiAction, UiInput,
+        bundle::FormatArgument::{Integer, Text},
         element::{Bounds, WHITE, rgba},
     },
 };
@@ -187,17 +188,17 @@ impl TraceDialog {
             );
         }
         for (index, (key, value)) in [
-            ("trace.modclient", info.modded.to_string()),
-            ("trace.mobile", info.mobile.to_string()),
-            ("trace.times.joined", info.times_joined.to_string()),
-            ("trace.times.kicked", info.times_kicked.to_string()),
+            ("trace.modclient", Text(if info.modded { "true" } else { "false" })),
+            ("trace.mobile", Text(if info.mobile { "true" } else { "false" })),
+            ("trace.times.joined", Integer(info.times_joined.into())),
+            ("trace.times.kicked", Integer(info.times_kicked.into())),
         ]
         .into_iter()
         .enumerate()
         {
             list.color = WHITE;
             list.text(
-                bundle.format(key, &[&value]),
+                bundle.format_values(key, &[value]),
                 [
                     p.x + 14.0 * s,
                     p.y + p.height - (143.0 + 30.0 * index as f32) * s,

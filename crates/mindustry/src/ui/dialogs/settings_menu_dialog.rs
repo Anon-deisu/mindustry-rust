@@ -28,6 +28,7 @@ use crate::{
     modding::data::DataAsset,
     ui::{
         Bundle, Styles, UiAction, UiInput,
+        bundle::FormatArgument,
         element::{Bounds, TextMetrics, WHITE, rgba},
         fonts::{Cursor as UiCursor, icon_code},
         menu_builder::MenuAssetSource,
@@ -83,13 +84,13 @@ impl ValueFormat {
         match self {
             Self::Integer => value.to_string(),
             Self::Percent => format!("{value}%"),
-            Self::Seconds => bundle.format("setting.seconds", &[&value.to_string()]),
+            Self::Seconds => bundle.format_values("setting.seconds", &[FormatArgument::Integer(value.into())]),
             Self::Pixels => format!("{value}px"),
             Self::QuarterMultiplier => format!("{}x", float_to_java_string(value as f32 / 4.0)),
             Self::BloomPercent => format!("{}%", value * 25),
             Self::Multiplier => format!("{value}x"),
             Self::Fps if value > 240 => bundle.resolve("@setting.fpscap.none").to_owned(),
-            Self::Fps => bundle.format("setting.fpscap.text", &[&value.to_string()]),
+            Self::Fps => bundle.format_values("setting.fpscap.text", &[FormatArgument::Integer(value.into())]),
             Self::Custom(label) => label.borrow().clone(),
         }
     }
@@ -949,7 +950,7 @@ impl SettingsMenuDialog {
         list.color = WHITE;
         let seconds = (dialog.ticks / 60.0) as i32;
         list.text_wrapped(
-            bundle.format("uiscale.reset", &[&seconds.to_string()]),
+            bundle.format_values("uiscale.reset", &[FormatArgument::Integer(seconds.into())]),
             [frame.width / 2.0, frame.height / 2.0],
             frame.width - 20.0 * frame.scale,
             frame.scale,

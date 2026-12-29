@@ -3,6 +3,7 @@ use super::{GameStats, objective_markers::ObjectiveMarker};
 use crate::{
     ContentId, TeamId,
     ctype::{ContentKey, ContentRef, ContentType, ContentValue},
+    ui::{Bundle, bundle::FormatArgument},
 };
 use std::{
     cell::{Ref, RefCell, RefMut},
@@ -124,22 +125,26 @@ impl MapObjectiveKind {
         }
     }
     pub fn text(&mut self, context: &impl MapObjectiveContext) -> Option<String> {
-        let format_content = |key: &str, content: &ContentValue, prefix: Vec<String>| {
-            let mut args = prefix;
-            args.push(format!("{} ", context.content_emoji(content)));
-            args.push(context.content_localized_name(content));
-            context.format(key, &args)
+        let bundle = context.bundle();
+        let format_content = |key: &str, content: &ContentValue, counts: &[i32]| {
+            let emoji = format!("{} ", context.content_emoji(content));
+            let name = context.content_localized_name(content);
+            let mut args = Vec::with_capacity(counts.len() + 2);
+            args.extend(counts.iter().map(|&n| FormatArgument::Integer(i64::from(n))));
+            args.push(FormatArgument::Text(&emoji));
+            args.push(FormatArgument::Text(&name));
+            bundle.format_values(key, &args)
         };
         Some(match self {
-            Self::Research { content } => format_content("objective.research", content, vec![]),
-            Self::Produce { content } => format_content("objective.produce", content, vec![]),
+            Self::Research { content } => format_content("objective.research", content, &[]),
+            Self::Produce { content } => format_content("objective.produce", content, &[]),
             Self::Item { item, amount } => format_content(
                 "objective.item",
                 &ContentValue::Other(ContentKey {
                     content_type: ContentType::Item,
                     id: *item,
                 }),
-                vec![context.core_items(*item).to_string(), amount.to_string()],
+                &[context.core_items(*item), *amount],
             ),
             Self::CoreItem { item, amount } => format_content(
                 "objective.coreitem",
@@ -147,25 +152,15 @@ impl MapObjectiveKind {
                     content_type: ContentType::Item,
                     id: *item,
                 }),
-                vec![
-                    context
-                        .stats()
-                        .core_item_count
-                        .get(item)
-                        .copied()
-                        .unwrap_or(0)
-                        .to_string(),
-                    amount.to_string(),
+                &[
+                    context.stats().core_item_count.get(item).copied().unwrap_or(0),
+                    *amount,
                 ],
             ),
             Self::BuildCount { block, count } => format_content(
                 "objective.build",
                 &ContentValue::Block(block.clone()),
-                vec![
-                    count
-                        .wrapping_sub(context.stats().get_placed(block))
-                        .to_string(),
-                ],
+                &[count.wrapping_sub(context.stats().get_placed(block))],
             ),
             Self::UnitCount { unit, count } => format_content(
                 "objective.buildunit",
@@ -173,13 +168,13 @@ impl MapObjectiveKind {
                     content_type: ContentType::Unit,
                     id: *unit,
                 }),
-                vec![count.wrapping_sub(context.unit_count(*unit)).to_string()],
+                &[count.wrapping_sub(context.unit_count(*unit))],
             ),
-            Self::DestroyUnits { count } => context.format(
+            Self::DestroyUnits { count } => bundle.format_values(
                 "objective.destroyunits",
-                &[count
-                    .wrapping_sub(context.stats().enemy_units_destroyed)
-                    .to_string()],
+                &[FormatArgument::Integer(i64::from(
+                    count.wrapping_sub(context.stats().enemy_units_destroyed),
+                ))],
             ),
             Self::Timer {
                 text,
@@ -200,16 +195,16 @@ impl MapObjectiveKind {
                         // MapLocales.getFormatted replaces '@', not bundle's brace formatter.
                         return Some(localized.replacen('@', &time, 1));
                     }
-                    context.format(
+                    bundle.format_values(
                         if key == "objective.enemyescelating" {
                             "objective.enemyescalating"
                         } else {
                             key
                         },
-                        &[time],
+                        &[FormatArgument::Text(&time)],
                     )
                 } else {
-                    match context.format_raw(template, &[time]) {
+                    match bundle.format_string(template, &[&time]) {
                         Ok(text) => text,
                         Err(_) => {
                             template.clear();
@@ -221,7 +216,7 @@ impl MapObjectiveKind {
             Self::DestroyBlock { block, .. } => format_content(
                 "objective.destroyblock",
                 &ContentValue::Block(block.clone()),
-                vec![],
+                &[],
             ),
             Self::DestroyBlocks {
                 positions,
@@ -235,18 +230,18 @@ impl MapObjectiveKind {
                 format_content(
                     "objective.destroyblocks",
                     &ContentValue::Block(block.clone()),
-                    vec![progress.to_string(), positions.len().to_string()],
+                    &[progress as i32, positions.len() as i32],
                 )
             }
-            Self::DestroyCore => context.format("objective.destroycore", &[]),
-            Self::CommandMode => context.format("objective.command", &[]),
+            Self::DestroyCore => bundle.get_or_missing("objective.destroycore").into_owned(),
+            Self::CommandMode => bundle.get_or_missing("objective.command").into_owned(),
             Self::Flag { text, .. } => {
                 let text = text.as_ref()?;
                 if let Some(key) = text.strip_prefix('@') {
                     context
                         .map_locale(key)
                         .map(str::to_owned)
-                        .unwrap_or_else(|| context.format(key, &[]))
+                        .unwrap_or_else(|| bundle.get_or_missing(key).into_owned())
                 } else {
                     text.clone()
                 }
@@ -675,6 +670,5 @@ pub trait MapObjectiveContext {
     fn content_emoji(&self, content: &ContentValue) -> &str;
     fn content_localized_name(&self, content: &ContentValue) -> String;
     fn map_locale(&self, key: &str) -> Option<&str>;
-    fn format(&self, key: &str, args: &[String]) -> String;
-    fn format_raw(&self, template: &str, args: &[String]) -> Result<String, String>;
+    fn bundle(&self) -> &Bundle;
 }

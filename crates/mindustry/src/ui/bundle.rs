@@ -2,7 +2,27 @@
 // Source: Arc/arc-core/src/arc/util/TextFormatter.java
 //! Java properties bundles used by the original UI. Locale bundles overlay the base bundle.
 
+use icu_decimal::{DecimalFormatter, input::Decimal};
+use icu_locale::Locale;
 use std::{borrow::Cow, collections::BTreeMap, fmt::Write};
+use writeable::Writeable;
+
+/// TextFormatter receives Object... from scripts, but Rust UI callers already
+/// supply strings. Do not localize a numeric-looking string as a Number.
+#[derive(Clone, Copy)]
+pub(crate) enum FormatArgument<'a> {
+    Text(&'a str),
+    Integer(i64),
+    Float(f32),
+    Number(f64),
+    Null,
+}
+
+impl<'a> From<&'a str> for FormatArgument<'a> {
+    fn from(value: &'a str) -> Self {
+        Self::Text(value)
+    }
+}
 
 /// The process default before Vars.loadSettings selects a translation.
 /// Android and iOS clients obtain it from their platform display instead.
@@ -270,17 +290,31 @@ impl Bundle {
     pub fn format(&self, key: &str, arguments: &[&str]) -> String {
         self.format_string(&self.get_or_missing(key), arguments).unwrap()
     }
+    pub(crate) fn format_values(&self, key: &str, arguments: &[FormatArgument<'_>]) -> String {
+        self.format_arguments(&self.get_or_missing(key), arguments).unwrap()
+    }
     /// Both format(key) and formatString use the receiving bundle's formatter,
     /// even when get(key) found the pattern in a parent.
     pub fn format_string(&self, pattern: &str, arguments: &[&str]) -> Result<String, String> {
+        self.format_arguments(pattern, arguments)
+    }
+
+    pub(crate) fn format_arguments<'a>(
+        &self,
+        pattern: &str,
+        arguments: &[impl Copy + Into<FormatArgument<'a>>],
+    ) -> Result<String, String> {
         if self.use_message_format {
-            message_format(pattern, arguments)
+            message_format(pattern, arguments, &self.locale)
         } else {
             Self::simple_format(pattern, arguments)
         }
     }
 
-    fn simple_format(pattern: &str, arguments: &[&str]) -> Result<String, String> {
+    fn simple_format<'a>(
+        pattern: &str,
+        arguments: &[impl Copy + Into<FormatArgument<'a>>],
+    ) -> Result<String, String> {
         let mut output = String::new();
         let mut placeholder = -1_i32;
         let mut previous = '\0';
@@ -304,7 +338,17 @@ impl Bundle {
                 if previous == '{' {
                     return Err("Missing argument index after a left curly brace".into());
                 }
-                output.push_str(arguments[placeholder as usize]);
+                match arguments[placeholder as usize].into() {
+                    FormatArgument::Text(text) => output.push_str(text),
+                    FormatArgument::Integer(value) => write!(output, "{value}").unwrap(),
+                    FormatArgument::Float(value) => output.push_str(
+                        &crate::arc::util::floating_decimal::float_to_java_string(value),
+                    ),
+                    FormatArgument::Number(value) => output.push_str(
+                        &crate::arc::util::floating_decimal::double_to_java_string(value),
+                    ),
+                    FormatArgument::Null => output.push_str("null"),
+                }
                 placeholder = -1;
             } else {
                 if !character.is_ascii_digit() {
@@ -356,10 +400,14 @@ fn escape_message_pattern(pattern: &str) -> Cow<'_, str> {
     Cow::Owned(escaped)
 }
 
-/// MessageFormat.applyPattern and subformat for the string arguments supplied by Bundle.
+/// MessageFormat.applyPattern and subformat for the arguments supplied by Bundle.
 /// The inserted text is not itself a pattern. Absent arguments use the parsed decimal
 /// index, not an exception or an empty replacement.
-fn message_format(pattern: &str, arguments: &[&str]) -> Result<String, String> {
+fn message_format<'a>(
+    pattern: &str,
+    arguments: &[impl Copy + Into<FormatArgument<'a>>],
+    locale: &str,
+) -> Result<String, String> {
     let pattern = escape_message_pattern(pattern);
     let mut output = String::with_capacity(pattern.len());
     let mut chars = pattern.char_indices().peekable();
@@ -396,19 +444,72 @@ fn message_format(pattern: &str, arguments: &[&str]) -> Result<String, String> {
                 if !kind.is_empty() && !numeric && !date {
                     return Err(format!("unknown format type: {kind}"));
                 }
-                match arguments.get(index as usize) {
+                match arguments.get(index as usize).copied().map(Into::into) {
                     None => write!(output, "{{{index}}}").unwrap(),
-                    Some(_) if numeric => {
+                    Some(FormatArgument::Null) => output.push_str("null"),
+                    Some(_) if date => return Err("Cannot format given Object as a Date".into()),
+                    Some(FormatArgument::Text(_)) if numeric => {
                         return Err("Cannot format given Object as a Number".into());
                     }
-                    Some(_) if date => return Err("Cannot format given Object as a Date".into()),
-                    Some(value) => output.push_str(value),
+                    Some(FormatArgument::Text(value)) => output.push_str(value),
+                    Some(value) => {
+                        if kind.eq_ignore_ascii_case("choice") {
+                            return Err("Unsupported choice format".into());
+                        }
+                        let style = fields.next().unwrap_or("").trim_matches(|c| c <= ' ');
+                        output.push_str(&message_number(value, locale, style)?);
+                    }
                 }
             }
             _ => output.push(ch),
         }
     }
     Ok(output)
+}
+
+/// MessageFormat uses NumberFormat.getInstance for a bare Number: grouping,
+/// at most three fractional digits, half-even rounding. The locale belongs
+/// to the receiving bundle, not to the parent in which a key was found.
+fn message_number(value: FormatArgument<'_>, locale: &str, style: &str) -> Result<String, String> {
+    let precision = if style.is_empty() {
+        3
+    } else if style.eq_ignore_ascii_case("integer") {
+        0
+    } else {
+        return Err(format!("Unsupported number format: {style}"));
+    };
+    let locale = match locale {
+        "" | "router" => Locale::UNKNOWN,
+        name => Locale::try_from_str(&name.replace('_', "-")).map_err(|e| e.to_string())?,
+    };
+    let formatter = DecimalFormatter::try_new((&locale).into(), Default::default())
+        .map_err(|e| e.to_string())?;
+    // NumberFormat.format(Object) takes Long/Integer through the exact long
+    // overload. Float goes through Number.doubleValue(), not Float.toString().
+    let value = match value {
+        FormatArgument::Integer(value) => {
+            return Ok(formatter.format(&Decimal::from(value)).write_to_string().into_owned());
+        }
+        FormatArgument::Float(value) => f64::from(value),
+        FormatArgument::Number(value) => value,
+        FormatArgument::Null | FormatArgument::Text(_) => unreachable!(),
+    };
+    if value.is_nan() {
+        return Ok("NaN".into());
+    }
+    if value.is_infinite() {
+        return Ok(if value.is_sign_negative() { "-∞" } else { "∞" }.into());
+    }
+    // DecimalFormat emits the significant digits of large integral doubles
+    // rather than expanding their binary representation with spurious digits.
+    let digits = if value.fract() == 0.0 {
+        crate::arc::util::floating_decimal::double_to_java_string(value)
+    } else {
+        format!("{value:.precision$}")
+    };
+    let mut decimal = Decimal::try_from_str(&digits).map_err(|e| e.to_string())?;
+    decimal.trim_end();
+    Ok(formatter.format(&decimal).write_to_string().into_owned())
 }
 
 pub(super) fn java_whitespace(character: impl Into<u32>) -> bool {
