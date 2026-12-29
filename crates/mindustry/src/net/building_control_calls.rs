@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/input/InputHandler.java:buildingControlSelect,unitBuildingControlSelect
-// Source: annotations/src/main/java/mindustry/annotations/remote/RemoteReadGenerator.java
+// Source: annotations/src/main/java/mindustry/annotations/remote/CallGenerator.java
 use crate::{
     ContentId,
     core::{World, runtime_context::UnitFrameContext},

@@ -35,13 +35,11 @@ pub const CLIENT_READ_BUFFER_SIZE: usize = 25_000;
 pub const CLIENT_WRITE_BUFFER_SIZE: usize = 16_384;
 pub const SERVER_READ_BUFFER_SIZE: usize = 16_384;
 pub const SERVER_WRITE_BUFFER_SIZE: usize = CLIENT_READ_BUFFER_SIZE + 16_000;
-/// `Vars.maxTcpSize` in the upstream client/server stream sender.
-///
-/// StreamChunk's short length is independent of this application chunk size;
-/// Arc sends each stream over TCP in 1100-byte pieces.
-pub const MAX_TCP_STREAM_CHUNK: usize = 1_100;
+/// ArcConnection overrides NetConnection.sendStream with InputStreamSender(1024).
+pub const MAX_TCP_STREAM_CHUNK: usize = 1_024;
 pub const MULTICAST_GROUP: Ipv4Addr = Ipv4Addr::new(227, 2, 7, 7);
 pub const MULTICAST_PORT: u16 = 20_151;
+const MAX_DISCOVERY_RESPONSES: i32 = 5;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DisconnectReason {
@@ -173,10 +171,10 @@ enum Registration {
     Connected,
 }
 struct OutgoingStream {
-    begin: StreamBegin,
+    type_id: i8,
     data: Vec<u8>,
     position: usize,
-    started: bool,
+    id: Option<i32>,
 }
 struct Peer {
     id: ConnectionId,
@@ -303,22 +301,28 @@ impl Peer {
             let Some(stream) = self.streams.front_mut() else {
                 break;
             };
-            let frame = if !stream.started {
-                stream.started = true;
-                packet_frame(0, &stream.begin)?
-            } else if stream.position < stream.data.len() {
-                let end = (stream.position + MAX_TCP_STREAM_CHUNK).min(stream.data.len());
-                let chunk = StreamChunk {
-                    id: stream.begin.id,
-                    data: stream.data[stream.position..end].to_vec(),
-                };
-                stream.position = end;
-                packet_frame(1, &chunk)?
+            // TcpIdleSender.start allocates the ID on the first idle turn, not
+            // when the listener is queued, and always dispatches its first chunk.
+            let id = if let Some(id) = stream.id {
+                id
             } else {
+                let begin = StreamBegin::new(stream.data.len() as i32, stream.type_id);
+                stream.id = Some(begin.id);
+                self.send_tcp(&packet_frame(0, &begin)?)?;
+                begin.id
+            };
+            let stream = self.streams.front_mut().unwrap();
+            if stream.position == stream.data.len() {
                 self.streams.pop_front();
                 continue;
+            }
+            let end = (stream.position + MAX_TCP_STREAM_CHUNK).min(stream.data.len());
+            let chunk = StreamChunk {
+                id,
+                data: stream.data[stream.position..end].to_vec(),
             };
-            self.send_tcp(&frame)?;
+            stream.position = end;
+            self.send_tcp(&packet_frame(1, &chunk)?)?;
         }
         Ok(())
     }
@@ -393,6 +397,27 @@ struct PendingClient {
     port: u16,
     result: Receiver<io::Result<(TcpStream, Instant)>>,
 }
+
+/// Both Arc discovery transports share one window, not one timer per address.
+#[derive(Default)]
+struct DiscoveryRequests {
+    counts: HashMap<IpAddr, i32>,
+    last_reset: i64,
+}
+
+impl DiscoveryRequests {
+    fn allow(&mut self, address: IpAddr) -> bool {
+        let now = crate::net::net::now_millis();
+        if now - self.last_reset > 1_000 {
+            self.counts.clear();
+            self.last_reset = now;
+        }
+        let count = self.counts.entry(address).or_default();
+        *count += 1;
+        *count <= MAX_DISCOVERY_RESPONSES
+    }
+}
+
 pub struct ArcNetProvider {
     server: Option<ServerSockets>,
     client: Option<ClientSockets>,
@@ -400,6 +425,7 @@ pub struct ArcNetProvider {
     peers: HashMap<ConnectionId, Peer>,
     events: Vec<TransportEvent>,
     client_udp_error_rate: Ratekeeper,
+    discovery_requests: DiscoveryRequests,
     connect_filter: Option<Box<dyn Fn(IpAddr) -> bool + Send + Sync>>,
 }
 impl Default for ArcNetProvider {
@@ -416,6 +442,7 @@ impl ArcNetProvider {
             peers: HashMap::new(),
             events: Vec::new(),
             client_udp_error_rate: Ratekeeper::default(),
+            discovery_requests: DiscoveryRequests::default(),
             connect_filter: None,
         }
     }
@@ -519,7 +546,8 @@ impl ArcNetProvider {
             .spawn(move || {
                 let connect = || {
                     let address = (worker_host.as_str(), port)
-                        .to_socket_addrs()?
+                        .to_socket_addrs()
+                        .map_err(|error| io::Error::new(io::ErrorKind::NotFound, error))?
                         .next()
                         .ok_or_else(|| {
                             io::Error::new(
@@ -558,35 +586,30 @@ impl ArcNetProvider {
         Ok(())
     }
     pub fn send_to(&mut self, id: ConnectionId, frame: &Frame, reliable: bool) -> io::Result<()> {
-        let result = {
-            let peer = self.peers.get_mut(&id).ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotConnected,
-                    format!("Unknown connection {id}"),
-                )
-            })?;
-            if reliable {
-                peer.send_tcp(frame)
-            } else {
-                let address = peer.udp_address.ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::NotConnected,
-                        "Connection is not registered via UDP",
-                    )
-                })?;
-                let bytes = write_frame(frame, matches!(frame, Frame::Packet { id: 1, .. }))?;
+        let Some(peer) = self
+            .peers
+            .get_mut(&id)
+            .filter(|peer| peer.registration == Registration::Connected)
+        else {
+            return Ok(());
+        };
+        let result = if reliable {
+            peer.send_tcp(frame)
+        } else {
+            write_frame(frame, matches!(frame, Frame::Packet { id: 1, .. })).and_then(|bytes| {
                 send_datagram(
                     &self.server.as_ref().unwrap().udp,
                     &bytes,
-                    address,
+                    peer.udp_address.unwrap(),
                     SERVER_READ_BUFFER_SIZE,
                 )
-            }
+            })
         };
-        if result.is_err() {
+        if let Err(error) = result {
+            eprintln!("Error sending packet to {id}: {error}");
             self.disconnect(id, DisconnectReason::Error)?;
         }
-        result
+        Ok(())
     }
     pub fn send_client(&mut self, frame: &Frame, reliable: bool) -> io::Result<()> {
         let client = self
@@ -640,47 +663,48 @@ impl ArcNetProvider {
         reliable: bool,
     ) -> io::Result<()> {
         let bytes = if reliable {
-            write_tcp_frame(frame)?
+            write_tcp_frame(frame)
         } else {
-            write_frame(frame, matches!(frame, Frame::Packet { id: 1, .. }))?
+            write_frame(frame, matches!(frame, Frame::Packet { id: 1, .. }))
         };
-        let mut failures = Vec::new();
+        let bytes = match bytes {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                eprintln!("Error serializing broadcast: {error}");
+                return Ok(());
+            }
+        };
+        // A team snapshot may still list connections that left during this
+        // update. Arc skips them and closes only the peer whose write fails.
         for id in ids {
-            let peer = self.peers.get_mut(id).ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotConnected,
-                    format!("Unknown connection {id}"),
-                )
-            })?;
+            let Some(peer) = self
+                .peers
+                .get_mut(id)
+                .filter(|peer| peer.registration == Registration::Connected)
+            else {
+                continue;
+            };
             let result = if reliable {
                 peer.send_tcp_bytes(&bytes)
             } else {
-                let address = peer.udp_address.ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::NotConnected,
-                        "Connection is not registered via UDP",
-                    )
-                })?;
+                // Server.serializeUDP writes into bulkWriteBuffer, not the
+                // smaller per-connection UdpConnection object buffer.
                 send_datagram(
                     &self.server.as_ref().unwrap().udp,
                     &bytes,
-                    address,
-                    SERVER_READ_BUFFER_SIZE,
+                    peer.udp_address.unwrap(),
+                    SERVER_WRITE_BUFFER_SIZE,
                 )
             };
             if let Err(error) = result {
-                failures.push((*id, error));
+                eprintln!("Error sending broadcast to {id}: {error}");
+                self.disconnect(*id, DisconnectReason::Error)?;
             }
         }
-        let mut result = Ok(());
-        for (id, error) in failures {
-            self.disconnect(id, DisconnectReason::Error)?;
-            result = Err(error);
-        }
-        result
+        Ok(())
     }
     pub fn send_stream(&mut self, id: ConnectionId, type_id: u8, data: Vec<u8>) -> io::Result<()> {
-        let total = i32::try_from(data.len()).map_err(|_| {
+        i32::try_from(data.len()).map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Stream exceeds Java integer size",
@@ -693,10 +717,10 @@ impl ArcNetProvider {
             )
         })?;
         peer.streams.push_back(OutgoingStream {
-            begin: StreamBegin::new(total, type_id as i8),
+            type_id: type_id as i8,
             data,
             position: 0,
-            started: false,
+            id: None,
         });
         Ok(())
     }
@@ -854,7 +878,9 @@ impl ArcNetProvider {
                         .map(|peer| peer.id);
                     match read_frame(&buffer[..length]) {
                         Ok(Some(Frame::Framework(FrameworkMessage::DiscoverHost))) => {
-                            send_datagram(&server.udp, &server.discovery, address, 512)?;
+                            if self.discovery_requests.allow(address.ip()) {
+                                send_datagram(&server.udp, &server.discovery, address, 512)?;
+                            }
                         }
                         Ok(Some(Frame::Framework(FrameworkMessage::RegisterUdp {
                             connection_id,
@@ -908,6 +934,9 @@ impl ArcNetProvider {
             loop {
                 match multicast.recv_from(&mut discovery) {
                     Ok((_, address)) => {
+                        if !self.discovery_requests.allow(address.ip()) {
+                            continue;
+                        }
                         // DiscoveryReceiver sends ByteBuffer.array(), not only its limit.
                         let mut reply = server.discovery.clone();
                         reply.resize(500, 0);
