@@ -31,6 +31,7 @@ use mindustry::{
         simulation_events::{ActiveGameService, SimulationEventBus},
     },
     ctype::{ContentKey, ContentType, ContentValue},
+    entities::{entity_pool::EntityHandle, sync_group::SyncEntity},
     game::{
         Saves, Universe,
         event_type::{
@@ -2243,15 +2244,35 @@ fn receive_input_rpc(
 }
 
 // Source: core/src/mindustry/io/TypeIO.java:559 (readEntity)
-fn read_player(input: &mut Reads<&[u8]>, logic: &Logic) -> io::Result<Option<EntityId>> {
+fn read_player_handle(input: &mut Reads<&[u8]>, logic: &Logic) -> io::Result<Option<EntityHandle>> {
     match logic.world.sync_entities.get_by_id(input.read_i32()?) {
-        Some(mindustry::entities::sync_group::SyncEntity::Player(player)) => Ok(Some(player.id())),
+        Some(SyncEntity::Player(player)) => Ok(Some(player)),
         None => Ok(None),
         Some(_) => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Groups.sync entity is not a Player",
         )),
     }
+}
+
+fn read_player(input: &mut Reads<&[u8]>, logic: &Logic) -> io::Result<Option<EntityId>> {
+    Ok(read_player_handle(input, logic)?.map(|player| player.id()))
+}
+
+// Source: core/src/mindustry/ui/fragments/HudFragment.java:715 (setPlayerTeamEditor)
+fn receive_editor_team(logic: &mut Logic, packet: &RpcPacket) -> io::Result<()> {
+    let (player, team) =
+        packet.read(|input| Ok((read_player_handle(input, logic)?, input.read_u8()?)))?;
+    if logic.state.is_editor()
+        && let Some(player) = player
+    {
+        logic.players.resolve_handle_mut(&player).set_team(
+            team,
+            &mut logic.world,
+            &mut logic.units,
+        );
+    }
+    Ok(())
 }
 
 fn receive_location_ping(
@@ -2575,46 +2596,33 @@ fn receive_client_rpc(
             &context.ui.bundle,
         ),
         RpcId::MenuChoose => {
-            let (actor, id, option) = packet
-                .read(|input| Ok((input.read_i32()?, input.read_i32()?, input.read_i32()?)))?;
-            let actor = logic
-                .players
-                .players
-                .get(&actor)
-                .filter(|player| player.added)
-                .map(|player| player.id);
+            let (actor, id, option) = packet.read(|input| {
+                Ok((
+                    read_player(input, logic)?,
+                    input.read_i32()?,
+                    input.read_i32()?,
+                ))
+            })?;
             context.menu_choice(client, logic, net, actor, id, option)?;
         }
         RpcId::TextInputResult => {
             let (actor, id, text) = packet.read(|input| {
                 Ok((
-                    input.read_i32()?,
+                    read_player(input, logic)?,
                     input.read_i32()?,
                     type_io::read_string(input)?,
                 ))
             })?;
-            let actor = logic
-                .players
-                .players
-                .get(&actor)
-                .filter(|player| player.added)
-                .map(|player| player.id);
             context.text_input_result(client, logic, net, actor, id, text.as_deref())?;
         }
         RpcId::MenuBuilderChoose => {
             let (actor, id, mut result) = packet.read(|input| {
                 Ok((
-                    input.read_i32()?,
+                    read_player(input, logic)?,
                     input.read_i32()?,
                     MenuResult::read(input)?,
                 ))
             })?;
-            let actor = logic
-                .players
-                .players
-                .get(&actor)
-                .filter(|player| player.added)
-                .map(|player| player.id);
             context.menu_builder_choice(client, logic, net, actor, id, &mut result)?;
         }
         RpcId::Connect => {
@@ -2686,15 +2694,7 @@ fn receive_client_rpc(
                 NetClient::set_map_area(world, units, frame, &packet)
             })?;
         }
-        RpcId::SetPlayerTeamEditor => {
-            let (player, team) = packet.read(|input| Ok((input.read_i32()?, input.read_u8()?)))?;
-            if logic.state.is_editor() {
-                logic
-                    .players
-                    .player_mut(player)
-                    .set_team(team, &mut logic.world, &mut logic.units);
-            }
-        }
+        RpcId::SetPlayerTeamEditor => receive_editor_team(logic, &packet)?,
         RpcId::GameOver => {
             let winner = packet.read(|input| input.read_u8())?;
             client.game_over(logic, *context.local_player, winner, |delay, winner| {
@@ -2817,11 +2817,7 @@ fn receive_client_rpc(
         }
         RpcId::PlayerSpawn => {
             let (position, player) =
-                packet.read(|input| Ok((input.read_i32()?, input.read_i32()?)))?;
-            let player = match logic.world.sync_entities.get_by_id(player) {
-                Some(mindustry::entities::sync_group::SyncEntity::Player(player)) => Some(player),
-                _ => None,
-            };
+                packet.read(|input| Ok((input.read_i32()?, read_player_handle(input, logic)?)))?;
             context.with_frame(client, logic, net, |world, units, combat, frame| {
                 mindustry::world::blocks::storage::CoreBlock::player_spawn(
                     world,
@@ -3099,14 +3095,12 @@ fn receive_client_rpc(
             );
         }
         RpcId::TraceInfo => {
-            let (player, info) = packet.read(read_trace)?;
-            if let Some(player) = logic
-                .players
-                .players
-                .get(&player)
-                .filter(|player| player.added)
-            {
-                context.ui.traces.show(player, &info);
+            let (player, info) = packet.read(|input| read_trace(input, logic))?;
+            if let Some(player) = player {
+                context
+                    .ui
+                    .traces
+                    .show(logic.players.resolve_handle(&player), &info);
             }
         }
         RpcId::Kick => {
@@ -3179,10 +3173,12 @@ fn receive_client_rpc(
     Ok(())
 }
 
-fn read_trace(input: &mut Reads<&[u8]>) -> io::Result<(EntityId, TraceInfo)> {
-    let player = input.read_i32()?;
+fn read_trace(
+    input: &mut Reads<&[u8]>,
+    logic: &Logic,
+) -> io::Result<(Option<EntityHandle>, TraceInfo)> {
     Ok((
-        player,
+        read_player_handle(input, logic)?,
         TraceInfo {
             ip: type_io::read_string(input)?.unwrap_or_else(|| "null".into()),
             uuid: type_io::read_string(input)?.unwrap_or_else(|| "null".into()),
@@ -3256,11 +3252,40 @@ mod tests {
         world::{Block, BlockClass, BlockStore},
     };
 
-    #[test]
-    fn forwarded_ping_resolves_player_at_delivery() -> io::Result<()> {
+    fn player_logic() -> Logic {
         let mut blocks = BlockStore::new();
         blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
-        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 0);
+        Logic::new(World::new(blocks, 0, 0), Vec::new(), 0)
+    }
+
+    #[test]
+    fn forwarded_editor_team_requires_editor_and_synced_player() -> io::Result<()> {
+        let mut logic = player_logic();
+        let peer = logic.players.create();
+        logic.players.player_mut(peer).team = 1;
+        logic.players.add(peer);
+        let packet = RpcPacket::new(RpcId::SetPlayerTeamEditor, |out| {
+            out.write_i32(peer)?;
+            out.write_u8(2)
+        })?;
+
+        receive_editor_team(&mut logic, &packet)?;
+        assert_eq!(logic.players.player(peer).team, 1);
+
+        logic.state.rules.editor = true;
+        receive_editor_team(&mut logic, &packet)?;
+        assert_eq!(logic.players.player(peer).team, 2);
+
+        NetClient::new().player_disconnect(&mut logic, peer)?;
+        logic.players.player_mut(peer).team = 1;
+        receive_editor_team(&mut logic, &packet)?;
+        assert_eq!(logic.players.player(peer).team, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn forwarded_ping_resolves_player_at_delivery() -> io::Result<()> {
+        let mut logic = player_logic();
         let local = logic.players.create();
         let peer = logic.players.create();
         let packet = location_packet(Some(peer), 12.0, 34.0, Some(&"🌐".repeat(21)))?;
