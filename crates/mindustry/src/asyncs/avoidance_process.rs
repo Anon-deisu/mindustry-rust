@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/async/AvoidanceProcess.java
 // Source: core/src/mindustry/async/AsyncCore.java
+use crate::arc::math::Mathf;
 use std::{
     any::Any,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
@@ -48,7 +49,7 @@ impl AvoidanceStep {
         for request in &self.requests {
             let radius_squared = request.radius * request.radius;
             // The argument order is retained from Mathf.clamp(1, ceil(rad), 20).
-            let radius = 1_i32.min(20).max(request.radius.ceil() as i32);
+            let radius = Mathf::clamp_int(1, Mathf::ceil(request.radius), 20);
             for dx in -radius..=radius {
                 for dy in -radius..=radius {
                     let x = dx + request.tile_x as i32;

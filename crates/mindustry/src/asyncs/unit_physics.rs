@@ -99,12 +99,6 @@ impl PhysicsContext for UnitPhysicsContext<'_> {
         UNIT_COLLISION_RADIUS_SCALE
     }
     fn quad_bounds(&self) -> Rect {
-        const FINAL_WORLD_BOUNDS: f32 = 250.0;
-        Rect::new(
-            -FINAL_WORLD_BOUNDS,
-            -FINAL_WORLD_BOUNDS,
-            self.world.unit_width() + FINAL_WORLD_BOUNDS * 2.0,
-            self.world.unit_height() + FINAL_WORLD_BOUNDS * 2.0,
-        )
+        self.world.get_quad_bounds()
     }
 }
