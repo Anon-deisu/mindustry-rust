@@ -3176,6 +3176,9 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                     _ => output.setobj(None),
                 }
             }
+            LogicObject::Team(id) => {
+                sense_content(&Team::all()[*id as usize], property, output, self.globals)
+            }
             LogicObject::Content { kind: 0, id } => sense_content(
                 &self.world.items[*id as usize],
                 property,
@@ -3929,6 +3932,104 @@ fn sense_content(
 mod tests {
     use super::*;
     use crate::logic::{LAssembler, LExecutor, LInstruction};
+
+    #[test]
+    fn team_sensors_read_identity_color_and_content_in_world_logic() -> std::io::Result<()> {
+        use crate::{
+            arc::settings::Settings,
+            core::{
+                Logic,
+                net_server::NetServer,
+                runtime_context::{RuntimePlayerUnitResolver, RuntimeServices},
+            },
+            game::Universe,
+            maps::filters::LogicFilter,
+            net::{Net, administration::Administration},
+            service::AchievementContext,
+            world::BlockClass,
+        };
+
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut registry = ContentRegistry::new();
+        registry.register(ContentType::Item, "copper").unwrap();
+        let mut logic = Logic::new(World::new(blocks, 1, 0), Vec::new(), 0);
+        logic
+            .world
+            .processors
+            .globals
+            .register_content(&registry, &logic.world.blocks, |_, _| true);
+        let mut settings = Settings::new();
+        let mut services = RuntimeServices {
+            announcements: None,
+            announcement_text: None,
+            events: Default::default(),
+            script_runtime: None,
+            script_bundle: None,
+            net: &mut Net::default(),
+            net_server: &mut NetServer::new(Administration::load(&settings)?, true),
+            net_client: None,
+            planets: &mut [],
+            presets: &[],
+            universe: &mut Universe::new(&settings, 1),
+            registry: &registry,
+            settings: &mut settings,
+            service: None,
+            achievement: AchievementContext {
+                console_shown: false,
+                username: "",
+            },
+            regions: None,
+            blocks: None,
+            fog_renderer: None,
+            minimap: None,
+            player_units: &mut RuntimePlayerUnitResolver::new(),
+            local_player_id: None,
+            command_selection: None,
+            headless: true,
+            effect_viewport: None,
+        };
+        let mut frame = UnitFrameContext {
+            state: &mut logic.state,
+            paths: &mut logic.pathfinder,
+            fog: &mut logic.fog,
+            players: &mut logic.players,
+            effects: &mut logic.effects,
+            spawner: &mut logic.spawner,
+            unit_physics: &mut logic.physics,
+            services: &mut services,
+        };
+        let filter = LogicFilter {
+            code: Some(
+                "sensor tid @sharded @id\nsensor tname @sharded @name\n\
+                 sensor tint @sharded @color\nsensor dead @sharded @dead\n\
+                 sensor amount @sharded @copper\nsensor other @sharded @crux\n\
+                 lookup team t 255\nsensor last t @name"
+                    .into(),
+            ),
+            looping: false,
+        };
+        let exec = LogicRuntime::run_map_filter(
+            &filter,
+            &mut logic.world,
+            &mut logic.units,
+            &mut logic.combat,
+            &mut logic.weather,
+            &mut frame,
+            1.0,
+        )
+        .unwrap()
+        .unwrap();
+        let var = |name| exec.optional_var_named(name).unwrap().borrow().clone();
+        assert_eq!(var("tid").numval, 1.0);
+        assert_eq!(var("tname").obj(), Some(&LogicObject::string("sharded")));
+        assert_eq!(var("tint").numval.to_bits(), 0xffd37fff);
+        assert_eq!(var("amount").num_or_nan(), 0.0);
+        assert!(var("dead").num_or_nan().is_nan());
+        assert!(var("other").num_or_nan().is_nan());
+        assert_eq!(var("last").obj(), Some(&LogicObject::string("team#255")));
+        Ok(())
+    }
 
     #[test]
     fn bullet_sensors_distinguish_live_fields_from_type_values_and_removed_state() {
