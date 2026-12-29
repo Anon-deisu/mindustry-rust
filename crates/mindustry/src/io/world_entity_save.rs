@@ -1,6 +1,8 @@
 // Source: core/src/mindustry/io/SaveVersion.java
 // Source: annotations/src/main/java/mindustry/annotations/entity/EntityIO.java
-// Source: annotations/src/main/resources/revisions/{FireComp,PuddleComp,WeatherStateComp}
+// Source: annotations/src/main/resources/revisions/FireComp/1.json
+// Source: annotations/src/main/resources/revisions/PuddleComp/1.json
+// Source: annotations/src/main/resources/revisions/WeatherStateComp/2.json
 // Source: core/src/mindustry/world/blocks/campaign/LaunchPad.java
 // Source: annotations/src/main/resources/revisions/LaunchPayloadComp/0.json
 use super::data::{Reads, Writes};
@@ -107,36 +109,16 @@ pub fn write_entity<W: Write>(
 ) -> io::Result<()> {
     match class {
         FIRE_CLASS => {
-            let entity = world.fires.resolve(reference);
             output.write_i16(1)?;
-            output.write_f32(entity.lifetime)?;
-            // TypeIO.writeTile(null) writes Point2.pack(-1, -1), i.e. -1.
-            output.write_i32(entity.tile.unwrap_or(-1))?;
-            output.write_f32(entity.time)?;
-            output.write_f32(entity.x)?;
-            output.write_f32(entity.y)
+            write_fire_fields(output, world.fires.resolve(reference))
         }
         PUDDLE_CLASS => {
-            let entity = world.puddles.resolve(reference);
             output.write_i16(1)?;
-            output.write_f32(entity.amount)?;
-            output.write_i16(entity.liquid)?;
-            output.write_i32(entity.tile)?;
-            output.write_f32(entity.x)?;
-            output.write_f32(entity.y)
+            write_puddle_fields(output, world.puddles.resolve(reference))
         }
         WEATHER_CLASS => {
-            let entity = weather.resolve(reference);
             output.write_i16(2)?;
-            output.write_f32(entity.effect_timer)?;
-            output.write_f32(entity.intensity)?;
-            output.write_f32(entity.life)?;
-            output.write_f32(entity.opacity)?;
-            output.write_i16(entity.weather)?;
-            output.write_f32(entity.wind_vector.x)?;
-            output.write_f32(entity.wind_vector.y)?;
-            output.write_f32(entity.x)?;
-            output.write_f32(entity.y)
+            write_weather_fields(output, weather.resolve(reference))
         }
         LAUNCH_PAYLOAD_CLASS => {
             let entity = world.launch_payload_ref(reference);
@@ -153,6 +135,42 @@ pub fn write_entity<W: Write>(
         }
         _ => Err(unsupported_class(class)),
     }
+}
+
+// These three current EntityIO layouts have the same fields for write and
+// writeSync. Only the save path above prefixes the revision.
+pub(super) fn write_fire_fields<W: Write>(output: &mut Writes<W>, entity: &Fire) -> io::Result<()> {
+    output.write_f32(entity.lifetime)?;
+    output.write_i32(entity.tile.unwrap_or(-1))?;
+    output.write_f32(entity.time)?;
+    output.write_f32(entity.x)?;
+    output.write_f32(entity.y)
+}
+
+pub(super) fn write_puddle_fields<W: Write>(
+    output: &mut Writes<W>,
+    entity: &Puddle,
+) -> io::Result<()> {
+    output.write_f32(entity.amount)?;
+    output.write_i16(entity.liquid)?;
+    output.write_i32(entity.tile)?;
+    output.write_f32(entity.x)?;
+    output.write_f32(entity.y)
+}
+
+pub(super) fn write_weather_fields<W: Write>(
+    output: &mut Writes<W>,
+    entity: &WeatherState,
+) -> io::Result<()> {
+    output.write_f32(entity.effect_timer)?;
+    output.write_f32(entity.intensity)?;
+    output.write_f32(entity.life)?;
+    output.write_f32(entity.opacity)?;
+    output.write_i16(entity.weather)?;
+    output.write_f32(entity.wind_vector.x)?;
+    output.write_f32(entity.wind_vector.y)?;
+    output.write_f32(entity.x)?;
+    output.write_f32(entity.y)
 }
 
 pub fn read_entity<R: Read>(

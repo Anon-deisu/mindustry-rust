@@ -55,22 +55,11 @@ pub fn write_entity(
                 resolver,
             )
         }
-        SyncEntity::Fire(_) | SyncEntity::Puddle(_) | SyncEntity::Weather(_) => {
-            let (class, _) = crate::io::world_entity_sync::resolve_world_sync_entity(
-                entity,
-                &logic.world,
-                &logic.weather,
-            )?;
-            output.write_u8(class)?;
-            crate::io::world_entity_sync::write_world_entity_sync_ref(
-                entity,
-                &logic.world,
-                &logic.weather,
-                &mut output,
-            )
-        }
-        SyncEntity::WorldLabel(_) => {
-            output.write_u8(crate::io::world_entity_sync::WORLD_LABEL_CLASS)?;
+        SyncEntity::Fire(_)
+        | SyncEntity::Puddle(_)
+        | SyncEntity::Weather(_)
+        | SyncEntity::WorldLabel(_) => {
+            output.write_u8(crate::io::world_entity_sync::world_sync_class(entity)?)?;
             crate::io::world_entity_sync::write_world_entity_sync_ref(
                 entity,
                 &logic.world,
