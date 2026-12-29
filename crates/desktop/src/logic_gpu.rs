@@ -2,6 +2,7 @@
 // Source: core/src/mindustry/world/blocks/logic/TileableLogicDisplay.java
 // Source: core/src/mindustry/world/blocks/logic/CanvasBlock.java
 // Source: core/src/mindustry/world/blocks/power/LightBlock.java
+// Source: core/src/mindustry/game/MapObjectives.java
 use super::{Region, RegionIdentity, Renderer, Texture, rect, upload};
 use glow::HasContext;
 use mindustry::{
@@ -66,11 +67,8 @@ impl LogicGpu {
 }
 
 impl Renderer {
-    /// Resolve every live Canvas/LogicDisplay owner before marker and minimap
-    /// submission.  Marker references are not part of BlockRenderer's visible
-    /// request list, so using that list alone leaves an off-screen building's
-    /// texture stale.  This prepass owns the same update/upload and display
-    /// dependency code as the normal display path.
+    /// MapObjectives.prepareTexture updates only the named owners. Draining
+    /// every off-screen display here would bypass the source-depth limit.
     pub fn prepare_marker_textures(
         &mut self,
         rules: &mindustry::game::Rules,
@@ -78,8 +76,8 @@ impl Renderer {
         world: &mut World,
         units: &mut mindustry::entities::UnitWorld,
     ) -> Result<(), Box<dyn Error>> {
-        let mut marker_display_roots = HashSet::new();
-        let mut add_marker_root = |marker: &mindustry::game::objective_markers::ObjectiveMarker| {
+        let mut ids = Vec::new();
+        let mut add_marker = |marker: &mindustry::game::objective_markers::ObjectiveMarker| {
             let Some(mindustry::game::objective_markers::TextureReference::Building(position)) =
                 marker.texture()
             else {
@@ -88,10 +86,8 @@ impl Renderer {
             let Some(building) = world.build_at(*position) else {
                 return;
             };
-            if let Some(state) = world.processors.states.get(&building.id) {
-                if let Some(display) = state.display() {
-                    marker_display_roots.insert(display.root.id());
-                }
+            if building.added {
+                ids.push(building.id);
             }
         };
         let objectives = rules.objectives.all();
@@ -110,7 +106,7 @@ impl Renderer {
                     || marker.common.minimap != -1
                     || marker.common.light != -1
                 {
-                    add_marker_root(marker);
+                    add_marker(marker);
                 }
             }
         }
@@ -120,10 +116,9 @@ impl Renderer {
             .chain(&markers.map_markers)
             .chain(&markers.light_markers)
         {
-            add_marker_root(markers.get(*marker_id).unwrap());
+            add_marker(markers.get(*marker_id).unwrap());
         }
-        drop(add_marker_root);
-        let ids: Vec<EntityId> = world.processors.states.keys().copied().collect();
+        drop(add_marker);
         for id in ids {
             let Some(building) = world.buildings.get(&id) else {
                 continue;
@@ -152,12 +147,7 @@ impl Renderer {
                     }
                 }
                 Some(LogicState::Display(_)) | Some(LogicState::TileableDisplay(_)) => {
-                    self.prepare_marker_logic_display(
-                        world,
-                        units,
-                        &reference,
-                        marker_display_roots.contains(&id),
-                    )?;
+                    self.prepare_marker_logic_display(world, units, &reference)?;
                 }
                 _ => {}
             }

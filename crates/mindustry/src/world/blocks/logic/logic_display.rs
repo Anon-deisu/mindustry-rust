@@ -100,6 +100,7 @@ impl Default for LogicDisplay {
 impl LogicDisplay {
     pub const SCALE_STEP: f32 = 0.05;
     pub const DISPLAY_DRAW_TYPE: i32 = 30;
+    pub const MAX_SOURCE_DEPTH: usize = 32;
     pub fn apply(&self, block: &mut Block) {
         block.update = true;
         block.solid = true;
@@ -119,6 +120,7 @@ pub struct LogicDisplayBuild {
     pub color: Color,
     pub stroke: f32,
     pub transform: Option<crate::arc::math::Mat>,
+    processed_frame: i64,
 }
 impl LogicDisplayBuild {
     pub const VERSION: u8 = 1;
@@ -132,6 +134,7 @@ impl LogicDisplayBuild {
             color: Color::new(1.0, 1.0, 1.0, 1.0),
             stroke: 1.0,
             transform: None,
+            processed_frame: -1,
         }
     }
     pub fn drawable(building: &Building, block: &Block, access: LogicAccess) -> bool {
@@ -157,8 +160,15 @@ impl LogicDisplayBuild {
     pub fn unpack_sign(value: i32) -> i32 {
         (value & 511) * if value & 512 != 0 { -1 } else { 1 }
     }
-    /// Dependencies must be processed first, with a processing set preventing
-    /// cycles, exactly as the original off-screen display-image prepass.
+    /// The display, its tiles and any markers share one queue for the frame.
+    /// Claim it before walking sources so a cycle never queues it again.
+    pub fn claim_commands(&mut self, frame: i64) -> bool {
+        if self.commands.is_empty() || self.buffer.is_none() || self.processed_frame == frame {
+            return false;
+        }
+        self.processed_frame = frame;
+        true
+    }
     pub fn image_dependencies(&self) -> Vec<i32> {
         self.commands
             .iter()

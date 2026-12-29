@@ -14,6 +14,7 @@ use mindustry::{
         Building, BuildingRef,
         blocks::{
             logic::{
+                LogicDisplay,
                 runtime::{LogicDefinition, LogicState},
                 tileable_logic_display::{TileableBuffer, TileableBufferInit},
             },
@@ -258,17 +259,15 @@ impl Renderer {
         world: &mut World,
         units: &mut UnitWorld,
         reference: &BuildingRef,
-        force_tileable_buffer: bool,
     ) -> Result<Option<BufferKey>, Box<dyn Error>> {
         let receiver = logic_state(world, units, reference);
         let Some(root) = receiver.display().map(|state| state.root.clone()) else {
             return Ok(None);
         };
-        let needs_buffer = force_tileable_buffer
-            && matches!(
-                logic_state(world, units, &root),
-                LogicState::TileableDisplay(state) if state.buffer.is_none()
-            );
+        let needs_buffer = matches!(
+            logic_state(world, units, &root),
+            LogicState::TileableDisplay(state) if state.buffer.is_none()
+        );
         if needs_buffer {
             let initialized =
                 with_logic_building(world, units, &root, |building, state, world, _| {
@@ -310,10 +309,10 @@ impl Renderer {
         units: &mut UnitWorld,
         reference: &BuildingRef,
         geometry: Option<&TileableDrawGeometry>,
-        processing: &mut HashMap<BuildingRef, Option<BufferKey>>,
+        processing: &mut HashMap<BuildingRef, BufferKey>,
     ) -> Result<Option<BufferKey>, Box<dyn Error>> {
         if let Some(key) = processing.get(reference) {
-            return Ok(*key);
+            return Ok(Some(*key));
         }
         with_logic_building(world, units, reference, |building, state, world, units| {
             let definition = world.processors.definitions[&building.block.object_id()].clone();
@@ -386,7 +385,11 @@ impl Renderer {
                 return Ok(None);
             };
             self.logic_gpu.payload_buffers.insert(key);
-            processing.insert(reference.clone(), Some(key));
+            if !state.display_mut().unwrap().claim_commands(self.logic_gpu.frame_id) {
+                return Ok(Some(key));
+            }
+            let source_depth = processing.len();
+            processing.insert(reference.clone(), key);
             let mut images = HashMap::new();
             for index in state.display().unwrap().image_dependencies() {
                 let Some(&target) = world.processors.displays.get(index as usize) else {
@@ -400,7 +403,7 @@ impl Renderer {
                 if let Some(key) = processing
                     .iter()
                     .find(|(reference, _)| reference.current_id() == target)
-                    .and_then(|(_, key)| *key)
+                    .map(|(_, key)| *key)
                 {
                     images.insert(index, key);
                     continue;
@@ -410,7 +413,7 @@ impl Renderer {
                     continue;
                 }
                 let target_ref = target_state.root.clone();
-                if let Some(key) = processing.get(&target_ref).copied().flatten() {
+                if let Some(&key) = processing.get(&target_ref) {
                     images.insert(index, key);
                     continue;
                 }
@@ -419,7 +422,7 @@ impl Renderer {
                 if let Some(target_key) =
                     target_key.filter(|key| self.logic_gpu.buffers.contains_key(key))
                 {
-                    if target_building.added {
+                    if target_building.added && source_depth < LogicDisplay::MAX_SOURCE_DEPTH {
                         self.process_original_display(world, units, &target_ref, None, processing)?;
                     }
                     images.insert(index, target_key);
