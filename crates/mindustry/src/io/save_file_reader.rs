@@ -88,25 +88,22 @@ pub fn read_chunk<R: Read>(
     runner: impl FnOnce(&mut Reads<R>, i32) -> io::Result<()>,
 ) -> io::Result<i32> {
     let length = input.read_i32()?;
-    if length < 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("negative chunk length: {length}"),
-        ));
-    }
     runner(input, length)?;
     Ok(length)
 }
 
-pub fn read_region<R: Read>(
+pub fn read_region<R: Read, T>(
     name: &str,
     input: &mut Reads<R>,
-    runner: impl FnOnce(&mut Reads<R>) -> io::Result<()>,
-) -> io::Result<()> {
+    runner: impl FnOnce(&mut Reads<R>) -> io::Result<T>,
+) -> io::Result<T> {
+    let error = |e: io::Error| {
+        io::Error::new(e.kind(), format!("Error reading region \"{name}\": {e}"))
+    };
+    let length = input.read_i32().map_err(error)?;
     let start = input.position();
-    let length = read_chunk(input, |input, _| runner(input))
-        .map_err(|e| io::Error::new(e.kind(), format!("Error reading region \"{name}\": {e}")))?;
-    let actual = input.position() - start - 4;
+    let value = runner(input).map_err(error)?;
+    let actual = input.position() - start;
     if length as i64 != actual as i64 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -115,7 +112,7 @@ pub fn read_region<R: Read>(
             ),
         ));
     }
-    Ok(())
+    Ok(value)
 }
 
 pub fn write_region<W: Write>(
@@ -146,14 +143,9 @@ pub fn skip_legacy_short_chunk<R: Read>(input: &mut Reads<R>) -> io::Result<()> 
     skip(input, length as i32)
 }
 
-fn skip<R: Read>(input: &mut Reads<R>, length: i32) -> io::Result<()> {
-    if length < 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("negative chunk length: {length}"),
-        ));
-    }
-    let skipped = input.skip_bytes(length as usize)?;
+pub(super) fn skip<R: Read>(input: &mut Reads<R>, length: i32) -> io::Result<()> {
+    // DataInput.skipBytes(n) returns zero for a nonpositive n.
+    let skipped = input.skip_bytes(length.max(0) as usize)?;
     if length as i64 != skipped as i64 {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,

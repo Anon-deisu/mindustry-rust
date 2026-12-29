@@ -44,11 +44,15 @@ impl BufferKey {
 struct DisplayBuffer {
     framebuffer: glow::Framebuffer,
     texture: Texture,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    background: Color,
 }
 
 #[derive(Default)]
 pub(super) struct LogicGpu {
     buffers: HashMap<BufferKey, DisplayBuffer>,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    paused_buffers: HashMap<BufferKey, Vec<u8>>,
     buffer_owners: HashMap<BufferKey, LogicDisplayBuffer>,
     deferred_buffers: HashSet<BufferKey>,
     external_icons: HashMap<ContentKey, TextureRegion>,
@@ -263,6 +267,61 @@ impl Renderer {
         Ok(())
     }
 
+    /// Display commands are consumed, not a replay log. Keep the actual
+    /// framebuffer rows across EGL teardown; no image flip is involved.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(super) fn pause_logic_displays(&mut self) {
+        let previous = unsafe { self.gl.get_parameter_framebuffer(glow::FRAMEBUFFER_BINDING) };
+        self.logic_gpu.paused_buffers.clear();
+        for (&key, buffer) in &self.logic_gpu.buffers {
+            let (width, height) = (buffer.texture.width, buffer.texture.height);
+            let mut pixels = vec![0; width as usize * height as usize * 4];
+            unsafe {
+                self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(buffer.framebuffer));
+                self.gl.read_pixels(
+                    0, 0, width as i32, height as i32, glow::RGBA, glow::UNSIGNED_BYTE,
+                    glow::PixelPackData::Slice(Some(&mut pixels)),
+                );
+            }
+            self.logic_gpu.paused_buffers.insert(key, pixels);
+        }
+        unsafe { self.gl.bind_framebuffer(glow::FRAMEBUFFER, previous) };
+    }
+
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(super) fn restore_logic_displays(&mut self, old: &mut Self) -> Result<(), Box<dyn Error>> {
+        self.logic_gpu.frame_id = old.logic_gpu.frame_id;
+        for (key, owner) in old.logic_gpu.buffer_owners.drain() {
+            old.textures.remove(&key.image_path());
+            if owner.is_disposed() {
+                old.regions.remove(&key.region_name());
+                continue;
+            }
+            // The world and carried display roots still own these exact
+            // LogicDisplayBuffer objects, including pending tile merges.
+            self.create_logic_buffer(key, owner, old.logic_gpu.buffers[&key].background)?;
+            if let Some(pixels) = old.logic_gpu.paused_buffers.remove(&key) {
+                let texture = self.logic_gpu.buffers[&key].texture;
+                unsafe {
+                    self.gl.bind_texture(glow::TEXTURE_2D, Some(texture.id));
+                    self.gl.tex_sub_image_2d(
+                        glow::TEXTURE_2D, 0, 0, 0, texture.width as i32, texture.height as i32,
+                        glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(&pixels)),
+                    );
+                }
+            }
+        }
+        // Canvases already have CPU pixels. Leaving the fresh canvas cache
+        // empty makes the next ordinary draw publish them, including payloads.
+        for id in old.logic_gpu.canvases.drain() {
+            let name = format!("canvas-{id}");
+            old.regions.remove(&name);
+            old.textures.remove(&PathBuf::from(format!("logic-pixels://{name}")));
+        }
+        unsafe { self.gl.bind_framebuffer(glow::FRAMEBUFFER, None) };
+        Ok(())
+    }
+
     fn create_logic_buffer(
         &mut self,
         key: BufferKey,
@@ -305,6 +364,8 @@ impl Renderer {
             DisplayBuffer {
                 framebuffer,
                 texture,
+                #[cfg(any(target_os = "android", target_os = "ios"))]
+                background,
             },
         );
         self.logic_gpu.buffer_owners.insert(key, owner);
@@ -405,10 +466,7 @@ impl Renderer {
                         let glyph = self.glyph(FontKind::Logic, ch, 16.0)?;
                         if let Some(texture) = glyph.texture {
                             self.set_transform(transform.as_ref());
-                            unsafe {
-                                self.gl
-                                    .uniform_4_f32(Some(&self.mix_uniform), 0.0, 0.0, 0.0, 0.0);
-                            }
+                            self.mix_packed = Color::CLEAR.to_float_bits();
                             self.quad(
                                 rect(
                                     position[0] + glyph.offset[0],

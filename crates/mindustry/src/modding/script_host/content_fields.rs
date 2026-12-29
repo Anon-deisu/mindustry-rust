@@ -114,7 +114,12 @@ impl Member {
         };
         object.field(name).and_then(field).map_err(HostError::new)
     }
-    fn read(&self, field: Field<'_>, effects: &EffectSystem) -> Result<HostValue, String> {
+    fn read(
+        &self,
+        field: Field<'_>,
+        effects: &EffectSystem,
+        audio: Option<&Rc<crate::audio::ClientAudio>>,
+    ) -> Result<HostValue, String> {
         use HostValue::{Array, Bool, Null, Number};
         let content = GameHost::content;
         Ok(match field {
@@ -127,6 +132,14 @@ impl Member {
             Field::Bool(value) => Bool(*value),
             Field::Text(text) => HostValue::String(text.clone()),
             Field::OptionalText(text) => text.clone().map_or(Null, HostValue::String),
+            Field::SoundName(name) => super::audio::content_sound(audio, name)?,
+            Field::SoundChoices(choices, Some(name)) if choices.is_empty() => {
+                super::audio::content_sound(audio, name)?
+            }
+            Field::SoundChoices(choices, _) => {
+                let key = format!("{}:{}", self.owner.key(), self.path.join("."));
+                super::audio::content_choices(audio, &key, choices)?
+            }
             Field::EffectName(name) => super::fx::named(effects, name)?,
             Field::OptionalEffectName(Some(name)) => super::fx::named(effects, name)?,
             Field::OptionalEffectName(None) => Null,
@@ -150,7 +163,7 @@ impl Member {
             Field::Rect(_) => self.object("arc.math.geom.Rect"),
             Field::Rects(rectangles) => self.array(rectangles.len(), "arc.math.geom.Rect"),
             Field::OutputSlot(_, fields) | Field::OutputMember(fields) => {
-                return self.read(fields.0, effects);
+                return self.read(fields.0, effects, audio);
             }
             Field::ItemStack(_) | Field::OptionalItemStack(Some(_)) => {
                 self.object("mindustry.type.ItemStack")
@@ -209,7 +222,8 @@ impl Member {
         })
     }
     pub(super) fn get(&self, host: &mut GameHost<'_>) -> Result<HostValue, HostError> {
-        self.with(host, |field, effects| self.read(field, effects))
+        let audio = host.event_hub.audio.get().cloned();
+        self.with(host, |field, effects| self.read(field, effects, audio.as_ref()))
     }
     pub(super) fn field(
         &self,
@@ -226,8 +240,9 @@ impl Member {
     }
     pub(super) fn set(&self, host: &mut GameHost<'_>, value: HostValue) -> Result<(), HostError> {
         let value = host.resolve_color_arg(value)?;
+        let audio = host.event_hub.audio.get().cloned();
         self.with(host, |field, effects| {
-            write_field(field, value, effects).map_err(|e| e.to_string())
+            write_field(field, value, effects, audio.as_ref()).map_err(|e| e.to_string())
         })
     }
     pub(super) fn set_child(
@@ -351,7 +366,12 @@ fn content_id(value: HostValue, kind: ContentType) -> Result<ContentId, HostErro
     Err(HostError::new(format!("Expected {kind}")))
 }
 
-fn write_field(field: Field<'_>, value: HostValue, effects: &EffectSystem) -> Result<(), HostError> {
+fn write_field(
+    field: Field<'_>,
+    value: HostValue,
+    effects: &EffectSystem,
+    audio: Option<&Rc<crate::audio::ClientAudio>>,
+) -> Result<(), HostError> {
     match field {
         Field::F32(n) => *n = number_value(value)? as f32,
         Field::F32Cell(n) => n.set(number_value(value)? as f32),
@@ -362,6 +382,16 @@ fn write_field(field: Field<'_>, value: HostValue, effects: &EffectSystem) -> Re
         Field::Bool(b) => *b = bool_value(value)?,
         Field::Text(t) => *t = string_value(value)?,
         Field::OptionalText(t) => *t = renderer::nullable_string(value)?,
+        Field::SoundName(name) => *name = super::audio::content_name(audio, &value)?,
+        Field::SoundChoices(choices, scalar) => {
+            let name = super::audio::content_name(audio, &value)?;
+            choices.clear();
+            if let Some(sound) = scalar {
+                *sound = name;
+            } else {
+                choices.push(name);
+            }
+        }
         Field::EffectName(name) => *name = super::fx::effect_name(effects, &value)?,
         Field::OptionalEffectName(name) => {
             *name = match value {
@@ -404,8 +434,8 @@ fn write_field(field: Field<'_>, value: HostValue, effects: &EffectSystem) -> Re
             }
         }
         Field::OutputMember(fields) => {
-            write_field(fields.0, value.clone(), effects)?;
-            write_field(fields.1, value, effects)?;
+            write_field(fields.0, value.clone(), effects, audio)?;
+            write_field(fields.1, value, effects, audio)?;
         }
         Field::RequiredItemField(stack, RequirementMember::Content) => {
             stack.borrow_mut().item = content_id(value, ContentType::Item)?

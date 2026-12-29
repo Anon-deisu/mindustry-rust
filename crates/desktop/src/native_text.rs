@@ -16,7 +16,21 @@ use mindustry::{
 };
 use std::error::Error;
 #[cfg(any(target_os = "android", target_os = "ios"))]
+use mindustry::{
+    arc::input::TextInput,
+    io::type_io::Object,
+    ui::{dialogs::message_config_dialog::MessageConfigDialog, menus::TextInputTarget},
+    world::BuildingRef,
+};
+#[cfg(any(target_os = "android", target_os = "ios"))]
 use std::io;
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(super) enum MobileTextTarget {
+    Field(u64),
+    Menu(TextInputTarget),
+    Message(BuildingRef),
+}
 
 pub(super) fn text_clock_millis() -> u64 {
     Time::nanos_to_millis(Time::nanos()) as u64
@@ -293,6 +307,7 @@ impl super::Application {
                 self.ui.editor.locales.cancel_native_repeat(old);
                 self.ui.editor.sector_generate.cancel_native_repeat(old);
                 self.ui.editor_maps.cancel_native_repeat(old);
+                self.ui.custom.list.cancel_native_repeat(old);
                 self.ui.editor.assets.cancel_native_repeat(old);
                 self.ui.editor.objectives.cancel_native_repeat(old);
                 self.ui.editor.resize_dialog.cancel_native_repeat(old);
@@ -303,12 +318,19 @@ impl super::Application {
                 self.ui.hud.editor_blocks.cancel_native_repeat(old);
                 self.ui.chat.cancel_native_repeat(old);
             }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             self.native
                 .as_ref()
                 .unwrap()
                 .window
                 .set_ime_allowed(focused.is_some());
             self.native_text_focused_field = focused;
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if self.mobile_text_target.is_none()
+            && let Some((target, input)) = self.ui.menus.take_mobile_text_input(&self.ui.bundle)
+        {
+            self.show_mobile_text_input(MobileTextTarget::Menu(target), input);
         }
     }
     /// Follow the same modal priority as input_context_ui; focus in an obscured
@@ -425,6 +447,9 @@ impl super::Application {
         if let Some(dialog) = ui.active_banned_content() {
             return dialog.focused_text_field_id();
         }
+        if ui.custom.list.shown && !ui.custom.play.shown {
+            return ui.custom.list.focused_text_field_id();
+        }
         if ui.editor.shown && ui.editor.info.shown {
             return ui.editor.info.focused_text_field_id();
         }
@@ -479,6 +504,26 @@ impl super::Application {
                 )),
                 None => NativeTextDispatch::Consumed,
             },
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            TextFieldCommand::InputDialog {
+                field_id,
+                text,
+                multiline,
+                max_length,
+            } => {
+                if !self.ui.settings.settings.get_bool("keyboard") && self.mobile_text_target.is_none() {
+                    let mut input = TextInput {
+                        text: String::from_utf16(&text)?,
+                        multiline,
+                        ..Default::default()
+                    };
+                    if max_length > 0 {
+                        input.max_length = max_length as i32;
+                    }
+                    self.show_mobile_text_input(MobileTextTarget::Field(field_id), input);
+                }
+                NativeTextDispatch::Consumed
+            }
             TextFieldCommand::OnscreenKeyboard(visible) => {
                 // Unlike SDL's active text-event stream, winit requires IME opt-in.
                 // This is the native editing path, not a replacement input dialog.
@@ -539,11 +584,65 @@ impl super::Application {
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 impl super::Application {
+    fn show_mobile_text_input(&mut self, target: MobileTextTarget, input: TextInput) {
+        self.mobile_text_target = Some(target);
+        self.platform.request(crate::platform::PlatformRequest::TextInput(input));
+    }
+
+    pub(super) fn show_mobile_message_input(
+        &mut self,
+        building: BuildingRef,
+    ) -> Result<(), std::string::FromUtf16Error> {
+        let input = MessageConfigDialog::mobile_input(
+            &building,
+            &self.logic.world,
+            &self.logic.units,
+        )?;
+        self.show_mobile_text_input(MobileTextTarget::Message(building), input);
+        Ok(())
+    }
+
+    pub(super) fn mobile_text_input_result(&mut self, text: Option<String>) -> io::Result<()> {
+        match self.mobile_text_target.take().unwrap() {
+            MobileTextTarget::Field(field_id) => {
+                let window = self.native.as_ref().unwrap().window.clone();
+                window.set_ime_allowed(false);
+                self.ui_input(
+                    UiInput::TextField(TextFieldInput::DialogResult { field_id, text }),
+                    window.as_ref(),
+                );
+            }
+            MobileTextTarget::Menu(target) => {
+                if let Some(command) = target.result(text) {
+                    self.menu_command(command).map_err(|error| io::Error::other(error.to_string()))?;
+                }
+            }
+            MobileTextTarget::Message(building) => {
+                if let Some(text) = text
+                    && let Some(value) = MessageConfigDialog::mobile_result(
+                        &building,
+                        &self.logic.world,
+                        &self.logic.units,
+                        text,
+                    )
+                {
+                    self.submit_tile_configuration(building, Object::from_utf16(value))?;
+                }
+            }
+        }
+        self.sync_native_text_focus();
+        self.mobile_input_result()
+    }
+
     pub(super) fn mobile_catch_key(&self, key: Key) -> bool {
         key == Key::Back
     }
 
     pub(super) fn mobile_key(&mut self, key: Key, down: bool) -> io::Result<()> {
+        // BaseDialog's Back handler yields to an active native prompt.
+        if self.mobile_text_target.is_some() && key == Key::Back {
+            return Ok(());
+        }
         let window = self.native.as_ref().unwrap().window.clone();
         self.key_event(Some(key), down, false, None, window.as_ref());
         self.mobile_input_result()

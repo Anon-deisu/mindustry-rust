@@ -3,15 +3,18 @@
 // Source: core/src/mindustry/io/versions/ShortChunkSaveVersion.java
 use super::{
     data::{Reads, Writes},
-    save_file_reader::{CustomChunk, map_fallback, read_chunk, skip_chunk, write_chunk},
+    save_file_reader::{
+        CustomChunk, map_fallback, read_chunk, skip_chunk, skip_legacy_short_chunk, write_chunk,
+    },
     type_io,
 };
 use crate::{
     ContentId,
-    content::ContentRegistry,
-    core::Logic,
-    ctype::ContentType,
+    content::{Blocks, ContentRegistry},
+    core::{Logic, World},
+    ctype::{ContentRef, ContentType},
     game::{BlockPlan, team::SHARDED},
+    world::{Tile, TileRef},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -29,19 +32,21 @@ impl ContentHeader {
     pub fn install_mapper(&mut self, registry: &ContentRegistry) {
         self.mapped = Some(self.resolve(registry));
     }
-    pub fn map_object(&self, registry: &ContentRegistry, object: &mut type_io::WireObject) {
-        type_io::map_wire_content(object, &|kind, id| self.map_id(registry, kind, id));
-    }
-    /// TypeIO.readObject with the temporary mapper and box=true. UnitBox and
-    /// BuildingBox remain objects until the owning class calls afterReadAll.
+    /// TypeIO.readObject with the temporary mapper and box=true. Content
+    /// binds now; only UnitBox and BuildingBox await the owner's afterReadAll.
     pub(crate) fn resolve_boxed_object(
         &self,
-        registry: &ContentRegistry,
-        blocks: &crate::world::BlockStore,
+        content: &type_io::ObjectContent<'_>,
+        units: &crate::entities::UnitWorld,
         mut object: type_io::WireObject,
-    ) -> type_io::Object {
-        self.map_object(registry, &mut object);
-        object.resolve_blocks(blocks, Some)
+    ) -> io::Result<type_io::Object> {
+        type_io::map_wire_content(&mut object, &|kind, id| self.map_id(content.registry, kind, id))?;
+        object.validate_block_tech_nodes(content.blocks)?;
+        let mut object = object.resolve_blocks(content.blocks, Some);
+        type_io::resolve_object_content(&mut object, content.registry, content.blocks, &|key| {
+            content.tech_node_exists(units, key)
+        })?;
+        Ok(object)
     }
     /// ContentLoader.getByID with SaveVersion's temporary mapper installed.
     /// Missing mapped names resolve to live ID 0; negative references remain null.
@@ -159,113 +164,8 @@ pub fn write_content_header<W: Write>(
     Ok(())
 }
 
-/// SaveVersion's undecoded scalar tile values. These are not live Tile objects.
-#[derive(Clone, Debug)]
-pub struct StoredTile {
-    pub x: i16,
-    pub y: i16,
-    pub block: ContentId,
-    pub floor: ContentId,
-    pub overlay: ContentId,
-    pub data: i8,
-    pub floor_data: i8,
-    pub overlay_data: i8,
-    pub extra_data: i32,
-    /// ShortChunkSaveVersion's second setBlock and one-byte data assignment.
-    pub legacy_data: Option<i8>,
-    /// Consecutive blocks call setBlock only, without registering a building.
-    pub block_run_continuation: bool,
-}
-#[derive(Clone, Debug)]
-pub struct StoredTiles {
-    pub width: i32,
-    pub height: i32,
-    pub array: Vec<StoredTile>,
-}
-impl StoredTiles {
-    pub fn new(width: i32, height: i32) -> Self {
-        let count = width
-            .checked_mul(height)
-            .expect("stored map dimensions exceed the save format size");
-        Self {
-            width,
-            height,
-            array: (0..count)
-                .map(|index| StoredTile {
-                    x: (index % width) as i16,
-                    y: (index / width) as i16,
-                    block: 0,
-                    floor: 0,
-                    overlay: 0,
-                    data: 0,
-                    floor_data: 0,
-                    overlay_data: 0,
-                    extra_data: 0,
-                    legacy_data: None,
-                    block_run_continuation: false,
-                })
-                .collect(),
-        }
-    }
-    pub fn iter(&self) -> std::slice::Iter<'_, StoredTile> {
-        self.array.iter()
-    }
-    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, StoredTile> {
-        self.array.iter_mut()
-    }
-}
-
-fn checked_tile_count(width: i32, height: i32) -> io::Result<usize> {
-    if width < 0 || height < 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("negative map dimensions: {width}x{height}"),
-        ));
-    }
-    width
-        .checked_mul(height)
-        .and_then(|count| usize::try_from(count).ok())
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("map dimensions overflow tile storage: {width}x{height}"),
-            )
-        })
-}
-impl<'a> IntoIterator for &'a StoredTiles {
-    type Item = &'a StoredTile;
-    type IntoIter = std::slice::Iter<'a, StoredTile>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
-
-/// Building chunks are handed to the corresponding block's readAll implementation.
-#[derive(Clone, Debug)]
-pub struct StoredBuilding {
-    pub revision: i8,
-    pub data: Vec<u8>,
-}
-#[derive(Debug)]
-pub struct StoredMap {
-    pub tiles: StoredTiles,
-    pub buildings: BTreeMap<usize, StoredBuilding>,
-    pub linked_building_tiles: BTreeSet<usize>,
-    /// Tiles whose floor, overlay, or block declares saveData, even when all data is zero.
-    pub data_tiles: BTreeSet<usize>,
-}
-
-/// Decodes v10+ tile runs without resolving IDs or mutating a live world.
-pub fn read_map<R: Read>(input: &mut Reads<R>) -> io::Result<StoredMap> {
-    read_map_format(input, false)
-}
-/// v4-v9 use short building chunks and also permit the one-byte tile-data format.
-pub fn read_short_chunk_map<R: Read>(input: &mut Reads<R>) -> io::Result<StoredMap> {
-    read_map_format(input, true)
-}
-
-/// LegacySaveVersion, ShortChunkSaveVersion and SaveVersion share the floor pass.
-fn read_floors<R: Read>(input: &mut Reads<R>) -> io::Result<StoredTiles> {
+/// Size rejection occurs before WorldContext.begin or any allocation.
+pub(super) fn read_map_dimensions<R: Read>(input: &mut Reads<R>) -> io::Result<(i32, i32)> {
     let width = input.read_u16()? as i32;
     let height = input.read_u16()? as i32;
     if width > MAX_MAP_SIZE || height > MAX_MAP_SIZE {
@@ -274,167 +174,193 @@ fn read_floors<R: Read>(input: &mut Reads<R>) -> io::Result<StoredTiles> {
             format!("Map is too large: {width}x{height}"),
         ));
     }
-    let mut tiles = StoredTiles::new(width, height);
-    let mut index = 0;
-    while index < tiles.array.len() {
-        let floor = input.read_i16()?;
-        let overlay = input.read_i16()?;
-        let run = input.read_u8()? as usize + 1;
-        let end = index + run;
-        let slice = tiles.array.get_mut(index..end).ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "floor run exceeds world size")
-        })?;
-        for tile in slice {
-            tile.floor = floor;
-            tile.overlay = overlay;
-        }
-        index = end;
-    }
-    Ok(tiles)
+    Ok((width, height))
 }
 
-/// v1-v3 have no flags byte; the content definition determines building presence.
-pub fn read_legacy_map<R: Read>(
-    input: &mut Reads<R>,
-    mut has_building: impl FnMut(ContentId) -> bool,
-) -> io::Result<StoredMap> {
-    let mut tiles = read_floors(input)?;
-    let mut buildings = BTreeMap::new();
-    let mut index = 0;
-    while index < tiles.array.len() {
-        let block = input.read_i16()?;
-        tiles.array[index].block = block;
-        if has_building(block) {
-            let length = input.read_u16()? as usize;
-            let bytes = input.read_bytes(length)?;
-            let mut chunk = Reads::new(bytes.as_slice());
-            let revision = chunk.read_i8()?;
-            let data = chunk.read_bytes(length - 1)?;
-            buildings.insert(index, StoredBuilding { revision, data });
-        } else {
-            let run = input.read_u8()? as usize;
-            let end = index + run + 1;
-            let slice = tiles.array.get_mut(index + 1..end).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "block run exceeds world size")
-            })?;
-            for tile in slice {
-                tile.block = block;
-                tile.block_run_continuation = true;
-            }
-            index += run;
-        }
-        index += 1;
+/// Context operations from SaveVersion.readMap. The live world and MapIO's
+/// reusable CachedTile consume the same runs, versions and chunk framing.
+pub(super) trait MapContext {
+    fn world(&self) -> &World;
+    fn create(
+        &mut self,
+        x: i32,
+        y: i32,
+        floor: ContentId,
+        overlay: ContentId,
+        has_overlay: bool,
+    ) -> io::Result<()>;
+    fn tile(&mut self, index: usize) -> TileRef;
+    fn tile_mut(&mut self, tile: &TileRef) -> &mut Tile;
+    fn set_block(
+        &mut self,
+        tile: &TileRef,
+        block: &ContentRef,
+        mode: BlockRead,
+    ) -> io::Result<()>;
+    fn read_building<R: Read>(
+        &mut self,
+        tile: &TileRef,
+        input: &mut Reads<R>,
+        map: &MapInput<'_>,
+        length: i32,
+        revision: i8,
+    ) -> io::Result<()>;
+    fn on_read_tile_data(&mut self) -> io::Result<()> {
+        Ok(())
     }
-    Ok(StoredMap {
-        tiles,
-        buildings,
-        linked_building_tiles: BTreeSet::new(),
-        data_tiles: BTreeSet::new(),
-    })
+    fn on_read_building(&mut self) {}
 }
-fn read_map_format<R: Read>(input: &mut Reads<R>, legacy_short: bool) -> io::Result<StoredMap> {
-    let mut tiles = read_floors(input)?;
-    let mut buildings = BTreeMap::new();
-    let mut linked_building_tiles = BTreeSet::new();
-    let mut data_tiles = BTreeSet::new();
-    let mut index = 0;
-    while index < tiles.array.len() {
-        let block = input.read_i16()?;
-        let flags = input.read_u8()?;
-        let had_building = flags & 1 != 0;
-        let old_data = legacy_short && flags & 2 != 0;
-        let data = flags & 4 != 0;
-        let tile = &mut tiles.array[index];
-        tile.block = block;
-        if data {
-            data_tiles.insert(index);
-            tile.data = input.read_i8()?;
-            tile.floor_data = input.read_i8()?;
-            tile.overlay_data = input.read_i8()?;
-            tile.extra_data = input.read_i32()?;
+
+/// Only the first setBlock on a center enables and collects a building.
+/// Legacy saves may already have filled this position from another center.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum BlockRead {
+    Center,
+    LegacyCenter,
+    SetOnly,
+}
+
+pub(super) struct MapInput<'a> {
+    pub version: i32,
+    pub header: &'a ContentHeader,
+    pub registry: &'a ContentRegistry,
+}
+
+impl MapInput<'_> {
+    fn block(&self, id: ContentId) -> ContentId {
+        self.header.map_id(self.registry, ContentType::Block, id).unwrap_or(Blocks::AIR)
+    }
+
+    /// Dimensions have already been read before the context's begin/resize.
+    pub fn read_tiles<R: Read>(
+        &self,
+        input: &mut Reads<R>,
+        width: i32,
+        height: i32,
+        context: &mut impl MapContext,
+    ) -> io::Result<()> {
+        let size = (width * height) as usize;
+        let mut index = 0;
+        while index < size {
+            let mut floor = self.block(input.read_i16()?);
+            let overlay_id = input.read_i16()?;
+            let overlay = self.block(overlay_id);
+            let end = index + input.read_u8()? as usize + 1;
+            if end > size {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "floor run exceeds world size"));
+            }
+            if floor == Blocks::AIR {
+                // WorldContext.create applies the temporary mapper to stone.id again.
+                floor = self.block(Blocks::STONE);
+            }
+            for i in index..end {
+                context.create(i as i32 % width, i as i32 / width, floor, overlay, overlay_id != 0)?;
+            }
+            index = end;
         }
-        if had_building {
-            if input.read_bool()? {
-                let length = if legacy_short {
-                    input.read_u16()? as usize
-                } else {
-                    type_io::array_length(input.read_i32()?)?
-                };
-                let bytes = input.read_bytes(length)?;
-                let mut chunk = Reads::new(bytes.as_slice());
-                let revision = chunk.read_i8()?;
-                let data = chunk.read_bytes(length - 1)?;
-                buildings.insert(index, StoredBuilding { revision, data });
+
+        let legacy = self.version <= 3;
+        let mode = if legacy { BlockRead::LegacyCenter } else { BlockRead::Center };
+        index = 0;
+        while index < size {
+            let block = context.world().block_ref(self.block(input.read_i16()?));
+            let tile = context.tile(index);
+            let flags = if legacy { 0 } else { input.read_u8()? };
+            let has_building = if legacy {
+                context.world().resolve_block(&block).has_building()
             } else {
-                linked_building_tiles.insert(index);
+                flags & 1 != 0
+            };
+            let old_data = self.version <= 9 && flags & 2 != 0;
+            let has_data = flags & 4 != 0;
+            let data = if has_data {
+                Some((input.read_i8()?, input.read_i8()?, input.read_i8()?, input.read_i32()?))
+            } else {
+                None
+            };
+            let center = legacy || !has_building || input.read_bool()?;
+            if center {
+                context.set_block(&tile, &block, mode)?;
             }
-        } else if old_data {
-            tile.legacy_data = Some(input.read_i8()?);
-        } else if !data {
-            let run = input.read_u8()? as usize;
-            let end = index + run + 1;
-            let slice = tiles.array.get_mut(index + 1..end).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "block run exceeds world size")
-            })?;
-            for tile in slice {
-                tile.block = block;
-                tile.block_run_continuation = true;
+            // setBlock can reset tile data, so this must happen afterwards.
+            if let Some((block_data, floor, overlay, extra)) = data {
+                let current = context.tile_mut(&tile);
+                current.data = block_data;
+                current.floor_data = floor;
+                current.overlay_data = overlay;
+                current.extra_data = extra;
+                context.on_read_tile_data()?;
             }
-            index += run;
+            if has_building {
+                if center {
+                    if context.world().resolve_block(&block).has_building() {
+                        let result = (|| {
+                            let length = if self.version <= 9 {
+                                i32::from(input.read_u16()?)
+                            } else {
+                                input.read_i32()?
+                            };
+                            let revision = input.read_i8()?;
+                            context.read_building(&tile, input, self, length, revision)
+                        })();
+                        result.map_err(|error| {
+                            io::Error::new(
+                                error.kind(),
+                                format!(
+                                    "Failed to read tile entity of block: {}: {error}",
+                                    context.world().resolve_block(&block).name
+                                ),
+                            )
+                        })?;
+                    } else if self.version <= 9 {
+                        skip_legacy_short_chunk(input)?;
+                    } else {
+                        skip_chunk(input)?;
+                    }
+                    context.on_read_building();
+                }
+            } else if old_data {
+                context.set_block(&tile, &block, BlockRead::SetOnly)?;
+                context.tile_mut(&tile).data = input.read_i8()?;
+            } else if !has_data {
+                let end = index + input.read_u8()? as usize + 1;
+                if end > size {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "block run exceeds world size"));
+                }
+                if !legacy || block.id() != Blocks::AIR {
+                    for i in index + 1..end {
+                        let next = context.tile(i);
+                        context.set_block(&next, &block, BlockRead::SetOnly)?;
+                    }
+                }
+                index = end;
+                continue;
+            }
+            index += 1;
         }
-        index += 1;
+        Ok(())
     }
-    Ok(StoredMap {
-        tiles,
-        buildings,
-        linked_building_tiles,
-        data_tiles,
-    })
 }
 
-/// Emits the current seven-byte tile-data and 32-bit building-chunk format.
-pub fn write_map<W: Write>(output: &mut Writes<W>, map: &StoredMap) -> io::Result<()> {
-    let width = u16::try_from(map.tiles.width).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!(
-                "map width is outside the u16 save range: {}",
-                map.tiles.width
-            ),
-        )
-    })?;
-    let height = u16::try_from(map.tiles.height).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!(
-                "map height is outside the u16 save range: {}",
-                map.tiles.height
-            ),
-        )
-    })?;
-    let expected = checked_tile_count(map.tiles.width, map.tiles.height)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
-    if map.tiles.array.len() != expected {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!(
-                "map tile count does not match dimensions: {} != {expected}",
-                map.tiles.array.len()
-            ),
-        ));
-    }
-    let tiles = &map.tiles.array;
-    output.write_u16(width)?;
-    output.write_u16(height)?;
+/// SaveVersion.writeMap traverses the same grid for the floor and block
+/// passes. Only center tiles call a building's version() and writeAll().
+pub fn write_map<W: Write>(
+    output: &mut Writes<W>,
+    writer: &super::entity_save::EntityWriter<'_>,
+) -> io::Result<()> {
+    let world = writer.world;
+    let tiles = &world.tiles.array;
+    output.write_i16(world.width() as i16)?;
+    output.write_i16(world.height() as i16)?;
     let mut index = 0;
     while index < tiles.len() {
         let tile = &tiles[index];
-        output.write_i16(tile.floor)?;
-        output.write_i16(tile.overlay)?;
+        output.write_i16(tile.floor.id())?;
+        output.write_i16(tile.overlay.id())?;
         let mut run = 0;
         while index + run + 1 < tiles.len() && run < 255 {
             let next = &tiles[index + run + 1];
-            if next.floor != tile.floor || next.overlay != tile.overlay {
+            if next.floor.id() != tile.floor.id() || next.overlay.id() != tile.overlay.id() {
                 break;
             }
             run += 1;
@@ -442,36 +368,39 @@ pub fn write_map<W: Write>(output: &mut Writes<W>, map: &StoredMap) -> io::Resul
         output.write_u8(run as u8)?;
         index += run + 1;
     }
+
+    let should_save_data = |tile: &crate::world::Tile| {
+        world.resolve_block(&tile.floor).save_data
+            || world.resolve_block(&tile.overlay).save_data
+            || world.resolve_block(&tile.block).save_data
+    };
     index = 0;
     while index < tiles.len() {
         let tile = &tiles[index];
-        let building = map.buildings.get(&index);
-        let has_building = building.is_some() || map.linked_building_tiles.contains(&index);
-        let has_data = map.data_tiles.contains(&index) || tile.legacy_data.is_some();
-        output.write_i16(tile.block)?;
-        output.write_u8(has_building as u8 | ((has_data as u8) << 2))?;
+        output.write_i16(tile.block.id())?;
+        let has_data = should_save_data(tile);
+        output.write_u8(tile.build.is_some() as u8 | ((has_data as u8) << 2))?;
         if has_data {
-            output.write_i8(tile.legacy_data.unwrap_or(tile.data))?;
+            output.write_i8(tile.data)?;
             output.write_i8(tile.floor_data)?;
             output.write_i8(tile.overlay_data)?;
             output.write_i32(tile.extra_data)?;
         }
-        if has_building {
-            output.write_bool(building.is_some())?;
-            if let Some(building) = building {
-                write_chunk(output, |output| {
-                    output.write_i8(building.revision)?;
-                    output.write_all(&building.data)
+        if let Some(reference) = &tile.build {
+            let center = tile.is_center();
+            output.write_bool(center)?;
+            if center {
+                let building = writer.units.building(world, reference);
+                write_chunk(output, |chunk| {
+                    chunk.write_i8(super::building_save::building_revision(world, building)?)?;
+                    super::building_save::write_building_all(writer, building, chunk)
                 })?;
             }
         } else if !has_data {
             let mut run = 0;
             while index + run + 1 < tiles.len() && run < 255 {
                 let next = &tiles[index + run + 1];
-                if next.block != tile.block
-                    || map.data_tiles.contains(&(index + run + 1))
-                    || next.legacy_data.is_some()
-                {
+                if next.block.id() != tile.block.id() || should_save_data(next) {
                     break;
                 }
                 run += 1;
@@ -492,12 +421,16 @@ pub fn read_team_blocks<R: Read>(
     registry: &ContentRegistry,
     header: &ContentHeader,
     legacy: bool,
+    services: &crate::core::runtime_context::RuntimeServices<'_>,
 ) -> io::Result<()> {
+    let content = type_io::ObjectContent::new(
+        &logic.world, registry, &logic.weather.definitions, services,
+    );
     for _ in 0..input.read_i32()? {
         let team = input.read_i32()? as u8;
         let data = logic.state.teams.get_mut(team);
         let amount = input.read_i32()?;
-        let mut target = data.plans.borrow_mut();
+        let target = data.plans.get_mut();
         if !legacy {
             target.clear();
         }
@@ -510,9 +443,13 @@ pub fn read_team_blocks<R: Read>(
             let config = if legacy {
                 type_io::Object::Integer(input.read_i32()?)
             } else {
-                let config = type_io::read_object(input)?;
+                let config = header.resolve_boxed_object(
+                    &content,
+                    &logic.units,
+                    type_io::read_object(input)?,
+                )?;
                 let config = type_io::resolve_object_entities(
-                    header.resolve_boxed_object(registry, &logic.world.blocks, config),
+                    config,
                     &|position| logic.world.current_build_ref(position),
                     &|id| logic.units.unit_ref(id),
                 );
@@ -632,17 +569,17 @@ pub fn write_custom_chunks<W: Write>(
 
 #[cfg(test)]
 mod tests {
-    use super::read_map;
+    use super::read_map_dimensions;
     use crate::io::data::Reads;
 
     #[test]
     fn map_dimensions_use_the_original_size_limit() {
         let mut input = Reads::new([0x20, 0x00, 0x00, 0x00].as_slice());
-        let map = read_map(&mut input).unwrap();
-        assert_eq!(map.tiles.width, 8192);
+        let (width, _) = read_map_dimensions(&mut input).unwrap();
+        assert_eq!(width, 8192);
         let mut input = Reads::new([0x00, 0x01, 0x20, 0x01].as_slice());
         assert_eq!(
-            read_map(&mut input).unwrap_err().to_string(),
+            read_map_dimensions(&mut input).unwrap_err().to_string(),
             "Map is too large: 1x8193"
         );
     }

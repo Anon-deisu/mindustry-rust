@@ -236,8 +236,8 @@ impl BuildTurretContext for BuildTurretRuntimeContext<'_, '_, '_, '_> {
             .unwrap()
             .players
             .iter()
-            .any(|&id| {
-                let player = self.core.frame.players.player(id);
+            .any(|handle| {
+                let player = self.core.frame.players.resolve_handle(handle);
                 let Some(reference) = player.unit.as_ref() else {
                     return false;
                 };

@@ -138,6 +138,7 @@ pub struct SimulationEventContext<'a> {
     pub state: &'a mut GameState,
     pub paths: &'a mut WorldPathfinder,
     pub fog: &'a mut FogControl,
+    pub fog_renderer: Option<&'a mut crate::graphics::fog_renderer::FogRenderer>,
     pub players: &'a mut PlayerWorld,
     pub local_player_id: Option<EntityId>,
     pub planets: &'a mut [Planet],
@@ -357,6 +358,7 @@ impl UnitFrameContext<'_, '_> {
         detached_units: Vec<&mut Unit>,
         detached_building: Option<&mut Building>,
     ) -> io::Result<()> {
+        self.services.net_server.fire_java_trigger(self.services.net, self.players, trigger)?;
         self.with_event_context(
             world,
             units,
@@ -385,6 +387,7 @@ impl UnitFrameContext<'_, '_> {
             state: &mut *self.state,
             paths: &mut *self.paths,
             fog: &mut *self.fog,
+            fog_renderer: self.services.fog_renderer.as_deref_mut(),
             players: &mut *self.players,
             local_player_id: self.services.local_player_id,
             planets: &mut *self.services.planets,
@@ -415,6 +418,7 @@ pub fn register_logic_building_events(events: &SimulationEventBus) {
         world::blocks::distribution::runtime::LogisticsBlock,
     };
     crate::ai::WorldPathfinder::register_events(events);
+    FogControl::register_events(events);
     register_logic_block_destroyed_ghost(events);
     register_logic_block_built(events);
     events.on(&EventListener::<SimulationEvents, PayloadDropEvent>::new(

@@ -12,7 +12,7 @@ impl DrawBehavior for DrawDefault {
     fn draw(&self, c: &DrawContext<'_>, r: &dyn RegionSource, d: &mut DrawList, _: &mut Rand) {
         sprite(
             d,
-            &r.region(&c.block.name),
+            &super::block_region(c.block, r),
             c.building.x,
             c.building.y,
             c.draw_rotation,
@@ -43,7 +43,7 @@ impl DrawBehavior for DrawDefault {
             }
         }
     }
-    fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
-        vec![r.region(&b.name)]
+    fn icons(&self, _: &Block, _: &dyn RegionSource, main: &TextureRegion) -> Vec<TextureRegion> {
+        vec![main.clone()]
     }
 }

@@ -1,8 +1,5 @@
 // Source: core/src/mindustry/ai/types/BoostAI.java
-use super::{
-    AiContext,
-    command_ai::{CommandAI, CommandContext, CommandError, CommandUpdate},
-};
+use super::command_ai::{CommandAI, CommandContext, CommandError, CommandUpdate};
 use crate::{
     ai::unit_command::UnitCommand,
     entities::{comp::unit_comp::Unit, units::ai_controller::AIController},
@@ -19,15 +16,13 @@ impl BoostAI {
         Self { base }
     }
 
-    pub fn update_unit(&mut self, unit: &mut Unit, definition: &UnitType, context: &AiContext<'_>) {
-        unit.update_boosting(
-            true,
-            true,
-            definition,
-            context.world,
-            context.units,
-            context.delta,
-        );
+    pub fn update_unit(
+        &mut self,
+        unit: &mut Unit,
+        context: &mut dyn CommandContext,
+    ) -> Result<CommandUpdate, CommandError> {
+        context.command_boost(unit)?;
+        Ok(CommandUpdate::Active)
     }
 
     /// The owner stays in place while defaultBehavior forwards callbacks to its
@@ -39,9 +34,10 @@ impl BoostAI {
         context: &mut dyn CommandContext,
     ) -> Result<CommandUpdate, CommandError> {
         let outcome = command.default_behavior(unit, definition, context)?;
-        let ai = context.ai();
-        unit.update_boosting(true, true, definition, ai.world, ai.units, ai.delta);
+        context.command_boost(unit)?;
         if let Some(target) = &command.attack_target {
+            let ai = context.ai();
+            let definition = ai.units.unit_type(unit.type_id);
             let position = target.position(&ai, Some(unit));
             if unit.within(position.x, position.y, definition.max_range) {
                 command.command(UnitCommand::MOVE, unit, definition);

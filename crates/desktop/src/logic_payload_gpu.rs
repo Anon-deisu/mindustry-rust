@@ -51,6 +51,8 @@ impl Renderer {
         presets: &[SectorPreset],
         content: &ContentRegistry,
     ) {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.logic_gpu.paused_buffers.clear();
         self.logic_gpu.frame_id = self.logic_gpu.frame_id.wrapping_add(1);
         self.logic_gpu.payload_buffers.clear();
         self.logic_gpu.payload_canvases.clear();

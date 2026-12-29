@@ -61,11 +61,7 @@ pub fn backup_file_for(file: &Path) -> PathBuf {
 pub fn read_metadata<R: Read>(input: &mut Reads<R>) -> io::Result<(i32, BTreeMap<String, String>)> {
     read_header(input)?;
     let version = read_version(input)?;
-    let mut tags = BTreeMap::new();
-    read_region("meta", input, |input| {
-        tags = read_string_map(input)?;
-        Ok(())
-    })?;
+    let tags = read_region("meta", input, read_string_map)?;
     Ok((version, tags))
 }
 
@@ -213,65 +209,41 @@ pub fn read_document<R: Read>(input: &mut Reads<R>) -> io::Result<SaveDocument> 
 pub fn read_file(file: &Path) -> io::Result<SaveDocument> {
     read_document(&mut get_stream(file)?)
 }
-/// MapIO skips the patch chunk and stops before entities, markers and custom data.
-pub fn read_map_file(file: &Path) -> io::Result<SaveDocument> {
-    read_map_document(&mut get_stream(file)?)
-}
-fn read_map_document<R: Read>(input: &mut Reads<R>) -> io::Result<SaveDocument> {
-    read_header(input)?;
-    let version = read_version(input)?;
-    let mut regions = Vec::new();
-    for &name in region_names(version)? {
-        if name == "patches" {
-            // Save11 places patches after the content header, Save12+ before it.
-            skip_chunk(input)?;
-            continue;
-        }
-        let length = array_length(input.read_i32()?)?;
-        regions.push(SaveRegion {
-            name,
-            bytes: input.read_bytes(length)?,
-        });
-        if name == "map" {
-            break;
-        }
+
+/// MapIO.generatePreview only visits metadata, the temporary mapper and the
+/// map body. Patches do not run and the entity region is not touched.
+pub(super) fn read_preview<R: Read, T>(
+    input: &mut Reads<R>,
+    consume: impl FnOnce(
+        &mut Reads<R>,
+        i32,
+        BTreeMap<String, String>,
+        super::save_version::ContentHeader,
+        i32,
+        i32,
+    ) -> io::Result<T>,
+) -> io::Result<T> {
+    let (version, tags) = read_metadata(input)?;
+    if version >= 12 {
+        skip_chunk(input)?;
     }
-    Ok(SaveDocument { version, regions })
-}
-pub fn write_document<W: Write>(output: &mut Writes<W>, document: &SaveDocument) -> io::Result<()> {
-    let names = region_names(document.version)?;
-    if document.regions.len() != names.len()
-        || document
-            .regions
-            .iter()
-            .zip(names)
-            .any(|(r, name)| r.name != *name)
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "save regions do not match the selected format version",
-        ));
+    let header = read_region("content", input, super::save_version::read_content_header)?;
+    if version == 11 {
+        skip_chunk(input)?;
     }
-    output.write_all(&HEADER)?;
-    output.write_i32(document.version)?;
-    for region in &document.regions {
-        output.write_i32(region.bytes.len() as i32)?;
-        output.write_all(&region.bytes)?;
-    }
-    Ok(())
-}
-pub fn write_file(file: &Path, document: &SaveDocument) -> io::Result<()> {
-    let mut output = open_output(file)?;
-    write_document(&mut output, document)?;
-    output.into_inner().finish()?;
-    Ok(())
+    read_region("preview_map", input, |input| {
+        let (width, height) = super::save_version::read_map_dimensions(input)?;
+        consume(input, version, tags, header, width, height)
+    })
 }
 
-pub(crate) fn open_output(file: &Path) -> io::Result<Writes<ZlibEncoder<File>>> {
-    Ok(Writes::new(ZlibEncoder::new(
-        File::create(file)?,
-        Compression::default(),
-    )))
+pub fn write_header(output: &mut dyn Write) -> io::Result<()> {
+    output.write_all(&HEADER)?;
+    Writes::new(output).write_i32(CURRENT_VERSION)
+}
+
+pub(crate) fn open_output(file: &Path) -> io::Result<ZlibEncoder<File>> {
+    Ok(ZlibEncoder::new(File::create(file)?, Compression::default()))
 }
 
 #[cfg(test)]
@@ -314,16 +286,21 @@ mod tests {
         let mut bytes = Writes::new(Vec::new());
         bytes.write_all(&super::HEADER).unwrap();
         bytes.write_i32(13).unwrap();
-        for value in [1, 2, 3, 4] {
-            bytes.write_i32(1).unwrap();
-            bytes.write_u8(value).unwrap();
-        }
+        bytes.write_i32(2).unwrap();
+        bytes.write_i16(0).unwrap(); // metadata
+        bytes.write_i32(1).unwrap();
+        bytes.write_u8(2).unwrap(); // patch bytes are skipped
+        bytes.write_i32(1).unwrap();
+        bytes.write_u8(0).unwrap(); // content header
+        bytes.write_i32(4).unwrap();
+        bytes.write_i16(4).unwrap();
+        bytes.write_i16(0).unwrap();
         bytes.write_i32(100).unwrap();
-        let document =
-            super::read_map_document(&mut Reads::new(bytes.into_inner().as_slice())).unwrap();
-        assert_eq!(document.regions.last().unwrap().name, "map");
-        assert!(document.region("patches").is_none());
-        assert_eq!(document.region("content").unwrap(), &[3]);
-        assert_eq!(document.region("map").unwrap(), &[4]);
+        let bytes = bytes.into_inner();
+        let mut input = Reads::new(bytes.as_slice());
+        let size = super::read_preview(&mut input, |_, _, _, _, width, height| Ok((width, height)))
+            .unwrap();
+        assert_eq!(size, (4, 0));
+        assert_eq!(input.read_i32().unwrap(), 100);
     }
 }

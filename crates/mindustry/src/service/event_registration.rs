@@ -72,11 +72,8 @@ fn register_events(events: &SimulationEventBus) {
                 .and_then(|team| team.unit_cache(UnitTypes::ELUDE))
                 .is_some_and(|units| {
                     units.iter().any(|reference| {
-                        let unit = context.unit(reference);
-                        context
-                            .world
-                            .tile_world(unit.x, unit.y)
-                            .is_some_and(|tile| context.world.floor(&tile.floor).unwrap().is_liquid)
+                        let floor = context.unit(reference).floor_on(context.world);
+                        context.world.floor(&floor).unwrap().is_liquid
                     })
                 })
         {

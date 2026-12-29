@@ -7,7 +7,10 @@ use crate::world::blocks::payloads::{
     BuildPayload, UnitPayload,
     runtime::{PayloadSlot, PayloadState},
 };
-use crate::{EntityId, world::blocks::payloads::Payload};
+use crate::{
+    EntityId,
+    world::{BuildingRef, blocks::payloads::{Payload, update::with_payload_state}},
+};
 use crate::{ai::types::ControllerState, core::World};
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -112,111 +115,114 @@ pub(crate) fn resolve_parts_mut<'a>(
     panic!("Referenced Unit object must remain in its canonical owning slot")
 }
 
-/// A path through the actual payload fields, not another collection of entities.
-/// Only its final UnitPayload is moved; all ancestors stay in their owning slots.
-enum UnitPayloadStep {
-    Unit(usize),
-    Building(PayloadSlot),
+/// The direct parent survives a transfer of any ancestor during a callback.
+/// A numeric entity ID or an old path from a root cannot identify that parent.
+enum UnitPayloadLocation {
+    Carrier { parent: UnitRef, index: usize, added: bool },
+    Building(BuildingRef, PayloadSlot),
 }
 
-fn locate_unit_payload_in_unit(unit: &Unit, reference: &UnitRef) -> Option<Vec<UnitPayloadStep>> {
-    for (index, payload) in unit.payloads.iter().enumerate() {
-        if let Some(mut path) = locate_unit_payload_in_payload(payload, reference) {
-            path.insert(0, UnitPayloadStep::Unit(index));
-            return Some(path);
-        }
+impl UnitPayloadLocation {
+    fn locate(world: &World, units: &UnitWorld, reference: &UnitRef) -> Self {
+        units
+            .units
+            .values()
+            .chain(units.block_units.values().map(|proxy| &proxy.unit))
+            .chain(units.retired_units.values())
+            .find_map(|unit| Self::in_carrier(unit, reference))
+            .or_else(|| {
+                world.payloads.states.iter().find_map(|(&id, state)| {
+                    Self::in_building(state, reference, || world.buildings[&id].object_ref())
+                })
+            })
+            .or_else(|| {
+                world.retired_buildings.values().find_map(|payload| {
+                    Self::in_build_payload(payload, reference)
+                })
+            })
+            .expect("Referenced UnitPayload retains its owning field")
     }
-    None
-}
 
-fn locate_unit_payload_in_state(
-    state: &PayloadState,
-    reference: &UnitRef,
-) -> Option<Vec<UnitPayloadStep>> {
-    for slot in PayloadSlot::ALL {
-        if let Some(mut path) = state
-            .payload_in_slot(slot)
-            .and_then(|payload| locate_unit_payload_in_payload(payload, reference))
-        {
-            path.insert(0, UnitPayloadStep::Building(slot));
-            return Some(path);
-        }
+    fn in_carrier(unit: &Unit, reference: &UnitRef) -> Option<Self> {
+        unit.payloads.iter().enumerate().find_map(|(index, payload)| {
+            Self::in_payload(payload, reference, || Self::Carrier {
+                parent: unit.unit_ref(),
+                index,
+                added: unit.added,
+            })
+        })
     }
-    None
-}
 
-fn locate_unit_payload_in_payload(
-    payload: &Payload,
-    reference: &UnitRef,
-) -> Option<Vec<UnitPayloadStep>> {
-    match payload {
-        Payload::Unit(payload) if payload.unit.reference == *reference => Some(Vec::new()),
-        Payload::Unit(payload) => locate_unit_payload_in_unit(&payload.unit, reference),
-        Payload::Build(payload) => payload
-            .payloads
-            .as_ref()
-            .and_then(|state| locate_unit_payload_in_state(state, reference)),
+    fn in_building(
+        state: &PayloadState,
+        reference: &UnitRef,
+        building: impl Fn() -> BuildingRef,
+    ) -> Option<Self> {
+        PayloadSlot::ALL.into_iter().find_map(|slot| {
+            Self::in_payload(state.payload_in_slot(slot)?, reference, || {
+                Self::Building(building(), slot)
+            })
+        })
     }
-}
 
-enum UnitPayloadOwner<'a> {
-    Unit(&'a mut Unit),
-    Building(&'a mut PayloadState),
-}
+    fn in_build_payload(payload: &BuildPayload, reference: &UnitRef) -> Option<Self> {
+        Self::in_building(payload.payloads.as_deref()?, reference, || payload.build.object_ref())
+    }
 
-impl<'a> UnitPayloadOwner<'a> {
-    fn from_payload(payload: &'a mut Payload) -> Self {
+    fn in_payload(
+        payload: &Payload,
+        reference: &UnitRef,
+        location: impl FnOnce() -> Self,
+    ) -> Option<Self> {
         match payload {
-            Payload::Unit(payload) => Self::Unit(&mut payload.unit),
-            Payload::Build(payload) => Self::Building(payload.payloads.as_mut().unwrap()),
+            Payload::Unit(payload) if payload.unit.reference == *reference => Some(location()),
+            Payload::Unit(payload) => Self::in_carrier(&payload.unit, reference),
+            Payload::Build(payload) => Self::in_build_payload(payload, reference),
         }
     }
 
-    fn take(self, path: &[UnitPayloadStep]) -> UnitPayload {
-        let (step, rest) = path.split_first().unwrap();
-        let payload = match (self, step) {
-            (Self::Unit(unit), UnitPayloadStep::Unit(index)) => {
-                if rest.is_empty() {
-                    unit.payloads.remove(*index)
-                } else {
-                    return Self::from_payload(&mut unit.payloads[*index]).take(rest);
-                }
+    fn take(&self, world: &mut World, units: &mut UnitWorld) -> UnitPayload {
+        let payload = match self {
+            Self::Carrier { parent, index, .. } => {
+                units.resolve_ref_mut(world, parent, None).payloads.remove(*index)
             }
-            (Self::Building(state), UnitPayloadStep::Building(slot)) => {
-                if rest.is_empty() {
+            Self::Building(parent, slot) => {
+                with_payload_state(world, units, parent, None, |_, state| {
                     state.take_slot(*slot).unwrap()
-                } else {
-                    return Self::from_payload(state.payload_in_slot_mut(*slot).unwrap())
-                        .take(rest);
-                }
+                })
             }
-            _ => unreachable!("Unit payload path follows its original owning fields"),
         };
         let Payload::Unit(payload) = payload else {
-            unreachable!("Unit payload path ends at the selected UnitPayload");
+            unreachable!("UnitPayloadLocation selects a UnitPayload");
         };
         payload
     }
 
-    fn restore(self, path: &[UnitPayloadStep], payload: UnitPayload) {
-        let (step, rest) = path.split_first().unwrap();
-        match (self, step) {
-            (Self::Unit(unit), UnitPayloadStep::Unit(index)) => {
-                if rest.is_empty() {
-                    unit.payloads.insert(*index, Payload::Unit(payload));
+    fn restore(self, world: &mut World, units: &mut UnitWorld, payload: UnitPayload) {
+        let payload = Payload::Unit(payload);
+        match self {
+            Self::Carrier { parent, index, added } => {
+                let carrier = units.resolve_ref_mut(world, &parent, None);
+                if added && !carrier.added {
+                    // PayloadComp.remove cleared the carrier while this object was updating.
+                    units.retire_payload(world, payload);
                 } else {
-                    Self::from_payload(&mut unit.payloads[*index]).restore(rest, payload);
+                    carrier.payloads.insert(index, payload);
                 }
             }
-            (Self::Building(state), UnitPayloadStep::Building(slot)) => {
-                if rest.is_empty() {
-                    state.put_slot(*slot, Payload::Unit(payload));
-                } else {
-                    Self::from_payload(state.payload_in_slot_mut(*slot).unwrap())
-                        .restore(rest, payload);
+            Self::Building(parent, slot) => {
+                let displaced = with_payload_state(world, units, &parent, None, |_, state| {
+                    if state.payload_in_slot(slot).is_some() {
+                        Some(payload)
+                    } else {
+                        state.put_slot(slot, payload);
+                        None
+                    }
+                });
+                if let Some(displaced) = displaced {
+                    units.retire_payload(world, displaced);
                 }
             }
-            _ => unreachable!("Unit payload path follows its original owning fields"),
         }
     }
 }
@@ -240,108 +246,80 @@ impl UnitWorld {
         reference: &UnitRef,
         action: impl FnOnce(&mut Unit, &mut World, &UnitWorld) -> R,
     ) -> R {
-        if let Some((key, path)) = self.units.iter().find_map(|(&key, unit)| {
+        self.with_unit_ref_mut_world(world, reference, None, |unit, world, units| {
+            action(unit, world, units)
+        })
+    }
+
+    /// Reentrant simulation callbacks receive the original body and resolve
+    /// its controller by object identity even while its owning slot is borrowed.
+    pub(crate) fn with_unit_ref_mut_world<R>(
+        &mut self,
+        world: &mut World,
+        reference: &UnitRef,
+        detached: Option<&mut Unit>,
+        action: impl FnOnce(&mut Unit, &mut World, &mut UnitWorld) -> R,
+    ) -> R {
+        if let Some(unit) = detached {
             if unit.reference == *reference {
-                Some((key, None))
-            } else {
-                locate_unit_payload_in_unit(unit, reference).map(|path| (key, Some(path)))
+                return action(unit, world, self);
             }
-        }) {
-            if let Some(path) = path {
-                let mut payload =
-                    UnitPayloadOwner::Unit(self.units.get_mut(&key).unwrap()).take(&path);
-                let result = action(&mut payload.unit, world, self);
-                UnitPayloadOwner::Unit(self.units.get_mut(&key).unwrap()).restore(&path, payload);
-                return result;
-            }
-            let mut owner = self.units.remove(&key).unwrap();
-            let result = action(&mut owner, world, self);
-            self.units.insert(key, owner);
-            return result;
-        }
-        if let Some((key, path)) = self.block_units.iter().find_map(|(&key, proxy)| {
-            if proxy.unit.reference == *reference {
-                Some((key, None))
-            } else {
-                locate_unit_payload_in_unit(&proxy.unit, reference).map(|path| (key, Some(path)))
-            }
-        }) {
-            if let Some(path) = path {
-                let mut payload =
-                    UnitPayloadOwner::Unit(&mut self.block_units.get_mut(&key).unwrap().unit)
-                        .take(&path);
-                let result = action(&mut payload.unit, world, self);
-                UnitPayloadOwner::Unit(&mut self.block_units.get_mut(&key).unwrap().unit)
-                    .restore(&path, payload);
-                return result;
-            }
-            let mut owner = self.block_units.remove(&key).unwrap();
-            let result = action(&mut owner.unit, world, self);
-            self.block_units.insert(key, owner);
-            return result;
-        }
-        if let Some((key, path)) = world.payloads.states.iter().find_map(|(&key, state)| {
-            locate_unit_payload_in_state(state, reference).map(|path| (key, path))
-        }) {
-            let mut payload =
-                UnitPayloadOwner::Building(world.payloads.states.get_mut(&key).unwrap())
-                    .take(&path);
-            let result = action(&mut payload.unit, world, self);
-            UnitPayloadOwner::Building(world.payloads.states.get_mut(&key).unwrap())
-                .restore(&path, payload);
-            return result;
-        }
-        if let Some((key, path)) = world.retired_buildings.iter().find_map(|(&key, payload)| {
-            payload
+            if let Some(payload) = unit
                 .payloads
-                .as_ref()
-                .and_then(|state| locate_unit_payload_in_state(state, reference))
-                .map(|path| (key, path))
-        }) {
-            let mut payload = UnitPayloadOwner::Building(
-                world
-                    .retired_buildings
-                    .get_mut(&key)
-                    .unwrap()
-                    .payloads
-                    .as_mut()
-                    .unwrap(),
-            )
-            .take(&path);
-            let result = action(&mut payload.unit, world, self);
-            UnitPayloadOwner::Building(
-                world
-                    .retired_buildings
-                    .get_mut(&key)
-                    .unwrap()
-                    .payloads
-                    .as_mut()
-                    .unwrap(),
-            )
-            .restore(&path, payload);
-            return result;
+                .iter_mut()
+                .find_map(|payload| find_unit_payload_mut(payload, reference))
+            {
+                return self.with_payload_unit(world, payload, action);
+            }
         }
-        if let Some((key, path)) = self.retired_units.iter().find_map(|(&key, unit)| {
-            if unit.reference == *reference {
-                Some((key, None))
+        if let Some(key) = self.units.iter().find_map(|(&key, unit)| {
+            (unit.reference == *reference).then_some(key)
+        }) {
+            let mut unit = self.units.remove(&key).unwrap();
+            let added = unit.added;
+            let result = action(&mut unit, world, self);
+            if (added && !unit.added) || self.units.contains_key(&key) {
+                self.retain_removed(unit);
             } else {
-                locate_unit_payload_in_unit(unit, reference).map(|path| (key, Some(path)))
+                self.units.insert(key, unit);
             }
-        }) {
-            if let Some(path) = path {
-                let mut payload =
-                    UnitPayloadOwner::Unit(self.retired_units.get_mut(&key).unwrap()).take(&path);
-                let result = action(&mut payload.unit, world, self);
-                UnitPayloadOwner::Unit(self.retired_units.get_mut(&key).unwrap())
-                    .restore(&path, payload);
-                return result;
-            }
-            let mut owner = self.retired_units.remove(&key).unwrap();
-            let result = action(&mut owner, world, self);
-            self.retired_units.insert(key, owner);
             return result;
         }
-        panic!("Referenced Unit object must remain in its canonical owning slot")
+        if let Some(key) = self.block_units.iter().find_map(|(&key, proxy)| {
+            (proxy.unit.reference == *reference).then_some(key)
+        }) {
+            let mut proxy = self.block_units.remove(&key).unwrap();
+            let result = action(&mut proxy.unit, world, self);
+            self.block_units.insert(key, proxy);
+            return result;
+        }
+        let object = reference.object_id();
+        if let Some(mut unit) = self.retired_units.remove(&object) {
+            let result = action(&mut unit, world, self);
+            self.retired_units.insert(object, unit);
+            return result;
+        }
+
+        let location = UnitPayloadLocation::locate(world, self, reference);
+        let mut payload = location.take(world, self);
+        let result = self.with_payload_unit(world, &mut payload, action);
+        location.restore(world, self, payload);
+        result
+    }
+
+    fn with_payload_unit<R>(
+        &mut self,
+        world: &mut World,
+        payload: &mut UnitPayload,
+        action: impl FnOnce(&mut Unit, &mut World, &mut UnitWorld) -> R,
+    ) -> R {
+        let object = payload.unit.object_id;
+        if let Some(controller) = payload.controller_state.take() {
+            self.retired_controllers.insert(object, controller);
+        }
+        let result = action(&mut payload.unit, world, self);
+        payload.controller_state = self.retired_controllers.remove(&object);
+        result
     }
     fn carried_controller_slot<'a>(
         &'a self,

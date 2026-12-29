@@ -4,21 +4,19 @@
 //! Building snapshots reuse writeAll/readAll, without a wire revision or chunk
 //! prefix. The caller owns the snapshot's position/block-ID header and framing.
 use super::{
-    building_save::{building_revision, capture_building, read_building_all},
+    building_save::{building_revision, read_building_all, write_building_all},
     entity_save::{EntityReader, EntityWriter},
 };
 use crate::{EntityId, world::Building};
 use std::io::{self, Read, Write};
 
-/// BuildingComp.writeSync delegates to writeAll. StoredBuilding.data is those
-/// exact base/subclass bytes; StoredBuilding.revision is deliberately not sent.
+/// BuildingComp.writeSync delegates to writeAll without the save revision.
 pub fn write_building_sync(
     writer: &EntityWriter<'_>,
     building: &Building,
     output: &mut dyn Write,
 ) -> io::Result<()> {
-    let saved = capture_building(writer, building)?;
-    output.write_all(&saved.data)
+    write_building_all(writer, building, output)
 }
 
 /// Applies one snapshot to the existing canonical building. NetClient validates

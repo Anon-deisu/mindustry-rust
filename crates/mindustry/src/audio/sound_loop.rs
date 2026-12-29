@@ -43,7 +43,7 @@ impl SoundLoop {
 
     pub fn update(
         &mut self,
-        audio: &mut impl SoundBackend,
+        audio: &mut (impl SoundBackend + ?Sized),
         x: f32,
         y: f32,
         play: bool,
@@ -79,7 +79,7 @@ impl SoundLoop {
         }
     }
 
-    pub fn stop(&mut self, audio: &mut impl SoundBackend) {
+    pub fn stop(&mut self, audio: &mut (impl SoundBackend + ?Sized)) {
         if self.id != -1 {
             audio.stop_voice(self.id);
             self.id = -1;

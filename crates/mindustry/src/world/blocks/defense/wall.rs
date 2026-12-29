@@ -1,8 +1,9 @@
 // Source: core/src/mindustry/world/blocks/defense/Wall.java
-use super::runtime::DefenseBlock;
+use super::runtime::{DefenseBlock, DefenseRuntime, DefenseState};
 use crate::{
-    ContentId, TeamId,
-    arc::graphics::Color,
+    ContentId, EntityId, TeamId,
+    arc::{graphics::Color, math::geom::Geometry},
+    core::{World, runtime_context::UnitFrameContext},
     graphics::draw::{BlendMode, DrawList, RegionSource},
     world::{Block, Building, BuildingRef, Definition, meta::BlockGroup},
 };
@@ -147,6 +148,82 @@ pub struct WallBuild {
     pub hit: f32,
 }
 
+impl DefenseRuntime {
+    pub(super) fn wall_autotiles(&self, building: &Building) -> bool {
+        matches!(
+            self.states.get(&building.id),
+            Some(DefenseState::Wall { .. } | DefenseState::ShieldWall { .. })
+        ) && self.blocks[&building.block.object_id()].with_wall(|wall| wall.autotile)
+    }
+
+    /// Only updateOtherBits requires a center tile. updateAutotileBits accepts
+    /// every occupied tile at the block-size offset, in Geometry.d8 order.
+    fn adjacent_walls(world: &World, building: &Building, centers: bool) -> [Option<EntityId>; 8] {
+        let size = world.resolve_block(&building.block).size;
+        Geometry::D8.map(|direction| {
+            let x = building.tile_x() + direction.x * size;
+            let y = building.tile_y() + direction.y * size;
+            let other = world.build(x, y)?;
+            (other.block == building.block
+                && other.team == building.team
+                && (!centers || (other.tile_x() == x && other.tile_y() == y)))
+                .then_some(other.id)
+        })
+    }
+
+    pub(crate) fn wall_proximity_removed(
+        world: &mut World,
+        building: &Building,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        if !frame.services.headless && world.defense.wall_autotiles(building) {
+            for id in Self::adjacent_walls(world, building, true).into_iter().flatten() {
+                Self::update_wall_bits(world, frame, id);
+            }
+        }
+    }
+
+    pub(super) fn wall_proximity_added(
+        world: &mut World,
+        reference: &BuildingRef,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) {
+        if !frame.services.headless && !world.is_generating()
+            && let Some(building) = world.buildings.get(&reference.id())
+            && world.defense.wall_autotiles(building)
+        {
+            for id in Self::adjacent_walls(world, building, true).into_iter().flatten() {
+                Self::update_wall_bits(world, frame, id);
+            }
+        }
+    }
+
+    pub(super) fn update_wall_bits(
+        world: &mut World,
+        frame: &mut UnitFrameContext<'_, '_>,
+        id: EntityId,
+    ) {
+        if frame.services.headless {
+            return;
+        }
+        let Some(building) = world.buildings.get(&id) else {
+            return;
+        };
+        if !world.defense.wall_autotiles(building) {
+            return;
+        }
+        let neighbors = Self::adjacent_walls(world, building, false).map(|id| id.is_some());
+        let (DefenseState::Wall { bits, .. } | DefenseState::ShieldWall { bits, .. }) =
+            world.defense.states.get_mut(&id).unwrap()
+        else {
+            unreachable!()
+        };
+        if WallBuild::set_bits(bits, neighbors) {
+            frame.recache_building(world, building);
+        }
+    }
+}
+
 impl WallBuild {
     pub fn new(base: Building) -> Self {
         Self {
@@ -159,12 +236,15 @@ impl WallBuild {
     /// `neighbors` is in Geometry.d8 order and marks identical blocks on the same team.
     /// Returns whether the cached atlas region must be regenerated.
     pub fn update_autotile_bits(&mut self, neighbors: [bool; 8]) -> bool {
-        let old = self.autotile_bits;
-        self.autotile_bits = neighbors
+        Self::set_bits(&mut self.autotile_bits, neighbors)
+    }
+
+    fn set_bits(bits: &mut u8, neighbors: [bool; 8]) -> bool {
+        let next = neighbors
             .into_iter()
             .enumerate()
             .fold(0, |bits, (i, same)| bits | ((same as u8) << i));
-        old != self.autotile_bits
+        std::mem::replace(bits, next) != next
     }
 
     /// Flash decay occurs during drawing, and deliberately stops while the game is paused.

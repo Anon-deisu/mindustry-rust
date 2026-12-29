@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/entities/bullet/SpaceLiquidBulletType.java
-use super::{Bullet, BulletType};
+use super::{Bullet, BulletData, BulletType};
 use crate::{graphics::DrawList, type_::Liquid};
 
 #[derive(Clone, Debug)]
@@ -27,20 +27,19 @@ impl Default for SpaceLiquidBulletType {
 }
 
 impl SpaceLiquidBulletType {
-    /// The optional liquid is the canonical registry lookup of Bullet.data.
     pub fn draw(
         &self,
         bullet: &Bullet,
         draw: &mut DrawList,
         regions: &dyn crate::graphics::draw::RegionSource,
         time: f32,
-        liquid: Option<&Liquid>,
+        liquids: &[Liquid],
     ) {
         self.base.draw(bullet, draw, regions, time);
-        let Some(liquid) = liquid else {
+        let Some(BulletData::Liquid(id)) = &bullet.data else {
             return;
         };
-        draw.color = liquid.color;
+        draw.color = liquids[*id as usize].color;
         let slope = 1.0 - (bullet.fin() - 0.5).abs() * 2.0;
         let inverse = slope - 1.0;
         let radius = (inverse * inverse * inverse + 1.0) * self.orb_size;

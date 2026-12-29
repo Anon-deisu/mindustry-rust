@@ -299,10 +299,42 @@ fn declaration_field<'a>(ability: &'a mut Ability, name: &str) -> Result<Field<'
     })
 }
 
-/// Both mod files and DataPatcher ContentAssets declare nested StatusEffects
-/// during the deferred read. PatchAsset edits use the existing membership.
+/// A PatchAsset parses the entire assignment before calling its setter. The
+/// temporary loader makes earlier declarations visible to later array entries
+/// without publishing a half-read status or a rejected array to the world.
+pub(super) struct StatusPatch {
+    registry: ContentRegistry,
+    statuses: Vec<StatusEffect>,
+}
+
+impl StatusPatch {
+    pub(super) fn publish(
+        self,
+        registry: &mut ContentRegistry,
+        context: &mut super::data_patcher::PatchContext<'_>,
+    ) {
+        *registry = self.registry;
+        context.registry.clone_from(registry);
+        context.registry.set_current_mod(None);
+        context.world.processors.registry.clone_from(context.registry);
+        let statuses = &mut context.units.as_deref_mut().unwrap().status_effects;
+        for status in self.statuses {
+            let id = status.id;
+            statuses.push(status);
+            // DataPatcher.created runs init/postInit, not the ContentAsset
+            // loadIcon, addedContent or logic-variable registration passes.
+            StatusEffect::init(statuses, id);
+            statuses[id as usize].post_init();
+        }
+    }
+}
+
 pub(super) enum AbilitySource<'a> {
     Existing(&'a ContentRegistry),
+    Patch {
+        registry: &'a ContentRegistry,
+        created: &'a mut Option<Box<StatusPatch>>,
+    },
     Declaration {
         registry: &'a mut ContentRegistry,
         statuses: &'a mut Vec<StatusEffect>,
@@ -317,7 +349,27 @@ impl AbilitySource<'_> {
     pub(super) fn registry(&self) -> &ContentRegistry {
         match self {
             Self::Existing(registry) => registry,
+            Self::Patch { registry, created } => match created {
+                Some(patch) => &patch.registry,
+                None => registry,
+            },
             Self::Declaration { registry, .. } => registry,
+        }
+    }
+
+    fn status(
+        &mut self,
+        value: &Jval,
+        warnings: &mut Vec<String>,
+    ) -> Result<crate::ContentId, String> {
+        match value {
+            Jval::Object(fields) => self.inline_status(fields, warnings),
+            // ContentParser.locate has no currentMod during PatchAsset reads.
+            Jval::String(name) if matches!(self, Self::Patch { .. }) => self
+                .registry()
+                .id(ContentType::Status, name)
+                .ok_or_else(|| format!("Unknown status effect: '{name}'")),
+            _ => super::patch_fields::content(value, ContentType::Status, self.registry()),
         }
     }
 
@@ -326,34 +378,53 @@ impl AbilitySource<'_> {
         fields: &[(String, Jval)],
         warnings: &mut Vec<String>,
     ) -> Result<crate::ContentId, String> {
-        let Self::Declaration {
-            registry,
-            statuses,
-            origin,
-            bundle,
-            settings,
-            research,
-        } = self
-        else {
-            return Err("Inline StatusEffect requires a content declaration".into());
-        };
         let name = fields
             .iter()
-            .find(|(key, _)| key == "name")
+            .find(|(key, _)| key.eq_ignore_ascii_case("name"))
             .ok_or("Missing StatusEffect name")?;
-        let name = registry.transform_name(&string(&name.1)?);
-        let id = registry
-            .register(ContentType::Status, &name)
-            .map_err(|error| error.to_string())?;
-        let mut effect = StatusEffect::new(id, name);
-        effect.minfo.origin = Some(origin.clone());
-        if let Some(bundle) = bundle {
-            effect.load_services(bundle, *settings);
-        }
+        let name = string(&name.1)?;
+        let register = |registry: &mut ContentRegistry, name: String| {
+            registry
+                .register(ContentType::Status, &name)
+                .map(|id| StatusEffect::new(id, name))
+                .map_err(|error| error.to_string())
+        };
+        let (registry, statuses, effect, research) = match self {
+            Self::Existing(_) => return Err("Inline StatusEffect requires a content owner".into()),
+            Self::Patch { registry, created } => {
+                let patch = created.get_or_insert_with(|| {
+                    Box::new(StatusPatch {
+                        registry: (**registry).clone(),
+                        statuses: Vec::new(),
+                    })
+                });
+                // finishParsing cleared currentMod. Java concatenates a null
+                // String with the supplied name before readFields rewrites it.
+                let effect = register(&mut patch.registry, format!("null{name}"))?;
+                (&patch.registry, &mut patch.statuses, effect, None)
+            }
+            Self::Declaration {
+                registry,
+                statuses,
+                origin,
+                bundle,
+                settings,
+                research,
+            } => {
+                let name = registry.transform_name(&name);
+                let mut effect = register(registry, name)?;
+                effect.minfo.origin = Some(origin.clone());
+                if let Some(bundle) = bundle {
+                    effect.load_services(bundle, *settings);
+                }
+                (&**registry, &mut **statuses, effect, research.as_deref_mut())
+            }
+        };
+        let id = effect.id;
         // The constructor registers before readFields and does not install
         // the separate top-level status file's opposite/affinity init block.
         statuses.push(effect);
-        let effect = &mut statuses[id as usize];
+        let effect = statuses.last_mut().unwrap();
         for (key, value) in fields {
             match key.as_str() {
                 // Arc Json also visits MappableContent's final instance name;
@@ -383,7 +454,7 @@ pub(super) fn construct(
     read_ability(value, &mut AbilitySource::Existing(registry), combat, warnings)
 }
 
-fn read_ability(
+pub(super) fn read_ability(
     value: &Jval,
     source: &mut AbilitySource<'_>,
     mut combat: Option<&mut CombatWorld>,
@@ -421,11 +492,11 @@ fn read_ability(
                     value, source.registry(), combat.special_bullets, combat, warnings,
                 )?);
             }
-            (Field::OptionalContent(target, ContentType::Status), Jval::Object(fields)) => {
-                *target = Some(source.inline_status(fields, warnings)?);
+            (Field::OptionalContent(target, ContentType::Status), _) => {
+                *target = Some(source.status(value, warnings)?);
             }
-            (Field::Content(target, ContentType::Status), Jval::Object(fields)) => {
-                *target = source.inline_status(fields, warnings)?;
+            (Field::Content(target, ContentType::Status), _) => {
+                *target = source.status(value, warnings)?;
             }
             (field, _) => assign_declared(field, value, source.registry(), warnings)?,
         }
@@ -473,7 +544,7 @@ pub(super) fn read_from(
     Ok(())
 }
 
-fn read_list(
+pub(super) fn read_list(
     values: &[Jval],
     source: &mut AbilitySource<'_>,
     mut combat: Option<&mut CombatWorld>,

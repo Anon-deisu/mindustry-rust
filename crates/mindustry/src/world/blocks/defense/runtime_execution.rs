@@ -630,19 +630,7 @@ impl DefenseRuntime {
                 building
             }
             (ExecutionKind::ShockMine, DefenseState::ShockMine(_)) => building,
-            (ExecutionKind::Thruster, DefenseState::Wall { bits, .. }) => {
-                if config.with_wall(|wall| wall.autotile) {
-                    *bits = neighbor_bits(
-                        context.world,
-                        &building,
-                        context.world.resolve_block(&building.block).size,
-                    )
-                    .into_iter()
-                    .enumerate()
-                    .fold(0, |bits, (i, same)| bits | ((same as u8) << i));
-                }
-                building
-            }
+            (ExecutionKind::Thruster | ExecutionKind::Wall, DefenseState::Wall { .. }) => building,
             (ExecutionKind::Radar, DefenseState::Radar(state)) => {
                 let mut core = super::block_unit_world::BlockUnitWorldContext {
                     world: context.world,
@@ -729,23 +717,6 @@ impl DefenseRuntime {
                 result = state.update_tile(&mut building, &config, delta, &mut leaf);
                 building
             }
-            (ExecutionKind::Wall, DefenseState::Wall { bits, hit }) => {
-                let mut build = WallBuild {
-                    base: building,
-                    autotile_bits: *bits,
-                    hit: *hit,
-                };
-                if config.with_wall(|wall| wall.autotile) {
-                    build.update_autotile_bits(neighbor_bits(
-                        context.world,
-                        &build.base,
-                        context.world.resolve_block(&build.base.block).size,
-                    ));
-                }
-                *bits = build.autotile_bits;
-                *hit = build.hit;
-                build.base
-            }
             (
                 ExecutionKind::ShieldWall,
                 DefenseState::ShieldWall {
@@ -774,14 +745,6 @@ impl DefenseRuntime {
                     };
                     build.update_tile(shield, delta, can_consume);
                 }
-                if config.with_wall(|wall| wall.autotile) {
-                    build.wall.update_autotile_bits(neighbor_bits(
-                        context.world,
-                        &build.wall.base,
-                        context.world.resolve_block(&build.wall.base.block).size,
-                    ));
-                }
-                *bits = build.wall.autotile_bits;
                 *hit = build.wall.hit;
                 *shield = build.shield;
                 *radius = build.shield_radius;
@@ -965,24 +928,6 @@ impl super::wall::WallPostContext for WallPostRuntimeContext<'_, '_, '_, '_> {
             volume: 1.0,
         });
     }
-}
-pub(super) fn neighbor_bits(world: &World, building: &Building, size: i32) -> [bool; 8] {
-    let directions = [
-        (1, 0),
-        (1, 1),
-        (0, 1),
-        (-1, 1),
-        (-1, 0),
-        (-1, -1),
-        (0, -1),
-        (1, -1),
-    ];
-    std::array::from_fn(|i| {
-        let (dx, dy) = directions[i];
-        world
-            .build(building.tile_x() + dx * size, building.tile_y() + dy * size)
-            .is_some_and(|other| other.block == building.block && other.team == building.team)
-    })
 }
 
 #[cfg(test)]

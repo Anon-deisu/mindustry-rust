@@ -6,6 +6,7 @@
 //! realm alive across map reloads while preventing stale `World`/`Settings`
 //! borrows from escaping the frame in which a script runs.
 
+mod atlas_event;
 mod console;
 mod audio;
 mod content_fields;
@@ -20,6 +21,7 @@ mod key_bind;
 mod log;
 mod logic_packets;
 mod menu_result;
+mod network_calls;
 mod network_events;
 mod network_host;
 mod renderer;
@@ -32,6 +34,7 @@ pub(super) mod packets;
 use self::event_objects::EventObject;
 use self::game_events::GameEvent;
 pub use self::game_events::register_simulation_events;
+pub use self::save_events::AssetOverrides;
 use super::scripts::call_global;
 use crate::{
     ContentId,
@@ -68,10 +71,13 @@ enum HostReference {
     Entity(crate::entities::draw_group::DrawEntity),
     Effect(i32),
     Audio(crate::audio::AudioSource),
-    AudioFile(std::path::PathBuf),
+    AudioFile { path: std::path::PathBuf, file: std::path::PathBuf },
+    SoundLoop(Rc<RefCell<crate::audio::SoundLoop>>),
+    MusicContainer(Rc<RefCell<crate::audio::MusicContainer>>),
     Playlist(crate::audio::MusicPlaylist),
     Connection(crate::net::net_connection::NetConnectionRef),
     ConnectPacket(crate::net::packets::ConnectPacketRef),
+    KickReason(crate::net::packets::KickReason),
     MenuResult(Rc<RefCell<crate::ui::menu_builder::MenuResult>>),
     ServerHost(Rc<RefCell<crate::net::Host>>),
     Gamemode(crate::game::Gamemode),
@@ -84,6 +90,7 @@ enum HostReference {
     Member(Rc<content_fields::Member>),
     Logic(global_vars::LogicBinding),
     Drawing(renderer::DrawObject),
+    Pixmap(atlas_event::Pixmap),
 }
 
 #[derive(Clone, Debug)]
@@ -139,7 +146,7 @@ pub enum HostValue {
     /// ID of a callback rooted by the Boa realm.  The provider stores only the
     /// ID; the JS function itself never enters application state.
     Callback(u64),
-    Dispatch(Box<HostEvent>, Vec<u64>),
+    Dispatch(Box<HostEvent>, Vec<HostCallback>),
     RunConsole(String),
 }
 
@@ -170,10 +177,16 @@ pub struct HostEvent {
 }
 
 #[derive(Clone, Debug)]
+pub enum HostCallback {
+    Script(u64),
+    AssetOverrides(AssetOverrides),
+}
+
+#[derive(Clone, Debug)]
 struct Subscription {
     class: Option<String>,
     trigger: Option<String>,
-    callback: u64,
+    callback: HostCallback,
 }
 
 /// UI calls made by scripts are consumed in order on the desktop application thread.
@@ -199,6 +212,7 @@ pub struct HostEventHub {
     console: Rc<OnceCell<console::Binding>>,
     input: Rc<RefCell<key_bind::ScriptInput>>,
     settings_menu: Rc<OnceCell<settings::MenuMetadata>>,
+    icon_source: Rc<OnceCell<std::path::PathBuf>>,
     /// ItemModule.empty is shared by all coreless teams in one realm.
     empty_items: Rc<OnceCell<ItemModule>>,
     graphics: renderer::Graphics,
@@ -216,13 +230,13 @@ impl HostEventHub {
         self.subscriptions.borrow_mut().push(Subscription {
             class,
             trigger,
-            callback,
+            callback: HostCallback::Script(callback),
         });
     }
     pub fn remove(&self, class: Option<&str>, trigger: Option<&str>, callback: u64) -> bool {
         let mut subscriptions = self.subscriptions.borrow_mut();
         let Some(index) = subscriptions.iter().position(|entry| {
-            entry.callback == callback
+            matches!(entry.callback, HostCallback::Script(id) if id == callback)
                 && entry.class.as_deref() == class
                 && entry.trigger.as_deref() == trigger
         }) else {
@@ -234,7 +248,7 @@ impl HostEventHub {
     pub fn clear(&self) {
         self.subscriptions.borrow_mut().clear();
     }
-    pub fn callbacks_for(&self, event: &HostEvent) -> Vec<u64> {
+    pub fn callbacks_for(&self, event: &HostEvent) -> Vec<HostCallback> {
         self.subscriptions
             .borrow()
             .iter()
@@ -248,7 +262,7 @@ impl HostEventHub {
                         .as_deref()
                         .is_none_or(|trigger| event.trigger.as_deref() == Some(trigger))
             })
-            .map(|entry| entry.callback)
+            .map(|entry| entry.callback.clone())
             .collect()
     }
 }
@@ -540,14 +554,7 @@ fn call(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValu
             Ok(JsValue::undefined())
         }
         HostValue::Dispatch(event, callbacks) => {
-            for callback in callbacks {
-                let payload = into_js(event.payload.clone(), context)?;
-                call_global(
-                    context,
-                    "__dispatchHostEvent",
-                    &[JsValue::from(callback as f64), payload],
-                )?;
-            }
+            dispatch_callbacks(context, *event, callbacks)?;
             Ok(JsValue::undefined())
         }
         value => into_js(value, context),
@@ -599,9 +606,11 @@ pub struct GameHost<'a> {
     pub settings: &'a mut Settings,
     pub bundle: &'a Bundle,
     pub net: Option<&'a mut Net>,
+    pub net_server: Option<&'a mut crate::core::net_server::NetServer>,
     pub local_player: Option<crate::EntityId>,
     pub mouse_world: Option<(f32, f32)>,
     render_frame: Option<renderer::Frame<'a>>,
+    multi_packer: Option<&'a mut dyn crate::graphics::multi_packer::AtlasPacker>,
     pub headless: bool,
     pub event_hub: HostEventHub,
     pub event_cursor: &'a mut usize,
@@ -626,13 +635,20 @@ impl<'a> GameHost<'a> {
             settings,
             bundle,
             net,
+            net_server: None,
             local_player,
             mouse_world,
             render_frame: None,
+            multi_packer: None,
             headless,
             event_hub,
             event_cursor,
         }
+    }
+
+    pub fn with_net_server(mut self, server: &'a mut crate::core::net_server::NetServer) -> Self {
+        self.net_server = Some(server);
+        self
     }
 
     fn event_field(&self, object: &HostHandle, field: &str) -> Result<HostValue, HostError> {
@@ -1011,6 +1027,9 @@ impl HostRuntime for GameHost<'_> {
             "DataAssetType" => Self::handle("mindustry.mod.data.DataAssetType", "singleton:DataAssetType"),
             "Call" => Self::handle("mindustry.gen.Call", "singleton:Call"),
             "Core" => Self::handle("arc.Core", "singleton:Core"),
+            "Pixmap" => Self::handle("arc.graphics.Pixmap", "atlas:Pixmap"),
+            "__iconCodes" => settings::icon_codes(),
+            "__textureIconCodes" => self.event_hub.texture_icon_codes()?,
             "Sounds" => Self::handle("mindustry.gen.Sounds", "audio:Sounds"),
             "Musics" => Self::handle("mindustry.gen.Musics", "audio:Musics"),
             "SoundControl" => Self::handle("mindustry.audio.SoundControl", "audio:SoundControl"),
@@ -1021,6 +1040,7 @@ impl HostRuntime for GameHost<'_> {
             "UiHotReload" => Self::handle("mindustry.ui.builder.UiHotReload", "singleton:UiHotReload"),
             "LAccess" => Self::handle("mindustry.logic.LAccess", "singleton:LAccess"),
             "Gamemode" => Self::handle("mindustry.game.Gamemode", "singleton:Gamemode"),
+            "KickReason" => Self::handle("mindustry.net.Packets.KickReason", "singleton:KickReason"),
             "GlobalVars" => Self::handle("mindustry.logic.GlobalVars", "singleton:GlobalVars"),
             "ItemModule" => Self::handle("mindustry.world.modules.ItemModule", "singleton:ItemModule"),
             "Team" => Self::handle("mindustry.game.Team", "singleton:Team"),
@@ -1049,6 +1069,9 @@ impl HostRuntime for GameHost<'_> {
     }
 
     fn get(&mut self, object: &HostHandle, name: &str) -> Result<HostValue, HostError> {
+        if let Some(HostReference::Pixmap(image)) = &object.reference {
+            return image.field(self, name);
+        }
         if let Some(HostReference::SaveAssets(assets)) = &object.reference {
             return assets.field(name);
         }
@@ -1073,9 +1096,13 @@ impl HostRuntime for GameHost<'_> {
         if object.class() == "mindustry.game.Gamemode" {
             return network_host::mode_field(object, name);
         }
+        if object.class() == "mindustry.net.Packets.KickReason" {
+            return network_calls::kick_reason_field(object, name);
+        }
         Ok(match object.key() {
             "singleton:DataAssetType" => save_events::asset_type(name)?,
             key if key.starts_with("dataassettype:") => save_events::type_field(key, name)?,
+            "singleton:NetServer" => self.net_server_field(name)?,
             "singleton:Vars" => match name {
                 "ui" if self.headless => HostValue::Null,
                 "ui" => Self::handle("mindustry.core.UI", "singleton:UI"),
@@ -1093,7 +1120,9 @@ impl HostRuntime for GameHost<'_> {
                 "state" => Self::handle("mindustry.core.GameState", "singleton:State"),
                 "content" => Self::handle("mindustry.core.ContentLoader", "singleton:Content"),
                 "net" => Self::handle("mindustry.net.Net", "singleton:Net"),
+                "netServer" if self.net_server.is_none() => HostValue::Null,
                 "netServer" => Self::handle("mindustry.core.NetServer", "singleton:NetServer"),
+                "netClient" if self.headless => HostValue::Null,
                 "netClient" => Self::handle("mindustry.core.NetClient", "singleton:NetClient"),
                 "tilesize" => HostValue::Number(crate::world::TILE_SIZE as f64),
                 "headless" => HostValue::Bool(self.headless),
@@ -1107,8 +1136,11 @@ impl HostRuntime for GameHost<'_> {
             key if key.starts_with("logic:") => Self::logic_field(object, name)?,
             "singleton:Core" => match name {
                 "audio" => Self::handle("arc.audio.Audio", "audio:Audio"),
+                "camera" | "atlas" | "batch" | "scene" | "assets" | "gl" | "gl20" | "gl30"
+                    if self.headless => HostValue::Null,
                 "camera" => Self::handle("arc.graphics.Camera", "graphics:Camera"),
                 "atlas" => Self::handle("arc.graphics.g2d.TextureAtlas", "graphics:Atlas"),
+                "graphics" if self.headless => Self::handle("arc.mock.MockGraphics", "graphics:MockGraphics"),
                 "graphics" => Self::handle("arc.Graphics", "graphics:Graphics"),
                 "settings" => Self::handle("arc.Settings", "singleton:Settings"),
                 "bundle" => Self::handle("arc.util.I18NBundle", "singleton:Bundle"),
@@ -1468,6 +1500,7 @@ impl HostRuntime for GameHost<'_> {
             key if key.starts_with("graphics:") => self.set_graphics_field(object, name, value),
             key if key.starts_with("fx:") => self.set_fx_field(object, name, value),
             key if key.starts_with("logic:") => self.set_logic_field(object, name, value),
+            "singleton:NetServer" => self.set_net_server_field(name, value),
             "singleton:Settings" => {
                 self.settings
                     .put(name.to_owned(), Self::setting_value(value)?);
@@ -1568,6 +1601,9 @@ impl HostRuntime for GameHost<'_> {
         name: &str,
         args: &[HostValue],
     ) -> Result<HostValue, HostError> {
+        if let Some(HostReference::Pixmap(image)) = &object.reference {
+            return image.call(self, name, args);
+        }
         if let Some(HostReference::SaveAssets(assets)) = &object.reference {
             return assets.call(object, name, args);
         }
@@ -1586,17 +1622,20 @@ impl HostRuntime for GameHost<'_> {
         if object.class() == "mindustry.game.Gamemode" {
             return self.gamemode_method(object, name, args);
         }
+        if object.class() == "mindustry.net.Packets.KickReason" {
+            return self.kick_reason_method(object, name, args);
+        }
         match object.key() {
+            "atlas:Pixmap" => atlas_event::new_pixmap(args),
+            "atlas:packer" => self.packer_call(name, args),
+            "graphics:Atlas" if name == "getPixmap" => self.packer_call("get", args),
             "singleton:DataAssetType" => save_events::create_asset(name, args),
-            key if key.starts_with("dataassettype:") => save_events::type_method(key, name),
+            key if key.starts_with("dataassettype:") => save_events::type_method(self, key, name),
             "singleton:Net" => self.net_method(name),
+            "singleton:NetServer" => self.net_server_method(name, args),
             key if key.starts_with("connectmods:") => network_events::mods_method(object, name, args),
-            key if key.starts_with("connection:") && name == "isConnected" => {
-                let reference = object.connection()?;
-                Ok(HostValue::Bool(self.net.as_deref().is_some_and(|net| {
-                    net.connections.contains_session(reference)
-                        && net.provider.connection_info(reference.id()).is_some()
-                })))
+            key if key.starts_with("connection:") => {
+                self.connection_method(object.connection()?, name, args)
             }
             key if key.starts_with("connectpacket:") && name == "getPriority" => {
                 use crate::net::Packet;
@@ -1820,8 +1859,10 @@ impl HostRuntime for GameHost<'_> {
                 )),
                 _ => Err(HostError::new(format!("Unknown Trigger method '{name}'"))),
             },
-            key if key.starts_with("player:") && name == "sendMessage" => {
-                self.player_send_message(object.player()?, args)
+            key if key.starts_with("player:") && matches!(name,
+                "kick" | "ip" | "uuid" | "usid" | "sendMessage" | "sendUnformatted"
+            ) => {
+                self.player_network_method(object.player()?, name, args)
             }
             key if key.starts_with("player:") => {
                 let player = self.logic.players.resolve_handle(object.player()?);
@@ -2012,7 +2053,6 @@ pub(super) fn logic_event(event: &LogicEvent) -> HostEvent {
             )),
         },
         LogicEvent::SectorCaptured(event) => GameEvent::sector_captured(event),
-        LogicEvent::UnitDestroyed { unit, .. } => unit_event("UnitDestroyEvent", unit),
         LogicEvent::UnitSpawn { unit } => unit_event("UnitSpawnEvent", unit),
     }
 }
@@ -2052,13 +2092,31 @@ pub(crate) fn dispatch_events(
 ) -> JsResult<()> {
     for event in events {
         let callbacks = hub.callbacks_for(&event);
-        let payload = into_js(event.payload, context)?;
-        for callback in callbacks {
-            call_global(
-                context,
-                "__dispatchHostEvent",
-                &[JsValue::from(callback as f64), payload.clone()],
-            )?;
+        dispatch_callbacks(context, event, callbacks)?;
+    }
+    Ok(())
+}
+
+fn dispatch_callbacks(
+    context: &mut Context,
+    event: HostEvent,
+    callbacks: Vec<HostCallback>,
+) -> JsResult<()> {
+    let mut payload: Option<JsValue> = None;
+    for callback in callbacks {
+        match callback {
+            HostCallback::Script(id) => {
+                let value = match &payload {
+                    Some(value) => value.clone(),
+                    None => payload.insert(into_js(event.payload.clone(), context)?).clone(),
+                };
+                call_global(
+                    context,
+                    "__dispatchHostEvent",
+                    &[JsValue::from(id as f64), value],
+                )?;
+            }
+            HostCallback::AssetOverrides(overrides) => overrides.apply(&event.payload)?,
         }
     }
     Ok(())

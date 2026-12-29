@@ -8,7 +8,7 @@ use crate::{
     core::World,
     entities::{CombatWorld, unit_world::UnitWorld},
     game::{
-        Rules,
+        GameState,
         fog_control::{FogControl, FogEvent},
     },
     world::meta::BlockFlag,
@@ -57,8 +57,13 @@ impl FogRenderer {
         Self::default()
     }
     pub fn world_loaded(&mut self) {
-        self.last_team = None;
+        self.invalidate_texture();
         self.events.clear();
+    }
+
+    /// Recopy exploration from FogControl without discarding queued events.
+    pub fn invalidate_texture(&mut self) {
+        self.last_team = None;
     }
     pub fn handle_event(&mut self, event: FogEvent) {
         self.events.push(event);
@@ -69,10 +74,11 @@ impl FogRenderer {
         units: &UnitWorld,
         combat: &CombatWorld,
         fog: &FogControl,
-        rules: &Rules,
+        state: &mut GameState,
         team: TeamId,
     ) -> Option<FogFrame> {
         let discovered = fog.get_discovered(team)?;
+        let rules = &state.rules;
         let resized = self.width != world.width() || self.height != world.height();
         self.width = world.width();
         self.height = world.height();
@@ -103,15 +109,16 @@ impl FogRenderer {
                 world.fog_radius(id, combat, rules) * 8.0,
             );
         }
-        for unit in units.units.values() {
-            if unit.team == team {
-                poly(
-                    &mut dynamic,
-                    unit.x,
-                    unit.y,
-                    units.unit_types[&unit.type_id].fog_radius * 8.0,
-                );
-            }
+        // Draw from the same TeamData snapshot as FogControl. A removed
+        // unit or a reused network ID does not replace a retained UnitRef.
+        for reference in &state.teams.get_mut(team).units {
+            let unit = units.resolve_ref(world, reference, None);
+            poly(
+                &mut dynamic,
+                unit.x,
+                unit.y,
+                units.unit_type(unit.type_id).fog_radius * 8.0,
+            );
         }
         if rules.static_fog && (resized || !self.events.is_empty()) {
             let draw = static_update.get_or_insert_with(DrawList::new);
@@ -134,14 +141,6 @@ impl FogRenderer {
             }
             self.events.clear();
         }
-        let dynamic_color = Color {
-            a: if rules.dynamic_color.a.is_nan() {
-                0.5
-            } else {
-                rules.dynamic_color.a.max(0.5)
-            },
-            ..rules.dynamic_color
-        };
         Some(FogFrame {
             width: self.width,
             height: self.height,
@@ -149,7 +148,7 @@ impl FogRenderer {
             static_update,
             clear_static,
             scissor: [1, 1, self.width - 2, self.height - 2],
-            dynamic_color,
+            dynamic_color: dynamic_tint(rules.dynamic_color),
             static_color: Color {
                 a: 1.0,
                 ..rules.static_color
@@ -158,6 +157,16 @@ impl FogRenderer {
         })
     }
 }
+/// FogRenderer and MinimapRenderer both set Draw.color(color, alpha).
+pub(super) fn dynamic_tint(mut color: Color) -> Color {
+    color.a = if color.a.is_nan() {
+        0.5
+    } else {
+        Mathf::clamp(color.a.max(0.5))
+    };
+    color
+}
+
 fn poly(draw: &mut DrawList, x: f32, y: f32, radius: f32) {
     draw.push(Primitive::Polygon(
         (0..20)

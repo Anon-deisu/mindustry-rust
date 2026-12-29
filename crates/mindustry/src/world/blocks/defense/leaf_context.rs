@@ -171,7 +171,6 @@ impl TargetDummyContext for LeafRuntimeContext<'_, '_, '_, '_> {
             self.core.world,
             reference,
             boosting,
-            false,
             self.delta,
         );
     }

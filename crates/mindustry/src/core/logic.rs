@@ -16,10 +16,10 @@ use super::{
     runtime_context::{RuntimeServices, UnitFrameContext},
 };
 use crate::{
-    ContentId, EntityId, TeamId,
+    EntityId, TeamId,
     ai::{
         UnitWaveSpawnHost, WaveFrame, WaveSpawnEvent, WaveSpawnHost, WaveSpawner, WorldPathAdapter,
-        WorldPathfinder, pathfinder::MAX_UPDATE,
+        WorldPathfinder,
     },
     asyncs::{PhysicsProcess, UnitPhysicsContext},
     content::StatusEffects,
@@ -58,11 +58,6 @@ pub enum LogicEvent {
         winner: TeamId,
     },
     SectorCaptured(crate::game::event_type::SectorCaptureEvent),
-    UnitDestroyed {
-        unit: UnitRef,
-        team: TeamId,
-        type_id: ContentId,
-    },
     UnitSpawn {
         unit: UnitRef,
     },
@@ -219,7 +214,7 @@ impl Logic {
             services.headless,
             scripts.event_hub(),
             &mut consumed,
-        );
+        ).with_net_server(services.net_server);
         let result = scripts.pump_events(&mut host);
         self.events.drain(..consumed);
         result.map_err(io::Error::other)
@@ -607,6 +602,7 @@ impl Logic {
         reset_event(self).map_err(LogicResetError::ResetEvent)?;
         self.world.resize(0, 0);
         self.world.events.clear();
+        self.world.pending_ambient.clear();
         self.spawner = WaveSpawner::new();
         self.fog.stop();
         self.fog_render_events.clear();
@@ -1044,6 +1040,14 @@ impl Logic {
             .collect();
     }
 
+    /// Control.update advances the same Time.run queue in the client menu,
+    /// after sound.update. Logic.update only advances it during a game.
+    pub fn update_menu_time(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
+        self.time.update();
+        self.world.time = self.time.time;
+        self.run_time_tasks(self.time.delta, services)
+    }
+
     fn run_time_tasks(&mut self, delta: f32, services: &mut RuntimeServices<'_>) -> io::Result<()> {
         use crate::entities::simulation_timers::SimulationTask;
         let queue = self.world.timers.clone();
@@ -1073,6 +1077,7 @@ impl Logic {
                 }
                 SimulationTask::Wave(task) => frame.spawner.execute_task(task),
                 SimulationTask::WaveVisual(task) => task.execute(&self.world, &mut frame),
+                SimulationTask::PathfinderExpire(task) => task.run(&mut self.units.ai.control_pathfinder),
                 SimulationTask::WaveMusic(task) => task.run(frame.state),
                 SimulationTask::ShockwaveDust(task) => task.run(&mut self.world, &mut frame),
                 SimulationTask::UnitSpirit(task) => {
@@ -1209,6 +1214,12 @@ impl Logic {
         use crate::entities::application_tasks::ApplicationTask;
         match task {
             ApplicationTask::Runnable(runnable) => runnable(),
+            ApplicationTask::PathDebug(task) => {
+                self.with_frame(services, |world, units, _, frame| {
+                    task.run(world, units, frame);
+                    Ok(())
+                })?;
+            }
             ApplicationTask::VoteTimeout(vote) => {
                 services.net_server.vote_timeout(services.net, self, &vote)?;
             }
@@ -1291,6 +1302,22 @@ impl Logic {
             &mut UnitFrameContext<'_, '_>,
         ) -> io::Result<T>,
     ) -> io::Result<T> {
+        self.with_weather_frame(services, |world, units, combat, _, frame| {
+            run(world, units, combat, frame)
+        })
+    }
+
+    pub(crate) fn with_weather_frame<T>(
+        &mut self,
+        services: &mut RuntimeServices<'_>,
+        run: impl FnOnce(
+            &mut World,
+            &mut UnitWorld,
+            &mut CombatWorld,
+            &WeatherWorld,
+            &mut UnitFrameContext<'_, '_>,
+        ) -> io::Result<T>,
+    ) -> io::Result<T> {
         let mut frame = UnitFrameContext {
             state: &mut self.state,
             paths: &mut self.pathfinder,
@@ -1301,7 +1328,7 @@ impl Logic {
             unit_physics: &mut self.physics,
             services,
         };
-        run(&mut self.world, &mut self.units, &mut self.combat, &mut frame)
+        run(&mut self.world, &mut self.units, &mut self.combat, &self.weather, &mut frame)
     }
 
     fn update_pooling(&mut self) {
@@ -1526,42 +1553,13 @@ impl Logic {
         Ok(())
     }
 
-    fn dispatch_unit_events(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
-        use crate::entities::comp::unit_comp::UnitEvent;
-        enum Pending {
-            Destroyed(UnitRef, TeamId, ContentId),
-            Trigger(Trigger),
-        }
-        let mut pending = Vec::new();
-        self.units.events.retain(|event| {
-            match event {
-                UnitEvent::StatisticsDestroyed { unit, team, type_id } => {
-                    pending.push(Pending::Destroyed(unit.clone(), *team, *type_id));
-                }
-                UnitEvent::Trigger(trigger) => pending.push(Pending::Trigger(*trigger)),
-                _ => return true,
-            }
-            false
-        });
-        for event in pending {
-            match event {
-                Pending::Trigger(trigger) => self.fire_logic_trigger(trigger, services)?,
-                Pending::Destroyed(unit, team, type_id) => {
-                    self.queue_script_event(LogicEvent::UnitDestroyed { unit, team, type_id });
-                }
-            }
-        }
-        if !self.world.script_events.is_empty() || !self.events.is_empty() {
-            self.flush_script_events(services)?;
-        }
-        Ok(())
-    }
-
     fn dispatch_environment_triggers(&mut self, services: &mut RuntimeServices<'_>) -> io::Result<()> {
         if !self.spawner.events.is_empty() {
             self.dispatch_wave_events(services)?;
         }
-        self.dispatch_unit_events(services)?;
+        if !self.world.script_events.is_empty() || !self.events.is_empty() {
+            self.flush_script_events(services)?;
+        }
         let mut triggers = Vec::new();
         self.world.fires.events.retain(|event| match event {
             crate::entities::FireEvent::Created => {
@@ -1621,7 +1619,7 @@ impl Logic {
             count_payloads(&mut self.state.teams, &unit.payloads, type_count);
         }
         for player in self.players.iter_group() {
-            self.state.teams.record_player(player.team, player.id);
+            self.state.teams.record_player(player.team, player.reference.clone());
         }
         self.state.teams.finish_stats_update(&self.state.rules);
         self.units
@@ -1629,7 +1627,9 @@ impl Logic {
     }
 
     fn refresh_pathfinder(&mut self) {
-        self.pathfinder.pathfinder.update(Some(MAX_UPDATE));
+        if !self.network_client && self.state.is_playing() {
+            self.pathfinder.pathfinder.run_if_due();
+        }
     }
 
     fn finish_building_consumption(

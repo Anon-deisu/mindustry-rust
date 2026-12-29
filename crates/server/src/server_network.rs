@@ -35,6 +35,7 @@ struct ChatContext<'a> {
 impl ChatContext<'_> {
     fn fire_chat(
         &mut self,
+        server: &mut mindustry::core::net_server::NetServer,
         net: &mut Net,
         logic: &mut Logic,
         player: &EntityHandle,
@@ -48,6 +49,7 @@ impl ChatContext<'_> {
         mindustry::core::net_server::dispatch_player_chat_script(
             logic,
             net,
+            server,
             settings,
             self.scripts,
             self.registry,
@@ -55,6 +57,7 @@ impl ChatContext<'_> {
             None,
             &event,
         )?;
+        server.fire_java_player_chat(net, logic, &event.player, &event.message)?;
         self.events.fire(
             &mut SimulationEventContext {
                 control: None,
@@ -67,6 +70,7 @@ impl ChatContext<'_> {
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,
+                fog_renderer: None,
                 players: &mut logic.players,
                 local_player_id: None,
                 planets: &mut self.planets.all,
@@ -88,9 +92,7 @@ impl ChatContext<'_> {
 
 impl ServerRuntime {
     pub fn receive_chat(&mut self, connection: i32, message: Option<&str>) -> io::Result<()> {
-        let player = self.network.connections.get(&connection).unwrap()
-            .player
-            .expect("Server RPC caller has a canonical Player");
+        let player = self.rpc_player(connection);
         let entity_mapping = BTreeMap::new();
         let mut context = ChatContext {
             registry: &self.content,
@@ -112,8 +114,8 @@ impl ServerRuntime {
             message,
             &mut self.settings,
             &mut context,
-            |net, logic, player, message, settings, context| {
-                context.fire_chat(net, logic, player, message, settings)
+            |server, net, logic, player, message, settings, context| {
+                context.fire_chat(server, net, logic, player, message, settings)
             },
             |server, net, logic, player, message, settings, context| {
                 if message.starts_with(&server.client_commands.commands.prefix)
@@ -121,7 +123,7 @@ impl ServerRuntime {
                 {
                     log::info!(
                         "<&fi&lk{}: &lw{message}&fr>",
-                        logic.players.player(player).plain_name()
+                        logic.players.resolve_handle(player).plain_name()
                     );
                 }
                 let ChatContext {
@@ -166,7 +168,7 @@ impl ServerRuntime {
                     headless_local_message,
                 )
             },
-            |_, _, _, _, _| {
+            |_, _, _, _, _, _| {
                 unreachable!("NetServer.headless does not execute the graphical local chat body")
             },
         )?;

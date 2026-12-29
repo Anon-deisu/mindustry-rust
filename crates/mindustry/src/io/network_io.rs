@@ -7,7 +7,6 @@
 //! replacement World is constructed to adapt the network stream to the save API.
 
 use super::{
-    building_save,
     data::{Reads, Writes},
     data_patches,
     entity_save::EntityWriter,
@@ -23,12 +22,9 @@ use crate::{
     EntityId, TeamId,
     arc::math::geom::Geometry,
     content::{ContentRegistry, Planets, SectorPresets},
-    core::{
-        Logic,
-        runtime_context::{RuntimeServices, UnitFrameContext},
-    },
+    core::{Logic, runtime_context::RuntimeServices},
     ctype::{ContentKey, ContentType, ContentValue},
-    entities::{Unit, UnitCombatAccess},
+    entities::{Unit, entity_pool::EntityHandle},
     game::MapMarkers,
     maps::Map,
     modding::{
@@ -109,7 +105,7 @@ pub struct NetworkReadContext<'a> {
 /// Writes the body consumed by the stock NetworkIO.loadWorld, in source order.
 pub fn write_world(
     logic: &mut Logic,
-    player_id: EntityId,
+    player: EntityHandle,
     output: &mut dyn Write,
     context: &mut NetworkWriteContext<'_>,
 ) -> io::Result<()> {
@@ -164,7 +160,7 @@ pub fn write_world(
         output.write_i64(random.seed1)?;
     }
 
-    let player = logic.players.player(player_id);
+    let player = logic.players.resolve_handle(&player);
     output.write_i32(player.id)?;
     player_serialization::write_player(
         player,
@@ -183,7 +179,7 @@ pub fn write_world(
         registry: context.registry,
         fog: logic.state.rules.fog,
     };
-    save_version::write_map(&mut output, &building_save::capture_map(&writer)?)?;
+    save_version::write_map(&mut output, &writer)?;
 
     let filter = |logic: &Logic, unit: &Unit| !unit_in_fog_to(logic, unit, player_team);
     let unit_filter = if logic.state.rules.fog {
@@ -282,41 +278,25 @@ pub fn read_world(
     // It is created after Player.read and is dropped on both success and error.
     let mut header = save_version::read_content_header(&mut input)?;
     header.install_mapper(context.registry);
-    let stored = save_version::read_map(&mut input)?;
-    let was_generating = logic.world.is_generating();
-    let mut read_buildings = Vec::new();
+    let mut map = MapReadState::default();
+    let mut ended = false;
     let registry = &*context.registry;
     let mut install = |logic: &mut Logic, services: &mut RuntimeServices<'_>| {
-        let time = logic.time.time;
-        let mut access = UnitCombatAccess::new(&mut logic.units);
-        let mut frame = UnitFrameContext {
-            state: &mut logic.state,
-            paths: &mut logic.pathfinder,
-            fog: &mut logic.fog,
-            players: &mut logic.players,
-            effects: &mut logic.effects,
-            spawner: &mut logic.spawner,
-            unit_physics: &mut logic.physics,
-            services,
-        };
-        map_io::install_stored_map(
-            &mut logic.world,
-            registry,
-            &header,
-            &stored,
+        let result = map.read(
+            &mut input,
             13,
-            None,
-            true,
-            Some(MapReadState {
-                header: &header,
-                tile_kind: crate::world::tile::TileKind::Normal,
-                time,
-                read_buildings: &mut read_buildings,
-            }),
-            &mut logic.combat,
-            &mut access,
-            &mut frame,
-        )
+            &header,
+            crate::world::tile::TileKind::Normal,
+            logic,
+            registry,
+            services,
+        );
+        // SaveVersion.readMap runs context.end in its finally block.
+        if map.opened_load {
+            map_io::end_world_map(logic, services)?;
+            ended = true;
+        }
+        result
     };
     let map_result = match context.asset_runtime.as_mut() {
         Some(runtime) => runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
@@ -338,13 +318,7 @@ pub fn read_world(
             &mut install,
         ),
     };
-    // Do not dispatch world-load callbacks until map installation succeeds.
-    // NetworkIO.loadWorld aborts on a malformed map before firing
-    // WorldLoadEvent; firing it first leaves listeners observing a partially
-    // installed world when the map stream later fails.
-    map_result?;
-    if !was_generating {
-        logic.on_world_load();
+    if ended {
         match context.asset_runtime.as_mut() {
             Some(runtime) => {
                 runtime.with_map_resources(&mut |regions, minimap, announcement_text| {
@@ -366,6 +340,7 @@ pub fn read_world(
             )?,
         }
     }
+    map_result?;
     let mut install_entities = |logic: &mut Logic, services: &mut RuntimeServices<'_>| {
         save_legacy::read_entities(
             &mut input,
@@ -373,7 +348,7 @@ pub fn read_world(
             logic,
             registry,
             &header,
-            &read_buildings,
+            &map.read_buildings,
             services,
         )
     };

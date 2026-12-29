@@ -79,18 +79,10 @@ impl AiRuntime {
         state: &GameState,
         paths: &WorldPathfinder,
     ) {
-        if !units.network_client {
-            self.control_pathfinder.update_world(
-                world,
-                units,
-                state,
-                &paths.pathfinder.tiles,
-                simulation_time_ms(state.tick),
-                Some(Duration::from_millis(12)),
-            );
-        }
+        self.control_pathfinder
+            .run_if_due(world, units, state, &paths.pathfinder.tiles);
         self.groups.retain(|group| {
-            !group.borrow_mut().poll_formation(|reference, from, to| {
+            let complete = group.borrow_mut().poll_formation(world, |reference, from, to| {
                 let unit = units.resolve_ref(world, reference, None);
                 let grid = ControlPathGrid::for_unit(
                     world,
@@ -103,7 +95,14 @@ impl AiRuntime {
                     (World::to_tile(from.x), World::to_tile(from.y)),
                     (World::to_tile(to.x), World::to_tile(to.y)),
                 )
-            })
+            });
+            if complete && ControlPathfinder::show_debug() {
+                crate::ai::control_pathfinder::PathDebugTask::Formation(
+                    group.clone(),
+                    group.borrow().destination,
+                ).post(world);
+            }
+            !complete
         });
     }
     fn create_state(
@@ -261,7 +260,7 @@ impl AiRuntime {
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         delta: f32,
     ) -> std::io::Result<AiUpdate> {
-        if !unit.is_valid() || unit.parent_segment.is_some() {
+        if unit.dead || unit.parent_segment.is_some() {
             return Ok(AiUpdate::Active);
         }
         if matches!(unit.controller, UnitControllerKind::Uninitialized) {
@@ -283,6 +282,7 @@ impl AiRuntime {
         if matches!(
             owned_controller,
             ControllerState::Command(_)
+                | ControllerState::Boost(_)
                 | ControllerState::Builder(_)
                 | ControllerState::Miner(_)
                 | ControllerState::Missile(_)
@@ -299,6 +299,7 @@ impl AiRuntime {
             };
             let result = match &mut owned_controller {
                 ControllerState::Command(command) => command.update(unit, definition, &mut host),
+                ControllerState::Boost(boost) => boost.update_unit(unit, &mut host),
                 ControllerState::Missile(missile) => missile.update(unit, definition, &mut host),
                 ControllerState::Builder(builder) => host
                     .update_builder(builder, unit, definition, None)
@@ -415,10 +416,6 @@ impl AiRuntime {
                 flying.update_movement(unit, definition, &view!());
                 None
             }
-            ControllerState::Boost(boost) => {
-                boost.update_unit(unit, definition, &view!());
-                None
-            }
             ControllerState::Hug(hug) => {
                 hug.base.update_visuals(unit, definition, &view!());
                 hug.base.update_targeting(unit, definition, &view!());
@@ -448,6 +445,7 @@ impl AiRuntime {
                 None
             }
             ControllerState::Command(_)
+            | ControllerState::Boost(_)
             | ControllerState::Builder(_)
             | ControllerState::Missile(_)
             | ControllerState::Miner(_) => {

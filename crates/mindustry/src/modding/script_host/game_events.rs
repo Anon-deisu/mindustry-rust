@@ -142,6 +142,7 @@ pub fn register_simulation_events(events: &SimulationEventBus, hub: HostEventHub
     on!(BulletCreateEvent, |ctx, e| {
         "bullet" => e.bullet.as_ref().map_or(HostValue::Null, EventObject::bullet),
     });
+    on!(UnitDestroyEvent, |ctx, e| {"unit" => GameHost::unit_value(&e.unit)});
     on!(UnitDrownEvent, |ctx, e| {"unit" => GameHost::unit_value(&e.unit)});
     on!(UnitUnloadEvent, |ctx, e| {"unit" => GameHost::unit_value(&e.unit)});
     on!(UnitControlEvent, |ctx, e| {
@@ -242,7 +243,6 @@ fn register_triggers(events: &SimulationEventBus, hub: HostEventHub) {
                 | Trigger::AfterGameUpdate
                 | Trigger::FireCreate
                 | Trigger::FireExtinguish
-                | Trigger::UnitCommandBoost
                 | Trigger::SocketConfigChanged
                 | Trigger::Draw
                 | Trigger::DrawOver

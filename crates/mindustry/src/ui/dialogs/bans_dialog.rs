@@ -1,14 +1,14 @@
 // Source: core/src/mindustry/ui/dialogs/BansDialog.java
-use super::admins_dialog::{AdministrationCommand, AdminsDialog};
+use super::admins_dialog::AdminsDialog;
 use crate::{
     graphics::draw::DrawList,
     net::administration::Administration,
-    ui::{Bundle, Styles, UiInput},
+    ui::{Bundle, Styles, UiInput, menus::Menus},
 };
 
 pub struct BansDialog {
     pub shown: bool,
-    list: AdminsDialog,
+    pub(super) list: AdminsDialog,
 }
 impl Default for BansDialog {
     fn default() -> Self {
@@ -34,10 +34,9 @@ impl BansDialog {
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.list.resize(width, height, scale);
     }
-    pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<AdministrationCommand> {
-        let commands = self.list.input(event, bundle);
+    pub fn input(&mut self, event: UiInput, bundle: &Bundle, menus: &mut Menus) {
+        self.list.input(event, bundle, menus);
         self.shown = self.list.shown;
-        commands
     }
     pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
         self.list.draw(list, bundle, styles);

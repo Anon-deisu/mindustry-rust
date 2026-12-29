@@ -95,9 +95,7 @@ impl FileMapGenerator {
         runtime.is_map = true;
         runtime.finish_map_load = false;
         runtime.logic.world.set_generating(false);
-        runtime.load_with_filter(&map.file, &mut |_, logic, registry, hooks, resources| {
-            apply_filters(map, logic, registry, hooks, resources)
-        })?;
+        runtime.load_with_filter(map, apply_filters)?;
         let logic = &mut *runtime.logic;
         logic.world.set_generating(true);
         if sector.is_some() {

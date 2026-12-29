@@ -503,18 +503,35 @@ impl Payload {
         }
         Ok(None)
     }
-    pub fn dump(
-        self,
+    /// Resolve the actual parent field without taking it. UnitUnloadEvent and
+    /// the spawn serializer must still see its unit through both object paths.
+    pub(crate) fn dump(
         world: &mut crate::core::World,
         units: &mut crate::entities::unit_world::UnitWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    ) -> std::io::Result<Result<(), Self>> {
-        match self {
-            Self::Unit(payload) => units
-                .dump_unit_payload(world, frame, payload)
-                .map(|result| result.map_err(Self::Unit)),
-            Self::Build(payload) => Ok(Err(Self::Build(payload))),
+        receiver: &crate::world::BuildingRef,
+        detached: Option<&mut crate::entities::Unit>,
+    ) -> std::io::Result<bool> {
+        use crate::world::building_ref::{find_in_unit, with_detached_payload_registered};
+        let state = super::update::payload_state(world, units, receiver, detached.as_deref());
+        let Self::Unit(payload) = state.payload().unwrap() else {
+            return Ok(false);
+        };
+        if !units.check_unit_payload_dump(world, frame.state, payload, detached.as_deref()) {
+            return Ok(false);
         }
+        if frame.services.net.client() {
+            return Ok(true);
+        }
+        let reference = payload.unit.unit_ref();
+        if detached.as_deref().is_some_and(|unit| find_in_unit(unit, receiver).is_some()) {
+            with_detached_payload_registered(world, detached, receiver, |world| {
+                units.add_dumped_unit(world, frame, &reference, None)
+            })?;
+        } else {
+            units.add_dumped_unit(world, frame, &reference, detached)?;
+        }
+        Ok(true)
     }
     pub const PAYLOAD_UNIT: u8 = 0;
     pub const PAYLOAD_BLOCK: u8 = 1;

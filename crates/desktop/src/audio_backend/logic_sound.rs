@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/logic/LStatements.java (PlaySoundStatement)
-use super::{MapAudioSource, NativeMixer, SoundAssetData, SoundBackend, SoundId};
+use super::{AudioBus, MapAudioSource, NativeMixer, SoundAssetData, SoundBackend, SoundId};
 use mindustry::ui::logic::l_canvas::SoundChoice;
 
 impl NativeMixer {
@@ -33,7 +33,7 @@ impl NativeMixer {
         if sound != button {
             self.stop_logic_sound(button);
         }
-        self.play_sound_on_bus(sound, self.sfx_volume, 1.0, 0.0, false, true, true);
+        self.play_sound_on_bus(sound, 1.0, 1.0, 0.0, false, true, Some(AudioBus::Ui));
         sound
     }
 

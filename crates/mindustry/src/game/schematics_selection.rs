@@ -5,13 +5,9 @@ use crate::{
     core::World,
     entities::units::build_plan::{BuildPlan, BuildPlanRef},
     input::placement::Placement,
-    io::type_io::Object,
     world::{Block, BlockStore, Building, build::BuildEnvironment},
 };
-use std::{
-    collections::{HashMap, HashSet},
-    rc::Rc,
-};
+use std::collections::HashSet;
 
 impl Schematics {
     pub fn create(
@@ -61,7 +57,7 @@ impl Schematics {
             }
         }
         if !found {
-            return Ok(Schematic::new(Vec::new(), HashMap::new(), 1, 1));
+            return Ok(Schematic::new(Vec::new(), Default::default(), 1, 1));
         }
         let mut tiles = Vec::new();
         let mut counted = HashSet::new();
@@ -86,14 +82,10 @@ impl Schematics {
                     continue;
                 }
                 let config = match world.construction.states.get(&building.id) {
-                    Some(construct) => construct
-                        .last_config
-                        .as_deref()
-                        .cloned()
-                        .unwrap_or(Object::Null),
-                    None => world.building_configuration(building.id)?,
+                    Some(construct) => construct.last_config.clone(),
+                    None => Stile::config_ref(world.building_configuration(building.id)?),
                 };
-                tiles.push(Stile::new(
+                tiles.push(Stile::with_config(
                     block.reference(),
                     building.tile_x() - min_x,
                     building.tile_y() - min_y,
@@ -105,7 +97,7 @@ impl Schematics {
         }
         Ok(Schematic::new(
             tiles,
-            HashMap::new(),
+            Default::default(),
             max_x - min_x + 1,
             max_y - min_y + 1,
         ))
@@ -138,11 +130,7 @@ impl Schematics {
                     tile.y as i32 + y - schematic.height / 2,
                     tile.rotation as i32,
                     blocks.resolve(&tile.block),
-                    if matches!(tile.config, Object::Null) {
-                        None
-                    } else {
-                        Some(Rc::new(tile.config.clone()))
-                    },
+                    tile.config.clone(),
                 )
             })
             .collect();

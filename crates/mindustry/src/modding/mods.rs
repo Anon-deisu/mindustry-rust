@@ -442,7 +442,6 @@ pub struct Mods {
     pub(super) java: super::java_mod::JavaMods,
     pub bundles: HashMap<String, Vec<PathBuf>>,
     research: Vec<super::content_research::PendingResearch>,
-    pending_initialization: Vec<(ContentLoadRun, super::data_patcher::PatchTarget)>,
     // A name identifies the currently installed LoadedMod in this owner. Reinstall
     // removes the previous entry before appending the replacement, preserving the
     // original newImports order rather than the separately sorted mods list.
@@ -463,7 +462,6 @@ impl Mods {
             java: super::java_mod::JavaMods::new(),
             bundles: HashMap::new(),
             research: Vec::new(),
-            pending_initialization: Vec::new(),
             new_imports: Vec::new(),
             requires_reload: false,
             skip_mod_code: false,
@@ -797,11 +795,12 @@ impl Mods {
             .main
             .clone()
             .unwrap_or_else(|| format!("{}.{}Mod", camel.to_lowercase(), camel));
-        let java_entrypoint = (meta.java
-            || root
-                .join(format!("{}.class", main.replace('.', "/")))
-                .is_file())
-        .then_some(main);
+        let main_file = if cfg!(target_os = "android") {
+            root.join("classes.dex")
+        } else {
+            root.join(format!("{}.class", main.replace('.', "/")))
+        };
+        let java_entrypoint = (meta.java || main_file.is_file()).then_some(main);
         if let Some(version) = &mut meta.version
             && let Some(line) = version.find('\n')
         {
@@ -848,7 +847,6 @@ impl Mods {
         self.mods.clear();
         self.new_imports.clear();
         self.research.clear();
-        self.pending_initialization.clear();
         let mut metas = Vec::new();
         let mut by_name = HashMap::new();
         for file in candidates {
@@ -1150,6 +1148,9 @@ impl Mods {
                 });
             match result {
                 Ok(content) => {
+                    if let super::data_patcher::PatchTarget::Block(reference) = &content.target {
+                        world.logistics.pending_content_initialization.push(reference.clone());
+                    }
                     report.warnings.extend(
                         content
                             .warnings
@@ -1167,7 +1168,6 @@ impl Mods {
                 }
             }
         }
-        let mut initialized = Vec::new();
         for (run, mut content) in pending {
             let research = content
                 .fields
@@ -1205,7 +1205,6 @@ impl Mods {
                                 value,
                             });
                     }
-                    initialized.push((run, content));
                 }
                 Err(message) => {
                     let error_text = format!("{}: {message}", run.file.display());
@@ -1276,17 +1275,6 @@ impl Mods {
                 }
             }
         }
-        for (run, content) in initialized {
-            if let Some(entry) = self
-                .pending_initialization
-                .iter_mut()
-                .find(|entry| entry.1 == content.target)
-            {
-                entry.0 = run;
-            } else {
-                self.pending_initialization.push((run, content.target));
-            }
-        }
         // Content is loaded before live buildings exist. Their fixed-size
         // modules and the consumer filters must see the final item/liquid set.
         world.item_count = world.items.len();
@@ -1298,25 +1286,6 @@ impl Mods {
             .load_after_mods(registry, &world.items)
             .map_err(io::Error::other)?;
         self.fire_java_load_event("ModContentLoadEvent")?;
-        let mut pending_blocks = self.pending_block_ids();
-        pending_blocks.extend(
-            world
-                .logistics
-                .pending_content_initialization
-                .iter()
-                .map(|reference| reference.object_id()),
-        );
-        world.blocks.for_each_active_mut(|block| {
-            if !pending_blocks.contains(&block.object_id()) {
-                super::data_patcher::check_content_array_capacity(
-                    block,
-                    &world.logistics,
-                    &world.payloads,
-                    world.item_count,
-                    world.liquid_count,
-                );
-            }
-        });
         world
             .processors
             .register_blocks(&world.blocks, registry, units.as_deref());
@@ -1324,15 +1293,6 @@ impl Mods {
             .reconcile_definitions(registry.weather_definitions())
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         Ok(report)
-    }
-    fn pending_block_ids(&self) -> HashSet<u64> {
-        self.pending_initialization
-            .iter()
-            .filter_map(|(_, target)| match target {
-                super::data_patcher::PatchTarget::Block(reference) => Some(reference.object_id()),
-                super::data_patcher::PatchTarget::Other(_) => None,
-            })
-            .collect()
     }
 
     /// The original init pass is separate from ContentLoader's global postInit pass.
@@ -1343,38 +1303,31 @@ impl Mods {
         registry: &mut crate::content::ContentRegistry,
         combat: Option<&CombatWorld>,
     ) -> io::Result<ModLoadReport> {
-        let mut pending_blocks = self.pending_block_ids();
-        let mut pending: Vec<_> = std::mem::take(&mut self.pending_initialization)
-            .into_iter()
-            .map(|(run, target)| (Some(run), target))
-            .collect();
+        use super::data_patcher::PatchTarget;
+        let mut pending = Vec::new();
         // A no-type override edits the same built-in object. Run Block.init once
         // per object after all declarations and deferred field assignments.
+        let mut pending_blocks = HashSet::new();
         for reference in std::mem::take(&mut world.logistics.pending_content_initialization) {
             if pending_blocks.insert(reference.object_id()) {
-                pending.push((None, super::data_patcher::PatchTarget::Block(reference)));
+                pending.push(PatchTarget::Block(reference));
             }
         }
         // Include untouched definitions in the same ID-ordered pass. An earlier
         // status's init block can populate the opposite/affinity sets of a
         // later JSON override before its own init block runs.
-        let scheduled: HashSet<_> = pending.iter().map(|(_, target)| target.key()).collect();
         let liquids = world.liquids.iter().map(|liquid| liquid.key());
         let statuses = units
             .as_deref()
             .into_iter()
             .flat_map(|units| units.status_effects.iter().map(|status| status.key()));
-        for key in liquids.chain(statuses) {
-            if !scheduled.contains(&key) {
-                pending.push((None, super::data_patcher::PatchTarget::Other(key)));
-            }
-        }
-        pending.sort_by_key(|(_, target)| {
+        pending.extend(liquids.chain(statuses).map(PatchTarget::Other));
+        pending.sort_by_key(|target| {
             let key = target.key();
             (key.content_type as u8, key.id)
         });
         let mut report = ModLoadReport::default();
-        for (run, target) in pending {
+        for target in pending {
             if let Err(message) = super::content_parser::initialize_init(
                 world,
                 units.as_deref_mut(),
@@ -1382,15 +1335,12 @@ impl Mods {
                 registry,
                 combat,
             ) {
-                if let Some(run) = run {
-                    self.content_error(&run, Some(target.key()), message.clone());
-                    report.failures.push(ModLoadFailure {
-                        file: run.file,
-                        message,
-                    });
-                } else {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, message));
-                }
+                let content = super::content_parser::unlockable_mut(
+                    world,
+                    units.as_deref_mut(),
+                    &target,
+                ).map_err(io::Error::other)?;
+                self.handle_content_error(content, message, &mut report)?;
             }
         }
         // BuildTurret.init registers its internal UnitType after declaration.
@@ -1401,16 +1351,58 @@ impl Mods {
         }
         world.unit_stances.init_all();
         world.processors.registry = registry.clone();
-        // Built-in content currently constructs its consumer views earlier.
-        // Reapply those existing consumers at the final-content init boundary:
-        // merely resizing false entries misses mod flammable/coolant items.
-        world.blocks.for_each_active_mut(|block| {
-            if !pending_blocks.contains(&block.object_id()) {
-                block.apply_consumers(&world.items, &world.liquids);
-            }
-        });
         Ok(report)
     }
+
+    /// ContentLoader.initialize applies the same mod ownership rule to
+    /// Content.init and Content.load. Vanilla failures stop the load.
+    fn handle_content_error(
+        &mut self,
+        content: &mut crate::ctype::Content,
+        message: String,
+        report: &mut ModLoadReport,
+    ) -> io::Result<()> {
+        let Some(crate::ctype::ModOrigin::Mod { name, .. }) = &content.minfo.origin else {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, message));
+        };
+        if content.has_errored() {
+            return Ok(());
+        }
+        let run = ContentLoadRun {
+            mod_name: name.clone(),
+            content_type: content.content_type,
+            file: content.minfo.source_file.clone().unwrap(),
+        };
+        content.minfo.error = Some(format!("{}: {message}", run.file.display()));
+        content.minfo.base_error = Some(message.clone());
+        self.content_error(&run, Some(content.key()), message.clone());
+        report.failures.push(ModLoadFailure { file: run.file, message });
+        Ok(())
+    }
+
+    pub fn load_block_drawers(
+        &mut self,
+        world: &mut crate::core::World,
+        regions: &dyn crate::graphics::draw::RegionSource,
+        ui_scale: f32,
+    ) -> io::Result<ModLoadReport> {
+        use crate::world::block::GeneratedIcons;
+        let mut report = ModLoadReport::default();
+        for reference in world.blocks.snapshot_membership() {
+            let icons = world.resolve_block_mut(&reference).generated_icons.get_mut();
+            if let Some(GeneratedIcons::Declared(names)) = icons {
+                let resolved = names.iter().map(|name| {
+                    super::content_parser::ContentParser::texture_region(name, regions, ui_scale)
+                }).collect();
+                *icons = Some(GeneratedIcons::Loaded(resolved));
+            }
+            if let Err(message) = crate::world::draw::Drawer::load_for(world, &reference, regions) {
+                self.handle_content_error(world.resolve_block_mut(&reference), message, &mut report)?;
+            }
+        }
+        Ok(report)
+    }
+
     /// Applies files to their matching locale layer, in dependency override order.
     /// Call build_files first and merge bundles before declaring content.
     pub fn load_bundles(&self, root: &mut crate::ui::Bundle) -> ModLoadReport {

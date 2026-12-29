@@ -120,6 +120,12 @@ impl Application {
         if self.workshop.dialog.is_some() {
             return Ok(Some((self.input_workshop(event), Vec::new())));
         }
+        if matches!(event, UiInput::Scroll { .. })
+            && !self.ui.planet_dialog.loadouts.shown
+            && let Some(owner) = self.ui.active_loadout_owner()
+        {
+            self.ui.loadout_mut(owner).scroll_horizontal(self.input.scroll_event_x);
+        }
         if self.ui.chat.shown && !self.ui.menu.visible && !self.ui.has_dialog() {
             let renderer = &self.native.as_ref().unwrap().renderer;
             if let Some(commands) = self.ui.chat.input(
@@ -135,8 +141,9 @@ impl Application {
         if self.ui.controls.shown {
             let renderer = &self.native.as_ref().unwrap().renderer;
             return Ok(Some((
-                self.ui
-                    .input_controls(event, &self.bindings, renderer.font_metrics(), renderer),
+                self.ui.input_controls(
+                    event, &self.bindings, renderer.font_metrics(), renderer, self.input.scroll_event_x,
+                ),
                 Vec::new(),
             )));
         }
@@ -263,6 +270,7 @@ impl Application {
                 event,
                 &self.ui.bundle,
                 self.native.as_ref().unwrap().renderer.font_metrics(),
+                &mut self.ui.menus,
             )?;
             return Ok(Some((actions, Vec::new())));
         }
@@ -434,12 +442,13 @@ impl Application {
             let renderer = &self.native.as_ref().unwrap().renderer;
             let actions = self
                 .ui
-                .input_editor_maps(event, renderer.font_metrics(), renderer)
+                .input_editor_maps(event, renderer.font_metrics())
                 .map_err(|error| io::Error::other(error.to_string()))?;
             return Ok(Some((actions, Vec::new())));
         }
         if self.ui.editor.shown {
             if self.ui.editor.objectives.shown {
+                use mindustry::editor::map_objectives_dialog::MapObjectivesCommand;
                 let clipboard = self
                     .clipboard_text()
                     .map_err(|error| io::Error::other(error.to_string()))?;
@@ -462,13 +471,14 @@ impl Application {
                     self.native.as_ref().unwrap().renderer.font_metrics(),
                     &context,
                 )?;
-                return Ok(Some((
-                    commands
-                        .into_iter()
-                        .map(UiAction::MapObjectivesCommand)
-                        .collect(),
-                    Vec::new(),
-                )));
+                let actions = commands
+                    .into_iter()
+                    .map(|command| match command {
+                        MapObjectivesCommand::Text(command) => UiAction::TextFieldCommand(command),
+                        command => UiAction::MapObjectivesCommand(command),
+                    })
+                    .collect();
+                return Ok(Some((actions, Vec::new())));
             }
             if self.ui.editor.resize_dialog.shown {
                 let commands = self
@@ -531,6 +541,9 @@ impl Application {
                 return Ok(Some((actions, Vec::new())));
             }
             if self.ui.editor.assets.shown {
+                if matches!(&event, UiInput::Scroll { .. }) {
+                    self.ui.editor.assets.scroll_horizontal(self.input.scroll_event_x);
+                }
                 let clipboard = self
                     .clipboard_text()
                     .map_err(|error| io::Error::other(error.to_string()))?;
@@ -675,6 +688,8 @@ impl Application {
     /// Returns true only when the planet scene has already been presented. The
     /// caller then swaps without running the world renderer's clearing pass.
     pub(super) fn draw_context_ui(&mut self, delta_ticks: f32) -> Result<bool, Box<dyn Error>> {
+        self.ui.custom.list.prepare_planet_filters(&self.content, &mut self.waves)?;
+        self.ui.editor_maps.list.prepare_planet_filters(&self.content, &mut self.waves)?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.draw_list.cursor.begin(self.ui.tooltips.mouse_over_scene().then_some(self.input.pointer));
         // UI.draw establishes the screen-space batch after world/effect rendering.
@@ -914,6 +929,7 @@ impl Application {
                 &self.ui.styles,
                 native.renderer.font_metrics(),
                 &native.renderer,
+                delta_ticks / 60.0,
             );
         }
         if self.ui.editor.objectives.shown {
@@ -1336,6 +1352,16 @@ impl Application {
     pub(super) fn run_native_app_tasks(&mut self) -> std::io::Result<()> {
         let queue = self.logic.world.app_tasks.clone();
         queue.try_run(|task| {
+            // ClientLauncher posts four times before its second resize. Query
+            // the drawable here, not when the first size was recorded at load.
+            if matches!(
+                task,
+                mindustry::entities::application_tasks::ApplicationTask::FinishLaunch {
+                    remaining_posts: 1, ..
+                }
+            ) {
+                self.resize_client()?;
+            }
             self.with_simulation(|logic, services| logic.run_app_task(task, services))?;
             self.dispatch_native_task()?;
             self.ui.research_dialog.apply_pending_unlock(&CampaignView {

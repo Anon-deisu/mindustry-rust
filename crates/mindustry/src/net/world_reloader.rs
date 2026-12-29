@@ -2,7 +2,6 @@
 // Source: core/src/mindustry/net/Net.java:reset
 // Source: core/src/mindustry/entities/comp/PlayerComp.java:clearUnit
 use crate::{
-    EntityId,
     core::{Logic, net_server::NetServer, runtime_context::RuntimeServices},
     entities::entity_pool::EntityHandle,
     net::{Net, rpc::RpcPacket, rpc_schema::RpcId},
@@ -81,20 +80,14 @@ impl WorldReloader {
         net: &mut Net,
         server: &mut NetServer,
         logic: &mut Logic,
-        mut write_world: impl FnMut(&mut Logic, EntityId, &mut dyn Write) -> io::Result<()>,
+        mut write_world: impl FnMut(&mut Logic, EntityHandle, &mut dyn Write) -> io::Result<()>,
     ) -> io::Result<()> {
         if self.was_server {
             for reference in &self.players {
-                let id = reference.id();
-                let Some(connection) = net
-                    .connections
-                    .values()
-                    .find(|connection| connection.player == Some(id))
-                    .map(|connection| connection.id)
-                else {
+                let player = logic.players.resolve_handle_mut(reference);
+                let Some(connection) = player.con.clone() else {
                     continue;
                 };
-                let player = logic.players.resolve_handle_mut(reference);
                 let admin = player.admin;
                 player
                     .reset(&mut logic.world, &mut logic.units, &logic.state.rules)
@@ -109,9 +102,9 @@ impl WorldReloader {
                         &mut logic.units,
                     );
                 }
-                server.send_world_and_assets(net, logic, connection, |logic, player, output| {
-                    write_world(logic, player, output)
-                })?;
+                if net.connections.contains_session(&connection) {
+                    server.send_world_and_assets(net, logic, connection.id(), &mut write_world)?;
+                }
             }
         }
         Ok(())

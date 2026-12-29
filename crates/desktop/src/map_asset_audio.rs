@@ -25,6 +25,9 @@ impl MapAssetAudioState {
     fn last(&self, kind: DataAssetType) -> Option<MapAudioSource> {
         self.last_playing[Self::index(kind)]
     }
+    pub(super) fn clear_last(&mut self, kind: DataAssetType) {
+        self.last_playing[Self::index(kind)] = None;
+    }
     fn current_source(&self) -> Option<MapAudioSource> {
         self.current.and_then(|kind| self.last(kind))
     }
@@ -34,9 +37,11 @@ impl super::Application {
     /// `name` is the original file name without extension, before DataAudioLoader's
     /// separate registration-name transformation, matching MapAudioView's check.
     pub(super) fn editor_audio_name_exists(&self, name: &str) -> bool {
-        self.audio
-            .as_ref()
-            .is_some_and(|audio| audio.borrow().editor_audio_name_exists(&format!("dp-{name}")))
+        self.audio.as_ref().is_some_and(|audio| {
+            audio
+                .borrow()
+                .editor_audio_name_exists(&format!("dp-{name}"))
+        })
     }
 
     pub(super) fn stop_editor_audio(&mut self) {
@@ -50,10 +55,7 @@ impl super::Application {
     pub(super) fn editor_audio_play(&mut self, key: &MapAssetKey) -> io::Result<()> {
         let name = {
             let data = self.logic.state.data.borrow();
-            let asset = data
-                .get_assets(key.kind)
-                .find(|asset| asset.base().path == key.path)
-                .unwrap();
+            let asset = &data.assets[key.index];
             format!("dp-{}", asset.base().name)
         };
         let audio = self
@@ -85,10 +87,7 @@ impl super::Application {
     pub(super) fn seek_editor_audio(&mut self, key: &MapAssetKey, seconds: f32) -> io::Result<()> {
         let name = {
             let data = self.logic.state.data.borrow();
-            let asset = data
-                .get_assets(key.kind)
-                .find(|asset| asset.base().path == key.path)
-                .unwrap();
+            let asset = &data.assets[key.index];
             format!("dp-{}", asset.base().name)
         };
         if let Some(audio) = &mut self.audio {
@@ -126,15 +125,16 @@ impl super::Application {
         self.ui_actions.editor_audio.current = Some(kind);
         let data = self.logic.state.data.borrow();
         let mut views = Vec::new();
-        for asset in data.get_assets(kind) {
+        for (index, asset) in data.assets.iter().enumerate() {
             let base = asset.base();
-            if !self.ui.editor.assets.asset_matches_search(&base.name) {
+            if base.asset_type != kind || !self.ui.editor.assets.asset_matches_search(&base.name) {
                 continue;
             }
-            let key = MapAssetKey::of(asset);
+            let key = MapAssetKey::at(index, asset);
             let cache_present = base.cache_file(&self.asset_cache).is_some();
             let source = self.audio.as_ref().and_then(|audio| {
-                audio.borrow()
+                audio
+                    .borrow()
                     .editor_audio_source(&format!("dp-{}", base.name), kind == DataAssetType::Music)
             });
             match source {

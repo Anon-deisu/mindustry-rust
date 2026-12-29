@@ -60,6 +60,12 @@ impl Default for SectorGenerateDialog {
 }
 
 impl SectorGenerateDialog {
+    pub(crate) fn act_scroll(&mut self, delta: f32) {
+        if self.choosing_planet {
+            self.planet_scroll.act(delta);
+        }
+    }
+
     pub fn show(&mut self, mobile: bool) {
         for field in &mut self.fields {
             field.mobile = mobile;

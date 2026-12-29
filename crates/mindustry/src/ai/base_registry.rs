@@ -5,7 +5,7 @@ use crate::{
     content::ContentRegistry,
     core::World,
     ctype::{ContentKey, ContentRef, ContentType},
-    game::{SchematicHandle, Schematics, schematics::SchematicBlockKind},
+    game::{SchematicHandle, Schematics},
     io::type_io::Object,
     world::{BlockKind, TILE_SIZE, meta::BuildVisibility},
 };
@@ -78,7 +78,7 @@ impl BaseRegistry {
         world: &World,
         units: &crate::entities::UnitWorld,
         registry: &ContentRegistry,
-        schematic_kind: impl Fn(&ContentRef) -> SchematicBlockKind,
+        tech_node_exists: &impl Fn(ContentKey) -> io::Result<bool>,
     ) -> io::Result<()> {
         self.cores.clear();
         self.parts.clear();
@@ -116,7 +116,7 @@ impl BaseRegistry {
                 &assets.join("baseparts").join(name),
                 registry,
                 &world.blocks,
-                &schematic_kind,
+                tech_node_exists,
                 &|position| world.current_build_ref(position),
                 &|id| units.unit_ref(id),
             )?));
@@ -130,15 +130,13 @@ impl BaseRegistry {
                     match block.subclass.as_deref() {
                         Some("CoreBlock") => part.core = Some(tile.block.clone()),
                         Some("ItemSource") => {
-                            if !matches!(tile.config, Object::Null) {
-                                part.required =
-                                    Some(resource_config(&tile.config, ContentType::Item)?);
+                            if let Some(config) = &tile.config {
+                                part.required = Some(resource_config(config, ContentType::Item)?);
                             }
                         }
                         Some("LiquidSource") => {
-                            if !matches!(tile.config, Object::Null) {
-                                part.required =
-                                    Some(resource_config(&tile.config, ContentType::Liquid)?);
+                            if let Some(config) = &tile.config {
+                                part.required = Some(resource_config(config, ContentType::Liquid)?);
                             }
                         }
                         _ => {}

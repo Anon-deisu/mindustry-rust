@@ -2,7 +2,7 @@
 use crate::{
     world::Block,
     world::{
-        blocks::payloads::{PayloadBlock, PayloadBlockState},
+        blocks::payloads::{Payload, PayloadBlock, PayloadBlockState},
         meta::BlockGroup,
     },
 };
@@ -31,8 +31,8 @@ pub struct UnitBuild {
     pub speed_scale: f32,
 }
 impl UnitBuild {
-    pub fn spawned(&mut self) {
+    pub fn spawned(&mut self) -> Option<Payload> {
         self.progress = 0.0;
-        self.payload.payload = None;
+        self.payload.payload.take()
     }
 }

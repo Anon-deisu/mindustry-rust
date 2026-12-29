@@ -702,7 +702,10 @@ impl CustomRulesDialog {
             | UiInput::KeyTab
             | UiInput::KeyF5
             | UiInput::PointerRightDown => {}
-            UiInput::KeyShiftEnter | UiInput::PointerRightUp | UiInput::PointerMiddleDown => {}
+            UiInput::KeyShiftEnter
+            | UiInput::PointerRightUp
+            | UiInput::PointerMiddleDown
+            | UiInput::PointerMiddleUp => {}
             UiInput::PointerMoved { x, y } => self.pointer = [x, y],
             UiInput::KeyEscape => {
                 if self.edit_shown {
@@ -912,6 +915,10 @@ impl CustomRulesDialog {
             None => {}
         }
     }
+    pub fn hide_loadout(&mut self, rules: &mut Rules) {
+        self.loadout.hide(&mut rules.loadout);
+        self.changed = true;
+    }
     pub fn input_content(
         &mut self,
         event: UiInput,
@@ -938,12 +945,12 @@ impl CustomRulesDialog {
         world: &mut crate::core::World,
         units: &crate::entities::UnitWorld,
         weather: &[crate::type_::Weather],
-        bundle: &Bundle,
+        _bundle: &Bundle,
         metrics: &impl TextMetrics,
     ) -> std::io::Result<RulesContentResponse> {
         let mut response = RulesContentResponse::default();
         if self.loadout.shown {
-            match self.loadout.input(event, &mut rules.loadout, None) {
+            match self.loadout.input(event, None) {
                 Some(LoadoutAction::Reset) => {
                     rules.loadout.clear();
                     rules.loadout.push(crate::type_::ItemStack::new(
@@ -953,10 +960,11 @@ impl CustomRulesDialog {
                     self.loadout.reseed(&rules.loadout, &world.items, |_| true);
                     self.changed = true;
                 }
-                Some(LoadoutAction::InvalidAmount(capacity)) => {
-                    response.message = Some(bundle.format("configure.invalid", &[&capacity.to_string()]));
-                }
-                Some(LoadoutAction::Hidden | LoadoutAction::Updated) => self.changed = true,
+                Some(LoadoutAction::Command(command)) => response.actions.push(
+                    UiAction::MenuCommand(crate::ui::menus::MenuCommand::Loadout(command)),
+                ),
+                Some(LoadoutAction::Hide) => self.hide_loadout(rules),
+                Some(LoadoutAction::Updated) => self.changed = true,
                 None => {}
             }
         } else if self.banned_blocks.shown {
@@ -1009,7 +1017,8 @@ impl CustomRulesDialog {
             self.color_picker.draw(list, bundle, styles);
         }
         if self.loadout.shown {
-            self.loadout.draw(list, &logic.world.items, bundle, styles);
+            self.loadout.mobile = mobile;
+            self.loadout.draw(list, &logic.world.items, bundle, styles, metrics, assets);
         }
         if self.banned_blocks.shown {
             self.banned_blocks.draw(

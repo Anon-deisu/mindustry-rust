@@ -66,7 +66,7 @@ impl DrawBehavior for DrawBlockParts {
         }
         Ok(())
     }
-    fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
+    fn icons(&self, b: &Block, r: &dyn RegionSource, _: &TextureRegion) -> Vec<TextureRegion> {
         let name = format!("{}-preview", b.name);
         if r.has_region(&name) {
             vec![r.region(&name)]
@@ -74,7 +74,7 @@ impl DrawBehavior for DrawBlockParts {
             Vec::new()
         }
     }
-    fn outline_regions(&self, _: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
+    fn outline_regions(&self, _: &Block, r: &dyn RegionSource, _: &super::Drawer) -> Vec<TextureRegion> {
         self.parts
             .iter()
             .flat_map(|part| part.get_outlines(r))

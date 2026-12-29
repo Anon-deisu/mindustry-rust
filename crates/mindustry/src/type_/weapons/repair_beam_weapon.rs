@@ -9,7 +9,7 @@ use crate::{
     entities::{
         CombatWorld, UnitCombatAccess,
         comp::unit_comp::Unit,
-        units::weapon_mount::{WeaponMount, WeaponTarget, WeaponTargetRef},
+        units::weapon_mount::{WeaponMount, WeaponMountRef, WeaponTarget, WeaponTargetRef},
     },
     graphics::{
         Drawf, Layer, Lod, Pal,
@@ -197,13 +197,15 @@ impl RepairBeamWeapon {
         &self,
         base: &Weapon,
         unit: &mut Unit,
-        mount: &mut WeaponMount,
+        handle: &WeaponMountRef,
         world: &mut World,
         combat: &mut CombatWorld,
         units: &mut UnitCombatAccess<'_>,
         delta: f32,
         frame: &mut UnitFrameContext<'_, '_>,
     ) -> io::Result<()> {
+        let mut guard = handle.borrow_mut();
+        let mount = &mut *guard;
         let rotation = unit.rotation - 90.0;
         let wx = unit.x + Angles::trnsx_xy(rotation, base.x, base.y);
         let wy = unit.y + Angles::trnsy_xy(rotation, base.x, base.y);
@@ -285,8 +287,11 @@ impl RepairBeamWeapon {
                 }
             }
         }
-        let heal_result = if can_shoot {
-            match mount.target.as_ref() {
+        if can_shoot {
+            let strength = heal.strength;
+            let target = mount.target.clone();
+            drop(guard);
+            match target.as_ref() {
                 Some(WeaponTargetRef::Building(reference)) => {
                     let build = world.resolve_building_ref_with_detached(
                         units,
@@ -295,8 +300,8 @@ impl RepairBeamWeapon {
                         &[unit],
                         &[],
                     );
-                    let amount = self.repair_speed * heal.strength * delta
-                        + self.fraction_repair_speed * heal.strength * delta * build.max_health
+                    let amount = self.repair_speed * strength * delta
+                        + self.fraction_repair_speed * strength * delta * build.max_health
                             / 100.0;
                     let multiplier = if build.was_recently_damaged(world.time) {
                         self.recent_damage_multiplier
@@ -317,9 +322,9 @@ impl RepairBeamWeapon {
                 Some(WeaponTargetRef::Unit(reference)) => {
                     let target = units.resolve_ref_mut(world, reference, Some(unit));
                     target.heal(
-                        self.repair_speed * heal.strength * delta
+                        self.repair_speed * strength * delta
                             + self.fraction_repair_speed
-                                * heal.strength
+                                * strength
                                 * delta
                                 * target.max_health
                                 / 100.0,
@@ -330,8 +335,7 @@ impl RepairBeamWeapon {
             }
         } else {
             Ok(())
-        };
-        heal_result
+        }
     }
     /// Called after the ordinary weapon sprite/parts draw, exactly as super.draw precedes the beam.
     pub fn draw(

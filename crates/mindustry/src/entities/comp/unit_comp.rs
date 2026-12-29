@@ -1,7 +1,6 @@
 // Source: core/src/mindustry/entities/comp/UnitComp.java
 // Source: core/src/mindustry/entities/comp/HitboxComp.java
 // Source: core/src/mindustry/entities/comp/WeaponsComp.java
-// Source: core/src/mindustry/entities/comp/ItemsComp.java
 // Source: core/src/mindustry/entities/comp/TankComp.java
 use crate::{
     ContentId, EntityId, TeamId,
@@ -11,7 +10,8 @@ use crate::{
     },
     entities::{
         comp::{HealthComp, HitboxComp, PhysicsComp, ShieldComp},
-        units::{StatusEntryRef, unit_controller::UnitControllerKind, weapon_mount::WeaponMount},
+        UnitWorld,
+        units::{StatusEntryRef, UnitControllerKind, WeaponMount, WeaponMountRef},
     },
     game::Rules,
     type_::{ItemStack, StatusEffect, UnitType},
@@ -24,15 +24,6 @@ static NEXT_UNIT_OBJECT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug)]
 pub enum UnitEvent {
-    WeaponSoundStop {
-        unit: EntityId,
-        mount: usize,
-    },
-    StatisticsDestroyed {
-        unit: crate::entities::unit_ref::UnitRef,
-        team: TeamId,
-        type_id: ContentId,
-    },
     Sound {
         unit: EntityId,
         name: String,
@@ -47,7 +38,6 @@ pub enum UnitEvent {
         volume: f32,
         pitch: f32,
     },
-    Trigger(crate::game::event_type::Trigger),
 }
 
 /// Canonical live unit. Component state is owned once, including payload units.
@@ -109,7 +99,6 @@ pub struct Unit {
     pub last_build_size: i32,
     pub build_alpha: f32,
     pub added: bool,
-    pub pending_destroy: bool,
     pub spawned_by_core: bool,
     pub docked_type: Option<ContentId>,
     pub last_commanded: Option<String>,
@@ -121,7 +110,7 @@ pub struct Unit {
     pub aim_y: f32,
     pub is_shooting: bool,
     pub is_rotate: bool,
-    pub mounts: Vec<WeaponMount>,
+    pub mounts: Vec<WeaponMountRef>,
     pub abilities: Vec<crate::entities::abilities::Ability>,
     pub stack: ItemStack,
     pub item_time: f32,
@@ -268,7 +257,6 @@ impl Unit {
             last_build_size: 0,
             build_alpha: 0.0,
             added: false,
-            pending_destroy: false,
             spawned_by_core: false,
             docked_type: None,
             last_commanded: None,
@@ -284,7 +272,7 @@ impl Unit {
                 .weapons
                 .iter()
                 .enumerate()
-                .map(|(i, w)| WeaponMount::new(i, w))
+                .map(|(i, w)| WeaponMount::new(def.id, i, w).into_ref())
                 .collect(),
             abilities: def.abilities.clone(),
             stack: ItemStack::default(),
@@ -404,7 +392,6 @@ impl Unit {
             last_build_size: 0,
             build_alpha: 0.0,
             added: false,
-            pending_destroy: false,
             spawned_by_core: false,
             docked_type: None,
             last_commanded: None,
@@ -517,7 +504,7 @@ impl Unit {
                 .weapons
                 .iter()
                 .enumerate()
-                .map(|(i, w)| WeaponMount::new(i, w))
+                .map(|(i, w)| WeaponMount::new(def.id, i, w).into_ref())
                 .collect();
         }
     }
@@ -537,7 +524,7 @@ impl Unit {
         self.set_type(def);
     }
     pub fn is_valid(&self) -> bool {
-        self.added && !self.dead
+        self.health_comp.is_valid(self.added)
     }
     pub fn is_grounded(&self) -> bool {
         self.elevation < 0.001
@@ -569,24 +556,34 @@ impl Unit {
         def.is_enemy
     }
     pub fn hittable(&self, def: &UnitType) -> bool {
+        if let Some(underwater) = self.underwater_move() {
+            return underwater.hittable();
+        }
         def.hittable(self.has_payload())
     }
-    pub fn targetable(&self, def: &UnitType, _targeter: TeamId) -> bool {
+    pub fn targetable(&self, def: &UnitType, targeter: impl Into<Option<TeamId>>) -> bool {
+        if let Some(underwater) = self.underwater_move() {
+            return underwater.targetable(targeter.into());
+        }
         def.targetable(self.has_payload())
     }
     pub fn mass(&self) -> f32 {
         PhysicsComp::mass(self.hit_size)
     }
     pub fn collision_layer(&self, def: &UnitType) -> i32 {
+        use crate::asyncs::physics_process::{LAYER_FLYING, LAYER_GROUND, LAYER_LEGS};
+        if let Some(underwater) = self.underwater_move() {
+            return underwater.collision_layer();
+        }
         if self.parent_segment.is_some() {
             return -1;
         }
         if def.allow_leg_step && def.leg_physics_layer {
-            1
+            LAYER_LEGS
         } else if self.is_grounded() {
-            0
+            LAYER_GROUND
         } else {
-            2
+            LAYER_FLYING
         }
     }
     pub fn can_land(
@@ -620,30 +617,22 @@ impl Unit {
                             .is_grounded()
                 })
     }
+    /// Returns whether the boost operation ran; only the event-bearing
+    /// CommandAI overload fires UnitCommandBoost after this assignment.
     pub fn update_boosting(
         &mut self,
         boost: bool,
-        event: bool,
         def: &UnitType,
         world: &crate::core::World,
-        units: &crate::entities::UnitWorld,
+        units: &UnitWorld,
         delta: f32,
-    ) {
+    ) -> bool {
         if !def.can_boost || self.dead {
-            return;
+            return false;
         }
         let should_boost = boost
             || self.on_solid(def, world)
             || (self.is_flying() && !self.can_land(def, world, units));
-        self.update_boosting_state(should_boost, event, def, delta);
-    }
-    pub(crate) fn update_boosting_state(
-        &mut self,
-        should_boost: bool,
-        event: bool,
-        def: &UnitType,
-        delta: f32,
-    ) {
         self.elevation = Mathf::approach_delta(
             self.elevation,
             if should_boost { 1.0 } else { 0.0 },
@@ -654,11 +643,7 @@ impl Unit {
             },
             delta,
         );
-        if event {
-            self.events.push(UnitEvent::Trigger(
-                crate::game::event_type::Trigger::UnitCommandBoost,
-            ));
-        }
+        true
     }
     pub fn physic_size(&self) -> f32 {
         self.hit_size * 0.7
@@ -690,12 +675,6 @@ impl Unit {
         } else {
             definition.clip_size
         }
-    }
-    pub fn tile_x(&self) -> i32 {
-        crate::core::World::to_tile(self.x)
-    }
-    pub fn tile_y(&self) -> i32 {
-        crate::core::World::to_tile(self.y)
     }
     pub fn moving(&self) -> bool {
         super::segment_comp::moving(self)
@@ -749,53 +728,25 @@ impl Unit {
         );
     }
     pub fn floor_speed_multiplier(&self, def: &UnitType, world: &crate::core::World) -> f32 {
-        if self.entity_kind == crate::type_::UnitEntityKind::Tank {
-            let air = world.block_ref(crate::content::Blocks::AIR);
-            let floor_ref = if self.is_flying() || def.hovering {
-                &air
-            } else {
-                world
-                    .tile_world(self.x, self.y)
-                    .filter(|tile| tile.block == air)
-                    .map_or(&air, |tile| &tile.floor)
-            };
-            return world.floor(floor_ref).unwrap().speed_multiplier.powf(def.floor_multiplier)
-                * self.speed_multiplier
-                * self.tank_last_slowdown;
-        }
-        if self.entity_kind == crate::type_::UnitEntityKind::WaterCrawl {
-            let air = world.block_ref(crate::content::Blocks::AIR);
-            let floor = if self.is_flying() {
-                &air
-            } else {
-                world
-                    .tile_world(self.x, self.y)
-                    .filter(|tile| tile.block == air)
-                    .map_or(&air, |tile| &tile.floor)
-            };
-            return (if world.floor(floor).unwrap().shallow {
-                1.0
-            } else {
-                1.3
-            }) * self.speed_multiplier;
-        }
-        if let Some(water) = &self.water_move {
-            return water.floor_speed_multiplier(self, world);
+        use crate::type_::UnitEntityKind;
+        if matches!(self.entity_kind, UnitEntityKind::WaterMove | UnitEntityKind::WaterCrawl) {
+            return super::water_move_comp::WaterMoveComp::floor_speed_multiplier(self, world);
         }
         if let Some(crawl) = &self.crawl {
             return crawl.floor_speed_multiplier(self, def, world);
         }
-        let air = world.block_ref(crate::content::Blocks::AIR);
-        let floor_ref = if self.is_flying() || def.hovering {
-            &air
+        let floor = if self.is_flying() || def.hovering {
+            world.block_ref(crate::content::Blocks::AIR)
         } else {
-            world
-                .tile_world(self.x, self.y)
-                .filter(|tile| tile.block == air)
-                .map_or(&air, |tile| &tile.floor)
+            self.floor_on(world)
         };
-        let floor = world.floor(floor_ref).unwrap();
-        floor.speed_multiplier.powf(def.floor_multiplier) * self.speed_multiplier
+        let speed = Mathf::pow(world.floor(&floor).unwrap().speed_multiplier, def.floor_multiplier)
+            * self.speed_multiplier;
+        if self.entity_kind == UnitEntityKind::Tank {
+            speed * self.tank_last_slowdown
+        } else {
+            speed
+        }
     }
     pub fn speed(&self, def: &UnitType, floor_speed: f32) -> f32 {
         let strafe = if self.is_grounded() || !self.is_player() {
@@ -820,9 +771,10 @@ impl Unit {
             )
             * floor_speed
     }
-    pub fn control_weapons(&mut self, rotate: bool, shoot: bool, def: &UnitType) {
-        for mount in &mut self.mounts {
-            if def.weapons[mount.weapon_index].controllable {
+    pub fn control_weapons(&mut self, rotate: bool, shoot: bool, units: &UnitWorld) {
+        for handle in &self.mounts {
+            let mut mount = handle.borrow_mut();
+            if mount.weapon(units).controllable {
                 mount.rotate = rotate;
                 mount.shoot = shoot;
             }
@@ -830,15 +782,17 @@ impl Unit {
         self.is_rotate = rotate;
         self.is_shooting = shoot;
     }
-    pub fn aim(&mut self, x: f32, y: f32, def: &UnitType, clear_target: bool) {
+    pub fn aim(&mut self, x: f32, y: f32, units: &UnitWorld, clear_target: bool) {
+        let def = units.unit_type(self.type_id);
         let mut vector = Vec2::new(x - self.x, y - self.y);
         if vector.len() < def.aim_dst {
             vector.set_length(def.aim_dst);
         }
         self.aim_x = vector.x + self.x;
         self.aim_y = vector.y + self.y;
-        for mount in &mut self.mounts {
-            if def.weapons[mount.weapon_index].controllable {
+        for handle in &self.mounts {
+            let mut mount = handle.borrow_mut();
+            if mount.weapon(units).controllable {
                 if clear_target {
                     mount.target = None;
                 }
@@ -876,50 +830,13 @@ impl Unit {
     pub fn can_pass(&self, tx: i32, ty: i32, def: &UnitType, world: &crate::core::World) -> bool {
         !super::vel_comp::solid_for(self, def, world, tx, ty)
     }
-    pub fn on_solid(&self, _def: &UnitType, world: &crate::core::World) -> bool {
-        if self.entity_kind == crate::type_::UnitEntityKind::WaterCrawl {
-            return world.tile(self.tile_x(), self.tile_y()).is_none_or(|tile| {
-                world.solid(tile.x as i32, tile.y as i32)
-                    || !world.floor(&tile.floor).unwrap().is_liquid
-            });
-        }
-        if let Some(water) = &self.water_move {
-            water.on_solid(self, world)
-        } else {
-            world
-                .tile_world(self.x, self.y)
-                .is_none_or(|tile| world.solid(tile.x as i32, tile.y as i32))
-        }
-    }
     pub fn set_weapon_rotation(&mut self, rotation: f32) {
-        for mount in &mut self.mounts {
-            mount.rotation = rotation;
+        for mount in &self.mounts {
+            mount.borrow_mut().rotation = rotation;
         }
     }
-    pub fn has_item(&self) -> bool {
-        self.stack.amount > 0
-    }
-    pub fn clear_item(&mut self) {
-        self.stack.amount = 0;
-    }
-    pub fn accepts_item(&self, item: ContentId, def: &UnitType) -> bool {
-        !self.has_item() || self.stack.item == item && self.stack.amount + 1 <= def.item_capacity
-    }
-    pub fn add_item(&mut self, item: ContentId, amount: i32, def: &UnitType) {
-        self.stack.amount = if self.stack.item == item {
-            self.stack.amount + amount
-        } else {
-            amount
-        };
-        self.stack.item = item;
-        self.stack.amount = self.stack.amount.clamp(0, def.item_capacity);
-    }
-    pub fn max_accepted(&self, item: ContentId, def: &UnitType) -> i32 {
-        if self.stack.item != item && self.stack.amount > 0 {
-            0
-        } else {
-            def.item_capacity - self.stack.amount
-        }
+    pub fn item_capacity(&self, def: &UnitType) -> i32 {
+        def.item_capacity
     }
     pub fn has_payload(&self) -> bool {
         !self.payloads.is_empty()
@@ -927,27 +844,14 @@ impl Unit {
     pub fn payload_used(&self, blocks: &crate::world::BlockStore) -> f32 {
         self.payloads.iter().map(|p| p.size(blocks).powi(2)).sum()
     }
-    pub fn killed(&mut self, def: &UnitType) {
-        self.was_player = self.local;
-        self.health = Mathf::min(self.health, 0.0);
-        self.dead = true;
-        if !def.flying || !def.create_wreck {
-            self.pending_destroy = true;
-        } else {
-            self.events.push(UnitEvent::Sound {
-                unit: self.id,
-                name: def.wreck_sound.clone(),
-                x: self.x,
-                y: self.y,
-                volume: def.wreck_sound_volume,
-            });
-        }
-    }
     pub fn heal(&mut self, amount: f32) {
         if self.health < self.max_health && amount > 0.0 {
             self.was_healed = true;
         }
         self.health_comp.heal(amount);
+    }
+    pub fn heal_fraction(&mut self, amount: f32) {
+        self.heal(amount * self.max_health);
     }
     pub fn unloaded(&mut self, def: &UnitType, random: &mut Rand) {
         if let Some(legs) = &mut self.legs {

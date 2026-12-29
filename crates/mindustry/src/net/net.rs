@@ -1,6 +1,7 @@
 // Source: core/src/mindustry/net/Net.java
 // Source: core/src/mindustry/net/ArcNetProvider.java (server listener)
 use super::{
+    administration::Administration,
     arc_net_provider::{
         ArcNetProvider, ConnectionId, DisconnectReason, Frame, PeerAddress, TransportEvent,
     },
@@ -151,9 +152,16 @@ impl Net {
         self.connections.remove(&id);
     }
     fn validation_error(error: &io::Error) -> Option<&ValidateException> {
-        error
-            .get_ref()
-            .and_then(|cause| cause.downcast_ref::<ValidateException>())
+        let cause = error.get_ref()?;
+        // Net.handleServerReceived accepts ValidateException directly or as
+        // the immediate cause of the generated packet handler's exception.
+        cause.downcast_ref::<ValidateException>().or_else(|| {
+            let inner: &(dyn std::error::Error + 'static) = match cause.downcast_ref::<io::Error>() {
+                Some(wrapper) => wrapper.get_ref()?,
+                None => cause.source()?,
+            };
+            inner.downcast_ref::<ValidateException>()
+        })
     }
     pub fn is_validation_error(error: &io::Error) -> bool {
         Self::validation_error(error).is_some()
@@ -386,12 +394,12 @@ impl Net {
     }
     /// Delivers one application event before decoding the next packet. A world
     /// reload or connect-confirm handler can change priority gates between frames.
-    pub fn poll_next(&mut self) -> io::Result<Option<NetEvent>> {
+    pub fn poll_next(&mut self, admins: &Administration) -> io::Result<Option<NetEvent>> {
         if let Some(event) = self.event_pending.pop_front() {
             return Ok(Some(event));
         }
         if self.transport_pending.is_empty() {
-            self.transport_pending.extend(self.provider.poll()?);
+            self.transport_pending.extend(self.provider.poll(admins)?);
         }
         while let Some(event) = self.transport_pending.pop_front() {
             let mut events = Vec::new();
@@ -412,10 +420,10 @@ impl Net {
                     server,
                 } => {
                     if server {
-                        self.connections.insert(
-                            id,
-                            NetConnection::new(id, address.session_address(), now_millis()),
-                        );
+                        let mut session = NetConnection::new(id, address.session_address(), now_millis());
+                        session.udp_address = self.provider.connection_info(id)
+                            .and_then(|peer| peer.address_udp).map(|address| address.ip());
+                        self.connections.insert(id, session);
                     }
                     events.push(NetEvent::Connected {
                         connection: id,
@@ -575,9 +583,9 @@ impl Net {
     }
     /// Batch drain for consumers that do not execute state-changing handlers.
     /// Application loops use poll_next and handle each event before the next call.
-    pub fn poll(&mut self) -> io::Result<Vec<NetEvent>> {
+    pub fn poll(&mut self, admins: &Administration) -> io::Result<Vec<NetEvent>> {
         let mut events = Vec::new();
-        while let Some(event) = self.poll_next()? {
+        while let Some(event) = self.poll_next(admins)? {
             events.push(event);
         }
         Ok(events)
@@ -657,7 +665,7 @@ impl Net {
                     // handshake packets; connect_packet installs the canonical
                     // player before any such packet can be valid.
                     if (connection.has_connected || schema.priority == PRIORITY_HIGH)
-                        && connection.player.is_some()
+                        && connection.player_handle.is_some()
                         && !connection.kicked
                     {
                         events.push(NetEvent::Rpc {

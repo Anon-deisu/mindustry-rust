@@ -84,7 +84,7 @@ impl DrawBehavior for DrawPower {
             sprite(d, &r.region(&name), c.x, c.y, 0.0);
         }
     }
-    fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
+    fn icons(&self, b: &Block, r: &dyn RegionSource, _: &TextureRegion) -> Vec<TextureRegion> {
         let name = self.empty_name(b);
         if !self.mixcol && r.has_region(&name) {
             vec![r.region(&name)]

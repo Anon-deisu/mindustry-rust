@@ -25,6 +25,7 @@ use mindustry::{
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
 };
 
@@ -41,14 +42,15 @@ pub struct ServerRuntime {
     pub version: Version,
     pub data_directory: PathBuf,
     pub asset_cache: DataAssetCache,
-    pub data_assets: Vec<Asset>,
+    pub data_assets: mindustry::modding::script_host::AssetOverrides,
     pub tree: mindustry::content::TechTree,
     pub custom_chunks: mindustry::io::save_runtime::CustomChunks,
     pub events: mindustry::arc::events::Events<crate::save_hooks::ServerSaveEventContext>,
+    pub rules_load: Vec<crate::save_hooks::RulesLoadListener>,
+    pub data_patch_load: Vec<crate::save_hooks::DataPatchLoadListener>,
     pub mods: mindustry::modding::mods::Mods,
     pub scripts: mindustry::modding::scripts::Scripts,
     pub script_bundle: mindustry::ui::Bundle,
-    pub script_event_cursor: usize,
     pub file_tree: mindustry::core::FileTree,
     pub initial_messages: Vec<String>,
     pub universe: mindustry::game::Universe,
@@ -56,7 +58,7 @@ pub struct ServerRuntime {
     pub menus: mindustry::ui::menus::Menus,
     pub username: String,
     pub player_units: mindustry::core::runtime_context::RuntimePlayerUnitResolver,
-    pub frames_per_second: i32,
+    pub graphics: Rc<mindustry::arc::mock_graphics::MockGraphics>,
     pub auto_paused: bool,
     pub icons: mindustry::ui::fonts::ContentIcons,
     pub autosave_count: mindustry::arc::util::Interval,
@@ -67,7 +69,12 @@ impl ServerRuntime {
         assets: PathBuf,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut crash = mindustry::net::crash_handler::CrashHandler::new(data_directory.clone(), true);
-        Self::initialize_for_launch(data_directory, assets, &mut crash)
+        let mut runtime = Self::initialize_for_launch(data_directory, assets, &mut crash)?;
+        runtime.server_defaults();
+        let messages = runtime.reload_assets()?;
+        runtime.initial_messages.extend(messages);
+        runtime.data_assets.register(&runtime.scripts.event_hub());
+        Ok(runtime)
     }
     pub(crate) fn initialize_for_launch(
         data_directory: PathBuf,
@@ -90,8 +97,9 @@ impl ServerRuntime {
         crash: &mut mindustry::net::crash_handler::CrashHandler,
         tool_bundle: Option<mindustry::ui::Bundle>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        let graphics = Rc::new(mindustry::arc::mock_graphics::MockGraphics::default());
         let tools = tool_bundle.is_some();
-        for folder in ["maps", "saves", "logs", "mods", "assets", "asset-cache"] {
+        for folder in ["maps", "saves", "logs", "mods", "asset-cache"] {
             fs::create_dir_all(data_directory.join(folder))?;
         }
         let mut settings = Settings::new();
@@ -99,15 +107,7 @@ impl ServerRuntime {
         settings.set_app_name("Mindustry");
         settings.set_autosave(false);
         config::install(&mut settings);
-        for (key, value) in [
-            ("locale", "default"),
-            ("bans", ""),
-            ("admins", ""),
-            ("shufflemode", "custom"),
-            ("lastServerMode", "survival"),
-        ] {
-            settings.defaults(key, SettingValue::String(value.into()));
-        }
+        settings.defaults("locale", SettingValue::String("default".into()));
         settings.defaults("playerlimit", SettingValue::Int(30));
         settings.defaults("blocksync", SettingValue::Bool(true));
         settings.load()?;
@@ -146,6 +146,9 @@ impl ServerRuntime {
             team.set_emoji(icons.unicode_str(&team.name).to_owned());
         }
         let admins = Administration::load(&settings)?;
+        // ServerLauncher.main installs Net before loadScripts. NetServer is
+        // only added after content.init and the content error check.
+        let mut network = Net::new(ArcNetProvider::new());
         let mut loader = ContentLoader::new();
         let base = loader.create_base_content()?;
         let mut planets = base.planets;
@@ -195,6 +198,7 @@ impl ServerRuntime {
             &base.serpulo_items,
         );
         let mut scripts = mindustry::modding::scripts::Scripts::with_arc_logger()?;
+        scripts.event_hub().bind_mock_graphics(&graphics);
         let mut script_event_cursor = 0;
         {
             let mut host = mindustry::modding::script_host::GameHost::new(
@@ -202,7 +206,7 @@ impl ServerRuntime {
                 &loader.registry,
                 &mut settings,
                 &script_bundle,
-                None,
+                Some(&mut network),
                 None,
                 true,
                 scripts.event_hub(),
@@ -255,7 +259,7 @@ impl ServerRuntime {
         }
         scripts.dispatch_load_event(
             "ModContentLoadEvent", &mut logic, &loader.registry, &mut settings,
-            &script_bundle, None, None, true, &mut script_event_cursor,
+            &script_bundle, &mut network, None, None, true, &mut script_event_cursor,
         )?;
         initial_messages.extend(report_mod_load(mods.initialize_content(
             &mut logic.world,
@@ -280,7 +284,7 @@ impl ServerRuntime {
         mods.fire_java_load_event("ContentInitEvent")?;
         scripts.dispatch_load_event(
             "ContentInitEvent", &mut logic, &loader.registry, &mut settings,
-            &script_bundle, None, None, true, &mut script_event_cursor,
+            &script_bundle, &mut network, None, None, true, &mut script_event_cursor,
         )?;
         let mut patch_context = mindustry::modding::data_patcher::PatchContext::from_logic(
             &mut logic,
@@ -312,14 +316,11 @@ impl ServerRuntime {
             std::process::exit(1);
         }
         if !tools {
-            logic.load_ai_bases(&assets, &loader.registry)?;
+            logic.load_ai_bases(&assets, &loader.registry, &planets, &sector_presets)?;
         }
         let mut maps = Maps {
             all: Vec::new(),
-            rotation: mindustry::maps::maps::MapRotation::new(
-                ShuffleMode::parse(settings.get_string("shufflemode").unwrap())
-                    .unwrap_or(ShuffleMode::All),
-            ),
+            rotation: Default::default(),
             builtin_directory: assets.join("maps/default"),
             custom_directory: data_directory.join("maps"),
         };
@@ -344,27 +345,28 @@ impl ServerRuntime {
         mindustry::ai::RtsAI::register_build_damage(&simulation_events);
         mindustry::core::simulation_events::register_logic_campaign_stats(&simulation_events);
         let username = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" })?;
-        let mut runtime = Self {
+        Ok(Self {
             logic,
             content: loader.registry,
             planets,
             sector_presets,
             settings,
             net_server: mindustry::core::net_server::NetServer::new(admins, true),
-            network: Net::new(ArcNetProvider::new()),
+            network,
             maps,
             waves,
             version,
             data_directory,
             asset_cache,
-            data_assets: Vec::new(),
+            data_assets: Default::default(),
             tree,
             custom_chunks: Default::default(),
             events: crate::save_hooks::event_bus(),
+            rules_load: Vec::new(),
+            data_patch_load: Vec::new(),
             mods,
             scripts,
             script_bundle,
-            script_event_cursor,
             file_tree,
             initial_messages,
             universe,
@@ -372,35 +374,33 @@ impl ServerRuntime {
             menus: mindustry::ui::menus::Menus::default(),
             username,
             player_units: mindustry::core::runtime_context::RuntimePlayerUnitResolver,
-            frames_per_second: 0,
+            graphics,
             auto_paused: false,
             icons,
             autosave_count: mindustry::arc::util::Interval::default(),
-        };
-        if !tools {
-            let messages = runtime.reload_assets()?;
-            runtime.initial_messages.extend(messages);
+        })
+    }
+    pub(crate) fn server_defaults(&mut self) {
+        for (key, value) in [("bans", ""), ("admins", ""), ("shufflemode", "custom")] {
+            self.settings.defaults(key, SettingValue::String(value.into()));
         }
-        Ok(runtime)
+        self.maps.rotation.shuffle = ShuffleMode::parse(self.settings.get_string("shufflemode").unwrap())
+            .unwrap_or(ShuffleMode::All);
     }
     pub fn server_loaded(&mut self) -> io::Result<()> {
-        let mut host = mindustry::modding::script_host::GameHost::new(
+        let mut cursor = 0;
+        self.scripts.dispatch_load_event(
+            "ServerLoadEvent",
             &mut self.logic,
             &self.content,
             &mut self.settings,
             &self.script_bundle,
-            Some(&mut self.network),
+            &mut self.network,
+            Some(&mut self.net_server),
             None,
             true,
-            self.scripts.event_hub(),
-            &mut self.script_event_cursor,
-        );
-        self.scripts
-            .dispatch_host_event(
-                &mut host,
-                mindustry::modding::script_host::simple_event("ServerLoadEvent"),
-            )
-            .map_err(io::Error::other)?;
+            &mut cursor,
+        ).map_err(io::Error::other)?;
         self.events.fire(
             &mut crate::save_hooks::ServerSaveEventState {
                 logic: &mut self.logic,
@@ -428,7 +428,7 @@ impl ServerRuntime {
             wave: self.logic.state.wave,
             players: self
                 .settings
-                .get_int_or("totalPlayers", self.logic.players.iter_group().count() as i32),
+                .get_int_or("totalPlayers", self.logic.players.player_group.size() as i32),
             player_limit: Administration::get_player_limit(&self.settings, true),
             version: self.version.build,
             version_type: self.version.kind.clone(),
@@ -447,7 +447,7 @@ impl ServerRuntime {
     pub fn update_network(&mut self) -> io::Result<()> {
         self.net_server
             .update_transport_settings(&mut self.network, &self.settings);
-        while let Some(event) = self.network.poll_next()? {
+        while let Some(event) = self.network.poll_next(&self.net_server.admins)? {
             match event {
                 NetEvent::Connected {
                     connection: id,
@@ -520,6 +520,12 @@ impl ServerRuntime {
         }
         Ok(())
     }
+    // Net::poll_next admits generated server handlers only after connect_packet
+    // has installed the Player. Keep that object even if its entity ID changes.
+    pub(crate) fn rpc_player(&self, connection: ConnectionId) -> mindustry::entities::entity_pool::EntityHandle {
+        self.network.connections.get(&connection).unwrap()
+            .player_handle.clone().unwrap()
+    }
     fn handle_rpc(
         &mut self,
         connection: i32,
@@ -574,16 +580,7 @@ impl ServerRuntime {
             RpcId::MenuChoose => {
                 let (menu_id, option) =
                     packet.read(|input| Ok((input.read_i32()?, input.read_i32()?)))?;
-                let Some(player) = self
-                    .network
-                    .connections
-                    .get(&connection)
-                    .unwrap()
-                    .player
-                else {
-                    return Ok(());
-                };
-                let handle = self.logic.players.player(player).reference.clone();
+                let handle = self.rpc_player(connection);
                 let mut event = mindustry::game::event_type::MenuOptionChooseEvent {
                     player: handle.clone(),
                     menu_id,
@@ -603,16 +600,7 @@ impl ServerRuntime {
                         mindustry::io::type_io::read_string(input)?,
                     ))
                 })?;
-                let Some(player) = self
-                    .network
-                    .connections
-                    .get(&connection)
-                    .unwrap()
-                    .player
-                else {
-                    return Ok(());
-                };
-                let handle = self.logic.players.player(player).reference.clone();
+                let handle = self.rpc_player(connection);
                 let mut event = mindustry::game::event_type::TextInputEvent {
                     player: handle.clone(),
                     text_input_id,
@@ -635,16 +623,7 @@ impl ServerRuntime {
                         mindustry::ui::menu_builder::MenuResult::read(input)?,
                     ))
                 })?;
-                let Some(player) = self
-                    .network
-                    .connections
-                    .get(&connection)
-                    .unwrap()
-                    .player
-                else {
-                    return Ok(());
-                };
-                let handle = self.logic.players.player(player).reference.clone();
+                let handle = self.rpc_player(connection);
                 let mut event = mindustry::game::event_type::MenuBuilderOptionChooseEvent {
                     player: handle.clone(),
                     menu_id,
@@ -682,7 +661,7 @@ impl ServerRuntime {
                     &mut frame,
                     &mut logic.world,
                     &mut logic.units,
-                    &mut logic.combat,
+                    &logic.weather.definitions,
                     connection,
                     packet,
                 )
@@ -801,13 +780,7 @@ impl ServerRuntime {
                         &self.planets,
                         &self.sector_presets,
                     )?;
-                let actor = self
-                    .network
-                    .connections
-                    .get(&connection)
-                    .unwrap()
-                    .player
-                    .unwrap();
+                let actor = self.rpc_player(connection);
                 self.with_runtime_services(|logic, services| {
                     mindustry::core::net_server::NetServer::admin_request(
                         logic, services, actor, target, action, &params,
@@ -823,17 +796,11 @@ impl ServerRuntime {
                         mindustry::io::type_io::read_string(input)?,
                     ))
                 })?;
-                let actor = self
-                    .network
-                    .connections
-                    .get(&connection)
-                    .unwrap()
-                    .player
-                    .unwrap();
+                let actor = self.rpc_player(connection);
                 self.net_server.ping_location(
                     &mut self.network,
                     &mut self.logic,
-                    Some(actor),
+                    Some(&actor),
                     None,
                     x,
                     y,
@@ -841,7 +808,7 @@ impl ServerRuntime {
                     &self.settings,
                 )?;
                 let packet = mindustry::net::rpc::RpcPacket::new(RpcId::PingLocation, |output| {
-                    output.write_i32(actor)?;
+                    output.write_i32(actor.id())?;
                     output.write_f32(x)?;
                     output.write_f32(y)?;
                     mindustry::io::type_io::write_string(output, text.as_deref())
@@ -850,20 +817,9 @@ impl ServerRuntime {
             }
             RpcId::SetPlayerTeamEditor => {
                 let team = packet.read(|input| input.read_u8())?;
-                let player = self
-                    .network
-                    .connections
-                    .get(&connection)
-                    .unwrap()
-                    .player
-                    .ok_or_else(|| {
-                        io::Error::new(
-                            io::ErrorKind::NotConnected,
-                            "Editor team change has no player",
-                        )
-                    })?;
+                let player = self.rpc_player(connection);
                 if self.logic.state.is_editor() {
-                    self.logic.players.player_mut(player).set_team(
+                    self.logic.players.resolve_handle_mut(&player).set_team(
                         team,
                         &mut self.logic.world,
                         &mut self.logic.units,
@@ -872,7 +828,7 @@ impl ServerRuntime {
                 self.network.forward_rpc(
                     connection,
                     &mindustry::net::rpc::RpcPacket::new(RpcId::SetPlayerTeamEditor, |out| {
-                        out.write_i32(player)?;
+                        out.write_i32(player.id())?;
                         out.write_u8(team)
                     })?,
                 )
@@ -893,7 +849,7 @@ impl ServerRuntime {
             &mut Net,
             &mut Logic,
             &DataAssetCache,
-            &mut dyn FnMut(&mut Logic, mindustry::EntityId, &mut dyn io::Write) -> io::Result<()>,
+            &mut dyn FnMut(&mut Logic, mindustry::entities::entity_pool::EntityHandle, &mut dyn io::Write) -> io::Result<()>,
         ) -> io::Result<T>,
     ) -> io::Result<T> {
         let entity_mapping = std::collections::BTreeMap::new();
@@ -933,22 +889,12 @@ impl ServerRuntime {
         })
     }
     pub fn pump_script_events(&mut self) -> io::Result<()> {
-        let mut host = mindustry::modding::script_host::GameHost::new(
-            &mut self.logic,
-            &self.content,
-            &mut self.settings,
-            &self.script_bundle,
-            Some(&mut self.network),
-            None,
-            true,
-            self.scripts.event_hub(),
-            &mut self.script_event_cursor,
-        );
-        self.scripts
-            .pump_events(&mut host)
-            .map_err(io::Error::other)
+        // Retire only the events consumed by this pump. Script listeners can
+        // enqueue additional work while the previous batch is dispatched.
+        self.with_runtime_services(|logic, services| logic.flush_script_events(services))
     }
     pub fn run_script_console(&mut self, source: &str) -> String {
+        let mut cursor = 0;
         let mut host = mindustry::modding::script_host::GameHost::new(
             &mut self.logic,
             &self.content,
@@ -958,8 +904,8 @@ impl ServerRuntime {
             None,
             true,
             self.scripts.event_hub(),
-            &mut self.script_event_cursor,
-        );
+            &mut cursor,
+        ).with_net_server(&mut self.net_server);
         self.scripts.run_console_with_runtime(source, &mut host)
     }
     pub fn set_state(&mut self, state: mindustry::game::State) -> io::Result<()> {
@@ -1007,7 +953,7 @@ impl ServerRuntime {
         action(&mut self.logic, &mut services)
     }
     pub fn update_snapshots(&mut self) -> io::Result<()> {
-        let frames_per_second = self.frames_per_second;
+        let frames_per_second = self.graphics.frames_per_second();
         self.with_runtime_services(|logic, services| {
             mindustry::core::net_server::NetServer::update_snapshots(
                 logic,
@@ -1072,7 +1018,7 @@ impl ServerRuntime {
             self.with_save_runtime(true, |runtime| loader(runtime))?;
         } else {
             self.with_save_runtime(true, |runtime| {
-                runtime.load_with_filter(&map.file, &mut apply_map_filters)
+                runtime.load_with_filter(map, &mut apply_map_filters)
             })?;
             self.logic.state.map = map.clone();
             let active = self
@@ -1160,8 +1106,9 @@ impl ServerRuntime {
             presets: &mut self.sector_presets,
             settings: &mut self.settings,
             scripts: &mut self.scripts,
-            assets: &self.data_assets,
             bus: &self.events,
+            rules_load: &mut self.rules_load,
+            data_patch_load: &mut self.data_patch_load,
             auto_paused: &mut self.auto_paused,
             autosave_count: &mut self.autosave_count,
             net: &mut self.network,
@@ -1300,7 +1247,7 @@ impl ServerRuntime {
                 messages.push("[E] Warning: You have more than 32k asset files, which is above the maximum limit. Clients will not be able to connect.".into());
             }
         }
-        self.data_assets = assets;
+        self.data_assets.replace(assets);
         Ok(messages)
     }
 }

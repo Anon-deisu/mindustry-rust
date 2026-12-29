@@ -1,9 +1,8 @@
 // Source: core/src/mindustry/game/EventType.java
 pub use super::game_state::StateChangeEvent;
 use crate::{
-    ContentId, EntityId, TeamId,
-    arc::math::Vec2,
-    ctype::{ContentKey, ContentValue},
+    ContentId, TeamId,
+    ctype::ContentValue,
     entities::entity_pool::EntityHandle,
     io::type_io::Object,
     type_::{ItemStack, SectorId},
@@ -329,6 +328,9 @@ reusable_event!(UnitDamageEvent {
     bullet: EntityHandle
 });
 
+pub struct AtlasPackEvent<'a> {
+    pub multi_packer: &'a mut dyn crate::graphics::multi_packer::AtlasPacker,
+}
 pub struct RulesLoadEvent<'a> {
     pub rules: &'a mut super::Rules,
     pub from_save: bool,

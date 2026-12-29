@@ -4,15 +4,15 @@
 use super::simulation_timers::{CombatTask, SimulationTask};
 use super::{
     bullet::{
-        Bullet, BulletBuilding, BulletContext, BulletDefinition, BulletOwner,
-        BulletPositionData, BulletTarget, BulletTargetRef, BulletTile, BulletType,
+        Bullet, BulletBuilding, BulletContext, BulletData, BulletDefinition, BulletOwner,
+        BulletTarget, BulletTargetRef, BulletTile, BulletType,
     },
     damage,
     lightning::Lightning,
     mover::Mover,
 };
 use crate::{
-    ContentId, EntityId, TeamId, TilePosition,
+    ContentId, EntityId, TeamId,
     arc::math::{Angles, Mathf, Vec2},
     core::{World, runtime_context::UnitFrameContext},
     world::Building,
@@ -117,13 +117,7 @@ pub struct BulletSpawn {
     pub aim: Vec2,
     pub aim_building: Option<crate::world::BuildingRef>,
     pub mover: Option<Mover>,
-    pub data_liquid: Option<ContentId>,
-    pub data_bullet: Option<super::entity_pool::EntityHandle>,
-    pub driver_data: Option<
-        std::rc::Rc<
-            std::cell::RefCell<crate::world::blocks::distribution::mass_driver::DriverBulletData>,
-        >,
-    >,
+    pub data: Option<BulletData>,
 }
 impl BulletSpawn {
     pub fn new(bullet_type: ContentId, team: TeamId, x: f32, y: f32, angle: f32) -> Self {
@@ -140,9 +134,7 @@ impl BulletSpawn {
             aim: Vec2::new(-1.0, -1.0),
             aim_building: None,
             mover: None,
-            data_liquid: None,
-            data_bullet: None,
-            driver_data: None,
+            data: None,
         }
     }
     /// The owner-only overload passes the same object as the shooter.
@@ -738,6 +730,9 @@ impl CombatWorld {
                 1.0
             };
         bullet.lifetime = definition.lifetime * spawn.lifetime_scale * life_random;
+        bullet.data = spawn.data;
+        bullet.hit_size = definition.hit_size;
+        bullet.mover = spawn.mover;
         let mut context = CombatContext::new(self, world, units, frame);
         context.detached = detached;
         context.detached_building = detached_building;
@@ -747,11 +742,6 @@ impl CombatWorld {
             spawn.damage
         } * context.damage_multiplier(&bullet);
         bullet.building_damage_multiplier = definition.building_damage_multiplier;
-        bullet.mover = spawn.mover;
-        bullet.data_liquid = spawn.data_liquid;
-        bullet.data_bullet = spawn.data_bullet;
-        bullet.driver_data = spawn.driver_data;
-        bullet.hit_size = definition.hit_size;
         if let Some(trail) = &mut bullet.trail {
             trail.clear();
         }
@@ -1125,15 +1115,7 @@ impl CombatWorld {
         context.damage_area(team, x, y, radius, amount, complete, air, ground, false, None, 1.0)
     }
 
-    pub fn remove_captured_bullet(
-        &mut self,
-        world: &mut World,
-        handle: &super::entity_pool::EntityHandle,
-        units: &mut super::UnitCombatAccess<'_>,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> io::Result<()> {
-        self.remove_captured_bullet_detached(world, handle, units.reborrow(), frame, None, None)
-    }
+
     pub(crate) fn remove_captured_bullet_detached<'u>(
         &mut self,
         world: &mut World,
@@ -1184,8 +1166,7 @@ impl CombatWorld {
             self.store_bullet(bullet);
             result?;
         }
-        self.collide_units(world, units, frame)?;
-        units.flush_deaths(world, self, frame)
+        self.collide_units(world, units, frame)
     }
     fn collide_units(
         &mut self,
@@ -1336,17 +1317,22 @@ impl CombatWorld {
         let mut query = CombatDrawQuery { world, units };
         let definition = &self.bullet_types[bullet.type_id as usize];
         draw.z = definition.layer;
-        let endpoint = bullet.data_position.as_ref().map(|data| match data {
-            BulletPositionData::Position(position) => *position,
-            BulletPositionData::Target(BulletTargetRef::Unit(reference)) => {
+        let endpoint = || match &bullet.data {
+            Some(BulletData::Position(position)) => Some(*position),
+            Some(BulletData::Target(BulletTargetRef::Unit(reference))) => {
                 let unit = units.resolve_ref(world, reference, None);
-                Vec2::new(unit.x, unit.y)
+                Some(Vec2::new(unit.x, unit.y))
             }
-            BulletPositionData::Target(BulletTargetRef::Building(reference)) => {
+            Some(BulletData::Target(BulletTargetRef::Building(reference))) => {
                 let building = world.resolve_building_ref(units, reference, None);
-                Vec2::new(building.x, building.y)
+                Some(Vec2::new(building.x, building.y))
             }
-        });
+            Some(BulletData::Bullet(reference)) => {
+                let target = self.captured_bullet_ref(reference);
+                Some(Vec2::new(target.x, target.y))
+            }
+            _ => None,
+        };
         // BulletComp.draw wraps only type.draw in Drawf.underwater when the
         // definition opts in.  The command marker is expanded by
         // FloorRenderer after every floor layer is known; drawLight stays in

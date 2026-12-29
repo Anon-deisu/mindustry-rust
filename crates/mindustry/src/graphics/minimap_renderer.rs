@@ -563,14 +563,7 @@ impl MinimapRenderer {
                 transform,
                 world_size: [world.unit_width(), world.unit_height()],
                 uv: [0.0, 1.0, 1.0, 0.0],
-                dynamic_color: Color {
-                    a: if rules.dynamic_color.a.is_nan() {
-                        0.5
-                    } else {
-                        rules.dynamic_color.a.max(0.5)
-                    },
-                    ..rules.dynamic_color
-                },
+                dynamic_color: super::fog_renderer::dynamic_tint(rules.dynamic_color),
                 static_fog: rules.static_fog,
             }
         });

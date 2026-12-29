@@ -87,11 +87,11 @@ impl RepairAI {
             });
             if shoot {
                 let target = target.as_ref().unwrap();
-                unit.aim(target.position.x, target.position.y, definition, false);
+                unit.aim(target.position.x, target.position.y, context.units, false);
             }
-            unit.control_weapons(shoot, shoot, definition);
+            unit.control_weapons(shoot, shoot, context.units);
         } else if self.base.target.is_none() {
-            unit.control_weapons(false, false, definition);
+            unit.control_weapons(false, false, context.units);
         }
         if let Some(target) = target.filter(|target| building && target.team == unit.team) {
             if !hold_position {

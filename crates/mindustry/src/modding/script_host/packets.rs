@@ -21,6 +21,13 @@ fn nullable_string(value: &HostValue) -> Result<Option<&str>, HostError> {
     }
 }
 
+pub(super) fn bytes(values: &[HostValue]) -> Result<Vec<u8>, HostError> {
+    values.iter().map(|value| match value {
+        HostValue::Number(value) => Ok(*value as i32 as u8),
+        _ => Err(HostError::new("Expected a byte")),
+    }).collect()
+}
+
 fn sender_id(value: &HostValue) -> Result<Option<crate::EntityId>, HostError> {
     match value {
         HostValue::Object(object) => Ok(Some(object.player()?.id())),
@@ -98,7 +105,9 @@ impl GameHost<'_> {
                 local_chat(&self.event_hub, text, false);
             }
         } else if let Some(net) = self.net.as_deref_mut() {
-            if let Some(connection) = net.connections.for_player(player) {
+            if let Some(connection) = self.logic.players.resolve_handle(player).con.as_ref()
+                .filter(|connection| net.connections.contains_session(connection))
+            {
                 call::send_player_chat(net, connection.id(), text, raw, from)
                     .map_err(|error| HostError::new(error.to_string()))?;
             }
@@ -117,9 +126,8 @@ impl GameHost<'_> {
     }
 
     pub(super) fn player_connection(&self, player: &EntityHandle) -> HostValue {
-        self.net.as_deref()
-            .and_then(|net| net.connections.for_player(player))
-            .as_ref().map_or(HostValue::Null, super::network_events::connection_value)
+        self.logic.players.resolve_handle(player).con.as_ref()
+            .map_or(HostValue::Null, super::network_events::connection_value)
     }
 
     pub(super) fn send_packet(
@@ -149,13 +157,7 @@ impl GameHost<'_> {
             let HostValue::Array(values) = contents else {
                 return Err(HostError::new("Expected byte[] packet contents"));
             };
-            bytes = values
-                .iter()
-                .map(|value| match value {
-                    HostValue::Number(value) => Ok(*value as i32 as u8),
-                    _ => Err(HostError::new("Expected a byte")),
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            bytes = self::bytes(values)?;
             PacketContents::Binary(&bytes)
         } else {
             PacketContents::Text(nullable_string(contents)?)

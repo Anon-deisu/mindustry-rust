@@ -141,6 +141,7 @@ struct CommandCell {
 #[derive(Default)]
 struct CommandPanel {
     cells: Vec<CommandCell>,
+    available: std::collections::HashSet<PlacementCommand>,
     height: f32,
     divider: Option<f32>,
     pressed: Option<PlacementCommand>,
@@ -155,16 +156,7 @@ impl CommandPanel {
         use crate::ai::types::ControllerState;
         use std::collections::BTreeMap;
 
-        self.cells.clear();
-        self.divider = None;
-        self.shortcuts.clear();
-        self.active_stances.clear();
         let selected = handler.command_units.borrow();
-        if selected.is_empty() {
-            self.height = 74.0;
-            return;
-        }
-
         let world = &logic.world;
         let units = &logic.units;
         let mut counts = BTreeMap::<ContentId, usize>::new();
@@ -172,7 +164,7 @@ impl CommandPanel {
         let mut stances = Vec::new();
         let mut active_commands = vec![false; world.unit_commands.len()];
         let mut stance_bits = None;
-        let mut available = Vec::new();
+        let mut unit_stances = Vec::new();
         for reference in selected.iter() {
             let unit = units.resolve_ref(world, reference, None);
             *counts.entry(unit.type_id).or_default() += 1;
@@ -182,14 +174,14 @@ impl CommandPanel {
                 // Both Java Bits sets are allocated for all unit stances.
                 // set(Bits) replaces the whole set, including unset high IDs.
                 stance_bits = Some(&ai.stances);
-                available.clear();
+                unit_stances.clear();
                 units.unit_type(unit.type_id).get_unit_stances(
                     unit,
                     Some(&world.unit_commands[command]),
                     world,
-                    &mut available,
+                    &mut unit_stances,
                 );
-                for &stance in &available {
+                for &stance in &unit_stances {
                     if !stances.contains(&stance) {
                         stances.push(stance);
                     }
@@ -204,6 +196,41 @@ impl CommandPanel {
                 }
             }
         }
+        let active_stances: Vec<_> = (0..world.unit_stances.all.len())
+            .map(|id| stance_bits.is_some_and(|bits| bits.get(id as ContentId)))
+            .collect();
+        // The Java table rebuilds on changes to the three sets, not to their
+        // order. Reordering a control group must not move stance buttons or
+        // replace the listeners of a still-active press.
+        let available = counts
+            .keys()
+            .copied()
+            .map(PlacementCommand::Unit)
+            .chain(commands.iter().copied().map(PlacementCommand::Command))
+            .chain(stances.iter().copied().map(PlacementCommand::Stance))
+            .collect();
+        if self.available == available && !selected.is_empty() {
+            for cell in &mut self.cells {
+                match cell.action {
+                    PlacementCommand::Unit(id) => cell.count = counts[&id],
+                    PlacementCommand::Command(id) => cell.checked = active_commands[id as usize],
+                    PlacementCommand::Stance(id) => cell.checked = active_stances[id as usize],
+                }
+            }
+            self.active_stances = active_stances;
+            return;
+        }
+        self.available = available;
+        self.cells.clear();
+        self.divider = None;
+        self.shortcuts.clear();
+        self.focus = None;
+        self.tooltips.clear();
+        if selected.is_empty() {
+            self.active_stances.clear();
+            self.height = 74.0;
+            return;
+        }
         // Keybinds apply even if the only available command or stance is
         // hidden by the original size > 1 button-row condition.
         for &id in &stances {
@@ -216,9 +243,6 @@ impl CommandPanel {
                 self.shortcuts.push((binding, PlacementCommand::Command(id)));
             }
         }
-        let active_stances: Vec<_> = (0..world.unit_stances.all.len())
-            .map(|id| stance_bits.is_some_and(|bits| bits.get(id as ContentId)))
-            .collect();
         let mut bottom = 4.0;
         if stances.len() > 1 {
             bottom = self.add_buttons(&stances, PlacementCommand::Stance, &active_stances, bottom);

@@ -2,7 +2,6 @@
 use super::{
     ForceBuild, MendBuild, OverdriveBuild, ShieldWallBuild, Wall, WallBuild,
     runtime::{DefenseBlock, DefensePayloadState, DefenseRuntime, DefenseState},
-    runtime_execution::neighbor_bits,
     turrets::runtime::TurretRuntime,
 };
 use crate::{
@@ -151,18 +150,18 @@ impl DefenseRuntime {
                 regions.region(&format!("{}1", block.name))
             }]),
             DefenseBlock::Thruster(config) => Some(vec![
-                regions.region(&block.name),
+                crate::world::draw::block_region(block, regions),
                 regions.region(&format!("{}-top", block.name)),
             ]),
             DefenseBlock::Regen(config) => Some(config.icons(block, regions)),
             DefenseBlock::RepairTurret(config) => Some(config.icons(block, regions)),
             DefenseBlock::BuildTurret(_) => Some(vec![
                 Self::build_turret_base_region(block, regions),
-                regions.region(&block.name),
+                crate::world::draw::block_region(block, regions),
             ]),
             DefenseBlock::Radar(config) => Some(vec![
                 regions.region(&format!("{}-base", block.name)),
-                regions.region(&block.name),
+                crate::world::draw::block_region(block, regions),
             ]),
             DefenseBlock::TargetDummy(config) => {
                 let preview = format!("{}-preview", block.name);
@@ -172,18 +171,6 @@ impl DefenseRuntime {
                     &block.name
                 })])
             }
-            _ => None,
-        }
-    }
-    pub fn outline_regions(
-        &self,
-        block: &Block,
-        regions: &dyn crate::graphics::draw::RegionSource,
-    ) -> Option<Vec<TextureRegion>> {
-        let definition = self.blocks.get(&block.reference().object_id())?;
-        let config = definition.borrow();
-        match &*config {
-            DefenseBlock::Regen(config) => Some(config.drawer.outline_regions(block, regions)),
             _ => None,
         }
     }
@@ -250,7 +237,7 @@ impl DefenseRuntime {
             building,
             config,
             &Self::build_turret_base_region(block, regions),
-            &regions.region(&block.name),
+            &crate::world::draw::block_region(block, regions),
             regions.is_found(&glow).then_some(&glow),
             draw,
         );
@@ -471,19 +458,19 @@ impl DefenseRuntime {
             }
             (DefenseBlock::Door(config), DefenseState::Door(state)) => state.draw(
                 building,
-                &regions.region(&block.name),
+                &crate::world::draw::block_region(block, regions),
                 &regions.region(&format!("{}-open", block.name)),
                 draw,
             ),
             (DefenseBlock::AutoDoor(config), DefenseState::AutoDoor(state)) => state.draw(
                 building,
-                &regions.region(&block.name),
+                &crate::world::draw::block_region(block, regions),
                 &regions.region(&format!("{}-open", block.name)),
                 draw,
             ),
             (DefenseBlock::Thruster(config), DefenseState::Wall { .. }) => config.draw_cached(
                 building,
-                &regions.region(&block.name),
+                &crate::world::draw::block_region(block, regions),
                 &regions.region(&format!("{}-top", block.name)),
                 draw,
             ),
@@ -491,7 +478,7 @@ impl DefenseRuntime {
                 building,
                 config,
                 &regions.region(&format!("{}-base", block.name)),
-                &regions.region(&block.name),
+                &crate::world::draw::block_region(block, regions),
                 &regions.region(&format!("{}-glow", block.name)),
                 world.time,
                 draw,
@@ -573,7 +560,7 @@ impl DefenseRuntime {
                 (Some(DefenseBlock::Thruster(config)), Some(DefenseState::Wall { .. })) => {
                     config.draw_cached(
                         building,
-                        &regions.region(&block.name),
+                        &crate::world::draw::block_region(block, regions),
                         &regions.region(&format!("{}-top", block.name)),
                         draw,
                     );
@@ -761,7 +748,7 @@ impl DefenseRuntime {
         world: &World,
         units: &UnitWorld,
         plan: &crate::entities::units::BuildPlan,
-        plans: &[&crate::entities::units::BuildPlan],
+        plans: crate::input::input_handler::QueryEachable<'_>,
         plan_team: Option<TeamId>,
         regions: &impl RegionSource,
         draw: &mut DrawList,
@@ -795,11 +782,11 @@ impl DefenseRuntime {
                     plan.config.as_deref(),
                     Some(crate::io::type_io::Object::Boolean(true))
                 );
-                let region = regions.region(&if open {
-                    format!("{}-open", block.name)
+                let region = if open {
+                    regions.region(&format!("{}-open", block.name))
                 } else {
-                    block.name.clone()
-                });
+                    crate::world::draw::block_region(block, regions)
+                };
                 draw.sprite(
                     &region.name,
                     context.x,
@@ -821,7 +808,7 @@ impl DefenseRuntime {
                 context.x,
                 context.y,
                 plan.rotation,
-                &regions.region(&block.name),
+                &crate::world::draw::block_region(block, regions),
                 &regions.region(&format!("{}-top", block.name)),
                 draw,
             ),
@@ -1348,26 +1335,18 @@ impl DefenseRuntime {
         true
     }
     pub fn wall_region(&self, world: &World, building: &Building) -> Option<String> {
-        let definition = self.blocks.get(&building.block.object_id())?;
-        let configuration = definition.borrow();
-        let block = world.resolve_block(&building.block);
-        let config = match &*configuration {
-            DefenseBlock::Wall(config) => config,
-            DefenseBlock::Thruster(config) => &config.wall,
-            DefenseBlock::ShieldWall(config) => &config.wall,
-            _ => return None,
-        };
-        if !config.autotile {
+        if !self.wall_autotiles(building) {
             return None;
         }
-        let bits = neighbor_bits(world, building, block.size)
-            .into_iter()
-            .enumerate()
-            .fold(0, |mask, (i, same)| mask | ((same as usize) << i));
+        let (DefenseState::Wall { bits, .. } | DefenseState::ShieldWall { bits, .. }) =
+            &self.states[&building.id]
+        else {
+            unreachable!()
+        };
         Some(format!(
             "{}-{}",
-            block.name,
-            super::super::tile_bitmask::VALUES[bits]
+            world.resolve_block(&building.block).name,
+            super::super::tile_bitmask::VALUES[*bits as usize]
         ))
     }
     /// Only the tile that passed the renderer's viewport and fog checks runs
@@ -1616,13 +1595,13 @@ impl DefenseRuntime {
         match (&*config, &mut *state) {
             (DefenseBlock::Door(_), DefenseState::Door(state)) => state.draw(
                 building,
-                &regions.region(&block.name),
+                &crate::world::draw::block_region(block, regions),
                 &regions.region(&format!("{}-open", block.name)),
                 draw,
             ),
             (DefenseBlock::AutoDoor(_), DefenseState::AutoDoor(state)) => state.draw(
                 building,
-                &regions.region(&block.name),
+                &crate::world::draw::block_region(block, regions),
                 &regions.region(&format!("{}-open", block.name)),
                 draw,
             ),
@@ -1662,7 +1641,7 @@ impl DefenseRuntime {
                 building,
                 config,
                 &regions.region(&format!("{}-base", block.name)),
-                &regions.region(&block.name),
+                &crate::world::draw::block_region(block, regions),
                 &regions.region(&format!("{}-glow", block.name)),
                 world.time,
                 draw,

@@ -13,7 +13,9 @@
 use super::network_widgets::{DialogFrame, DialogTooltips};
 use crate::{
     arc::{
+        graphics::Color,
         scene::ui::{
+            scroll_pane::ScrollPane,
             text_area::TextArea,
             text_field::{
                 TextField, TextFieldCommand, TextFieldFocusTarget, TextFieldStyle, next_focus,
@@ -28,7 +30,7 @@ use crate::{
     ui::{
         Bundle, Styles, UiAction, UiInput,
         element::{Bounds, TextMetrics, WHITE, rgba},
-        fonts::icon_code,
+        fonts::{icon_code, icon_font},
         menu_builder::MenuAssetSource,
     },
 };
@@ -315,9 +317,17 @@ impl SettingsTable {
 #[derive(Clone)]
 pub struct SettingsCategory {
     pub name: String,
-    pub icon: Option<String>,
+    pub icon: Option<CategoryIcon>,
     pub table: SettingsTable,
     pub builder: CategoryBuilder,
+    pub(crate) script_table: Option<i32>,
+}
+
+#[derive(Clone)]
+pub struct CategoryIcon {
+    pub name: String,
+    pub glyph: bool,
+    pub tint: Color,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -328,7 +338,7 @@ enum Page {
 #[derive(Clone, Copy)]
 enum SettingsIcon<'a> {
     Glyph(&'static str),
-    Region(&'a str),
+    Category(&'a CategoryIcon),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -339,31 +349,41 @@ enum Hit {
     Reset,
 }
 
-#[derive(Clone, Copy)]
-enum ScrollGesture {
-    Knob(f32),
-    Tap([f32; 2]),
-    Pan,
-}
-
-/// The three settings dialogs use the same non-fading Arc defaultPane.
+/// Dialogs using the vertical defaultPane supply their child height during
+/// layout. Input, fling, visual interpolation and the scrollbar belong to Arc.
 #[derive(Default)]
 pub(crate) struct SettingsScroll {
-    y: f32,
-    gesture: Option<ScrollGesture>,
+    pane: RefCell<ScrollPane>,
+    pointer: [f32; 2],
 }
 
 impl SettingsScroll {
     // Dimensions of Tex.scrollKnobVerticalBlack before applying Scl.
     pub(crate) const WIDTH: f32 = 24.0;
 
+    fn layout(scroll: &mut ScrollPane, bounds: Bounds, content: f32, scale: f32) {
+        scroll.set_scrolling_disabled(true, false);
+        scroll.set_vertical_knob_size(Self::WIDTH * scale, 40.0 * scale);
+        scroll.layout(bounds, [0.0, content]);
+    }
+
+    pub(crate) fn act(&mut self, delta: f32) {
+        self.pane.get_mut().act(delta);
+    }
+
     pub(crate) fn resize(&mut self, pane: Bounds, content: f32) {
-        self.y = self.offset(pane, content);
-        self.gesture = None;
+        let scroll = self.pane.get_mut();
+        scroll.cancel();
+        scroll.layout(pane, [0.0, content]);
     }
 
     pub(crate) fn offset(&self, pane: Bounds, content: f32) -> f32 {
-        self.y.min((content - pane.height).max(0.0))
+        let max = content - pane.height;
+        if max > 0.0 {
+            max - (max - self.pane.borrow().visual_scroll_y()).trunc()
+        } else {
+            0.0
+        }
     }
 
     pub(crate) fn content_width(pane: Bounds, content: f32, scale: f32) -> f32 {
@@ -374,86 +394,35 @@ impl SettingsScroll {
         }
     }
 
-    fn bar(&self, pane: Bounds, content: f32, scale: f32) -> Option<(Bounds, Bounds)> {
-        if content <= pane.height {
-            return None;
-        }
-        let width = Self::WIDTH * scale;
-        let track = Bounds::new(pane.x + pane.width - width, pane.y, width, pane.height);
-        let height = (pane.height * pane.height / content)
-            .floor()
-            .max(40.0 * scale)
-            .min(pane.height);
-        let fraction = self.offset(pane, content) / (content - pane.height);
-        let offset = (pane.height - height) * (1.0 - fraction);
-        let knob = Bounds::new(track.x, track.y + offset.floor(), width, height);
-        Some((track, knob))
-    }
-
     pub(crate) fn wheel(&mut self, amount: f32, pane: Bounds, content: f32) {
-        // Winit reports positive-up deltas; Arc's SdlInput negates them before scrolled().
-        self.y = (self.offset(pane, content) - amount * pane.height * 0.9 / 4.0)
-            .clamp(0.0, (content - pane.height).max(0.0));
+        let scroll = self.pane.get_mut();
+        scroll.layout(pane, [0.0, content]);
+        scroll.wheel(0.0, amount);
     }
 
-    /// A track press captures the event. Content taps remain clicks until a pan starts.
     pub(crate) fn press(&mut self, point: [f32; 2], pane: Bounds, content: f32, scale: f32) -> bool {
-        let Some((track, knob)) = self.bar(pane, content, scale) else {
-            return false;
-        };
-        let [x, y] = point;
-        if track.contains(x, y) {
-            if knob.contains(x, y) {
-                self.gesture = Some(ScrollGesture::Knob(y - knob.y));
-            } else {
-                let page = if y < knob.y { pane.height } else { -pane.height };
-                self.y = (self.offset(pane, content) + page).clamp(0.0, content - pane.height);
-            }
-            return true;
-        }
-        if pane.contains(x, y) {
-            self.gesture = Some(ScrollGesture::Tap(point));
-        }
-        false
+        self.pointer = point;
+        let scroll = self.pane.get_mut();
+        Self::layout(scroll, pane, content, scale);
+        content > pane.height && scroll.press(point, true)
     }
 
     pub(crate) fn drag(
         &mut self,
-        previous: [f32; 2],
+        _previous: [f32; 2],
         point: [f32; 2],
         pane: Bounds,
         content: f32,
         scale: f32,
     ) -> bool {
-        let [x, y] = point;
-        match self.gesture {
-            None => return false,
-            Some(ScrollGesture::Knob(grab)) => {
-                if let Some((track, knob)) = self.bar(pane, content, scale) {
-                    let travel = track.height - knob.height;
-                    if travel > 0.0 {
-                        let percent = 1.0 - (y - grab - track.y) / travel;
-                        self.y = percent.clamp(0.0, 1.0) * (content - pane.height);
-                    }
-                }
-            }
-            // ElementGestureListener's half tap square is 20 stage pixels.
-            Some(ScrollGesture::Tap(start))
-                if (x - start[0]).abs() < 20.0 && (y - start[1]).abs() < 20.0 =>
-            {
-                return false;
-            }
-            Some(ScrollGesture::Tap(_) | ScrollGesture::Pan) => {
-                self.gesture = Some(ScrollGesture::Pan);
-                self.y = (self.offset(pane, content) + y - previous[1])
-                    .clamp(0.0, (content - pane.height).max(0.0));
-            }
-        }
-        true
+        self.pointer = point;
+        let scroll = self.pane.get_mut();
+        Self::layout(scroll, pane, content, scale);
+        scroll.drag(point)
     }
 
     pub(crate) fn release(&mut self) {
-        self.gesture = None;
+        self.pane.get_mut().release(self.pointer);
     }
 
     pub(crate) fn draw(
@@ -464,10 +433,61 @@ impl SettingsScroll {
         content: f32,
         scale: f32,
     ) {
-        if let Some((track, knob)) = self.bar(pane, content, scale) {
-            let style = styles.get("defaultPane");
-            style.drawable("vScroll").unwrap().draw(list, track, scale, 1.0);
-            style.drawable("vScrollKnob").unwrap().draw(list, knob, scale, 1.0);
+        let mut scroll = self.pane.borrow_mut();
+        Self::layout(&mut scroll, pane, content, scale);
+        scroll.draw_bars(list, styles.get("defaultPane"), scale, WHITE);
+    }
+}
+
+impl crate::ui::Ui {
+    pub(crate) fn update_settings_scrolls(&mut self, delta: f32) {
+        self.controls.act(delta);
+        for (shown, scroll) in [
+            (self.settings.shown, &mut self.settings.scroll),
+            (self.language.shown, &mut self.language.scroll),
+            (self.game_data.shown, &mut self.game_data.scroll),
+            (self.database.shown, &mut self.database.scroll),
+            (self.mod_content.shown, &mut self.mod_content.scroll),
+            (self.join.shown, &mut self.join.scroll),
+            (self.admins.shown, &mut self.admins.scroll),
+            (self.bans.shown, &mut self.bans.list.scroll),
+        ] {
+            if shown {
+                scroll.act(delta);
+            }
+        }
+        if self.content_info.shown {
+            self.content_info.scroll.act(delta);
+        }
+        if self.traces.shown {
+            for scroll in &mut self.traces.list_scroll {
+                scroll.act(delta);
+            }
+        }
+        if self.mods.shown {
+            self.mods.act_scroll(delta);
+        }
+        if self.editor.info.shown {
+            self.editor.info.act_scroll(delta);
+        }
+        if self.editor.locales.shown {
+            self.editor.locales.act_scroll(delta);
+        }
+        if self.editor.sector_generate.shown {
+            self.editor.sector_generate.act_scroll(delta);
+        }
+        for rules in [
+            &mut self.editor.info_rules,
+            &mut self.game_rules,
+            &mut self.custom.play.custom_rules,
+        ] {
+            if rules.shown {
+                for banned in [&mut rules.banned_blocks, &mut rules.banned_units] {
+                    if banned.shown {
+                        banned.act_scroll(delta);
+                    }
+                }
+            }
         }
     }
 }
@@ -525,6 +545,7 @@ pub struct SettingsMenuDialog {
     page: Page,
     width: f32,
     height: f32,
+    last_rebuild_size: Option<[f32; 2]>,
     scale: f32,
     scroll: SettingsScroll,
     pointer: [f32; 2],
@@ -559,6 +580,7 @@ impl SettingsMenuDialog {
             page: Page::Menu,
             width: 0.0,
             height: 0.0,
+            last_rebuild_size: None,
             scale: 1.0,
             scroll: SettingsScroll::default(),
             pointer: [0.0, 0.0],
@@ -751,29 +773,72 @@ impl SettingsMenuDialog {
         table.install_defaults(&mut self.settings);
         self.categories.push(SettingsCategory {
             name: name.into(),
-            icon,
+            icon: icon.map(|name| CategoryIcon { name, glyph: false, tint: WHITE }),
             table,
             builder: Rc::new(RefCell::new(builder)),
+            script_table: None,
         });
     }
-    pub(crate) fn rebuild_table(&mut self, id: i32, rows: Vec<Setting>) {
-        let table = match id {
-            -1 => &mut self.main,
-            0 => &mut self.game,
-            1 => &mut self.graphics,
-            2 => &mut self.sound,
-            3 => &mut self.dev,
-            _ => &mut self.categories[id as usize - 4].table,
+    pub(crate) fn set_script_categories(&mut self, mut categories: Vec<SettingsCategory>) {
+        let selected = match self.page {
+            Page::Category(index) if index >= 4 => self.categories[index - 4].script_table,
+            _ => None,
         };
-        table.settings = rows;
-        if matches!(self.page, Page::Category(index) if index as i32 == id) {
-            self.descriptions = DialogTooltips::default();
-            self.tooltip_targets.clear();
-            self.pressed = None;
-            self.dragging = None;
-            self.focused_text = None;
-            self.text_widgets.clear();
-            self.scroll.resize(self.pane(), self.content_height());
+        for category in &mut categories {
+            // Updating the menu's Seq does not rebuild an existing SettingsTable.
+            // Retain its live formatter labels and callback identities.
+            if let Some(previous) = self.categories.iter().find(|old| old.script_table == category.script_table) {
+                category.table.clone_from(&previous.table);
+            }
+        }
+        self.categories.retain(|category| category.script_table.is_none());
+        self.categories.extend(categories);
+        if let Some(selected) = selected {
+            match self.categories.iter().position(|category| category.script_table == Some(selected)) {
+                Some(index) => self.page = Page::Category(index + 4),
+                None => self.back_to_menu(),
+            }
+        }
+        self.scroll.resize(self.pane(), self.content_height());
+    }
+    pub(crate) fn rebuild_table(&mut self, id: i32, rows: Vec<Setting>) {
+        let mut visible = matches!(self.page, Page::Category(index) if index < 4 && index as i32 == id);
+        match id {
+            -1 => self.main.settings = rows,
+            0 => self.game.settings = rows,
+            1 => self.graphics.settings = rows,
+            2 => self.sound.settings = rows,
+            3 => self.dev.settings = rows,
+            _ => {
+                for (index, category) in self.categories.iter_mut().enumerate() {
+                    if category.script_table == Some(id) {
+                        category.table.settings.clone_from(&rows);
+                        visible |= self.page == Page::Category(index + 4);
+                    }
+                }
+            }
+        }
+        if visible {
+            self.rebuild_widgets();
+        }
+    }
+    fn rebuild_widgets(&mut self) {
+        self.descriptions = DialogTooltips::default();
+        self.tooltip_targets.clear();
+        self.pressed = None;
+        self.dragging = None;
+        self.focused_text = None;
+        self.text_widgets.clear();
+        self.scroll.resize(self.pane(), self.content_height());
+    }
+    fn rebuild_sliders(&mut self, settings: &[Setting], changes: &mut Vec<SettingsChange>) {
+        // SliderSetting.add installs the listener after setValue, then fires
+        // change even when the stored value already equals the new value.
+        for item in settings {
+            if let SettingKind::Slider { min, max, step, .. } = item.kind {
+                let value = slider_value(self.settings.get_int(&item.name) as f32, min, max, step);
+                changes.extend(self.change_row(item, SettingValue::Int(value)));
+            }
         }
     }
     pub fn show(&mut self) {
@@ -781,6 +846,7 @@ impl SettingsMenuDialog {
         self.back_to_menu();
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+        self.last_rebuild_size.get_or_insert([width, height]);
         self.width = width;
         self.height = height;
         self.scale = scale;
@@ -788,6 +854,25 @@ impl SettingsMenuDialog {
         if let Some(dialog) = &mut self.scale_confirmation {
             dialog.frame.resize(width, height, scale);
         }
+    }
+
+    pub(crate) fn on_resize(&mut self) -> Vec<UiAction> {
+        let size = [self.width, self.height];
+        if self.last_rebuild_size == Some(size) {
+            return Vec::new();
+        }
+        self.last_rebuild_size = Some(size);
+        let mut changes = Vec::new();
+        // SettingsMenuDialog.onResize only recreates these four tables, in
+        // this order. A mod's category keeps its actors and text focus.
+        for index in [1, 2, 0, 3] {
+            let rows = self.table(index).settings.clone();
+            self.rebuild_sliders(&rows, &mut changes);
+        }
+        if matches!(self.page, Page::Category(0..=3)) {
+            self.rebuild_widgets();
+        }
+        Self::actions(changes)
     }
 
     pub fn show_scale_confirmation(&mut self) {
@@ -886,7 +971,7 @@ impl SettingsMenuDialog {
         }
     }
     fn menu_entries(&self) -> Vec<(&str, Option<SettingsIcon<'_>>, Option<usize>, Option<SettingsCommand>)> {
-        use SettingsIcon::{Glyph, Region};
+        use SettingsIcon::{Category, Glyph};
         let mut entries = vec![
             ("@settings.game", Some(Glyph("settings")), Some(0), None),
             ("@settings.graphics", Some(Glyph("image")), Some(1), None),
@@ -916,7 +1001,7 @@ impl SettingsMenuDialog {
         for (index, category) in self.categories.iter().enumerate() {
             entries.push((
                 &category.name,
-                category.icon.as_deref().map(Region),
+                category.icon.as_ref().map(Category),
                 Some(index + 4),
                 None,
             ));
@@ -1309,7 +1394,8 @@ impl SettingsMenuDialog {
             | UiInput::KeyF5
             | UiInput::PointerRightDown
             | UiInput::PointerRightUp
-            | UiInput::PointerMiddleDown => {}
+            | UiInput::PointerMiddleDown
+            | UiInput::PointerMiddleUp => {}
             // Focused text events were consumed by the shared widget above.
             UiInput::Text(_) | UiInput::KeyBackspace | UiInput::TextField(_) => {}
             UiInput::Scroll { amount } => {
@@ -1384,18 +1470,8 @@ impl SettingsMenuDialog {
                                     value: None,
                                 });
                             }
-                            for item in items {
-                                if let SettingKind::Slider { min, max, step, .. } = item.kind {
-                                    let value = slider_value(
-                                        self.settings.get_int(&item.name) as f32,
-                                        min,
-                                        max,
-                                        step,
-                                    );
-                                    changes
-                                        .extend(self.change_row(&item, SettingValue::Int(value)));
-                                }
-                            }
+                            self.rebuild_sliders(&items, &mut changes);
+                            self.rebuild_widgets();
                             return Ok(Self::actions(changes));
                         }
                         None => {}
@@ -1667,10 +1743,18 @@ impl SettingsMenuDialog {
             let x = bounds.x + 24.0 * self.scale;
             let y = bounds.y + bounds.height / 2.0;
             match icon {
-                SettingsIcon::Region(name) => {
-                    let region = assets.region(name);
-                    let fit = 32.0 * self.scale / region.width.max(region.height);
-                    list.sprite(&region.name, x, y, region.width * fit, region.height * fit, 0.0);
+                SettingsIcon::Category(icon) => {
+                    list.color = icon.tint;
+                    if icon.glyph {
+                        crate::ui::icon_draw::centered_font(
+                            list, icon_code(&icon.name).unwrap(), icon_font(&icon.name), [x, y],
+                        );
+                    } else {
+                        let region = assets.region(&icon.name);
+                        let fit = 32.0 * self.scale / region.width.max(region.height);
+                        list.sprite(&region.name, x, y, region.width * fit, region.height * fit, 0.0);
+                    }
+                    list.color = WHITE;
                 }
                 SettingsIcon::Glyph(name) => {
                     crate::ui::icon_draw::centered(list, icon_code(name).unwrap(), [x, y]);

@@ -557,18 +557,13 @@ pub(super) fn update_build_boost(
 ) {
     let world = context.world;
     if !definition.flying {
-        let air = world.block_ref(crate::content::Blocks::AIR);
-        let floor_ref = world
-            .tile_world(unit.x, unit.y)
-            .filter(|tile| tile.block == air)
-            .map_or_else(|| air.clone(), |tile| tile.floor.clone());
+        let floor_ref = unit.floor_on(world);
         let boost_floor = {
             let floor = world.floor(&floor_ref).unwrap();
             world.resolve_block(&floor_ref).is_duct || floor.damage_taken > 0.0 || floor.is_deep()
         };
         unit.update_boosting(
             definition.boost_when_building || moving || boost_floor,
-            false,
             definition,
             world,
             context.units,

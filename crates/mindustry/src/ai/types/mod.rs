@@ -64,17 +64,6 @@ use crate::{
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
-use std::time::Duration;
-
-/// Returns the deterministic simulation timestamp used by AI path requests.
-///
-/// `GameState::tick` advances in 60 Hz simulation ticks.  Path request caches
-/// use millisecond durations, so convert the simulation clock to the same unit
-/// instead of consulting the host wall clock.  This keeps cache expiry and
-/// request scheduling identical when a simulation is replayed.
-pub(crate) fn simulation_time_ms(tick: f64) -> u64 {
-    (tick * (1000.0 / 60.0)) as u64
-}
 
 pub enum ControllerState {
     Base(AIController),

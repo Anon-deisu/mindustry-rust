@@ -280,6 +280,20 @@ impl Renderer {
         Ok(())
     }
 
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(super) fn restore_schematic_cache(&mut self, old: &mut Self) {
+        // Cached preview FBOs are derived from schematics, not authored data.
+        // The normal getPreview path will redraw them in the new context.
+        self.schematics.previews = std::mem::take(&mut old.schematics.previews);
+        for preview in self.schematics.previews.drain_previews() {
+            old.regions.remove(&preview.region);
+            old.textures.remove(&preview.path);
+        }
+        self.schematics.next_id = old.schematics.next_id;
+        self.schematics.options = old.schematics.options;
+        self.schematics.mobile = old.schematics.mobile;
+    }
+
     pub fn set_schematic_render_options(&mut self, options: PlanRenderOptions) {
         self.schematics.options = options;
     }
@@ -419,10 +433,7 @@ impl Renderer {
         self.render_commands_to_fbo([shadow.width, shadow.height], &frame.shadow)?;
         target.begin(&self.gl);
         self.render_commands_to_fbo(frame.size, &DrawList::new())?;
-        unsafe {
-            self.gl
-                .uniform_4_f32(Some(&self.mix_uniform), 0.0, 0.0, 0.0, 0.0);
-        }
+        self.mix_packed = Color::CLEAR.to_float_bits();
         let [width, height] = [frame.size[0] as f32, frame.size[1] as f32];
         self.quad(
             [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]],

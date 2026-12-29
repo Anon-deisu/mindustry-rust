@@ -2,11 +2,11 @@
 // Source: core/src/mindustry/entities/comp/PayloadComp.java
 // Source: core/src/mindustry/input/MobileInput.java
 // Source: core/src/mindustry/entities/Units.java
+use super::input_handler::InputWorld;
 use crate::{
-    ContentId,
     arc::math::{Rect, Vec2, geom::Geometry},
-    core::{World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, UnitRef, UnitWorld, entity_pool::EntityHandle},
+    core::World,
+    entities::UnitRef,
     game::Teams,
     io::player_serialization,
     net::{payload_calls, rpc::RpcPacket, rpc_schema::RpcId},
@@ -14,7 +14,7 @@ use crate::{
         BuildingRef,
         blocks::payloads::Payload,
         build::{Build, BuildEnvironment},
-        meta::{BuildVisibility, VisibilityContext},
+        meta::BuildVisibility,
     },
 };
 use std::io;
@@ -26,19 +26,7 @@ pub enum PayloadTarget {
     Position(Vec2),
 }
 
-/// Both native input paths query and submit against the same live carrier.
-pub(super) struct PayloadInput<'a, 'frame, 'services> {
-    pub player: &'a EntityHandle,
-    pub world: &'a mut World,
-    pub units: &'a mut UnitWorld,
-    pub combat: &'a mut CombatWorld,
-    pub frame: &'a mut UnitFrameContext<'frame, 'services>,
-    pub visibility: &'a VisibilityContext,
-    pub advanced_launch_pad_unlocked: bool,
-    pub sun_id: ContentId,
-}
-
-impl PayloadInput<'_, '_, '_> {
+impl InputWorld<'_, '_, '_> {
     pub fn try_pickup(&mut self, reference: &UnitRef) -> io::Result<()> {
         let carrier = self.units.resolve_ref(self.world, reference, None);
         let definition = self.units.unit_type(carrier.type_id);

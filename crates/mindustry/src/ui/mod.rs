@@ -71,7 +71,6 @@ pub enum UiAction {
     SchematicCommand(dialogs::schematics_dialog::SchematicCommand),
     JoinCommand(dialogs::join_dialog::JoinCommand),
     HostCommand(dialogs::host_dialog::HostCommand),
-    AdministrationCommand(dialogs::admins_dialog::AdministrationCommand),
     ModsCommand(dialogs::mods_dialog::ModsCommand),
     ModBrowserCommand(dialogs::mod_browser_dialog::ModBrowserCommand),
     PlayerListCommand(fragments::player_list_fragment::PlayerListCommand),
@@ -131,6 +130,7 @@ pub enum UiInput {
     PointerRightDown,
     PointerRightUp,
     PointerMiddleDown,
+    PointerMiddleUp,
     Scroll { amount: f32 },
     Text(String),
     KeyBackspace,
@@ -403,15 +403,8 @@ impl Ui {
         &mut self,
         event: UiInput,
         metrics: &impl element::TextMetrics,
-        assets: &impl menu_builder::MenuAssetSource,
     ) -> Result<Vec<UiAction>, Box<dyn std::error::Error>> {
         use dialogs::editor_maps_dialog::EditorMapsCommand;
-        let style = crate::arc::scene::ui::text_field::TextFieldStyle::from_style(
-            self.styles.get("defaultField"),
-            assets,
-            self.scale,
-        );
-        self.editor_maps.prepare_text_field(style, metrics);
         let mut actions: Vec<_> = self
             .editor_maps
             .input(event, &self.bundle, metrics)?
@@ -423,18 +416,17 @@ impl Ui {
             .collect();
         if self.editor_maps.list.filters.save_requested {
             self.editor_maps.list.filters.save_requested = false;
-            self.custom.list.settings = self.editor_maps.list.settings.clone();
-            self.settings
-                .settings
-                .put_json("editormapviewsettings", &self.custom.list.settings)?;
-            actions.push(UiAction::SettingsChanged(
-                dialogs::settings_menu_dialog::SettingsChange {
-                    name: "editormapviewsettings".into(),
-                    value: self.settings.settings.get("editormapviewsettings").cloned(),
-                },
-            ));
+            actions.push(self.save_map_view_settings()?);
         }
         Ok(actions)
+    }
+    fn save_map_view_settings(&mut self) -> std::io::Result<UiAction> {
+        let key = "editormapviewsettings";
+        self.settings.settings.put_json(key, &*self.custom.list.settings.borrow())?;
+        Ok(UiAction::SettingsChanged(dialogs::settings_menu_dialog::SettingsChange {
+            name: key.into(),
+            value: self.settings.settings.get(key).cloned(),
+        }))
     }
     pub fn draw_editor_maps(
         &mut self,
@@ -443,14 +435,8 @@ impl Ui {
         assets: &impl menu_builder::MenuAssetSource,
     ) {
         if self.editor_maps.shown() {
-            let style = crate::arc::scene::ui::text_field::TextFieldStyle::from_style(
-                self.styles.get("defaultField"),
-                assets,
-                self.scale,
-            );
-            self.editor_maps.prepare_text_field(style, metrics);
             self.editor_maps
-                .draw(list, &self.bundle, &self.styles, metrics);
+                .draw(list, &self.bundle, &self.styles, metrics, assets, self.menu.platform);
         }
     }
     pub fn input_logic(
@@ -649,13 +635,16 @@ impl Ui {
         bindings: &crate::input::binding::KeyBindings,
         metrics: &impl element::TextMetrics,
         assets: &impl menu_builder::MenuAssetSource,
+        scroll_x: f32,
     ) -> Vec<UiAction> {
-        if let Some(actions) = self.input_overlay(&event) {
+        if let Some(actions) = self.input_overlay_axes(&event, scroll_x) {
             return actions;
         }
-        self.controls
-            .prepare_search(&self.styles, assets, self.menu.platform.mobile, metrics);
-        self.controls.input(event, bindings, &self.bundle, metrics)
+        self.controls.prepare(
+            self.scene_bounds(), &self.bundle, &self.styles, assets,
+            self.menu.platform.mobile, metrics, bindings,
+        );
+        self.controls.input(event, bindings, metrics, scroll_x)
     }
     pub fn draw_controls(
         &mut self,
@@ -664,12 +653,14 @@ impl Ui {
         metrics: &impl element::TextMetrics,
         assets: &impl menu_builder::MenuAssetSource,
     ) {
-        if self.controls.shown {
+        if self.controls.visible() {
             list.z = crate::graphics::Layer::MAX + 1.0;
+            self.controls.prepare(
+                self.scene_bounds(), &self.bundle, &self.styles, assets,
+                self.menu.platform.mobile, metrics, bindings,
+            );
             self.controls
-                .prepare_search(&self.styles, assets, self.menu.platform.mobile, metrics);
-            self.controls
-                .draw(list, &self.bundle, &self.styles, bindings, metrics);
+                .draw(list, &self.bundle, &self.styles, bindings, metrics, assets);
         }
     }
     fn input_overlay(&mut self, event: &UiInput) -> Option<Vec<UiAction>> {
@@ -781,8 +772,10 @@ impl Ui {
     ) {
         if self.schematics.shown {
             list.z = crate::graphics::Layer::MAX + 1.0;
+            let scene = self.scene_bounds();
             self.schematics.draw(
                 list,
+                scene,
                 catalog,
                 context,
                 details,
@@ -917,6 +910,17 @@ impl Ui {
             self.logic_dialog
                 .refresh_world_variables(&logic.world, &logic.units, delta_ticks);
         }
+    }
+    pub fn settings_active(&self) -> bool {
+        self.settings.shown
+            && !self.settings.confirming_scale()
+            && !self.game_data.shown
+            && !self.language.shown
+            && !self.controls.shown
+            && self.file_chooser.is_none()
+            && !self.loading.captures_input()
+            && !self.error_message.shown()
+            && !self.menus.shown()
     }
     pub fn input_settings(
         &mut self,
@@ -1114,6 +1118,10 @@ impl Ui {
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.viewport = [width, height];
         self.scale = scale;
+        self.settings.resize(width, height, scale);
+        if self.settings_active() {
+            self.pending_actions.extend(self.settings.on_resize());
+        }
         self.update_margins();
         self.tooltips.resize([width, height], scale);
         self.tooltips.offset_y = 19.0
@@ -1129,6 +1137,9 @@ impl Ui {
         self.content_info.resize(width, height, scale);
         self.database.resize(width, height, scale);
         self.about.resize(width, height, scale);
+        self.custom.play.mobile = self.menu.platform.mobile;
+        self.custom.list.mobile = self.menu.platform.mobile;
+        self.editor_maps.list.mobile = self.menu.platform.mobile;
         self.custom.play.mobile = self.menu.platform.mobile;
         self.custom.resize(width, height, scale);
         self.editor.mobile = self.menu.platform.mobile;
@@ -1169,7 +1180,6 @@ impl Ui {
         }
         self.game_rules.resize(width, height, scale);
         self.discord.resize(width, height, scale);
-        self.settings.resize(width, height, scale);
         self.language.resize(width, height, scale);
         self.load_dialog.resize(width, height, scale);
         self.save_dialog.resize(width, height, scale);
@@ -1194,6 +1204,8 @@ impl Ui {
         self.custom.play.prepare_rules(registry, blocks, waves, live_teams)
     }
     pub fn set_rule_planets(&mut self, planets: &crate::content::Planets) {
+        self.custom.list.set_planets(planets);
+        self.editor_maps.list.set_planets(planets);
         self.custom.play.custom_rules.set_planets(planets);
         self.game_rules.set_planets(planets);
     }
@@ -1279,7 +1291,7 @@ impl Ui {
     }
     pub fn load_persistent_ui(&mut self) {
         self.hud.editor_blocks.load_favorites(&self.settings.settings);
-        self.custom.list.settings = self.settings.settings.get_json(
+        *self.custom.list.settings.borrow_mut() = self.settings.settings.get_json(
             "editormapviewsettings",
             dialogs::map_list_dialog::MapViewSettings::default,
         );
@@ -1414,7 +1426,7 @@ impl Ui {
                 return Ok(actions);
             }
         }
-        let actions = self.input(event);
+        let actions = self.input(event, metrics);
         self.custom.play.open_rules_content(logic);
         Ok(actions)
     }
@@ -1585,7 +1597,7 @@ impl Ui {
         self.hud
             .draw(list, logic, &self.bundle, objective_texts, player, metrics, atlas);
     }
-    pub fn input(&mut self, event: UiInput) -> Vec<UiAction> {
+    pub fn input(&mut self, event: UiInput, metrics: &impl element::TextMetrics) -> Vec<UiAction> {
         if let Some(actions) = self.input_overlay(&event) {
             return actions;
         }
@@ -1624,7 +1636,7 @@ impl Ui {
         if self.game_data.shown {
             return self
                 .game_data
-                .input(event)
+                .input(event, &self.bundle, &mut self.menus)
                 .into_iter()
                 .map(UiAction::GameDataCommand)
                 .collect();
@@ -1666,20 +1678,12 @@ impl Ui {
             return Vec::new();
         }
         if self.admins.shown {
-            return self
-                .admins
-                .input(event, &self.bundle)
-                .into_iter()
-                .map(UiAction::AdministrationCommand)
-                .collect();
+            self.admins.input(event, &self.bundle, &mut self.menus);
+            return Vec::new();
         }
         if self.bans.shown {
-            return self
-                .bans
-                .input(event, &self.bundle)
-                .into_iter()
-                .map(UiAction::AdministrationCommand)
-                .collect();
+            self.bans.input(event, &self.bundle, &mut self.menus);
+            return Vec::new();
         }
         if self.host.shown {
             return self
@@ -1692,7 +1696,7 @@ impl Ui {
         if self.join.shown {
             return self
                 .join
-                .input(event, &self.bundle)
+                .input(event, &self.bundle, &mut self.menus)
                 .into_iter()
                 .map(UiAction::JoinCommand)
                 .collect();
@@ -1722,24 +1726,18 @@ impl Ui {
             return self.about.input(event);
         }
         if self.custom.shown() {
-            let mut actions = self
-                .custom
-                .input(event, &self.bundle, &self.settings.settings);
+            let mut actions = match self.custom.input(event, &self.bundle, &self.settings.settings, metrics) {
+                Ok(actions) => actions,
+                Err(error) => {
+                    self.show_exception("", &error);
+                    return Vec::new();
+                }
+            };
             if self.custom.list.filters.save_requested {
                 self.custom.list.filters.save_requested = false;
-                self.editor_maps.list.settings = self.custom.list.settings.clone();
-                match self
-                    .settings
-                    .settings
-                    .put_json("editormapviewsettings", &self.custom.list.settings)
-                {
-                    Ok(()) => actions.push(UiAction::SettingsChanged(
-                        dialogs::settings_menu_dialog::SettingsChange {
-                            name: "editormapviewsettings".into(),
-                            value: self.settings.settings.get("editormapviewsettings").cloned(),
-                        },
-                    )),
-                    Err(error) => self.show_error_message(error.to_string()),
+                match self.save_map_view_settings() {
+                    Ok(action) => actions.push(action),
+                    Err(error) => self.show_exception("", &error),
                 }
             }
             return actions;
@@ -1770,6 +1768,7 @@ impl Ui {
         actions
     }
     pub fn update(&mut self, delta_seconds: f32, delta_ticks: f32) {
+        self.update_settings_scrolls(delta_seconds);
         self.fade_in.act();
         self.menus.act(delta_seconds);
         if let Some(chooser) = &mut self.file_chooser {
@@ -1781,6 +1780,15 @@ impl Ui {
         if self.save_dialog.shown {
             self.save_dialog.act(delta_seconds);
         }
+        if self.custom.list.shown {
+            self.custom.list.act(delta_seconds);
+        }
+        if self.editor_maps.list.shown {
+            self.editor_maps.list.act(delta_seconds);
+        }
+        self.game_rules.loadout.act(delta_seconds);
+        self.custom.play.custom_rules.loadout.act(delta_seconds);
+        self.editor.info_rules.loadout.act(delta_seconds);
         self.full_text.update(delta_seconds);
         self.error_message.update(delta_seconds);
         self.tooltips.update(delta_seconds);
@@ -2243,7 +2251,7 @@ impl Ui {
             self.about.draw(list, &self.bundle, &self.styles, metrics, assets);
         }
         if self.custom.shown() {
-            self.custom.draw(list, &self.bundle, &self.styles);
+            self.custom.draw(list, &self.bundle, &self.styles, metrics, assets, self.menu.platform);
         }
         if self.game_rules.shown {
             self.game_rules.draw(
@@ -2295,7 +2303,7 @@ impl Ui {
             self.player_palette.draw(list, &self.styles);
         }
         if self.game_data.shown {
-            self.game_data.draw(list, &self.bundle, &self.styles);
+            self.game_data.draw(list, &self.bundle, &self.styles, metrics, assets);
         }
         if self.building_color.shown {
             self.building_color.draw(list, &self.bundle, &self.styles);

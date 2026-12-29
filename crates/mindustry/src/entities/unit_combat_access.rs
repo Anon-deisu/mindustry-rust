@@ -104,69 +104,19 @@ impl<'a> UnitCombatAccess<'a> {
             / frame.state.rules.unit_health(unit.team);
         if unit.entity_kind == crate::type_::UnitEntityKind::TargetDummy {
             if let Some(building) = unit.target_dummy_building.clone() {
-                crate::world::building_ref::with_building_ref_detached(
-                    world,
-                    self.world,
-                    &building,
-                    detached.as_deref_mut(),
-                    |target, world, _, _| {
-                        use crate::world::{
-                            blocks::defense::runtime::{DefenseBlock, DefenseState},
-                            building_ref::BuildingRefTarget,
-                        };
-                        let (block, state) = match target {
-                            BuildingRefTarget::Live(id) => (
-                                world.buildings[&id].block.clone(),
-                                world.defense.states.get_mut(&id),
-                            ),
-                            BuildingRefTarget::Payload(payload) => (
-                                payload.build.block.clone(),
-                                payload
-                                    .defense
-                                    .as_mut()
-                                    .and_then(|state| state.defense.as_mut()),
-                            ),
-                        };
-                        if world
-                            .defense
-                            .blocks
-                            .get(&block.object_id())
-                            .is_some_and(|definition| {
-                                matches!(&*definition.borrow(), DefenseBlock::TargetDummy(_))
-                            })
-                        {
-                            let DefenseState::TargetDummy(dummy) =
-                                state.expect("TargetDummy building retains its subclass state")
-                            else {
-                                unreachable!("TargetDummy type and subclass state agree");
-                            };
-                            dummy.dummy_hit(scaled)
-                        }
-                    },
-                );
+                Unit::target_dummy_raw_damage(world, self.world, &building, scaled, detached);
             }
             return Ok(());
         }
-        let had_shields = unit.shield_comp.shield > 0.0001;
-        let remainder = if scaled.is_nan() || unit.shield_comp.shield.is_nan() {
-            f32::NAN
-        } else {
-            scaled - unit.shield_comp.shield.max(0.0).min(scaled)
-        };
         let unit = self.resolve_ref_mut(world, reference, detached.as_deref_mut());
-        let mut result =
+        let result =
             unit.shield_comp
                 .raw_damage(&mut unit.health_comp, scaled, definition.killable);
         if result.health_event == HealthEvent::Killed {
             self.kill_ref(world, combat, frame, reference, detached.as_deref_mut())?;
         }
-        let unit = self.resolve_ref_mut(world, reference, detached.as_deref_mut());
-        result.shield_broken = remainder > 0.0
-            && definition.killable
-            && had_shields
-            && unit.shield_comp.shield <= 0.0001;
-        if result.shield_broken {
-            let unit = self.resolve_ref(world, reference, detached.as_deref());
+        let unit = self.resolve_ref(world, reference, detached.as_deref());
+        if result.shield_broken(&unit.shield_comp) {
             let color = self
                 .world
                 .unit_type(unit.type_id)

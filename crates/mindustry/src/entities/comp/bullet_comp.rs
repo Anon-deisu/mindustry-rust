@@ -43,10 +43,19 @@ pub struct StickyTarget {
     pub rotation_offset: f32,
 }
 
+/// The single Object slot on BulletComp. A new assignment replaces the old
+/// value even when a weapon and its projectile use different data types.
 #[derive(Clone, Debug)]
-pub enum BulletPositionData {
+pub enum BulletData {
+    Liquid(ContentId),
+    Bullet(crate::entities::entity_pool::EntityHandle),
     Position(Vec2),
     Target(BulletTargetRef),
+    Driver(
+        std::rc::Rc<
+            std::cell::RefCell<crate::world::blocks::distribution::mass_driver::DriverBulletData>,
+        >,
+    ),
 }
 
 #[derive(Clone, Debug)]
@@ -149,14 +158,7 @@ pub struct Bullet {
     pub vel: Vec2,
     pub collided: Vec<EntityId>,
     pub fdata: f32,
-    pub data_liquid: Option<ContentId>,
-    pub data_bullet: Option<crate::entities::entity_pool::EntityHandle>,
-    pub data_position: Option<BulletPositionData>,
-    pub driver_data: Option<
-        std::rc::Rc<
-            std::cell::RefCell<crate::world::blocks::distribution::mass_driver::DriverBulletData>,
-        >,
-    >,
+    pub data: Option<BulletData>,
     pub keep_alive: bool,
     pub just_spawned: bool,
     pub aim_tile: Option<TileRef>,
@@ -197,10 +199,7 @@ impl Bullet {
             vel: Vec2::new(0.0, 0.0),
             collided: Vec::with_capacity(6),
             fdata: 0.0,
-            data_liquid: None,
-            data_bullet: None,
-            data_position: None,
-            driver_data: None,
+            data: None,
             keep_alive: false,
             just_spawned: true,
             aim_tile: None,
@@ -287,10 +286,7 @@ impl Bullet {
         self.aim_y = 0.0;
         self.building_damage_multiplier = 0.0;
         self.damage = 0.0;
-        self.data_liquid = None;
-        self.data_bullet = None;
-        self.data_position = None;
-        self.driver_data = None;
+        self.data = None;
         self.delta_x = 0.0;
         self.delta_y = 0.0;
         self.fdata = 0.0;

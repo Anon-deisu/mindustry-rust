@@ -7,6 +7,7 @@
 // Source: Arc/arc-core/src/arc/graphics/g2d/Fill.java
 // Source: Arc/arc-core/src/arc/graphics/g2d/Lines.java
 // Source: Arc/arc-core/src/arc/graphics/Color.java
+// Source: Arc/arc-core/src/arc/mock/MockGraphics.java
 //! Script drawing borrows the caller's real layer and atlas only for the
 //! duration of the callback. Cubemaps are owned independently of a draw batch.
 use super::{
@@ -14,14 +15,14 @@ use super::{
     number_value, string_arg, string_value,
 };
 use crate::{
-    arc::{graphics::Color, math::Mathf},
+    arc::{graphics::Color, math::Mathf, mock_graphics::MockGraphics},
     graphics::{
         BlendMode, DrawList, Layer, Primitive, TextureRegion, Viewport,
         cubemap_mesh::Cubemap, draw::RegionSource,
     },
 };
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     rc::Rc,
 };
@@ -40,6 +41,7 @@ pub(super) struct Graphics {
     backgrounds: Rc<RefCell<HashMap<String, u64>>>,
     colors: Rc<RefCell<HashMap<String, Rc<Cell<Color>>>>>,
     last_view: Rc<Cell<Option<(Viewport, [u32; 2])>>>,
+    headless: Rc<OnceCell<Rc<MockGraphics>>>,
     cubemap_loader: Rc<RefCell<Option<CubemapLoader>>>,
     pending_cubemap: Rc<RefCell<Option<Rc<dyn Cubemap>>>>,
 }
@@ -51,6 +53,10 @@ pub(super) struct Frame<'a> {
 }
 
 impl HostEventHub {
+    pub fn bind_mock_graphics(&self, graphics: &Rc<MockGraphics>) {
+        self.graphics.headless.set(graphics.clone()).unwrap();
+    }
+
     pub fn set_graphics_view(&self, camera: Viewport, screen: [u32; 2]) {
         self.graphics.last_view.set(Some((camera, screen)));
     }
@@ -246,6 +252,14 @@ impl<'a> GameHost<'a> {
             .ok_or_else(|| HostError::new("No active draw batch"))
     }
 
+    fn atlas(&self) -> Result<&dyn RegionSource, HostError> {
+        if let Some(packer) = self.multi_packer.as_deref() {
+            return Ok(packer.atlas());
+        }
+        self.render_frame.as_ref().map(|frame| frame.atlas)
+            .ok_or_else(|| HostError::new("No active texture atlas"))
+    }
+
     pub(super) fn graphics_field(
         &mut self,
         object: &HostHandle,
@@ -430,7 +444,7 @@ impl<'a> GameHost<'a> {
                 DrawObject::Region(region) => {
                     return match name {
                         "scl" => Ok(num(region.scale)),
-                        "found" => Ok(HostValue::Bool(self.frame()?.atlas.is_found(region))),
+                        "found" => Ok(HostValue::Bool(self.atlas()?.is_found(region))),
                         _ => Err(HostError::new(format!(
                             "Unknown TextureRegion method '{name}'"
                         ))),
@@ -478,6 +492,38 @@ impl<'a> GameHost<'a> {
                 let (camera, screen) = self.graphics_view()?;
                 Ok(num(screen[0] as f32 / camera.width))
             }
+            ("graphics:MockGraphics", _) => {
+                let graphics = self.event_hub.graphics.headless.get().unwrap();
+                Ok(match (name, args) {
+                    ("getFrameId", []) => HostValue::Number(graphics.frame_id() as f64),
+                    ("getDeltaTime", []) => num(graphics.delta_time()),
+                    ("getFramesPerSecond", []) => HostValue::Number(graphics.frames_per_second().into()),
+                    ("incrementFrameId", []) => {
+                        graphics.increment_frame_id();
+                        HostValue::Undefined
+                    }
+                    ("updateTime", []) => {
+                        graphics.update_time(std::time::Instant::now());
+                        HostValue::Undefined
+                    }
+                    ("getWidth" | "getHeight" | "getBackBufferWidth" | "getBackBufferHeight"
+                        | "getPpiX" | "getPpiY" | "getPpcX" | "getPpcY" | "getDensity", []) => num(0.0),
+                    ("getAspect", []) => num(f32::NAN),
+                    ("getSafeInsets", []) => HostValue::Array(vec![num(0.0); 4]),
+                    ("getGL20" | "getGL30" | "getBufferFormat", []) => HostValue::Null,
+                    ("isHidden", []) => HostValue::Bool(true),
+                    ("isPortrait" | "isGL30Available" | "supportsInstancing"
+                        | "isContinuousRendering" | "isFullscreen", [])
+                    | ("supportsExtension", [HostValue::String(_)])
+                    | ("setFullscreen", [HostValue::Bool(_)]) => HostValue::Bool(false),
+                    // Arc's mock backend intentionally ignores window and GL setters.
+                    ("setGL20" | "setGL30" | "setTitle" | "setVSync" | "setContinuousRendering"
+                        | "setPreferredFPS", [_])
+                    | ("setWindowPosition" | "setWindowSize", [_, _])
+                    | ("requestRendering", []) => HostValue::Undefined,
+                    _ => return Err(HostError::new(format!("No matching MockGraphics.{name} overload"))),
+                })
+            }
             ("graphics:Graphics", "getWidth" | "getHeight") => Ok(num(self.graphics_view()?.1
                 [usize::from(name == "getHeight")]
                 as f32)),
@@ -496,10 +542,10 @@ impl<'a> GameHost<'a> {
                 n(2)? as u8,
             ))),
             ("graphics:Atlas", "has") => Ok(HostValue::Bool(
-                self.frame()?.atlas.has_region(string_arg(args, 0)?),
+                self.atlas()?.has_region(string_arg(args, 0)?),
             )),
             ("graphics:Atlas", "white" | "find") => {
-                let atlas = self.frame()?.atlas;
+                let atlas = self.atlas()?;
                 let mut key = if name == "white" {
                     "white"
                 } else {

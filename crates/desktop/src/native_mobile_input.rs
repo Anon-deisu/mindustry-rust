@@ -6,7 +6,7 @@ use mindustry::{
     arc::util::Time,
     core::runtime_context::UnitFrameContext,
     input::{
-        Key, MobileAction, MobileCamera, MobileContext, MobileInput, MobileScene, PlaceMode,
+        DesktopInput, Key, MobileAction, MobileCamera, MobileContext, MobileInput, MobileScene,
         TouchEvent, TouchPhase,
     },
     ui::{Ui, UiInput, dialogs::settings_menu_dialog::SettingsMenuDialog},
@@ -152,22 +152,16 @@ impl Application {
         }
         self.cancel_mobile_input();
         self.input.release_all();
-        let desktop = &mut self.desktop_input;
-        desktop.mode = PlaceMode::None;
-        desktop.panning = false;
-        desktop.should_shoot = false;
-        desktop.selected_plan = None;
-        desktop.last_schematic = None;
-        let handler = &mut desktop.handler;
-        // Keep the selected block and the live command-selection handle used by
-        // RuntimeServices. No queued gesture should outlive its old backend.
-        handler.command_mode = false;
-        handler.command_rect = false;
-        handler.command_units.borrow_mut().clear();
-        handler.command_buildings.clear();
-        handler.line_plans.clear();
-        handler.select_plans.clear();
-        handler.dropping_item = false;
+        // Control.setInput retains only the selected block. Its shared holder
+        // also connects the new handler to synchronous simulation callbacks.
+        let mut desktop = DesktopInput::new(self.ui.menu.platform.mobile);
+        desktop.handler.command_units = self.desktop_input.handler.command_units.clone();
+        desktop.handler.command_units.borrow_mut().clear();
+        // This fade belongs to OverlayRenderer rather than the input handler.
+        desktop.build_fade = self.desktop_input.build_fade;
+        self.desktop_input = desktop;
+        self.ui.inventory.force_hide();
+        self.ui.config.force_hide();
         self.mobile_input = mobile.then(NativeMobileInput::default);
         self.sync_native_mobile_ui();
     }

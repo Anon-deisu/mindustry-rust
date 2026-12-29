@@ -1,12 +1,21 @@
 // Source: core/src/mindustry/ai/ControlPathfinder.java
 
+mod debug;
+pub use debug::{PathDebugTask, SHOW_DEBUG};
+
 use super::pathfinder::IMPASSABLE;
 use super::{PathTile, PathfindQueue};
 use crate::{
     TeamId,
-    arc::math::{Vec2, geom::Intersector},
+    arc::{
+        math::{Vec2, geom::Intersector},
+        util::Time,
+    },
     core::World,
-    entities::{comp::unit_comp::Unit, unit_ref::UnitRef, unit_world::UnitWorld},
+    entities::{
+        application_tasks::ApplicationTask, comp::unit_comp::Unit,
+        simulation_timers::SimulationTask, unit_ref::UnitRef, unit_world::UnitWorld,
+    },
     game::{GameState, Rules, Team},
     type_::UnitType,
 };
@@ -17,6 +26,9 @@ use std::{cell::RefCell, rc::Rc};
 pub const CLUSTER_SIZE: i32 = 12;
 pub const WALL_IMPASSABLE_CAP: i32 = 1_000_000;
 pub const SOLID_CAP: i32 = 7000;
+const UPDATE_INTERVAL: Duration = Duration::from_millis(1000 / 30);
+const MAX_UPDATE: Duration = Duration::from_millis(12);
+const INVALIDATE_CHECK_INTERVAL: i64 = 1000;
 const D4: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 const OFFSETS: [(i32, i32); 4] = [(1, 0), (0, 1), (0, 0), (0, 0)];
 const MOVE_DIRS: [(i32, i32); 4] = [(0, 1), (1, 0), (0, 1), (1, 0)];
@@ -387,6 +399,38 @@ pub struct Cluster {
 enum PathTask {
     Recalculate(u64),
     AddFlowCluster(Rc<RefCell<FieldCache>>, i32, i32),
+    RemoveField(i64),
+}
+
+type FieldList = Rc<RefCell<Vec<Rc<RefCell<FieldCache>>>>>;
+
+// fieldList is an unordered Seq on the application thread, separate from the
+// map that path requests query while a field is being recalculated.
+fn remove_field(list: &FieldList, field: &Rc<RefCell<FieldCache>>) {
+    let mut list = list.borrow_mut();
+    if let Some(index) = list.iter().position(|entry| Rc::ptr_eq(entry, field)) {
+        list.swap_remove(index);
+    }
+}
+
+#[derive(Clone)]
+pub enum PathfinderExpire {
+    Request(u64),
+    Field(Rc<RefCell<FieldCache>>),
+}
+impl PathfinderExpire {
+    pub(crate) fn run(self, paths: &mut ControlPathfinder) {
+        match self {
+            Self::Request(id) => {
+                paths.requests.remove(&id);
+                paths.invalid_requests.remove(&id);
+                paths.tasks.retain(|task| {
+                    !matches!(task, PathTask::Recalculate(pending) if *pending == id)
+                });
+            }
+            Self::Field(field) => remove_field(&paths.field_list, &field),
+        }
+    }
 }
 
 /// The hierarchical cluster graph, local A* workspaces, and shared flow caches.
@@ -401,10 +445,13 @@ pub struct ControlPathfinder {
     pub clusters_to_update: BTreeSet<i32>,
     pub clusters_to_inner_update: BTreeSet<i32>,
     pub fields: BTreeMap<i64, Rc<RefCell<FieldCache>>>,
+    field_list: FieldList,
     pub requests: BTreeMap<u64, PathRequest>,
+    pub(crate) debug_steering: bool,
     tasks: Vec<PathTask>,
     invalid_requests: BTreeSet<u64>,
-    last_invalid_check: u64,
+    next_update: Instant,
+    last_invalid_check: i64,
     inner_costs: HashMap<i32, f32>,
     inner_frontier: PathfindQueue,
 }
@@ -420,10 +467,13 @@ impl ControlPathfinder {
             clusters_to_update: BTreeSet::new(),
             clusters_to_inner_update: BTreeSet::new(),
             fields: BTreeMap::new(),
+            field_list: FieldList::default(),
             requests: BTreeMap::new(),
+            debug_steering: false,
             tasks: Vec::new(),
             invalid_requests: BTreeSet::new(),
-            last_invalid_check: 0,
+            next_update: Instant::now(),
+            last_invalid_check: Time::millis() + INVALIDATE_CHECK_INTERVAL,
             inner_costs: HashMap::new(),
             inner_frontier: PathfindQueue::default(),
         }
@@ -751,7 +801,7 @@ pub struct PathRequest {
     pub team: TeamId,
     pub cost: ControlPathCost,
     pub last_update_id: i64,
-    pub last_recompute_time: u64,
+    pub last_recompute_time: i64,
     pub not_found: bool,
     pub old_cache: Option<Rc<RefCell<FieldCache>>>,
     pub last_raycast_result: bool,
@@ -767,7 +817,7 @@ impl PathRequest {
         team: TeamId,
         cost: ControlPathCost,
         update_id: i64,
-        now_ms: u64,
+        now_ms: i64,
     ) -> Self {
         Self {
             unit,
@@ -792,6 +842,8 @@ pub struct PathfindResult {
     pub move_unit: bool,
     pub next: Option<(i32, i32)>,
     pub destination: Vec2,
+    debug_placement: Option<(i32, i32)>,
+    debug_target: bool,
 }
 
 impl ControlPathfinder {
@@ -804,19 +856,42 @@ impl ControlPathfinder {
     /// Trigger.update runs before Logic advances updateId and before units move.
     pub(crate) fn expire_requests(
         &mut self,
+        world: &World,
         update_id: i64,
         mut added: impl FnMut(&UnitRef) -> bool,
     ) {
-        self.requests.retain(|_, request| {
-            request.last_update_id > update_id - 10 && added(&request.unit)
-        });
-        self.invalid_requests.retain(|id| self.requests.contains_key(id));
-        self.tasks.retain(|task| match task {
-            PathTask::Recalculate(id) => self.requests.contains_key(id),
-            PathTask::AddFlowCluster(..) => true,
-        });
-        self.fields
-            .retain(|_, field| field.borrow().last_update_id > update_id - 30);
+        for (&id, request) in &self.requests {
+            if request.last_update_id <= update_id - 10 || !added(&request.unit) {
+                world.timers.run(
+                    0.0,
+                    SimulationTask::PathfinderExpire(PathfinderExpire::Request(id)),
+                );
+            }
+        }
+        for field in self.field_list.borrow().iter() {
+            if field.borrow().last_update_id <= update_id - 30 {
+                self.tasks.push(PathTask::RemoveField(field.borrow().map_key.0));
+                world.timers.run(
+                    0.0,
+                    SimulationTask::PathfinderExpire(PathfinderExpire::Field(field.clone())),
+                );
+            }
+        }
+    }
+
+    /// The worker waits one interval after each batch, independently of tick speed.
+    pub(crate) fn run_if_due(
+        &mut self,
+        world: &World,
+        units: &UnitWorld,
+        state: &GameState,
+        tiles: &[PathTile],
+    ) {
+        if units.network_client || !state.is_playing() || Instant::now() < self.next_update {
+            return;
+        }
+        self.update_world(world, units, state, tiles, Some(MAX_UPDATE));
+        self.next_update = Instant::now() + UPDATE_INTERVAL;
     }
 
     /// Process queued requests, the clusters touched by TileChangeEvent, and flow fields.
@@ -826,7 +901,6 @@ impl ControlPathfinder {
         units: &UnitWorld,
         state: &GameState,
         tiles: &[PathTile],
-        now_ms: u64,
         budget: Option<Duration>,
     ) {
         // TaskQueue.run takes the current batch in insertion order. New tasks
@@ -834,8 +908,13 @@ impl ControlPathfinder {
         for task in std::mem::take(&mut self.tasks) {
             let id = match task {
                 PathTask::Recalculate(id) => id,
+                PathTask::RemoveField(key) => {
+                    self.fields.remove(&key);
+                    continue;
+                }
                 PathTask::AddFlowCluster(cache, cx, cy) => {
                     cache.borrow_mut().add_flow_cluster(
+                        world,
                         self.width,
                         self.cluster_width,
                         self.cluster_height,
@@ -855,7 +934,7 @@ impl ControlPathfinder {
                 request.destination / self.width,
             );
             if self
-                .initialize_path(&grid, (unit.tile_x(), unit.tile_y()), goal, state.update_id)
+                .initialize_path(world, &grid, (unit.tile_x(), unit.tile_y()), goal, state.update_id)
                 .is_none()
             {
                 request.not_found = true;
@@ -907,11 +986,8 @@ impl ControlPathfinder {
                 }
             }
         }
-        if self.last_invalid_check == 0 {
-            self.last_invalid_check = now_ms + 1000;
-        }
-        if now_ms.saturating_sub(self.last_invalid_check) > 1000 {
-            self.last_invalid_check = now_ms;
+        if Time::time_since_millis(self.last_invalid_check) > INVALIDATE_CHECK_INTERVAL {
+            self.last_invalid_check = Time::millis();
             let invalid = std::mem::take(&mut self.invalid_requests);
             let mut recalculate = BTreeSet::new();
             for id in invalid {
@@ -927,6 +1003,11 @@ impl ControlPathfinder {
                     continue;
                 }
                 if let Some(field) = self.fields.remove(&key) {
+                    let list = self.field_list.clone();
+                    let retired = field.clone();
+                    world.app_tasks.post(ApplicationTask::Runnable(Rc::new(move || {
+                        remove_field(&list, &retired);
+                    })));
                     for (other_id, other) in &mut self.requests {
                         if other.destination == destination {
                             other.old_cache = Some(field.clone());
@@ -952,7 +1033,6 @@ impl ControlPathfinder {
         destination: Vec2,
         main_destination: Vec2,
         update_id: i64,
-        now_ms: u64,
         dangerous: impl Fn(i32, i32) -> bool,
     ) -> PathfindResult {
         let mut result = PathfindResult::default();
@@ -1011,7 +1091,7 @@ impl ControlPathfinder {
         }
         let reuse = request.as_ref().is_some_and(|request| {
             request.destination == goal_position
-                || (now_ms.saturating_sub(request.last_recompute_time) < 1000
+                || (Time::time_since_millis(request.last_recompute_time) < 1000
                     && Vec2::new(goal.0 as f32, goal.1 as f32).dst(Vec2::new(
                         (request.destination % grid.width) as f32,
                         (request.destination / grid.width) as f32,
@@ -1024,7 +1104,7 @@ impl ControlPathfinder {
                 unit.team,
                 grid.path_cost,
                 update_id,
-                now_ms,
+                Time::millis(),
             );
             if let Some(previous) = request {
                 self.invalid_requests.remove(&unit.object_id);
@@ -1176,10 +1256,12 @@ fn steer_request(
             }
         }
         request.last_target_tile = moved.then_some(tile);
+        result.debug_placement = Some(tile);
     }
     if let Some(target) = request.last_target_tile {
         result.destination = Vec2::new(target.0 as f32 * 8.0, target.1 as f32 * 8.0);
         result.move_unit = true;
+        result.debug_target = true;
         request.last_tile = if recalculate { -1 } else { initial_packed };
     }
     result
@@ -1200,6 +1282,7 @@ impl FieldCache {
 
     pub fn add_flow_cluster(
         &mut self,
+        world: &World,
         width: i32,
         cluster_width: i32,
         cluster_height: i32,
@@ -1232,9 +1315,12 @@ impl FieldCache {
                     for index in 0..CLUSTER_SIZE {
                         let (x, y) = (base_x + mx * index, base_y + my * index);
                         if other[(x + y * CLUSTER_SIZE) as usize] > 0 {
-                            self.frontier.push_front(
-                                x + ox * CLUSTER_SIZE + (y + oy * CLUSTER_SIZE) * width,
-                            );
+                            let wx = x + ox * CLUSTER_SIZE;
+                            let wy = y + oy * CLUSTER_SIZE;
+                            self.frontier.push_front(wx + wy * width);
+                            if ControlPathfinder::show_debug() {
+                                PathDebugTask::Boundary(wx, wy).post(world);
+                            }
                         }
                     }
                 }
@@ -1436,6 +1522,7 @@ impl ControlPathfinder {
     /// The UnitController owns request expiry, old-cache switching, and steering.
     pub fn initialize_path(
         &mut self,
+        world: &World,
         grid: &ControlPathGrid<'_>,
         unit: (i32, i32),
         goal: (i32, i32),
@@ -1453,10 +1540,17 @@ impl ControlPathfinder {
         let cache = self.fields.entry(key.0).or_insert_with(|| {
             let mut cache = FieldCache::new(grid.team, grid.path_cost, position, update_id);
             cache.frontier.push_front(position);
-            Rc::new(RefCell::new(cache))
+            let cache = Rc::new(RefCell::new(cache));
+            let published = cache.clone();
+            let list = self.field_list.clone();
+            world.app_tasks.post(ApplicationTask::Runnable(Rc::new(move || {
+                list.borrow_mut().push(published.clone());
+            })));
+            cache
         });
         let mut cache = cache.borrow_mut();
         cache.add_flow_cluster(
+            world,
             grid.width,
             self.cluster_width,
             self.cluster_height,
@@ -1469,6 +1563,7 @@ impl ControlPathfinder {
             let direction = current.direction();
             let (cx, cy) = (cluster % self.cluster_width, cluster / self.cluster_width);
             cache.add_flow_cluster(
+                world,
                 grid.width,
                 self.cluster_width,
                 self.cluster_height,
@@ -1477,6 +1572,7 @@ impl ControlPathfinder {
                 adding_frontier,
             );
             cache.add_flow_cluster(
+                world,
                 grid.width,
                 self.cluster_width,
                 self.cluster_height,

@@ -92,6 +92,9 @@ impl super::Application {
                     );
                 }
                 BuildingConfigCommand::EditMessage { building } => {
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    self.show_mobile_message_input(building)?;
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     self.ui.message_config.show(
                         building,
                         &self.logic.world,
@@ -171,7 +174,7 @@ impl super::Application {
         Ok(())
     }
 
-    fn handle_native_logic_dialog(
+    pub(super) fn handle_native_logic_dialog(
         &mut self,
         command: LogicDialogAction,
     ) -> Result<(), Box<dyn Error>> {
@@ -283,8 +286,21 @@ impl super::Application {
                 })?;
                 self.ui.logic_dialog.clipboard_loaded(&text)?;
             }
-            LogicDialogAction::SetTag(tag) => {
+            LogicDialogAction::RequestTag => {
                 let reference = self.ui.logic_dialog.processor_reference().unwrap().clone();
+                let info = mindustry::editor::map_processors_context::processor_info(
+                    &self.logic.world,
+                    &self.logic.units,
+                    &reference,
+                );
+                self.ui.menus.rename_logic_processor(reference, info.tag);
+            }
+            LogicDialogAction::SetTag(reference, tag) => {
+                if !self.ui.logic_dialog.canvas.privileged
+                    || self.ui.logic_dialog.processor_reference() != Some(&reference)
+                {
+                    return Ok(());
+                }
                 self.submit_tile_configuration(reference.clone(), Object::String(tag.clone()))?;
                 // The source deliberately assigns tag again after configure(),
                 // including when privilege checks ignored the configuration.
@@ -292,9 +308,8 @@ impl super::Application {
                     &reference,
                     &mut self.logic.world,
                     &mut self.logic.units,
-                    tag.clone(),
+                    tag,
                 );
-                self.ui.logic_dialog.tag = tag;
             }
             LogicDialogAction::VariablesShown(_) => {
                 self.sync_native_modal_pause()?;

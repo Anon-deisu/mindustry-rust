@@ -9,8 +9,11 @@ impl Application {
         self.ui
             .editor
             .objectives
+            .set_mobile(self.ui.menu.platform.mobile);
+        self.ui
+            .editor
+            .objectives
             .show(&self.logic.state.rules.objectives);
-        self.ui.editor.objectives.set_mobile(false);
         self.ui.editor.objectives.fields.logic_localization =
             self.ui.settings.settings.get_bool("logiclocalization");
         Ok(())
@@ -18,7 +21,7 @@ impl Application {
     pub(super) fn handle_map_objectives(
         &mut self,
         command: MapObjectivesCommand,
-    ) -> Result<Option<mindustry::ui::UiAction>, Box<dyn Error>> {
+    ) -> Result<(), Box<dyn Error>> {
         match command {
             MapObjectivesCommand::Closed => {
                 self.ui.editor.objectives.commit_hidden();
@@ -67,11 +70,11 @@ impl Application {
                 self.ui.logic_dialog.in_editor = true;
                 self.refresh_logic_clipboard()?;
             }
-            MapObjectivesCommand::Text(command) => {
-                return Ok(Some(mindustry::ui::UiAction::TextFieldCommand(command)));
+            MapObjectivesCommand::Text(_) => {
+                unreachable!("native text commands route through the field dispatcher")
             }
         }
         mindustry::game::map_objectives::collect_map_objectives();
-        Ok(None)
+        Ok(())
     }
 }

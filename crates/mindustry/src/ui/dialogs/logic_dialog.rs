@@ -52,7 +52,8 @@ pub enum LogicDialogAction {
     Sound(crate::ui::logic::l_canvas::SoundAction),
     CopyClipboard(String),
     LoadClipboard,
-    SetTag(String),
+    RequestTag,
+    SetTag(BuildingRef, String),
     /// The enclosing game dialog controls pause/resume, not the executor view.
     VariablesShown(bool),
     TextField(Vec<TextFieldCommand>),
@@ -99,7 +100,6 @@ enum Page {
     Clear,
     Add { position: usize, scroll: f32 },
     Variables { globals: bool, scroll: f32 },
-    Rename,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Hit {
@@ -113,7 +113,6 @@ enum Hit {
     Paste,
     Restart,
     Rename,
-    ConfirmName,
     Globals,
     Instruction(&'static str),
     Search,
@@ -127,7 +126,6 @@ pub struct LogicDialog {
     pub clipboard_available: bool,
     pub variables: Vec<VariableRow>,
     pub globals: Rc<RefCell<Vec<GlobalEntry>>>,
-    pub tag: String,
     pub in_editor: bool,
     pub(crate) in_menu: bool,
     tooltips: LogicTooltips,
@@ -150,7 +148,6 @@ pub struct LogicDialog {
     variable_counter: f32,
     status_names: HashSet<String>,
     search_editor: Option<TextField>,
-    name_editor: Option<TextField>,
     field_style: TextFieldStyle,
     page: Page,
     width: f32,
@@ -169,7 +166,6 @@ impl Default for LogicDialog {
             clipboard_available: false,
             variables: Vec::new(),
             globals: Default::default(),
-            tag: String::new(),
             in_editor: false,
             in_menu: false,
             tooltips: LogicTooltips::default(),
@@ -191,7 +187,6 @@ impl Default for LogicDialog {
             variable_counter: -1.0,
             status_names: HashSet::new(),
             search_editor: None,
-            name_editor: None,
             field_style: TextFieldStyle::default(),
             page: Page::Canvas,
             width: 0.0,
@@ -211,16 +206,12 @@ impl LogicDialog {
             Page::Canvas => usize::from(self.field_color.shown),
             Page::Variables { globals: true, .. } if self.variables_scroll.is_some() => 2,
             Page::Edit | Page::Clear | Page::Add { .. } | Page::Variables { .. } => 1,
-            Page::Rename => 0,
         }
     }
 
     pub fn cancel_native_repeat(&mut self, field_id: u64) {
         self.canvas.cancel_native_repeat(field_id);
-        for field in [&mut self.search_editor, &mut self.name_editor]
-            .into_iter()
-            .flatten()
-        {
+        if let Some(field) = &mut self.search_editor {
             field.cancel_native_repeat(field_id);
         }
     }
@@ -233,11 +224,6 @@ impl LogicDialog {
             Page::Canvas => self.canvas.focused_text_field_id(),
             Page::Add { .. } => self
                 .search_editor
-                .as_ref()
-                .filter(|field| field.focused())
-                .map(TextField::instance_id),
-            Page::Rename => self
-                .name_editor
                 .as_ref()
                 .filter(|field| field.focused())
                 .map(TextField::instance_id),
@@ -270,30 +256,13 @@ impl LogicDialog {
         }
         self.canvas.resize(self.canvas_bounds(), [self.width, self.height], self.scale);
         self.canvas.prepare(bundle, metrics);
-        let search_bounds = self.search_bounds();
-        let name_bounds = self.name_bounds();
-        let editor = match self.page {
-            Page::Add { .. } => Some((
-                self.search_editor.get_or_insert_with(|| {
-                    let mut editor = TextField::new("", metrics);
-                    editor.set_focused(true);
-                    editor
-                }),
-                search_bounds,
-            )),
-            Page::Rename => Some((
-                self.name_editor.get_or_insert_with(|| {
-                    let mut editor = TextField::new(&self.tag, metrics);
-                    editor.max_length = LogicBlock::MAX_NAME_LENGTH;
-                    editor.set_focused(true);
-                    editor.set_cursor_position(editor.text_utf16().len());
-                    editor
-                }),
-                name_bounds,
-            )),
-            _ => None,
-        };
-        if let Some((editor, bounds)) = editor {
+        if matches!(self.page, Page::Add { .. }) {
+            let bounds = self.search_bounds();
+            let editor = self.search_editor.get_or_insert_with(|| {
+                let mut editor = TextField::new("", metrics);
+                editor.set_focused(true);
+                editor
+            });
             editor.scale = self.scale;
             editor.style = self.field_style.clone();
             editor.set_bounds(bounds, metrics);
@@ -381,7 +350,6 @@ impl LogicDialog {
         self.processor = Some(reference.current_id());
         self.processor_ref = Some(reference);
         self.executor_vars = processor.executor.vars.clone();
-        self.tag = processor.tag.clone().unwrap_or_default();
         self.logic_unit_control = world.processors.rules.logic_unit_control;
         self.canvas.logic_unit_build = world.processors.rules.logic_unit_build;
         self.canvas.logic_unit_deconstruct = world.processors.rules.logic_unit_deconstruct;
@@ -565,9 +533,6 @@ impl LogicDialog {
         ]);
         options
     }
-    fn name_allowed(&self) -> bool {
-        !self.name_editor.as_ref().unwrap().text_utf16().is_empty()
-    }
     fn catalog(
         &self,
         bundle: &Bundle,
@@ -665,9 +630,6 @@ impl LogicDialog {
                 }
             }
             Page::Clear if has(self.prompt_button(true)) => return Some(Hit::ConfirmClear),
-            Page::Rename if has(self.prompt_button(true)) && self.name_allowed() => {
-                return Some(Hit::ConfirmName);
-            }
             Page::Add { .. } => {
                 if has(self.search_bounds()) {
                     return Some(Hit::Search);
@@ -758,16 +720,8 @@ impl LogicDialog {
                 return Some(LogicDialogAction::Apply);
             }
             Hit::Rename => {
-                self.page = Page::Rename;
-                self.name_editor = None;
-            }
-            Hit::ConfirmName => {
-                let name = match self.name_editor.as_ref().unwrap().text() {
-                    Ok(name) => name,
-                    Err(error) => return Some(LogicDialogAction::TextError(error.to_string())),
-                };
                 self.page = Page::Canvas;
-                return Some(LogicDialogAction::SetTag(name));
+                return Some(LogicDialogAction::RequestTag);
             }
             Hit::Instruction(opcode) => {
                 let Page::Add { position, .. } = self.page else {
@@ -858,8 +812,6 @@ impl LogicDialog {
                             return self.activate(Hit::Instruction(opcode));
                         }
                     }
-                } else if matches!(self.page, Page::Rename) && self.name_allowed() {
-                    return self.activate(Hit::ConfirmName);
                 }
             }
             UiInput::Scroll { amount } => {
@@ -920,7 +872,6 @@ impl LogicDialog {
         } else {
             let editor = match self.page {
                 Page::Add { .. } => self.search_editor.as_mut(),
-                Page::Rename => self.name_editor.as_mut(),
                 _ => None,
             };
             if let Some(editor) = editor {
@@ -997,10 +948,9 @@ impl LogicDialog {
             Page::Add { .. } => Some("@add"),
             Page::Variables { globals: true, .. } => Some("@logic.globals"),
             Page::Variables { .. } => Some("@variables"),
-            Page::Rename => None,
             Page::Canvas => unreachable!(),
         };
-        let prompt = matches!(self.page, Page::Clear | Page::Rename);
+        let prompt = matches!(self.page, Page::Clear);
         self.panel(list, styles, if prompt { self.prompt() } else { self.screen() }, title.map(|key| bundle.resolve(key)));
         match &self.page {
             Page::Edit => {
@@ -1026,18 +976,6 @@ impl LogicDialog {
                     FontKind::Default,
                 );
                 self.button(list, styles, assets, Hit::ConfirmClear, bundle.resolve("@ok"), Some("ok"), b, true, false);
-            }
-            Page::Rename => {
-                let b = self.name_bounds();
-                let y = b.y + b.height + 6.0 * self.scale;
-                list.color = Pal::ACCENT;
-                list.rect(b.x, y + self.line_height + 5.0 * self.scale, b.width, 4.0 * self.scale);
-                list.color = WHITE;
-                list.text(bundle.resolve("@editor.name"), [b.x + b.width * 0.5, y + self.line_height * 0.5],
-                    self.scale, 0.0, align::CENTER, FontKind::Default);
-                self.name_editor.as_mut().unwrap().draw(list, metrics, 1.0);
-                self.button(list, styles, assets, Hit::ConfirmName, bundle.resolve("@ok"), None,
-                    self.prompt_button(true), true, !self.name_allowed());
             }
             Page::Add { .. } => {
                 let search_bounds = self.search_bounds();
@@ -1135,7 +1073,6 @@ impl LogicDialog {
         if !matches!(self.page, Page::Variables { globals: false, .. }) {
             let icon = match self.page {
                 Page::Clear => Some("cancel"),
-                Page::Rename => None,
                 _ => Some("left"),
             };
             self.button(list, styles, assets, Hit::Back, bundle.resolve(if prompt { "@cancel" } else { "@back" }),

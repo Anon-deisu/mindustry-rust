@@ -93,6 +93,7 @@ pub fn run(action: impl FnOnce() -> Result<(), Box<dyn Error>>) -> Result<(), Cr
     }
 }
 
+#[derive(Clone)]
 pub struct ModInfo {
     pub name: String,
     pub display_name: String,
@@ -102,6 +103,7 @@ pub struct ModInfo {
 }
 
 /// Startup metadata remains available even when constructing the game fails.
+#[derive(Clone)]
 pub struct CrashHandler {
     pub version: Version,
     pub gl_version: Option<String>,

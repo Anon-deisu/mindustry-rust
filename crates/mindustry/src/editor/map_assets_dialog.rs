@@ -1,3 +1,4 @@
+// Source: core/src/mindustry/editor/data/AssetView.java (rows and controls dispatch by DataAssetType)
 // Source: core/src/mindustry/editor/data/MapAssetsDialog.java
 // Source: core/src/mindustry/editor/data/MapPatchesView.java
 // Source: core/src/mindustry/editor/data/MapContentView.java
@@ -5,7 +6,11 @@
 // Source: core/src/mindustry/editor/data/MapImagesView.java
 // Source: core/src/mindustry/editor/data/MapAudioView.java
 use crate::{
-    arc::scene::ui::text_field::{TextField, TextFieldCommand, TextFieldFilter, TextFieldStyle},
+    arc::scene::ui::{
+        scroll_pane::ScrollPane,
+        text_field::{TextField, TextFieldCommand, TextFieldFilter, TextFieldStyle},
+        tooltip::TooltipTarget,
+    },
     ctype::{ContentKey, ContentType},
     graphics::{
         Pal,
@@ -19,8 +24,8 @@ use crate::{
     },
     ui::{
         Bundle, Styles, UiInput,
-        dialogs::network_widgets::DialogFrame,
-        element::{Bounds, TextMetrics, WHITE, rgba},
+        dialogs::network_widgets::{ContentTooltips, DialogFrame},
+        element::{Bounds, TextMetrics, WHITE, ellipsis, rgba},
         fonts::icon_code,
         menu_builder::MenuAssetSource,
     },
@@ -31,22 +36,22 @@ use std::{
     rc::Rc,
 };
 
-/// Address of an asset in the original DataManager. No asset body is copied into the dialog.
+mod layout;
+
+/// An editor row refers to the original list entry. Duplicate content paths
+/// can occur in this list, e.g. when fixing a failed second declaration.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MapAssetKey {
+    pub index: usize,
     pub kind: DataAssetType,
     pub path: String,
-    pub content_type: Option<ContentType>,
 }
 impl MapAssetKey {
-    pub fn of(asset: &Asset) -> Self {
+    pub fn at(index: usize, asset: &Asset) -> Self {
         Self {
+            index,
             kind: asset.base().asset_type,
             path: asset.base().path.clone(),
-            content_type: match asset {
-                Asset::Content(content) => Some(content.content_type),
-                _ => None,
-            },
         }
     }
 }
@@ -67,6 +72,7 @@ pub enum MapAssetsCommand {
     Copy(MapAssetKey),
     Export(MapAssetKey),
     Remove(MapAssetKey),
+    RequestRenameImage(MapAssetKey),
     RenameImage { asset: MapAssetKey, path: String },
     ImportZip { images_only: bool },
     ExportZip { images_only: bool },
@@ -75,6 +81,7 @@ pub enum MapAssetsCommand {
     SeekAudio { asset: MapAssetKey, seconds: f32 },
     StopAudio,
     Guide,
+    Info(&'static str),
     Inspect(MapAssetKey),
     Text(TextFieldCommand),
 }
@@ -104,11 +111,18 @@ enum Page {
     Import(MapAssetImport),
     Export(MapAssetKey),
     AddContent,
-    Rename(MapAssetKey),
     ConfirmRemove(MapAssetKey),
     ConfirmClear(bool),
-    Text { title: String, text: String },
-    Image { asset: MapAssetKey, text: String },
+    Text {
+        title: String,
+        panels: Vec<String>,
+        warnings: bool,
+    },
+    Imports(String),
+    Image {
+        asset: MapAssetKey,
+        text: String,
+    },
 }
 #[derive(Clone, PartialEq)]
 enum Hit {
@@ -160,6 +174,7 @@ struct Row {
 
 pub struct MapAssetsDialog {
     pub shown: bool,
+    pub mobile: bool,
     pub clipboard_available: bool,
     pub current_type: DataAssetType,
     data: Option<DataManagerHandle>,
@@ -177,21 +192,25 @@ pub struct MapAssetsDialog {
     focus: Option<Field>,
     pressed: Option<Hit>,
     dragging_audio: Option<MapAssetKey>,
-    scroll: f32,
+    scroll: ScrollPane,
+    table: Bounds,
+    details: ScrollPane,
+    detail_table: Bounds,
+    tooltips: ContentTooltips,
+    slider: layout::SliderGeometry,
 }
 impl Default for MapAssetsDialog {
     fn default() -> Self {
-        let mut name = TextField::default();
-        name.max_length = 1000;
         Self {
             shown: false,
+            mobile: false,
             clipboard_available: false,
             current_type: DataAssetType::Patch,
             data: None,
             frame: DialogFrame::default(),
             page: Page::Main,
             search: TextField::default(),
-            name,
+            name: TextField::default(),
             search_text: String::new(),
             name_text: String::new(),
             selected_content: ContentType::Item,
@@ -202,7 +221,12 @@ impl Default for MapAssetsDialog {
             focus: None,
             pressed: None,
             dragging_audio: None,
-            scroll: 0.0,
+            scroll: ScrollPane::default(),
+            table: Bounds::default(),
+            details: ScrollPane::default(),
+            detail_table: Bounds::default(),
+            tooltips: ContentTooltips::default(),
+            slider: layout::SliderGeometry::default(),
         }
     }
 }
@@ -213,8 +237,11 @@ impl MapAssetsDialog {
         self.page = Page::Main;
         self.current_type = DataAssetType::Patch;
         self.search = TextField::default();
+        self.search.mobile = self.mobile;
+        self.name.mobile = self.mobile;
         self.search_text.clear();
-        self.scroll = 0.0;
+        self.scroll = ScrollPane::default();
+        self.dragging_audio = None;
         self.focus = None;
         self.pressed = None;
     }
@@ -236,7 +263,7 @@ impl MapAssetsDialog {
     pub fn refresh_cache_views(&mut self, cache: &DataAssetCache) -> io::Result<()> {
         let mut data = self.data.as_ref().unwrap().borrow_mut();
         self.cache_views.clear();
-        for asset in &mut data.assets {
+        for (index, asset) in data.assets.iter_mut().enumerate() {
             if asset.base().is_always_embedded() {
                 continue;
             }
@@ -268,7 +295,7 @@ impl MapAssetsDialog {
                 None
             };
             self.cache_views.insert(
-                MapAssetKey::of(asset),
+                MapAssetKey::at(index, asset),
                 CacheView {
                     present,
                     bytes,
@@ -281,10 +308,16 @@ impl MapAssetsDialog {
     pub fn show_text(&mut self, title: impl Into<String>, text: impl Into<String>) {
         self.page = Page::Text {
             title: title.into(),
-            text: text.into().replace('\t', "  "),
+            panels: vec![text.into().replace('\t', "  ")],
+            warnings: false,
         };
         self.focus_field(None);
-        self.scroll = 0.0;
+        self.details = ScrollPane::default();
+    }
+    pub fn show_imports(&mut self, text: String) {
+        self.page = Page::Imports(text);
+        self.focus_field(None);
+        self.details = ScrollPane::default();
     }
     pub fn show_image_info(&mut self, asset: MapAssetKey, text: impl Into<String>) {
         self.page = Page::Image {
@@ -292,7 +325,7 @@ impl MapAssetsDialog {
             text: text.into(),
         };
         self.focus_field(None);
-        self.scroll = 0.0;
+        self.details = ScrollPane::default();
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
         if !self.shown {
@@ -327,15 +360,6 @@ impl MapAssetsDialog {
         }
         self.focus = focus;
     }
-    fn pane(&self) -> Bounds {
-        let s = self.frame.scale;
-        Bounds::new(
-            10.0 * s,
-            82.0 * s,
-            self.frame.width - 20.0 * s,
-            self.frame.height - 218.0 * s,
-        )
-    }
     fn fields(&self) -> Vec<(Field, Bounds)> {
         let s = self.frame.scale;
         match self.page {
@@ -348,15 +372,7 @@ impl MapAssetsDialog {
                     44.0 * s,
                 ),
             )],
-            Page::AddContent | Page::Rename(_) => vec![(
-                Field::Name,
-                Bounds::new(
-                    self.frame.width / 2.0 - 200.0 * s,
-                    self.frame.height / 2.0 + 50.0 * s,
-                    400.0 * s,
-                    50.0 * s,
-                ),
-            )],
+            Page::AddContent => vec![(Field::Name, self.content_name_bounds())],
             _ => Vec::new(),
         }
     }
@@ -377,12 +393,12 @@ impl MapAssetsDialog {
     fn rows(&self) -> Vec<Row> {
         let data = self.data.as_ref().unwrap().borrow();
         let s = self.frame.scale;
-        let pane = self.pane();
+        let pane = self.table;
         let columns = (((self.frame.width - 20.0 * s) * 0.9 / (214.0 * s)) as usize).max(1);
         let mut rows = Vec::new();
-        let mut y = pane.y + pane.height + self.scroll;
+        let mut y = pane.y + pane.height + 4.0 * s;
         let mut last_content = None;
-        for asset in &data.assets {
+        for (index, asset) in data.assets.iter().enumerate() {
             if asset.base().asset_type != self.current_type {
                 continue;
             }
@@ -411,7 +427,7 @@ impl MapAssetsDialog {
                     last_content = Some(kind);
                 }
             }
-            let key = MapAssetKey::of(asset);
+            let key = MapAssetKey::at(index, asset);
             let warning = match asset {
                 Asset::Patch(patch) => !patch.warnings.is_empty(),
                 Asset::Content(content) => !content.warnings.is_empty(),
@@ -428,15 +444,14 @@ impl MapAssetsDialog {
                 let index = rows.len();
                 Bounds::new(
                     pane.x + (index % columns) as f32 * 214.0 * s,
-                    pane.y + pane.height + self.scroll
-                        - ((index / columns) as f32 + 1.0) * 286.0 * s,
+                    pane.y + pane.height - ((index / columns) as f32 + 1.0) * 286.0 * s,
                     200.0 * s,
                     278.0 * s,
                 )
             } else {
                 y -= 58.0 * s;
-                let width = if content.is_some() { 748.0 } else { 690.0 } * s;
-                Bounds::new((self.frame.width - width) / 2.0, y, width, 50.0 * s)
+                let width = self.row_width();
+                Bounds::new(pane.x + (pane.width - width) / 2.0, y, width, 50.0 * s)
             };
             rows.push(Row {
                 key,
@@ -464,14 +479,14 @@ impl MapAssetsDialog {
         };
         match &self.page {
             Page::Main => {
-                let count = if self.current_type == DataAssetType::Image {
-                    3
+                let widths: &[f32] = if self.current_type == DataAssetType::Image {
+                    &[210.0, 190.0, 210.0]
                 } else {
-                    2
+                    &[210.0, 190.0]
                 };
                 push(
                     Hit::Back,
-                    self.frame.footer(0, count),
+                    self.footer(0, widths),
                     "@back",
                     None,
                     true,
@@ -480,17 +495,17 @@ impl MapAssetsDialog {
                 );
                 push(
                     Hit::Add,
-                    self.frame.footer(1, count),
+                    self.footer(1, widths),
                     "@add",
                     None,
                     true,
                     false,
                     false,
                 );
-                if count == 3 {
+                if widths.len() == 3 {
                     push(
                         Hit::Menu(true),
-                        self.frame.footer(2, 3),
+                        self.footer(2, widths),
                         "@edit",
                         None,
                         true,
@@ -606,7 +621,7 @@ impl MapAssetsDialog {
                     if !matches!(row.key.kind, DataAssetType::Sound | DataAssetType::Music) {
                         push(
                             Hit::Details(row.key.clone()),
-                            Bounds::new(name_x, b.y, 450.0 * s, 50.0 * s),
+                            Bounds::new(name_x, b.y, self.asset_width() * s, 50.0 * s),
                             "",
                             None,
                             row.key.kind != DataAssetType::Bundle || self.cached(&row.key),
@@ -618,7 +633,7 @@ impl MapAssetsDialog {
                     {
                         push(
                             Hit::Seek(row.key.clone()),
-                            Bounds::new(name_x + 225.0 * s, b.y + 4.0 * s, 215.0 * s, 42.0 * s),
+                            self.music_slider(b),
                             "",
                             None,
                             true,
@@ -626,7 +641,7 @@ impl MapAssetsDialog {
                             true,
                         );
                     }
-                    let mut x = name_x + 458.0 * s;
+                    let mut x = name_x + (self.asset_width() + 8.0) * s;
                     if row.key.kind == DataAssetType::Patch {
                         push(
                             Hit::CopyPatch(row.key.clone()),
@@ -807,12 +822,7 @@ impl MapAssetsDialog {
                 for (i, kind) in ContentAsset::LOADABLE_CONTENT.into_iter().enumerate() {
                     push(
                         Hit::ContentType(kind),
-                        Bounds::new(
-                            self.frame.width / 2.0 - 174.0 * s + i as f32 * 58.0 * s,
-                            self.frame.height / 2.0 - 20.0 * s,
-                            50.0 * s,
-                            50.0 * s,
-                        ),
+                        self.content_type_button(i),
                         "",
                         Some(content_icon(kind)),
                         true,
@@ -822,7 +832,7 @@ impl MapAssetsDialog {
                 }
                 push(
                     Hit::Back,
-                    self.frame.footer(0, 3),
+                    self.footer(0, &[170.0, 200.0, 200.0]),
                     "@cancel",
                     None,
                     true,
@@ -831,7 +841,7 @@ impl MapAssetsDialog {
                 );
                 push(
                     Hit::ImportFiles,
-                    self.frame.footer(1, 3),
+                    self.footer(1, &[170.0, 200.0, 200.0]),
                     "@asset.content.import.file",
                     None,
                     self.name_valid(),
@@ -840,30 +850,10 @@ impl MapAssetsDialog {
                 );
                 push(
                     Hit::ImportClipboard,
-                    self.frame.footer(2, 3),
+                    self.footer(2, &[170.0, 200.0, 200.0]),
                     "@asset.content.import.clipboard",
                     None,
                     self.name_valid() && self.clipboard_available,
-                    false,
-                    false,
-                );
-            }
-            Page::Rename(_) => {
-                push(
-                    Hit::Back,
-                    self.frame.footer(0, 2),
-                    "@cancel",
-                    None,
-                    true,
-                    false,
-                    false,
-                );
-                push(
-                    Hit::Confirm,
-                    self.frame.footer(1, 2),
-                    "@ok",
-                    None,
-                    true,
                     false,
                     false,
                 );
@@ -888,9 +878,18 @@ impl MapAssetsDialog {
                     false,
                 );
             }
+            Page::Imports(_) => push(
+                Hit::Back,
+                self.footer(0, &[200.0]),
+                "@ok",
+                None,
+                true,
+                false,
+                false,
+            ),
             Page::Text { .. } | Page::Image { .. } => push(
                 Hit::Back,
-                self.frame.footer(0, 1),
+                self.frame.close_button(),
                 "@back",
                 None,
                 true,
@@ -923,22 +922,18 @@ impl MapAssetsDialog {
             self.page = Page::Main;
         }
         self.focus_field(None);
-        self.scroll = 0.0;
+        self.details.cancel();
         self.dragging_audio = None;
     }
     fn seek_at_pointer(&self, key: &MapAssetKey) -> MapAssetsCommand {
         let row = self.rows().into_iter().find(|row| row.key == *key).unwrap();
-        let s = self.frame.scale;
-        let bounds = Bounds::new(
-            row.bounds.x + 283.0 * s,
-            row.bounds.y + 4.0 * s,
-            215.0 * s,
-            42.0 * s,
-        );
-        let fraction = ((self.frame.pointer[0] - bounds.x) / bounds.width).clamp(0.0, 1.0);
         MapAssetsCommand::SeekAudio {
             asset: key.clone(),
-            seconds: (fraction * self.audio(key).unwrap().length * 10.0).round() / 10.0,
+            seconds: self.slider.seek(
+                self.music_slider(row.bounds),
+                self.frame.pointer[0],
+                self.audio(key).unwrap().length,
+            ),
         }
     }
     pub fn input(
@@ -958,6 +953,12 @@ impl MapAssetsDialog {
             }
             if let Some(key) = self.dragging_audio.as_ref() {
                 out.push(self.seek_at_pointer(key));
+            } else if self
+                .active_scroll()
+                .is_some_and(|scroll| scroll.drag([*x, *y]))
+            {
+                self.pressed = None;
+                return Ok(out);
             }
         }
         if matches!(event, UiInput::PointerDown) {
@@ -983,7 +984,6 @@ impl MapAssetsDialog {
                 match field {
                     Field::Search => {
                         self.search_text = text.to_lowercase();
-                        self.scroll = 0.0;
                         out.push(MapAssetsCommand::StopAudio);
                         out.push(MapAssetsCommand::Rebuild);
                     }
@@ -991,20 +991,37 @@ impl MapAssetsDialog {
                 }
             }
         }
+        let point = self.frame.pointer;
         match event {
             UiInput::KeyEscape => self.back(&mut out),
             UiInput::Scroll { amount } => {
-                self.scroll = (self.scroll + amount * 40.0 * self.frame.scale).max(0.0)
+                if let Some(scroll) = self.active_scroll() {
+                    scroll.wheel(0.0, amount);
+                }
             }
             UiInput::PointerDown => {
                 self.pressed = self.hit();
                 if let Some(Hit::Seek(key)) = self.pressed.clone() {
                     out.push(self.seek_at_pointer(&key));
                     self.dragging_audio = Some(key);
+                } else if !matches!(self.pressed, Some(Hit::Back | Hit::Add | Hit::Menu(_)))
+                    && self
+                        .active_scroll()
+                        .is_some_and(|scroll| scroll.press(point, true))
+                {
+                    self.pressed = None;
                 }
             }
             UiInput::PointerUp => {
-                self.dragging_audio = None;
+                if let Some(key) = self.dragging_audio.take() {
+                    out.push(self.seek_at_pointer(&key));
+                } else if self
+                    .active_scroll()
+                    .is_some_and(|scroll| scroll.release(point))
+                {
+                    self.pressed = None;
+                    return Ok(out);
+                }
                 let hit = self.hit();
                 if self.pressed.take() == hit {
                     if let Some(hit) = hit {
@@ -1014,42 +1031,7 @@ impl MapAssetsDialog {
             }
             _ => {}
         }
-        self.clamp_scroll(metrics);
         Ok(out)
-    }
-    fn clamp_scroll(&mut self, metrics: &impl TextMetrics) {
-        let pane = self.pane();
-        let content_height = match &self.page {
-            Page::Main => self
-                .rows()
-                .last()
-                .map(|row| {
-                    pane.y + pane.height + self.scroll - row.bounds.y + 8.0 * self.frame.scale
-                })
-                .unwrap_or(0.0),
-            Page::Text { text, .. } => {
-                metrics.wrapped_height(
-                    text,
-                    FontKind::Monospace,
-                    self.frame.scale,
-                    pane.width - 24.0 * self.frame.scale,
-                ) + 24.0 * self.frame.scale
-            }
-            Page::Image { text, .. } => {
-                let size = (self.frame.height * 0.8 - 124.0 * self.frame.scale)
-                    .min(pane.height - 120.0 * self.frame.scale);
-                size + metrics.wrapped_height(
-                    text,
-                    FontKind::Default,
-                    self.frame.scale,
-                    pane.width - 24.0 * self.frame.scale,
-                ) + 24.0 * self.frame.scale
-            }
-            _ => pane.height,
-        };
-        self.scroll = self
-            .scroll
-            .clamp(0.0, (content_height - pane.height).max(0.0));
     }
     fn activate(
         &mut self,
@@ -1066,7 +1048,7 @@ impl MapAssetsDialog {
             }
             Hit::Type(kind) => {
                 self.current_type = kind;
-                self.scroll = 0.0;
+                self.scroll.cancel();
                 self.focus_field(None);
                 out.push(MapAssetsCommand::StopAudio);
                 out.push(MapAssetsCommand::SelectType(kind));
@@ -1085,7 +1067,6 @@ impl MapAssetsDialog {
                     self.page = Page::AddContent;
                     self.selected_content = ContentType::Item;
                     self.name_text.clear();
-                    self.name.max_length = 0;
                     self.name.set_validator(Some(Rc::new(|text| {
                         is_safe_content_name(&String::from_utf16_lossy(text))
                     })));
@@ -1149,59 +1130,41 @@ impl MapAssetsDialog {
             Hit::CopyPatch(key) => out.push(MapAssetsCommand::Copy(key)),
             Hit::Details(key) => out.push(MapAssetsCommand::Inspect(key)),
             Hit::Warnings(key) => {
-                let (title, text) = {
-                    let data = self.data.as_ref().unwrap().borrow();
-                    let asset = data
-                        .assets
-                        .iter()
-                        .find(|a| MapAssetKey::of(a) == key)
-                        .unwrap();
-                    match asset {
-                        Asset::Patch(patch) => {
-                            ("@patch.errors".into(), patch.warnings.join("\n\n"))
-                        }
-                        Asset::Content(content) => {
-                            let mut text = String::new();
-                            if content.errored {
-                                text.push_str("\u{26a0} This content has critical errors, and cannot be used until the errors are fixed.\n\n");
-                            }
-                            text.push_str(&content.warnings.join("\n\n"));
-                            ("@asset.content.errors".into(), text)
-                        }
-                        Asset::Sound(_) | Asset::Music(_) => (
-                            String::new(),
-                            if self.cached(&key) {
-                                "@asset.audio.invalid"
-                            } else {
-                                "@asset.broken"
-                            }
-                            .into(),
-                        ),
-                        _ => (String::new(), "@asset.broken".into()),
+                let data = self.data.as_ref().unwrap().borrow();
+                let (title, warnings, critical) = match &data.assets[key.index] {
+                    Asset::Patch(patch) => ("@patch.errors", &patch.warnings, false),
+                    Asset::Content(content) => {
+                        ("@asset.content.errors", &content.warnings, content.errored)
+                    }
+                    _ => {
+                        out.push(MapAssetsCommand::Info(if self.cached(&key) {
+                            "@asset.audio.invalid"
+                        } else {
+                            "@asset.broken"
+                        }));
+                        return Ok(());
                     }
                 };
-                self.show_text(title, text);
+                let mut panels = Vec::new();
+                if critical {
+                    panels.push(format!("{} This content has critical errors, and cannot be used until the errors are fixed.", icon_code("warning").unwrap()));
+                }
+                panels.extend(warnings.iter().map(|message| message.replace('\t', "  ")));
+                self.page = Page::Text {
+                    title: title.into(),
+                    panels,
+                    warnings: true,
+                };
+                self.details = ScrollPane::default();
             }
             Hit::Remove(key) => self.page = Page::ConfirmRemove(key),
-            Hit::Rename(key) => {
-                self.name_text = key.path.clone();
-                self.name.max_length = 1000;
-                self.name.set_validator(None);
-                self.name.filter = None;
-                self.name.set_text(&key.path, metrics);
-                self.page = Page::Rename(key);
-                self.focus_field(Some(Field::Name));
-            }
+            Hit::Rename(key) => out.push(MapAssetsCommand::RequestRenameImage(key)),
             Hit::Clear(images) => self.page = Page::ConfirmClear(images),
             Hit::Confirm => {
                 out.push(match &self.page {
                     Page::ConfirmRemove(key) => MapAssetsCommand::Remove(key.clone()),
                     Page::ConfirmClear(images) => MapAssetsCommand::Clear {
                         images_only: *images,
-                    },
-                    Page::Rename(key) => MapAssetsCommand::RenameImage {
-                        asset: key.clone(),
-                        path: self.name_text.clone(),
                     },
                     _ => unreachable!(),
                 });
@@ -1226,8 +1189,8 @@ impl MapAssetsDialog {
             Hit::ContentType(kind) => self.selected_content = kind,
         }
         if self.page != previous_page {
-            self.scroll = 0.0;
-            if !matches!(self.page, Page::AddContent | Page::Rename(_)) {
+            self.scroll.cancel();
+            if !matches!(self.page, Page::AddContent) {
                 self.focus_field(None);
             }
         }
@@ -1243,7 +1206,10 @@ impl MapAssetsDialog {
         styles: &Styles,
         metrics: &impl TextMetrics,
         assets: &impl MenuAssetSource,
+        delta: f32,
     ) {
+        self.layout(styles, metrics, assets, delta);
+        self.tooltips.targets.clear();
         let s = self.frame.scale;
         let title = match &self.page {
             Page::Main => "",
@@ -1251,9 +1217,9 @@ impl MapAssetsDialog {
             Page::Import(_) => "@editor.import",
             Page::Export(_) => "@editor.export",
             Page::AddContent => "@asset.content.add",
-            Page::Rename(_) => "@save.rename",
             Page::ConfirmRemove(_) | Page::ConfirmClear(_) => "@confirm",
             Page::Text { title, .. } => title,
+            Page::Imports(_) => "@asset.image.imports",
             Page::Image { .. } => "@asset.image.info",
         };
         if self.page == Page::Main {
@@ -1271,10 +1237,21 @@ impl MapAssetsDialog {
             for x in [60.0, 422.0] {
                 list.rect(x * s, self.frame.height - 64.0 * s, 4.0 * s, 50.0 * s);
             }
+            let label = self
+                .current_type
+                .localized(|key| bundle.get(key).unwrap().to_owned());
+            let width = metrics.width(&label, FontKind::Default, s);
+            let panel = Bounds::new(
+                430.0 * s,
+                self.frame.height - 64.0 * s,
+                width + 16.0 * s,
+                50.0 * s,
+            );
+            styles.drawables["grayPanel"].draw(list, panel, s, 1.0);
             list.color = WHITE;
             list.text(
-                bundle.resolve(&format!("@asset.{}", self.current_type.name())),
-                [438.0 * s, self.frame.height - 39.0 * s],
+                label,
+                [panel.x + 8.0 * s, panel.y + panel.height / 2.0],
                 s,
                 0.0,
                 align::LEFT,
@@ -1286,112 +1263,215 @@ impl MapAssetsDialog {
                 crate::ui::fonts::icon_font("zoom"),
                 [28.0 * s, self.frame.height - 102.0 * s],
             );
-        } else if matches!(self.page, Page::Text { .. }) {
-            self.frame.background(list, bundle, styles, "");
+        } else if self.page == Page::AddContent {
+            let popup = self.content_popup();
+            let dialog = styles.get("defaultDialog");
+            dialog.drawable("stageBackground").unwrap().draw(
+                list,
+                Bounds::new(0.0, 0.0, self.frame.width, self.frame.height),
+                s,
+                1.0,
+            );
+            dialog
+                .drawable("background")
+                .unwrap()
+                .draw(list, popup, s, 1.0);
             list.color = Pal::ACCENT;
             list.text(
-                localized_label(title, bundle),
-                [self.frame.width / 2.0, self.frame.height - 30.0 * s],
+                bundle.resolve(title),
+                [
+                    popup.x + popup.width / 2.0,
+                    popup.y + popup.height - 30.0 * s,
+                ],
                 s,
                 0.0,
                 align::CENTER,
                 FontKind::Default,
             );
+            list.rect(
+                popup.x + 12.0 * s,
+                popup.y + popup.height - 54.0 * s,
+                popup.width - 24.0 * s,
+                3.0 * s,
+            );
         } else {
             self.frame.background(list, bundle, styles, title);
         }
         let controls = self.controls();
-        for (i, control) in controls.iter().enumerate() {
-            if control.clipped {
-                list.push_clip(self.pane().rect());
+        // The image view draws its four transparent icon buttons over a
+        // shared panel. Text rows draw their labels on the button instead.
+        let images = self.current_type == DataAssetType::Image;
+        if self.page == Page::Main {
+            if images {
+                self.draw_rows(list, bundle, styles, metrics, assets);
             }
-            self.frame.pressed = if self.pressed.as_ref() == Some(&control.hit) {
-                Some(i)
+            for (i, control) in controls.iter().enumerate().filter(|(_, c)| c.clipped) {
+                self.draw_control(list, bundle, styles, i, control);
+            }
+            if !images {
+                self.draw_rows(list, bundle, styles, metrics, assets);
+            }
+            self.scroll
+                .draw_bars(list, styles.get("defaultPane"), s, WHITE);
+        }
+        for (i, control) in controls
+            .iter()
+            .enumerate()
+            .filter(|(_, control)| !control.clipped)
+        {
+            self.draw_control(list, bundle, styles, i, control);
+        }
+        self.frame.pressed = None;
+        self.draw_page(list, bundle, styles, metrics, assets);
+    }
+
+    fn draw_control(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        i: usize,
+        control: &Control,
+    ) {
+        let s = self.frame.scale;
+        let screen = Bounds::new(0.0, 0.0, self.frame.width, self.frame.height);
+        match control.hit {
+            Hit::Type(kind) => self.tooltips.add(
+                screen,
+                kind as usize,
+                control.bounds,
+                &kind.localized(|key| bundle.get(key).unwrap().to_owned()),
+                false,
+            ),
+            Hit::ContentType(kind) => self.tooltips.add(
+                screen,
+                DataAssetType::ALL.len() + kind as usize,
+                control.bounds,
+                bundle.resolve(&format!("@content.{}", kind.name())),
+                false,
+            ),
+            _ => {}
+        }
+        if control.clipped {
+            list.push_clip(self.pane().rect());
+        }
+        self.frame.pressed = if self.pressed.as_ref() == Some(&control.hit) {
+            Some(i)
+        } else {
+            None
+        };
+        if control.clipped && self.current_type == DataAssetType::Image && control.icon.is_none() {
+            list.cursor_hit(control.bounds.rect(), crate::ui::fonts::Cursor::Hand);
+        } else if let Some(icon) = control.icon {
+            if control.checked && matches!(control.hit, Hit::Type(_) | Hit::ContentType(_)) {
+                let state = if self.pressed.as_ref() == Some(&control.hit) {
+                    "down"
+                } else {
+                    "checked"
+                };
+                styles.get("grayTogglei").drawable(state).unwrap().draw(
+                    list,
+                    control.bounds,
+                    s,
+                    1.0,
+                );
+                list.color = WHITE;
+                crate::ui::icon_draw::centered_font(
+                    list,
+                    icon_code(icon).unwrap(),
+                    crate::ui::fonts::icon_font(icon),
+                    [
+                        control.bounds.x + control.bounds.width / 2.0,
+                        control.bounds.y + control.bounds.height / 2.0,
+                    ],
+                );
+            } else {
+                self.frame.icon_button(
+                    list,
+                    styles,
+                    i,
+                    control.bounds,
+                    icon,
+                    if matches!(control.hit, Hit::Type(_) | Hit::ContentType(_)) {
+                        "grayTogglei"
+                    } else if self.current_type == DataAssetType::Image && control.clipped {
+                        "emptyi"
+                    } else {
+                        "graySquarei"
+                    },
+                    control.enabled,
+                    control.checked,
+                );
+            }
+        } else if !matches!(control.hit, Hit::Seek(_)) {
+            let icon = match control.hit {
+                Hit::Back if control.label == "@cancel" => Some("cancel"),
+                Hit::Back if control.label == "@ok" => Some("ok"),
+                Hit::Back => Some("left"),
+                Hit::Add => Some("add"),
+                Hit::Menu(_) => Some("menu"),
+                Hit::Guide => Some("link"),
+                Hit::ImportFiles if self.page == Page::AddContent => Some("fileText"),
+                Hit::ImportFiles | Hit::ImportZip(_) => Some("download"),
+                Hit::ImportClipboard | Hit::Copy => Some("copy"),
+                Hit::ExportFile => Some("export"),
+                Hit::ExportZip(_) => Some("upload"),
+                Hit::Clear(_) => Some("trash"),
+                Hit::Confirm => Some("ok"),
+                _ => None,
+            };
+            let style = if control.clipped || matches!(control.hit, Hit::Guide) {
+                Some("grayt")
+            } else if matches!(self.page, Page::Menu(_) | Page::Import(_) | Page::Export(_))
+                && control.hit != Hit::Back
+            {
+                Some("flatt")
             } else {
                 None
             };
-            if let Some(icon) = control.icon {
-                if control.checked && matches!(control.hit, Hit::Type(_) | Hit::ContentType(_)) {
-                    let state = if self.pressed.as_ref() == Some(&control.hit) {
-                        "down"
+            if let Some(style) = style {
+                let state = if !control.enabled {
+                    "disabled"
+                } else if self.pressed.as_ref() == Some(&control.hit) {
+                    "down"
+                } else if control
+                    .bounds
+                    .contains(self.frame.pointer[0], self.frame.pointer[1])
+                {
+                    "over"
+                } else {
+                    "up"
+                };
+                styles
+                    .get(style)
+                    .drawable(if style == "flatt" && state == "disabled" {
+                        "up"
                     } else {
-                        "checked"
-                    };
-                    styles.get("grayTogglei").drawable(state).unwrap().draw(
-                        list,
-                        control.bounds,
-                        s,
-                        1.0,
-                    );
-                    list.color = WHITE;
+                        state
+                    })
+                    .unwrap()
+                    .draw(list, control.bounds, s, 1.0);
+                list.color = if control.enabled {
+                    WHITE
+                } else {
+                    rgba(0x808080ff)
+                };
+                if let Some(icon) = icon {
                     crate::ui::icon_draw::centered_font(
                         list,
                         icon_code(icon).unwrap(),
                         crate::ui::fonts::icon_font(icon),
                         [
-                            control.bounds.x + control.bounds.width / 2.0,
+                            control.bounds.x + 28.0 * s,
                             control.bounds.y + control.bounds.height / 2.0,
                         ],
                     );
-                } else {
-                    self.frame.icon_button(
-                        list,
-                        styles,
-                        i,
-                        control.bounds,
-                        icon,
-                        if matches!(control.hit, Hit::Type(_) | Hit::ContentType(_)) {
-                            "grayTogglei"
-                        } else if self.current_type == DataAssetType::Image && control.clipped {
-                            "emptyi"
-                        } else {
-                            "graySquarei"
-                        },
-                        control.enabled,
-                        control.checked,
-                    );
                 }
-            } else if !matches!(control.hit, Hit::Seek(_)) {
-                let style = if control.clipped || matches!(control.hit, Hit::Guide) {
-                    Some("grayt")
-                } else if matches!(self.page, Page::Menu(_) | Page::Import(_) | Page::Export(_))
-                    && control.hit != Hit::Back
-                {
-                    Some("flatt")
-                } else {
-                    None
-                };
-                if let Some(style) = style {
-                    let state = if !control.enabled {
-                        "disabled"
-                    } else if self.pressed.as_ref() == Some(&control.hit) {
-                        "down"
-                    } else if control
-                        .bounds
-                        .contains(self.frame.pointer[0], self.frame.pointer[1])
-                    {
-                        "over"
-                    } else {
-                        "up"
-                    };
-                    styles
-                        .get(style)
-                        .drawable(if style == "flatt" && state == "disabled" {
-                            "up"
-                        } else {
-                            state
-                        })
-                        .unwrap()
-                        .draw(list, control.bounds, s, 1.0);
-                    list.color = if control.enabled {
-                        WHITE
-                    } else {
-                        rgba(0x808080ff)
-                    };
+                if !control.label.is_empty() {
                     list.text(
                         bundle.resolve(&control.label),
                         [
-                            control.bounds.x + control.bounds.width / 2.0,
+                            control.bounds.x + (control.bounds.width + 32.0 * s) / 2.0,
                             control.bounds.y + control.bounds.height / 2.0,
                         ],
                         s,
@@ -1399,47 +1479,65 @@ impl MapAssetsDialog {
                         align::CENTER,
                         FontKind::Default,
                     );
-                } else {
-                    self.frame.button(
-                        list,
-                        bundle,
-                        styles,
-                        i,
-                        control.bounds,
-                        &control.label,
-                        control.enabled,
-                    );
                 }
-            }
-            if control.clipped {
-                list.pop_clip();
+            } else {
+                self.frame.text_button(
+                    list,
+                    bundle,
+                    styles,
+                    i,
+                    control.bounds,
+                    &control.label,
+                    icon,
+                    control.enabled,
+                );
             }
         }
-        self.frame.pressed = None;
-        if self.page == Page::Main {
-            self.draw_rows(list, bundle, styles, assets);
+        if control.clipped {
+            list.pop_clip();
         }
+    }
+
+    fn draw_page(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+    ) {
+        let s = self.frame.scale;
         match &self.page {
             Page::AddContent => {
+                let name = self.content_name_bounds();
+                let label = self.content_type_label();
+                for (label_key, y) in [("@name", name.y), ("@asset.content.type", label.y)] {
+                    list.color = WHITE;
+                    list.text(
+                        bundle.resolve(label_key),
+                        [label.x - 10.0 * s, y + 25.0 * s],
+                        s,
+                        0.0,
+                        align::RIGHT,
+                        FontKind::Default,
+                    );
+                }
+                styles.drawables["grayPanel"].draw(list, label, s, 1.0);
                 list.color = WHITE;
                 list.text(
-                    bundle.resolve("@name"),
-                    [
-                        self.frame.width / 2.0 - 212.0 * s,
-                        self.frame.height / 2.0 + 75.0 * s,
-                    ],
-                    s,
-                    0.0,
-                    align::RIGHT,
-                    FontKind::Default,
-                );
-                list.text(
                     bundle.resolve(&format!("@content.{}", self.selected_content.name())),
-                    [self.frame.width / 2.0, self.frame.height / 2.0 - 44.0 * s],
+                    [label.x + label.width / 2.0, label.y + label.height / 2.0],
                     s,
                     0.0,
                     align::CENTER,
                     FontKind::Default,
+                );
+                list.color = Pal::ACCENT;
+                list.rect(
+                    label.x + label.width + 8.0 * s,
+                    label.y,
+                    4.0 * s,
+                    label.height,
                 );
                 if !is_safe_content_name(&self.name_text)
                     || self.content_names.contains(&self.name_text)
@@ -1451,24 +1549,13 @@ impl MapAssetsDialog {
                         } else {
                             "@asset.content.exists"
                         }),
-                        [self.frame.width / 2.0, self.frame.height / 2.0 - 95.0 * s],
+                        [self.frame.width / 2.0, label.y - 24.0 * s],
                         s,
                         0.0,
                         align::CENTER,
                         FontKind::Default,
                     );
                 }
-            }
-            Page::Rename(_) => {
-                list.color = WHITE;
-                list.text(
-                    bundle.resolve("@patch.path"),
-                    [self.frame.width / 2.0, self.frame.height / 2.0 + 130.0 * s],
-                    s,
-                    0.0,
-                    align::CENTER,
-                    FontKind::Default,
-                );
             }
             Page::ConfirmRemove(key) => {
                 let message = match key.kind {
@@ -1501,22 +1588,48 @@ impl MapAssetsDialog {
                     FontKind::Default,
                 );
             }
-            Page::Text { text, .. } => {
-                let pane = self.pane();
-                list.push_clip(pane.rect());
-                list.color = rgba(0x454545ff);
-                list.rect(pane.x, pane.y, pane.width, pane.height);
+            Page::Text {
+                panels, warnings, ..
+            } => {
+                let table = self.detail_table;
+                let pad = if *warnings { 3.0 } else { 5.0 } * s;
+                let margin = 6.0 * s;
+                let mut y = table.y + table.height;
+                list.push_clip(self.pane().rect());
+                for text in panels {
+                    let width = table.width - (pad + margin) * 2.0;
+                    let height = metrics.wrapped_height(text, FontKind::Monospace, s, width);
+                    let panel = Bounds::new(
+                        table.x + pad,
+                        y - pad - 2.0 * margin - height,
+                        table.width - 2.0 * pad,
+                        height + 2.0 * margin,
+                    );
+                    styles.drawables["grayPanel"].draw(list, panel, s, 1.0);
+                    list.color = WHITE;
+                    list.text_wrapped(
+                        text,
+                        [panel.x + margin, y - pad - margin],
+                        width,
+                        s,
+                        align::TOP | align::LEFT,
+                        FontKind::Monospace,
+                    );
+                    y = panel.y - pad;
+                }
+                list.pop_clip();
+            }
+            Page::Imports(text) => {
+                let b = self.detail_table;
+                list.push_clip(self.pane().rect());
                 list.color = WHITE;
                 list.text_wrapped(
-                    localized_label(text, bundle),
-                    [
-                        pane.x + 12.0 * s,
-                        pane.y + pane.height - 12.0 * s + self.scroll,
-                    ],
-                    pane.width - 24.0 * s,
+                    text,
+                    [b.x + 12.0 * s, b.y + b.height - 12.0 * s],
+                    b.width - 24.0 * s,
                     s,
                     align::TOP | align::LEFT,
-                    FontKind::Monospace,
+                    FontKind::Default,
                 );
                 list.pop_clip();
             }
@@ -1526,7 +1639,7 @@ impl MapAssetsDialog {
                 let image_size = (self.frame.height * 0.8 - 124.0 * s).min(pane.height - 120.0 * s);
                 let image = Bounds::new(
                     self.frame.width / 2.0 - image_size / 2.0,
-                    pane.y + pane.height - image_size + self.scroll,
+                    self.detail_table.y + self.detail_table.height - image_size,
                     image_size,
                     image_size,
                 );
@@ -1543,6 +1656,13 @@ impl MapAssetsDialog {
                 list.pop_clip();
             }
             _ => {}
+        }
+        if matches!(
+            self.page,
+            Page::Image { .. } | Page::Text { .. } | Page::Imports(_)
+        ) {
+            self.details
+                .draw_bars(list, styles.get("defaultPane"), s, WHITE);
         }
         for (field, bounds) in self.fields() {
             let search = field == Field::Search;
@@ -1561,10 +1681,11 @@ impl MapAssetsDialog {
         list.reset();
     }
     fn draw_rows(
-        &self,
+        &mut self,
         list: &mut DrawList,
         bundle: &Bundle,
         styles: &Styles,
+        metrics: &impl TextMetrics,
         assets: &impl MenuAssetSource,
     ) {
         let s = self.frame.scale;
@@ -1596,15 +1717,25 @@ impl MapAssetsDialog {
         let mut last_type = None;
         for row in rows {
             let b = row.bounds;
-            let asset = data
-                .assets
-                .iter()
-                .find(|asset| MapAssetKey::of(asset) == row.key)
-                .unwrap();
+            let asset = &data.assets[row.key.index];
+            let listener = DataAssetType::ALL.len() + ContentType::ALL.len() + row.key.index * 2;
             if row.key.kind == DataAssetType::Image {
-                // BorderImage draws the alpha checker under the original atlas region.
-                list.color = rgba(0x454545ff);
-                list.rect(b.x, b.y + 52.5 * s, b.width, b.height - 52.5 * s);
+                styles.drawables["grayPanel"].draw(list, b, s, 1.0);
+                self.tooltips.add(
+                    pane,
+                    listener,
+                    Bounds::new(b.x + 5.0 * s, b.y + 70.0 * s, 190.0 * s, 13.0 * s),
+                    &format!("dp-{}\n[lightgray]{}", row.name, row.key.path),
+                    false,
+                );
+                let bytes = self.cache_views[&row.key].bytes;
+                self.tooltips.add(
+                    pane,
+                    listener + 1,
+                    Bounds::new(b.x + 5.0 * s, b.y + 52.5 * s, 190.0 * s, 17.5 * s),
+                    &crate::arc::util::strings::format_byte_count(bytes as i64),
+                    false,
+                );
                 let image = Bounds::new(b.x + 5.0 * s, b.y + 83.0 * s, 190.0 * s, 190.0 * s);
                 self.draw_image(list, assets, &row.key, image, false);
                 let region_name = format!("dp-{}", row.name);
@@ -1620,10 +1751,16 @@ impl MapAssetsDialog {
                     Bounds::new(b.x + 5.0 * s, b.y + 55.0 * s, 190.0 * s, 30.0 * s).rect(),
                 );
                 list.text(
-                    format!(
-                        "{}{}",
-                        if found { "" } else { "[red]\u{26a0}[] " },
-                        row.name
+                    ellipsis(
+                        &format!(
+                            "{}{}",
+                            if found { "" } else { "[red]\u{26a0}[] " },
+                            row.name
+                        ),
+                        190.0 * s,
+                        FontKind::Default,
+                        metrics,
+                        s,
                     ),
                     [b.x + 5.0 * s, b.y + 75.0 * s],
                     s,
@@ -1652,20 +1789,18 @@ impl MapAssetsDialog {
                         crate::ui::fonts::icon_font(content_icon(kind)),
                         [b.x + 20.0 * s, b.y + 76.0 * s],
                     );
+                    let title = format!("@content.{}", kind.name());
+                    let title = bundle.resolve(&title);
                     list.text(
-                        bundle.resolve(&format!("@content.{}", kind.name())),
+                        title,
                         [b.x + 50.0 * s, b.y + 76.0 * s],
                         s,
                         0.0,
                         align::LEFT,
                         FontKind::Default,
                     );
-                    list.rect(
-                        b.x + 190.0 * s,
-                        b.y + 74.0 * s,
-                        b.width - 190.0 * s,
-                        2.0 * s,
-                    );
+                    let line_x = 54.0 * s + metrics.width(title, FontKind::Default, s);
+                    list.rect(b.x + line_x, b.y + 74.0 * s, b.width - line_x, 4.0 * s);
                     last_type = Some(kind);
                 }
                 let icon_bounds = Bounds::new(b.x + 58.0 * s, b.y, 50.0 * s, 50.0 * s);
@@ -1711,31 +1846,36 @@ impl MapAssetsDialog {
                     68.0 * s
                 };
             let audio = matches!(row.key.kind, DataAssetType::Sound | DataAssetType::Music);
+            let width = self.asset_width() * s;
             if audio {
-                list.color = rgba(0x454545ff);
-                list.rect(x - 10.0 * s, b.y, 450.0 * s, 50.0 * s);
+                let panel = Bounds::new(x - 10.0 * s, b.y, width, 50.0 * s);
+                styles.drawables["grayPanel"].draw(list, panel, s, 1.0);
+                self.tooltips.add(
+                    pane,
+                    listener,
+                    Bounds::new(x, b.y, width / 2.0, 50.0 * s),
+                    &format!("dp-{}", row.name.replace(' ', "_")),
+                    false,
+                );
             }
-            list.push_clip(
-                Bounds::new(
-                    x,
-                    b.y,
-                    if row.key.kind == DataAssetType::Music {
-                        215.0 * s
-                    } else {
-                        430.0 * s
-                    },
-                    50.0 * s,
-                )
-                .rect(),
-            );
-            list.color = Pal::ACCENT;
+            let label_width = match row.key.kind {
+                DataAssetType::Music => width / 2.0,
+                DataAssetType::Sound => width * 0.8,
+                _ => width - 20.0 * s,
+            };
+            list.push_clip(Bounds::new(x, b.y, label_width, 50.0 * s).rect());
+            let unnamed = row.key.kind == DataAssetType::Patch && row.name.is_empty();
+            list.color = if unnamed { WHITE } else { Pal::ACCENT };
+            let name = if unnamed {
+                "<unnamed>".to_owned()
+            } else if audio {
+                ellipsis(&row.name, label_width, FontKind::Default, metrics, s)
+            } else {
+                row.name.clone()
+            };
             list.text(
-                if row.name.is_empty() {
-                    "<unnamed>"
-                } else {
-                    &row.name
-                },
-                [x, b.y + 34.0 * s],
+                name,
+                [x, b.y + 35.0 * s],
                 s,
                 0.0,
                 align::LEFT,
@@ -1766,41 +1906,17 @@ impl MapAssetsDialog {
             list.color = Pal::LIGHTISH_GRAY;
             list.text(
                 subtitle,
-                [x, b.y + 13.0 * s],
-                s * 0.85,
+                [x, b.y + 14.0 * s],
+                s,
                 0.0,
                 align::LEFT,
                 FontKind::Default,
             );
             list.pop_clip();
-            if row.key.kind == DataAssetType::Music {
-                if let Some(audio) = self.audio(&row.key).filter(|a| a.playing) {
-                    let left = x + 215.0 * s;
-                    let width = 215.0 * s;
-                    list.color = rgba(0x777777ff);
-                    list.rect(left, b.y + 23.0 * s, width, 4.0 * s);
-                    list.color = Pal::ACCENT;
-                    let fraction = if audio.length == 0.0 {
-                        0.0
-                    } else {
-                        audio.position / audio.length
-                    };
-                    list.rect(
-                        left + fraction * width - 4.0 * s,
-                        b.y + 17.0 * s,
-                        8.0 * s,
-                        16.0 * s,
-                    );
-                    list.color = WHITE;
-                    list.text(
-                        crate::ui::format::format_time(audio.position * 60.0),
-                        [left + width / 2.0, b.y + 25.0 * s],
-                        s,
-                        0.0,
-                        align::CENTER,
-                        FontKind::Outline,
-                    );
-                }
+            if row.key.kind == DataAssetType::Music
+                && let Some(audio) = self.audio(&row.key).filter(|a| a.playing)
+            {
+                self.draw_music_slider(list, styles, assets, audio, b);
             }
         }
         list.pop_clip();
@@ -1814,11 +1930,7 @@ impl MapAssetsDialog {
         force_nearest: bool,
     ) {
         let data = self.data.as_ref().unwrap().borrow();
-        let image = data
-            .assets
-            .iter()
-            .find(|asset| MapAssetKey::of(asset) == *key)
-            .unwrap();
+        let image = &data.assets[key.index];
         let name = format!("dp-{}", image.base().name);
         let region = assets.region(if assets.has_region(&name) {
             &name
@@ -1853,7 +1965,7 @@ fn content_icon(kind: ContentType) -> &'static str {
         ContentType::Planet => "planet",
         ContentType::Weather => "drizzle",
         ContentType::Status => "power",
-        _ => unreachable!(),
+        _ => "warning",
     }
 }
 fn count_fields(value: &Jval) -> usize {
@@ -1882,11 +1994,4 @@ pub fn is_safe_content_name(name: &str) -> bool {
         && !name
             .chars()
             .any(|ch| "\0/\"'<>|:*!?\\[]{}`!@#$%^&*();:,".contains(ch))
-}
-
-fn localized_label<'a>(text: &'a str, bundle: &'a Bundle) -> &'a str {
-    match text.strip_prefix('@').or_else(|| text.strip_prefix('$')) {
-        Some(key) => bundle.get(key).unwrap_or(text),
-        None => text,
-    }
 }

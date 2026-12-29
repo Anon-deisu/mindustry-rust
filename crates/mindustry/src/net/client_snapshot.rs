@@ -7,7 +7,7 @@ use crate::{
     EntityId,
     arc::math::{Mathf, Vec2},
     core::{Logic, World, runtime_context::UnitFrameContext},
-    entities::{CombatWorld, UnitWorld},
+    entities::UnitWorld,
     game::team::DERELICT,
     graphics::Viewport,
     input::input_handler::InputHandler,
@@ -29,7 +29,7 @@ pub fn read_client_snapshot(
     frame: &mut UnitFrameContext<'_, '_>,
     world: &mut World,
     units: &mut UnitWorld,
-    _combat: &mut CombatWorld,
+    weathers: &[crate::type_::Weather],
     connection: ConnectionId,
     packet: &RpcPacket,
 ) -> io::Result<()> {
@@ -81,7 +81,10 @@ pub fn read_client_snapshot(
             .get(input.read_i16()? as usize)
             .map(|block| block.reference());
         let selected_rotation = input.read_i32()?;
-        let plans = type_io::read_plans_queue_net(input, world, units, frame.services.registry)?;
+        let content = type_io::ObjectContent::new(
+            world, frame.services.registry, weathers, frame.services,
+        );
+        let plans = type_io::read_plans_queue_net(input, world, units, &content)?;
         let view_x = input.read_f32()?;
         let view_y = input.read_f32()?;
         let view_width = input.read_f32()?;
@@ -114,9 +117,9 @@ pub fn read_client_snapshot(
     })?;
 
     let session = frame.services.net.connections.reference(connection);
-    let (last_snapshot, player_id) = {
+    let (last_snapshot, handle) = {
         let session = session.borrow();
-        (session.last_received_client_snapshot, session.player.unwrap())
+        (session.last_received_client_snapshot, session.player_handle.clone().unwrap())
     };
     if snapshot_id < last_snapshot {
         return Ok(());
@@ -150,7 +153,7 @@ pub fn read_client_snapshot(
         session.view_height = view_height;
     }
 
-    let player = frame.players.player_mut(player_id);
+    let player = frame.players.resolve_handle_mut(&handle);
     if !player.dead(world, units) {
         let unit = player.unit(world, units).unwrap();
         if unit.is_flying() && unit.entity_kind == UnitEntityKind::Mech {
@@ -209,7 +212,7 @@ pub fn read_client_snapshot(
                     continue;
                 }
                 let action = PlayerAction {
-                    player: Some(player_id),
+                    player: Some(player.id),
                     action_type: if request.breaking {
                         ActionType::BreakBlock
                     } else {
@@ -275,9 +278,9 @@ pub fn read_client_snapshot(
             Some(class) => class,
             None => unit_class(&definition)?,
         };
-        units.with_unit_ref_mut(world, reference, |unit, world| -> io::Result<()> {
-            unit.control_weapons(shooting, shooting, &definition);
-            unit.aim(pointer_x, pointer_y, &definition, true);
+        units.with_unit_ref_mut_access(world, reference, |unit, world, units| -> io::Result<()> {
+            unit.control_weapons(shooting, shooting, units);
+            unit.aim(pointer_x, pointer_y, units, true);
             unit.mine_tile = mining;
 
             let last_received = session.borrow().last_received_client_time;

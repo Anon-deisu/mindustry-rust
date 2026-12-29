@@ -5,7 +5,6 @@
 use super::{
     data::{Reads, Writes},
     entity_save::{EntityReader, EntityWriteScope, EntityWriter},
-    save_version::{StoredBuilding, StoredMap, StoredTiles},
 };
 use crate::{
     ContentId,
@@ -18,10 +17,7 @@ use crate::{
         },
     },
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    io::{self, Read, Write},
-};
+use std::io::{self, Read, Write};
 
 // Block.initBuilding chooses a plain Building for PowerBlock, PowerDistributor
 // and for environment definitions made updateable by a mod.
@@ -69,7 +65,7 @@ fn read_build_turret(
     world: &crate::core::World,
     units: &mut crate::entities::UnitWorld,
     header: &super::save_version::ContentHeader,
-    registry: &crate::content::ContentRegistry,
+    content: &super::type_io::ObjectContent<'_>,
 ) -> io::Result<()> {
     let id = units
         .block_units
@@ -78,108 +74,62 @@ fn read_build_turret(
         .unwrap();
     let mut proxy = units.block_units.remove(&id).unwrap();
     let result = state.read_state(input, &mut proxy.unit, |input| {
-        super::type_io::read_plans(&mut Reads::new(input), world, units, header, registry)
+        super::type_io::read_plans(&mut Reads::new(input), world, units, header, content)
     });
     units.block_units.insert(id, proxy);
     result
 }
 
-/// Produces fresh region bytes from live tiles/buildings; never copies a previous SaveDocument.
-pub fn capture_map(writer: &EntityWriter<'_>) -> io::Result<StoredMap> {
-    let world = writer.world;
-    let mut buildings = BTreeMap::new();
-    let mut linked_building_tiles = BTreeSet::new();
-    let mut data_tiles = BTreeSet::new();
-    for (index, tile) in world.tiles.iter().enumerate() {
-        if [&tile.floor, &tile.overlay, &tile.block]
-            .iter()
-            .any(|reference| world.blocks.resolve(reference).save_data)
-        {
-            data_tiles.insert(index);
-        }
-        if let Some(reference) = tile.build.as_ref() {
-            let building = writer.units.building(world, reference);
-            if building.tile_ref_opt() == Some(&tile.object_ref()) {
-                buildings.insert(index, capture_building(writer, building)?);
-            } else {
-                linked_building_tiles.insert(index);
-            }
-        }
-    }
-    // SaveVersion stores tile values, not live Tile/Building object identities.
-    let mut tiles = StoredTiles::new(world.width(), world.height());
-    for (source, target) in world.tiles.iter().zip(tiles.iter_mut()) {
-        target.block = source.block.id();
-        target.floor = source.floor.id();
-        target.overlay = source.overlay.id();
-        target.data = source.data;
-        target.floor_data = source.floor_data;
-        target.overlay_data = source.overlay_data;
-        target.extra_data = source.extra_data;
-    }
-    Ok(StoredMap {
-        tiles,
-        buildings,
-        linked_building_tiles,
-        data_tiles,
-    })
-}
-pub fn capture_building(
+/// BuildingComp.writeAll writes the base and subclass directly to its caller.
+/// SaveVersion prefixes the block revision; BuildingComp.writeSync does not.
+pub fn write_building_all(
     writer: &EntityWriter<'_>,
     building: &Building,
-) -> io::Result<StoredBuilding> {
+    output: &mut dyn Write,
+) -> io::Result<()> {
     let world = writer.world;
     let block = world.resolve_block(&building.block);
-    let mut data = Vec::new();
-    building.write_base(&mut data, writer.fog, world, |reference| {
+    let mut output = Writes::new(output);
+    building.write_base(&mut output, writer.fog, world, |reference| {
         writer.units.building(world, reference)
     })?;
-    let revision = if let Some(revision) = world
+    if world
         .logistics
-        .write_state_for(&building.object_ref(), &mut data)?
+        .write_state_for(&building.object_ref(), &mut output)?
+        .is_some()
+        || world
+            .production
+            .write_state(building.id, &building.block, &mut output)?
     {
-        revision as i8
-    } else if world
-        .production
-        .write_state(building.id, &building.block, &mut data)?
-    {
-        world.production.state_revision(&building.block).unwrap()
-    } else if let Some(crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state)) =
+        return Ok(());
+    }
+    let position = |reference: &crate::world::BuildingRef| {
+        writer.units.building(world, reference).pos()
+    };
+    if let Some(crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state)) =
         world.defense.states.get(&building.id)
     {
-        write_build_turret(writer, state, &mut data, &|reference| {
-            writer.units.building(world, reference).pos()
-        })?;
-        0
-    } else if world.defense.write_state(building, &mut data)? {
-        world.defense.state_revision(&building.block).unwrap()
-    } else if world.cargo.write_state(building, &mut data)? {
-        world.cargo.state_revision(&building.block).unwrap()
-    } else if let Some(revision) = world.processors.write_state(
-        building,
-        block,
-        &mut Writes::new(&mut data),
-        &|reference| writer.units.building(world, reference).pos(),
-    )? {
-        revision as i8
-    } else if world.payloads.write_state(
-        building.id,
-        &building.block,
-        &mut data,
-        &mut |out, payload| writer.write_payload(out, payload),
-    )? {
-        world.payloads.state_revision(&building.block).unwrap()
-    } else if block.subclass.as_deref() == Some("ConstructBlock") {
-        world.construction.states[&building.id].write_state(&mut data)?;
-        1
+        return write_build_turret(writer, state, &mut output, &position);
+    }
+    if world.defense.write_state(building, &mut output)?
+        || world.cargo.write_state(building, &mut output)?
+        || world.processors.write_state(building, block, &mut output, &position)?.is_some()
+        || world.payloads.write_state(
+            building.id,
+            &building.block,
+            &mut output,
+            &mut |out, payload| writer.write_payload(out, payload),
+        )?
+    {
+        return Ok(());
+    }
+    if block.subclass.as_deref() == Some("ConstructBlock") {
+        world.construction.states[&building.id].write_state(&mut output)
     } else if let Some(legacy) = block.legacy.as_ref() {
-        legacy.write_saved(&mut data)?;
-        0
+        legacy.write_saved(&mut output)
     } else {
-        no_subclass_state(world, block)?;
-        0
-    };
-    Ok(StoredBuilding { revision, data })
+        no_subclass_state(world, block)
+    }
 }
 pub fn write_payload(
     writer: &EntityWriter<'_>,
@@ -278,6 +228,9 @@ pub fn read_payload(
     let block = world.resolve_block(&block_reference);
     let header = reader.header;
     let registry = reader.registry;
+    let content = super::type_io::ObjectContent::new(
+        world, registry, reader.weathers, reader.frame.services,
+    );
     let mut input = Reads::new(input);
     let revision = input.read_i8()?;
     payload.build.read_base_mapped(
@@ -304,7 +257,7 @@ pub fn read_payload(
         if let Some(crate::world::blocks::defense::runtime::DefenseState::BuildTurret(state)) =
             &mut state.defense
         {
-            read_build_turret(state, &mut input, world, reader.units, header, registry)?;
+            read_build_turret(state, &mut input, world, reader.units, header, &content)?;
         } else {
             world.defense.read_payload_state_into(
                 &block_reference,
@@ -322,7 +275,7 @@ pub fn read_payload(
     } else if let Some(state) = payload.logic.as_mut() {
         let definition = world.processors.definitions[&block_reference.object_id()].borrow();
         state.read_saved(&definition, block, &mut input, revision as u8, &|object| {
-            header.resolve_boxed_object(registry, &world.blocks, object)
+            header.resolve_boxed_object(&content, reader.units, object)
         })?;
     } else if block.subclass.as_deref() == Some("SwitchBlock") {
         SwitchBlock::read_saved(&mut payload.build, &mut input, revision as u8)?;
@@ -383,6 +336,15 @@ pub fn read_building_all(
     let world = &mut *reader.world;
     let registry = reader.registry;
     let header = reader.header;
+    let content = super::type_io::ObjectContent {
+        registry,
+        blocks: &world.blocks,
+        items: &world.items,
+        liquids: &world.liquids,
+        weathers: reader.weathers,
+        planets: reader.frame.services.planets,
+        presets: reader.frame.services.presets,
+    };
     let reference = world.buildings[&id].object_ref();
     let block = world.buildings[&id].block.clone();
     let mut input = Reads::new(input);
@@ -408,7 +370,7 @@ pub fn read_building_all(
         else {
             unreachable!()
         };
-        let result = read_build_turret(turret, &mut input, world, reader.units, header, registry);
+        let result = read_build_turret(turret, &mut input, world, reader.units, header, &content);
         world.defense.states.insert(id, state);
         result?;
     } else if let Some(legacy) = world.blocks.resolve(&block).legacy.as_ref() {
@@ -437,7 +399,7 @@ pub fn read_building_all(
             world.blocks.resolve(&block),
             &mut input,
             revision,
-            &|object| header.resolve_boxed_object(registry, &world.blocks, object),
+            &|object| header.resolve_boxed_object(&content, reader.units, object),
         )?;
         if !handled && world.payloads.definitions.contains_key(&block.object_id()) {
             let mut state = world.payloads.states.remove(&id).unwrap();

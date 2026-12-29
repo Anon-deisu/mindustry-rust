@@ -354,7 +354,7 @@ impl BlockIndexer {
             }
             self.team_indices.as_ref().unwrap()[building.team as usize]
                 .borrow_mut()
-                .remove(id, &building.block, block.unit_cap_modifier);
+                .remove(&building.reference, &building.block, block.unit_cap_modifier);
             if let Some(tree) = self.building_trees.get_mut(&building.team) {
                 tree.remove(id, &mut |id| {
                     building_hitbox(world, resolve_building(world, id, detached))
@@ -516,7 +516,7 @@ impl BlockIndexer {
                 }
                 self.team_indices.as_ref().unwrap()[building.team as usize]
                     .borrow_mut()
-                    .process(id, &tile.block, block.unit_cap_modifier);
+                    .process(&building.reference, &tile.block, block.unit_cap_modifier);
                 if !self.active_teams.contains(&building.team) {
                     self.active_teams.push(building.team);
                 }

@@ -1,4 +1,4 @@
-// Source: Arc/arc-core/src/arc/audio/{Audio,Sound,Music,AudioSource}.java
+// Source: Arc/arc-core/src/arc/audio/{Audio,AudioBus,Sound,Music,AudioSource}.java
 // Source: core/src/mindustry/core/FileTree.java
 // Source: annotations/src/main/java/mindustry/annotations/impl/AssetsProcess.java
 use super::*;
@@ -36,7 +36,7 @@ impl AudioDevice for NativeMixer {
                 .and_then(Path::file_name)
                 .is_some_and(|name| name == "ui")
             {
-                sound.ui = true;
+                sound.bus = Some(AudioBus::Ui);
             }
         }
     }
@@ -44,6 +44,53 @@ impl AudioDevice for NativeMixer {
     fn generated_sound(&self, name: &str) -> Option<SoundId> {
         let sound = *self.sound_names.get(name)?;
         (sound >= -2 && !name.contains('/')).then_some(sound)
+    }
+
+    fn content_sound(&mut self, name: &str) -> Option<SoundId> {
+        if let Some(&id) = self.sound_names.get(name) {
+            return Some(id);
+        }
+        if let Some(id) = self.file_tree.random_sound_id(name) {
+            self.file_tree.bind_random_sounds(&self.sound_names);
+            self.sounds.entry(id).or_insert_with(SoundAsset::empty);
+            return Some(id);
+        }
+        let logical = self.file_tree.load_sound(name)?;
+        Some(self.request_sound(name, Some(&logical)))
+    }
+
+    fn content_sound_name(&mut self, sound: SoundId) -> String {
+        match sound {
+            -1 => "none".into(),
+            -2 => "unset".into(),
+            id if id >= 0 => Path::new(&self.sounds[&id].entry_name)
+                .file_stem().unwrap().to_string_lossy().into_owned(),
+            id if self.file_tree.is_random_sound(id) => format!("/random-sound/{id}"),
+            id => {
+                // A script can retain the old Sound when a later data patch
+                // registers another object under exactly the same asset key.
+                let key = format!("/sound-object/{id}");
+                self.sound_names.insert(key.clone(), id);
+                key
+            }
+        }
+    }
+
+    fn content_choices(&mut self, owner: &str, names: &[String]) -> SoundId {
+        let children: Vec<_> = names.iter().map(|name| self.sound_id(name)).collect();
+        if let Some(&id) = self.content_groups.get(owner)
+            && self.file_tree.random_sound_children(id).as_ref() == Some(&children)
+        {
+            return id;
+        }
+        let id = self.file_tree.random_sound_objects(children);
+        self.sounds.insert(id, SoundAsset::empty());
+        self.content_groups.insert(owner.to_owned(), id);
+        id
+    }
+
+    fn sound_children(&self, sound: SoundId) -> Option<Vec<SoundId>> {
+        self.file_tree.random_sound_children(sound)
     }
 
     fn load_sound(&mut self, name: &str) -> SoundId {
@@ -72,14 +119,36 @@ impl AudioDevice for NativeMixer {
         }
     }
 
-    fn ui_bus(&self, sound: SoundId) -> bool {
-        self.sounds[&sound].ui
+    fn bus_id(&self, bus: AudioBus) -> i32 {
+        self.buses[bus as usize].id
+    }
+
+    fn bus_valid(&self, bus: AudioBus) -> bool {
+        self.buses[bus as usize].valid
+    }
+
+    fn bus_play(&mut self, bus: AudioBus) {
+        self.play_bus(bus);
+    }
+
+    fn bus_stop(&mut self, bus: AudioBus) {
+        self.stop_bus(bus);
+        self.buses[bus as usize].id = 0;
+    }
+
+    fn bus_dispose(&mut self, bus: AudioBus) {
+        self.stop_bus(bus);
+        self.buses[bus as usize].valid = false;
+    }
+
+    fn sound_bus(&self, sound: SoundId) -> Option<AudioBus> {
+        self.sounds[&sound].bus
     }
 
     fn sound_parameter(&mut self, sound: SoundId, value: SoundParameter) {
         let asset = self.sounds.get_mut(&sound).unwrap();
         match value {
-            SoundParameter::UiBus(ui) => asset.ui = ui,
+            SoundParameter::Bus(bus) => asset.bus = bus,
             SoundParameter::FalloffOffset(offset) => {
                 asset.falloff_offset = offset;
                 self.ambient_environment.offsets.write().unwrap().insert(sound, offset);
@@ -95,7 +164,13 @@ impl AudioDevice for NativeMixer {
                     asset.inspected_duration = Some(inspect_audio_duration(path).unwrap());
                 }
             }
-            SoundParameter::SingleInstance(single) => asset.single_instance = single,
+            SoundParameter::SingleInstance(single) => {
+                if self.output.is_some()
+                    && matches!(asset.data, SoundAssetData::Decoded(_) | SoundAssetData::Stream(_))
+                {
+                    asset.single_instance = single;
+                }
+            }
         }
     }
 
@@ -107,16 +182,31 @@ impl AudioDevice for NativeMixer {
         pan: f32,
         looping: bool,
         check_frame: bool,
-        ui_bus: bool,
+        bus: Option<AudioBus>,
     ) -> i32 {
-        NativeMixer::play_sound_on_bus(self, sound, volume, pitch, pan, looping, check_frame, ui_bus)
+        NativeMixer::play_sound_on_bus(self, sound, volume, pitch, pan, looping, check_frame, bus)
     }
 
-    fn source_file(&self, source: AudioSource) -> Option<&Path> {
-        match source {
+    fn play_source(
+        &mut self,
+        source: AudioSource,
+        volume: f32,
+        pitch: f32,
+        pan: f32,
+        looping: bool,
+    ) -> i32 {
+        self.start_voice(source, None, volume, pitch, pan, looping)
+    }
+
+    fn source_file(&self, source: AudioSource) -> Option<(&Path, &Path)> {
+        let file = match source {
             AudioSource::Sound(id) => self.sounds[&id].file.as_deref(),
             AudioSource::Music(id) => self.music[&id].file.as_deref(),
-        }
+        }?;
+        let path = self.file_tree.asset_root.as_deref()
+            .and_then(|root| file.strip_prefix(root).ok())
+            .unwrap_or(file);
+        Some((path, file))
     }
 
     fn source_valid(&self, source: AudioSource) -> bool {
@@ -148,17 +238,9 @@ impl AudioDevice for NativeMixer {
     }
 
     fn count_playing(&self, source: AudioSource) -> usize {
-        match source {
-            AudioSource::Sound(id) => self.voices.values()
-                .filter(|voice| voice.sound == id && !voice.sink.empty())
-                .count(),
-            AudioSource::Music(id) => {
-                let track = &self.music[&id];
-                track.sink.iter().chain(&track.previous_voices)
-                    .filter(|sink| !sink.empty())
-                    .count()
-            }
-        }
+        self.voices.values()
+            .filter(|voice| voice.source == source && !voice.sink.empty())
+            .count()
     }
 
     fn dispose_source(&mut self, source: AudioSource) {
@@ -177,24 +259,19 @@ impl AudioDevice for NativeMixer {
     }
 
     fn music_set(&mut self, music: MusicId, pan: f32, volume: f32) {
-        self.music_set_volume(music, volume);
         let track = self.music.get_mut(&music).unwrap();
         track.pan = pan;
-        track.active_pan.set(pan);
+        track.volume = volume;
+        let voice = track.voice;
+        self.mix_voice(voice, Some(pan), Some(volume), None);
     }
 
     fn music_looping(&self, music: MusicId) -> bool {
-        self.music[&music].looping.load(Ordering::Relaxed)
+        self.music[&music].looping
     }
 
     fn music_pause(&mut self, music: MusicId, paused: bool) {
-        if let Some(sink) = &self.music[&music].sink {
-            if paused {
-                sink.pause();
-            } else {
-                sink.play();
-            }
-        }
+        self.pause_voice(self.music[&music].voice, paused);
     }
 
     fn music_position(&self, music: MusicId) -> f32 {
@@ -206,19 +283,12 @@ impl AudioDevice for NativeMixer {
     }
 
     fn voice_set_paused(&mut self, id: i32, paused: bool) {
-        if let Some(voice) = self.voices.get_mut(&id) {
-            voice.paused = paused;
-            if paused {
-                voice.sink.pause();
-            } else if voice.ui_bus || (self.sound_bus_running && !self.sound_bus_paused) {
-                voice.sink.play();
-            }
-        }
+        self.pause_voice(id, paused);
     }
 
     fn voice_set_volume(&mut self, id: i32, volume: f32) {
-        if volume.is_finite() && let Some(voice) = self.voices.get(&id) {
-            voice.sink.set_volume(volume);
+        if volume.is_finite() {
+            self.mix_voice(id, None, Some(volume), None);
         }
     }
 
@@ -229,7 +299,6 @@ impl AudioDevice for NativeMixer {
     }
 
     fn count_total_playing(&self) -> usize {
-        self.active_voice_count()
-            + self.music.keys().map(|&id| self.count_playing(AudioSource::Music(id))).sum::<usize>()
+        self.active_voice_count() + self.buses.iter().filter(|bus| bus.playing).count()
     }
 }

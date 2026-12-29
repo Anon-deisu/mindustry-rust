@@ -39,27 +39,28 @@ pub fn solid_for(unit: &Unit, def: &UnitType, world: &World, x: i32, y: i32) -> 
     }
 }
 impl Unit {
+    pub fn can_pass_on(&self, def: &UnitType, world: &World) -> bool {
+        self.can_pass(self.tile_x(), self.tile_y(), def, world)
+    }
+
     pub fn vel_add_net(&mut self, velocity: Vec2) {
         self.vel.add(velocity);
         if self.is_remote() {
-            self.x += velocity.x;
-            self.y += velocity.y;
+            self.trns_vec(velocity);
         }
     }
     pub fn move_by(&mut self, def: &UnitType, world: &World, dx: f32, dy: f32) {
-        let mut position = Vec2::new(self.x, self.y);
         if !has_solidity(self) {
-            position.x += dx;
-            position.y += dy;
+            self.trns(dx, dy);
         } else {
+            let mut position = Vec2::new(self.x, self.y);
             world
                 .collisions
                 .move_with_state(&mut position, self.hit_size, dx, dy, |x, y| {
                     solid_for(self, def, world, x, y)
                 });
+            self.set_position_vec(position);
         }
-        self.x = position.x;
-        self.y = position.y;
     }
     pub fn update_velocity(&mut self, def: &UnitType, world: &World, delta: f32) {
         let (px, py) = (self.x, self.y);
@@ -70,6 +71,6 @@ impl Unit {
         if Mathf::equal(py, self.y) {
             self.vel.y = 0.0;
         }
-        self.vel.scl((1.0 - self.drag * delta).max(0.0));
+        self.vel.scl(Mathf::max_zero(1.0 - self.drag * delta));
     }
 }

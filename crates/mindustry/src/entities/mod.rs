@@ -38,7 +38,7 @@ pub mod unit_creation;
 pub mod weather_world;
 pub mod world_labels;
 pub use fires::{FireContext, FireEvent, Fires};
-pub use puddles::{PuddleContext, PuddleEvent, Puddles};
+pub use puddles::{PuddleContext, Puddles};
 pub use unit_combat_access::UnitCombatAccess;
 pub use weather_world::{WeatherEvent, WeatherWorld};
 pub use world_labels::WorldLabels;

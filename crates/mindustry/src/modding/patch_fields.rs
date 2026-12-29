@@ -205,7 +205,9 @@ pub(crate) enum Field<'a> {
     Abilities(&'a mut Vec<Ability>),
     Ability(&'a mut Ability),
     Weapons(&'a mut Vec<Weapon>),
+    Weapon(&'a mut Weapon),
     Engines(&'a mut Vec<UnitEngine>),
+    Engine(&'a mut UnitEngine),
     Attributes(&'a mut Attributes),
     Attribute(&'a mut Attributes, usize),
     Object(&'a mut dyn PatchObject),
@@ -292,7 +294,9 @@ pub(crate) enum Stored {
     Abilities(Vec<Ability>),
     Ability(Box<Ability>),
     Weapons(Vec<Weapon>),
+    Weapon(Box<Weapon>),
     Engines(Vec<UnitEngine>),
+    Engine(UnitEngine),
     Attributes(Attributes),
     Consumers(super::patch_consumers::Snapshot),
     Campaign(CampaignSnapshot),
@@ -389,6 +393,36 @@ impl<'a> Field<'a> {
             _ => None,
         }
     }
+    /// DataPatcher.assignValue installs the parse listener for a whole Seq,
+    /// a replacement at an index and each of the two '+' forms.
+    pub(super) fn assign_ability_patch(
+        self,
+        value: &Jval,
+        append: bool,
+        registry: &ContentRegistry,
+        combat: Option<&mut crate::entities::CombatWorld>,
+        created: &mut Option<Box<super::patch_abilities::StatusPatch>>,
+        warnings: &mut Vec<String>,
+    ) -> Result<(), String> {
+        use super::patch_abilities::{AbilitySource, read_ability, read_from, read_list};
+        let mut source = AbilitySource::Patch { registry, created };
+        match self {
+            Self::Abilities(target) if append => {
+                let values = match value {
+                    Jval::Array(values) => values.as_slice(),
+                    value => std::slice::from_ref(value),
+                };
+                target.extend(read_list(values, &mut source, combat, warnings)?);
+            }
+            Self::Abilities(target) => read_from(target, value, &mut source, combat, warnings)?,
+            Self::Ability(target) if !append => {
+                *target = read_ability(value, &mut source, combat, warnings)?;
+            }
+            Self::Ability(_) => return Err("Cannot append to an Ability".into()),
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
     /// BulletType strings refer to fields of Bullets, not ContentLoader's
     /// MappableContent name table. The IDs come from the live CombatWorld.
     pub fn assign_with_assets_and_combat(
@@ -414,18 +448,11 @@ impl<'a> Field<'a> {
                     choices, scalar, value, registry, Some((headless, sound_assets)),
                 );
             }
-            Self::Abilities(target) => {
-                super::patch_abilities::read_abilities(
-                    target, value, registry, combat, &mut warnings,
-                )?;
-            }
-            Self::Ability(target) => {
-                *target = super::patch_abilities::construct(
-                    value, registry, combat, &mut warnings,
-                )?;
-            }
             Self::Weapons(target) => {
                 *target = read_weapons(array(value)?, registry, combat, &mut warnings)?;
+            }
+            Self::Weapon(target) => {
+                *target = read_weapon(value, registry, combat, &mut warnings)?;
             }
             Self::Content(target, ContentType::Bullet) => {
                 *target = projectile(value)?;
@@ -468,54 +495,30 @@ impl<'a> Field<'a> {
         }
         Ok((!warnings.is_empty()).then(|| warnings.join("\n")))
     }
-    pub fn append_with_bullets(
-        self,
-        value: &Jval,
-        registry: &ContentRegistry,
-        bullets: Option<crate::content::bullets::Bullets>,
-    ) -> Result<(), String> {
-        self.append_with_bullets_and_combat(value, registry, bullets, None)
-    }
     pub fn append_with_bullets_and_combat(
         self,
         value: &Jval,
         registry: &ContentRegistry,
         bullets: Option<crate::content::bullets::Bullets>,
         mut combat: Option<&mut crate::entities::CombatWorld>,
+        warnings: &mut Vec<String>,
     ) -> Result<(), String> {
-        if let Self::Abilities(target) = self {
-            super::patch_abilities::append(target, value, registry, combat)
-        } else if let Self::Weapons(target) = self {
-            let values = match value {
-                Jval::Array(values) => values.as_slice(),
-                value => std::slice::from_ref(value),
-            };
-            let mut warnings = Vec::new();
-            target.extend(read_weapons(values, registry, combat, &mut warnings)?);
-            for warning in warnings {
-                crate::arc::util::log::warn!("{warning}");
+        let values = match value {
+            Jval::Array(values) => values.as_slice(),
+            value => std::slice::from_ref(value),
+        };
+        match self {
+            Self::Draw(draw) => draw.append(values, registry, warnings),
+            Self::ContentVec(target, ContentType::Bullet) => {
+                target.extend(
+                    values
+                        .iter()
+                        .map(|value| resolve_bullet(value, bullets, registry, &mut combat, warnings))
+                        .collect::<Result<Vec<_>, _>>()?,
+                );
+                Ok(())
             }
-            Ok(())
-        } else if let Self::ContentVec(target, ContentType::Bullet) = self {
-            let mut warnings = Vec::new();
-            let values = match value {
-                Jval::Array(values) => values.as_slice(),
-                value => std::slice::from_ref(value),
-            };
-            target.extend(
-                values
-                    .iter()
-                    .map(|value| {
-                        resolve_bullet(value, bullets, registry, &mut combat, &mut warnings)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?,
-            );
-            for warning in warnings {
-                crate::arc::util::log::warn!("{warning}");
-            }
-            Ok(())
-        } else {
-            self.append(value, registry)
+            field => field.append(value, registry),
         }
     }
     pub fn content_target(&self) -> Option<super::data_patcher::PatchTarget> {
@@ -630,8 +633,9 @@ impl<'a> Field<'a> {
             Self::Ability(value) => value.field(name),
             Self::Weapons(values) => {
                 let index = index(name, values.len())?;
-                Ok(Self::Object(&mut values[index]))
+                Ok(Self::Weapon(&mut values[index]))
             }
+            Self::Weapon(value) => value.field(name),
             Self::Patterns(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Pattern(&mut values[index]))
@@ -639,11 +643,12 @@ impl<'a> Field<'a> {
             Self::Pattern(value) => value.field(name),
             Self::Engines(values) => {
                 let index = index(name, values.len())?;
-                Ok(Self::Object(&mut values[index]))
+                Ok(Self::Engine(&mut values[index]))
             }
+            Self::Engine(value) => value.field(name),
             Self::ItemStacks(values) => {
                 let index = index(name, values.len())?;
-                Ok(Self::Object(&mut values[index]))
+                Ok(Self::ItemStack(&mut values[index]))
             }
             Self::OptionalItemStack(value) => value
                 .as_mut()
@@ -669,7 +674,7 @@ impl<'a> Field<'a> {
             }
             Self::LiquidStacks(values) => {
                 let index = index(name, values.len())?;
-                Ok(Self::Object(&mut values[index]))
+                Ok(Self::LiquidStack(&mut values[index]))
             }
             Self::RequiredItems(values) => {
                 let index = index(name, values.len())?;
@@ -756,7 +761,9 @@ impl<'a> Field<'a> {
                 Ok(Self::Rect(&mut values[index]))
             }
             Self::Attributes(values) => {
-                let index = registry.attribute_id(name);
+                let index = registry
+                    .attribute_id_if_present(name)
+                    .ok_or_else(|| format!("Unknown attribute: '{name}'"))?;
                 values.resize(registry.attribute_count());
                 Ok(Self::Attribute(values, index))
             }
@@ -791,9 +798,11 @@ impl<'a> Field<'a> {
                 | Self::Abilities(_)
                 | Self::Ability(_)
                 | Self::Weapons(_)
+                | Self::Weapon(_)
                 | Self::Patterns(_)
                 | Self::Pattern(_)
                 | Self::Engines(_)
+                | Self::Engine(_)
                 | Self::ItemStacks(_)
                 | Self::ItemStack(_)
                 | Self::LiquidStack(_)
@@ -921,10 +930,12 @@ impl<'a> Field<'a> {
             Self::Abilities(v) => Stored::Abilities((**v).clone()),
             Self::Ability(v) => Stored::Ability(Box::new((**v).clone())),
             Self::Weapons(v) => Stored::Weapons((**v).clone()),
+            Self::Weapon(v) => Stored::Weapon(Box::new((**v).clone())),
             Self::Patterns(v) => Stored::Patterns((**v).clone()),
             Self::Pattern(v) => Stored::Pattern((**v).clone()),
             Self::OptionalPattern(v) => Stored::OptionalPattern((**v).clone()),
             Self::Engines(v) => Stored::Engines((**v).clone()),
+            Self::Engine(v) => Stored::Engine(**v),
             Self::Attributes(v) => Stored::Attributes((**v).clone()),
             Self::Attribute(v, index) => Stored::F32(v.get(*index)),
             Self::Consumers(world, reference) => {
@@ -1036,10 +1047,12 @@ impl<'a> Field<'a> {
             (Self::Abilities(v), Stored::Abilities(p)) => *v = p,
             (Self::Ability(v), Stored::Ability(p)) => *v = *p,
             (Self::Weapons(v), Stored::Weapons(p)) => *v = p,
+            (Self::Weapon(v), Stored::Weapon(p)) => *v = *p,
             (Self::Patterns(v), Stored::Patterns(p)) => *v = p,
             (Self::Pattern(v), Stored::Pattern(p)) => *v = p,
             (Self::OptionalPattern(v), Stored::OptionalPattern(p)) => *v = p,
             (Self::Engines(v), Stored::Engines(p)) => *v = p,
+            (Self::Engine(v), Stored::Engine(p)) => *v = p,
             (Self::Attributes(v), Stored::Attributes(p)) => *v = p,
             (Self::Attribute(v, index), Stored::F32(p)) => v.set(index, p),
             (Self::Consumers(world, reference), Stored::Consumers(previous)) => {
@@ -1383,6 +1396,7 @@ impl<'a> Field<'a> {
                     .map(|value| weapon(value, registry))
                     .collect::<Result<_, _>>()?
             }
+            Self::Weapon(v) => *v = weapon(value, registry)?,
             Self::Patterns(v) => {
                 *v = array(value)?
                     .iter()
@@ -1403,7 +1417,13 @@ impl<'a> Field<'a> {
                     .map(|value| engine(value, registry))
                     .collect::<Result<_, _>>()?
             }
-            Self::Attribute(v, index) => v.set(index, number(value)? as f32),
+            Self::Engine(v) => *v = engine(value, registry)?,
+            Self::Attribute(v, index) => {
+                if !matches!(value, Jval::Number(_)) {
+                    return Err(format!("Attribute value must be a number: '{}'", value.to_plain()));
+                }
+                v.set(index, number(value)? as f32);
+            }
             Self::Attributes(v) => {
                 let Jval::Object(values) = value else {
                     return Err("Attributes must be an object".into());
@@ -2582,7 +2602,7 @@ pub(super) fn read_weapons(
         .collect()
 }
 
-fn read_weapon(
+pub(super) fn read_weapon(
     value: &Jval,
     registry: &ContentRegistry,
     mut combat: Option<&mut crate::entities::CombatWorld>,
@@ -2701,6 +2721,9 @@ fn assign_inline(
         return Err("Object constructor requires an object".into());
     };
     for (name, value) in fields {
+        if name == "type" {
+            continue;
+        }
         let mut field = Field::Object(object);
         for segment in name.split('.') {
             field = field.child(segment, registry)?;

@@ -12,9 +12,14 @@ import java.util.concurrent.CopyOnWriteArrayList;
 /** The common parent consults loaded dependency JARs in registration order.
  * A child always looks inside its own JAR before delegating to the API. */
 public final class ModClassLoader extends ClassLoader {
-    static { registerAsParallelCapable(); }
+    static {
+        // Android's older ART class loaders do not expose this API.
+        if (!"Dalvik".equals(System.getProperty("java.vm.name"))) registerAsParallelCapable();
+    }
     private final CopyOnWriteArrayList<ClassLoader> children = new CopyOnWriteArrayList<>();
-    private final ThreadLocal<Boolean> childLookup = ThreadLocal.withInitial(() -> false);
+    private final ThreadLocal<Boolean> childLookup = new ThreadLocal<Boolean>() {
+        @Override protected Boolean initialValue() { return Boolean.FALSE; }
+    };
 
     public ModClassLoader(ClassLoader api) { super(api); }
     public void addChild(ClassLoader loader) { children.add(loader); }
@@ -38,24 +43,19 @@ public final class ModClassLoader extends ClassLoader {
         throw last == null ? new ClassNotFoundException(name) : last;
     }
 
-    public Jar open(File file, File configuration) throws IOException {
-        Jar jar = new Jar(file.toURI().toURL(), this, configuration);
-        addChild(jar);
-        return jar;
+    public ClassLoader open(File file) throws IOException {
+        return new Jar(file.toURI().toURL(), this);
     }
 
-    public void close(Jar jar) throws IOException {
+    public void close(ClassLoader jar) throws IOException {
         children.remove(jar);
-        jar.close();
+        if (jar instanceof URLClassLoader) ((URLClassLoader)jar).close();
     }
 
     public static final class Jar extends URLClassLoader {
         static { registerAsParallelCapable(); }
-        public final File configuration;
-
-        private Jar(URL file, ClassLoader parent, File configuration) {
+        private Jar(URL file, ClassLoader parent) {
             super(new URL[]{file}, parent);
-            this.configuration = configuration;
         }
 
         @Override protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {

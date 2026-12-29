@@ -34,14 +34,10 @@ impl CrawlComp {
     }
 
     pub fn floor_speed_multiplier(&self, unit: &Unit, def: &UnitType, world: &World) -> f32 {
-        let air = world.block_ref(crate::content::Blocks::AIR);
         let floor_ref = if unit.is_flying() {
-            air.clone()
+            world.block_ref(crate::content::Blocks::AIR)
         } else {
-            world
-                .tile_world(unit.x, unit.y)
-                .filter(|tile| tile.block == air)
-                .map_or_else(|| air.clone(), |tile| tile.floor.clone())
+            unit.floor_on(world)
         };
         let floor = world.floor(&floor_ref).unwrap();
         Mathf::pow(

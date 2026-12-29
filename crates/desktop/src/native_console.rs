@@ -162,7 +162,7 @@ impl Application {
             false,
             hub,
             &mut self.script_event_cursor,
-        );
+        ).with_net_server(&mut self.net_server);
         let size = self.native.as_ref().unwrap().window.inner_size();
         host.event_hub.set_graphics_view(
             self.camera.view(size.width, size.height),

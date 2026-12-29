@@ -5,10 +5,7 @@ use crate::{
     ContentId,
     arc::{graphics::Color, math::Vec2},
     entities::{
-        bullet::{
-            Bullet,
-            mass_driver_bolt::{MassDriverContext, MassDriverEndpoint},
-        },
+        bullet::mass_driver_bolt::{MassDriverContext, MassDriverEndpoint},
         dynamic_explosion::{DynamicExplosionContext, ExplosionTask},
     },
     type_::Item,
@@ -17,16 +14,8 @@ use crate::{
         mass_driver_runtime,
     },
 };
-use std::io;
 
 impl MassDriverContext for CombatContext<'_, '_, '_, '_> {
-    fn mass_driver_data(&self, bullet: &Bullet) -> Option<DriverBulletData> {
-        bullet
-            .driver_data
-            .as_ref()
-            .map(|data| data.borrow().clone())
-    }
-
     fn mass_driver_building(&self, reference: &DriverBuildingRef) -> MassDriverEndpoint {
         let building = self.building_reference(reference);
         MassDriverEndpoint {
@@ -35,27 +24,19 @@ impl MassDriverContext for CombatContext<'_, '_, '_, '_> {
         }
     }
 
-    fn mass_driver_receive(&mut self, bullet: &mut Bullet) -> io::Result<()> {
-        let data = bullet.driver_data.as_ref().unwrap().clone();
-        let destination = data.borrow().to.clone();
-        {
-            let mut cargo = data.borrow_mut();
-            mass_driver_runtime::receive(
-                self.world,
-                self.combat,
-                &mut self.units,
-                self.frame,
-                &destination,
-                &mut cargo,
-                [bullet.x, bullet.y],
-                self.detached.as_deref_mut(),
-                self.detached_building.as_deref_mut(),
-            );
-        }
-        // Despawn reads the shared manifest to drop only the unreceived items.
-        // Release its mutable borrow before entering the original remove hooks.
-        let definition = self.combat.bullet_types[bullet.type_id as usize].clone();
-        bullet.remove(&definition, self)
+    fn mass_driver_receive(&mut self, data: &mut DriverBulletData, position: [f32; 2]) {
+        let destination = data.to.clone();
+        mass_driver_runtime::receive(
+            self.world,
+            self.combat,
+            &mut self.units,
+            self.frame,
+            &destination,
+            data,
+            position,
+            self.detached.as_deref_mut(),
+            self.detached_building.as_deref_mut(),
+        );
     }
 
     fn mass_driver_drop_item(&mut self, x: f32, y: f32, rotation: f32, item: ContentId) {

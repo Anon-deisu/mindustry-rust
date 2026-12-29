@@ -13,5 +13,11 @@ public abstract class MappableContent extends Content {
         this.name = registeredName;
     }
 
+    /** Existing Rust content is already registered and owns its ordinal. */
+    protected MappableContent(String name, short id) {
+        this.name = name;
+        this.id = id;
+    }
+
     @Override public String toString() { return name; }
 }

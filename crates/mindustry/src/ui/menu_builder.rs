@@ -359,18 +359,12 @@ impl MenuBuilder {
         net: &mut crate::net::Net,
     ) -> io::Result<()> {
         if net.transmits(crate::net::rpc_schema::RpcId::MenuBuilder) {
-            let connection = net
-                .connections
-                .values()
-                .find(|connection| connection.player == Some(player.id))
-                .ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::NotConnected,
-                        "Player has no network connection",
-                    )
-                })?
-                .id;
-            net.send_rpc_to(connection, &self.packet()?)?;
+            let connection = player.con.as_ref().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotConnected, "Player has no network connection")
+            })?;
+            if net.connections.contains_session(connection) {
+                net.send_rpc_to(connection.id(), &self.packet()?)?;
+            }
         }
         Ok(())
     }
@@ -388,23 +382,18 @@ impl MenuBuilder {
     ) -> io::Result<()> {
         use crate::net::{rpc::RpcPacket, rpc_schema::RpcId};
         if net.transmits(RpcId::MenuBuilderUpdate) {
-            let connection = net
-                .connections
-                .values()
-                .find(|connection| connection.player == Some(player.id))
-                .ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::NotConnected,
-                        "Player has no network connection",
-                    )
-                })?
-                .id;
+            let connection = player.con.as_ref().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotConnected, "Player has no network connection")
+            })?;
+            if !net.connections.contains_session(connection) {
+                return Ok(());
+            }
             let packet = RpcPacket::new(RpcId::MenuBuilderUpdate, |output| {
                 output.write_i32(self.id)?;
                 type_io::write_string(output, Some(element_id))?;
                 self.ui.write(output)
             })?;
-            net.send_rpc_to(connection, &packet)?;
+            net.send_rpc_to(connection.id(), &packet)?;
         }
         Ok(())
     }

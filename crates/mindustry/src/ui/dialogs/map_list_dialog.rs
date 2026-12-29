@@ -1,15 +1,34 @@
 // Source: core/src/mindustry/ui/dialogs/MapListDialog.java
-use crate::ui::{
-    Bundle, Styles, UiInput,
-    element::{Bounds, WHITE, rgba},
-    fonts::icon_code,
+use super::{
+    base_dialog::{BaseDialogLayout, draw_dialog_button},
+    map_filters_dialog::{MapFiltersDialog, MapPlanet},
+    network_widgets::{DialogFields, DialogFrame, DialogTooltips},
 };
 use crate::{
-    game::Gamemode,
-    graphics::draw::{DrawList, FontKind, TextureRegion, align},
+    arc::scene::ui::{scroll_pane::ScrollPane, tooltip::TooltipTarget},
+    content::{ContentRegistry, Planets},
+    ctype::ContentType,
+    game::{Gamemode, Waves},
+    graphics::{
+        Pal,
+        draw::{DrawList, FontKind, TextureRegion, align},
+    },
     maps::{Map, map::MapRef},
+    ui::{
+        Bundle, Styles, UiAction, UiInput,
+        element::{Bounds, TextMetrics, WHITE, ellipsis},
+        fonts::{Cursor, icon_code},
+        fragments::menu_fragment::MenuPlatform,
+        menu_builder::MenuAssetSource,
+    },
 };
-use std::{collections::HashMap, path::PathBuf, time::UNIX_EPOCH};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    io,
+    rc::Rc,
+    time::UNIX_EPOCH,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -49,57 +68,84 @@ impl Default for MapViewSettings {
     }
 }
 
+/// MapListDialog only includes modes with a registered mode icon. Unlike
+/// LoadDialog, it does not substitute the terrain icon for Sandbox.
+pub(super) fn mode_icons() -> impl Iterator<Item = (Gamemode, char)> {
+    Gamemode::ALL.into_iter().filter_map(|mode| {
+        let name = match mode {
+            Gamemode::Survival => "modeSurvival",
+            Gamemode::Sandbox => "modeSandbox",
+            Gamemode::Attack => "modeAttack",
+            Gamemode::Pvp => "modePvp",
+            Gamemode::Editor => "modeEditor",
+        };
+        icon_code(name).map(|glyph| (mode, glyph))
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    Back,
+    Filter,
+    Map(usize),
+}
+
 pub struct MapListDialog {
-    pub filters: super::map_filters_dialog::MapFiltersDialog,
+    pub filters: MapFiltersDialog,
     pub shown: bool,
     pub title: String,
     pub display_type: bool,
-    /// The inherited MapList footer starts with Back; subclasses append their own buttons.
     pub footer_slots: usize,
     pub maps: Vec<Map>,
-    pub settings: MapViewSettings,
+    pub settings: Rc<RefCell<MapViewSettings>>,
     pub modes: Vec<Gamemode>,
     pub search_string: String,
     pub previews: HashMap<MapRef, TextureRegion>,
-    pub map_planets: HashMap<PathBuf, String>,
-    pub available_planets: Vec<String>,
-    modified: HashMap<PathBuf, i64>,
-    width: f32,
-    height: f32,
-    scale: f32,
-    scroll: f32,
-    pointer: [f32; 2],
-    pressed: Option<usize>,
-    search_focused: bool,
+    pub mobile: bool,
+    available_planets: Vec<MapPlanet>,
+    map_planets: HashMap<MapRef, String>,
+    modified: HashMap<MapRef, i64>,
+    frame: DialogFrame,
+    scroll: ScrollPane,
+    field: DialogFields<1>,
+    tooltips: DialogTooltips,
+    filter_button: Bounds,
+    cells: Vec<(usize, Bounds)>,
+    footer: Bounds,
+    pressed: Option<Hit>,
 }
 
 impl MapListDialog {
     pub fn new(title: impl Into<String>, display_type: bool) -> Self {
         Self {
-            filters: super::map_filters_dialog::MapFiltersDialog::default(),
+            filters: MapFiltersDialog::default(),
             shown: false,
             title: title.into(),
             display_type,
             footer_slots: 1,
             maps: Vec::new(),
-            settings: MapViewSettings::default(),
+            settings: Rc::default(),
             modes: Vec::new(),
             search_string: String::new(),
             previews: HashMap::new(),
-            map_planets: HashMap::new(),
+            mobile: false,
             available_planets: Vec::new(),
+            map_planets: HashMap::new(),
             modified: HashMap::new(),
-            width: 0.0,
-            height: 0.0,
-            scale: 1.0,
-            scroll: 0.0,
-            pointer: [0.0, 0.0],
+            frame: DialogFrame::default(),
+            scroll: ScrollPane::default(),
+            field: DialogFields::new([50]),
+            tooltips: DialogTooltips::default(),
+            filter_button: Bounds::default(),
+            cells: Vec::new(),
+            footer: Bounds::default(),
             pressed: None,
-            search_focused: true,
         }
     }
+
     pub fn set_maps(&mut self, maps: Vec<Map>) {
         self.modified.clear();
+        self.cells.clear();
         for map in &maps {
             // Java File.lastModified returns zero when the file cannot be queried.
             let millis = map
@@ -112,332 +158,416 @@ impl MapListDialog {
                     Err(value) => -(value.duration().as_millis() as i64),
                 })
                 .unwrap_or(0);
-            self.modified.insert(map.file.clone(), millis);
+            self.modified.insert(map.reference(), millis);
         }
         self.maps = maps;
     }
+
+    pub fn set_planets(&mut self, planets: &Planets) {
+        let sun = &planets.all[Planets::SUN as usize];
+        self.available_planets = std::iter::once(sun)
+            .chain(planets.all.iter().filter(|planet| planet.accessible))
+            .map(|planet| MapPlanet {
+                name: planet.name.clone(),
+                localized_name: planet.localized_name.clone(),
+                icon_color: planet.icon_color,
+            })
+            .collect();
+    }
+
+    /// Parse real map rules only when an available planet is selected. This
+    /// includes Map.rules' scorching-environment remap and data-patched planets.
+    pub fn prepare_planet_filters(
+        &mut self,
+        registry: &ContentRegistry,
+        waves: &mut Waves,
+    ) -> Result<(), String> {
+        if !self.shown || !self.has_planet_filter(&self.settings.borrow()) {
+            return Ok(());
+        }
+        for map in &self.maps {
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                self.map_planets.entry(map.reference())
+            {
+                let id = map.rules(registry, waves)?.planet;
+                entry.insert(registry.name(ContentType::Planet, id).unwrap().to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    fn has_planet_filter(&self, settings: &MapViewSettings) -> bool {
+        self.available_planets
+            .iter()
+            .any(|p| settings.planets.contains(&p.name))
+    }
+
     pub fn show(&mut self) {
         self.shown = true;
-        self.search_string.clear();
-        self.scroll = 0.0;
-        self.search_focused = true;
+        self.setup();
+        self.field.fields[0].set_focused(!self.mobile);
     }
-    pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
+    pub fn hide(&mut self) {
+        self.shown = false;
+        self.map_planets.clear();
+        self.scroll.cancel();
+    }
+    pub(crate) fn setup(&mut self) {
+        self.search_string.clear();
+        self.field = DialogFields::new([50]);
+        self.scroll = ScrollPane::default();
+        self.scroll.set_scrolling_disabled(true, false);
+        self.cells.clear();
+        self.pressed = None;
+    }
+    pub fn resize(&mut self, width: f32, height: f32, scale: f32) -> bool {
+        let changed = self.frame.width != width || self.frame.height != height;
         self.filters.resize(width, height, scale);
-        self.width = width;
-        self.height = height;
-        self.scale = scale;
+        self.frame.resize(width, height, scale);
+        changed
+    }
+    pub fn act(&mut self, delta: f32) {
+        self.scroll.act(delta);
+        if self.filters.shown {
+            self.filters.act(
+                delta,
+                &mut self.settings.borrow_mut(),
+                &self.available_planets,
+            );
+        }
+    }
+    pub fn focused_text_field_id(&self) -> Option<u64> {
+        if !self.shown || self.filters.shown {
+            return None;
+        }
+        self.field.focus_id(&[0])
+    }
+    pub fn cancel_native_repeat(&mut self, id: u64) {
+        self.field.cancel_native_repeat(id);
     }
     pub(crate) fn set_pointer(&mut self, pointer: [f32; 2]) {
-        self.pointer = pointer;
+        self.frame.pointer = pointer;
     }
+    pub fn tooltip_targets(&mut self, bundle: &Bundle) -> Vec<TooltipTarget> {
+        if self.filters.shown {
+            return self.filters.tooltip_targets(bundle);
+        }
+        vec![
+            self.tooltips
+                .target(0, self.filter_button, bundle.resolve("@editor.filters")),
+        ]
+    }
+
     pub fn filtered_indices(&self) -> Vec<usize> {
+        let settings = self.settings.borrow();
         let search = self.search_string.to_lowercase();
-        let active_planets: Vec<_> = self
-            .settings
-            .planets
-            .iter()
-            .filter(|name| self.available_planets.contains(name))
-            .collect();
-        let mut result: Vec<_> = self
-            .maps
-            .iter()
-            .enumerate()
-            .filter(|(_, map)| {
-                if if map.source_mod.is_some() {
-                    !self.settings.show_modded
-                } else if map.custom {
-                    !self.settings.show_custom
-                } else {
-                    !self.settings.show_built_in
-                } {
-                    return false;
+        let mut distinct = HashSet::new();
+        let mut result = Vec::new();
+        // The source concatenates selected subsets in this order before distinct
+        // and stable sort. A modded custom map can belong to two subsets.
+        for (enabled, kind) in [
+            (settings.show_custom, 0),
+            (settings.show_built_in, 1),
+            (settings.show_modded, 2),
+        ] {
+            if !enabled {
+                continue;
+            }
+            for (index, map) in self.maps.iter().enumerate() {
+                let include = match kind {
+                    0 => map.custom,
+                    1 => !map.custom && map.source_mod.is_none(),
+                    _ => map.source_mod.is_some(),
+                };
+                if include && distinct.insert(map.reference()) {
+                    result.push(index);
                 }
-                if self
-                    .modes
-                    .iter()
-                    .any(|mode| !mode.valid(map.spawns, map.teams.len()))
-                {
-                    return false;
-                }
-                if !active_planets.is_empty()
-                    && !self
-                        .map_planets
-                        .get(&map.file)
-                        .is_some_and(|planet| active_planets.contains(&planet))
-                {
-                    return false;
-                }
-                search.is_empty()
-                    || map.plain_name().to_lowercase().contains(&search)
-                    || (self.settings.search_author
-                        && map.plain_author().to_lowercase().contains(&search))
-                    || (self.settings.search_description
-                        && map.plain_description().to_lowercase().contains(&search))
-                    || (self.settings.search_modname
-                        && map.source_mod.as_ref().is_some_and(|source| {
-                            crate::arc::util::strings::strip_colors(&source.display_name)
-                                .to_lowercase()
-                                .contains(&search)
-                        }))
-            })
-            .map(|(index, _)| index)
-            .collect();
+            }
+        }
         result.sort_by(|&a, &b| {
             let a = &self.maps[a];
             let b = &self.maps[b];
             let name = || a.name().encode_utf16().cmp(b.name().encode_utf16());
-            let recent = || self.modified[&b.file].cmp(&self.modified[&a.file]);
-            match self.settings.priority {
+            let recent = || self.modified[&b.reference()].cmp(&self.modified[&a.reference()]);
+            match settings.priority {
                 MapPriority::Name => name(),
                 MapPriority::Custom => b.custom.cmp(&a.custom).then_with(recent),
                 MapPriority::Builtin => a.custom.cmp(&b.custom).then_with(recent),
                 MapPriority::Recent => recent().then_with(name),
             }
         });
+        let filter_planets = self.has_planet_filter(&settings);
+        result.retain(|&index| {
+            let map = &self.maps[index];
+            if filter_planets {
+                let planet = &self.map_planets[&map.reference()];
+                if !self.available_planets.iter().any(|p| &p.name == planet)
+                    || !settings.planets.contains(planet)
+                {
+                    return false;
+                }
+            }
+            self.modes
+                .iter()
+                .all(|mode| mode.valid(map.spawns, map.teams.len()))
+                && (search.is_empty()
+                    || map.plain_name().to_lowercase().contains(&search)
+                    || (settings.search_author
+                        && map.plain_author().to_lowercase().contains(&search))
+                    || (settings.search_description
+                        && map.plain_description().to_lowercase().contains(&search))
+                    || (settings.search_modname
+                        && map.source_mod.as_ref().is_some_and(|source| {
+                            crate::arc::util::strings::strip_colors(&source.display_name)
+                                .to_lowercase()
+                                .contains(&search)
+                        })))
+        });
         result
     }
     fn columns(&self) -> usize {
-        ((self.width / (230.0 * self.scale)) as usize).max(1)
-    }
-    fn pane(&self) -> Bounds {
-        let extra = if self.portrait_footer() {
-            64.0 * self.scale
-        } else {
-            0.0
-        };
-        Bounds::new(
-            28.0 * self.scale,
-            78.0 * self.scale + extra,
-            self.width - 56.0 * self.scale,
-            self.height - 202.0 * self.scale - extra,
-        )
-    }
-    fn search_bounds(&self) -> Bounds {
-        Bounds::new(
-            60.0 * self.scale,
-            self.height - 112.0 * self.scale,
-            self.width - 160.0 * self.scale,
-            40.0 * self.scale,
-        )
-    }
-    fn filter_bounds(&self) -> Bounds {
-        Bounds::new(
-            self.width - 95.0 * self.scale,
-            self.height - 112.0 * self.scale,
-            40.0 * self.scale,
-            40.0 * self.scale,
-        )
-    }
-    fn back_bounds(&self) -> Bounds {
-        self.footer_button_bounds(0)
+        ((self.frame.width / (230.0 * self.frame.scale)) as usize).max(1)
     }
     fn portrait_footer(&self) -> bool {
-        self.display_type && self.footer_slots > 1 && self.height > self.width
+        self.display_type && self.frame.height > self.frame.width
     }
     pub fn footer_button_bounds(&self, index: usize) -> Bounds {
-        if self.portrait_footer() {
-            if index == 0 {
-                return Bounds::new(
-                    (self.width - 420.0 * self.scale) / 2.0,
-                    72.0 * self.scale,
-                    420.0 * self.scale,
-                    64.0 * self.scale,
-                );
-            }
-            return Bounds::new(
-                (self.width - 420.0 * self.scale) / 2.0 + (index - 1) as f32 * 210.0 * self.scale,
-                8.0 * self.scale,
-                210.0 * self.scale,
-                64.0 * self.scale,
-            );
+        let s = self.frame.scale;
+        let mut bounds = self.footer;
+        if self.portrait_footer() && index == 0 {
+            bounds.y += 64.0 * s;
+            return bounds;
         }
-        Bounds::new(
-            (self.width - 210.0 * self.scale * self.footer_slots as f32) / 2.0
-                + index as f32 * 210.0 * self.scale,
-            8.0 * self.scale,
-            210.0 * self.scale,
-            64.0 * self.scale,
-        )
+        bounds.x += (index - usize::from(self.portrait_footer())) as f32 * 210.0 * s;
+        bounds.width = 210.0 * s;
+        bounds
     }
-    fn row_height(&self) -> f32 {
-        (if self.display_type { 280.0 } else { 256.0 }) * self.scale
-    }
-    fn card(&self, visible_index: usize) -> Bounds {
-        let pane = self.pane();
-        let columns = self.columns();
-        let stride = 216.0 * self.scale;
-        let start = pane.x + (pane.width - columns as f32 * stride) / 2.0 + 8.0 * self.scale;
-        Bounds::new(
-            start + (visible_index % columns) as f32 * stride,
-            pane.y + pane.height + self.scroll
-                - (visible_index / columns + 1) as f32 * self.row_height(),
-            200.0 * self.scale,
-            self.row_height() - 16.0 * self.scale,
-        )
-    }
-    fn hit(&self) -> Option<usize> {
-        if self
-            .filter_bounds()
-            .contains(self.pointer[0], self.pointer[1])
-        {
-            return Some(usize::MAX - 1);
+    fn hit(&self) -> Option<Hit> {
+        let [x, y] = self.frame.pointer;
+        if self.filter_button.contains(x, y) {
+            return Some(Hit::Filter);
         }
-        if self
-            .back_bounds()
-            .contains(self.pointer[0], self.pointer[1])
-        {
-            return Some(usize::MAX);
+        if self.footer_button_bounds(0).contains(x, y) {
+            return Some(Hit::Back);
         }
-        if !self.pane().contains(self.pointer[0], self.pointer[1]) {
-            return None;
-        }
-        self.filtered_indices()
-            .iter()
-            .enumerate()
-            .find(|(visible, _)| {
-                self.card(*visible)
-                    .contains(self.pointer[0], self.pointer[1])
-            })
-            .map(|(_, index)| *index)
-    }
-    pub fn input(&mut self, input: UiInput) -> Option<usize> {
-        if self.filters.shown {
-            self.filters.input(
-                input,
-                &mut self.settings,
-                &mut self.modes,
-                &self.available_planets,
-            );
-            return None;
-        }
-        match input {
-            UiInput::PointerMoved { x, y } => self.pointer = [x, y],
-            UiInput::PointerDown => {
-                self.pressed = self.hit();
-                self.search_focused = self
-                    .search_bounds()
-                    .contains(self.pointer[0], self.pointer[1]);
-            }
-            UiInput::PointerUp => {
-                let pressed = self.pressed.take();
-                if pressed == self.hit() {
-                    if pressed == Some(usize::MAX) {
-                        self.shown = false;
-                    } else if pressed == Some(usize::MAX - 1) {
-                        self.filters.show();
-                    } else {
-                        return pressed;
-                    }
-                }
-            }
-            UiInput::KeyEscape => self.shown = false,
-            UiInput::Scroll { amount } => {
-                let content_height = self.filtered_indices().len().div_ceil(self.columns()) as f32
-                    * self.row_height();
-                self.scroll = (self.scroll + amount * 40.0 * self.scale)
-                    .clamp(0.0, (content_height - self.pane().height).max(0.0));
-            }
-            UiInput::Text(text) if self.search_focused => {
-                for character in text.chars().filter(|character| !character.is_control()) {
-                    if self.search_string.encode_utf16().count() + character.len_utf16() > 50 {
-                        break;
-                    }
-                    self.search_string.push(character);
-                }
-                self.scroll = 0.0;
-            }
-            UiInput::KeyBackspace if self.search_focused => {
-                self.search_string.pop();
-                self.scroll = 0.0;
-            }
-            _ => {}
+        if self.scroll.area.contains(x, y) {
+            return self
+                .cells
+                .iter()
+                .find(|(_, bounds)| bounds.contains(x, y))
+                .map(|(i, _)| Hit::Map(*i));
         }
         None
     }
-    pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
-        styles
-            .get("defaultDialog")
+    pub fn input(
+        &mut self,
+        input: UiInput,
+        metrics: &impl TextMetrics,
+    ) -> io::Result<(Vec<UiAction>, Option<usize>)> {
+        if self.filters.shown {
+            self.filters.input(
+                input,
+                &mut self.settings.borrow_mut(),
+                &mut self.modes,
+                &self.available_planets,
+                self.mobile,
+            );
+            return Ok((Vec::new(), None));
+        }
+        let [x, y] = self.frame.pointer;
+        let target = self.field.fields[0].bounds.contains(x, y).then_some(0);
+        let changes = self
+            .field
+            .input(&[0], target, self.frame.pointer, &input, metrics)?;
+        if let Some((_, text)) = changes.changed {
+            self.search_string = text.to_lowercase();
+            self.pressed = None;
+        }
+        let mut chosen = None;
+        match input {
+            UiInput::PointerMoved { x, y } => {
+                self.frame.pointer = [x, y];
+                if self.scroll.drag([x, y]) {
+                    self.pressed = None;
+                }
+            }
+            UiInput::PointerDown => {
+                self.pressed = if self.scroll.press(self.frame.pointer, true) {
+                    None
+                } else {
+                    self.hit()
+                };
+            }
+            UiInput::PointerUp => {
+                let pressed = self.pressed.take();
+                if !self.scroll.release(self.frame.pointer) && pressed == self.hit() {
+                    match pressed {
+                        Some(Hit::Back) => self.hide(),
+                        Some(Hit::Filter) => self.filters.show(),
+                        Some(Hit::Map(index)) => chosen = Some(index),
+                        None => {}
+                    }
+                }
+            }
+            UiInput::KeyEscape => self.hide(),
+            UiInput::Scroll { amount } => self.scroll.wheel(0.0, amount),
+            _ => {}
+        }
+        Ok((changes.actions, chosen))
+    }
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        bundle: &Bundle,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+        platform: MenuPlatform,
+    ) {
+        let s = self.frame.scale;
+        let screen = Bounds::new(0.0, 0.0, self.frame.width, self.frame.height);
+        let scene = Bounds::new(
+            platform.margin_left,
+            platform.margin_bottom,
+            screen.width - platform.margin_left - platform.margin_right,
+            screen.height - platform.margin_top - platform.margin_bottom,
+        );
+        let style = styles.get("defaultDialog");
+        style
             .drawable("stageBackground")
             .unwrap()
-            .draw(
-                list,
-                Bounds::new(0.0, 0.0, self.width, self.height),
-                self.scale,
-                1.0,
-            );
-        list.color = rgba(0xffd37fff);
-        list.text(
-            bundle.resolve(&self.title),
-            [self.width / 2.0, self.height - 30.0 * self.scale],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
+            .draw(list, screen, s, 1.0);
+        style
+            .drawable("background")
+            .unwrap()
+            .draw(list, scene, s, 1.0);
+        let [left, right, top, bottom] = assets.drawable_padding("window-empty").map(|pad| pad * s);
+        let inner = Bounds::new(
+            scene.x + left,
+            scene.y + bottom,
+            scene.width - left - right,
+            scene.height - top - bottom,
         );
-        list.rect(
-            28.0 * self.scale,
-            self.height - 54.0 * self.scale,
-            self.width - 56.0 * self.scale,
-            3.0 * self.scale,
+        let line = metrics.line_height(FontKind::Default, s);
+        let layout = BaseDialogLayout::new(inner, Some(line), s);
+        layout.draw_title(list, styles, bundle.resolve(&self.title), metrics);
+
+        let zoom = icon_code("zoom").unwrap();
+        let filter = icon_code("filter").unwrap();
+        let zoom_width = assets.glyph_min_size(zoom, FontKind::Icon);
+        let filter_width = assets.glyph_min_size(filter, FontKind::Icon);
+        let field_height = (40.0 * s).max(zoom_width).max(filter_width);
+        let field_y = layout.cont.y + layout.cont.height - field_height;
+        let search = Bounds::new(
+            layout.cont.x + zoom_width,
+            field_y,
+            layout.cont.width - zoom_width - filter_width,
+            field_height,
         );
-        let search = self.search_bounds();
-        let filter = self.filter_bounds();
-        let filter_style = styles.get("emptyi");
-        list.color = filter_style
-            .color(if self.pressed == Some(usize::MAX - 1) {
-                "imageDownColor"
-            } else if filter.contains(self.pointer[0], self.pointer[1]) {
-                "imageOverColor"
-            } else {
-                "imageUpColor"
-            })
-            .unwrap();
-        crate::ui::icon_draw::centered(
-            list,
-            icon_code("filter").unwrap(),
-            [
-                filter.x + filter.width / 2.0,
-                filter.y + filter.height / 2.0,
-            ],
-        );
+        self.filter_button =
+            Bounds::new(search.x + search.width, field_y, filter_width, field_height);
         list.color = WHITE;
         crate::ui::icon_draw::centered(
             list,
-            icon_code("zoom").unwrap(),
-            [search.x - 25.0 * self.scale, search.y + search.height / 2.0],
+            zoom,
+            [search.x - zoom_width * 0.5, field_y + field_height * 0.5],
         );
-        styles
-            .get("defaultField")
-            .drawable("background")
-            .unwrap()
-            .draw(list, search, self.scale, 1.0);
-        list.color = if self.search_string.is_empty() {
-            rgba(0x7f7f7fff)
+        let field = &mut self.field.fields[0];
+        field.mobile = self.mobile;
+        field.scale = s;
+        field.message_text = Some(bundle.resolve("@editor.search").to_owned());
+        field.set_bounds(search, metrics);
+        self.field.draw(0, list, styles, metrics, assets);
+        list.cursor_hit(self.filter_button.rect(), Cursor::Hand);
+        let property = if self.pressed == Some(Hit::Filter) {
+            "imageDownColor"
+        } else if self
+            .filter_button
+            .contains(self.frame.pointer[0], self.frame.pointer[1])
+        {
+            "imageOverColor"
         } else {
-            WHITE
+            "imageUpColor"
         };
-        let text = if self.search_string.is_empty() {
-            bundle.resolve("@editor.search")
-        } else {
-            &self.search_string
-        };
-        list.text(
-            text,
-            [search.x + 6.0 * self.scale, search.y + search.height / 2.0],
-            self.scale,
-            0.0,
-            align::LEFT,
-            FontKind::Default,
+        list.color = styles.get("emptyi").color(property).unwrap();
+        crate::ui::icon_draw::centered(
+            list,
+            filter,
+            [
+                self.filter_button.x + filter_width * 0.5,
+                field_y + field_height * 0.5,
+            ],
         );
-        list.push_clip(self.pane().rect());
+
+        let portrait = self.portrait_footer();
+        let footer_width = if portrait {
+            420.0
+        } else {
+            self.footer_slots as f32 * 210.0
+        } * s;
+        self.footer = Bounds::new(
+            inner.x + (inner.width - footer_width) * 0.5,
+            inner.y + 6.0 * s,
+            footer_width,
+            64.0 * s,
+        );
+        let bottom = self.footer.y + if portrait { 128.0 } else { 64.0 } * s;
+        let pane = Bounds::new(
+            layout.cont.x + 28.0 * s,
+            bottom,
+            layout.cont.width - 28.0 * s,
+            field_y - bottom,
+        );
         let indices = self.filtered_indices();
+        let columns = self.columns();
+        let rows = indices.len().div_ceil(columns);
+        let card_width = 200.0 * s;
+        let kind_height = if self.display_type {
+            line + 3.0 * s
+        } else {
+            0.0
+        };
+        // Two 9px margins, a 16px icon row padded 4, one line, a separator
+        // padded 4, then a 180px preview stack and the optional map type.
+        let height = (18.0 + 24.0 + 9.0 + 180.0) * s + line + kind_height;
+        let stride = height + 8.0 * s;
+        let total = if rows == 0 {
+            line
+        } else {
+            rows as f32 * stride + 8.0 * s
+        };
+        let pane_style = styles.get("defaultPane");
+        self.scroll.set_style(pane_style, assets, s);
+        let widget = self.scroll.layout(pane, [0.0, total]);
+        let occupied = columns.min(indices.len()) as f32;
+        let first_x = widget.x
+            + (widget.width - 12.0 * s - occupied * (card_width + 8.0 * s) + 8.0 * s) * 0.5;
+        let first_y = widget.y + (widget.height + total) * 0.5;
+        self.cells.clear();
+        list.push_clip(self.scroll.area.rect());
         for (visible, index) in indices.iter().copied().enumerate() {
+            let bounds = Bounds::new(
+                first_x + (visible % columns) as f32 * (card_width + 8.0 * s),
+                first_y - (visible / columns + 1) as f32 * stride,
+                card_width,
+                height,
+            );
+            if bounds.y + height <= self.scroll.area.y
+                || bounds.y >= self.scroll.area.y + self.scroll.area.height
+            {
+                continue;
+            }
+            self.cells.push((index, bounds));
             let map = &self.maps[index];
-            let bounds = self.card(visible);
-            let state = if self.pressed == Some(index) {
+            list.cursor_hit(bounds.rect(), Cursor::Hand);
+            let over = self
+                .scroll
+                .area
+                .contains(self.frame.pointer[0], self.frame.pointer[1])
+                && bounds.contains(self.frame.pointer[0], self.frame.pointer[1]);
+            let state = if over && self.pressed == Some(Hit::Map(index)) {
                 "down"
-            } else if bounds.contains(self.pointer[0], self.pointer[1]) {
+            } else if over {
                 "over"
             } else {
                 "up"
@@ -446,44 +576,50 @@ impl MapListDialog {
                 .get("grayt")
                 .drawable(state)
                 .unwrap()
-                .draw(list, bounds, self.scale, 1.0);
+                .draw(list, bounds, s, 1.0);
             list.color = WHITE;
-            list.push_clip([
-                bounds.x + 9.0 * self.scale,
-                bounds.y,
-                bounds.width - 18.0 * self.scale,
-                bounds.height,
-            ]);
+            let top = bounds.y + height;
+            for (i, (_, glyph)) in mode_icons()
+                .filter(|(mode, _)| mode.valid(map.spawns, map.teams.len()))
+                .enumerate()
+            {
+                list.glyph_drawable(
+                    glyph,
+                    FontKind::Default,
+                    [
+                        bounds.x + (13.0 + i as f32 * 24.0) * s,
+                        top - 29.0 * s,
+                        16.0 * s,
+                        16.0 * s,
+                    ],
+                );
+            }
             list.text(
-                map.name(),
-                [
-                    bounds.x + bounds.width / 2.0,
-                    bounds.y + bounds.height - 35.0 * self.scale,
-                ],
-                self.scale,
+                ellipsis(map.name(), 182.0 * s, FontKind::Default, metrics, s),
+                [bounds.x + bounds.width * 0.5, top - 33.0 * s - line * 0.5],
+                s,
                 0.0,
                 align::CENTER,
                 FontKind::Default,
             );
-            list.pop_clip();
-            list.color = rgba(0x454545ff);
+            list.color = Pal::GRAY;
             list.rect(
-                bounds.x + 13.0 * self.scale,
-                bounds.y + bounds.height - 51.0 * self.scale,
-                bounds.width - 26.0 * self.scale,
-                self.scale,
+                bounds.x + 13.0 * s,
+                top - 38.0 * s - line,
+                bounds.width - 26.0 * s,
+                s,
             );
-            let side = 180.0 * self.scale;
+            let side = 180.0 * s;
             crate::ui::border_image::BorderImage::default().draw_map(
                 list,
                 self.previews.get(&map.reference()),
                 Bounds::new(
                     bounds.x + (bounds.width - side) / 2.0,
-                    bounds.y + bounds.height - 236.0 * self.scale,
+                    bounds.y + 9.0 * s + kind_height,
                     side,
                     side,
                 ),
-                self.scale,
+                s,
                 true,
             );
             if self.display_type {
@@ -498,11 +634,14 @@ impl MapListDialog {
                 } else {
                     bundle.resolve("@builtin")
                 };
-                list.color = rgba(0x7f7f7fff);
+                list.color = crate::arc::graphics::Color::GRAY;
                 list.text(
                     kind,
-                    [bounds.x + bounds.width / 2.0, bounds.y + 12.0 * self.scale],
-                    self.scale,
+                    [
+                        bounds.x + bounds.width * 0.5,
+                        bounds.y + 9.0 * s + line * 0.5,
+                    ],
+                    s,
                     0.0,
                     align::CENTER,
                     FontKind::Default,
@@ -513,45 +652,43 @@ impl MapListDialog {
             list.color = WHITE;
             list.text(
                 bundle.resolve("@maps.none"),
-                [self.width / 2.0, self.height / 2.0],
-                self.scale,
+                [
+                    widget.x + (widget.width - 12.0 * s) * 0.5,
+                    widget.y + widget.height * 0.5,
+                ],
+                s,
                 0.0,
                 align::CENTER,
                 FontKind::Default,
             );
         }
         list.pop_clip();
-        let back = self.back_bounds();
-        let state = if self.pressed == Some(usize::MAX) {
-            "down"
-        } else if back.contains(self.pointer[0], self.pointer[1]) {
-            "over"
-        } else {
-            "up"
-        };
-        styles
-            .get("defaultt")
-            .drawable(state)
-            .unwrap()
-            .draw(list, back, self.scale, 1.0);
-        list.color = WHITE;
-        list.text(
-            bundle.resolve("@back"),
-            [back.x + back.width / 2.0, back.y + back.height / 2.0],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
+        self.scroll.draw_bars(list, pane_style, s, WHITE);
+        self.frame.pressed = (self.pressed == Some(Hit::Back)).then_some(0);
+        draw_dialog_button(
+            &self.frame,
+            list,
+            styles,
+            bundle,
+            metrics,
+            assets,
+            0,
+            self.footer_button_bounds(0),
+            "@back",
+            Some("left"),
         );
         list.reset();
         if self.filters.shown {
             self.filters.draw(
                 list,
-                &self.settings,
+                &self.settings.borrow(),
                 &self.modes,
                 &self.available_planets,
                 bundle,
                 styles,
+                metrics,
+                assets,
+                inner,
             );
         }
     }

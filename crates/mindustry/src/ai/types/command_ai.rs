@@ -109,6 +109,7 @@ pub trait CommandContext {
     fn commands(&self) -> &[UnitCommand];
     fn stances(&self) -> &UnitStances;
     fn network_client(&self) -> bool;
+    fn command_boost(&mut self, unit: &mut Unit) -> Result<(), CommandError>;
     fn create_controller(
         &mut self,
         factory: ControllerFactory,
@@ -573,16 +574,13 @@ impl CommandAI {
                         .is_some_and(|target| {
                             unit.within(target.position.x, target.position.y, definition.max_range)
                         });
-                unit.update_boosting(
-                    !(near_attack || near_patrol),
-                    !(near_attack || near_patrol),
-                    definition,
-                    ai.world,
-                    ai.units,
-                    ai.delta,
-                );
+                if near_attack || near_patrol {
+                    unit.update_boosting(false, definition, ai.world, ai.units, ai.delta);
+                } else {
+                    context.command_boost(unit)?;
+                }
             } else {
-                unit.update_boosting(false, false, definition, ai.world, ai.units, ai.delta);
+                unit.update_boosting(false, definition, ai.world, ai.units, ai.delta);
             }
             Ok(outcome)
         }

@@ -16,7 +16,7 @@ use crate::{
         fonts::{icon_code, icon_font},
         menu_builder::MenuAssetSource,
     },
-    world::{BuildingRef, blocks::logic::LogicBlock},
+    world::BuildingRef,
 };
 
 /// Presentation values captured by Java's rebuild(). The membership itself retains
@@ -47,7 +47,6 @@ pub enum MapProcessorsCommand {
 
 enum Page {
     Main,
-    Rename(BuildingRef),
     Delete(BuildingRef),
 }
 
@@ -70,7 +69,6 @@ pub struct MapProcessorsDialog {
     rows: Vec<MapProcessorRow>,
     page: Page,
     search: TextField,
-    name: TextField,
     search_text: String,
     in_game_editor: bool,
     mobile: bool,
@@ -81,15 +79,12 @@ pub struct MapProcessorsDialog {
 
 impl Default for MapProcessorsDialog {
     fn default() -> Self {
-        let mut name = TextField::default();
-        name.max_length = LogicBlock::MAX_NAME_LENGTH;
         Self {
             shown: false,
             frame: DialogFrame::default(),
             rows: Vec::new(),
             page: Page::Main,
             search: TextField::default(),
-            name,
             search_text: String::new(),
             in_game_editor: false,
             mobile: false,
@@ -134,7 +129,6 @@ impl MapProcessorsDialog {
         self.pressed = None;
         self.scroll.cancel();
         self.search.set_focused(false);
-        self.name.set_focused(false);
     }
 
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
@@ -145,38 +139,13 @@ impl MapProcessorsDialog {
         self.frame.pointer = pointer;
     }
 
-    pub fn begin_rename(
-        &mut self,
-        building: BuildingRef,
-        tag: Option<&str>,
-        metrics: &impl TextMetrics,
-    ) {
-        self.page = Page::Rename(building);
-        self.search.set_focused(false);
-        // UI.showTextInput creates a new field with def before applying maxLength.
-        self.name = TextField::new(tag.unwrap_or(""), metrics);
-        self.name.mobile = self.mobile;
-        self.name.max_length = LogicBlock::MAX_NAME_LENGTH;
-        self.name.set_cursor_position(self.name.text_utf16().len());
-        self.name.set_focused(true);
-        self.pressed = None;
-    }
-
     pub fn focused_text_field_id(&self) -> Option<u64> {
-        if !self.shown {
-            return None;
-        }
-        let field = match self.page {
-            Page::Main => &self.search,
-            Page::Rename(_) => &self.name,
-            Page::Delete(_) => return None,
-        };
-        field.focused().then(|| field.instance_id())
+        (self.shown && matches!(self.page, Page::Main) && self.search.focused())
+            .then(|| self.search.instance_id())
     }
 
     pub fn cancel_native_repeat(&mut self, field_id: u64) {
         self.search.cancel_native_repeat(field_id);
-        self.name.cancel_native_repeat(field_id);
     }
 
     fn visible(&self) -> Vec<usize> {
@@ -272,40 +241,18 @@ impl MapProcessorsDialog {
     }
 
     fn popup(&self) -> Bounds {
-        self.frame.center(
-            match self.page {
-                Page::Delete(_) if !self.mobile => 532.0,
-                _ => 432.0,
-            },
-            244.0,
-        )
-    }
-
-    fn name_bounds(&self) -> Bounds {
-        let popup = self.popup();
-        let s = self.frame.scale;
-        Bounds::new(popup.x + 16.0 * s, popup.y + 82.0 * s, 400.0 * s, 50.0 * s)
+        self.frame.center(if self.mobile { 432.0 } else { 532.0 }, 244.0)
     }
 
     fn popup_button(&self, index: usize) -> Bounds {
         let popup = self.popup();
         let s = self.frame.scale;
-        let (width, gap) = match self.page {
-            Page::Delete(_) => (200.0, 4.0),
-            _ => (120.0, 8.0),
-        };
         Bounds::new(
-            popup.x
-                + (popup.width - (width * 2.0 + gap) * s) / 2.0
-                + index as f32 * (width + gap) * s,
+            popup.x + (popup.width - 404.0 * s) / 2.0 + index as f32 * 204.0 * s,
             popup.y + 12.0 * s,
-            width * s,
+            200.0 * s,
             54.0 * s,
         )
-    }
-
-    fn confirm_enabled(&self) -> bool {
-        !matches!(self.page, Page::Rename(_)) || !self.name.text_utf16().is_empty()
     }
 
     fn buttons(&self) -> Vec<(Hit, Bounds)> {
@@ -317,13 +264,10 @@ impl MapProcessorsDialog {
                 }
                 buttons
             }
-            _ => {
-                let mut buttons = vec![(Hit::Cancel, self.popup_button(0))];
-                if self.confirm_enabled() {
-                    buttons.push((Hit::Confirm, self.popup_button(1)));
-                }
-                buttons
-            }
+            Page::Delete(_) => vec![
+                (Hit::Cancel, self.popup_button(0)),
+                (Hit::Confirm, self.popup_button(1)),
+            ],
         }
     }
 
@@ -353,7 +297,6 @@ impl MapProcessorsDialog {
 
     fn cancel(&mut self) {
         self.page = Page::Main;
-        self.name.set_focused(false);
         self.pressed = None;
     }
 
@@ -383,9 +326,6 @@ impl MapProcessorsDialog {
             }
             Hit::Confirm => {
                 let command = match &self.page {
-                    Page::Rename(building) => {
-                        MapProcessorsCommand::SetTag(building.clone(), self.name.text().unwrap())
-                    }
                     Page::Delete(building) => MapProcessorsCommand::Delete(building.clone()),
                     Page::Main => unreachable!(),
                 };
@@ -426,24 +366,15 @@ impl MapProcessorsDialog {
                         ..
                     })
             )
-            && self.confirm_enabled()
         {
             return self.activate(Hit::Confirm);
         }
 
-        let bounds = match self.page {
-            Page::Main => self.search_bounds(),
-            Page::Rename(_) => self.name_bounds(),
-            Page::Delete(_) => Bounds::default(),
-        };
-        let field = match self.page {
-            Page::Main => Some(&mut self.search),
-            Page::Rename(_) => Some(&mut self.name),
-            Page::Delete(_) => None,
-        };
         let mut commands = Vec::new();
         let mut changed = false;
-        if let Some(field) = field {
+        if matches!(self.page, Page::Main) {
+            let bounds = self.search_bounds();
+            let field = &mut self.search;
             field.set_bounds(bounds, metrics);
             let response = field.input(&event, metrics);
             changed = response.changed;
@@ -462,7 +393,7 @@ impl MapProcessorsDialog {
                 commands.push(MapProcessorsCommand::TextField(native));
             }
         }
-        if changed && matches!(self.page, Page::Main) {
+        if changed {
             self.search_text = self.search.text().unwrap();
             commands.push(MapProcessorsCommand::Rebuild(self.references()));
         }
@@ -711,13 +642,9 @@ impl MapProcessorsDialog {
                 .drawable("background")
                 .unwrap()
                 .draw(list, popup, s, 1.0);
-            let title = match self.page {
-                Page::Delete(_) => "@confirm",
-                _ => "",
-            };
             list.color = Pal::ACCENT;
             list.text(
-                bundle.resolve(title),
+                bundle.resolve("@confirm"),
                 [
                     popup.x + popup.width / 2.0,
                     popup.y + popup.height - 22.0 * s,
@@ -734,56 +661,23 @@ impl MapProcessorsDialog {
                 4.0 * s,
             );
             list.color = WHITE;
-            match self.page {
-                Page::Rename(_) => {
-                    list.text(
-                        bundle.resolve("@editor.name"),
-                        [popup.x + popup.width / 2.0, popup.y + 156.0 * s],
-                        s,
-                        0.0,
-                        align::CENTER,
-                        FontKind::Default,
-                    );
-                    self.name.scale = s;
-                    self.name.style =
-                        TextFieldStyle::from_style(styles.get("defaultField"), assets, s);
-                    self.name.set_bounds(self.name_bounds(), metrics);
-                    self.name.prepare(metrics);
-                    self.name.draw(list, metrics, 1.0);
-                }
-                Page::Delete(_) => list.text_wrapped(
-                    bundle.resolve("@editor.worldprocessors.delete.confirm"),
-                    [popup.x + popup.width / 2.0, popup.y + 132.0 * s],
-                    popup.width - 32.0 * s,
-                    s,
-                    align::CENTER,
-                    FontKind::Default,
-                ),
-                Page::Main => unreachable!(),
-            }
+            list.text_wrapped(
+                bundle.resolve("@editor.worldprocessors.delete.confirm"),
+                [popup.x + popup.width / 2.0, popup.y + 132.0 * s],
+                popup.width - 32.0 * s,
+                s,
+                align::CENTER,
+                FontKind::Default,
+            );
             for (index, hit, label) in [(0, Hit::Cancel, "@cancel"), (1, Hit::Confirm, "@ok")] {
                 let bounds = self.popup_button(index);
-                let enabled = index == 0 || self.confirm_enabled();
-                if enabled {
-                    self.button_background(list, styles, hit, bounds, "defaultt");
-                } else {
-                    styles
-                        .get("defaultt")
-                        .drawable("disabled")
-                        .unwrap()
-                        .draw(list, bounds, s, 1.0);
-                    list.color = crate::arc::graphics::Color::GRAY;
-                }
-                let label_x = if matches!(self.page, Page::Delete(_)) {
-                    self.icon(
-                        list,
-                        Bounds::new(bounds.x + 12.0 * s, bounds.y, 36.0 * s, bounds.height),
-                        if index == 0 { "cancel" } else { "ok" },
-                    );
-                    bounds.x + bounds.width / 2.0 + 12.0 * s
-                } else {
-                    bounds.x + bounds.width / 2.0
-                };
+                self.button_background(list, styles, hit, bounds, "defaultt");
+                self.icon(
+                    list,
+                    Bounds::new(bounds.x + 12.0 * s, bounds.y, 36.0 * s, bounds.height),
+                    if index == 0 { "cancel" } else { "ok" },
+                );
+                let label_x = bounds.x + bounds.width / 2.0 + 12.0 * s;
                 list.text(
                     bundle.resolve(label),
                     [label_x, bounds.y + bounds.height / 2.0],

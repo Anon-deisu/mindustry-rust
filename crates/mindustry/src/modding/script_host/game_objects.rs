@@ -264,7 +264,7 @@ impl GameHost<'_> {
                 let unit = units.resolve_ref(world, handle.unit()?, None);
                 let def = units.unit_type(unit.type_id);
                 if unit.team == DERELICT
-                    || !def.targetable(unit.has_payload())
+                    || !unit.targetable(def, team)
                     || team.is_some_and(|team| {
                         crate::io::network_io::unit_in_fog_to(self.logic, unit, team)
                     })

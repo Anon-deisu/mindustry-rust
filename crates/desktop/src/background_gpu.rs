@@ -69,6 +69,14 @@ impl Renderer {
         self.background.callbacks.insert(name, Box::new(render));
     }
 
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(super) fn restore_background(&mut self, old: &mut Self) {
+        // Preserve registered callbacks and the existing world-load listener,
+        // but recapture the planet into a new FBO on the next draw.
+        self.background = std::mem::take(&mut old.background);
+        self.background.planet = None;
+    }
+
     pub(super) fn dispose_background_buffer(&mut self) {
         if let Some(target) = self.background.planet.take() {
             // The environment batch borrows this texture from the framebuffer.
@@ -253,7 +261,7 @@ impl Application {
             false,
             scripts.event_hub(),
             &mut self.script_event_cursor,
-        );
+        ).with_net_server(&mut self.net_server);
         let mouse = self
             .camera
             .world_point(self.input.pointer, size.width, size.height);

@@ -564,9 +564,11 @@ impl BlockConfigFragment {
             _ if matches!(
                 logistics.as_deref(),
                 Some(crate::world::blocks::distribution::runtime::LogisticsBlock::LaunchPad(_))
-            ) && context.game.is_campaign()
-                && !unlocks.is_client() =>
-            {
+            ) => {
+                if !context.game.is_campaign() || unlocks.is_client() {
+                    self.hide_config();
+                    return false;
+                }
                 Panel::Campaign
             }
             Some(
@@ -641,14 +643,9 @@ impl BlockConfigFragment {
         self.dummy_dragging = false;
         self.campaign_actions.clear();
         if panel == Panel::Campaign {
-            self.campaign_actions.push(CampaignBuildAction {
-                label: String::new(),
-                icon: Some("upOpen"),
-                enabled: true,
-                command: CampaignBuildConfigCommand::ChooseLaunchDestination {
-                    source: context.game.rules.sector.unwrap(),
-                },
-            });
+            self.campaign_actions = crate::ui::dialogs::campaign_build_config::launch_pad_actions(
+                context.game.rules.sector.unwrap(),
+            );
         }
         if panel == Panel::Dummy {
             let DefenseState::TargetDummy(state) =
@@ -1128,6 +1125,10 @@ impl BlockConfigFragment {
             size,
         )
     }
+    fn campaign_hit(&self, [x, y]: [f32; 2]) -> Option<usize> {
+        let count = self.campaign_actions.len();
+        (0..count).find(|&index| self.command_cell(index, count, 40.0, count).contains(x, y))
+    }
     fn dummy_cell(&self, index: usize) -> Bounds {
         Bounds::new(
             self.bounds.x + (if index < 2 { 8.0 } else { 120.0 }) * self.scale,
@@ -1145,19 +1146,8 @@ impl BlockConfigFragment {
         context: &BuildingConfigContext<'_>,
     ) -> Option<Hit> {
         let contains = |bounds: Bounds| bounds.contains(point[0], point[1]);
-        if let Some((index, _)) =
-            self.campaign_actions
-                .iter()
-                .enumerate()
-                .find(|(index, action)| {
-                    action.enabled
-                        && contains(self.command_cell(
-                            *index,
-                            self.campaign_actions.len(),
-                            40.0,
-                            self.campaign_actions.len(),
-                        ))
-                })
+        if let Some(index) = self.campaign_hit(point)
+            && self.campaign_actions[index].enabled
         {
             return Some(Hit::Campaign(index));
         }
@@ -1442,7 +1432,10 @@ impl BlockConfigFragment {
                             self.actions.push(BuildingConfigCommand::Campaign {
                                 building: self.actor_ref.as_ref().unwrap().clone(),
                                 command: self.campaign_actions[index].command.clone(),
-                            })
+                            });
+                            if self.panel == Some(Panel::Campaign) {
+                                self.hide_config();
+                            }
                         }
                         _ => {}
                     }
@@ -1585,8 +1578,7 @@ impl BlockConfigFragment {
                     .to_string(),
             );
         }
-        if let Some(Hit::Campaign(index)) = self.hit(self.actor_point(self.pointer), world, context)
-        {
+        if let Some(index) = self.campaign_hit(self.actor_point(self.pointer)) {
             return (!self.campaign_actions[index].label.is_empty())
                 .then(|| self.campaign_actions[index].label.clone());
         }
@@ -1683,32 +1675,39 @@ impl BlockConfigFragment {
             }
         }
         if !self.campaign_actions.is_empty() {
-            styles.drawables["black6"].draw(
-                list,
-                Bounds::new(
-                    self.bounds.x,
-                    self.bounds.y,
-                    self.bounds.width,
-                    40.0 * self.scale,
-                ),
-                self.scale,
-                1.0,
-            );
-            for (index, action) in self.campaign_actions.iter().enumerate() {
-                let bounds = self.command_cell(
-                    index,
-                    self.campaign_actions.len(),
-                    40.0,
-                    self.campaign_actions.len(),
+            let launch = self.panel == Some(Panel::Campaign);
+            if !launch {
+                styles.drawables["black6"].draw(
+                    list,
+                    Bounds::new(self.bounds.x, self.bounds.y, self.bounds.width, 40.0 * self.scale),
+                    self.scale,
+                    1.0,
                 );
-                button(list, bounds, false, Hit::Campaign(index), "clearNonei");
+            }
+            let style = if launch { "cleari" } else { "clearNonei" };
+            let count = self.campaign_actions.len();
+            for (index, action) in self.campaign_actions.iter().enumerate() {
+                let bounds = self.command_cell(index, count, 40.0, count);
+                let tint = if action.enabled {
+                    button(list, bounds, false, Hit::Campaign(index), style);
+                    WHITE
+                } else {
+                    let style = styles.get(style);
+                    style.drawable("disabled").unwrap().draw(list, bounds, self.scale, 1.0);
+                    style.color("imageDisabledColor").unwrap()
+                };
                 if let Some(icon) = action.icon {
-                    crate::ui::styles::Drawable::Icon(icon).draw(
-                        list,
-                        bounds,
-                        self.scale,
-                        if action.enabled { 1.0 } else { 0.3 },
-                    );
+                    if launch {
+                        list.color = tint;
+                        crate::ui::icon_draw::centered(
+                            list,
+                            crate::ui::fonts::icon_code(icon).unwrap(),
+                            [bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0],
+                        );
+                    } else {
+                        crate::ui::styles::Drawable::Icon(icon)
+                            .draw_tinted(list, bounds, self.scale, tint, 1.0);
+                    }
                 }
             }
         }

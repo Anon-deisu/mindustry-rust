@@ -152,6 +152,11 @@ impl Default for MapLocalesDialog {
     }
 }
 impl MapLocalesDialog {
+    pub(crate) fn act_scroll(&mut self, delta: f32) {
+        self.scroll.act(delta);
+        self.lang_scroll.act(delta);
+    }
+
     pub(crate) fn child_dialog_depth(&self) -> usize {
         if !self.shown {
             return 0;

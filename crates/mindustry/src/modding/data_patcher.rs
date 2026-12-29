@@ -652,6 +652,31 @@ impl DataPatcher {
         }
     }
 
+    // DataPatcher.created is only active while constructing patch values.
+    // Declared units instead initialize all their weapons during UnitType.init.
+    fn created_weapon(
+        &mut self,
+        weapon: &mut crate::type_::Weapon,
+        combat: Option<&mut CombatWorld>,
+        headless: bool,
+    ) -> Result<(), String> {
+        weapon.init();
+        if matches!(weapon.behavior, crate::type_::weapon::WeaponBehavior::RepairBeam(_)) {
+            let combat = combat.ok_or("RepairBeamWeapon requires the live CombatWorld owner")?;
+            self.record_init_field(
+                ContentType::Bullet,
+                weapon.bullet,
+                "healPercent",
+                Stored::F32(combat.bullet_types[weapon.bullet as usize].heal_percent),
+            );
+            weapon.init_behavior(combat);
+        }
+        if !headless {
+            weapon.load_parts();
+        }
+        Ok(())
+    }
+
     fn initialize_new_bullets(
         &mut self,
         context: &mut PatchContext<'_>,
@@ -748,12 +773,13 @@ impl DataPatcher {
         let mut index = 0;
         let planet = context
             .planet
-            .and_then(|id| registry.name(ContentType::Planet, id));
+            .and_then(|id| registry.name(ContentType::Planet, id))
+            .map(str::to_owned);
         while index < patches.len() {
             let asset = &mut patches[index];
             asset.warnings.clear();
             asset.error = false;
-            let fields = match parse_patch(asset, planet, context.headless) {
+            let fields = match parse_patch(asset, planet.as_deref(), context.headless) {
                 Ok(Some(fields)) => fields,
                 Ok(None) => {
                     patches.remove(index);
@@ -773,7 +799,7 @@ impl DataPatcher {
             for (field, value) in &fields {
                 if let Err(error) = self.assign_root(
                     context,
-                    &registry,
+                    &mut registry,
                     field.split('.').map(str::to_owned).collect(),
                     value,
                     &mut report,
@@ -1075,7 +1101,7 @@ impl DataPatcher {
     fn assign_root(
         &mut self,
         context: &mut PatchContext<'_>,
-        registry: &ContentRegistry,
+        registry: &mut ContentRegistry,
         path: Vec<String>,
         value: &Jval,
         report: &mut PatchReport,
@@ -1136,7 +1162,7 @@ impl DataPatcher {
     fn assign_field(
         &mut self,
         context: &mut PatchContext<'_>,
-        registry: &ContentRegistry,
+        registry: &mut ContentRegistry,
         target: PatchTarget,
         mut path: Vec<String>,
         value: &Jval,
@@ -1243,7 +1269,8 @@ impl DataPatcher {
             .as_deref()
             .and_then(|combat| combat.special_bullets);
         let (headless, sound_assets) = registry.patch_audio().unwrap();
-        let result = context.with_assignment_field(&target, &path, registry, |field, combat| {
+        let mut created_statuses = None;
+        let result = context.with_assignment_field(&target, &path, registry, |field, mut combat| {
             let requirement_field = field.requirement_field_identity();
             let record = if let Some(identity) = requirement_field {
                 !self.recorded_requirement_fields.contains(&identity)
@@ -1282,18 +1309,65 @@ impl DataPatcher {
                     previous,
                 });
             }
-            if append {
-                if let Field::Draw(draw) = field {
-                    let values = match value {
-                        Jval::Array(values) => values.as_slice(),
-                        value => std::slice::from_ref(value),
-                    };
-                    draw.append(values, registry, &mut report.warnings)?;
-                    return Ok(None);
-                }
+            if matches!(field, Field::Abilities(_) | Field::Ability(_)) {
+                let first_effect = registry.inline_effects.borrow().len();
+                let first_bullet = combat.as_deref().map(|owner| owner.bullet_types.len());
                 field
-                    .append_with_bullets_and_combat(value, registry, bullets, combat)
+                    .assign_ability_patch(
+                        value,
+                        append,
+                        registry,
+                        combat.as_deref_mut(),
+                        &mut created_statuses,
+                        &mut report.warnings,
+                    )
+                    .inspect_err(|_| {
+                        // A rejected list can also have registered an inline effect
+                        // or a MoveLightning projectile before its failing entry.
+                        registry.inline_effects.borrow_mut().truncate(first_effect);
+                        if let (Some(combat), Some(start)) = (combat, first_bullet) {
+                            combat.bullet_types.truncate(start);
+                        }
+                    })?;
+                return Ok(None);
+            }
+            if let Field::Weapons(target) = field {
+                let values = match value {
+                    Jval::Array(values) => values.as_slice(),
+                    value if append => std::slice::from_ref(value),
+                    _ => return Err("Expected weapon array".into()),
+                };
+                let mut entries = super::patch_fields::read_weapons(
+                    values, registry, combat.as_deref_mut(), &mut report.warnings,
+                )?;
+                for weapon in &mut entries {
+                    self.created_weapon(weapon, combat.as_deref_mut(), headless)?;
+                }
+                if append {
+                    target.extend(entries);
+                } else {
+                    *target = entries;
+                }
+                return Ok(None);
+            }
+            if append {
+                field
+                    .append_with_bullets_and_combat(
+                        value, registry, bullets, combat, &mut report.warnings,
+                    )
                     .map(|()| None)
+            } else if let Field::Weapon(target) = field {
+                let mut weapon = super::patch_fields::read_weapon(
+                    value, registry, combat.as_deref_mut(), &mut report.warnings,
+                )?;
+                self.created_weapon(&mut weapon, combat, headless)?;
+                *target = weapon;
+                Ok(None)
+            } else if let Field::Consumers(world, reference) = field {
+                super::patch_consumers::apply_with_warnings(
+                    world, &reference, value, registry, &mut report.warnings,
+                )?;
+                Ok(None)
             } else {
                 field.assign_with_assets_and_combat(
                     value,
@@ -1307,6 +1381,9 @@ impl DataPatcher {
         });
         match result {
             Ok(warning) => {
+                if let Some(statuses) = created_statuses {
+                    statuses.publish(registry, context);
+                }
                 if let Some(warning) = warning {
                     report.warnings.push(warning);
                 }
@@ -1339,10 +1416,20 @@ impl DataPatcher {
         if !self.applied {
             return Ok(());
         }
+        let (original_registry, original_attributes) = self.original_registry.take().unwrap();
         for reference in context.world.blocks.snapshot_membership() {
             let block = context.world.resolve_block_mut(&reference);
             if block.content.is_patch_content() {
                 block.content.removed = true;
+            } else if block.synthetic()
+                && let Some(crate::io::type_io::Object::Content(kind, id)) =
+                    block.last_config.as_deref()
+                && (original_registry.count(*kind)..context.registry.count(*kind))
+                    .contains(&(*id as usize))
+            {
+                // Unlike a Block reference, this ordinal could already denote
+                // a replacement when the editor eventually fixes its arrays.
+                block.last_config = None;
             }
         }
         if let Some(start) = self.original_weather_count {
@@ -1374,7 +1461,6 @@ impl DataPatcher {
         }
         // Restoring loader membership never destroys original Block bodies/configurations.
         // Keep patch names available to resetters resolving keys such as ammoTypes.<item>.
-        let (original_registry, original_attributes) = self.original_registry.take().unwrap();
         let mut reset_registry = std::mem::replace(context.registry, original_registry);
         reset_registry.set_data_patch_namespace(
             context.headless,
@@ -1553,18 +1639,6 @@ pub fn fix_content_arrays(context: &mut PatchContext<'_>) -> Result<(), String> 
             .is_some_and(|config| match config {
                 crate::io::type_io::Object::Block(original) => {
                     context.world.resolve_block(original).content.removed
-                }
-                crate::io::type_io::Object::Content(kind, id) => {
-                    let index = *id as usize;
-                    match kind {
-                        ContentType::Item => context.world.items[index].removed,
-                        ContentType::Liquid => context.world.liquids[index].removed,
-                        ContentType::Unit => index >= context.registry.count(ContentType::Unit),
-                        ContentType::Status => {
-                            context.units.as_deref().unwrap().status_effects[index].removed
-                        }
-                        _ => false,
-                    }
                 }
                 _ => false,
             });
@@ -1993,7 +2067,8 @@ mod block_tests {
             r#"{"attributes":{"ore-richness":2}}"#.into(),
         )];
         let mut patches = vec![PatchAsset::new(
-            r#"{"block.air.attributes.drizzle":1.25,"block.air.attributes.mod-ore":4}"#.into(),
+            r#"{"block.air.attributes":{"drizzle":1.25},"block.air.attributes.mod-ore":4,
+                "block.air.attributes.drizzle":"3","block.air.attributes.unknown":7}"#.into(),
             || "attribute-values".into(),
         )];
         let mut patcher = DataPatcher::default();
@@ -2001,6 +2076,8 @@ mod block_tests {
             .apply(&mut patches, &mut assets, &mut context)
             .unwrap();
         assert_eq!(report.assignments, 2, "{report:?}");
+        assert_eq!(report.warnings.len(), 2, "{report:?}");
+        assert!(!shared.attributes().exists("unknown"));
         let drizzle = shared.attributes().get("drizzle").id;
         assert_eq!(shared.attributes().get("ore-richness").id, original + 1);
         let values = &context.world.resolve_block(&air).attributes;

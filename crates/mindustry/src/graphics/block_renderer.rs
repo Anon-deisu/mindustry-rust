@@ -236,6 +236,13 @@ impl BlockRenderer {
         DarknessFrame::new(world, view, clear, points)
     }
 
+    /// Context loss invalidates only the GPU masks. Do not rebuild the
+    /// visibility index, clear world events or restart floor animations.
+    pub fn invalidate_masks(&mut self) {
+        self.darkness_base = None;
+        self.reload_shadows = true;
+    }
+
     pub fn update_shadow(&mut self, building: &Building, block: &Block) {
         let x = building.tile_x() + block.size_offset;
         let y = building.tile_y() + block.size_offset;
@@ -958,6 +965,18 @@ impl BlockRenderer {
         reference: &crate::ctype::ContentRef,
         regions: &impl RegionSource,
     ) -> Vec<super::draw::TextureRegion> {
+        world
+            .resolve_block(reference)
+            .declared_icons(regions)
+            .unwrap_or_else(|| Self::icons(world, reference, regions))
+    }
+
+    /// Block.createIcons uses icons() directly, not the generatedIcons cache.
+    pub fn icons(
+        world: &World,
+        reference: &crate::ctype::ContentRef,
+        regions: &impl RegionSource,
+    ) -> Vec<super::draw::TextureRegion> {
         let block = world.resolve_block(reference);
         if let Some(icons) = world.defense.generated_icons(block, regions) {
             return icons;
@@ -1023,10 +1042,16 @@ impl BlockRenderer {
         reference: &crate::ctype::ContentRef,
         regions: &impl RegionSource,
     ) -> Vec<super::draw::TextureRegion> {
+        use crate::world::blocks::{distribution::runtime::LogisticsBlock, payloads::PayloadDefinition};
         let block = world.resolve_block(reference);
         let mut outlines = world.production.outline_regions(block, regions);
-        if let Some(regions) = world.defense.outline_regions(block, regions) {
-            outlines.extend(regions);
+        if let Some(LogisticsBlock::Battery(config)) = world.logistics.definition(reference).as_deref() {
+            outlines.extend(config.drawer.as_ref().unwrap().outline_regions(block, regions));
+        }
+        if let Some(config) = world.payloads.definitions.get(&reference.object_id())
+            && let PayloadDefinition::Extra(extra) = &*config.borrow()
+        {
+            outlines.extend(extra.regions_to_outline(block, regions));
         }
         if let Some(config) = world.defense.turrets.blocks.get(&reference.object_id()) {
             outlines.extend(config.borrow().drawer.outline_regions(block, regions));

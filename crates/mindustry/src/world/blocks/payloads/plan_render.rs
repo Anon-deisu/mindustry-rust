@@ -16,7 +16,7 @@ impl PayloadRuntime {
         &self,
         world: &World,
         plan: &BuildPlan,
-        _plans: &[&BuildPlan],
+        _plans: crate::input::input_handler::QueryEachable<'_>,
         plan_team: Option<TeamId>,
         regions: &impl RegionSource,
         draw: &mut DrawList,

@@ -54,17 +54,27 @@ pub(crate) fn apply(
     value: &Jval,
     registry: &ContentRegistry,
 ) -> Result<(), String> {
+    let mut warnings = Vec::new();
+    let result = apply_with_warnings(world, reference, value, registry, &mut warnings);
+    for warning in warnings {
+        crate::arc::util::log::warn!("{warning}");
+    }
+    result
+}
+
+pub(super) fn apply_with_warnings(
+    world: &mut World,
+    reference: &ContentRef,
+    value: &Jval,
+    registry: &ContentRegistry,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
     let previous = snapshot(world, reference);
     let block = world.blocks.resolve_mut(reference);
     // DataPatcher's special consumes branch resets only this capability before
     // parsing. Consumer.apply or outputsPower restore it in reinitialization.
     block.has_power = false;
-    let mut warnings = Vec::new();
-    let result =
-        super::block_content::consumers::read(world, reference, value, registry, &mut warnings);
-    for warning in warnings {
-        crate::arc::util::log::warn!("{warning}");
-    }
+    let result = super::block_content::consumers::read(world, reference, value, registry, warnings);
     if let Err(error) = result {
         // This restoration is the original DataPatcher resetCons exception path.
         restore(world, reference, previous, registry);

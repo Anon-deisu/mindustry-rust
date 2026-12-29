@@ -193,14 +193,16 @@ impl HostDialog {
         let response = self.fields.input(active, target, self.frame.pointer, &event, metrics)?;
         let mut actions = response.actions;
         if let Some((index, value)) = response.changed {
-            let command = if index == 0 {
+            if index == 0 {
                 self.name = value;
-                HostCommand::Name(self.name.clone())
+                actions.push(UiAction::HostCommand(HostCommand::Name(self.name.clone())));
             } else {
                 self.port = value;
-                HostCommand::Port(parse_int(&self.port, 6567))
-            };
-            actions.push(UiAction::HostCommand(command));
+                // Elem.newField only calls its change listener for valid input.
+                if let Some(port) = self.valid_port() {
+                    actions.push(UiAction::HostCommand(HostCommand::Port(port.into())));
+                }
+            }
         }
         actions.extend(self.input(event, bundle).into_iter().map(UiAction::HostCommand));
         Ok(actions)

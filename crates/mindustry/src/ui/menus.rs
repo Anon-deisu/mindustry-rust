@@ -4,11 +4,16 @@
 use super::{
     Bundle, Styles, UiInput,
     dialogs::base_dialog::{BaseDialogLayout, DialogFade, draw_dialog_button},
+    dialogs::editor_maps_dialog::EditorMapsCommand,
     dialogs::load_dialog::{SaveDialogCommand, SaveDialogKind},
+    dialogs::loadout_dialog::{LoadoutCommand, LoadoutOwner},
+    dialogs::logic_dialog::LogicDialogAction,
+    dialogs::mods_dialog::ModsCommand,
     dialogs::network_widgets::DialogFrame,
     dialogs::{schematic_tags::SchematicTagCommand, schematics_dialog::SchematicCommand},
     element::{Bounds, TextMetrics, WHITE, ellipsis, rgba},
     fragments::menu_fragment::MenuPlatform,
+    fragments::player_list_fragment::PlayerListCommand,
     menu_builder::{
         MenuAssetSource, MenuBuilder, MenuResult, NodeBuilder, StreamImages, UiTree, label, table,
     },
@@ -16,6 +21,7 @@ use super::{
 use crate::{
     arc::{
         events::EventListener,
+        input::TextInput,
         scene::ui::scroll_pane::ScrollPane,
         scene::ui::text_field::{
             TextField, TextFieldCommand, TextFieldFilter, TextFieldInput, TextFieldKey,
@@ -23,9 +29,14 @@ use crate::{
         },
     },
     core::simulation_events::SimulationEvents,
-    entities::comp::player_comp::Player,
-    game::event_type::TextureStreamEvent,
+    editor::{
+        map_assets_dialog::{MapAssetKey, MapAssetsCommand},
+        map_processors_dialog::MapProcessorsCommand,
+    },
+    entities::{comp::player_comp::Player, entity_pool::EntityHandle},
+    game::{SchematicHandle, event_type::TextureStreamEvent},
     graphics::draw::{DrawList, FontKind, align},
+    world::{BuildingRef, blocks::logic::LogicBlock},
 };
 use std::{
     cell::RefCell,
@@ -36,6 +47,26 @@ use std::{
     time::{Instant, SystemTime},
 };
 
+/// InputHandler.showSchematicSave captures both the selected schematic and,
+/// once a duplicate name was found, the particular library entry to overwrite.
+#[derive(Clone, Debug)]
+pub struct SchematicSave {
+    pub schematic: SchematicHandle,
+    pub name: String,
+    pub replacement: Option<SchematicHandle>,
+}
+impl PartialEq for SchematicSave {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && Rc::ptr_eq(&self.schematic, &other.schematic)
+            && match (&self.replacement, &other.replacement) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuCommand {
     CheckBeUpdate,
@@ -43,6 +74,13 @@ pub enum MenuCommand {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     ConnectServer { host: String, port: i32 },
     SaveDialog(SaveDialogKind, SaveDialogCommand),
+    Loadout(LoadoutCommand),
+    PlayerList(PlayerListCommand),
+    Mods(ModsCommand),
+    EditorMaps(EditorMapsCommand),
+    MapAssets(MapAssetsCommand),
+    MapProcessors(MapProcessorsCommand),
+    Logic(LogicDialogAction),
     MenuChoose {
         menu_id: i32,
         option: i32,
@@ -51,10 +89,7 @@ pub enum MenuCommand {
         text_input_id: i32,
         text: Option<String>,
     },
-    SaveSchematic {
-        name: String,
-        confirmed: bool,
-    },
+    SaveSchematic(SchematicSave),
     Schematic(SchematicCommand),
     PingLocation {
         map_position: Option<[f32; 2]>,
@@ -62,6 +97,9 @@ pub enum MenuCommand {
     },
     RunConsole(String),
     Chat(Option<String>),
+    Join(super::dialogs::join_dialog::JoinConfirmation),
+    Administration(super::dialogs::admins_dialog::AdministrationCommand),
+    GameData(super::dialogs::game_data_dialog::GameDataCommand),
     Pause(super::dialogs::paused_dialog::PauseConfirmation),
     Planet(super::dialogs::planet_dialog::PlanetCommand),
     PreviewResult(MenuResult),
@@ -76,16 +114,88 @@ type MenuListener = Rc<dyn Fn(&mut Player, i32)>;
 type TextInputListener = Rc<dyn Fn(&mut Player, Option<&str>)>;
 type MenuBuilderListener = Rc<dyn Fn(&mut Player, &mut MenuResult)>;
 
-enum TextInputTarget {
+pub enum TextInputTarget {
     Remote(i32),
     SaveName(SaveDialogKind, Option<i32>),
-    SaveSchematic,
+    LoadoutAmount(LoadoutOwner, usize),
+    VoteKick(EntityHandle),
+    ImportGithub,
+    NewMap,
+    RenameImage(MapAssetKey),
+    MapProcessorTag(BuildingRef),
+    LogicTag(BuildingRef),
+    SaveSchematic(SchematicHandle),
     NewSchematicTag(Option<usize>),
     RenameSchematicTag(String),
     RenameSector(crate::type_::SectorId),
     PingLocation(Option<[f32; 2]>),
     Console,
     Chat,
+}
+
+impl TextInputTarget {
+    /// UI.showTextInput uses the same confirmed/closed callbacks for the
+    /// desktop Scene dialog and the mobile platform's native text prompt.
+    pub fn result(&self, text: Option<String>) -> Option<MenuCommand> {
+        Some(match *self {
+            Self::Remote(text_input_id) => MenuCommand::TextInputResult { text_input_id, text },
+            Self::Chat => MenuCommand::Chat(text),
+            Self::LoadoutAmount(owner, index) => MenuCommand::Loadout(
+                LoadoutCommand::SetAmount { owner, index, text: text? },
+            ),
+            Self::VoteKick(ref player) => MenuCommand::PlayerList(PlayerListCommand::VoteKick {
+                player: player.clone(),
+                reason: text?,
+            }),
+            Self::ImportGithub => MenuCommand::Mods(ModsCommand::ImportGithub(text?)),
+            Self::NewMap => MenuCommand::EditorMaps(EditorMapsCommand::NewMap(text?)),
+            Self::RenameImage(ref asset) => MenuCommand::MapAssets(MapAssetsCommand::RenameImage {
+                asset: asset.clone(),
+                path: text?,
+            }),
+            Self::MapProcessorTag(ref building) => MenuCommand::MapProcessors(
+                MapProcessorsCommand::SetTag(building.clone(), text?),
+            ),
+            Self::LogicTag(ref building) => {
+                MenuCommand::Logic(LogicDialogAction::SetTag(building.clone(), text?))
+            }
+            Self::SaveName(kind, slot) => MenuCommand::SaveDialog(
+                kind,
+                match slot {
+                    Some(id) => SaveDialogCommand::Rename(id, text?),
+                    None => SaveDialogCommand::Add(text?),
+                },
+            ),
+            Self::SaveSchematic(ref schematic) => MenuCommand::SaveSchematic(SchematicSave {
+                schematic: Rc::clone(schematic),
+                name: text?,
+                replacement: None,
+            }),
+            Self::NewSchematicTag(schematic) => {
+                MenuCommand::Schematic(SchematicCommand::Tags(SchematicTagCommand::Create {
+                    tag: text?,
+                    schematic,
+                }))
+            }
+            Self::RenameSchematicTag(ref from) => {
+                MenuCommand::Schematic(SchematicCommand::Tags(SchematicTagCommand::Rename {
+                    from: from.clone(),
+                    to: text?,
+                }))
+            }
+            Self::PingLocation(map_position) => MenuCommand::PingLocation {
+                map_position,
+                text: text?,
+            },
+            Self::Console => MenuCommand::RunConsole(text?),
+            Self::RenameSector(sector) => MenuCommand::Planet(
+                super::dialogs::planet_dialog::PlanetCommand::RenameSector {
+                    sector,
+                    name: text?,
+                },
+            ),
+        })
+    }
 }
 
 struct InputField {
@@ -106,7 +216,7 @@ impl InputField {
         if let Some((default, max_length, numeric)) = self.initial.take() {
             // UI.showTextInput sets the default *before* installing the filter and limit.
             self.field.set_text(&default, metrics);
-            self.field.max_length = max_length as usize;
+            self.field.max_length = max_length.max(0) as usize;
             self.field.filter = numeric.then_some(TextFieldFilter::DigitsOnly);
             self.field
                 .set_cursor_position(default.encode_utf16().count());
@@ -204,6 +314,7 @@ enum RemoteDialogKind {
         title: String,
         message: String,
         command: MenuCommand,
+        denied: Option<MenuCommand>,
         labels: Option<[String; 2]>,
     },
     BeDownload {
@@ -224,6 +335,8 @@ struct RemoteDialog {
 pub struct Menus {
     frame: DialogFrame,
     dialogs: Vec<RemoteDialog>,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pending_text_inputs: std::collections::VecDeque<(TextInputTarget, TextInput)>,
     next_identity: u64,
     follow_up_menus: BTreeMap<i32, u64>,
     menu_dialogs: BTreeMap<i32, u64>,
@@ -239,6 +352,8 @@ impl Default for Menus {
         Self {
             frame: DialogFrame::default(),
             dialogs: Vec::new(),
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            pending_text_inputs: std::collections::VecDeque::new(),
             next_identity: 0,
             follow_up_menus: BTreeMap::new(),
             menu_dialogs: BTreeMap::new(),
@@ -508,6 +623,31 @@ impl Menus {
             None => Vec::new(),
         }
     }
+    fn show_text_input(&mut self, target: TextInputTarget, input: TextInput) {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.pending_text_inputs.push_back((target, input));
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        self.push(RemoteDialogKind::TextInput {
+            target,
+            title: input.title,
+            message: input.message,
+            input: InputField::new(input.text, input.max_length, input.numeric),
+            allow_empty: input.allow_empty,
+        });
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub fn take_mobile_text_input(&mut self, bundle: &Bundle) -> Option<(TextInputTarget, TextInput)> {
+        let (target, mut input) = self.pending_text_inputs.pop_front()?;
+        for label in [&mut input.title, &mut input.message] {
+            if let Some(key) = label.strip_prefix('@') {
+                *label = match bundle.get(key) {
+                    Some(localized) => localized.to_owned(),
+                    None => format!("???{key}???"),
+                };
+            }
+        }
+        Some((target, input))
+    }
     pub fn text_input(
         &mut self,
         text_input_id: i32,
@@ -518,12 +658,84 @@ impl Menus {
         numeric: bool,
         allow_empty: bool,
     ) {
-        self.push(RemoteDialogKind::TextInput {
-            target: TextInputTarget::Remote(text_input_id),
+        self.show_text_input(TextInputTarget::Remote(text_input_id), TextInput {
             title: title.unwrap_or_default(),
             message: message.unwrap_or_default(),
-            input: InputField::new(default.unwrap_or_default(), max_length, numeric),
+            text: default.unwrap_or_default(),
+            max_length,
+            numeric,
             allow_empty,
+            ..Default::default()
+        });
+    }
+    pub fn vote_kick_reason(&mut self, player: EntityHandle, message: String) {
+        self.show_text_input(TextInputTarget::VoteKick(player), TextInput {
+            title: "@votekick.reason".into(),
+            message,
+            max_length: 32,
+            allow_empty: false,
+            ..Default::default()
+        });
+    }
+    pub fn import_github(&mut self, last_repo: String) {
+        self.show_text_input(TextInputTarget::ImportGithub, TextInput {
+            title: "@mod.import.github".into(),
+            text: last_repo,
+            max_length: 64,
+            allow_empty: false,
+            ..Default::default()
+        });
+    }
+    pub fn new_map(&mut self) {
+        self.show_text_input(TextInputTarget::NewMap, TextInput {
+            title: "@editor.newmap".into(),
+            message: "@editor.mapname".into(),
+            max_length: 32,
+            allow_empty: false,
+            ..Default::default()
+        });
+    }
+    pub fn rename_image(&mut self, asset: MapAssetKey) {
+        let text = asset.path.clone();
+        self.show_text_input(TextInputTarget::RenameImage(asset), TextInput {
+            title: "@save.rename".into(),
+            message: "@patch.path".into(),
+            text,
+            max_length: 1000,
+            allow_empty: false,
+            ..Default::default()
+        });
+    }
+    fn processor_tag(&mut self, target: TextInputTarget, tag: Option<String>) {
+        self.show_text_input(target, TextInput {
+            message: "@editor.name".into(),
+            text: tag.unwrap_or_default(),
+            max_length: LogicBlock::MAX_NAME_LENGTH as i32,
+            allow_empty: false,
+            ..Default::default()
+        });
+    }
+    pub fn rename_map_processor(&mut self, building: BuildingRef, tag: Option<String>) {
+        self.processor_tag(TextInputTarget::MapProcessorTag(building), tag);
+    }
+    pub fn rename_logic_processor(&mut self, building: BuildingRef, tag: Option<String>) {
+        self.processor_tag(TextInputTarget::LogicTag(building), tag);
+    }
+    pub fn loadout_amount(
+        &mut self,
+        owner: LoadoutOwner,
+        index: usize,
+        label: String,
+        amount: i32,
+    ) {
+        self.show_text_input(TextInputTarget::LoadoutAmount(owner, index), TextInput {
+            title: "@configure".into(),
+            message: label,
+            text: amount.to_string(),
+            max_length: 10,
+            numeric: true,
+            allow_empty: false,
+            ..Default::default()
         });
     }
     pub fn save_name(&mut self, kind: SaveDialogKind, slot: Option<i32>, name: String) {
@@ -532,40 +744,41 @@ impl Menus {
         } else {
             ("@save", "@save.newslot", 30)
         };
-        self.push(RemoteDialogKind::TextInput {
-            target: TextInputTarget::SaveName(kind, slot),
+        self.show_text_input(TextInputTarget::SaveName(kind, slot), TextInput {
             title: title.into(),
             message: message.into(),
-            input: InputField::new(name, length, false),
+            text: name,
+            max_length: length,
             allow_empty: false,
+            ..Default::default()
         });
     }
     // InputHandler.showSchematicSave uses UI.showTextInput, not Call.textInputResult.
-    pub fn schematic_name(&mut self) {
-        self.push(RemoteDialogKind::TextInput {
-            target: TextInputTarget::SaveSchematic,
+    pub fn schematic_name(&mut self, schematic: &SchematicHandle) {
+        self.show_text_input(TextInputTarget::SaveSchematic(Rc::clone(schematic)), TextInput {
             title: "@schematic.add".into(),
             message: "@name".into(),
-            input: InputField::new(String::new(), 1000, false),
+            max_length: 1000,
             allow_empty: false,
+            ..Default::default()
         });
     }
     pub fn schematic_tag(&mut self, schematic: Option<usize>) {
-        self.push(RemoteDialogKind::TextInput {
-            target: TextInputTarget::NewSchematicTag(schematic),
+        self.show_text_input(TextInputTarget::NewSchematicTag(schematic), TextInput {
             title: "@schematic.addtag".into(),
-            message: String::new(),
-            input: InputField::new(String::new(), 32, false),
+            max_length: 32,
             allow_empty: false,
+            ..Default::default()
         });
     }
     pub fn rename_schematic_tag(&mut self, tag: String) {
-        self.push(RemoteDialogKind::TextInput {
-            target: TextInputTarget::RenameSchematicTag(tag.clone()),
+        self.show_text_input(TextInputTarget::RenameSchematicTag(tag.clone()), TextInput {
             title: "@schematic.renametag".into(),
             message: "@name".into(),
-            input: InputField::new(tag, 32, false),
+            text: tag,
+            max_length: 32,
             allow_empty: false,
+            ..Default::default()
         });
     }
     pub fn confirm(
@@ -578,6 +791,7 @@ impl Menus {
             title: title.into(),
             message: message.into(),
             command,
+            denied: None,
             labels: None,
         });
     }
@@ -591,11 +805,24 @@ impl Menus {
         no: &str,
         command: MenuCommand,
     ) {
+        self.custom_confirm_with_denied(title, message, yes, no, command, None);
+    }
+
+    pub fn custom_confirm_with_denied(
+        &mut self,
+        title: String,
+        message: String,
+        yes: &str,
+        no: &str,
+        command: MenuCommand,
+        denied: Option<MenuCommand>,
+    ) {
         self.push(RemoteDialogKind::Confirm {
             title,
             message,
             labels: Some([no.into(), yes.into()]),
             command,
+            denied,
         });
     }
 
@@ -620,23 +847,24 @@ impl Menus {
             && matches!(dialog.kind, RemoteDialogKind::BeDownload { .. }
                 | RemoteDialogKind::Confirm { command: MenuCommand::DownloadBeBuild(_), .. }))
     }
-    pub fn confirm_schematic_replace(&mut self, name: String) {
+    pub fn confirm_schematic_replace(&mut self, save: SchematicSave, target: &SchematicHandle) {
         self.confirm(
             "@confirm",
             "@schematic.replace",
-            MenuCommand::SaveSchematic {
-                name,
-                confirmed: true,
-            },
+            MenuCommand::SaveSchematic(SchematicSave {
+                replacement: Some(Rc::clone(target)),
+                ..save
+            }),
         );
     }
     pub fn rename_sector(&mut self, sector: crate::type_::SectorId, name: String) {
-        self.push(RemoteDialogKind::TextInput {
-            target: TextInputTarget::RenameSector(sector),
+        self.show_text_input(TextInputTarget::RenameSector(sector), TextInput {
             title: "@sectors.rename".into(),
             message: "@name".into(),
-            input: InputField::new(name, 32, false),
+            text: name,
+            max_length: 32,
             allow_empty: false,
+            ..Default::default()
         });
     }
     pub fn confirm_sector_abandon(&mut self, sector: crate::type_::SectorId) {
@@ -651,36 +879,22 @@ impl Menus {
     // MinimapFragment copies its converted point; DesktopInput reads the
     // current world cursor only when the text dialog is confirmed.
     pub fn ping_text_input(&mut self, map_position: Option<[f32; 2]>) {
-        self.push(RemoteDialogKind::TextInput {
-            target: TextInputTarget::PingLocation(map_position),
-            title: String::new(),
+        self.show_text_input(TextInputTarget::PingLocation(map_position), TextInput {
             message: "@ping.text".into(),
-            input: InputField::new(String::new(), 40, false),
+            max_length: 40,
             allow_empty: false,
+            ..Default::default()
         });
     }
     pub fn console_text_input(&mut self) {
         // ConsoleFragment uses a fresh Arc Input.TextInput with its default
         // title, empty input allowed, and no length limit.
-        self.push(RemoteDialogKind::TextInput {
-            target: TextInputTarget::Console,
-            title: String::new(),
-            message: String::new(),
-            input: InputField::new(String::new(), 0, false),
-            allow_empty: true,
-        });
+        self.show_text_input(TextInputTarget::Console, TextInput::default());
     }
     pub fn chat_text_input(&mut self) {
-        self.push(RemoteDialogKind::TextInput {
-            target: TextInputTarget::Chat,
-            title: String::new(),
-            message: String::new(),
-            input: InputField::new(
-                String::new(),
-                super::fragments::chat_fragment::MAX_TEXT_LENGTH as i32,
-                false,
-            ),
-            allow_empty: true,
+        self.show_text_input(TextInputTarget::Chat, TextInput {
+            max_length: super::fragments::chat_fragment::MAX_TEXT_LENGTH as i32,
+            ..Default::default()
         });
     }
     pub fn open_uri(&mut self, uri: Option<String>, bundle: &Bundle) {
@@ -753,31 +967,8 @@ impl Menus {
                     option: -1,
                 }]
             }
-            RemoteDialogKind::TextInput {
-                target: TextInputTarget::Remote(text_input_id),
-                ..
-            } => {
-                vec![MenuCommand::TextInputResult {
-                    text_input_id: *text_input_id,
-                    text: None,
-                }]
-            }
-            RemoteDialogKind::TextInput {
-                target: TextInputTarget::Chat,
-                ..
-            } => vec![MenuCommand::Chat(None)],
-            RemoteDialogKind::TextInput {
-                target:
-                    TextInputTarget::SaveSchematic
-                    | TextInputTarget::NewSchematicTag(_)
-                    | TextInputTarget::RenameSchematicTag(_)
-                    | TextInputTarget::SaveName(_, _)
-                    | TextInputTarget::RenameSector(_)
-                    | TextInputTarget::PingLocation(_)
-                    | TextInputTarget::Console,
-                ..
-            }
-            | RemoteDialogKind::Confirm { .. } => Vec::new(),
+            RemoteDialogKind::TextInput { target, .. } => target.result(None).into_iter().collect(),
+            RemoteDialogKind::Confirm { .. } => Vec::new(),
             RemoteDialogKind::Builder { .. } | RemoteDialogKind::BeDownload { .. } => unreachable!(),
         }
     }
@@ -810,59 +1001,19 @@ impl Menus {
                 if text.is_empty() && !*allow_empty {
                     return Ok(Vec::new());
                 }
-                let command = match *target {
-                    TextInputTarget::Remote(text_input_id) => MenuCommand::TextInputResult {
-                        text_input_id,
-                        text: Some(text),
-                    },
-                    TextInputTarget::SaveName(kind, slot) => MenuCommand::SaveDialog(
-                        kind,
-                        match slot {
-                            Some(id) => SaveDialogCommand::Rename(id, text),
-                            None => SaveDialogCommand::Add(text),
-                        },
-                    ),
-                    TextInputTarget::SaveSchematic => MenuCommand::SaveSchematic {
-                        name: text,
-                        confirmed: false,
-                    },
-                    TextInputTarget::NewSchematicTag(schematic) => {
-                        MenuCommand::Schematic(SchematicCommand::Tags(SchematicTagCommand::Create {
-                            tag: text,
-                            schematic,
-                        }))
-                    }
-                    TextInputTarget::RenameSchematicTag(ref from) => {
-                        MenuCommand::Schematic(SchematicCommand::Tags(SchematicTagCommand::Rename {
-                            from: from.clone(),
-                            to: text,
-                        }))
-                    }
-                    TextInputTarget::PingLocation(map_position) => {
-                        MenuCommand::PingLocation { map_position, text }
-                    }
-                    TextInputTarget::Console => MenuCommand::RunConsole(text),
-                    TextInputTarget::Chat => MenuCommand::Chat(Some(text)),
-                    TextInputTarget::RenameSector(sector) => MenuCommand::Planet(
-                        super::dialogs::planet_dialog::PlanetCommand::RenameSector {
-                            sector,
-                            name: text,
-                        },
-                    ),
-                };
                 dialog.fade.hide();
-                vec![command]
+                target.result(Some(text)).into_iter().collect()
             }
             RemoteDialogKind::BeDownload { transfer, .. } => {
                 transfer.cancel();
                 dialog.fade.hide();
                 Vec::new()
             }
-            RemoteDialogKind::Confirm { command, .. } => {
+            RemoteDialogKind::Confirm { command, denied, .. } => {
                 let result = if id == 1 {
                     vec![command.clone()]
                 } else {
-                    Vec::new()
+                    denied.take().into_iter().collect()
                 };
                 dialog.fade.hide();
                 result
@@ -1413,30 +1564,40 @@ mod mobile_tests {
         menus.input(event, &Font, &mut Vec::new(), 0.0).unwrap()
     }
 
+    fn schematic() -> SchematicHandle {
+        Rc::new(RefCell::new(crate::game::Schematic::new(
+            Vec::new(), Default::default(), 1, 1,
+        )))
+    }
+
     #[test]
     fn local_prompts_do_not_dispatch_a_network_text_result() {
         let mut menus = Menus::default();
-        menus.schematic_name();
+        let selected = schematic();
+        menus.schematic_name(&selected);
         assert!(menus.editing_text());
         assert!(input(&mut menus, UiInput::KeyEnter).is_empty());
         input(&mut menus, UiInput::Text("first".into()));
         input(&mut menus, UiInput::SelectAll);
         input(&mut menus, UiInput::Text("铜线".into()));
+        let save = SchematicSave {
+            schematic: selected,
+            name: "铜线".into(),
+            replacement: None,
+        };
         assert_eq!(
             input(&mut menus, UiInput::KeyEnter),
-            [MenuCommand::SaveSchematic {
-                name: "铜线".into(),
-                confirmed: false
-            }]
+            [MenuCommand::SaveSchematic(save.clone())]
         );
         assert!(!menus.editing_text());
-        menus.confirm_schematic_replace("铜线".into());
+        let target = schematic();
+        menus.confirm_schematic_replace(save.clone(), &target);
         assert_eq!(
             input(&mut menus, UiInput::KeyEnter),
-            [MenuCommand::SaveSchematic {
-                name: "铜线".into(),
-                confirmed: true
-            }]
+            [MenuCommand::SaveSchematic(SchematicSave {
+                replacement: Some(target),
+                ..save
+            })]
         );
         menus.console_text_input();
         input(&mut menus, UiInput::Text("42*2".into()));
@@ -1461,7 +1622,14 @@ mod mobile_tests {
     #[test]
     fn a_cancelled_press_cannot_overwrite_on_release() {
         let mut menus = Menus::default();
-        menus.confirm_schematic_replace("existing".into());
+        menus.confirm_schematic_replace(
+            SchematicSave {
+                schematic: schematic(),
+                name: "existing".into(),
+                replacement: None,
+            },
+            &schematic(),
+        );
         menus.dialogs[0]
             .buttons
             .push((1, Bounds::new(5.0, 5.0, 10.0, 10.0), true));

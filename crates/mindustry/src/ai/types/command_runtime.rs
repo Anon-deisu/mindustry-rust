@@ -15,7 +15,6 @@ use super::{
     missile_ai::MissileAI,
     no_ai::NoAI,
     repair_ai::RepairAI,
-    simulation_time_ms,
     suicide_ai::SuicideAI,
 };
 use crate::{
@@ -69,6 +68,21 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
     }
     fn network_client(&self) -> bool {
         self.frame.services.net.client()
+    }
+    fn command_boost(&mut self, unit: &mut Unit) -> Result<(), CommandError> {
+        let definition = self.units.unit_type(unit.type_id);
+        if unit.update_boosting(true, definition, self.world, self.units, self.delta) {
+            self.frame
+                .fire_trigger_with_detached(
+                    self.world,
+                    self.units,
+                    crate::game::event_type::Trigger::UnitCommandBoost,
+                    Some(unit),
+                    None,
+                )
+                .map_err(|error| CommandError::Operation(error.to_string()))?;
+        }
+        Ok(())
     }
     fn create_controller(
         &mut self,
@@ -151,9 +165,11 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
             destination,
             main_destination,
             self.frame.state.update_id,
-            simulation_time_ms(self.frame.state.tick),
             dangerous,
         );
+        if self.units.ai.control_pathfinder.debug_steering {
+            result.debug_effects(world, self.frame);
+        }
         CommandPathResult {
             unreachable: result.unreachable,
             move_unit: result.move_unit,
@@ -205,7 +221,7 @@ impl CommandContext for CommandWorld<'_, '_, '_> {
             member,
             self.units.unit_type(member.type_id),
         );
-        group.update_raycast(index, destination, &grid);
+        group.update_raycast(index, destination, &grid, self.world);
     }
     fn attack_target_position(&self, target: &CommandTarget, unit: &Unit) -> Vec2 {
         target.movement_position(&self.ai(), Some(unit))
@@ -621,7 +637,7 @@ impl CommandBehavior for NestedController {
                 ai.update_movement(unit, definition, &view);
             }
             Self::Suicide(ai) => ai.update_unit(unit, definition, &context.ai()),
-            Self::Boost(ai) => ai.update_unit(unit, definition, &context.ai()),
+            Self::Boost(ai) => return ai.update_unit(unit, context),
             Self::Repair(ai) => {
                 let view = context.ai();
                 ai.base.update_visuals(unit, definition, &view);

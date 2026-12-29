@@ -740,25 +740,8 @@ pub fn on_destroyed(
         detached_unit.as_deref(),
         detached_building.as_deref(),
     );
-    let stop_loop = world
-        .defense
-        .turrets
-        .blocks
-        .get(&building.block.object_id())
-        .and_then(|definition| {
-            let config = definition.borrow();
-            (config.loop_sound != "none").then(|| super::turrets::turret::TurretEvent::Loop {
-                building: building.id,
-                name: config.loop_sound.clone(),
-                x: building.x,
-                y: building.y,
-                playing: false,
-                volume: 0.0,
-            })
-        });
-    if let Some(event) = stop_loop {
-        world.defense.turrets.events.push(event);
-    }
+    let block = building.block.object_id();
+    world.defense.turrets.stop_sound_loop(block, reference.object_id());
     Ok(())
 }
 pub fn after_destroyed(
@@ -1326,6 +1309,7 @@ impl World {
             self, combat, access, frame, reference,
         )?;
         super::runtime::DefenseRuntime::door_proximity_added_ref(self, reference, access, frame);
+        super::runtime::DefenseRuntime::wall_proximity_added(self, reference, frame);
         self.building_proximity_updated_ref(reference, access, frame);
         for other in nearby {
             self.building_proximity_updated_ref(&other, access, frame);
@@ -1370,6 +1354,7 @@ impl World {
             self.unloader_proximity_updated_with_context(reference, access, frame);
         } else {
             self.building_proximity_updated_ref_dispatch(reference, access, frame);
+            super::runtime::DefenseRuntime::update_wall_bits(self, frame, reference.id());
         }
     }
 }

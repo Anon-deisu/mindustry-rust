@@ -28,6 +28,11 @@ impl Application {
         }
         let in_game = self.logic.state.is_game() && !self.ui.planet_dialog.shown;
         let editor = self.ui.editor_selection_active() && !self.ui.menu.platform.mobile;
+        let map_assets = self.ui.editor.assets.shown
+            && !self.ui.menu.platform.mobile
+            && !self.ui.loading.captures_input()
+            && !self.ui.error_message.shown()
+            && !self.ui.menus.shown();
         let locale_icons = self.ui.editor.locales.choosing_icon()
             && !self.ui.menu.platform.mobile
             && !self.ui.loading.captures_input()
@@ -51,14 +56,7 @@ impl Application {
             && !self.ui.inventory.has_mouse(self.input.pointer);
         let config_hover = hud_hover && self.ui.config.has_config_mouse(self.input.pointer);
         let hover_enabled = hud_hover && !config_hover;
-        let preferences = self.ui.settings.shown
-            && !self.ui.settings.confirming_scale()
-            && !self.ui.game_data.shown
-            && !self.ui.language.shown
-            && !self.ui.controls.shown
-            && !self.ui.loading.captures_input()
-            && !self.ui.error_message.shown()
-            && !self.ui.menus.shown();
+        let preferences = self.ui.settings_active();
         let content_dialog = (self.ui.content_info.shown || self.ui.mod_content.shown || self.ui.database.shown)
             && !self.ui.loading.captures_input()
             && !self.ui.error_message.shown()
@@ -86,6 +84,11 @@ impl Application {
             && !self.ui.loading.captures_input()
             && !self.ui.planet_dialog.shown
             && !self.ui.research_dialog.shown;
+        let map_list = (self.ui.editor_maps.list_active()
+            || (self.ui.custom.list.shown && !self.ui.custom.play.shown))
+            && !self.ui.loading.captures_input()
+            && !self.ui.error_message.shown()
+            && !self.ui.menus.shown();
         let saves = (self.ui.load_dialog.shown || self.ui.save_dialog.shown)
             && !self.ui.loading.captures_input()
             && !self.ui.error_message.shown()
@@ -122,6 +125,10 @@ impl Application {
             self.ui.save_dialog.tooltip_targets(&self.ui.bundle)
         } else if saves {
             self.ui.load_dialog.tooltip_targets(&self.ui.bundle)
+        } else if map_list && self.ui.editor_maps.list_active() {
+            self.ui.editor_maps.list.tooltip_targets(&self.ui.bundle)
+        } else if map_list {
+            self.ui.custom.list.tooltip_targets(&self.ui.bundle)
         } else if paused {
             self.ui.paused_dialog.tooltip_targets(&self.ui.bundle)
         } else if campaign && self.ui.planet_dialog.campaign_rules.shown {
@@ -134,6 +141,8 @@ impl Application {
             self.ui.join.tooltip_targets(&self.ui.bundle)
         } else if schematics {
             self.ui.schematics.tooltip_targets().to_vec()
+        } else if map_assets {
+            self.ui.editor.assets.tooltip_targets().to_vec()
         } else if locale_icons {
             self.ui.editor.locales.icon_tooltip_targets()
         } else if logic_dialog {
@@ -167,7 +176,7 @@ impl Application {
         };
         self.ui.tooltips.sync_targets(
             targets,
-            menu || saves || paused || campaign || network_dialog || content_dialog || preferences
+            map_assets || menu || saves || map_list || paused || campaign || network_dialog || content_dialog || preferences
                 || schematics || generator || locale_icons || logic_dialog || editor || hud_hover || ban_dialog || wave_info,
             self.native.as_ref().unwrap().renderer.font_metrics(),
         );
@@ -215,7 +224,7 @@ impl Application {
 
     // Scene PointerMoved is also generated for the primary touch. Only the
     // native mouse event may enter listeners with Arc's mouse pointer (-1).
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(target_os = "ios"))]
     pub(super) fn mouse_native_tooltips(&mut self, point: [f32; 2]) {
         self.sync_native_tooltips();
         let touched = self.native_tooltip_touched();

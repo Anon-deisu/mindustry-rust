@@ -74,43 +74,7 @@ pub fn parse_patch(text: String) -> Result<PatchAsset, ParseError> {
     ))
 }
 
-pub fn is_safe_content_name(name: &str) -> bool {
-    let reserved = regex::Regex::new(r"(?i)^(CON|AUX|PRN|NUL|COM[0-9]|LPT[0-9])(\..*|)$").unwrap();
-    name != "."
-        && name != ".."
-        && !reserved.is_match(name)
-        && !name.chars().any(|c| {
-            matches!(
-                c,
-                '\0' | '/'
-                    | '"'
-                    | '\''
-                    | '<'
-                    | '>'
-                    | '|'
-                    | ':'
-                    | '*'
-                    | '!'
-                    | '?'
-                    | '\\'
-                    | '['
-                    | ']'
-                    | '{'
-                    | '}'
-                    | '`'
-                    | '@'
-                    | '#'
-                    | '$'
-                    | '%'
-                    | '^'
-                    | '&'
-                    | '('
-                    | ')'
-                    | ';'
-                    | ','
-            )
-        })
-}
+pub use super::map_assets_dialog::is_safe_content_name;
 
 /// Reads every supported folder of a map-assets archive. Duplicate checks use
 /// only the pre-import manager, just as the source accumulates a separate Seq.

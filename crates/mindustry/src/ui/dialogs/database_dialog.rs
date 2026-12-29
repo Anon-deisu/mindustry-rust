@@ -50,7 +50,7 @@ pub struct DatabaseDialog {
     tab: Option<ContentValue>,
     sorted_contents: Vec<Category>,
     rows: Vec<Row>,
-    scroll: SettingsScroll,
+    pub(super) scroll: SettingsScroll,
     pressed: Option<Hit>,
     brightness: HashMap<ContentValue, f32>,
     tooltips: ContentTooltips,

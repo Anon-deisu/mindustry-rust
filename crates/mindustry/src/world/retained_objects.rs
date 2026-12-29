@@ -109,6 +109,7 @@ const PAYLOAD_SEQUENCE: u8 = 13;
 const CONSUMER: u8 = 14;
 const BLOCK_PLAN: u8 = 15;
 const UNIT_GROUP: u8 = 16;
+const WEAPON_MOUNT: u8 = 17;
 
 fn scan_consumer(g: &mut Graph, owner: Node, consumer: &crate::world::consumers::ConsumerRef) {
     use crate::world::consumers::Consumer;
@@ -448,8 +449,11 @@ fn scan_unit(g: &mut Graph, unit: &Unit) {
         _ => {}
     }
     for mount in &unit.mounts {
-        if let Some(target) = &mount.target {
-            scan_weapon_target(g, node, target);
+        let shared = Node::Shared(WEAPON_MOUNT, Rc::as_ptr(mount) as usize);
+        if g.shared(node, shared, Rc::strong_count(mount))
+            && let Some(target) = &mount.borrow().target
+        {
+            scan_weapon_target(g, shared, target);
         }
     }
     for payload in &unit.payloads {

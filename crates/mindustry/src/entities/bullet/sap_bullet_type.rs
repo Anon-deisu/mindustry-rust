@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/entities/bullet/SapBulletType.java
-use super::{Bullet, BulletPositionData, BulletTargetRef, BulletType};
+use super::{Bullet, BulletData, BulletTargetRef, BulletType};
 use crate::{
     arc::{
         graphics::Color,
@@ -84,10 +84,10 @@ impl SapBulletType {
             endpoint.trns(bullet.rotation(), length);
             endpoint.x += bullet.x;
             endpoint.y += bullet.y;
-            bullet.data_position = Some(BulletPositionData::Position(endpoint));
+            bullet.data = Some(BulletData::Position(endpoint));
             return Ok(());
         };
-        bullet.data_position = Some(BulletPositionData::Target(target.clone()));
+        bullet.data = Some(BulletData::Target(target.clone()));
         let health = context.resolve_target(&target).health;
         let result = Mathf::max_zero(Mathf::min(health, self.damage));
         context.sap_heal_owner(bullet, result * self.sap_strength)?;
@@ -108,7 +108,6 @@ impl SapBulletType {
         }
         Ok(())
     }
-
 
     pub fn draw(
         &self,

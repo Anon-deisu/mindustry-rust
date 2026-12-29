@@ -19,7 +19,7 @@ fn camera(
     let UnitControllerKind::Player(player) = controller else {
         return 0.0;
     };
-    let view = match connections.values().find(|c| c.player == Some(player.id())) {
+    let view = match connections.values().find(|c| c.player_handle.as_ref() == Some(player)) {
         Some(connection) => Viewport {
             x: connection.view_x,
             y: connection.view_y,
@@ -267,11 +267,12 @@ mod tests {
     #[test]
     fn camera_reads_the_controlling_players_view_in_tile_units() {
         use crate::entities::entity_pool::EntityHandle;
-        let remote_owner = UnitControllerKind::Player(EntityHandle::new(7));
+        let remote_player = EntityHandle::new(7);
+        let remote_owner = UnitControllerKind::Player(remote_player.clone());
         let local_owner = UnitControllerKind::Player(EntityHandle::new(8));
         let mut sessions = ConnectionStore::default();
         let mut remote = NetConnection::new(1, "127.0.0.1".into(), 0);
-        remote.player = Some(7);
+        remote.player_handle = Some(remote_player);
         remote.view_x = 24.0;
         remote.view_y = 16.0;
         remote.view_width = 160.0;

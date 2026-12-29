@@ -199,12 +199,15 @@ impl Renderer {
     ) -> Result<(), Box<dyn Error>> {
         let texture = self.textures[&self.regions[TEXTURE_NAME].image];
         self.set_transform(Some(transform));
+        self.mix_packed = Color::CLEAR.to_float_bits();
         unsafe {
-            self.gl
-                .uniform_4_f32(Some(&self.mix_uniform), 0.0, 0.0, 0.0, 0.0);
             self.gl.enable(glow::BLEND);
-            self.gl
-                .blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            self.gl.blend_func_separate(
+                glow::SRC_ALPHA,
+                glow::ONE_MINUS_SRC_ALPHA,
+                glow::ONE,
+                glow::ONE_MINUS_SRC_ALPHA,
+            );
         }
         self.quad(
             rect(bounds[0], bounds[1], bounds[2], bounds[3]),

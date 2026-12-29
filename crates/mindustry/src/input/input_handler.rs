@@ -6,25 +6,171 @@ use super::{
 };
 use crate::{
     ContentId, EntityId, TilePosition,
-    arc::{math::Vec2, util::Interval},
-    core::{World, runtime_context::UnitFrameContext},
-    ctype::{ContentRef, UnlockContext},
+    arc::{
+        events::EventListener,
+        math::{
+            Vec2,
+            geom::{QuadTree, Rect},
+        },
+        util::Interval,
+    },
+    core::{
+        World,
+        runtime_context::UnitFrameContext,
+        simulation_events::{SimulationEventBus, SimulationEventContext, SimulationEvents},
+    },
+    ctype::{ContentRef, ContentValue, RuntimeUnlockContext},
     entities::{
         CombatWorld, UnitCombatAccess, UnitRef, UnitWorld,
         comp::Player,
         entity_pool::EntityHandle,
-        units::{BuildPlan, BuildPlanRef},
+        units::{BuildPlan, BuildPlanRef, UnitControllerKind},
     },
-    game::Teams,
+    game::{Teams, event_type::UnitDestroyEvent},
     net::payload_calls::call_transfer_inventory,
     ui::fragments::block_config_fragment::{BlockConfigFragment, BuildingConfigContext},
     world::{
         TILE_SIZE,
         build::{Build, BuildContext, BuildEnvironment},
+        meta::VisibilityContext,
     },
 };
+use std::cell::RefCell;
+
+/// A live input action can enter the simulation (e.g. tileConfig) before
+/// the rest of the same desktop poll or mobile gesture runs.
+pub(super) struct InputWorld<'a, 'frame, 'services> {
+    pub player: &'a EntityHandle,
+    pub world: &'a mut World,
+    pub units: &'a mut UnitWorld,
+    pub combat: &'a mut CombatWorld,
+    pub frame: &'a mut UnitFrameContext<'frame, 'services>,
+    pub visibility: &'a VisibilityContext,
+    pub advanced_launch_pad_unlocked: bool,
+    pub sun_id: ContentId,
+}
+
+/// Indices retain the plan objects inserted this frame, not their positions
+/// in the builder's queue. A moved plan still supplies its live hitbox.
+pub(super) struct PlanTree {
+    pub tree: QuadTree<usize>,
+    pub plans: Vec<BuildPlanRef>,
+}
+
+impl PlanTree {
+    fn new(bounds: Rect) -> Self {
+        Self {
+            tree: QuadTree::new(bounds),
+            plans: Vec::new(),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.tree.clear();
+        self.plans.clear();
+    }
+
+    fn resize(&mut self, world: &World) {
+        let bounds = Rect::new(0.0, 0.0, world.unit_width(), world.unit_height());
+        if self.tree.bounds != bounds {
+            *self = Self::new(bounds);
+        }
+    }
+
+    fn insert(&mut self, reference: BuildPlanRef, world: &World) {
+        let index = self.plans.len();
+        self.plans.push(reference);
+        self.tree
+            .insert(index, &mut |i| self.plans[i].borrow().hitbox(world));
+    }
+}
+
+#[derive(Clone, Copy)]
+struct QueryTree<'a> {
+    world: &'a World,
+    index: &'a QuadTree<usize>,
+    plans: &'a [&'a BuildPlan],
+}
+
+impl<'a> QueryTree<'a> {
+    fn find(
+        self,
+        bounds: Rect,
+        check: &mut impl FnMut(&'a BuildPlan) -> bool,
+    ) -> Option<&'a BuildPlan> {
+        self.index
+            .find(
+                bounds,
+                &mut |i| self.plans[i].hitbox(self.world),
+                &mut |i| check(self.plans[i]),
+            )
+            .map(|i| self.plans[i])
+    }
+}
+
+/// InputHandler.QueryEachable searches tree nodes in the requested square,
+/// but checks each intervening Seq in full. A false predicate continues the
+/// scan, as required by Autotiler and DirectionBridge.
+#[derive(Clone, Copy)]
+pub struct QueryEachable<'a> {
+    first: Option<QueryTree<'a>>,
+    sequence: &'a [&'a BuildPlan],
+    selected: Option<QueryTree<'a>>,
+}
+
+impl<'a> QueryEachable<'a> {
+    pub fn sequence(plans: &'a [&'a BuildPlan]) -> Self {
+        Self {
+            first: None,
+            sequence: plans,
+            selected: None,
+        }
+    }
+
+    pub(crate) fn indexed(
+        world: &'a World,
+        index: &'a QuadTree<usize>,
+        plans: &'a [&'a BuildPlan],
+    ) -> Self {
+        Self {
+            first: Some(QueryTree { world, index, plans }),
+            sequence: &[],
+            selected: None,
+        }
+    }
+
+    pub fn find(
+        self,
+        x: i32,
+        y: i32,
+        size: i32,
+        mut check: impl FnMut(&'a BuildPlan) -> bool,
+    ) -> Option<&'a BuildPlan> {
+        let side = size as f32 * TILE_SIZE;
+        let bounds = Rect::new(
+            x as f32 * TILE_SIZE - side / 2.0,
+            y as f32 * TILE_SIZE - side / 2.0,
+            side,
+            side,
+        );
+        if let Some(plan) = self.first.and_then(|tree| tree.find(bounds, &mut check)) {
+            return Some(plan);
+        }
+        for &plan in self.sequence {
+            if check(plan) {
+                return Some(plan);
+            }
+        }
+        self.selected.and_then(|tree| tree.find(bounds, &mut check))
+    }
+}
 
 pub struct InputHandler {
+    pub(super) mobile_platform: bool,
+    // ResetEvent is dispatched through the active handler, including when
+    // SaveClient has borrowed it without the rest of DesktopInput.
+    pub(super) should_shoot: bool,
+    pub(super) deleting: bool,
     pub controlled_type: Option<ContentId>,
     control_interval: Interval,
     pub control_groups: Vec<Option<Vec<i32>>>,
@@ -38,6 +184,8 @@ pub struct InputHandler {
     pub logic_cam_pan: Vec2,
     pub logic_cam_speed: f32,
     pub last_plans: Vec<BuildPlanRef>,
+    pub(super) player_plan_tree: RefCell<PlanTree>,
+    select_plan_tree: PlanTree,
     pub rotation: i32,
     pub override_line_rotation: bool,
     // InputHandler.PlaceLine.rotation survives calls when relativeTo returns -1.
@@ -60,6 +208,9 @@ pub struct InputHandler {
 impl Default for InputHandler {
     fn default() -> Self {
         Self {
+            mobile_platform: false,
+            should_shoot: false,
+            deleting: false,
             controlled_type: None,
             control_interval: Interval::default(),
             control_groups: vec![None; 10],
@@ -73,6 +224,8 @@ impl Default for InputHandler {
             logic_cam_pan: Vec2::ZERO,
             logic_cam_speed: 0.1,
             last_plans: Vec::new(),
+            player_plan_tree: RefCell::new(PlanTree::new(Rect::default())),
+            select_plan_tree: PlanTree::new(Rect::default()),
             rotation: 1,
             override_line_rotation: false,
             line_rotation: 0,
@@ -99,6 +252,38 @@ impl InputHandler {
     pub const PLAYER_SELECT_RANGE: f32 = 11.0;
     pub const MOBILE_PLAYER_SELECT_RANGE: f32 = 17.0;
 
+    pub fn register_unit_destroyed(events: &SimulationEventBus) {
+        events.on(&EventListener::<SimulationEvents, UnitDestroyEvent>::new(
+            |_, context, event| {
+                if let Some(player) = Self::local_kill_shooter(context, &event.unit) {
+                    context.players.resolve_handle_mut(&player).shooting = false;
+                }
+                Ok(())
+            },
+        ));
+    }
+
+    pub(super) fn local_kill_shooter(
+        context: &SimulationEventContext<'_>,
+        reference: &UnitRef,
+    ) -> Option<EntityHandle> {
+        let unit = context.unit(reference);
+        let UnitControllerKind::Player(owner) = &unit.controller else {
+            return None;
+        };
+        if !context.players.resolve_handle(owner).local {
+            return None;
+        }
+        let combat = &context.combat.as_ref().unwrap().combat;
+        context
+            .units
+            .unit_type(unit.type_id)
+            .weapons
+            .iter()
+            .any(|weapon| combat.bullet_types[weapon.bullet as usize].kill_shooter)
+            .then(|| owner.clone())
+    }
+
     /// Original InputHandler.inputLocks, including its two built-in live predicates.
     pub fn add_lock(&mut self, lock: impl Fn() -> bool + 'static) {
         self.input_locks.push(Box::new(lock));
@@ -114,15 +299,18 @@ impl InputHandler {
     pub fn reset(&mut self, player: &mut Player) {
         self.logic_cutscene = false;
         self.logic_hide_hud = false;
-        self.logic_cutscene_zoom = -1.0;
         self.command_buildings.clear();
         self.command_units.borrow_mut().clear();
         self.item_deposit_cooldown = 0.0;
         self.clear_control_groups();
         self.last_unit = None;
         self.last_plans.clear();
+        self.player_plan_tree.get_mut().clear();
+        self.select_plan_tree.clear();
         player.shooting = false;
         player.ping_time = 0.0;
+        self.should_shoot = false;
+        self.deleting = false;
     }
 
     /// InputHandler.update runs before either device polls its controls. A
@@ -157,6 +345,7 @@ impl InputHandler {
             self.command_rect = false;
         }
         self.sync_plans(player, world, units);
+        self.index_player_plans(player, world, units);
         player.typing = chat_shown;
         if player.dead(world, units) {
             self.dropping_item = false;
@@ -266,6 +455,66 @@ impl InputHandler {
             self.last_plans = current.plans.iter().cloned().collect();
         }
         self.last_unit = Some(reference);
+    }
+
+    pub(super) fn index_player_plans(&mut self, player: &Player, world: &World, units: &UnitWorld) {
+        let index = self.player_plan_tree.get_mut();
+        index.resize(world);
+        index.clear();
+        if let Some(unit) = player.unit(world, units).filter(|unit| unit.is_valid()) {
+            for plan in unit.plans.iter().filter(|plan| !plan.is_null()) {
+                index.insert(plan.clone(), world);
+            }
+        }
+    }
+
+    /// Control.update calls this after the device has finished polling. Unlike
+    /// player plans, selected plans use Arc's stable fill partitioning.
+    pub(super) fn update_select_quadtree(&mut self, world: &World) {
+        let index = &mut self.select_plan_tree;
+        index.resize(world);
+        index.plans.clone_from(&self.select_plans);
+        let indices: Vec<_> = (0..index.plans.len()).collect();
+        index
+            .tree
+            .fill(&indices, &mut |i| index.plans[i].borrow().hitbox(world));
+    }
+
+    /// createPlanLists: allPlans uses both trees; allRenderPlansConfig
+    /// uses only the player tree; allSelectLines is two sequences in order.
+    pub fn with_all_plans(
+        &self,
+        world: &World,
+        draw: impl FnOnce(QueryEachable<'_>, QueryEachable<'_>, &[&BuildPlan]),
+    ) {
+        let player = self.player_plan_tree.borrow();
+        let guards: Vec<_> = player
+            .plans
+            .iter()
+            .chain(&self.select_plan_tree.plans)
+            .chain(&self.select_plans)
+            .chain(&self.line_plans)
+            .map(BuildPlanRef::borrow)
+            .collect();
+        let plans: Vec<_> = guards.iter().map(|plan| &**plan).collect();
+        let (queued, rest) = plans.split_at(player.plans.len());
+        let (indexed, select_lines) = rest.split_at(self.select_plan_tree.plans.len());
+        let (selected, lines) = select_lines.split_at(self.select_plans.len());
+        let queue = QueryEachable::indexed(world, &player.tree, queued);
+        let all = QueryEachable {
+            sequence: lines,
+            selected: Some(QueryTree {
+                world,
+                index: &self.select_plan_tree.tree,
+                plans: indexed,
+            }),
+            ..queue
+        };
+        let configs = QueryEachable {
+            sequence: selected,
+            ..queue
+        };
+        draw(all, configs, select_lines);
     }
 
     pub fn update_state(&mut self, state: &crate::game::GameState) {
@@ -510,25 +759,43 @@ impl InputHandler {
     }
     /// InputHandler.tileTapped: selected building arbitration precedes opening
     /// another actor, inventory selection, mining, and shooting.
-    pub(crate) fn tile_tapped(
+    pub(super) fn tile_tapped(
         &mut self,
         building: Option<EntityId>,
-        player: &Player,
-        world: &World,
+        input: InputWorld<'_, '_, '_>,
         config: &mut BlockConfigFragment,
-        unlocks: &impl UnlockContext,
-        context: &BuildingConfigContext<'_>,
+        unlocked_event: impl FnMut(ContentValue),
         pointer: [f32; 2],
         events: &mut Vec<DesktopInputEvent>,
-    ) -> bool {
+    ) -> std::io::Result<bool> {
         config.plan_config.hide();
         let Some(id) = building else {
             events.push(DesktopInputEvent::HideInventory);
             config.hide_config();
             self.command_buildings.clear();
-            return false;
+            return Ok(false);
         };
+        let InputWorld {
+            player: player_handle,
+            world,
+            units,
+            combat,
+            frame,
+            visibility,
+            advanced_launch_pad_unlocked,
+            sun_id,
+        } = input;
+        let context = BuildingConfigContext {
+            units,
+            game: frame.state,
+            visibility,
+            advanced_launch_pad_unlocked,
+            planet: frame.state.get_planet(),
+            sun: sun_id,
+        };
+        let player = frame.players.resolve_handle(player_handle);
         let building = &world.buildings[&id];
+        let reference = building.object_ref();
         let block = world.resolve_block(&building.block);
         let interactable = Teams::can_interact(player.team, building.team);
         let mut consumed = false;
@@ -536,23 +803,45 @@ impl InputHandler {
             consumed = true;
         } else if block.configurable && interactable {
             consumed = true;
-            if !config.is_shown() || config.on_configure_build_tapped(world, id, context) {
-                if config.show_config(world, id, unlocks, context) {
+            if !config.is_shown() || config.on_configure_build_tapped(world, id, &context) {
+                let unlocks = RuntimeUnlockContext {
+                    state: frame.state,
+                    network_client: units.network_client,
+                    settings: frame.services.settings,
+                    unlocked_event,
+                };
+                if config.show_config(world, id, &unlocks, &context) {
                     config.play_ui_sound(id, block.configure_sound.clone());
                 }
             }
         } else if !config.has_config_mouse(pointer) {
-            if config.is_shown() && config.on_configure_build_tapped(world, id, context) {
+            if config.is_shown() && config.on_configure_build_tapped(world, id, &context) {
                 consumed = true;
                 config.hide_config();
             }
             consumed |= config.is_shown();
         }
-        if !consumed && interactable {
-            events.push(DesktopInputEvent::TappedBuilding(
-                building.reference.clone(),
-            ));
+        if !consumed && interactable && !self.resume_construction(
+            &reference,
+            player,
+            world,
+            units,
+            &BuildEnvironment {
+                state: frame.state,
+                fog: frame.fog,
+                visibility,
+                advanced_launch_pad_unlocked,
+                sun_id,
+            },
+        ) {
+            crate::world::blocks::defense::runtime::DefenseRuntime::tapped_door(
+                world, units, combat, frame, &reference,
+            )?;
         }
+        let building = world.resolve_building_ref(units, &reference, None);
+        let block = world.resolve_block(&building.block);
+        let player = frame.players.resolve_handle(player_handle);
+        let interactable = Teams::can_interact(player.team, building.team);
         let mut showed_inventory = false;
         if interactable && block.consumes_tap {
             consumed = true;
@@ -565,14 +854,22 @@ impl InputHandler {
                 .as_ref()
                 .is_some_and(|items| items.total() > 0)
         {
-            events.push(DesktopInputEvent::ShowInventory(building.object_ref()));
+            events.push(DesktopInputEvent::ShowInventory(reference));
             consumed = true;
             showed_inventory = true;
         }
         if !showed_inventory {
             events.push(DesktopInputEvent::HideInventory);
         }
-        consumed
+        Ok(consumed)
+    }
+
+    fn player_select_range(&self) -> f32 {
+        if self.mobile_platform {
+            Self::MOBILE_PLAYER_SELECT_RANGE
+        } else {
+            Self::PLAYER_SELECT_RANGE
+        }
     }
 
     pub fn can_tap_player(
@@ -583,7 +880,7 @@ impl InputHandler {
         world: &World,
         units: &UnitWorld,
     ) -> bool {
-        self.can_tap_player_in_range(x, y, player, world, units, Self::PLAYER_SELECT_RANGE)
+        self.can_tap_player_in_range(x, y, player, world, units, self.player_select_range())
     }
     pub(crate) fn can_tap_player_in_range(
         &self,
@@ -607,7 +904,7 @@ impl InputHandler {
         world: &World,
         units: &UnitWorld,
     ) -> bool {
-        self.try_tap_player_in_range(x, y, player, world, units, Self::PLAYER_SELECT_RANGE)
+        self.try_tap_player_in_range(x, y, player, world, units, self.player_select_range())
     }
     pub(super) fn try_tap_player_in_range(
         &mut self,
@@ -659,7 +956,7 @@ impl InputHandler {
             combat,
             frame,
             paused,
-            Self::PLAYER_SELECT_RANGE,
+            self.player_select_range(),
         )
     }
     pub(super) fn try_drop_items_in_range(
@@ -794,31 +1091,35 @@ impl InputHandler {
         if !valid {
             return false;
         }
-        let block = context.world.resolve_block(id);
-        let bounds = Build::bounds(block, x, y);
-        if let Some(unit) = player.unit(context.world, context.units) {
-            if player.is_builder(context.world, context.units) {
-                for plan in &unit.plans {
-                    if plan.is_null() || ignore.is_some_and(|other| plan.ptr_eq(other)) {
-                        continue;
-                    }
-                    let plan = plan.borrow();
-                    if plan.breaking {
-                        continue;
-                    }
-                    let replace = Build::can_replace(
-                        context.world,
-                        block,
-                        context.world.resolve_block(plan.block.as_ref().unwrap()),
-                    ) && plan.x == x
-                        && plan.y == y;
-                    if !replace && plan.bounds(context.world).overlaps(bounds) {
-                        return false;
-                    }
-                }
-            }
+        if !player.is_builder(context.world, context.units)
+            || player.unit(context.world, context.units).unwrap().plans.is_empty()
+        {
+            return true;
         }
-        true
+        let block = context.world.resolve_block(id);
+        let index = self.player_plan_tree.borrow();
+        let mut conflicts = |i: usize| {
+            let reference = &index.plans[i];
+            if ignore.is_some_and(|other| reference.ptr_eq(other)) {
+                return false;
+            }
+            let plan = reference.borrow();
+            !plan.breaking
+                && !(Build::can_replace(
+                    context.world,
+                    block,
+                    context.world.resolve_block(plan.block.as_ref().unwrap()),
+                ) && plan.x == x
+                    && plan.y == y)
+        };
+        index
+            .tree
+            .find(
+                Build::bounds(block, x, y),
+                &mut |i| index.plans[i].borrow().hitbox(context.world),
+                &mut conflicts,
+            )
+            .is_none()
     }
     pub fn plan_at<'a>(
         &'a self,
@@ -875,6 +1176,24 @@ impl InputHandler {
         }
         self.select_plans.iter().find(overlaps)
     }
+    /// Both devices fire LineConfirmEvent before resetting their placement mode
+    /// and before dispatching any further input in the same release.
+    pub(super) fn fire_line_confirmed(
+        world: &mut World,
+        units: &mut UnitWorld,
+        combat: &mut CombatWorld,
+        frame: &mut UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
+        frame.fire_combat_event(
+            world,
+            units,
+            combat,
+            &mut crate::game::event_type::LineConfirmEvent,
+            None,
+            None,
+            None,
+        )
+    }
     pub fn flush_plans(
         &self,
         plans: &[BuildPlanRef],
@@ -884,9 +1203,6 @@ impl InputHandler {
         units: &mut UnitWorld,
         environment: &BuildEnvironment<'_>,
     ) -> usize {
-        if !player.is_builder(world, units) {
-            return 0;
-        }
         let reference = player.unit.as_ref().unwrap();
         let mut inserted = 0;
         let order: Vec<_> = if reverse {
@@ -906,10 +1222,12 @@ impl InputHandler {
                 plan.rotation,
                 true,
             ) {
+                let copy = BuildPlanRef::new(plan.copy());
                 let unit_type = units.unit_type_ref(player.unit(world, units).unwrap().type_id);
                 units.with_unit_ref_mut(world, reference, |unit, world| {
-                    unit.add_build(plan.copy(), !reverse, &unit_type, world);
+                    unit.add_build(copy.clone(), !reverse, &unit_type, world);
                 });
+                self.player_plan_tree.borrow_mut().insert(copy, world);
                 inserted += 1;
             }
         }
@@ -1260,8 +1578,15 @@ impl InputHandler {
                     plan.borrow_mut().block = Some(replacement);
                 }
             }
-            if let Some(bridge) = placement_hooks::bridge_spec(&context, id) {
-                Placement::calculate_bridges(&mut self.line_plans, &context, team, &bridge);
+            if let Some((bridge, has_junction, avoid)) = placement_hooks::bridge_spec(&context, id) {
+                Placement::calculate_bridges(
+                    &mut self.line_plans,
+                    &context,
+                    team,
+                    &bridge,
+                    has_junction,
+                    |block| avoid.test(world, block),
+                );
             }
             placement_hooks::handle_direct_placement_line(world, id, &self.line_plans);
         }

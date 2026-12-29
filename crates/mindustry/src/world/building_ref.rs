@@ -25,6 +25,8 @@ use std::{
 struct BuildingIdentity {
     id: Cell<EntityId>,
     tile: Cell<(TilePosition, Option<u64>)>,
+    indexer_build_index: Cell<usize>,
+    indexer_build_type_index: Cell<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -40,6 +42,8 @@ impl BuildingRef {
             identity: Rc::new(BuildingIdentity {
                 id: Cell::new(id),
                 tile: Cell::new((0, None)),
+                indexer_build_index: Cell::new(0),
+                indexer_build_type_index: Cell::new(0),
             }),
         }
     }
@@ -54,6 +58,12 @@ impl BuildingRef {
     }
     pub(crate) fn set_id(&self, id: EntityId) {
         self.identity.id.set(id);
+    }
+    pub(crate) fn indexer_build_index(&self) -> &Cell<usize> {
+        &self.identity.indexer_build_index
+    }
+    pub(crate) fn indexer_build_type_index(&self) -> &Cell<usize> {
+        &self.identity.indexer_build_type_index
     }
     /// TextureHolder writes Building.pos() at save time, including a building
     /// that has moved as a payload since a marker captured its reference.

@@ -83,6 +83,9 @@ impl FileTree {
         self.files.borrow_mut().clear();
     }
     pub fn audio_path(&self, name: &str) -> Option<String> {
+        if !sound_name(name) {
+            return None;
+        }
         ["ogg", "mp3"]
             .into_iter()
             .map(|extension| format!("{name}.{extension}"))
@@ -161,6 +164,14 @@ impl FileTree {
         key
     }
 
+    pub fn random_sound_objects(&self, children: Vec<SoundId>) -> SoundId {
+        let id = self.allocate_sound_object();
+        let mut sounds = self.sounds.borrow_mut();
+        sounds.random_names.insert(format!("/random-sound/{id}"), id);
+        sounds.random_children.insert(id, children);
+        id
+    }
+
     pub fn random_sound_id(&self, name: &str) -> Option<SoundId> {
         self.sounds.borrow().random_names.get(name).copied()
     }
@@ -173,8 +184,7 @@ impl FileTree {
         sounds.random_children.contains_key(&sound) || sounds.pending_groups.contains_key(&sound)
     }
 
-    #[cfg(test)]
-    pub(crate) fn random_sound_children(&self, sound: SoundId) -> Option<Vec<SoundId>> {
+    pub fn random_sound_children(&self, sound: SoundId) -> Option<Vec<SoundId>> {
         self.sounds.borrow().random_children.get(&sound).cloned()
     }
 

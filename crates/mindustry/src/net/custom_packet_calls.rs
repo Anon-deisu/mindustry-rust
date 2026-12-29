@@ -156,7 +156,7 @@ fn dispatch_script(
         services.headless,
         scripts.event_hub(),
         &mut cursor,
-    );
+    ).with_net_server(services.net_server);
     dispatch(scripts, &mut host).map_err(io::Error::other)
 }
 
@@ -217,14 +217,13 @@ pub fn read_server_packet(
     // Generated handled() decodes first; handleServer then checks the current
     // connection and takes its actual player before invoking the method body.
     let session = services.net.connections.reference(connection);
-    let player_id = session
-        .borrow()
-        .player
-        .filter(|_| !session.borrow().kicked);
-    let Some(player_id) = player_id else {
+    let player = {
+        let session = session.borrow();
+        session.player_handle.clone().filter(|_| !session.kicked)
+    };
+    let Some(player) = player else {
         return Ok(());
     };
-    let player = logic.players.player(player_id).reference.clone();
     match packet {
         ServerPacket::Custom(packet) => packet.dispatch(logic, services, Some(&player)),
         ServerPacket::LogicData(channel, value) => {

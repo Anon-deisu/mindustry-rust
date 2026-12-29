@@ -79,9 +79,10 @@ pub trait ProductionContext {
         scaling: f32,
         direction: i32,
     ) -> std::io::Result<()>;
-    // Block.timerDump is the first timer allocated by the base class.
+    // Block.timerDump starts at zero but is an instance field in ContentParser.
     fn dump_timer(&mut self, building: &mut Building, interval: f32) -> bool {
-        self.timer(building, 0, interval)
+        let index = self.block(&building.block).timer_dump as usize;
+        self.timer(building, index, interval)
     }
     fn was_visible(&self, building: &Building) -> bool;
     fn chance_delta(&mut self, chance: f64, delta: f32) -> bool;

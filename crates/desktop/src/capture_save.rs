@@ -65,13 +65,14 @@ impl CaptureSaveHost<'_> {
         };
         let request = self.saves.prepare_slot_save(id);
         save_runtime::save_file_with(&request.file, || {
-            save_runtime::write_file_with(&request.file, || {
+            save_runtime::write_file_with(&request.file, |output| {
                 crate::campaign_context::save_write_in_frame(
                     logic,
                     services,
                     self.landing_buildings,
                     self.events,
                 )?;
+                save_io::write_header(output)?;
                 if logic.state.is_campaign() {
                     crate::campaign_context::prepare_campaign_save(
                         logic,
@@ -102,7 +103,8 @@ impl CaptureSaveHost<'_> {
                         services.planets[sector.planet as usize].sectors[sector.id as usize].preset
                     })
                     .map(|id| services.presets[id as usize].name.as_str());
-                save_runtime::build_save_document(
+                save_runtime::write_save_regions(
+                    output,
                     logic,
                     &mut SaveWriteContext {
                         registry: services.registry,

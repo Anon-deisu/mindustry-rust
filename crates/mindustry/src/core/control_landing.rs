@@ -99,11 +99,9 @@ impl LandingBuildings {
             .clone();
         let mut index = 0;
         loop {
-            let id = building_index.borrow().buildings.get(index).copied();
-            let Some(id) = id else {
+            let Some(reference) = building_index.borrow().buildings.get(index).cloned() else {
                 break;
             };
-            let reference = world.buildings[&id].object_ref();
             let build = world.resolve_building_ref(units, &reference, None);
             if world.resolve_block(&build.block).delay_landing_config {
                 let config = configuration_for_reference(world, units, &reference)?;
@@ -117,9 +115,7 @@ impl LandingBuildings {
             .get(frame.state.rules.default_team)
             .unwrap()
             .buildings()
-            .iter()
-            .map(|id| world.buildings[id].object_ref())
-            .collect();
+            .to_vec();
         let mut any = false;
         let mut max_delay = 0.0f32;
         for reference in refs {

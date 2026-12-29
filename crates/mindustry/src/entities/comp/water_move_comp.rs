@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/entities/comp/WaterMoveComp.java
-use super::unit_comp::Unit;
+// Source: core/src/mindustry/entities/comp/WaterCrawlComp.java
+use super::{underwater_move_comp::UnderwaterMoveComp, unit_comp::Unit};
 use crate::{
     arc::{
         graphics::Color,
@@ -13,6 +14,7 @@ use crate::{
 
 #[derive(Debug)]
 pub struct WaterMoveComp {
+    pub underwater: Option<UnderwaterMoveComp>,
     pub tleft: Trail,
     pub tright: Trail,
     pub trail_color: Color,
@@ -22,6 +24,7 @@ impl WaterMoveComp {
     pub fn new(mut water_map_color: Color) -> Self {
         water_map_color.mul(1.5);
         Self {
+            underwater: None,
             tleft: Trail::new(1),
             tright: Trail::new(1),
             trail_color: water_map_color,
@@ -47,9 +50,7 @@ impl WaterMoveComp {
                 def.wave_trail_x * sign,
                 def.wave_trail_y,
             ) + unit.y;
-            let floor_ref = world
-                .tile_world(x, y)
-                .map_or_else(|| world.block_ref(Blocks::AIR), |tile| tile.floor.clone());
+            let floor_ref = world.floor_world(x, y);
             let width = if world.floor(&floor_ref).unwrap().is_liquid && !flying {
                 1.0
             } else {
@@ -69,9 +70,7 @@ impl WaterMoveComp {
     ) {
         let z = draw.z;
         draw.z = Layer::DEBRIS;
-        let floor_ref = world
-            .tile_world(unit.x, unit.y)
-            .map_or_else(|| world.block_ref(Blocks::AIR), |tile| tile.floor.clone());
+        let floor_ref = world.floor_world(unit.x, unit.y);
         let floor_color = world.resolve_block(&floor_ref).map_color;
         let mut color = if floor_color == Color::BLACK {
             world.block(Blocks::WATER).map_color
@@ -85,33 +84,23 @@ impl WaterMoveComp {
         draw.z = z;
     }
 
-    pub fn floor_speed_multiplier(&self, unit: &Unit, world: &World) -> f32 {
-        let air = world.block_ref(Blocks::AIR);
-        let floor_ref = if unit.is_flying() {
-            air
+    pub fn floor_speed_multiplier(unit: &Unit, world: &World) -> f32 {
+        let floor = if unit.is_flying() {
+            world.block_ref(Blocks::AIR)
         } else {
-            world
-                .tile_world(unit.x, unit.y)
-                .filter(|tile| tile.block == air)
-                .map_or_else(|| air.clone(), |tile| tile.floor.clone())
+            unit.floor_on(world)
         };
-        (if world.floor(&floor_ref).unwrap().shallow {
+        (if world.floor(&floor).unwrap().shallow {
             1.0
         } else {
             1.3
         }) * unit.speed_multiplier
     }
+}
 
-    pub fn on_solid(&self, unit: &Unit, world: &World) -> bool {
-        world.tile(unit.tile_x(), unit.tile_y()).is_none_or(|tile| {
-            world.solid(tile.x as i32, tile.y as i32)
-                || !world.floor(&tile.floor).unwrap().is_liquid
-        })
-    }
-
-    pub fn on_liquid(&self, unit: &Unit, world: &World) -> bool {
-        world
-            .tile_world(unit.x, unit.y)
+impl Unit {
+    pub fn on_liquid(&self, world: &World) -> bool {
+        self.tile_on(world)
             .is_some_and(|tile| world.floor(&tile.floor).unwrap().is_liquid)
     }
 }

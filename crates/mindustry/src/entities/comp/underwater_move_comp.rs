@@ -1,55 +1,46 @@
 // Source: core/src/mindustry/entities/comp/UnderwaterMoveComp.java
-//
-// This component has no constructor family in the 6.3a UnitTypes.java source.
-// Keep it independent from WaterMoveComp; the generated source may select it
-// for a custom entity even though the stock units do not.
-use crate::TeamId;
+// Source: core/src/mindustry/type/UnitType.java (drawBody)
+use super::unit_comp::Unit;
+use crate::{
+    TeamId,
+    arc::graphics::Color,
+    asyncs::physics_process::LAYER_UNDERWATER,
+    core::World,
+    graphics::{DrawList, Drawf},
+};
 
-/// The draw operation submitted by `UnderwaterMoveComp.draw`.
-///
-/// Java calls `Drawf.underwater(() -> type.draw(self()))`.  A draw plan keeps
-/// that delayed wrapper explicit without inventing a stock unit that owns this
-/// component.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UnderwaterDrawPlan {
-    pub type_name: String,
-    pub underwater_wrapper: bool,
-}
+/// UnderwaterMovec extends WaterMovec; no vanilla entity definition selects it.
+#[derive(Clone, Copy, Debug)]
+pub struct UnderwaterMoveComp;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UnderwaterMoveComp {
-    pub type_name: String,
+impl Unit {
+    pub fn underwater_move(&self) -> Option<UnderwaterMoveComp> {
+        self.water_move.as_ref()?.underwater
+    }
 }
 
 impl UnderwaterMoveComp {
-    /// PhysicsProcess.layerUnderwater in the Java source.
-    pub const LAYER_UNDERWATER: i32 = 3;
-
-    pub fn new(type_name: impl Into<String>) -> Self {
-        Self {
-            type_name: type_name.into(),
-        }
+    /// @Replace skips both the ordinary component drawing and the wake trails.
+    pub fn draw<R>(self, draw: &mut DrawList, draw_type: impl FnOnce(&mut DrawList) -> R) -> R {
+        Drawf::underwater(draw, draw_type)
     }
 
-    /// Mirrors `Drawf.underwater(() -> type.draw(self()))`.
-    pub fn draw(&self) -> UnderwaterDrawPlan {
-        UnderwaterDrawPlan {
-            type_name: self.type_name.clone(),
-            underwater_wrapper: true,
-        }
+    pub fn body_mix(self, unit: &Unit, world: &World) -> Color {
+        let mut color = world.resolve_block(&unit.floor_on(world)).map_color;
+        color.mul(0.9);
+        color.a = 1.0;
+        color
     }
 
-    pub const fn collision_layer(&self) -> i32 {
-        Self::LAYER_UNDERWATER
+    pub const fn collision_layer(self) -> i32 {
+        LAYER_UNDERWATER
     }
 
-    /// Java is explicitly `false && type.hittable(self())`.
-    pub const fn hittable(&self) -> bool {
+    pub const fn hittable(self) -> bool {
         false
     }
 
-    /// Java is explicitly `false && type.targetable(self(), targeter)`.
-    pub const fn targetable(&self, _targeter: TeamId) -> bool {
+    pub const fn targetable(self, _targeter: Option<TeamId>) -> bool {
         false
     }
 }

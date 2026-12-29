@@ -16,6 +16,7 @@ use crate::{
         draw::{RegionSource, TextureRegion},
         unit_icons::RgbaImage,
     },
+    input::input_handler::QueryEachable,
     world::{TILE_SIZE, draw::PlanContext},
 };
 use std::rc::Rc;
@@ -102,7 +103,7 @@ impl SchematicRenderer {
                     tile.y as i32,
                     tile.rotation as i32,
                     world.resolve_block(&tile.block),
-                    Some(Rc::new(tile.config.clone())),
+                    tile.config.clone(),
                 );
                 plan.anim_scale = 1.0;
                 plan.world_context = false;
@@ -124,11 +125,12 @@ impl SchematicRenderer {
         draw.push_transform(transform);
         let mut renderer = PlanRenderer::new(world, units, regions, options, texture_namespace);
         let plan_refs: Vec<_> = plans.iter().collect();
+        let query = QueryEachable::sequence(&plan_refs);
         for plan in &plans {
-            renderer.draw_plan_region(plan, &plan_refs, &mut draw);
+            renderer.draw_plan_region(plan, query, &mut draw);
         }
         for plan in &plans {
-            renderer.draw_plan_config_top(plan, &plan_refs, &mut draw);
+            renderer.draw_plan_config_top(plan, query, &mut draw);
         }
         draw.pop_transform();
         SchematicFrame {
@@ -207,7 +209,7 @@ impl<'a> PlanRenderer<'a> {
     pub fn draw_default_plan_region(
         world: &World,
         plan: &BuildPlan,
-        plans: &[&BuildPlan],
+        plans: QueryEachable<'_>,
         plan_team: Option<TeamId>,
         regions: &impl RegionSource,
         draw: &mut DrawList,
@@ -234,7 +236,7 @@ impl<'a> PlanRenderer<'a> {
     pub(crate) fn draw_plan_config(
         world: &World,
         plan: &BuildPlan,
-        plans: &[&BuildPlan],
+        plans: QueryEachable<'_>,
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) {
@@ -249,7 +251,7 @@ impl<'a> PlanRenderer<'a> {
     pub fn draw_plan_region(
         &mut self,
         plan: &BuildPlan,
-        plans: &[&BuildPlan],
+        plans: QueryEachable<'_>,
         draw: &mut DrawList,
     ) {
         use crate::world::blocks::{
@@ -318,7 +320,7 @@ impl<'a> PlanRenderer<'a> {
     pub fn draw_plan_config_top(
         &mut self,
         plan: &BuildPlan,
-        plans: &[&BuildPlan],
+        plans: QueryEachable<'_>,
         draw: &mut DrawList,
     ) {
         crate::world::blocks::distribution::runtime::LogisticsRuntime::draw_plan_config_top(
@@ -350,7 +352,7 @@ impl<'a> PlanRenderer<'a> {
     pub fn draw_plan(
         &mut self,
         plan: &BuildPlan,
-        plans: &[&BuildPlan],
+        plans: QueryEachable<'_>,
         valid: bool,
         alpha: f32,
         global_time: f32,
@@ -377,7 +379,7 @@ impl<'a> PlanRenderer<'a> {
     pub fn draw_other_player_plan(
         &mut self,
         plan: &BuildPlan,
-        plans: &[&BuildPlan],
+        plans: QueryEachable<'_>,
         alpha: f32,
         global_time: f32,
         draw: &mut DrawList,
@@ -414,15 +416,11 @@ impl<'a> PlanRenderer<'a> {
             plan.anim_scale = Mathf::lerp_delta(plan.anim_scale, 1.0, 0.2, time.delta);
         }
 
-        // Borrow the same plans in tree order for both drawing and neighbor
-        // lookups. Several block implementations exclude themselves by identity.
+        // Keep the owner's original indices; neighbor queries use their own
+        // windows, not the subset intersecting the camera.
         let plans: &[BuildPlan] = plans;
-        let mut all = Vec::new();
-        tree.intersect_candidates(tree.bounds, &mut |i| {
-            if plans[i].block.is_some() {
-                all.push(&plans[i]);
-            }
-        });
+        let indexed: Vec<_> = plans.iter().collect();
+        let all = QueryEachable::indexed(world, tree, &indexed);
         let mut overlapping = None;
         for i in visible {
             let plan = &plans[i];
@@ -432,7 +430,7 @@ impl<'a> PlanRenderer<'a> {
             }
             self.draw_other_player_plan(
                 plan,
-                &all,
+                all,
                 if hovered { 0.7 } else { 0.25 },
                 time.global_time,
                 draw,
@@ -486,6 +484,11 @@ impl<T> SchematicPreviewCache<T> {
     }
     pub fn drain(&mut self) -> impl Iterator<Item = T> + '_ {
         self.errored.clear();
+        self.drain_previews()
+    }
+    /// GPU invalidation does not retry previews that already failed or
+    /// reset the timing of the next mobile eviction.
+    pub fn drain_previews(&mut self) -> impl Iterator<Item = T> + '_ {
         self.entries.drain(..).map(|(_, value)| value)
     }
     /// The source loop tests the shrinking map's size on each iteration, rather

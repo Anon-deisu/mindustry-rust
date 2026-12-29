@@ -1,5 +1,6 @@
 // Source: core/src/mindustry/ui/dialogs/SchematicsDialog.java
 use super::{
+    base_dialog::BaseDialogLayout,
     network_widgets::DialogTooltips,
     schematic_preview::SchematicImage,
     schematic_tags::{SchematicIconTag, SchematicTagCommand, SchematicTags, TagAction},
@@ -118,6 +119,8 @@ struct SchematicPanes {
     top: f32,
     left: f32,
     label_pref: f32,
+    label_view: Bounds,
+    file_table: Bounds,
 }
 
 impl SchematicPanes {
@@ -132,9 +135,10 @@ impl SchematicPanes {
     fn layout_labels(&mut self, bounds: Bounds, width: f32) {
         self.labels.set_scrolling_disabled(false, true);
         self.left = self.labels.layout(bounds, [width, 0.0]).x;
+        self.label_view = bounds;
     }
     fn over_labels(&self, [x, y]: [f32; 2]) -> bool {
-        self.labels.area.contains(x, y) && self.labels.max_x() > 0.0
+        self.label_view.contains(x, y) && self.labels.max_x() > 0.0
     }
     fn press(&mut self, point: [f32; 2]) -> bool {
         if self.over_labels(point) {
@@ -188,6 +192,35 @@ struct Control {
     clipped: bool,
 }
 
+/// A non-growing Table.pane cell keeps the child's preferred dimensions until
+/// the available cell needs a scrollbar. The returned bounds locate the child.
+pub(super) fn fitted_pane(
+    scroll: &mut ScrollPane,
+    available: Bounds,
+    size: [f32; 2],
+    scroll_x: bool,
+) -> Bounds {
+    scroll.set_scrolling_disabled(!scroll_x, false);
+    scroll.layout(available, size);
+    let [width, height] = scroll.preferred_size(size);
+    let width = width.min(available.width);
+    let height = height.min(available.height);
+    let bounds = Bounds::new(
+        available.x + (available.width - width) / 2.0,
+        available.y + (available.height - height) / 2.0,
+        width,
+        height,
+    );
+    let widget = scroll.layout(bounds, size);
+    Bounds::new(
+        widget.x + (widget.width - size[0]) / 2.0,
+        widget.y + (widget.height - size[1]) / 2.0,
+        size[0],
+        size[1],
+    )
+}
+
+#[derive(Default)]
 pub(super) struct SchematicUi {
     pub width: f32,
     pub height: f32,
@@ -195,6 +228,12 @@ pub(super) struct SchematicUi {
     pub pointer: [f32; 2],
     pub button_padding: [f32; 4],
     pub button_min_width: f32,
+    scene: Bounds,
+    layout: BaseDialogLayout,
+    plain_layout: BaseDialogLayout,
+    library_layout: BaseDialogLayout,
+    zoom_size: f32,
+    edit_label: f32,
 }
 
 impl SchematicUi {
@@ -215,59 +254,103 @@ impl SchematicUi {
             bounds.height,
         )
     }
+    fn prepare(
+        &mut self,
+        scene: Bounds,
+        bundle: &Bundle,
+        metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+    ) {
+        let s = self.scale;
+        self.scene = scene;
+        self.button_padding = assets.drawable_padding("button").map(|v| v * s);
+        self.button_min_width = assets.region("button").width * s;
+        self.zoom_size = assets.glyph_min_size(icon_code("zoom").unwrap(), FontKind::Icon);
+        self.edit_label = ["@schematic.tags", "@name", "@editor.description"]
+            .into_iter()
+            .map(|key| metrics.width(bundle.resolve(key), FontKind::Default, s))
+            .fold(0.0, f32::max);
+        let [left, right, top, bottom] = assets.drawable_padding("window-empty").map(|v| v * s);
+        let inner = Bounds::new(
+            scene.x + left,
+            scene.y + bottom,
+            scene.width - left - right,
+            scene.height - top - bottom,
+        );
+        let line = metrics.line_height(FontKind::Default, s);
+        self.layout = BaseDialogLayout::new(inner, Some(line), s);
+        self.plain_layout = BaseDialogLayout::new(inner, None, s);
+        // makeButtonOverlay re-adds titleTable after Dialog.defaults().pad(3).
+        let overlay = Bounds::new(
+            inner.x + 3.0 * s,
+            inner.y,
+            inner.width - 6.0 * s,
+            inner.height - 3.0 * s,
+        );
+        self.library_layout = BaseDialogLayout::new(overlay, Some(line), s);
+    }
+    pub fn body(&self, plain: bool) -> Bounds {
+        let cont = if plain {
+            self.plain_layout.cont
+        } else {
+            self.layout.cont
+        };
+        let pad = 3.0 * self.scale;
+        Bounds::new(
+            cont.x + pad,
+            cont.y + pad,
+            cont.width - 2.0 * pad,
+            cont.height - 2.0 * pad,
+        )
+    }
     pub fn footer(&self, index: usize, count: usize) -> Bounds {
-        let width = (if self.height > self.width {
+        self.footer_padded(index, count, 3.0)
+    }
+    fn footer_padded(&self, index: usize, count: usize, pad: f32) -> Bounds {
+        let width = if count == 3 && self.height > self.width {
             150.0
         } else {
             210.0
-        } * self.scale)
-            .min((self.width - 16.0 * self.scale) / count as f32);
+        };
+        let stride = (width + 2.0 * pad) * self.scale;
+        let close = self.layout.close;
         Bounds::new(
-            (self.width - count as f32 * width) / 2.0 + index as f32 * width,
-            8.0 * self.scale,
-            width - 4.0 * self.scale,
-            64.0 * self.scale,
+            close.x
+                + close.width / 2.0
+                + (index as f32 - count as f32 / 2.0) * stride
+                + pad * self.scale,
+            close.y + (pad - 3.0) * self.scale,
+            width * self.scale,
+            close.height,
         )
     }
-    pub fn frame(&self, list: &mut DrawList, title: &str, styles: &Styles) {
-        styles
-            .get("defaultDialog")
-            .drawable("stageBackground")
-            .unwrap()
-            .draw(
-                list,
-                Bounds::new(0.0, 0.0, self.width, self.height),
-                self.scale,
-                1.0,
-            );
-        styles
-            .get("defaultDialog")
+    pub fn frame(
+        &self,
+        list: &mut DrawList,
+        title: &str,
+        styles: &Styles,
+        metrics: &impl TextMetrics,
+        overlay: bool,
+    ) {
+        let style = styles.get("defaultDialog");
+        style.drawable("stageBackground").unwrap().draw(
+            list,
+            Bounds::new(0.0, 0.0, self.width, self.height),
+            self.scale,
+            1.0,
+        );
+        style
             .drawable("background")
             .unwrap()
-            .draw(
-                list,
-                Bounds::new(0.0, 0.0, self.width, self.height),
-                self.scale,
-                1.0,
-            );
-        if title.is_empty() {
-            return;
+            .draw(list, self.scene, self.scale, 1.0);
+        if !title.is_empty() {
+            let layout = if overlay {
+                &self.library_layout
+            } else {
+                &self.layout
+            };
+            layout.draw_title(list, styles, title, metrics);
         }
-        list.color = Pal::ACCENT;
-        list.text(
-            title,
-            [self.width / 2.0, self.height - 30.0 * self.scale],
-            self.scale,
-            0.0,
-            align::CENTER,
-            FontKind::Default,
-        );
-        list.rect(
-            20.0 * self.scale,
-            self.height - 54.0 * self.scale,
-            self.width - 40.0 * self.scale,
-            3.0 * self.scale,
-        );
     }
     pub fn button(
         &self,
@@ -277,61 +360,88 @@ impl SchematicUi {
         icon: Option<&str>,
         enabled: bool,
         checked: bool,
+        pressed: bool,
+        flat: bool,
         styles: &Styles,
+        assets: &impl MenuAssetSource,
     ) {
         let over = bounds.contains(self.pointer[0], self.pointer[1]);
         if enabled {
             list.cursor_hit(bounds.rect(), crate::ui::fonts::Cursor::Hand);
         }
-        let style = styles.get(if checked { "togglet" } else { "defaultt" });
+        let style = styles.get(if flat {
+            "flatt"
+        } else if checked {
+            "togglet"
+        } else if label.is_empty() {
+            "defaulti"
+        } else {
+            "defaultt"
+        });
+        let state = if !enabled && style.drawable("disabled").is_some() {
+            "disabled"
+        } else if pressed && over {
+            "down"
+        } else if checked {
+            "checked"
+        } else if over {
+            "over"
+        } else {
+            "up"
+        };
         style
-            .drawable(if !enabled {
-                "disabled"
-            } else if checked {
-                "checked"
-            } else if over {
-                "over"
-            } else {
-                "up"
-            })
+            .drawable(state)
             .unwrap()
             .draw(list, bounds, self.scale, 1.0);
-        list.color = if enabled { WHITE } else { Color::GRAY };
+        let [left, right, top, bottom] = if flat {
+            [12.0 * self.scale, 0.0, 0.0, 0.0]
+        } else {
+            self.button_padding
+        };
+        let center_y = bounds.y + (bounds.height + bottom - top) / 2.0;
+        let mut x = bounds.x + left;
         if let Some(icon) = icon {
-            crate::ui::icon_draw::centered_font(
-                list,
-                icon_code(icon).unwrap(),
-                crate::ui::fonts::icon_font(icon),
-                [
-                    if label.is_empty() {
-                        bounds.x + bounds.width / 2.0
-                    } else {
-                        bounds.x + 26.0 * self.scale
-                    },
-                    bounds.y + bounds.height / 2.0,
-                ],
-            );
+            let code = icon_code(icon).unwrap();
+            let font = crate::ui::fonts::icon_font(icon);
+            let size = assets.glyph_min_size(code, font);
+            let center_x = if label.is_empty() {
+                bounds.x + (bounds.width + left - right) / 2.0
+            } else {
+                x + size / 2.0
+            };
+            list.color = WHITE;
+            crate::ui::icon_draw::centered_font(list, code, font, [center_x, center_y]);
+            x += size;
         }
         if !label.is_empty() {
-            list.push_clip(bounds.rect());
-            list.text(
-                label,
-                [
-                    bounds.x
-                        + bounds.width / 2.0
-                        + if icon.is_some() {
-                            14.0 * self.scale
-                        } else {
-                            0.0
-                        },
-                    bounds.y + bounds.height / 2.0,
-                ],
-                self.scale,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
-            );
-            list.pop_clip();
+            list.color = style
+                .color(if enabled {
+                    "fontColor"
+                } else {
+                    "disabledFontColor"
+                })
+                .unwrap();
+            let width = bounds.x + bounds.width - right - x;
+            let center = [x + width / 2.0, center_y];
+            if icon.is_some() {
+                list.text_wrapped(
+                    label,
+                    center,
+                    width,
+                    self.scale,
+                    align::CENTER,
+                    FontKind::Default,
+                );
+            } else {
+                list.text(
+                    label,
+                    center,
+                    self.scale,
+                    0.0,
+                    align::CENTER,
+                    FontKind::Default,
+                );
+            }
         }
     }
 }
@@ -362,12 +472,8 @@ impl Default for SchematicsDialog {
             mobile: false,
             tags: SchematicTags::default(),
             ui: SchematicUi {
-                width: 0.0,
-                height: 0.0,
                 scale: 1.0,
-                pointer: [0.0, 0.0],
-                button_padding: [0.0; 4],
-                button_min_width: 0.0,
+                ..Default::default()
             },
             screen: Screen::Library,
             history: Vec::new(),
@@ -400,9 +506,14 @@ impl SchematicsDialog {
     pub fn act(&mut self, delta: f32) {
         self.panes.vertical.act(delta);
         self.panes.labels.act(delta);
+        self.tags.act(delta);
     }
     pub fn scroll_horizontal(&mut self, amount: f32) {
-        if !self.tags.shown() && self.panes.over_labels(self.ui.pointer) {
+        if self.tags.shown() {
+            self.tags.scroll_horizontal(amount);
+        } else if matches!(self.screen, Screen::Import | Screen::Export(_)) {
+            self.panes.vertical.wheel(amount, 0.0);
+        } else if self.panes.over_labels(self.ui.pointer) {
             self.panes.labels.wheel(amount, 0.0);
         }
     }
@@ -491,7 +602,6 @@ impl SchematicsDialog {
         {
             self.search_field.set_text("", metrics);
             self.search.clear();
-            self.panes.vertical = ScrollPane::default();
         }
     }
     pub fn show_info(&mut self, index: usize) {
@@ -580,7 +690,7 @@ impl SchematicsDialog {
                 self.tags.command_succeeded(command);
             }
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            SchematicCommand::OpenWorkshop | SchematicCommand::Publish(_) => {
+            SchematicCommand::OpenWorkshop => {
                 drop(self.back());
             }
             _ => {}
@@ -593,10 +703,11 @@ impl SchematicsDialog {
             .enumerate()
             .filter_map(|(index, schematic)| {
                 let schematic = schematic.borrow();
+                let labels = schematic.labels();
                 (self
                     .selected_tags
                     .iter()
-                    .all(|tag| schematic.labels.contains(tag))
+                    .all(|tag| labels.contains(tag))
                     && (self.search.is_empty() || normalize(schematic.name()).contains(&search)))
                 .then_some(index)
             })
@@ -625,43 +736,47 @@ impl SchematicsDialog {
         ((self.ui.width / (230.0 * self.ui.scale)) as usize).max(1)
     }
     fn pane(&self) -> Bounds {
-        // makeButtonOverlay stacks the library footer in front of the pane.
-        let (top, bottom) = if matches!(self.screen, Screen::Library) {
-            (164.0, 0.0)
-        } else {
-            (66.0, 84.0)
-        };
-        Bounds::new(
-            16.0 * self.ui.scale,
-            bottom * self.ui.scale,
-            self.ui.width - 32.0 * self.ui.scale,
-            self.ui.height - (top + bottom) * self.ui.scale,
-        )
+        let mut pane = self.ui.body(false);
+        if matches!(self.screen, Screen::Library) {
+            let s = self.ui.scale;
+            pane.y = self.ui.layout.close.y;
+            pane.height = self.search_bounds().y - 55.0 * s - pane.y;
+        }
+        pane
     }
     fn search_bounds(&self) -> Bounds {
+        let body = self.ui.body(false);
+        let height = self.search_field.pref_height();
         Bounds::new(
-            52.0 * self.ui.scale,
-            self.ui.height - 110.0 * self.ui.scale,
-            self.ui.width - 72.0 * self.ui.scale,
-            48.0 * self.ui.scale,
+            body.x + self.ui.zoom_size,
+            body.y + body.height - 6.0 * self.ui.scale - height,
+            body.width - self.ui.zoom_size,
+            height,
         )
     }
     fn tag_bounds(&self, metrics: &impl TextMetrics, bundle: &Bundle) -> Bounds {
-        let label = metrics.width(
-            bundle.resolve("@schematic.tags"),
-            FontKind::Default,
-            self.ui.scale,
-        );
+        let s = self.ui.scale;
+        let body = self.ui.body(false);
+        let label =
+            metrics.width(bundle.resolve("@schematic.tags"), FontKind::Default, s) + 4.0 * s;
         Bounds::new(
-            24.0 * self.ui.scale + label,
-            self.ui.height - 158.0 * self.ui.scale,
-            self.ui.width - label - 96.0 * self.ui.scale,
-            42.0 * self.ui.scale,
+            body.x + label,
+            self.search_bounds().y - 49.0 * s,
+            body.width - label - 46.0 * s,
+            42.0 * s,
         )
     }
-    fn card(&self, position: usize) -> Bounds {
+    fn over_footer(&self) -> bool {
+        matches!(self.screen, Screen::Library)
+            && (0..2).any(|i| {
+                self.ui
+                    .footer(i, 2)
+                    .contains(self.ui.pointer[0], self.ui.pointer[1])
+            })
+    }
+    fn card(&self, position: usize, count: usize) -> Bounds {
         let s = self.ui.scale;
-        let cols = self.columns();
+        let cols = self.columns().min(count);
         let pane = self.panes.vertical.area;
         Bounds::new(
             pane.x
@@ -674,10 +789,12 @@ impl SchematicsDialog {
     }
     fn edit_field(&self, description: bool) -> Bounds {
         let s = self.ui.scale;
-        let width = (400.0 * s).min(self.ui.width - 150.0 * s);
+        let cont = self.ui.layout.cont;
+        let width = 400.0 * s;
+        let center = cont.y + cont.height / 2.0 + s;
         Bounds::new(
-            self.ui.width / 2.0 - width / 2.0 + 38.0 * s,
-            self.ui.height / 2.0 + if description { -130.0 * s } else { 20.0 * s },
+            cont.x + (cont.width - width + self.ui.edit_label + 9.0 * s) / 2.0,
+            center + if description { -124.5 * s } else { 21.5 * s },
             width,
             if description { 140.0 * s } else { 55.0 * s },
         )
@@ -689,7 +806,7 @@ impl SchematicsDialog {
             let width = (self.panes.label_pref + 42.0 * s).min(field.width);
             Bounds::new(
                 field.x + (field.width - width) / 2.0,
-                field.y + 65.0 * s,
+                field.y + 61.0 * s,
                 width,
                 42.0 * s,
             )
@@ -704,6 +821,46 @@ impl SchematicsDialog {
                 width - label,
                 42.0 * s,
             )
+        }
+    }
+    fn file_options(
+        &self,
+        catalog: &SchematicCatalog<'_>,
+        context: SchematicContext,
+    ) -> Vec<(Hit, &'static str, &'static str, bool)> {
+        match &self.screen {
+            Screen::Import => {
+                let mut buttons = vec![
+                    (
+                        Hit::ImportClipboard,
+                        "@load.clipboard",
+                        "copy",
+                        context.clipboard_available,
+                    ),
+                    (Hit::ImportFiles, "@import.file", "download", true),
+                ];
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                if context.workshop {
+                    buttons.push((Hit::OpenWorkshop, "@workshop.browse", "book", true));
+                }
+                buttons
+            }
+            Screen::Export(index) => {
+                let mut buttons = Vec::new();
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                if context.workshop && catalog.schematics[*index].borrow().steam_id().is_none() {
+                    buttons.push((Hit::Publish(*index), "@workshop.share", "book", true));
+                }
+                buttons.push((
+                    Hit::ExportClipboard(*index),
+                    "@copy.clipboard",
+                    "copy",
+                    true,
+                ));
+                buttons.push((Hit::ExportFile(*index), "@export.file", "export", true));
+                buttons
+            }
+            _ => unreachable!(),
         }
     }
     fn controls(
@@ -752,8 +909,8 @@ impl SchematicsDialog {
                 );
                 add(
                     Bounds::new(
-                        self.ui.width - 64.0 * s,
-                        self.ui.height - 158.0 * s,
+                        self.ui.body(false).x + self.ui.body(false).width - 44.0 * s,
+                        self.tag_bounds(metrics, bundle).y,
                         42.0 * s,
                         42.0 * s,
                     ),
@@ -781,12 +938,9 @@ impl SchematicsDialog {
                     );
                     x += width + 4.0 * s;
                 }
-                for (position, index) in self
-                    .visible_indices(catalog.schematics)
-                    .into_iter()
-                    .enumerate()
-                {
-                    let card = self.card(position);
+                let visible = self.visible_indices(catalog.schematics);
+                for (position, index) in visible.iter().copied().enumerate() {
+                    let card = self.card(position, visible.len());
                     let remove = (Hit::Delete(index), "trash", "@save.delete");
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     let remove = if context.workshop
@@ -856,7 +1010,7 @@ impl SchematicsDialog {
             }
             Screen::Edit { name, .. } => {
                 add(
-                    self.ui.footer(0, 2),
+                    self.ui.footer_padded(0, 2, 4.0),
                     Hit::Accept,
                     bundle.resolve("@ok").into(),
                     Some("ok"),
@@ -866,7 +1020,7 @@ impl SchematicsDialog {
                     false,
                 );
                 add(
-                    self.ui.footer(1, 2),
+                    self.ui.footer_padded(1, 2, 4.0),
                     Hit::Back,
                     bundle.resolve("@cancel").into(),
                     Some("cancel"),
@@ -887,48 +1041,14 @@ impl SchematicsDialog {
                     false,
                     false,
                 );
-                let buttons: Vec<(Hit, &str, &str, bool)> = match &self.screen {
-                    Screen::Import => {
-                        let mut buttons = vec![
-                            (
-                                Hit::ImportClipboard,
-                                "@load.clipboard",
-                                "copy",
-                                context.clipboard_available,
-                            ),
-                            (Hit::ImportFiles, "@import.file", "download", true),
-                        ];
-                        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                        if context.workshop {
-                            buttons.push((Hit::OpenWorkshop, "@workshop.browse", "book", true));
-                        }
-                        buttons
-                    }
-                    Screen::Export(index) => {
-                        let mut buttons = Vec::new();
-                        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                        if context.workshop
-                            && catalog.schematics[*index].borrow().steam_id().is_none()
-                        {
-                            buttons.push((Hit::Publish(*index), "@workshop.share", "book", true));
-                        }
-                        buttons.push((
-                            Hit::ExportClipboard(*index),
-                            "@copy.clipboard",
-                            "copy",
-                            true,
-                        ));
-                        buttons.push((Hit::ExportFile(*index), "@export.file", "export", true));
-                        buttons
-                    }
-                    _ => unreachable!(),
-                };
-                let height = buttons.len() as f32 * 60.0 * s;
+                let [left, _, top, _] = self.ui.button_padding;
+                let table = self.panes.file_table;
+                let buttons = self.file_options(catalog, context);
                 for (row, (hit, label, icon, enabled)) in buttons.into_iter().enumerate() {
                     add(
                         Bounds::new(
-                            self.ui.width / 2.0 - 140.0 * s,
-                            self.ui.height / 2.0 + height / 2.0 - (row + 1) as f32 * 60.0 * s,
+                            table.x + left,
+                            table.y + table.height - top - (row + 1) as f32 * 60.0 * s,
                             280.0 * s,
                             60.0 * s,
                         ),
@@ -938,7 +1058,7 @@ impl SchematicsDialog {
                         String::new(),
                         enabled,
                         false,
-                        false,
+                        true,
                     );
                 }
             }
@@ -947,10 +1067,12 @@ impl SchematicsDialog {
             let pane = self.label_bounds(metrics, bundle);
             let schematic = catalog.schematics[*index].borrow();
             let mut x = self.panes.left + 3.0 * s;
-            for tag in &schematic.labels {
+            let area = self.panes.labels.area;
+            let y = area.y + (area.height - 42.0 * s) / 2.0;
+            for tag in schematic.labels().iter() {
                 let width = self.ui.tag_width(tag, metrics, true);
                 add(
-                    Bounds::new(x, pane.y, width, 42.0 * s),
+                    Bounds::new(x, y, width, 42.0 * s),
                     Hit::RemoveLabel(*index, tag.clone()),
                     tag.clone(),
                     Some("cancelSmall"),
@@ -983,8 +1105,7 @@ impl SchematicsDialog {
         match &control.hit {
             Hit::Filter(_) => self.tag_bounds(metrics, bundle),
             Hit::RemoveLabel(..) => {
-                let mut pane = self.label_bounds(metrics, bundle);
-                pane.width -= 42.0 * self.ui.scale;
+                let mut pane = self.panes.labels.area;
                 if matches!(self.screen, Screen::Info(_)) {
                     pane = intersection(pane, self.panes.vertical.area);
                 }
@@ -1072,7 +1193,6 @@ impl SchematicsDialog {
                 let response = input(&mut self.search_field, search_bounds);
                 if response.changed {
                     self.search = self.search_field.text().map_err(io::Error::other)?;
-                    self.panes.vertical = ScrollPane::default();
                 }
                 for command in response.commands {
                     match command {
@@ -1123,10 +1243,7 @@ impl SchematicsDialog {
             self.ui.pointer = [*x, *y];
         }
         if self.tags.shown() {
-            let command = match self
-                .tags
-                .input(event, catalog, &self.ui, metrics, bundle, menus)
-            {
+            let command = match self.tags.input(event, catalog, &self.ui, menus) {
                 Some(TagAction::Command(command)) => Some(SchematicCommand::Tags(command)),
                 Some(TagAction::SetLabel { index, tag }) => Some(SchematicCommand::SetLabel {
                     index,
@@ -1135,7 +1252,6 @@ impl SchematicsDialog {
                 }),
                 Some(TagAction::Filter(tag)) => {
                     self.selected_tags = vec![tag];
-                    self.panes.vertical = ScrollPane::default();
                     None
                 }
                 None => None,
@@ -1171,7 +1287,10 @@ impl SchematicsDialog {
             UiInput::KeyEscape => self.back(),
             UiInput::Scroll { amount } => {
                 let [x, y] = self.ui.pointer;
-                if self.pane().contains(x, y) && !self.panes.over_labels([x, y]) {
+                if self.pane().contains(x, y)
+                    && !self.panes.over_labels([x, y])
+                    && !self.over_footer()
+                {
                     self.panes.vertical.wheel(0.0, amount);
                 }
                 None
@@ -1215,7 +1334,6 @@ impl SchematicsDialog {
                         } else {
                             self.selected_tags.push(tag);
                         }
-                        self.panes.vertical = ScrollPane::default();
                         None
                     }
                     Some(Hit::Select(index)) if !context.menu => {
@@ -1288,6 +1406,7 @@ impl SchematicsDialog {
     pub fn draw(
         &mut self,
         list: &mut DrawList,
+        scene: Bounds,
         catalog: &SchematicCatalog<'_>,
         context: SchematicContext,
         details: &SchematicDetails<'_>,
@@ -1303,8 +1422,8 @@ impl SchematicsDialog {
         {
             // buildTags sorts the actual Seq, so later save/export observes the same order.
             catalog.schematics[index]
-                .borrow_mut()
-                .labels
+                .borrow()
+                .labels_mut()
                 .sort_by_key(|tag| catalog.tags.iter().position(|candidate| candidate == tag));
             self.panes.labels = ScrollPane::default();
             self.rebuild_labels = false;
@@ -1320,14 +1439,19 @@ impl SchematicsDialog {
             Screen::Export(_) => bundle.resolve("@editor.export").into(),
             Screen::Edit { .. } => bundle.resolve("@schematic.edit").into(),
         };
-        self.ui.frame(list, &title, styles);
+        self.ui.prepare(scene, bundle, metrics, assets);
+        self.ui.frame(
+            list,
+            &title,
+            styles,
+            metrics,
+            matches!(self.screen, Screen::Library),
+        );
         let s = self.ui.scale;
-        self.ui.button_padding = assets.drawable_padding("button").map(|v| v * s);
-        self.ui.button_min_width = assets.region("button").width * s;
         if let Screen::Info(index) | Screen::Edit { index, .. } = self.screen {
             self.panes.label_pref = catalog.schematics[index]
                 .borrow()
-                .labels
+                .labels()
                 .iter()
                 .map(|tag| self.ui.tag_width(tag, metrics, true) + 6.0 * s)
                 .sum();
@@ -1335,28 +1459,38 @@ impl SchematicsDialog {
         self.panes
             .vertical
             .set_style(styles.get("defaultPane"), assets, s);
-        self.panes
-            .labels
-            .set_style(styles.get("noBarPane"), assets, s);
+        let label_style = styles.get(if matches!(self.screen, Screen::Library) {
+            "noBarPane"
+        } else {
+            "defaultPane"
+        });
+        self.panes.labels.set_style(label_style, assets, s);
         match &self.screen {
             Screen::Library => {
-                list.color = WHITE;
-                crate::ui::icon_draw::centered(
-                    list,
-                    icon_code("zoom").unwrap(),
-                    [32.0 * s, self.ui.height - 86.0 * s],
-                );
-                let search = self.search_bounds();
                 self.search_field.style =
                     TextFieldStyle::from_style(styles.get("defaultField"), assets, s);
                 self.search_field.message_text = Some(bundle.resolve("@schematic.search").into());
                 self.search_field.scale = s;
+                self.search_field.prepare(metrics);
+                let search = self.search_bounds();
+                list.color = WHITE;
+                crate::ui::icon_draw::centered(
+                    list,
+                    icon_code("zoom").unwrap(),
+                    [
+                        search.x - self.ui.zoom_size / 2.0,
+                        search.y + search.height / 2.0,
+                    ],
+                );
                 self.search_field.set_bounds(search, metrics);
                 self.search_field.draw(list, metrics, 1.0);
                 list.color = WHITE;
                 list.text(
                     bundle.resolve("@schematic.tags"),
-                    [20.0 * s, self.ui.height - 137.0 * s],
+                    [
+                        self.ui.body(false).x,
+                        self.tag_bounds(metrics, bundle).y + 21.0 * s,
+                    ],
                     s,
                     0.0,
                     align::LEFT,
@@ -1374,14 +1508,17 @@ impl SchematicsDialog {
                     .layout_labels(self.tag_bounds(metrics, bundle), width);
                 list.push_clip(self.panes.vertical.area.rect());
                 for (position, index) in visible.iter().copied().enumerate() {
-                    let card = self.card(position);
+                    let card = self.card(position, visible.len());
                     if card.y > self.pane().y + self.pane().height
                         || card.y + card.height < self.pane().y
                     {
                         continue;
                     }
                     let [x, y] = self.ui.pointer;
-                    let hovered = card.contains(x, y) && self.panes.vertical.area.contains(x, y);
+                    let hovered = card.contains(x, y)
+                        && self.panes.vertical.area.contains(x, y)
+                        && !self.over_footer()
+                        && !self.tags.shown();
                     list.cursor_hit(card.rect(), crate::ui::fonts::Cursor::Hand);
                     if hovered {
                         styles
@@ -1403,11 +1540,12 @@ impl SchematicsDialog {
                         hovered,
                         render_preview,
                     );
+                    let title_height = metrics.line_height(FontKind::Outline, s) + 2.0 * s;
                     let title = Bounds::new(
                         card.x + 4.0 * s,
-                        card.y + 172.0 * s,
+                        card.y + 196.0 * s - title_height,
                         card.width - 8.0 * s,
-                        24.0 * s,
+                        title_height,
                     );
                     styles.drawables["black3"].draw(list, title, s, 1.0);
                     list.color = WHITE;
@@ -1427,19 +1565,14 @@ impl SchematicsDialog {
                     );
                 }
                 if visible.is_empty() {
-                    list.color = Color::LIGHT_GRAY;
+                    let filtered =
+                        !normalize(&self.search).is_empty() || !self.selected_tags.is_empty();
+                    list.color = if filtered { WHITE } else { Color::LIGHT_GRAY };
                     list.text(
-                        bundle.resolve(
-                            if !normalize(&self.search).is_empty() || !self.selected_tags.is_empty()
-                            {
-                                "@none.found"
-                            } else {
-                                "@none"
-                            },
-                        ),
+                        bundle.resolve(if filtered { "@none.found" } else { "@none" }),
                         [
-                            self.ui.width / 2.0,
-                            self.pane().y + self.pane().height - 30.0 * s,
+                            self.panes.vertical.area.x + self.panes.vertical.area.width / 2.0,
+                            self.panes.top - metrics.line_height(FontKind::Default, s) / 2.0,
                         ],
                         s,
                         0.0,
@@ -1480,10 +1613,13 @@ impl SchematicsDialog {
                     list.color = WHITE;
                     list.text(
                         bundle.resolve(key),
-                        [bounds.x - 8.0 * s, bounds.y + bounds.height / 2.0],
+                        [
+                            bounds.x - 9.0 * s - self.ui.edit_label / 2.0,
+                            bounds.y + bounds.height / 2.0,
+                        ],
                         s,
                         0.0,
-                        align::RIGHT,
+                        align::CENTER,
                         FontKind::Default,
                     );
                     field.style = TextFieldStyle::from_style(styles.get(style), assets, s);
@@ -1495,14 +1631,37 @@ impl SchematicsDialog {
                 list.color = WHITE;
                 list.text(
                     bundle.resolve("@schematic.tags"),
-                    [bounds.x - 8.0 * s, bounds.y + 86.0 * s],
+                    [
+                        bounds.x - 9.0 * s - self.ui.edit_label / 2.0,
+                        bounds.y + 82.0 * s,
+                    ],
                     s,
                     0.0,
-                    align::RIGHT,
+                    align::CENTER,
                     FontKind::Default,
                 );
             }
-            _ => {}
+            Screen::Import | Screen::Export(_) => {
+                let count = self.file_options(catalog, context).len();
+                let [left, right, top, bottom] = self.ui.button_padding;
+                let size = [
+                    300.0 * s + left + right,
+                    (count as f32 * 60.0 + 20.0) * s + top + bottom,
+                ];
+                let body = self.ui.body(false);
+                let widget = fitted_pane(&mut self.panes.vertical, body, size, true);
+                let table = Bounds::new(
+                    widget.x + 10.0 * s,
+                    widget.y + 10.0 * s,
+                    widget.width - 20.0 * s,
+                    widget.height - 20.0 * s,
+                );
+                self.panes.file_table = table;
+                list.push_clip(self.panes.vertical.area.rect());
+                list.color = WHITE;
+                list.nine_patch("button", table.rect(), s);
+                list.pop_clip();
+            }
         }
         if matches!(self.screen, Screen::Info(_) | Screen::Edit { .. }) {
             let mut bounds = self.label_bounds(metrics, bundle);
@@ -1511,10 +1670,11 @@ impl SchematicsDialog {
         }
         let controls = self.controls(catalog, context, metrics, bundle);
         self.tooltip_targets.clear();
+        let over_footer = self.over_footer();
         for (id, control) in controls
             .iter()
             .enumerate()
-            .filter(|(_, item)| !item.tooltip.is_empty())
+            .filter(|(_, item)| !item.tooltip.is_empty() && !over_footer)
         {
             let bounds = if control.clipped {
                 intersection(control.bounds, self.control_clip(control, metrics, bundle))
@@ -1540,9 +1700,10 @@ impl SchematicsDialog {
             if matches!(self.screen, Screen::Library) && control.clipped && control.icon.is_some() {
                 let state = if self.pressed.as_ref() == Some(&control.hit) {
                     "imageDownColor"
-                } else if control
-                    .bounds
-                    .contains(self.ui.pointer[0], self.ui.pointer[1])
+                } else if !self.over_footer()
+                    && control
+                        .bounds
+                        .contains(self.ui.pointer[0], self.ui.pointer[1])
                 {
                     "imageOverColor"
                 } else {
@@ -1598,7 +1759,10 @@ impl SchematicsDialog {
                     control.icon,
                     control.enabled,
                     control.checked,
+                    self.pressed.as_ref() == Some(&control.hit),
+                    control.clipped && matches!(self.screen, Screen::Import | Screen::Export(_)),
                     styles,
+                    assets,
                 );
             }
             if control.clipped {
@@ -1608,6 +1772,13 @@ impl SchematicsDialog {
         self.panes
             .vertical
             .draw_bars(list, styles.get("defaultPane"), s, WHITE);
+        if matches!(self.screen, Screen::Info(_)) {
+            list.push_clip(self.panes.vertical.area.rect());
+        }
+        self.panes.labels.draw_bars(list, label_style, s, WHITE);
+        if matches!(self.screen, Screen::Info(_)) {
+            list.pop_clip();
+        }
         if self.tags.shown() {
             list.z += 1.0;
             self.tags.draw(
@@ -1617,6 +1788,7 @@ impl SchematicsDialog {
                 metrics,
                 bundle,
                 styles,
+                assets,
                 &mut self.tooltip_targets,
             );
         }

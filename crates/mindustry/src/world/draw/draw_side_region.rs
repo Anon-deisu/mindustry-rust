@@ -34,7 +34,7 @@ impl DrawBehavior for DrawSideRegion {
             c.rotation as f32 * 90.0,
         );
     }
-    fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
+    fn icons(&self, b: &Block, r: &dyn RegionSource, _: &TextureRegion) -> Vec<TextureRegion> {
         vec![r.region(&format!("{}-top1", b.name))]
     }
 }

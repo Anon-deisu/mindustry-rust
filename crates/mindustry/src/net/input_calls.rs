@@ -203,7 +203,7 @@ pub fn read_input_call(
         } else {
             match connection {
                 Some(connection) => frame.services.net.connections.get(&connection).unwrap()
-                    .player.map(|id| frame.players.player(id).reference.clone()),
+                    .player_handle.clone(),
                 None => super::rpc::read_player_handle(input, world)?,
             }
         };
@@ -1108,12 +1108,10 @@ pub(super) fn allow_action(
     action: &PlayerAction<'_>,
     game_time: f32,
 ) -> io::Result<bool> {
-    let local = action
-        .player
-        .is_none_or(|player| frame.players.player(player).local);
+    let actor = action.player.map(|player| frame.players.player(player));
     frame.services.net_server.admins.allow_player_action(
         frame.services.net,
-        local,
+        actor,
         action,
         game_time,
         frame.services.settings,
@@ -1201,14 +1199,11 @@ fn tile_config_body_detached(
             || !allow_action(frame, &action, world.time)?
         {
             let player = player.unwrap();
-            let connection = frame
-                .services
-                .net
-                .connections
-                .values()
-                .find(|connection| connection.player == Some(player))
-                .map(|connection| connection.id);
-            if let Some(connection) = connection {
+            let actor = frame.players.resolve_handle(player_ref.unwrap());
+            let local = actor.local;
+            if let Some(connection) = actor.con.clone()
+                && frame.services.net.connections.contains_session(&connection)
+            {
                 let value =
                     crate::world::building_configuration::configuration_for_reference_detached(
                         world,
@@ -1229,9 +1224,9 @@ fn tile_config_body_detached(
                     true,
                     detached_unit.as_deref(),
                 )?;
-                frame.services.net.send_rpc_to(connection, &undo)?;
+                frame.services.net.send_rpc_to(connection.id(), &undo)?;
             }
-            if !frame.players.player(player).local {
+            if !local {
                 return Err(ValidateException::io(
                     player,
                     "Player cannot configure a tile.",

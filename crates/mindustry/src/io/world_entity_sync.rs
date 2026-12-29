@@ -114,12 +114,11 @@ pub fn read_world_entity_sync(
             entity.set_id(id);
             read_fire(&mut entity, &world.tiles, &mut input, now_millis)?;
             if !already_removed || entity.tile.is_some() {
-                let reference = entity.identity.clone();
-                world.fires.store_unadded(entity);
+                let reference = world.fires.store_unadded(entity);
                 Fires::register_ref(world, &reference);
                 fire_position(world.fires.resolve_mut(&reference)).snap_sync(now_millis);
                 if !already_removed {
-                    Fires::add_existing(world, id);
+                    Fires::add_existing_ref(world, &reference);
                 }
             }
         }

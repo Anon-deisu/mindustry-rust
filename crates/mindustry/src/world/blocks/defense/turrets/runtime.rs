@@ -159,6 +159,12 @@ pub fn run_payload_turret_shot(
     result
 }
 impl TurretRuntime {
+    pub(crate) fn stop_sound_loop(&mut self, block: u64, object: u64) {
+        if self.blocks.contains_key(&block) {
+            self.events.push(TurretEvent::StopLoop { object });
+        }
+    }
+
     pub fn standalone(&self, block: &ContentRef) -> Option<Ref<'_, super::BaseTurret>> {
         let key = block.object_id();
         if let Some(config) = self.base_blocks.get(&key) {
@@ -1930,34 +1936,35 @@ impl TurretBuild {
                 .unit
                 .ammo = ammo;
         }
-        if definition.borrow().loop_sound != "none" {
-            self.events.push(TurretEvent::Loop {
-                building: building.id,
-                name: definition.borrow().loop_sound.clone(),
+        if let Some(source) = &self.sound_loop {
+            let (playing, volume_scl) = match &self.special {
+                TurretSpecialState::Continuous(state) => {
+                    (state.should_active_sound(), state.active_sound_volume())
+                }
+                TurretSpecialState::ContinuousLiquid(state) => (
+                    state.should_active_sound(self.was_shooting, building),
+                    state.continuous.active_sound_volume(),
+                ),
+                TurretSpecialState::Laser(state) => {
+                    (state.should_active_sound(), state.active_sound_volume())
+                }
+                _ if matches!(&*definition.borrow(), TurretDefinition::Liquid(_)) => {
+                    (self.was_shooting && building.enabled, self.shoot_warmup)
+                }
+                _ => (
+                    self.shoot_warmup > 0.01 && definition.borrow().loop_sound != "none",
+                    self.shoot_warmup,
+                ),
+            };
+            // A callback later in this update may destroy the turret. Publish
+            // this update before that callback's immediate stop, in call order.
+            context.world.defense.turrets.events.push(TurretEvent::Loop {
+                object: building.object_id,
+                source: source.clone(),
                 x: building.x,
                 y: building.y,
-                playing: if matches!(
-                    &*definition.borrow(),
-                    TurretDefinition::Liquid(_) | TurretDefinition::ContinuousLiquid(_)
-                ) {
-                    self.was_shooting && building.enabled
-                } else {
-                    match &self.special {
-                        TurretSpecialState::Continuous(state) => state.should_active_sound(),
-                        TurretSpecialState::Laser(state) => state.should_active_sound(),
-                        _ => self.shoot_warmup > 0.01,
-                    }
-                },
-                volume: if matches!(
-                    &self.special,
-                    TurretSpecialState::Continuous(_)
-                        | TurretSpecialState::ContinuousLiquid(_)
-                        | TurretSpecialState::Laser(_)
-                ) {
-                    definition.borrow().loop_sound_volume
-                } else {
-                    self.shoot_warmup * definition.borrow().loop_sound_volume
-                },
+                playing,
+                volume_scl,
             });
         }
         let mut warmup_target = if (self.is_shooting

@@ -32,7 +32,7 @@ pub(crate) fn scan_logic(graph: &mut Graph, owner: Node, state: &LogicState) {
                     scan_variable(graph, owner, variable);
                 }
             }
-            // pending_load stores TypeIO wire values, not resolved object handles.
+            // pending_load has mapped content but only boxes for buildings and units.
         }
         LogicState::Memory(memory) => {
             for value in &memory.memory {

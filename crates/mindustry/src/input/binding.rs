@@ -410,7 +410,39 @@ impl Key {
             )
         })
     }
+    // Source: Arc/backends/backend-sdl3/src/arc/backend/sdl/SdlInput.java (getKeyName)
+    // Source: Arc/backends/backend-sdl3/src/arc/backend/sdl/SdlScanmap.java
+    // SDL uses the first matching physical scancode, not the typed character.
+    // Shared keypad keys therefore keep the main keyboard's names.
     pub fn display_name(self) -> &'static str {
+        if cfg!(any(target_os = "android", target_os = "ios")) {
+            return self.value();
+        }
+        match self {
+            Self::Enter => "Return",
+            Self::Backspace => "Backspace",
+            Self::CapsLock => "CapsLock",
+            Self::PrintScreen => "PrintScreen",
+            Self::ScrollLock => "ScrollLock",
+            Self::PageUp => "PageUp",
+            Self::PageDown => "PageDown",
+            Self::Asterisk => "Keypad *",
+            Self::Plus => "Keypad +",
+            Self::Colon => "Keypad :",
+            Self::At => "Keypad @",
+            Self::ControlLeft => "Left Ctrl",
+            Self::ControlRight => "Right Ctrl",
+            Self::ShiftLeft => "Left Shift",
+            Self::ShiftRight => "Right Shift",
+            Self::AltLeft => "Left Alt",
+            Self::AltRight => "Right Alt",
+            Self::Sym => "Left GUI",
+            _ => self.value(),
+        }
+    }
+
+    /// KeyCode.value is the enum literal, independent of the display backend.
+    pub fn value(self) -> &'static str {
         match self {
             Self::ControllerA => "A",
             Self::ControllerB => "B",
@@ -1363,7 +1395,7 @@ impl KeyBindings {
 }
 impl Default for KeyBindings {
     fn default() -> Self {
-        Self::new(false)
+        Self::new(cfg!(target_os = "android"))
     }
 }
 

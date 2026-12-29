@@ -294,11 +294,7 @@ pub fn apply_metadata(
         if !client.network_client && team != DERELICT {
             client.player.set_team(team, client.world, client.units);
         }
-        let groups: Option<Vec<Option<Vec<i32>>>> = serde_json::from_value(parse_json(
-            tags.get("controlGroups").map_or("null", String::as_str),
-        )?)
-        .map_err(invalid)?;
-        if let Some(groups) = groups {
+        if let Some(groups) = read_control_groups(tags.get("controlGroups").map_or("null", String::as_str))? {
             if groups.len() == client.control_groups.len() {
                 *client.control_groups = groups;
             }
@@ -322,6 +318,33 @@ pub fn apply_metadata(
         ),
     };
     Ok(pending)
+}
+/// Arc Json.readValue(IntSeq[].class) preserves null slots and feeds each
+/// IntSeq child through JsonValue.asInt, including object-form sequences.
+fn read_control_groups(text: &str) -> io::Result<Option<Vec<Option<Vec<i32>>>>> {
+    use super::json_reader::Jval;
+    let groups = match json_reader::parse_document(&text.replace("io.anuke.", "")).map_err(invalid)? {
+        Jval::Null => return Ok(None),
+        Jval::Array(groups) => groups,
+        _ => return Err(invalid("controlGroups must be an array")),
+    };
+    let integer = |child: Jval| {
+        super::json_value::as_int(&child.into_serde(), "controlGroups").map_err(invalid)
+    };
+    let mut result = Vec::with_capacity(groups.len());
+    for group in groups {
+        result.push(match group {
+            Jval::Null => None,
+            Jval::Array(children) => Some(
+                children.into_iter().map(integer).collect::<io::Result<_>>()?
+            ),
+            Jval::Object(children) => Some(
+                children.into_iter().map(|(_, value)| integer(value)).collect::<io::Result<_>>()?
+            ),
+            _ => return Err(invalid("cannot convert control group to IntSeq")),
+        });
+    }
+    Ok(Some(result))
 }
 fn parse_json(text: &str) -> io::Result<serde_json::Value> {
     json_reader::parse(&text.replace("io.anuke.", "")).map_err(invalid)

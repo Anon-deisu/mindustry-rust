@@ -54,6 +54,43 @@ impl MessageConfigDialog {
     pub fn focused_text_field_id(&self) -> Option<u64> {
         (self.shown && self.area.focused()).then(|| self.area.instance_id())
     }
+    fn contents<'a>(reference: &BuildingRef, world: &'a World, units: &'a UnitWorld) -> &'a [u16] {
+        let LogicState::Message(state) = super::building_view::logic_state(world, units, reference)
+        else {
+            unreachable!()
+        };
+        &state.message
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub fn mobile_input(
+        reference: &BuildingRef,
+        world: &World,
+        units: &UnitWorld,
+    ) -> Result<crate::arc::input::TextInput, std::string::FromUtf16Error> {
+        let build = world.resolve_building_ref(units, reference, None);
+        let definition = world.processors.definitions[&build.block.object_id()].borrow();
+        let LogicDefinition::Message(message) = &*definition else {
+            unreachable!()
+        };
+        Ok(crate::arc::input::TextInput {
+            text: String::from_utf16(Self::contents(reference, world, units))?,
+            multiline: true,
+            max_length: message.max_text_length as i32,
+            ..Default::default()
+        })
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub fn mobile_result(
+        reference: &BuildingRef,
+        world: &World,
+        units: &UnitWorld,
+        text: String,
+    ) -> Option<Vec<u16>> {
+        // The accepted callback compares with the current contents of the
+        // original building, including edits by other players during the prompt.
+        let text: Vec<_> = text.encode_utf16().collect();
+        (text != Self::contents(reference, world, units)).then_some(text)
+    }
     pub fn show(
         &mut self,
         reference: BuildingRef,
@@ -63,15 +100,9 @@ impl MessageConfigDialog {
     ) {
         let build = world.resolve_building_ref(units, &reference, None);
         let definition = world.processors.definitions[&build.block.object_id()].clone();
-        let LogicState::Message(state) =
-            super::building_view::logic_state(world, units, &reference)
-        else {
-            unreachable!()
-        };
         let mut area = TextArea::default();
         area.scale = self.scale;
-        let initial: Vec<_> = state
-            .message
+        let initial: Vec<_> = Self::contents(&reference, world, units)
             .iter()
             .map(|&character| if character == 13 { 10 } else { character })
             .collect();
@@ -145,11 +176,7 @@ impl MessageConfigDialog {
     }
     fn accept(&mut self, world: &World, units: &UnitWorld) -> Vec<UiAction> {
         let reference = self.target_ref.as_ref().unwrap();
-        let LogicState::Message(state) = super::building_view::logic_state(world, units, reference)
-        else {
-            unreachable!()
-        };
-        if self.area.text_utf16() == state.message.as_slice() {
+        if self.area.text_utf16() == Self::contents(reference, world, units) {
             self.hide();
             return Vec::new();
         }

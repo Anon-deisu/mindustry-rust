@@ -104,6 +104,7 @@ pub struct EntityWriter<'a> {
 pub struct EntityReader<'a, 'frame, 'services> {
     pub world: &'a mut World,
     pub units: &'a mut UnitWorld,
+    pub weathers: &'a [crate::type_::Weather],
     pub frame: &'a mut UnitFrameContext<'frame, 'services>,
     pub registry: &'a ContentRegistry,
     pub header: &'a ContentHeader,
@@ -117,10 +118,11 @@ pub(crate) fn with_entity_reader<T>(
     read: impl FnOnce(&mut EntityReader<'_, '_, '_>) -> io::Result<T>,
 ) -> io::Result<T> {
     let time = logic.time.time;
-    logic.with_frame(services, |world, units, _, frame| {
+    logic.with_weather_frame(services, |world, units, _, weather, frame| {
         read(&mut EntityReader {
             world,
             units,
+            weathers: &weather.definitions,
             frame,
             registry,
             header,
@@ -313,7 +315,8 @@ impl EntityWriter<'_> {
                 Field::MineTile => out.write_i32(unit.mine_tile.unwrap_or(-1))?,
                 Field::Mounts => {
                     out.write_u8(unit.mounts.len() as u8)?;
-                    for mount in &unit.mounts {
+                    for handle in &unit.mounts {
+                        let mount = handle.borrow();
                         out.write_u8(u8::from(mount.shoot) | u8::from(mount.rotate) << 1)?;
                         out.write_f32(mount.aim_x)?;
                         out.write_f32(mount.aim_y)?;
@@ -720,7 +723,8 @@ impl EntityReader<'_, '_, '_> {
                             let flags = input.read_u8()?;
                             let x = input.read_f32()?;
                             let y = input.read_f32()?;
-                            if let Some(mount) = unit.mounts.get_mut(i as usize) {
+                            if let Some(handle) = unit.mounts.get(i as usize) {
+                                let mut mount = handle.borrow_mut();
                                 mount.aim_x = x;
                                 mount.aim_y = y;
                                 mount.shoot = flags & 1 != 0;
@@ -745,12 +749,15 @@ impl EntityReader<'_, '_, '_> {
                     }
                 }
                 Field::Plans => {
+                    let content = type_io::ObjectContent::new(
+                        self.world, self.registry, self.weathers, self.frame.services,
+                    );
                     let plans = match stream {
                         UnitRead::Save => type_io::read_plans_queue(
-                            input, self.world, self.units, self.header, self.registry,
+                            input, self.world, self.units, self.header, &content,
                         )?,
                         UnitRead::Sync { .. } => type_io::read_plans_queue_net(
-                            input, self.world, self.units, self.registry,
+                            input, self.world, self.units, &content,
                         )?,
                     };
                     if !local {

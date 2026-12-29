@@ -246,8 +246,9 @@ impl CoreBlock {
         if !frame.services.net.client() {
             let mut detached =
                 units.create_detached(spawn_type.id, team, &frame.state.rules, world)?;
-            for mount in &mut detached.unit.mounts {
-                mount.reload = spawn_type.weapons[mount.weapon_index].reload;
+            for handle in &detached.unit.mounts {
+                let mut mount = handle.borrow_mut();
+                mount.reload = mount.weapon(units).reload;
             }
             detached.unit.x = x;
             detached.unit.y = y;

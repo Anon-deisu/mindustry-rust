@@ -107,20 +107,26 @@ pub fn draw_entities(
                             unit_laser_opacity: settings.get_int("unitlaseropacity") as f32 / 100.0,
                             animate_shields,
                         };
-                        let result = crate::native_payload_draw::draw_unit_body(
+                        UnitRenderer::draw_components(
                             unit,
                             &definition,
-                            context,
-                            game,
-                            renderer,
-                            random,
-                            settings,
-                            bundle,
-                            screen_size,
+                            &context,
                             draw,
-                        );
-                        UnitRenderer::draw_components(unit, &definition, &context, draw);
-                        result
+                            |unit, draw| {
+                                crate::native_payload_draw::draw_unit_body(
+                                    unit,
+                                    &definition,
+                                    context,
+                                    game,
+                                    renderer,
+                                    random,
+                                    settings,
+                                    bundle,
+                                    screen_size,
+                                    draw,
+                                )
+                            },
+                        )
                     },
                 );
                 let result = result.and_then(|()| {

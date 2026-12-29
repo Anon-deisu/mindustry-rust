@@ -9,11 +9,13 @@ use crate::{
     core::{World, runtime_context::UnitFrameContext},
     entities::{
         BulletSpawn, CombatWorld, UnitCombatAccess,
-        bullet::{BulletDefinition, BulletType},
+        bullet::{BulletData, BulletDefinition, BulletType},
         comp::unit_comp::Unit,
         pattern::{Pattern, Shot},
         predict::Predict,
-        units::weapon_mount::{WeaponEvent, WeaponMount, WeaponTarget, WeaponTargetRef},
+        units::weapon_mount::{
+            WeaponEvent, WeaponMount, WeaponMountRef, WeaponSoundLoop, WeaponTarget, WeaponTargetRef,
+        },
     },
     type_::{
         UnitType,
@@ -60,7 +62,7 @@ pub enum WeaponBehavior {
 #[derive(Clone)]
 pub struct WeaponShotTask {
     pub unit: crate::entities::unit_ref::UnitRef,
-    pub mount_index: usize,
+    pub mount: WeaponMountRef,
     pub barrel: i32,
     pub shot: Shot,
 }
@@ -71,39 +73,30 @@ pub fn run_weapon_shot(
     task: WeaponShotTask,
     frame: &mut UnitFrameContext<'_, '_>,
 ) -> std::io::Result<()> {
-    let Some(id) = units
-        .units
-        .iter()
-        .find_map(|(&id, unit)| (unit.unit_ref() == task.unit).then_some(id))
-    else {
-        return Ok(());
+    let previous = {
+        let mut mount = task.mount.borrow_mut();
+        std::mem::replace(&mut mount.barrel_counter, task.barrel)
     };
-    let mut unit = units.units.remove(&id).unwrap();
-    if !unit.added {
-        units.units.insert(id, unit);
-        return Ok(());
+    if units.resolve_ref(world, &task.unit, None).added {
+        let (mut unit, occupied) = units.take_group_unit(&task.unit);
+        let (source, index) = {
+            let mount = task.mount.borrow();
+            (units.unit_type_ref(mount.source_type), mount.weapon_index)
+        };
+        let result = source.weapons[index].fire_bullet(
+            &mut unit,
+            &task.mount,
+            world,
+            combat,
+            frame,
+            &task.shot,
+            &mut UnitCombatAccess::new(units),
+        );
+        units.restore_updated_unit(unit, occupied);
+        result?;
     }
-    let definition = units.unit_types[&unit.type_id].clone();
-    let mut mounts = std::mem::take(&mut unit.mounts);
-    let mount = &mut mounts[task.mount_index];
-    let previous = mount.barrel_counter;
-    mount.barrel_counter = task.barrel;
-    let result = definition.weapons[task.mount_index].fire_bullet(
-        &mut unit,
-        mount,
-        &definition,
-        world,
-        combat,
-        frame,
-        &task.shot,
-        &mut UnitCombatAccess::new(units),
-    );
-    if result.is_ok() {
-        mount.barrel_counter = previous;
-    }
-    unit.mounts = mounts;
-    units.units.insert(id, unit);
-    result
+    task.mount.borrow_mut().barrel_counter = previous;
+    Ok(())
 }
 #[derive(Clone)]
 pub struct Weapon {
@@ -408,38 +401,20 @@ impl Weapon {
     pub fn update(
         &self,
         unit: &mut Unit,
-        index: usize,
-        unit_type: &UnitType,
+        handle: &WeaponMountRef,
         world: &mut World,
         combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
         units: &mut UnitCombatAccess<'_>,
     ) -> std::io::Result<()> {
-        let mut mounts = std::mem::take(&mut unit.mounts);
-        let count = mounts.len();
-        let (before, remaining) = mounts.split_at_mut(index);
-        let (mount, after) = remaining.split_first_mut().unwrap();
-        let other = if self.other_side >= 0
-            && (self.other_side as usize) < count
-            && self.other_side as usize != index
-        {
-            let other = self.other_side as usize;
-            Some(if other < index {
-                &mut before[other]
-            } else {
-                &mut after[other - index - 1]
-            })
-        } else {
-            None
-        };
         if let WeaponBehavior::Mine(config) = &self.behavior {
             config.before_update(
                 self,
                 unit,
-                mount,
+                &mut handle.borrow_mut(),
                 world,
-                unit_type,
+                units.unit_type(unit.type_id),
                 &frame.state.rules,
                 frame.state.rules.editor,
             );
@@ -448,46 +423,36 @@ impl Weapon {
             config.before_update(
                 self,
                 unit,
-                mount,
+                &mut handle.borrow_mut(),
                 world,
-                unit_type,
+                units.unit_type(unit.type_id),
                 &frame.state.rules,
                 frame.state.rules.editor,
             );
         }
-        let result = self.update_mount(
-            unit, mount, other, count, unit_type, world, combat, frame, delta, units,
-        );
-        if let Err(error) = result {
-            unit.mounts = mounts;
-            return Err(error);
+        self.update_mount(unit, handle, world, combat, frame, delta, units)?;
+        if let WeaponBehavior::RepairBeam(config) = &self.behavior {
+            config.after_update(self, unit, handle, world, combat, units, delta, frame)?;
         }
-        let result = if let WeaponBehavior::RepairBeam(config) = &self.behavior {
-            config.after_update(self, unit, mount, world, combat, units, delta, frame)
-        } else {
-            Ok(())
-        };
-        unit.mounts = mounts;
-        result
+        Ok(())
     }
 
     fn update_mount(
         &self,
         unit: &mut Unit,
-        mount: &mut WeaponMount,
-        mut other: Option<&mut WeaponMount>,
-        mount_count: usize,
-        unit_type: &UnitType,
+        handle: &WeaponMountRef,
         world: &mut World,
         combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         delta: f32,
         units: &mut UnitCombatAccess<'_>,
     ) -> std::io::Result<()> {
+        let mut guard = handle.borrow_mut();
+        let mount = &mut *guard;
         let bullet = &combat.bullet_types[self.bullet as usize].clone();
         let can = unit.can_shoot();
         let last_reload = mount.reload;
-        mount.reload = (mount.reload - delta * unit.reload_multiplier).max(0.0);
+        mount.reload = Mathf::max_zero(mount.reload - delta * unit.reload_multiplier);
         mount.recoil = Mathf::approach_delta(
             mount.recoil,
             0.0,
@@ -565,7 +530,14 @@ impl Weapon {
                     WeaponBehavior::PointDefenseBullet(config) => {
                         config.find_target(unit, mount_x, mount_y, bullet.range, combat)
                     }
-                    _ => self.find_target(unit, unit_type, &targeting, mount_x, mount_y, bullet),
+                    _ => self.find_target(
+                        unit,
+                        units.unit_type(unit.type_id),
+                        &targeting,
+                        mount_x,
+                        mount_y,
+                        bullet,
+                    ),
                 };
                 mount.retarget = if mount.target.is_none() {
                     self.target_interval
@@ -658,9 +630,12 @@ impl Weapon {
         if self.always_shooting {
             mount.shoot = true;
         }
-        if self.continuous && mount.bullet.is_some() {
-            let active = combat.captured_bullet_mut(mount.bullet.as_ref().unwrap());
-            if active.added && active.time < active.lifetime && active.type_id == self.bullet {
+        let mut apply_shoot_status = false;
+        if self.continuous && let Some(reference) = &mount.bullet {
+            let active = combat.captured_bullet_mut(reference);
+            if !active.added || active.time >= active.lifetime || active.type_id != self.bullet {
+                mount.bullet = None;
+            } else {
                 active.set_rotation(weapon_rotation + 90.0);
                 active.x = bullet_x;
                 active.y = bullet_y;
@@ -670,19 +645,23 @@ impl Weapon {
                 offset.trns(active.rotation() + 180.0, bullet.recoil * delta);
                 unit.vel.add(offset);
                 if self.shoot_sound != "none" && !frame.services.headless {
-                    mount.sound_started = true;
-                    mount.events.push(WeaponEvent::SoundLoop {
-                        name: self.shoot_sound.clone(),
-                        unit: unit.id,
-                        mount: mount.weapon_index,
+                    let sound = mount.sound.get_or_insert_with(|| {
+                        std::rc::Rc::new(WeaponSoundLoop {
+                            name: self.shoot_sound.clone(),
+                            voice: Default::default(),
+                        })
+                    });
+                    units.weapon_events.push(WeaponEvent::SoundLoop {
+                        sound: sound.clone(),
                         x: bullet_x,
                         y: bullet_y,
                         playing: true,
-                        volume: 1.0,
                     });
                 }
-                let shoot_length =
-                    Mathf::dst(bullet_x, bullet_y, mount.aim_x, mount.aim_y).min(bullet.range);
+                let shoot_length = Mathf::min(
+                    Mathf::dst(bullet_x, bullet_y, mount.aim_x, mount.aim_y),
+                    bullet.range,
+                );
                 let current_length = Mathf::dst(bullet_x, bullet_y, active.aim_x, active.aim_y);
                 mount.last_length = Mathf::approach_delta(
                     current_length,
@@ -698,48 +677,51 @@ impl Weapon {
                 if self.always_continuous && mount.shoot {
                     active.time = active.lifetime * bullet.optimal_life_fract * mount.warmup;
                     active.keep_alive = true;
-                    units.apply_status_ref(
-                        world,
-                        combat,
-                        frame,
-                        &unit.unit_ref(),
-                        self.shoot_status,
-                        self.shoot_status_duration,
-                        Some(unit),
-                    )?;
+                    apply_shoot_status = true;
                 }
-            } else {
-                mount.bullet = None;
             }
         } else {
             mount.heat =
-                (mount.heat - delta * unit.reload_multiplier / self.cooldown_time).max(0.0);
-            if mount.sound_started {
-                mount.events.push(WeaponEvent::SoundLoop {
-                    name: self.shoot_sound.clone(),
-                    unit: unit.id,
-                    mount: mount.weapon_index,
+                Mathf::max_zero(mount.heat - delta * unit.reload_multiplier / self.cooldown_time);
+            if let Some(sound) = &mount.sound {
+                units.weapon_events.push(WeaponEvent::SoundLoop {
+                    sound: sound.clone(),
                     x: bullet_x,
                     y: bullet_y,
                     playing: false,
-                    volume: 1.0,
                 });
             }
         }
+        // Status reactions may synchronously destroy the owner and fire its weapons.
+        drop(guard);
+        if apply_shoot_status {
+            units.apply_status_ref(
+                world,
+                combat,
+                frame,
+                &unit.unit_ref(),
+                self.shoot_status,
+                self.shoot_status_duration,
+                Some(unit),
+            )?;
+        }
+        let mut guard = handle.borrow_mut();
+        let mount = &mut *guard;
         let was_flipped = mount.side;
         if self.other_side >= 0
             && self.alternate
             && mount.side == self.flip_sprite
-            && (self.other_side as usize) < mount_count
+            && (self.other_side as usize) < unit.mounts.len()
             && mount.reload <= self.reload / 2.0
             && last_reload > self.reload / 2.0
         {
-            if let Some(other) = other.as_deref_mut() {
+            let other = &unit.mounts[self.other_side as usize];
+            // When both references are identical Java toggles the same flag twice.
+            if !std::rc::Rc::ptr_eq(other, handle) {
+                let mut other = other.borrow_mut();
                 other.side = !other.side;
-            } else if self.other_side as usize == mount.weapon_index {
                 mount.side = !mount.side;
             }
-            mount.side = !mount.side;
         }
         if !frame.services.headless
             && self.active_sound != "none"
@@ -747,9 +729,10 @@ impl Weapon {
             && can
             && mount.warmup >= self.min_warmup
         {
-            mount.events.push(WeaponEvent::ActiveSound {
+            units.weapon_events.push(WeaponEvent::ActiveSound {
                 name: self.active_sound.clone(),
-                unit: unit.id,
+                x: unit.x,
+                y: unit.y,
                 volume: self.active_sound_volume,
             });
         }
@@ -777,10 +760,10 @@ impl Weapon {
                     self.shoot_cone,
                 ))
         {
+            drop(guard);
             self.shoot_mount(
                 unit,
-                mount,
-                unit_type,
+                handle,
                 world,
                 combat,
                 frame,
@@ -789,7 +772,7 @@ impl Weapon {
                 shoot_angle,
                 units,
             )?;
-            mount.reload = self.reload;
+            handle.borrow_mut().reload = self.reload;
         }
         Ok(())
     }
@@ -797,8 +780,7 @@ impl Weapon {
     fn shoot_mount(
         &self,
         unit: &mut Unit,
-        mount: &mut WeaponMount,
-        unit_type: &UnitType,
+        handle: &WeaponMountRef,
         world: &mut World,
         combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
@@ -811,7 +793,7 @@ impl Weapon {
             WeaponBehavior::RepairBeam(_) => return Ok(()),
             WeaponBehavior::PointDefense(config) => {
                 config.shoot(
-                    self, unit, mount, world, combat, frame, shoot_x, shoot_y, rotation, units,
+                    self, unit, handle, world, combat, frame, shoot_x, shoot_y, rotation, units,
                 )?;
                 return Ok(());
             }
@@ -828,11 +810,11 @@ impl Weapon {
         )?;
         let bullet = &combat.bullet_types[self.bullet as usize];
         if self.shoot.base().first_shot_delay > 0.0 {
-            mount.charging = true;
+            handle.borrow_mut().charging = true;
             // Sound.at evaluates its random pitch even when the server has no audio backend.
             let pitch = world.rng.random(self.sound_pitch_min, self.sound_pitch_max);
             if !frame.services.headless {
-                mount.events.push(WeaponEvent::Sound {
+                units.weapon_events.push(WeaponEvent::Sound {
                     name: self.charge_sound.clone(),
                     x: shoot_x,
                     y: shoot_y,
@@ -862,21 +844,24 @@ impl Weapon {
         }
         // Pattern callbacks and BulletType.create share one RNG stream, including immediate nested shots.
         let mut random = world.rng.clone();
-        let barrel = std::cell::Cell::new(mount.barrel_counter);
+        let barrel = handle.borrow().barrel_counter;
         let result = self.shoot.try_shoot(
-            mount.barrel_counter,
+            barrel,
             &mut random,
             &mut |shot, random| {
-                mount.total_shots = mount.total_shots.wrapping_add(1);
-                mount.barrel_counter = barrel.get();
+                let barrel = {
+                    let mut mount = handle.borrow_mut();
+                    mount.total_shots = mount.total_shots.wrapping_add(1);
+                    mount.barrel_counter
+                };
                 if shot.delay > 0.0 {
                     world.timers.schedule(
                         shot.delay,
                         crate::entities::simulation_timers::SimulationTask::Weapon(
                             WeaponShotTask {
                                 unit: unit.unit_ref(),
-                                mount_index: mount.weapon_index,
-                                barrel: barrel.get(),
+                                mount: handle.clone(),
+                                barrel,
                                 shot,
                             },
                         ),
@@ -884,15 +869,17 @@ impl Weapon {
                     Ok(())
                 } else {
                     std::mem::swap(&mut world.rng, random);
-                    let result = self
-                        .fire_bullet(unit, mount, unit_type, world, combat, frame, &shot, units);
+                    let result =
+                        self.fire_bullet(unit, handle, world, combat, frame, &shot, units);
                     std::mem::swap(&mut world.rng, random);
                     result
                 }
             },
-            Some(&mut || barrel.set(barrel.get().wrapping_add(1))),
+            Some(&mut || {
+                let mut mount = handle.borrow_mut();
+                mount.barrel_counter = mount.barrel_counter.wrapping_add(1);
+            }),
         );
-        mount.barrel_counter = barrel.get();
         world.rng = random;
         result
     }
@@ -900,8 +887,7 @@ impl Weapon {
     fn fire_bullet(
         &self,
         unit: &mut Unit,
-        mount: &mut WeaponMount,
-        unit_type: &UnitType,
+        handle: &WeaponMountRef,
         world: &mut World,
         combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
@@ -911,6 +897,8 @@ impl Weapon {
         if !unit.added {
             return Ok(());
         }
+        let mut guard = handle.borrow_mut();
+        let mount = &mut *guard;
         mount.charging = false;
         let bullet = combat.bullet_types[self.bullet as usize].clone();
         let x_spread = world.rng.range(self.x_rand);
@@ -942,8 +930,7 @@ impl Weapon {
             (1.0 - self.life_rnd) + world.rng.random_max(self.life_rnd) + self.extra_life;
         let life_scale = if bullet.scale_life {
             base_life
-                * (Mathf::dst(bullet_x, bullet_y, mount.aim_x, mount.aim_y) / bullet.range)
-                    .clamp(0.0, 1.0)
+                * Mathf::clamp(Mathf::dst(bullet_x, bullet_y, mount.aim_x, mount.aim_y) / bullet.range)
         } else {
             base_life
         };
@@ -960,29 +947,35 @@ impl Weapon {
             // BulletType.create uses the targeted building's tile, not the predicted aim point.
             spawn.aim_building = Some(reference.clone());
         }
-        mount.bullet = combat.create_with_owner(world, spawn, units, unit, frame)?;
+        // BulletType.create can call UnitComp.destroy before the assignment.
+        drop(guard);
+        let created = combat.create_with_owner(world, spawn, units, unit, frame)?;
+        let mut guard = handle.borrow_mut();
+        let mount = &mut *guard;
+        mount.bullet = created;
         if self.continuous {
-            if let Some(handle) = &mount.bullet {
-                let active = combat.captured_bullet_mut(handle);
-                let x = mount_x + Angles::trnsx_xy(weapon_rotation, self.shoot_x, self.shoot_y);
-                let y = mount_y + Angles::trnsy_xy(weapon_rotation, self.shoot_x, self.shoot_y);
-                let angle = self.bullet_rotation(unit.x, unit.y, unit.rotation, mount, x, y);
-                let mut aim = Vec2::ZERO;
-                aim.trns(angle, self.shoot_y + mount.last_length).add_xy(x, y);
-                active.aim_x = aim.x;
-                active.aim_y = aim.y;
-            }
+            let active = combat.captured_bullet_mut(mount.bullet.as_ref().unwrap());
+            let weapon_rotation = unit.rotation - 90.0
+                + if self.rotate { mount.rotation } else { self.base_rotation };
+            let mount_x = unit.x + Angles::trnsx_xy(unit.rotation - 90.0, self.x, self.y);
+            let mount_y = unit.y + Angles::trnsy_xy(unit.rotation - 90.0, self.x, self.y);
+            let x = mount_x + Angles::trnsx_xy(weapon_rotation, self.shoot_x, self.shoot_y);
+            let y = mount_y + Angles::trnsy_xy(weapon_rotation, self.shoot_x, self.shoot_y);
+            let angle = self.bullet_rotation(unit.x, unit.y, unit.rotation, mount, x, y);
+            let mut aim = Vec2::ZERO;
+            aim.trns(angle, self.shoot_y + mount.last_length).add_xy(x, y);
+            active.aim_x = aim.x;
+            active.aim_y = aim.y;
         }
         if let WeaponBehavior::PointDefenseBullet(_) = &self.behavior {
             if let Some(WeaponTargetRef::Bullet(target)) = &mount.target {
-                combat
-                    .captured_bullet_mut(mount.bullet.as_ref().unwrap())
-                    .data_bullet = Some(target.clone());
+                let bullet = combat.captured_bullet_mut(mount.bullet.as_ref().unwrap());
+                bullet.data = Some(BulletData::Bullet(target.clone()));
             }
         }
         let pitch = world.rng.random(self.sound_pitch_min, self.sound_pitch_max);
         if !frame.services.headless {
-            mount.events.push(WeaponEvent::Sound {
+            units.weapon_events.push(WeaponEvent::Sound {
                 name: if self.continuous {
                     self.initial_shoot_sound.clone()
                 } else {
@@ -1043,7 +1036,7 @@ impl Weapon {
         impulse.trns(shoot_angle + 180.0, recoil);
         unit.vel.add(impulse);
         if !frame.services.headless {
-            mount.events.push(WeaponEvent::Shake {
+            units.weapon_events.push(WeaponEvent::Shake {
                 intensity: self.shake,
                 duration: self.shake,
                 x: bullet_x,

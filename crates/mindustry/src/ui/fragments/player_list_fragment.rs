@@ -2,7 +2,7 @@
 use crate::{
     EntityId, TeamId,
     arc::util::strings::strip_colors,
-    entities::comp::player_comp::Player,
+    entities::{comp::player_comp::Player, entity_pool::EntityHandle},
     game::{GameState, Team},
     graphics::draw::{DrawList, FontKind, align},
     net::{Net, packets::AdminAction},
@@ -28,14 +28,19 @@ pub enum PlayerListCommand {
         player: EntityId,
         admin: bool,
     },
+    RequestVoteKick {
+        player: EntityHandle,
+        name: String,
+    },
     VoteKick {
-        player: EntityId,
+        player: EntityHandle,
         reason: String,
     },
 }
 /// A render snapshot of a canonical Player. No mutable player/network state is held here.
 struct PlayerRow {
     id: EntityId,
+    reference: EntityHandle,
     name: String,
     colored_name: String,
     team: TeamId,
@@ -53,10 +58,6 @@ enum Popup {
         key: &'static str,
     },
     Teams(EntityId),
-    VoteKick {
-        player: EntityId,
-        reason: String,
-    },
 }
 pub struct PlayerListFragment {
     pub shown: bool,
@@ -64,6 +65,7 @@ pub struct PlayerListFragment {
     pub error: Option<String>,
     frame: DialogFrame,
     players: Vec<PlayerRow>,
+    pressed_player: Option<EntityHandle>,
     search: String,
     scroll: f32,
     focused: bool,
@@ -83,6 +85,7 @@ impl Default for PlayerListFragment {
             error: None,
             frame: DialogFrame::default(),
             players: Vec::new(),
+            pressed_player: None,
             search: String::new(),
             scroll: 0.0,
             focused: false,
@@ -119,6 +122,7 @@ impl PlayerListFragment {
                 let (alive, icon) = presentation(player);
                 PlayerRow {
                     id: player.id,
+                    reference: player.reference.clone(),
                     name: player.name.clone().unwrap(),
                     colored_name: player.colored_name(),
                     team: player.team,
@@ -126,12 +130,7 @@ impl PlayerListFragment {
                     local: player.local,
                     alive,
                     icon,
-                    connected: player.local
-                        || !net.server()
-                        || net
-                            .connections
-                            .values()
-                            .any(|connection| connection.player == Some(player.id)),
+                    connected: player.local || !net.server() || player.con.is_some(),
                 }
             })
             .collect();
@@ -144,7 +143,7 @@ impl PlayerListFragment {
         }
         let selected = match &self.popup {
             Some(Popup::Menu(id) | Popup::Teams(id)) => Some(*id),
-            Some(Popup::Confirm { player, .. } | Popup::VoteKick { player, .. }) => Some(*player),
+            Some(Popup::Confirm { player, .. }) => Some(*player),
             None => None,
         };
         if selected.is_some_and(|id| !self.players.iter().any(|player| player.id == id)) {
@@ -164,6 +163,7 @@ impl PlayerListFragment {
             self.focused = false;
             self.scroll = 0.0;
             self.frame.pressed = None;
+            self.pressed_player = None;
             self.popup = None;
         } else {
             self.show();
@@ -282,9 +282,9 @@ impl PlayerListFragment {
         if let Some(popup) = &self.popup {
             return match popup {
                 Popup::Menu(id) => self.menu_buttons(self.player(*id)),
-                Popup::Confirm { .. } | Popup::VoteKick { .. } => vec![
+                Popup::Confirm { .. } => vec![
                     (20, self.frame.footer(0, 2), true),
-                    (21, self.frame.footer(1, 2), Self::can_confirm(popup)),
+                    (21, self.frame.footer(1, 2), true),
                 ],
                 Popup::Teams(_) => {
                     let p = self.frame.center(180.0, 180.0);
@@ -331,13 +331,6 @@ impl PlayerListFragment {
             ));
         }
         buttons
-    }
-    fn can_confirm(popup: &Popup) -> bool {
-        match popup {
-            Popup::Confirm { .. } => true,
-            Popup::VoteKick { reason, .. } => !reason.is_empty(),
-            _ => false,
-        }
     }
     fn activate(&mut self, id: usize) -> Vec<PlayerListCommand> {
         match id {
@@ -399,9 +392,6 @@ impl PlayerListFragment {
             20 => self.popup = None,
             21 => match self.popup.take().unwrap() {
                 Popup::Confirm { command, .. } => return vec![command],
-                Popup::VoteKick { player, reason } => {
-                    return vec![PlayerListCommand::VoteKick { player, reason }];
-                }
                 _ => unreachable!(),
             },
             30..=99 => {
@@ -419,14 +409,13 @@ impl PlayerListFragment {
                 if id % 2 == 0 {
                     return vec![PlayerListCommand::Spectate(player.id)];
                 }
-                self.popup = Some(if self.can_manage(player) {
-                    Popup::Menu(player.id)
-                } else {
-                    Popup::VoteKick {
-                        player: player.id,
-                        reason: String::new(),
-                    }
-                });
+                if !self.can_manage(player) {
+                    return vec![PlayerListCommand::RequestVoteKick {
+                        player: player.reference.clone(),
+                        name: player.name.clone(),
+                    }];
+                }
+                self.popup = Some(Popup::Menu(player.id));
             }
             _ => unreachable!(),
         }
@@ -435,14 +424,25 @@ impl PlayerListFragment {
     pub fn input(&mut self, event: UiInput, _bundle: &Bundle) -> Vec<PlayerListCommand> {
         match event {
             UiInput::PointerMoved { x, y } => self.frame.pointer = [x, y],
-            UiInput::PointerDown => self.frame.pressed = self.frame.hits(self.buttons()),
+            UiInput::PointerDown => {
+                self.frame.pressed = self.frame.hits(self.buttons());
+                self.pressed_player = self.frame.pressed.filter(|&id| id >= 100)
+                    .map(|id| self.visible()[(id - 100) / 2].reference.clone());
+            }
             UiInput::PointerUp => {
                 let pressed = self.frame.pressed.take();
+                let player = self.pressed_player.take();
                 if let Some(id) = self
                     .frame
                     .hits(self.buttons())
                     .filter(|id| Some(*id) == pressed)
                 {
+                    // Rebuilding the list can replace a row while a button is held.
+                    if let Some(player) = player
+                        && player != self.visible()[(id - 100) / 2].reference
+                    {
+                        return Vec::new();
+                    }
                     return self.activate(id);
                 }
             }
@@ -452,25 +452,17 @@ impl PlayerListFragment {
                 }
             }
             UiInput::KeyEnter | UiInput::KeyShiftEnter
-                if self.popup.as_ref().is_some_and(Self::can_confirm) =>
+                if matches!(self.popup, Some(Popup::Confirm { .. })) =>
             {
                 return self.activate(21);
             }
-            UiInput::Text(text) => {
-                if let Some(Popup::VoteKick { reason, .. }) = &mut self.popup {
-                    append_text(reason, &text, 32);
-                } else if self.popup.is_none() && self.focused {
-                    append_text(&mut self.search, &text, 40);
-                    self.scroll = 0.0;
-                }
+            UiInput::Text(text) if self.popup.is_none() && self.focused => {
+                append_text(&mut self.search, &text, 40);
+                self.scroll = 0.0;
             }
-            UiInput::KeyBackspace => {
-                if let Some(Popup::VoteKick { reason, .. }) = &mut self.popup {
-                    reason.pop();
-                } else if self.popup.is_none() && self.focused {
-                    self.search.pop();
-                    self.scroll = 0.0;
-                }
+            UiInput::KeyBackspace if self.popup.is_none() && self.focused => {
+                self.search.pop();
+                self.scroll = 0.0;
             }
             UiInput::Scroll { amount } if self.popup.is_none() => {
                 // Arc's scroll event is the negative of the native wheel axis.
@@ -553,17 +545,6 @@ impl PlayerListFragment {
                     self.frame.center(if self.mobile { 400.0 } else { 500.0 }, 100.0),
                 );
             }
-            Popup::VoteKick { player, reason } => {
-                self.frame.background(list, bundle, styles, "@votekick.reason");
-                let b = self.frame.center(400.0, 50.0);
-                self.frame.label(
-                    list,
-                    bundle,
-                    &bundle.format("votekick.reason.message", &[&self.player(*player).name]),
-                    Bounds::new(b.x, b.y + b.height + 20.0 * s, b.width, 80.0 * s),
-                );
-                self.frame.field(list, b, reason, true, true);
-            }
             Popup::Teams(id) => {
                 let player = self.player(*id);
                 let title = format!("{}: {}", bundle.resolve("@player.team"), player.name);
@@ -589,7 +570,7 @@ impl PlayerListFragment {
                 }
             }
         }
-        if matches!(popup, Popup::Confirm { .. } | Popup::VoteKick { .. }) {
+        if matches!(popup, Popup::Confirm { .. }) {
             for (id, b, enabled) in self.buttons() {
                 self.frame.button(
                         list,

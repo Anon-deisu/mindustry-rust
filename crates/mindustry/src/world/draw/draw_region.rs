@@ -108,7 +108,7 @@ impl DrawBehavior for DrawRegion {
             sprite(d, &region, c.x + self.x, c.y + self.y, rotation);
         }
     }
-    fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
+    fn icons(&self, b: &Block, r: &dyn RegionSource, _: &TextureRegion) -> Vec<TextureRegion> {
         vec![r.region(&self.region_name(b))]
     }
 }

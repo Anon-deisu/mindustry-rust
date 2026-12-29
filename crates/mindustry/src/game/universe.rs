@@ -10,7 +10,7 @@ use crate::{
     ctype::{ContentRef, ContentType},
     type_::{ItemSeq, Planet, Sector, SectorId, SectorPreset},
 };
-use std::{cell::RefCell, collections::HashMap, io, rc::Rc};
+use std::{cell::RefCell, io, rc::Rc};
 
 pub type SchematicHandle = Rc<RefCell<Schematic>>;
 
@@ -136,7 +136,7 @@ impl Universe {
     ) {
         let schematic = Schematic::new(
             vec![Stile::new(core, 0, 0, crate::io::type_io::Object::Null, 0)],
-            HashMap::new(),
+            Default::default(),
             core_size,
             core_size,
         );

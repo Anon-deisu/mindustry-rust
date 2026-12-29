@@ -5,12 +5,12 @@ use super::{
 };
 use crate::arc::math::Mathf;
 use crate::ctype::ContentRef;
-use crate::entities::unit_ref::UnitRef;
-use crate::{ContentId, EntityId, TeamId};
+use crate::entities::{entity_pool::EntityHandle, unit_ref::UnitRef};
+use crate::{ContentId, TeamId};
 use crate::{entities::UnitWorld, world::BuildingRef};
 use std::collections::{HashMap, VecDeque};
 use std::{
-    cell::{Ref, RefCell, RefMut},
+    cell::{Cell, Ref, RefCell, RefMut},
     rc::Rc,
 };
 
@@ -20,57 +20,53 @@ pub type TeamBuildingIndices = [TeamBuildingIndexRef; 256];
 
 #[derive(Debug, Default)]
 pub struct TeamBuildingIndex {
-    pub buildings: Vec<EntityId>,
-    pub building_types: HashMap<ContentRef, Vec<EntityId>>,
+    pub buildings: Vec<BuildingRef>,
+    pub building_types: HashMap<ContentRef, Vec<BuildingRef>>,
     pub unit_cap: i32,
-    indices: HashMap<EntityId, (usize, usize)>,
 }
 impl TeamBuildingIndex {
     pub fn clear(&mut self) {
         self.buildings.clear();
         self.building_types.clear();
         self.unit_cap = 0;
-        self.indices.clear();
     }
 
     /// BlockIndexer.process: append to both unordered sequences and cache their indices.
-    pub fn process(&mut self, id: EntityId, block: &ContentRef, unit_cap_modifier: i32) {
+    pub fn process(&mut self, build: &BuildingRef, block: &ContentRef, unit_cap_modifier: i32) {
         let target_types = self.building_types.entry(block.clone()).or_default();
-        self.indices
-            .insert(id, (self.buildings.len(), target_types.len()));
-        self.buildings.push(id);
-        target_types.push(id);
+        build.indexer_build_index().set(self.buildings.len());
+        build.indexer_build_type_index().set(target_types.len());
+        self.buildings.push(build.clone());
+        target_types.push(build.clone());
         self.unit_cap = self.unit_cap.wrapping_add(unit_cap_modifier);
     }
 
-    /// BlockIndexer.removeIndex: use the cached index, then the source identity search.
-    pub fn remove(&mut self, id: EntityId, block: &ContentRef, unit_cap_modifier: i32) {
-        // A newly created Java Building has both cached index fields initialized to zero.
-        let (build_index, type_index) = self.indices.remove(&id).unwrap_or((0, 0));
-        let index = if self.buildings.get(build_index) == Some(&id) {
-            Some(build_index)
-        } else {
-            self.buildings.iter().position(|&other| other == id)
-        };
-        if let Some(index) = index {
-            self.buildings.swap_remove(index);
-            if let Some(&moved) = self.buildings.get(index) {
-                self.indices.get_mut(&moved).unwrap().0 = index;
-            }
-        }
+    pub fn remove(&mut self, build: &BuildingRef, block: &ContentRef, unit_cap_modifier: i32) {
+        Self::remove_index(&mut self.buildings, build, BuildingRef::indexer_build_index);
         let target_types = self.building_types.entry(block.clone()).or_default();
-        let index = if target_types.get(type_index) == Some(&id) {
-            Some(type_index)
+        Self::remove_index(target_types, build, BuildingRef::indexer_build_type_index);
+        self.unit_cap = self.unit_cap.wrapping_sub(unit_cap_modifier);
+    }
+
+    /// BlockIndexer.removeIndex tests the original object at its cached position,
+    /// then searches by identity. Seq(false) moves the last building into the gap.
+    fn remove_index(
+        buildings: &mut Vec<BuildingRef>,
+        build: &BuildingRef,
+        slot: fn(&BuildingRef) -> &Cell<usize>,
+    ) {
+        let index = slot(build).get();
+        let index = if buildings.get(index) == Some(build) {
+            Some(index)
         } else {
-            target_types.iter().position(|&other| other == id)
+            buildings.iter().position(|other| other == build)
         };
         if let Some(index) = index {
-            target_types.swap_remove(index);
-            if let Some(&moved) = target_types.get(index) {
-                self.indices.get_mut(&moved).unwrap().1 = index;
+            buildings.swap_remove(index);
+            if let Some(moved) = buildings.get(index) {
+                slot(moved).set(index);
             }
         }
-        self.unit_cap = self.unit_cap.wrapping_sub(unit_cap_modifier);
     }
 }
 
@@ -86,8 +82,8 @@ pub struct TeamData {
     pub building_index: TeamBuildingIndexRef,
     pub unit_counts: TeamUnitCountRef,
     pub units: Vec<UnitRef>,
-    pub players: Vec<EntityId>,
-    pub units_by_type: HashMap<ContentId, Vec<UnitRef>>,
+    pub players: Vec<EntityHandle>,
+    pub units_by_type: Vec<Option<Vec<UnitRef>>>,
     present_flag: bool,
     clustered_counts: HashMap<i32, i32>,
     last_cluster_update_timer: f32,
@@ -106,16 +102,16 @@ impl TeamData {
             unit_counts: Rc::new(RefCell::new(TeamUnitCount::default())),
             units: Vec::new(),
             players: Vec::new(),
-            units_by_type: HashMap::new(),
+            units_by_type: Vec::new(),
             present_flag: false,
             clustered_counts: HashMap::new(),
             last_cluster_update_timer: -100.0,
         }
     }
-    pub fn buildings(&self) -> Ref<'_, Vec<EntityId>> {
+    pub fn buildings(&self) -> Ref<'_, Vec<BuildingRef>> {
         Ref::map(self.building_index.borrow(), |index| &index.buildings)
     }
-    pub fn get_buildings(&self, block: &ContentRef) -> RefMut<'_, Vec<EntityId>> {
+    pub fn get_buildings(&self, block: &ContentRef) -> RefMut<'_, Vec<BuildingRef>> {
         RefMut::map(self.building_index.borrow_mut(), |index| {
             index.building_types.entry(block.clone()).or_default()
         })
@@ -131,7 +127,7 @@ impl TeamData {
         self.building_index.borrow().unit_cap
     }
     pub fn unit_cache(&self, unit_type: ContentId) -> Option<&[UnitRef]> {
-        self.units_by_type.get(&unit_type).map(Vec::as_slice)
+        self.units_by_type.get(unit_type as usize)?.as_deref()
     }
     pub fn update_count(&mut self, unit_type: ContentId, amount: i32, content_unit_count: usize) {
         self.unit_counts
@@ -404,7 +400,7 @@ impl Teams {
             if let Some(core) = data.core() {
                 data.last_core = Some(core.clone());
             }
-            for units in data.units_by_type.values_mut() {
+            for units in data.units_by_type.iter_mut().flatten() {
                 units.clear();
             }
         }
@@ -421,7 +417,15 @@ impl Teams {
         let data = self.get_mut(team);
         data.units.push(unit.clone());
         data.present_flag = true;
-        data.units_by_type.entry(unit_type).or_default().push(unit.clone());
+        // Teams.updateTeamStats replaces (rather than copies) the entire
+        // unitsByType array on growth. typeCounts retains its earlier counts.
+        let index = unit_type as usize;
+        if data.units_by_type.len() <= index {
+            data.units_by_type = vec![None; unit_type_count];
+        }
+        data.units_by_type[index]
+            .get_or_insert_with(Vec::new)
+            .push(unit.clone());
         data.update_count(unit_type, 1, unit_type_count);
         if team == rules.wave_team && is_boss {
             self.bosses.push(unit);
@@ -436,7 +440,7 @@ impl Teams {
         self.get_mut(team)
             .update_count(unit_type, 1, unit_type_count);
     }
-    pub fn record_player(&mut self, team: TeamId, player: EntityId) {
+    pub fn record_player(&mut self, team: TeamId, player: EntityHandle) {
         self.get_mut(team).players.push(player);
     }
     pub fn finish_stats_update(&mut self, rules: &Rules) {

@@ -3,7 +3,6 @@ use super::World;
 use crate::{
     core::{Logic, runtime_context::UnitFrameContext, sector_loader::with_frame},
     entities::{CombatWorld, UnitCombatAccess},
-    game::event_type::WorldLoadBeginEvent,
     io::save_runtime::{SaveRuntime, SaveRuntimeHooks},
     maps::Map,
 };
@@ -66,10 +65,7 @@ impl World {
         height: i32,
         generate: impl FnOnce(&mut SaveRuntime<'a, H>) -> io::Result<()>,
     ) -> io::Result<()> {
-        runtime.logic.world.begin_map_load();
-        with_frame(runtime, |world, _, access, frame| {
-            frame.fire_event(world, access, &mut WorldLoadBeginEvent, None, None)
-        })?;
+        runtime.begin_world_load()?;
         runtime.logic.world.resize(width, height);
         generate(runtime)?;
         runtime.finish_world_load()

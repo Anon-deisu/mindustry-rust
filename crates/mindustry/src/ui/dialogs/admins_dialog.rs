@@ -2,11 +2,11 @@
 use super::{network_widgets::DialogFrame, settings_menu_dialog::SettingsScroll};
 use crate::{
     graphics::draw::{DrawList, FontKind, align},
-    graphics::Pal,
     net::administration::{Administration, PlayerInfo},
     ui::{
         Bundle, Styles, UiInput,
         element::{Bounds, WHITE},
+        menus::{MenuCommand, Menus},
     },
 };
 
@@ -33,9 +33,7 @@ pub struct AdminsDialog {
     pub(crate) banned: bool,
     frame: DialogFrame,
     rows: Vec<PlayerInfo>,
-    scroll: SettingsScroll,
-    confirm: Option<(String, String)>,
-    pending: bool,
+    pub(super) scroll: SettingsScroll,
     error: Option<String>,
 }
 impl Default for AdminsDialog {
@@ -46,8 +44,6 @@ impl Default for AdminsDialog {
             frame: DialogFrame::default(),
             rows: Vec::new(),
             scroll: SettingsScroll::default(),
-            confirm: None,
-            pending: false,
             error: None,
         }
     }
@@ -57,7 +53,6 @@ impl AdminsDialog {
         self.shown = true;
         self.scroll = SettingsScroll::default();
         self.frame.pressed = None;
-        self.confirm = None;
         self.error = None;
     }
     pub fn sync(&mut self, admins: &Administration) {
@@ -71,14 +66,11 @@ impl AdminsDialog {
         .collect();
     }
     pub fn operation_completed(&mut self, admins: &Administration) {
-        self.pending = false;
-        self.confirm = None;
         self.error = None;
         self.scroll = SettingsScroll::default();
         self.sync(admins);
     }
     pub fn operation_failed(&mut self, message: String) {
-        self.pending = false;
         self.error = Some(message);
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
@@ -108,27 +100,7 @@ impl AdminsDialog {
             80.0 * self.frame.scale,
         )
     }
-    fn confirmation(&self) -> Bounds {
-        self.frame.center(536.0, 230.0)
-    }
-    fn confirm_button(&self, index: usize) -> Bounds {
-        let p = self.confirmation();
-        let s = self.frame.scale;
-        let cell = (204.0 * s).min((p.width - 16.0 * s) / 2.0);
-        Bounds::new(
-            p.x + p.width / 2.0 + (index as f32 - 1.0) * cell + 2.0 * s,
-            p.y + 10.0 * s,
-            cell - 4.0 * s,
-            54.0 * s,
-        )
-    }
     fn buttons(&self) -> Vec<(usize, Bounds, bool)> {
-        if self.confirm.is_some() {
-            return vec![
-                (1, self.confirm_button(0), !self.pending),
-                (2, self.confirm_button(1), !self.pending),
-            ];
-        }
         let pane = self.pane();
         let mut values = vec![(0, self.frame.close_button(), true)];
         for index in 0..self.rows.len() {
@@ -142,22 +114,13 @@ impl AdminsDialog {
                         row.height,
                         (row.y + row.height).min(pane.y + pane.height) - row.y.max(pane.y),
                     ),
-                    !self.pending,
+                    true,
                 ));
             }
         }
         values
     }
-    fn accept(&mut self) -> Vec<AdministrationCommand> {
-        let (id, _) = self.confirm.as_ref().unwrap();
-        self.pending = true;
-        vec![if self.banned {
-            AdministrationCommand::UnbanId(id.clone())
-        } else {
-            AdministrationCommand::Unadmin(id.clone())
-        }]
-    }
-    pub fn input(&mut self, event: UiInput, _bundle: &Bundle) -> Vec<AdministrationCommand> {
+    pub fn input(&mut self, event: UiInput, bundle: &Bundle, menus: &mut Menus) {
         let pane = self.pane();
         let content = self.content_height();
         match event {
@@ -169,9 +132,7 @@ impl AdminsDialog {
             }
             UiInput::PointerDown => {
                 self.frame.pressed = self.frame.hits(self.buttons());
-                if self.confirm.is_none()
-                    && self.scroll.press(self.frame.pointer, pane, content, self.frame.scale)
-                {
+                if self.scroll.press(self.frame.pointer, pane, content, self.frame.scale) {
                     self.frame.pressed = None;
                 }
             }
@@ -185,27 +146,27 @@ impl AdminsDialog {
                 {
                     match hit {
                         0 => self.shown = false,
-                        1 => self.confirm = None,
-                        2 => return self.accept(),
                         row => {
                             let info = &self.rows[row - 10];
-                            self.confirm = Some((info.id.clone(), info.last_name.clone()));
+                            let (message, command) = if self.banned {
+                                ("@confirmunban".into(), AdministrationCommand::UnbanId(info.id.clone()))
+                            } else {
+                                (
+                                    bundle.format("confirmunadmin", &[&info.last_name]),
+                                    AdministrationCommand::Unadmin(info.id.clone()),
+                                )
+                            };
+                            menus.confirm("@confirm", message, MenuCommand::Administration(command));
                         }
                     }
                 }
             }
-            UiInput::KeyEscape if !self.pending => {
-                if self.confirm.take().is_none() {
-                    self.shown = false;
-                }
-            }
-            UiInput::KeyEnter if self.confirm.is_some() && !self.pending => return self.accept(),
-            UiInput::Scroll { amount } if self.confirm.is_none() => {
+            UiInput::KeyEscape => self.shown = false,
+            UiInput::Scroll { amount } => {
                 self.scroll.wheel(amount, pane, content);
             }
             _ => {}
         }
-        Vec::new()
     }
     pub fn draw(&self, list: &mut DrawList, bundle: &Bundle, styles: &Styles) {
         self.frame.background(
@@ -265,7 +226,7 @@ impl AdminsDialog {
                     ),
                     "cancel",
                     "defaulti",
-                    !self.pending,
+                    true,
                     false,
                 );
             }
@@ -281,43 +242,6 @@ impl AdminsDialog {
                 Some("left"),
                 true,
             );
-        }
-        if let Some((_, name)) = &self.confirm {
-            let message = if self.banned {
-                bundle.resolve("@confirmunban").into()
-            } else {
-                bundle.format("confirmunadmin", &[name])
-            };
-            let p = self.confirmation();
-            let dialog = styles.get("defaultDialog");
-            dialog.drawable("stageBackground").unwrap().draw(
-                list,
-                Bounds::new(0.0, 0.0, self.frame.width, self.frame.height),
-                s,
-                1.0,
-            );
-            dialog.drawable("background").unwrap().draw(list, p, s, 1.0);
-            list.color = Pal::ACCENT;
-            list.text(
-                bundle.resolve("@confirm"),
-                [p.x + p.width / 2.0, p.y + p.height - 26.0 * s],
-                s,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
-            );
-            list.rect(p.x + 10.0 * s, p.y + p.height - 50.0 * s, p.width - 20.0 * s, 3.0 * s);
-            self.frame.message(
-                list,
-                &message,
-                Bounds::new(p.x + 18.0 * s, p.y + 68.0 * s, p.width - 36.0 * s, p.height - 122.0 * s),
-            );
-            for (index, (text, icon)) in [("@cancel", "cancel"), ("@ok", "ok")].into_iter().enumerate() {
-                self.frame.text_button(
-                    list, bundle, styles, index + 1, self.confirm_button(index), text,
-                    Some(icon), !self.pending,
-                );
-            }
         }
         if let Some(error) = &self.error {
             self.frame.label(

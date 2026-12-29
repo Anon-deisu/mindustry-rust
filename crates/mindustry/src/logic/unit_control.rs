@@ -15,17 +15,16 @@ use crate::{
 pub fn bind(
     world: &World,
     units: &UnitWorld,
-    runtime: &LogicRuntime,
-    rules: &crate::game::Rules,
+    state: &mut crate::game::GameState,
     kind: &LVar,
     binds: &mut Vec<i32>,
     output: &mut LVar,
     access: LogicAccess,
 ) {
-    if !access.privileged && !rules.logic_unit_control {
+    if !access.privileged && !state.rules.logic_unit_control {
         return;
     }
-    let count = runtime.registry.count(crate::ctype::ContentType::Unit);
+    let count = units.content_unit_count;
     if binds.len() != count {
         *binds = vec![0; count];
     }
@@ -36,7 +35,9 @@ pub fn bind(
                 .get(id)
                 .is_some_and(|def| def.logic_controllable) =>
         {
-            let sequence = runtime.unit_cache.get(&(access.team, *id));
+            // A completion script may run outside the building update pass.
+            // Both ubind and fetch consult the same live TeamData sequence.
+            let sequence = state.teams.get_mut(access.team).unit_cache(*id);
             if let Some(sequence) = sequence.filter(|sequence| !sequence.is_empty()) {
                 binds[*id as usize] %= sequence.len() as i32;
                 let index = binds[*id as usize];

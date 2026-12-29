@@ -368,7 +368,8 @@ impl RuntimePlayerUnitResolver {
             false
         };
         if can_control {
-            self.control_block_unit(world, units, building, rules)
+            let reference = world.buildings[&building].object_ref();
+            self.control_block_unit(world, units, &reference, rules)
         } else {
             Ok(None)
         }
@@ -457,10 +458,9 @@ impl PlayerUnitResolver for RuntimePlayerUnitResolver {
         &mut self,
         world: &mut crate::core::World,
         units: &mut crate::entities::UnitWorld,
-        building: EntityId,
+        building: &crate::world::BuildingRef,
         rules: &crate::game::Rules,
     ) -> std::io::Result<Option<crate::entities::unit_ref::UnitRef>> {
-        let reference = world.buildings[&building].object_ref();
-        self.control_block_unit_ref(world, units, &reference, rules, None, None)
+        self.control_block_unit_ref(world, units, building, rules, None, None)
     }
 }

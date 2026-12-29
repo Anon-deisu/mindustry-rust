@@ -159,14 +159,16 @@ pub fn write_entity_snapshots(
             // retain that side effect while borrowing the existing player list
             // directly instead of cloning it for every ordinal team.
             let players = logic.state.teams.get_mut(team).players.as_slice();
-            for &id in players {
-                if logic.players.player(id).local {
+            for handle in players {
+                let player = logic.players.resolve_handle(handle);
+                if player.local {
                     continue;
                 }
-                net.connections
-                    .values()
-                    .find(|connection| connection.player == Some(id) && connection.has_connected)
-                    .map(|connection| connections.push(connection.id));
+                if let Some(con) = &player.con
+                    && con.borrow().has_connected && net.connections.contains_session(con)
+                {
+                    connections.push(con.id());
+                }
             }
             if !connections.is_empty() {
                 write_entities(
@@ -183,19 +185,12 @@ pub fn write_entity_snapshots(
     } else {
         write_entities(net, logic, &entities, None, None, registry, resolver)?;
     }
-    let mut player_ids = Vec::new();
-    logic.players.player_group.copy_into(&mut player_ids);
-    for player in player_ids {
-        let connection_snapshot = {
-            net.connections.values().find_map(|connection| {
-                (connection.player == Some(player)
-                    && connection.has_connected
-                    && !connection.local_entities.is_empty())
-                .then(|| (connection.id, connection.local_entities.clone()))
-            })
-        };
-        if let Some((id, entities)) = connection_snapshot {
-            write_entities(net, logic, &entities, Some(&[id]), None, registry, resolver)?;
+    for player in logic.players.iter_group() {
+        if let Some(con) = &player.con && net.connections.contains_session(con) {
+            let session = con.borrow();
+            if session.has_connected && !session.local_entities.is_empty() {
+                write_entities(net, logic, &session.local_entities, Some(&[session.id]), None, registry, resolver)?;
+            }
         }
     }
     Ok(())

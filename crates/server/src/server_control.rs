@@ -13,12 +13,16 @@ use crate::{
     socket_input::{SocketEvent, SocketInput},
 };
 use mindustry::{
-    arc::{events::EventListener, settings::SettingValue, util::TimerTask},
+    arc::{
+        events::EventListener,
+        settings::SettingValue,
+        util::{TimerTask, strings::equals_ignore_case},
+    },
     core::{State, net_server::dispatch_administration_events, simulation_events::SimulationEvents},
     entities::application_tasks::ApplicationTask,
     game::{Gamemode, Team, event_type::GameOverEvent},
     io::SaveOptions,
-    net::administration::Administration,
+    net::{administration::Administration, net_connection::Kick, packets::KickReason},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -66,34 +70,17 @@ pub struct ServerControl {
     pub logger: ServerLog,
 }
 impl ServerControl {
-    pub fn new(mut runtime: ServerRuntime) -> io::Result<Self> {
-        let debug = runtime.settings.get_bool("debug");
-        runtime.settings.put("debug", SettingValue::Bool(debug));
-        let rules_file = runtime.data_directory.join("rules.hjson");
-        if !rules_file.exists() && !runtime.settings.has("globalrules") {
-            fs::write(&rules_file, DEFAULT_RULES)?;
+    pub fn new(mut runtime: ServerRuntime, args: Vec<String>) -> io::Result<Self> {
+        for message in std::mem::take(&mut runtime.initial_messages) {
+            server_log::message(&message);
         }
-        let last_mode = Gamemode::ALL
-            .into_iter()
-            .find(|mode| mode.name() == runtime.settings.get_string("lastServerMode").unwrap())
-            .unwrap_or(Gamemode::Survival);
-        // Logic also delivers GameOverEvent to scripts. Listen to the real
-        // simulation bus so consuming that script queue cannot suppress a round.
-        let game_overs = Rc::new(RefCell::new(Vec::new()));
-        let winners = game_overs.clone();
-        runtime.simulation_events.on(
-            &EventListener::<SimulationEvents, GameOverEvent>::new(move |_, _, event| {
-                winners.borrow_mut().push(event.winner);
-                Ok(())
-            }),
-        );
         let mut control = Self {
             runtime,
             handler: commands::handler(),
             shutdown: Shutdown::Running,
-            last_mode,
+            last_mode: Gamemode::Survival,
             in_game_over_wait: false,
-            game_overs,
+            game_overs: Rc::new(RefCell::new(Vec::new())),
             suggested: None,
             next_game: None,
             current_task: Rc::new(Cell::new(None)),
@@ -101,10 +88,23 @@ impl ServerControl {
             logger: ServerLog::default(),
         };
         control.register_plugin_commands()?;
+        control.runtime.server_defaults();
+        let settings = &mut control.runtime.settings;
+        let debug = settings.get_bool("debug");
+        settings.put("debug", SettingValue::Bool(debug));
+        let mode = settings.get_string_or("lastServerMode", "survival");
+        control.last_mode = Gamemode::ALL.into_iter()
+            .find(|value| value.name() == mode)
+            .unwrap_or(Gamemode::Survival);
         ServerLog::install(debug);
+        control.post(ServerTask::Startup(args));
         if control.runtime.version.build == -1 {
             control.log("[W] &lyYour server is running a custom build, which means that client checking is disabled.")?;
             control.log("[W] &lyIt is highly advised to specify which version you're using by building with gradle args &lb&fb-Pbuildversion=&lr<build>")?;
+        }
+        let rules_file = control.runtime.data_directory.join("rules.hjson");
+        if !rules_file.exists() && !control.runtime.settings.has("globalrules") {
+            fs::write(&rules_file, DEFAULT_RULES)?;
         }
         if let Some(previous) = control
             .runtime
@@ -117,15 +117,24 @@ impl ServerControl {
                 Err(error) => control.log(&format!("[E] Failed to load previous global rules: {error}"))?,
             }
         }
+        for message in control.runtime.reload_assets()? {
+            control.log(&message)?;
+        }
+        // Logic also delivers GameOverEvent to scripts. Listen to the real
+        // simulation bus so consuming that script queue cannot suppress a round.
+        let winners = control.game_overs.clone();
+        control.runtime.simulation_events.on(
+            &EventListener::<SimulationEvents, GameOverEvent>::new(move |_, _, event| {
+                winners.borrow_mut().push(event.winner);
+                Ok(())
+            }),
+        );
         control.runtime.logic.world.app_tasks.timer().schedule_repeating(
             control.runnable(ServerTask::SaveSettings),
             60.0,
             60.0,
             -1,
         );
-        for message in std::mem::take(&mut control.runtime.initial_messages) {
-            control.log(&message)?;
-        }
         let loaded = control.runtime.mods.ordered_mods().len();
         if loaded > 0 {
             control.log(&format!("{loaded} mods loaded."))?;
@@ -145,6 +154,7 @@ impl ServerControl {
             }
         }
         control.toggle_socket()?;
+        control.runtime.data_assets.register(&control.runtime.scripts.event_hub());
         Ok(control)
     }
     pub fn log(&mut self, text: &str) -> io::Result<()> {
@@ -516,34 +526,25 @@ impl ServerControl {
                     }
                     output.push(format!(
                         "  {} units / {} enemies",
-                        self.runtime.logic.units.units.len(),
+                        self.runtime.logic.units.unit_group.size(),
                         state.enemies
                     ));
                     output.push(format!(
                         "  {} FPS, {} MB used.",
-                        self.runtime.frames_per_second,
+                        self.runtime.graphics.frames_per_second(),
                         crate::native_memory::megabytes()?
                     ));
-                    let players: Vec<_> = self.runtime.logic.players.iter_group().collect();
-                    if players.is_empty() {
+                    let players = &self.runtime.logic.players;
+                    if players.player_group.is_empty() {
                         output.push("  No players connected.".into());
                     } else {
-                        output.push(format!("  Players: {}", players.len()));
-                        for player in players {
-                            let connection = self
-                                .runtime
-                                .network
-                                .connections
-                                .values()
-                                .find(|connection| connection.player == Some(player.id))
-                                .ok_or_else(|| {
-                                    io::Error::other("Server player has no NetConnection")
-                                })?;
+                        output.push(format!("  Players: {}", players.player_group.size()));
+                        for player in players.iter_group() {
                             output.push(format!(
                                 "    {} {} / {}",
                                 if player.admin { "&r[A]&c" } else { "&b[P]&c" },
                                 player.plain_name(),
-                                connection.uuid
+                                player.uuid()
                             ));
                         }
                     }
@@ -578,7 +579,7 @@ impl ServerControl {
                         .meta
                         .name
                         .as_deref()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(args[0]))
+                        .is_some_and(|name| equals_ignore_case(name, args[0]))
                 });
                 if let Some(loaded) = loaded {
                     output.push(format!(
@@ -605,6 +606,7 @@ impl ServerControl {
             }
             "js" => {
                 let result = self.runtime.run_script_console(args[0]);
+                self.runtime.pump_script_events()?;
                 self.flush_logs()?;
                 output.push(format!("&fi&lw&fb{result}"));
             }
@@ -844,7 +846,7 @@ impl ServerControl {
                     .join(format!("saves/{}.msav", args[0]));
                 let options = SaveOptions {
                     embed_assets: args.get(1).is_some_and(|value| {
-                        value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+                        equals_ignore_case(value, "true") || equals_ignore_case(value, "yes")
                     }),
                     ..SaveOptions::default()
                 };
@@ -874,28 +876,20 @@ impl ServerControl {
                 self.dispatch_logic_events()?;
             }
             "players" => {
-                let players: Vec<_> = self.runtime.logic.players.iter_group().collect();
-                if !players.is_empty() {
-                    output.push(format!("Players: {}", players.len()));
-                }
-                for player in players {
-                    let connection = self
-                        .runtime
-                        .network
-                        .connections
-                        .values()
-                        .find(|connection| connection.player == Some(player.id))
-                        .ok_or_else(|| io::Error::other("Server player has no NetConnection"))?;
-                    output.push(format!(
-                        "{} {} / ID: {} / IP: {}",
-                        if player.admin { "[A]" } else { "[P]" },
-                        player.plain_name(),
-                        connection.uuid,
-                        connection.address
-                    ));
-                }
-                if output.is_empty() {
+                let players = &self.runtime.logic.players;
+                if players.player_group.is_empty() {
                     output.push("No players are currently in the server.".into());
+                } else {
+                    output.push(format!("Players: {}", players.player_group.size()));
+                    for player in players.iter_group() {
+                        output.push(format!(
+                            " {}&lm {} / ID: {} / IP: {}",
+                            if player.admin { "&r[A]&c" } else { "&b[P]&c" },
+                            player.plain_name(),
+                            player.uuid(),
+                            player.ip()
+                        ));
+                    }
                 }
             }
             "kick" => {
@@ -912,32 +906,28 @@ impl ServerControl {
                     output.push("Nobody with that name could be found...".into());
                     return Ok(output);
                 };
-                let id = self
-                    .runtime
-                    .network
-                    .connections
-                    .values()
-                    .find(|connection| connection.player == Some(player.id))
-                    .ok_or_else(|| io::Error::other("Player has no NetConnection"))?
-                    .id;
+                let connection = player.con.as_ref().unwrap().clone();
                 self.runtime.send_message(&format!(
                     "[scarlet]{}[scarlet] has been kicked by the server.",
                     args[0]
                 ))?;
-                self.runtime.net_server.kick(
+                connection.kick(
                     &mut self.runtime.network,
-                    id,
-                    mindustry::net::packets::KickReason::Kick,
+                    &mut self.runtime.net_server.admins,
+                    Kick::Reason(KickReason::Kick),
+                    None,
                 )?;
                 output.push("It is done.".into());
             }
             "ban" => {
-                match args[0] {
+                let message = match args[0] {
                     "id" => {
                         self.runtime.net_server.admins.ban_player_id(args[1]);
+                        "Banned."
                     }
                     "ip" => {
                         self.runtime.net_server.admins.ban_player_ip(args[1]);
+                        "Banned."
                     }
                     "name" => {
                         let player = self
@@ -949,43 +939,36 @@ impl ServerControl {
                                 player
                                     .name
                                     .as_deref()
-                                    .is_some_and(|name| name.eq_ignore_ascii_case(args[1]))
-                            })
-                            .ok_or_else(|| io::Error::other("No matches found."))?;
-                        let uuid = self
-                            .runtime
-                            .network
-                            .connections
-                            .values()
-                            .find(|connection| connection.player == Some(player.id))
-                            .ok_or_else(|| io::Error::other("Player has no NetConnection"))?
-                            .uuid
-                            .clone();
-                        self.runtime.net_server.admins.ban_player(&uuid);
+                                    .is_some_and(|name| equals_ignore_case(name, args[1]))
+                            });
+                        if let Some(player) = player {
+                            self.runtime.net_server.admins.ban_player(&player.uuid());
+                            "Banned."
+                        } else {
+                            "[E] No matches found."
+                        }
                     }
-                    _ => return Err(io::Error::other("Invalid type.")),
-                }
+                    _ => "[E] Invalid type.",
+                };
                 self.runtime.with_runtime_services(dispatch_administration_events)?;
+                self.log(message)?;
                 let mut banned = Vec::new();
                 for player in self.runtime.logic.players.iter_group() {
-                    let connection = self.runtime.network.connections.values()
-                        .find(|connection| connection.player == Some(player.id))
-                        .ok_or_else(|| io::Error::other("Server player has no NetConnection"))?;
-                    if self.runtime.net_server.admins.is_id_banned(&connection.uuid) {
-                        banned.push((connection.id, player.name.clone()));
+                    if self.runtime.net_server.admins.is_id_banned(&player.uuid()) {
+                        banned.push((player.con.as_ref().unwrap().clone(), player.name.clone()));
                     }
                 }
                 for (connection, player_name) in banned {
                     let player_name = player_name.as_deref().unwrap_or("null");
                     self.runtime
                         .send_message(&format!("[scarlet]{player_name} has been banned."))?;
-                    self.runtime.net_server.kick(
+                    connection.kick(
                         &mut self.runtime.network,
-                        connection,
-                        mindustry::net::packets::KickReason::Banned,
+                        &mut self.runtime.net_server.admins,
+                        Kick::Reason(KickReason::Banned),
+                        None,
                     )?;
                 }
-                output.push("Banned.".into());
             }
             "bans" => {
                 let banned = self.runtime.net_server.admins.get_banned();
@@ -1050,21 +1033,13 @@ impl ServerControl {
                     ));
                 }
                 let name = mindustry::arc::util::strings::strip_colors(args[1]);
-                let player = self
-                    .runtime
-                    .logic
-                    .players
+                let players = &self.runtime.logic.players;
+                let online = players
                     .iter_group()
-                    .find(|player| player.plain_name().eq_ignore_ascii_case(&name))
-                    .map(|player| player.id);
-                let session = self.runtime.network.connections.values().find(|connection| {
-                    match player {
-                        Some(id) => connection.player == Some(id),
-                        None => connection.uuid == args[1] && self.runtime.logic.players.iter_group()
-                            .any(|player| connection.player == Some(player.id)),
-                    }
-                });
-                let uuid = session.as_ref().map_or(args[1], |connection| connection.uuid.as_str());
+                    .find(|player| equals_ignore_case(&player.plain_name(), &name))
+                    .or_else(|| players.iter_group().find(|player| player.uuid() == args[1]))
+                    .map(|player| (player.reference.clone(), player.uuid(), player.usid()));
+                let uuid = online.as_ref().map_or(args[1], |(_, id, _)| id.as_str());
                 let admins = &mut self.runtime.net_server.admins;
                 let target = admins.get_info_optional(uuid).ok_or_else(|| io::Error::other(
                     "Nobody with that name or ID could be found. If adding an admin by name, make sure they're online; otherwise, use their UUID.",
@@ -1072,8 +1047,8 @@ impl ServerControl {
                 let display_name = target.plain_last_name();
                 let add = args[0] == "add";
                 if add {
-                    if let Some(connection) = &session {
-                        admins.admin_player(uuid, &connection.usid);
+                    if let Some((_, _, usid)) = &online {
+                        admins.admin_player(uuid, usid);
                     } else {
                         // An offline player keeps their existing (possibly null) adminUsid.
                         admins.get_info(uuid).admin = true;
@@ -1082,8 +1057,8 @@ impl ServerControl {
                 } else {
                     admins.unadmin_player(uuid);
                 }
-                if let Some(player) = session.and_then(|connection| connection.player) {
-                    self.runtime.logic.players.player_mut(player).admin = add;
+                if let Some((handle, _, _)) = online {
+                    self.runtime.logic.players.resolve_handle_mut(&handle).admin = add;
                 }
                 output.push(format!("Changed admin status of player: {display_name}"));
             }
@@ -1095,7 +1070,7 @@ impl ServerControl {
                     output.push("Admins:".into());
                     output.extend(admins.iter().map(|info| {
                         format!(
-                            " {} / ID: '{}' / IP: '{}'",
+                            " &lm {} /  ID: '{}' / IP: '{}'",
                             info.plain_last_name(),
                             info.id,
                             info.last_ip
@@ -1172,18 +1147,18 @@ impl ServerControl {
             output.push("All config values:".into());
             for config in config::all() {
                 output.push(format!(
-                    "| {}: {}",
+                    "&lk| {}: &lc&fi{}",
                     config.name,
                     config::display(self.runtime.settings.get(config.key).unwrap())
                 ));
-                output.push(format!("| | {}", config.description));
-                output.push("|".into());
+                output.push(format!("&lk| | &lw{}", config.description));
+                output.push("&lk|".into());
             }
             return Ok(());
         }
         let config = config::all()
             .into_iter()
-            .find(|config| config.name.eq_ignore_ascii_case(args[0]))
+            .find(|config| equals_ignore_case(config.name, args[0]))
             .ok_or_else(|| {
                 io::Error::other(format!(
                     "Unknown config: '{}'. Run the command with no arguments to get a list of valid configs.",
@@ -1450,8 +1425,6 @@ impl ServerControl {
     fn dispatch_logic_events(&mut self) -> io::Result<()> {
         self.runtime.pump_script_events()?;
         self.flush_logs()?;
-        self.runtime.script_event_cursor = 0;
-        self.runtime.logic.events.clear();
         let winners = std::mem::take(&mut *self.game_overs.borrow_mut());
         for winner in winners {
             self.game_over(winner)?;
@@ -1472,7 +1445,7 @@ impl ServerControl {
         };
         self.log(&format!(
             "Game over! {result} with {} players online on map {}.",
-            self.runtime.logic.players.iter_group().count(),
+            self.runtime.logic.players.player_group.size(),
             crate::commands::capitalize(&state.map.plain_name())
         ))?;
         if let Some(map) = self.runtime.maps.next(
@@ -1523,14 +1496,7 @@ impl ServerControl {
                 self.runtime.settings.get_int("roundExtraTime") as f32,
             ));
         } else {
-            let connections: Vec<_> = self.runtime.network.connections.keys().copied().collect();
-            for connection in connections {
-                self.runtime.net_server.kick(
-                    &mut self.runtime.network,
-                    connection,
-                    mindustry::net::packets::KickReason::Gameover,
-                )?;
-            }
+            self.runtime.net_server.kick_all(&mut self.runtime.network, KickReason::Gameover)?;
             self.runtime.set_state(State::Menu)?;
             self.runtime.network.close_server()?;
         }
@@ -1584,7 +1550,7 @@ impl ServerControl {
         }
         if self.runtime.logic.state.is_game() {
             if self.runtime.settings.get_bool("autoPause") {
-                if self.runtime.logic.players.iter_group().next().is_none() {
+                if self.runtime.logic.players.player_group.is_empty() {
                     self.runtime.auto_paused = true;
                     self.runtime.set_state(State::Paused)?;
                 } else if self.runtime.auto_paused {

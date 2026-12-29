@@ -35,6 +35,7 @@ pub(crate) struct PreviewPlanTree {
 pub struct Player {
     pub id: EntityId,
     pub reference: crate::entities::entity_pool::EntityHandle,
+    pub con: Option<crate::net::net_connection::NetConnectionRef>,
     pub x: f32,
     pub y: f32,
     pub unit: Option<UnitRef>,
@@ -88,6 +89,7 @@ impl Player {
         Self {
             id,
             reference: crate::entities::entity_pool::EntityHandle::new(id),
+            con: None,
             x: 0.0,
             y: 0.0,
             unit: None,
@@ -414,13 +416,13 @@ impl Player {
         let player = frame.players.resolve_handle_mut(handle);
         player.last_read_unit = player.unit.clone();
         if let Some(reference) = &player.unit {
-            let definition = units.unit_type_ref(units.resolve_ref(world, reference, None).type_id);
             drop(units.take_controller_ref(world, reference));
-            let unit = units.resolve_ref_mut(world, reference, None);
-            unit.aim(player.mouse_x, player.mouse_y, &definition, false);
-            unit.control_weapons(player.shooting, player.shooting, &definition);
-            unit.controller = UnitControllerKind::Player(player.reference.clone());
-            unit.local = player.local;
+            units.with_unit_ref_mut_access(world, reference, |unit, _, units| {
+                unit.aim(player.mouse_x, player.mouse_y, units, false);
+                unit.control_weapons(player.shooting, player.shooting, units);
+                unit.controller = UnitControllerKind::Player(player.reference.clone());
+                unit.local = player.local;
+            });
         }
         Ok(())
     }
@@ -545,6 +547,15 @@ impl Player {
                 .append(&mut self.preview_plans_assembling);
         }
         &self.preview_plans_current
+    }
+    pub fn ip(&self) -> String {
+        self.con.as_ref().map_or_else(|| "localhost".into(), |con| con.borrow().address.clone())
+    }
+    pub fn uuid(&self) -> String {
+        self.con.as_ref().map_or_else(|| "[LOCAL]".into(), |con| con.borrow().uuid.clone())
+    }
+    pub fn usid(&self) -> String {
+        self.con.as_ref().map_or_else(|| "[LOCAL]".into(), |con| con.borrow().usid.clone())
     }
     pub fn plain_name(&self) -> String {
         crate::arc::util::strings::strip_colors(self.name.as_deref().unwrap())

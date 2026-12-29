@@ -159,7 +159,6 @@ impl WorldPathAdapter<'_> {
             context.spawns,
             team,
             cost,
-            super::types::simulation_time_ms(context.state.tick),
             |building| {
                 super::types::building_status(
                     self.world,
@@ -276,7 +275,6 @@ impl Logic {
             status_damage: &|id| self.units.status_effects[id as usize].damage,
             building_solid: &Building::check_solid,
         };
-        let now = super::types::simulation_time_ms(self.state.tick);
         for cost in [PathCost::Ground, PathCost::Naval] {
             if cost == PathCost::Naval && !naval {
                 continue;
@@ -287,7 +285,6 @@ impl Logic {
                 self.spawner.get_spawns(),
                 team,
                 cost,
-                now,
                 |building| {
                     super::types::building_status(
                         world,
@@ -298,7 +295,7 @@ impl Logic {
                     ) == BlockStatus::NoInput
                 },
             );
-            field.register(now);
+            field.register();
         }
         self.pathfinder.pathfinder.update(None);
     }
@@ -320,7 +317,6 @@ impl Logic {
             &adapter,
             &self.state,
             self.spawner.get_spawns(),
-            super::types::simulation_time_ms(self.state.tick),
             |building| {
                 super::types::building_status(world, &self.units, &self.combat, building, &self.state)
                     == BlockStatus::NoInput
@@ -383,7 +379,7 @@ impl WorldPathfinder {
         events.run(Trigger::Update, |_, context| {
             let units = &mut *context.units.world;
             let world = &*context.world;
-            units.ai.control_pathfinder.expire_requests(context.state.update_id, |reference| {
+            units.ai.control_pathfinder.expire_requests(world, context.state.update_id, |reference| {
                 crate::entities::unit_ref::resolve_parts(
                     &units.units,
                     &units.block_units,
@@ -418,7 +414,6 @@ impl WorldPathfinder {
         spawns: &[TilePosition],
         team: TeamId,
         cost: PathCost,
-        now_ms: u64,
         no_input: impl Fn(&Building) -> bool,
     ) -> RefMut<'_, Flowfield> {
         self.pathfinder.get_field(
@@ -432,7 +427,6 @@ impl WorldPathfinder {
                     .or_insert_with(|| EnemyCoreField::new(team as i32 * 6 + cost as i32));
                 adapter.core_targets(target, team, state, spawns, no_input)
             },
-            now_ms,
         )
     }
 
@@ -441,10 +435,9 @@ impl WorldPathfinder {
         adapter: &WorldPathAdapter<'_>,
         state: &GameState,
         spawns: &[TilePosition],
-        now_ms: u64,
         no_input: impl Fn(&Building) -> bool,
     ) {
-        self.pathfinder.refresh_targets(now_ms, |team, cost, kind| {
+        self.pathfinder.refresh_targets(|team, cost, kind| {
             assert_eq!(kind, super::pathfinder::FIELD_CORE);
             let target = self.core_fields.get_mut().get_mut(&(team, cost)).unwrap();
             adapter.core_targets(target, team, state, spawns, &no_input)

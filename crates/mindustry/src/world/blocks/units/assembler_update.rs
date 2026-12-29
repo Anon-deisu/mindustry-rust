@@ -97,10 +97,8 @@ impl UnitDefinition {
         else {
             return;
         };
-        let payload = state.base_mut().payload.take();
-        state.spawned();
-        if let Some(payload) = payload {
-            units.retire_payload(world, payload);
+        if let Some(payload) = state.spawned() {
+            units.release_dumped_payload(world, payload);
         }
     }
 }

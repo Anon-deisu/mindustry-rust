@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/content/Loadouts.java
 use super::ContentRegistry;
-use crate::game::{SchematicBlockKind, SchematicHandle, Schematics};
+use crate::game::{SchematicHandle, Schematics};
 use crate::core::World;
 use std::{cell::RefCell, io, rc::Rc};
 
@@ -14,12 +14,12 @@ pub struct Loadouts {
 impl Loadouts {
     pub fn load(registry: &ContentRegistry, world: &World) -> io::Result<Self> {
         let read = |encoded: &str| {
-            // All four original files contain a CoreBlock, not a legacy block or v0 configuration.
             Schematics::read_base64(
                 encoded,
                 registry,
                 &world.blocks,
-                |_| SchematicBlockKind::Other,
+                // Loadouts.load precedes both base tech trees.
+                &|_| Ok(false),
                 &|position| world.current_build_ref(position),
                 // Loadouts.load runs during base content registration, before Groups.unit.
                 &|_| None,

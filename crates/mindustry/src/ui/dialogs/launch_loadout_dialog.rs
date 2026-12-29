@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/ui/dialogs/LaunchLoadoutDialog.java
 use super::{
-    loadout_dialog::{LoadoutAction, LoadoutDialog},
+    loadout_dialog::{LoadoutAction, LoadoutCommand, LoadoutDialog},
     network_widgets::DialogFrame,
     research_dialog::CampaignView,
     schematic_preview::SchematicImage,
@@ -37,7 +37,7 @@ pub struct LaunchLoadoutServices<'a> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum LaunchLoadoutCommand {
     Closed,
-    InvalidAmount(i32),
+    Resource(LoadoutCommand),
     /// Selected schematic and launch resources are already persisted in the one Universe.
     Launch {
         from: SectorId,
@@ -268,6 +268,7 @@ impl LaunchLoadoutDialog {
     }
     pub(super) fn act(&mut self, delta: f32) {
         if self.shown {
+            self.loadout.act(delta);
             self.media.act(delta);
             self.supplies.act(delta);
         }
@@ -342,9 +343,24 @@ impl LaunchLoadoutDialog {
         }
     }
     pub fn scroll_horizontal(&mut self, amount: f32) {
-        if !self.loadout.shown {
+        if self.loadout.shown {
+            self.loadout.scroll_horizontal(amount);
+        } else {
             self.scroll(amount, 0.0);
         }
+    }
+    pub fn hide_resources(
+        &mut self,
+        view: &CampaignView<'_>,
+        services: &mut LaunchLoadoutServices<'_>,
+    ) -> io::Result<()> {
+        self.loadout.hide(&mut self.editing);
+        services.universe.update_launch_resources(
+            ItemSeq::from_stacks(view.logic.world.item_count, &self.editing),
+            services.settings,
+            services.registry,
+        )?;
+        self.update(view, services)
     }
     pub fn input(
         &mut self,
@@ -353,18 +369,8 @@ impl LaunchLoadoutDialog {
         services: &mut LaunchLoadoutServices<'_>,
     ) -> io::Result<Option<LaunchLoadoutCommand>> {
         if self.loadout.shown {
-            let action =
-                self.loadout
-                    .input(event, &mut self.editing, Some(&self.editing_available));
-            match action {
-                Some(LoadoutAction::Hidden) => {
-                    services.universe.update_launch_resources(
-                        ItemSeq::from_stacks(view.logic.world.item_count, &self.editing),
-                        services.settings,
-                        services.registry,
-                    )?;
-                    self.update(view, services)?;
-                }
+            match self.loadout.input(event, Some(&self.editing_available)) {
+                Some(LoadoutAction::Hide) => self.hide_resources(view, services)?,
                 Some(LoadoutAction::Reset) => {
                     self.editing.clear();
                     let planet = self.from.unwrap().planet;
@@ -374,8 +380,8 @@ impl LaunchLoadoutDialog {
                                 && item.is_on_planet(Some(planet), crate::content::Planets::SUN)
                         });
                 }
-                Some(LoadoutAction::InvalidAmount(amount)) => {
-                    return Ok(Some(LaunchLoadoutCommand::InvalidAmount(amount)));
+                Some(LoadoutAction::Command(command)) => {
+                    return Ok(Some(LaunchLoadoutCommand::Resource(command)));
                 }
                 _ => {}
             }
@@ -765,7 +771,7 @@ impl LaunchLoadoutDialog {
         }
         if self.loadout.shown {
             self.loadout
-                .draw(list, &view.logic.world.items, view.bundle, styles);
+                .draw(list, &view.logic.world.items, view.bundle, styles, metrics, atlas);
         }
     }
 }

@@ -201,6 +201,7 @@ impl BaseDialogSounds {
             ui.difficulty_guide.shown,
             ui.editor_maps.map_info_shown(),
             ui.effects.shown,
+            ui.file_chooser.is_some(),
             ui.full_text.shown,
             ui.host.shown,
             ui.join.shown,

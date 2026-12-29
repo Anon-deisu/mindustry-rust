@@ -66,17 +66,12 @@ pub fn landing_pad_configuration(
 }
 
 /// Source LaunchPadBuild has a single image button and no controls on a client.
-pub fn launch_pad_actions(view: &CampaignView<'_>) -> Vec<CampaignBuildAction> {
-    if !view.logic.state.is_campaign() || view.logic.network_client {
-        return Vec::new();
-    }
+pub fn launch_pad_actions(source: SectorId) -> Vec<CampaignBuildAction> {
     vec![CampaignBuildAction {
         label: String::new(),
         icon: Some("upOpen"),
         enabled: true,
-        command: CampaignBuildConfigCommand::ChooseLaunchDestination {
-            source: view.logic.state.rules.sector.unwrap(),
-        },
+        command: CampaignBuildConfigCommand::ChooseLaunchDestination { source },
     }]
 }
 

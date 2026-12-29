@@ -2,7 +2,8 @@
 // Source: core/src/mindustry/io/SaveIO.java and SaveVersion.java
 // Source: core/src/mindustry/mod/data/DataAsset.java, PatchAsset.java and ContentAsset.java
 use super::{
-    GameEvent, GameHost, HostError, HostEvent, HostHandle, HostReference, HostValue,
+    GameEvent, GameHost, HostCallback, HostError, HostEvent, HostEventHub, HostHandle,
+    HostReference, HostValue, Subscription,
     bool_value, content_type_arg, string_value,
 };
 use crate::{
@@ -39,7 +40,8 @@ impl Logic {
         self.dispatch_save_event(
             services,
             GameEvent::host("SaveLoadEvent", [("isMap", HostValue::Bool(is_map))]),
-        )
+        )?;
+        services.net_server.fire_java_save_load(services.net, self, is_map)
     }
 
     pub(crate) fn dispatch_rules_load(
@@ -53,9 +55,7 @@ impl Logic {
                 ("rules", GameHost::handle("mindustry.game.Rules", "singleton:Rules")),
                 ("fromSave", HostValue::Bool(from_save)),
             ]),
-        )?;
-        self.units.rules = self.state.rules.clone();
-        Ok(())
+        )
     }
 
     pub(crate) fn dispatch_data_patch_load(
@@ -89,6 +89,61 @@ pub(super) struct Assets(Rc<RefCell<Vec<AssetRef>>>);
 
 #[derive(Clone, Debug)]
 pub(super) struct AssetRef(Rc<RefCell<Asset>>);
+
+// Source: server/src/mindustry/server/ServerControl.java (DataPatchLoadEvent)
+// This listener must share both its position and the same mutable Seq with
+// mod scripts loaded before setup and console listeners registered after it.
+#[derive(Clone, Debug, Default)]
+pub struct AssetOverrides(Rc<RefCell<Vec<AssetRef>>>);
+
+impl AssetOverrides {
+    pub fn register(&self, hub: &HostEventHub) {
+        hub.subscriptions.borrow_mut().push(Subscription {
+            class: Some("DataPatchLoadEvent".into()),
+            trigger: None,
+            callback: HostCallback::AssetOverrides(self.clone()),
+        });
+    }
+
+    pub fn replace(&self, assets: Vec<Asset>) {
+        self.0.replace(assets.into_iter().map(AssetRef::new).collect());
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.borrow().is_empty()
+    }
+
+    pub(super) fn apply(&self, payload: &HostValue) -> Result<(), HostError> {
+        let HostValue::Object(HostHandle {
+            reference: Some(HostReference::GameEvent(event)), ..
+        }) = payload else {
+            return Err(HostError::new("Expected DataPatchLoadEvent"));
+        };
+        let HostValue::Object(HostHandle {
+            reference: Some(HostReference::SaveAssets(assets)), ..
+        }) = event.field("assets")? else {
+            return Err(HostError::new("Expected DataPatchLoadEvent.assets"));
+        };
+        let mut assets = assets.0.borrow_mut();
+        for asset in self.0.borrow().iter() {
+            let value = asset.0.borrow();
+            let index = assets.iter().position(|entry| {
+                let other = entry.0.borrow();
+                other.base().asset_type == value.base().asset_type
+                    && crate::arc::util::strings::equals_ignore_case(
+                        &other.base().path,
+                        &value.base().path,
+                    )
+            });
+            if let Some(index) = index {
+                assets[index] = asset.clone();
+            } else {
+                assets.push(asset.clone());
+            }
+        }
+        Ok(())
+    }
+}
 
 impl Assets {
     pub(super) fn field(&self, name: &str) -> Result<HostValue, HostError> {
@@ -236,6 +291,9 @@ fn kind(name: &str) -> Result<DataAssetType, HostError> {
         .ok_or_else(|| HostError::new(format!("Unknown DataAssetType '{name}'")))
 }
 pub(super) fn asset_type(name: &str) -> Result<HostValue, HostError> {
+    if name == "all" {
+        return Ok(HostValue::Array(DataAssetType::ALL.map(type_value).into()));
+    }
     Ok(type_value(kind(name)?))
 }
 pub(super) fn type_field(key: &str, name: &str) -> Result<HostValue, HostError> {
@@ -247,11 +305,13 @@ pub(super) fn type_field(key: &str, name: &str) -> Result<HostValue, HostError> 
         _ => return Err(HostError::new(format!("Unknown DataAssetType field '{name}'"))),
     })
 }
-pub(super) fn type_method(key: &str, name: &str) -> Result<HostValue, HostError> {
+pub(super) fn type_method(host: &GameHost<'_>, key: &str, name: &str) -> Result<HostValue, HostError> {
     let kind = kind(key.strip_prefix("dataassettype:").unwrap())?;
     Ok(match name {
-        "name" => HostValue::String(kind.name().to_owned()),
+        "name" | "toString" => HostValue::String(kind.name().to_owned()),
         "ordinal" => HostValue::Number(kind as u8 as f64),
+        "create" => AssetRef::new(kind.create()).value(),
+        "localized" => HostValue::String(kind.localized(|key| host.bundle.format(key, &[]))),
         _ => return Err(HostError::new(format!("Unknown DataAssetType method '{name}'"))),
     })
 }
@@ -263,7 +323,7 @@ pub(super) fn create_asset(name: &str, args: &[HostValue]) -> Result<HostValue, 
             Asset::Content(ContentAsset::new(path, content_type_arg(args, 1)?, data.clone()))
         }
         ("values", []) => return Ok(HostValue::Array(DataAssetType::ALL.map(type_value).into())),
-        ("valueOf", [HostValue::String(name)]) => return asset_type(name),
+        ("valueOf", [HostValue::String(name)]) => return Ok(type_value(kind(name)?)),
         _ => return Err(HostError::new(format!("No matching DataAssetType.{name} overload"))),
     };
     Ok(AssetRef::new(asset).value())

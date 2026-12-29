@@ -506,6 +506,16 @@ impl PatchPacker {
             .find_map(|page| page.rects.get(name).map(|rect| (&page.image, rect)))
     }
 
+    pub(crate) fn region_page(&self, name: &str) -> Option<(usize, &PatchAtlasRegion)> {
+        self.pages.iter().enumerate().find_map(|(index, page)| {
+            page.rects.get(name).map(|rect| (index, rect))
+        })
+    }
+
+    pub(crate) fn page_image(&mut self, index: usize) -> &mut RgbaImage {
+        &mut self.pages[index].image
+    }
+
     pub(crate) fn pack(&mut self, name: String, image: RgbaImage) -> Result<(), String> {
         let original = [image.width, image.height];
         self.pack_region(name, image, None, None, original, [0, 0])
@@ -633,6 +643,17 @@ impl PatchPacker {
             }
         }
         Ok(())
+    }
+
+    /// Mods.flush publishes the atlas while the packer still owns its pixmaps:
+    /// AtlasPackEvent listeners can look up regions until the callback returns.
+    pub(crate) fn pages(
+        &self,
+    ) -> impl Iterator<Item = (&RgbaImage, Vec<&PatchAtlasRegion>)> {
+        self.pages.iter().map(|page| {
+            let regions = page.added.iter().map(|name| &page.rects[name]).collect();
+            (&page.image, regions)
+        })
     }
 
     pub(crate) fn into_pages(self) -> Vec<PatchAtlasPage> {

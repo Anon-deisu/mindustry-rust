@@ -7,8 +7,7 @@
 // Source: core/src/mindustry/world/blocks/distribution/StackConveyor.java
 // Source: core/src/mindustry/world/blocks/liquid/Conduit.java
 // Source: core/src/mindustry/world/blocks/liquid/ArmoredConduit.java
-//! BuildPlan-side autotiling. Plans are the ordered fallback sequence of the
-//! source QueryEachable, not instantiated buildings or simulation snapshots.
+//! BuildPlan-side autotiling, using the same plan identities as the drawing pass.
 use super::{
     autotiler,
     distribution::{StackConveyorState, runtime::LogisticsBlock},
@@ -17,13 +16,13 @@ use crate::{
     core::World,
     entities::units::BuildPlan,
     game::team::DERELICT,
+    input::input_handler::QueryEachable,
     world::{Block, Building, Tile, edges},
 };
 
-/// The plan must be the actual member of `plans`, preserving Java's reference
-/// comparison when excluding itself. Later overlapping plans replace earlier
-/// directionals, exactly as QueryEachable(null, plans)'s fallback scan does.
-pub fn get_tiling(world: &World, plan: &BuildPlan, plans: &[&BuildPlan]) -> Option<[i32; 5]> {
+/// Later overlapping plans replace earlier directionals. The finder never
+/// stops at a single hit, even when the first tree supplied a neighbor.
+pub fn get_tiling(world: &World, plan: &BuildPlan, plans: QueryEachable<'_>) -> Option<[i32; 5]> {
     let preview_tile;
     let tile = if plan.world_context {
         plan.tile(world)?
@@ -34,9 +33,10 @@ pub fn get_tiling(world: &World, plan: &BuildPlan, plans: &[&BuildPlan]) -> Opti
         &preview_tile
     };
     let mut directionals = [None; 4];
-    for &other in plans {
+    let block = world.resolve_block(plan.block.as_ref().unwrap());
+    let _ = plans.find(plan.x, plan.y, block.size + 2, |other| {
         if other.breaking || std::ptr::eq(plan, other) {
-            continue;
+            return false;
         }
         let block = world.resolve_block(other.block.as_ref().unwrap());
         for (direction, directional) in directionals.iter_mut().enumerate() {
@@ -51,8 +51,8 @@ pub fn get_tiling(world: &World, plan: &BuildPlan, plans: &[&BuildPlan]) -> Opti
                 *directional = Some(other);
             }
         }
-    }
-    let block = world.resolve_block(plan.block.as_ref().unwrap());
+        false
+    });
     let connects = |relative| {
         blends_direction(
             world,

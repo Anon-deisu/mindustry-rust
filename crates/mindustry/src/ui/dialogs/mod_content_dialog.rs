@@ -25,7 +25,7 @@ pub struct ModContentDialog {
     title: String,
     contents: Vec<ContentValue>,
     brightness: Vec<Color>,
-    scroll: SettingsScroll,
+    pub(super) scroll: SettingsScroll,
     tooltips: ContentTooltips,
 }
 

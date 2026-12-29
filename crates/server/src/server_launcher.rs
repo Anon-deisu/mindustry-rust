@@ -2,7 +2,7 @@
 // Source: Arc/backends/backend-headless/src/arc/backend/headless/HeadlessApplication.java
 use crate::{
     runtime::ServerRuntime,
-    server_control::{ServerControl, ServerTask, Shutdown},
+    server_control::{ServerControl, Shutdown},
     server_log, terminal,
 };
 use mindustry::net::be_control::{BeControl, Event, UPDATE_INTERVAL};
@@ -23,12 +23,11 @@ impl ServerLauncher {
         crash: &mut mindustry::net::crash_handler::CrashHandler,
     ) -> Result<(), Box<dyn std::error::Error>> {
         server_log::launcher();
-        let mut graphics = crate::headless_clock::HeadlessClock::new();
         let assets = std::env::var_os("MINDUSTRY_ASSETS")
             .map_or_else(mindustry::core::file_tree::default_assets_path, PathBuf::from);
         let runtime = ServerRuntime::initialize_for_launch(PathBuf::from("config"), assets, crash)?;
-        let server = control.insert(ServerControl::new(runtime)?);
-        server.post(ServerTask::Startup(args));
+        let graphics = runtime.graphics.clone();
+        let server = control.insert(ServerControl::new(runtime, args)?);
         server.init_plugins()?;
         server.runtime.server_loaded()?;
         server.plugins_server_loaded()?;
@@ -56,9 +55,8 @@ impl ServerLauncher {
             if let Some(updates) = &updates {
                 poll_be_control(server, &mut updates.borrow_mut())?;
             }
-            graphics.begin_frame();
-            server.runtime.frames_per_second = graphics.frames_per_second;
-            server.update(graphics.delta_time)?;
+            graphics.increment_frame_id();
+            server.update(graphics.delta_time())?;
             server.flush_logs()?;
             graphics.update_time(Instant::now());
         }

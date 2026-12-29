@@ -40,6 +40,7 @@ use crate::{
     ctype::ContentType,
     entities::units::BuildPlan,
     graphics::{DrawList, Drawf, Lod, draw::RegionSource},
+    input::input_handler::QueryEachable,
     io::type_io::Object,
     world::{
         Block,
@@ -52,7 +53,7 @@ impl LogisticsRuntime {
     pub fn draw_plan_region(
         world: &World,
         plan: &BuildPlan,
-        plans: &[&BuildPlan],
+        plans: QueryEachable<'_>,
         regions: &impl RegionSource,
         draw: &mut DrawList,
         player_team: Option<TeamId>,
@@ -337,7 +338,7 @@ impl LogisticsRuntime {
     pub fn draw_plan_config_top(
         world: &World,
         plan: &BuildPlan,
-        plans: &[&BuildPlan],
+        plans: QueryEachable<'_>,
         regions: &impl RegionSource,
         draw: &mut DrawList,
         lod: &Lod,
@@ -529,7 +530,7 @@ fn item_bridge_top(
     block: &Block,
     config: &ItemBridge,
     plan: &BuildPlan,
-    plans: &[&BuildPlan],
+    plans: QueryEachable<'_>,
     regions: &impl RegionSource,
     draw: &mut DrawList,
     opacity: f32,
@@ -543,11 +544,13 @@ fn item_bridge_top(
     {
         return;
     }
-    let other = plans.iter().copied().find(|other| {
+    let target_x = plan.x.wrapping_add(point.x);
+    let target_y = plan.y.wrapping_add(point.y);
+    let other = plans.find(target_x, target_y, 1, |other| {
         other.block == plan.block
-            && !std::ptr::eq(*other, plan)
-            && plan.x.wrapping_add(point.x) == other.x
-            && plan.y.wrapping_add(point.y) == other.y
+            && !std::ptr::eq(other, plan)
+            && target_x == other.x
+            && target_y == other.y
     });
     let Some(other) = other else {
         return;
@@ -577,7 +580,7 @@ fn direction_bridge_top(
     block: &Block,
     config: &DirectionBridge,
     plan: &BuildPlan,
-    plans: &[&BuildPlan],
+    plans: QueryEachable<'_>,
     regions: &impl RegionSource,
     draw: &mut DrawList,
     lod: &Lod,
@@ -586,7 +589,7 @@ fn direction_bridge_top(
     let [dx, dy] = autotiler::direction(plan.rotation);
     let mut other_distance = config.range;
     let mut other_plan = None;
-    for &other in plans {
+    let _ = plans.find(plan.x, plan.y, config.range * 2 + 1, |other| {
         if other.block == plan.block
             && !std::ptr::eq(other, plan)
             && (other.x - plan.x).clamp(-1, 1) == dx
@@ -600,7 +603,8 @@ fn direction_bridge_top(
                 other_distance = distance;
             }
         }
-    }
+        false
+    });
     let Some(other) = other_plan else {
         return;
     };
@@ -623,7 +627,7 @@ fn power_node_top(
     block: &Block,
     config: &PowerNode,
     plan: &BuildPlan,
-    plans: &[&BuildPlan],
+    plans: QueryEachable<'_>,
     regions: &impl RegionSource,
     draw: &mut DrawList,
     lod: &Lod,
@@ -644,7 +648,7 @@ fn power_node_top(
     for point in points {
         let target_x = plan.x.wrapping_add(point.x);
         let target_y = plan.y.wrapping_add(point.y);
-        let other = plans.iter().copied().find(|other| {
+        let other = plans.find(target_x, target_y, 1, |other| {
             let Some(other_block) = other
                 .block
                 .as_ref()
@@ -656,7 +660,7 @@ fn power_node_top(
                 && target_y >= other.y - (other_block.size - 1) / 2
                 && target_x <= other.x + other_block.size / 2
                 && target_y <= other.y + other_block.size / 2
-                && !std::ptr::eq(*other, plan)
+                && !std::ptr::eq(other, plan)
                 && other_block.has_power
         });
         let Some(other) = other else {

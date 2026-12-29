@@ -1,38 +1,97 @@
 package mindustry.rust;
 
 import arc.files.Fi;
+import arc.util.CommandHandler;
 import java.io.File;
 import java.io.IOException;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.WeakHashMap;
+import mindustry.Vars;
+import mindustry.core.NetServer;
 import mindustry.gen.Player;
 import mindustry.mod.Mod;
 import mindustry.mod.ModClassLoader;
+import mindustry.mod.Mods;
+import mindustry.server.ServerControl;
 
 /** The only JNI boundary. Game state, event order and command execution live in Rust. */
 public final class Bridge {
+    /** Supplied by the Android Activity to create a DexClassLoader on ART. */
+    public interface JarFactory {
+        ClassLoader loadJar(String source, ClassLoader parent) throws IOException;
+    }
+
+    private static final Map<Class<?>, File> configs = Collections.synchronizedMap(new WeakHashMap<>());
     private final ModClassLoader loader = new ModClassLoader(Mod.class.getClassLoader());
+    private final Map<Mod, ClassLoader> jars = new IdentityHashMap<>();
+    private final JarFactory factory;
+
+    public Bridge(boolean headless, String directory, JarFactory factory) {
+        this.factory = factory;
+        Vars.headless = headless;
+        Vars.mobile = Vars.android = factory != null;
+        Vars.ios = false;
+        Vars.modDirectory = new Fi(directory);
+        Vars.dataDirectory = Vars.modDirectory.parent();
+        Vars.screenshotDirectory = Vars.dataDirectory.child("screenshots");
+        Vars.customMapDirectory = Vars.dataDirectory.child("maps");
+        Vars.mapPreviewDirectory = Vars.dataDirectory.child("previews");
+        Vars.saveDirectory = Vars.dataDirectory.child("saves");
+        Vars.tmpDirectory = Vars.dataDirectory.child("tmp");
+        Vars.assetCacheDirectory = Vars.dataDirectory.child("assetCache");
+        Vars.schematicDirectory = Vars.dataDirectory.child("schematics");
+        Vars.bebuildDirectory = Vars.dataDirectory.child("be_builds");
+        Vars.serverCacheFile = Vars.dataDirectory.child("server_list.json");
+        Vars.mods = new Mods(loader);
+        Vars.netServer = null;
+        ServerControl.instance = null;
+    }
 
     public Mod load(String source, String className, String config) throws Exception {
-        ModClassLoader.Jar jar = loader.open(new File(source), new File(config));
+        ClassLoader jar = factory == null ? loader.open(new File(source)) : factory.loadJar(source, loader);
+        loader.addChild(jar);
+        Class<?> main = null;
         try {
-            Class<?> main = Class.forName(className, true, jar);
+            main = Class.forName(className, true, jar);
             Class<?> parent = main.getSuperclass();
             if ((parent.getName().equals("mindustry.mod.Plugin") || parent.getName().equals("mindustry.mod.Mod"))
                     && parent.getClassLoader() != Mod.class.getClassLoader()) {
                 throw new IllegalArgumentException("Mod JAR bundles its own Mindustry API; declare Mindustry as compileOnly.");
             }
-            return main.asSubclass(Mod.class).getDeclaredConstructor().newInstance();
+            configs.put(main, new File(config));
+            Mod mod = main.asSubclass(Mod.class).getDeclaredConstructor().newInstance();
+            jars.put(mod, jar);
+            return mod;
         } catch (Throwable failure) {
+            if (main != null) configs.remove(main);
             loader.close(jar);
             throw failure;
         }
     }
 
     public void unload(Mod mod) throws IOException {
-        loader.close((ModClassLoader.Jar)mod.getClass().getClassLoader());
+        configs.remove(mod.getClass());
+        loader.close(jars.remove(mod));
+    }
+
+    public void seed(CommandHandler handler, String[] metadata, boolean client) {
+        handler.seed(metadata);
+        if (client && Vars.netServer == null) Vars.netServer = new NetServer(handler);
+    }
+
+    public void init(Mod mod, CommandHandler handler) {
+        if (Vars.headless && ServerControl.instance == null) {
+            ServerControl.instance = new ServerControl(handler);
+        }
+        mod.init();
     }
 
     public static Fi configFolder(Class<?> mod) {
-        return new Fi(((ModClassLoader.Jar)mod.getClassLoader()).configuration);
+        File folder = configs.get(mod);
+        if (folder == null) throw new IllegalArgumentException("Mod is not loaded yet (or missing)!");
+        return new Fi(folder);
     }
 
     public static native void register(boolean client, String text, String params, String description, Object callback);
@@ -40,7 +99,9 @@ public final class Bridge {
     public static native void prefix(boolean client, String prefix);
     public static native void sendMessage(Player player, String text);
     public static native void log(String level, String format, String[] arguments);
-    public static native void subscribe(Class<?> type, Object listener);
+    public static native void subscribe(Object type, String name, Object listener);
     public static native boolean unsubscribe(Class<?> type, Object listener);
+    public static native void fire(Object type, Object event);
+    public static native void clearEvents();
     public static native void declareContent(Object content);
 }

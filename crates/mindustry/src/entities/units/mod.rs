@@ -7,4 +7,4 @@ pub mod weapon_target;
 pub use build_plan::{BuildPlan, BuildPlanQueue, BuildPlanRef};
 pub use status_entry::{StatusEntry, StatusEntryPool, StatusEntryRef};
 pub use unit_controller::{UnitController, UnitControllerKind};
-pub use weapon_mount::{WeaponEvent, WeaponMount, WeaponTarget, WeaponTargetRef};
+pub use weapon_mount::{WeaponEvent, WeaponMount, WeaponMountRef, WeaponTarget, WeaponTargetRef};

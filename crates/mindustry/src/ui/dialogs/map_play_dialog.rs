@@ -134,6 +134,9 @@ impl MapPlayDialog {
         self.prepared_rules = Some(rules);
         Ok(())
     }
+    pub fn hide_loadout(&mut self) {
+        self.custom_rules.hide_loadout(self.prepared_rules.as_mut().unwrap());
+    }
     pub fn input_rules_content(
         &mut self,
         event: UiInput,

@@ -17,12 +17,13 @@ use super::{
     type_io,
 };
 use crate::{
-    EntityId, TilePosition,
+    TilePosition,
     arc::math::Mathf,
     core::World,
     entities::{UnitWorld, comp::player_comp::Player, unit_ref::UnitRef},
     game::Rules,
     type_::UnitEntityKind,
+    world::BuildingRef,
 };
 use std::io::{self, Read, Write};
 
@@ -45,12 +46,12 @@ pub trait PlayerUnitResolver {
     ) -> io::Result<TilePosition>;
 
     /// `building instanceof ControlBlock cont ? cont.unit() : null`.
-    /// The building ID has already been resolved through `world.build(tilePos)`.
+    /// The original building reference comes from `world.build(tilePos)`.
     fn control_block_unit(
         &mut self,
         world: &mut World,
         units: &mut UnitWorld,
-        building: EntityId,
+        building: &BuildingRef,
         rules: &Rules,
     ) -> io::Result<Option<UnitRef>>;
 }
@@ -382,13 +383,10 @@ pub fn read_unit_reference<R: Read>(
     let id = input.read_i32()?;
     match tag {
         2 => Ok(units.unit_ref(id)),
-        1 => {
-            let building = world.build_at(id).map(|building| building.id);
-            match building {
-                Some(building) => resolver.control_block_unit(world, units, building, rules),
-                None => Ok(None),
-            }
-        }
+        1 => match world.current_build_ref(id) {
+            Some(building) => resolver.control_block_unit(world, units, &building, rules),
+            None => Ok(None),
+        },
         // TypeIO.readUnit returns null both for tag 0 and for unknown tags,
         // after consuming the int in every case.
         _ => Ok(None),

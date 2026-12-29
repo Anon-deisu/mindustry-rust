@@ -1,6 +1,6 @@
 // Source: core/src/mindustry/input/Placement.java
 use super::placement_chain;
-use super::placement_hooks::BridgeSpec;
+pub use super::placement_hooks::BridgeSpec;
 use crate::{
     TeamId, TilePosition,
     ai::PathfindQueue,
@@ -314,12 +314,26 @@ impl Placement {
         }
         *points = result;
     }
-    /// Original Placement.calculateBridges gates and shared bridge-placement DP.
+    /// Placement.calculateBridges(plans, ItemBridge): no junctions or avoidance.
+    pub fn calculate_item_bridges(
+        plans: &mut Vec<BuildPlanRef>,
+        context: &BuildContext<'_>,
+        team: TeamId,
+        block: &ContentRef,
+    ) {
+        let bridge = BridgeSpec::item(context.world, block).unwrap();
+        Self::calculate_bridges(plans, context, team, &bridge, false, |_| false);
+    }
+
+    /// The ItemBridge and DirectionBridge overloads share their placement gates
+    /// and DP while the caller supplies junction availability and avoidance.
     pub fn calculate_bridges(
         plans: &mut Vec<BuildPlanRef>,
         context: &BuildContext<'_>,
         team: TeamId,
         bridge: &BridgeSpec,
+        has_junction: bool,
+        avoid: impl Fn(&ContentRef) -> bool,
     ) {
         if Self::is_side_place(plans) || plans.is_empty() {
             return;
@@ -341,7 +355,7 @@ impl Placement {
         {
             return;
         }
-        Self::smart_calculate_bridges(plans, context, team, bridge);
+        Self::smart_calculate_bridges(plans, context, team, bridge, has_junction, avoid);
     }
 
     fn smart_calculate_bridges(
@@ -349,6 +363,8 @@ impl Placement {
         context: &BuildContext<'_>,
         team: TeamId,
         bridge: &BridgeSpec,
+        has_junction: bool,
+        avoid: impl Fn(&ContentRef) -> bool,
     ) {
         let world = context.world;
         let placeable = |reference: &BuildPlanRef| {
@@ -366,8 +382,7 @@ impl Placement {
             ) || plan.tile(world).is_some_and(|tile| &tile.block == block))
                 && !(!reference.ptr_eq(&plans[0])
                     && plan.build(world).is_some_and(|build| {
-                        build.rotation != plan.rotation
-                            && bridge.avoids(world, &plan.tile(world).unwrap().block)
+                        build.rotation != plan.rotation && avoid(&plan.tile(world).unwrap().block)
                     }))
         };
         const CONVEYOR_COST: i32 = 3;
@@ -384,11 +399,8 @@ impl Placement {
         for i in 1..n {
             let cur = &plans[i];
             let can_place = placeable(cur);
-            let need_junction = bridge.has_junction
-                && cur
-                    .borrow()
-                    .tile(world)
-                    .is_none_or(|tile| bridge.avoids(world, &tile.block));
+            let need_junction = has_junction
+                && cur.borrow().tile(world).is_none_or(|tile| avoid(&tile.block));
             if !can_place && !need_junction {
                 continue;
             }

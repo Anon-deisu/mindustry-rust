@@ -2,7 +2,7 @@
 // Source: Arc/arc-core/src/arc/mock/MockAudio.java
 use mindustry::{
     core::Logic,
-    entities::{comp::unit_comp::UnitEvent, fires::FireEvent},
+    entities::fires::FireEvent,
     world::blocks::{
         defense::{runtime::DefenseEvent, turrets::turret::TurretEvent},
         production::runtime::ProductionEvent,
@@ -16,12 +16,7 @@ pub fn finish_frame(logic: &mut Logic) {
     logic.fog_discovered_buildings.clear();
     logic.fog_render_events.clear();
     logic.units.weapon_events.clear();
-    logic.units.events.retain(|event| {
-        !matches!(
-            event,
-            UnitEvent::Sound { .. } | UnitEvent::SoundLoop { .. } | UnitEvent::WeaponSoundStop { .. }
-        )
-    });
+    logic.units.events.clear();
     logic.combat.events.clear();
     let world = &mut logic.world;
     // BlockRenderer is the consumer of WorldEvent; simulation/JS events are

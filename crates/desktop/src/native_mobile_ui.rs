@@ -24,9 +24,10 @@ use mindustry::{
         fonts::icon_code,
         fragments::placement_fragment::PlacementCommand,
         icon_draw,
+        menus::SchematicSave,
     },
 };
-use std::{cell::RefCell, io, rc::Rc};
+use std::{io, rc::Rc};
 
 #[derive(Default)]
 pub(super) struct MobileUiState {
@@ -212,11 +213,18 @@ impl Application {
     }
 
     pub(super) fn sync_native_mobile_ui(&mut self) {
-        let platform = self.ui.menu.platform;
-        self.ui.hud.set_mobile_platform(platform);
+        self.sync_mobile_hud();
+        self.sync_mobile_placement();
+    }
+
+    pub(super) fn sync_mobile_hud(&mut self) {
+        self.ui.hud.set_mobile_platform(self.ui.menu.platform);
         if self.ui.settings.settings.get_bool("console") && self.logic.state.is_game() {
             self.ui.hud.shown = true;
         }
+    }
+
+    pub(super) fn sync_mobile_placement(&mut self) {
         let pressed = match self.mobile_button {
             Some(MobileButton::Placement(command))
                 if self.ui.placement.command_at(self.input.pointer) == Some(command) =>
@@ -231,7 +239,7 @@ impl Application {
         self.ui.placement.set_mobile_input(
             self.mobile_input.is_some(),
             self.ui.hud.shown() && self.logic.state.is_game(),
-            platform,
+            self.ui.menu.platform,
             &self.desktop_input.handler,
             &self.logic,
             pressed,
@@ -354,7 +362,7 @@ impl Application {
         let mobile = &native.input;
         let player = self.logic.players.player(self.local_player_id);
         if mobile.has_schematic(handler) {
-            let can_save = mobile.last_schematic.as_ref().unwrap().file.is_none();
+            let can_save = mobile.last_schematic.as_ref().unwrap().borrow().file.is_none();
             layout.add_schematic(left, bottom, scale, can_save);
             return layout;
         }
@@ -601,13 +609,12 @@ impl Application {
                 );
             }
             MobileButton::ChatOrLibrary => actions.push(UiAction::Database),
-            MobileButton::SaveSchematic | MobileButton::ConsoleInput => {
-                if button == MobileButton::SaveSchematic {
-                    self.ui.menus.schematic_name();
-                } else {
-                    self.ui.menus.console_text_input();
+            MobileButton::SaveSchematic => {
+                if let Some(last) = &self.mobile_input.as_ref().unwrap().input.last_schematic {
+                    self.ui.menus.schematic_name(last);
                 }
             }
+            MobileButton::ConsoleInput => self.ui.menus.console_text_input(),
             MobileButton::ConsoleUp => self.ui.menu.console.borrow_mut().scroll(1.0),
             MobileButton::ConsoleDown => self.ui.menu.console.borrow_mut().scroll(-1.0),
             MobileButton::ConsoleFile => {
@@ -729,26 +736,14 @@ impl Application {
 
     // InputHandler.showSchematicSave. Use the library object for both
     // SchematicCreateEvent and showInfo, after the library has sorted it.
-    pub(super) fn save_selected_schematic(
-        &mut self,
-        name: String,
-        confirmed: bool,
-    ) -> io::Result<()> {
-        let existing = self
-            .schematics
-            .all()
-            .iter()
-            .find(|s| s.borrow().name() == name)
-            .cloned();
-        if existing.is_some() && !confirmed {
-            self.ui.menus.confirm_schematic_replace(name);
+    pub(super) fn save_selected_schematic(&mut self, save: SchematicSave) -> io::Result<()> {
+        if save.replacement.is_none()
+            && let Some(target) = self.schematics.all().iter().find(|s| s.borrow().name() == save.name)
+        {
+            self.ui.menus.confirm_schematic_replace(save, target);
             return Ok(());
         }
-        let last = match &mut self.mobile_input {
-            Some(mobile) => &mut mobile.input.last_schematic,
-            None => &mut self.desktop_input.last_schematic,
-        };
-        let schematic = Rc::new(RefCell::new(last.take().unwrap()));
+        let SchematicSave { schematic, name, replacement } = save;
         let context = SchematicLibraryContext {
             registry: &self.content,
             blocks: &self.logic.world.blocks,
@@ -757,8 +752,8 @@ impl Application {
             network_client: self.logic.network_client,
             researched: &self.logic.state.rules.researched,
         };
-        let created = existing.is_none();
-        let (target, result) = if let Some(target) = existing {
+        let created = replacement.is_none();
+        let (target, result) = if let Some(target) = replacement {
             let renderer = &mut self.native.as_mut().unwrap().renderer;
             let result = self
                 .schematics
@@ -773,24 +768,17 @@ impl Application {
                 value.tags.insert("description".into(), String::new());
             }
             let result = self.schematics.add(Rc::clone(&schematic), &context);
-            (Rc::clone(&schematic), result)
+            (schematic, result)
         };
-        *last = Some(schematic.borrow().clone());
         if let Err(error) = result {
-            self.ui.show_error_message(error.to_string());
+            self.ui.show_exception("", &error);
+            crate::native_log::error!("[Schematics] {error}");
         }
-        let index = self
-            .schematics
-            .all()
-            .iter()
-            .position(|value| Rc::ptr_eq(value, &target))
-            .unwrap();
+        let index = self.schematic_index(&target);
         self.ui.show_info_fade("@schematic.saved");
         self.ui.schematics.show_info(index);
         if created {
-            self.fire_native_ui_event(&mut SchematicCreateEvent {
-                schematic: target.clone(),
-            })?;
+            self.fire_native_ui_event(&mut SchematicCreateEvent { schematic: target })?;
         }
         Ok(())
     }

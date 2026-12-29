@@ -23,7 +23,7 @@ enum BridgeKind {
 }
 
 #[derive(Clone, Copy)]
-enum Avoid {
+pub(super) enum Avoid {
     Conveyor,
     DuctOrConveyor,
     DuctStackOrConveyor,
@@ -33,18 +33,16 @@ enum Avoid {
 /// Retains the selected original configuration allocation. Each operation
 /// borrows its current fields; no bridge configuration body is copied.
 pub struct BridgeSpec {
-    pub block: ContentRef,
-    pub has_junction: bool,
+    pub(super) block: ContentRef,
     definition: Definition<LogisticsBlock>,
     kind: BridgeKind,
-    avoid: Avoid,
 }
 
-impl BridgeSpec {
-    pub fn avoids(&self, world: &World, block: &ContentRef) -> bool {
+impl Avoid {
+    pub fn test(self, world: &World, block: &ContentRef) -> bool {
         let definition = world.logistics.definition(block);
         let definition = definition.as_deref();
-        match self.avoid {
+        match self {
             Avoid::Conveyor => is_conveyor(definition),
             Avoid::DuctOrConveyor => is_duct(definition) || is_conveyor(definition),
             Avoid::DuctStackOrConveyor => {
@@ -54,6 +52,24 @@ impl BridgeSpec {
             }
             Avoid::Conduit => is_conduit(definition),
         }
+    }
+}
+
+impl BridgeSpec {
+    pub fn item(world: &World, block: &ContentRef) -> Option<Self> {
+        Some(Self {
+            block: block.clone(),
+            definition: item_bridge(world, block)?,
+            kind: BridgeKind::Item,
+        })
+    }
+
+    pub fn direction(world: &World, block: &ContentRef) -> Option<Self> {
+        Some(Self {
+            block: block.clone(),
+            definition: direction_bridge(world, block)?,
+            kind: BridgeKind::Direction,
+        })
     }
 
     pub fn positions_valid(&self, x: i32, y: i32, other_x: i32, other_y: i32) -> bool {
@@ -185,74 +201,48 @@ pub fn get_replacement(
 
 /// Transport handlePlacementLine dispatch. The common bridge placement
 /// algorithm owns orthogonality, side-place and bridge unlock checks.
-pub fn bridge_spec(context: &BuildContext<'_>, block: &ContentRef) -> Option<BridgeSpec> {
+pub(super) fn bridge_spec(
+    context: &BuildContext<'_>,
+    block: &ContentRef,
+) -> Option<(BridgeSpec, bool, Avoid)> {
     let world = context.world;
     let selected = world.logistics.definition(block)?;
     match &*selected {
         LogisticsBlock::Conveyor(config) | LogisticsBlock::ArmoredConveyor(config) => {
             let block = config.bridge_replacement.as_ref()?;
-            let (definition, kind, avoid) = match world.logistics.definition(block).as_deref() {
+            let (bridge, avoid) = match world.logistics.definition(block).as_deref() {
                 Some(LogisticsBlock::DuctBridge(_)) => (
-                    world.logistics.definition_handle(block).unwrap(),
-                    BridgeKind::Direction,
+                    BridgeSpec::direction(world, block)?,
                     Avoid::DuctOrConveyor,
                 ),
-                _ => (
-                    item_bridge(world, block)?,
-                    BridgeKind::Item,
-                    Avoid::Conveyor,
-                ),
+                _ => (BridgeSpec::item(world, block)?, Avoid::Conveyor),
             };
-            Some(BridgeSpec {
-                block: block.clone(),
-                has_junction: config.junction_replacement.is_some(),
-                definition,
-                kind,
-                avoid,
-            })
+            Some((bridge, config.junction_replacement.is_some(), avoid))
         }
         LogisticsBlock::Duct(config) => {
             let block = config.bridge_replacement.as_ref()?;
-            let (definition, kind) = match world.logistics.definition(block).as_deref() {
-                Some(LogisticsBlock::DuctBridge(_)) => (
-                    world.logistics.definition_handle(block).unwrap(),
-                    BridgeKind::Direction,
-                ),
-                _ => (item_bridge(world, block)?, BridgeKind::Item),
+            let bridge = match world.logistics.definition(block).as_deref() {
+                Some(LogisticsBlock::DuctBridge(_)) => BridgeSpec::direction(world, block)?,
+                _ => BridgeSpec::item(world, block)?,
             };
-            Some(BridgeSpec {
-                block: block.clone(),
-                has_junction: config
-                    .junction_replacement
-                    .as_ref()
-                    .is_some_and(|reference| duct_junction_available(context, reference)),
-                definition,
-                kind,
-                avoid: Avoid::DuctStackOrConveyor,
-            })
+            let has_junction = config
+                .junction_replacement
+                .as_ref()
+                .is_some_and(|reference| duct_junction_available(context, reference));
+            Some((bridge, has_junction, Avoid::DuctStackOrConveyor))
         }
         LogisticsBlock::Conduit(config) | LogisticsBlock::ArmoredConduit(config) => {
             let item = config.bridge_replacement.as_ref()?;
-            let (block, definition, kind) = match config
+            let bridge = match config
                 .rot_bridge_replacement
                 .as_ref()
-                .and_then(|block| direction_bridge(world, block).map(|bridge| (block, bridge)))
+                .and_then(|block| BridgeSpec::direction(world, block))
             {
-                Some((block, bridge)) => (block, bridge, BridgeKind::Direction),
-                None => (
-                    item,
-                    item_bridge(world, item)
-                        .expect("Conduit.bridgeReplacement is an ItemBridge after init"),
-                    BridgeKind::Item,
-                ),
+                Some(bridge) => bridge,
+                None => BridgeSpec::item(world, item)
+                    .expect("Conduit.bridgeReplacement is an ItemBridge after init"),
             };
-            Some(BridgeSpec {
-                block: block.clone(),
-                has_junction: true,
-                definition,
-                kind,
-                avoid: Avoid::Conduit,
-            })
+            Some((bridge, true, Avoid::Conduit))
         }
         _ => None,
     }

@@ -5,7 +5,7 @@
 // Source: core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
 // Source: core/src/mindustry/core/UI.java (loadAnd)
 // Source: core/src/mindustry/core/World.java (loadMap)
-// Source: core/src/mindustry/core/Control.java (playMap)
+// Source: core/src/mindustry/core/Control.java (playMap, dispose)
 // Source: desktop/src/mindustry/desktop/DesktopLauncher.java
 //! Application-thread save commands. SaveRuntime alone borrows the canonical Logic.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -372,6 +372,28 @@ impl super::Application {
         Ok(())
     }
 
+    /// Control.dispose writes the file directly, without SaveSlot.save bookkeeping.
+    pub(super) fn save_on_dispose(&mut self) {
+        let Some(slot) = self.saves.get_current() else {
+            return;
+        };
+        if !slot.is_autosave(&self.ui.settings.settings)
+            || self.net.client()
+            || self.logic.state.is_menu()
+            || self.logic.state.game_over
+        {
+            return;
+        }
+        let file = slot.file.clone();
+        let result = self
+            .with_save_runtime(|runtime| runtime.save_file(&file, &SaveOptions::default()))
+            .and_then(|()| self.ui.settings.settings.force_save());
+        match result {
+            Ok(()) => crate::native_log::info!("Saved on exit."),
+            Err(error) => crate::native_log::error!("{error}"),
+        }
+    }
+
     pub(super) fn load_saved_game(&mut self, id: i32) -> io::Result<()> {
         self.net.close_server()?;
         self.net_client.disconnect_no_reset(&mut self.net)?;
@@ -480,9 +502,10 @@ impl super::Application {
         path: &Path,
         mode: Gamemode,
         edited_rules: Option<Rules>,
+        playtest: Option<mindustry::maps::Map>,
     ) -> io::Result<()> {
-        let selected = self.ui.custom.play.last_map.as_ref()
-            .filter(|map| map.file == path)
+        let selected = playtest.as_ref()
+            .or_else(|| self.ui.custom.play.last_map.as_ref().filter(|map| map.file == path))
             .or_else(|| self.ui.custom.list.maps.iter().find(|map| map.file == path));
         let map = match selected {
             Some(map) => map.clone(),
@@ -502,7 +525,7 @@ impl super::Application {
         } else {
             let result = self.with_save_runtime(|runtime| {
                 runtime.is_map = true;
-                runtime.load_with_filter(path, &mut |_, logic, registry, hooks, resources| {
+                runtime.load_with_filter(&map, &mut |map, logic, registry, hooks, resources| {
                     hooks.with_runtime_services(logic, registry, resources, &mut |logic, services| {
                         let default_team = logic.state.rules.default_team;
                         let wave_team = logic.state.rules.wave_team;
@@ -600,9 +623,13 @@ impl super::Application {
         rules.retain_content_fields(old_rules, |content| {
             self.logic.state.data.borrow().is_patched(content)
         });
-        rules.sector = None;
-        rules.editor = false;
         self.logic.state.rules = rules;
+        if let Some(map) = playtest {
+            self.logic.state.playtesting_map = Some(map);
+            self.logic.state.rules.playtesting = true;
+        }
+        self.logic.state.rules.sector = None;
+        self.logic.state.rules.editor = false;
         self.logic.world.default_team = self.logic.state.rules.default_team;
         self.with_save_runtime(|runtime| runtime.fire_rules_load(false))
     }

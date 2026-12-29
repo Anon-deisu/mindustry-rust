@@ -34,7 +34,7 @@ use crate::{
         CombatWorld, UnitRef, UnitWorld, comp::Player, entity_pool::EntityHandle,
         units::BuildPlanRef,
     },
-    game::{GameState, Schematic, event_type::UnitDestroyEvent},
+    game::{GameState, SchematicHandle, event_type::UnitDestroyEvent},
     ui::fragments::block_config_fragment::BlockConfigFragment,
     world::{BuildingRef, TILE_SIZE, build::BuildEnvironment, meta::VisibilityContext},
 };
@@ -147,7 +147,7 @@ pub struct MobileInput {
     pub mode: PlaceMode,
     pub last_block: Option<ContentRef>,
     pub last_placed: Option<BuildPlanRef>,
-    pub last_schematic: Option<Schematic>,
+    pub last_schematic: Option<SchematicHandle>,
     pub down: bool,
     pub manual_shooting: bool,
     pub target: Option<MobileTarget>,
@@ -212,19 +212,7 @@ impl DestroyWatch {
         let signal = fired.clone();
         let listener =
             EventListener::<SimulationEvents, UnitDestroyEvent>::new(move |_, ctx, event| {
-                let unit = ctx.unit(&event.unit);
-                if unit.is_player()
-                    && unit.local
-                    && ctx.combat.as_ref().is_some_and(|scope| {
-                        ctx.units
-                            .unit_type(unit.type_id)
-                            .weapons
-                            .iter()
-                            .any(|weapon| {
-                                scope.combat.bullet_types[weapon.bullet as usize].kill_shooter
-                            })
-                    })
-                {
+                if InputHandler::local_kill_shooter(ctx, &event.unit).is_some() {
                     signal.set(true);
                 }
                 Ok(())
@@ -392,8 +380,15 @@ impl MobileInput {
             self.update_movement(ctx, self.cursor_world, delta)?;
         }
         self.update_modes(ctx, pointer, delta);
-        self.removals
-            .retain(|plan| plan.borrow().anim_scale > 0.0001);
+        // MobileInput's descending loop decrements a second time after removal.
+        let mut index = self.removals.len() as isize - 1;
+        while index >= 0 {
+            if self.removals[index as usize].borrow().anim_scale <= 0.0001 {
+                self.removals.remove(index as usize);
+                index -= 1;
+            }
+            index -= 1;
+        }
         let player = ctx.frame.players.resolve_handle_mut(ctx.player);
         if player.shooting && !player.dead(ctx.world, ctx.units) {
             let unit = player.unit(ctx.world, ctx.units).unwrap();
@@ -406,6 +401,7 @@ impl MobileInput {
                 player.shooting = false;
             }
         }
+        ctx.handler.update_select_quadtree(ctx.world);
         Ok(events)
     }
 

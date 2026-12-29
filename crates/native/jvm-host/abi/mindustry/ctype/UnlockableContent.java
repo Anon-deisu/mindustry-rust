@@ -13,4 +13,8 @@ public abstract class UnlockableContent extends MappableContent {
         super(name);
         localizedName = this.name;
     }
+    protected UnlockableContent(String name, short id) {
+        super(name, id);
+        localizedName = this.name;
+    }
 }

@@ -92,6 +92,7 @@ impl Scripts {
         self.global_loaded
     }
     fn eval_global(&mut self, assets: &Path) -> Result<(), ScriptError> {
+        self.event_hub.set_icon_source(assets);
         let path = assets.join("scripts/global.js");
         let source = fs::read_to_string(&path).map_err(|error| ScriptError {
             file: path.display().to_string(),
@@ -230,14 +231,16 @@ impl Scripts {
         registry: &crate::content::ContentRegistry,
         settings: &mut crate::arc::settings::Settings,
         bundle: &crate::ui::Bundle,
-        net: Option<&mut crate::net::Net>,
+        net: &mut crate::net::Net,
+        server: Option<&mut crate::core::net_server::NetServer>,
         player: Option<crate::EntityId>,
         headless: bool,
         cursor: &mut usize,
     ) -> Result<(), ScriptError> {
         let mut host = script_host::GameHost::new(
-            logic, registry, settings, bundle, net, player, headless, self.event_hub(), cursor,
+            logic, registry, settings, bundle, Some(net), player, headless, self.event_hub(), cursor,
         );
+        host.net_server = server;
         self.dispatch_host_event(&mut host, script_host::simple_event(class))
     }
     pub fn dispatch_packet(

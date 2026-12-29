@@ -126,7 +126,7 @@ pub fn call_building_control_select(
             units,
             combat,
             frame,
-            player.as_ref().map(EntityHandle::id),
+            player.clone(),
             building,
         )?;
     }
@@ -215,13 +215,12 @@ pub fn building_control_select(
     units: &mut UnitWorld,
     combat: &mut CombatWorld,
     frame: &mut UnitFrameContext<'_, '_>,
-    player: Option<EntityId>,
+    player: Option<EntityHandle>,
     building: Option<&BuildingRef>,
 ) -> io::Result<()> {
     let (Some(player), Some(building)) = (player, building) else {
         return Ok(());
     };
-    let player = frame.players.player(player).reference.clone();
     if frame.players.resolve_handle(&player).dead(world, units) {
         return Ok(());
     }
@@ -603,7 +602,7 @@ fn allow_action(
     action.unit = unit.map(UnitRef::id);
     frame.services.net_server.admins.allow_player_action(
         frame.services.net,
-        actor.local,
+        Some(actor),
         &action,
         world.time,
         frame.services.settings,

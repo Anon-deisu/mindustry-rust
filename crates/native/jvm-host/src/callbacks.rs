@@ -10,7 +10,12 @@ use jni::{
     objects::{GlobalRef, JClass, JObject, JObjectArray, JString},
     sys::{JNI_FALSE, JNI_TRUE, jboolean},
 };
-use std::{cell::RefCell, collections::HashMap, ffi::c_void, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    ffi::c_void,
+    rc::Rc,
+};
 
 #[derive(Clone)]
 pub(crate) struct Command {
@@ -23,9 +28,21 @@ pub(crate) struct Command {
 #[derive(Clone)]
 pub(crate) struct Listener {
     pub owner: u64,
-    pub class: GlobalRef,
-    pub name: String,
+    pub key: GlobalRef,
+    pub name: Option<String>,
     pub listener: GlobalRef,
+}
+
+impl Listener {
+    pub fn call(&self, env: &mut JNIEnv, event: &JObject) -> JniResult<()> {
+        env.call_method(
+            &self.listener,
+            "get",
+            "(Ljava/lang/Object;)V",
+            &[event.into()],
+        )?
+        .v()
+    }
 }
 
 #[derive(Default)]
@@ -49,10 +66,16 @@ impl Registry {
 }
 
 struct Scope {
-    owner: u64,
+    owner: Cell<u64>,
     registry: Rc<RefCell<Registry>>,
-    actions: Vec<HostAction>,
-    declarations: Vec<GlobalRef>,
+    actions: RefCell<Vec<HostAction>>,
+    declarations: RefCell<Vec<(i32, GlobalRef)>>,
+}
+
+impl Scope {
+    fn emit(&self, action: HostAction) {
+        self.actions.borrow_mut().push(action);
+    }
 }
 
 thread_local! {
@@ -63,24 +86,30 @@ pub(crate) fn enter<T>(
     registry: &Rc<RefCell<Registry>>,
     owner: u64,
     body: impl FnOnce() -> JniResult<T>,
-) -> JniResult<(T, Vec<HostAction>, Vec<GlobalRef>)> {
+) -> JniResult<(T, Vec<HostAction>, Vec<(i32, GlobalRef)>)> {
     let previous = CURRENT.replace(Some(Scope {
-        owner,
+        owner: Cell::new(owner),
         registry: registry.clone(),
-        actions: Vec::new(),
-        declarations: Vec::new(),
+        actions: RefCell::new(Vec::new()),
+        declarations: RefCell::new(Vec::new()),
     }));
     let result = body();
     let scope = CURRENT.replace(previous).unwrap();
-    Ok((result?, scope.actions, scope.declarations))
+    Ok((
+        result?,
+        scope.actions.into_inner(),
+        scope.declarations.into_inner(),
+    ))
 }
 
 fn callback<T: Default>(
     env: &mut JNIEnv,
-    body: impl FnOnce(&mut JNIEnv, &mut Scope) -> JniResult<T>,
+    body: impl FnOnce(&mut JNIEnv, &Scope) -> JniResult<T>,
 ) -> T {
-    CURRENT.with_borrow_mut(|context| {
-        let Some(scope) = context.as_mut() else {
+    // A virtual Java getter such as getContentType() can itself invoke Log,
+    // Events or another native method. Mutate only the individual queues.
+    CURRENT.with_borrow(|context| {
+        let Some(scope) = context.as_ref() else {
             let _ = env.throw_new(
                 "java/lang/IllegalStateException",
                 "This API requires a synchronous Rust game callback",
@@ -121,13 +150,13 @@ extern "system" fn register(
         registry.commands.insert(
             callback,
             Command {
-                owner: scope.owner,
+                owner: scope.owner.get(),
                 client,
                 name: command.text.clone(),
                 runner: env.new_global_ref(runner)?,
             },
         );
-        scope.actions.push(HostAction::Register {
+        scope.emit(HostAction::Register {
             client,
             command,
             callback,
@@ -141,14 +170,14 @@ extern "system" fn remove(mut env: JNIEnv, _: JClass, client: jboolean, text: JS
         let text = string(env, &text)?;
         let client = client != JNI_FALSE;
         scope.registry.borrow_mut().remove_command(client, &text);
-        scope.actions.push(HostAction::Remove { client, text });
+        scope.emit(HostAction::Remove { client, text });
         Ok(())
     });
 }
 
 extern "system" fn prefix(mut env: JNIEnv, _: JClass, client: jboolean, text: JString) {
     callback(&mut env, |env, scope| {
-        scope.actions.push(HostAction::SetPrefix {
+        scope.emit(HostAction::SetPrefix {
             client: client != JNI_FALSE,
             prefix: string(env, &text)?,
         });
@@ -174,7 +203,7 @@ extern "system" fn send(mut env: JNIEnv, _: JClass, player: JObject, text: JStri
             };
             Some(identity)
         };
-        scope.actions.push(HostAction::SendMessage {
+        scope.emit(HostAction::SendMessage {
             player: receiver,
             text: string(env, &text)?,
         });
@@ -204,7 +233,7 @@ extern "system" fn log(
                 text.push(ch);
             }
         }
-        scope.actions.push(HostAction::Log {
+        scope.emit(HostAction::Log {
             level: string(env, &level)?,
             text,
         });
@@ -212,16 +241,23 @@ extern "system" fn log(
     });
 }
 
-extern "system" fn subscribe(mut env: JNIEnv, _: JClass, class: JClass, listener: JObject) {
+extern "system" fn subscribe(
+    mut env: JNIEnv,
+    _: JClass,
+    key: JObject,
+    name: JString,
+    listener: JObject,
+) {
     callback(&mut env, |env, scope| {
-        let raw = env
-            .call_method(&class, "getName", "()Ljava/lang/String;", &[])?
-            .l()?;
-        let name = string(env, &raw.into())?;
+        let name = if name.is_null() {
+            None
+        } else {
+            Some(string(env, &name)?)
+        };
         scope.registry.borrow_mut().listeners.push(Listener {
-            owner: scope.owner,
+            owner: scope.owner.get(),
             name,
-            class: env.new_global_ref(class)?,
+            key: env.new_global_ref(key)?,
             listener: env.new_global_ref(listener)?,
         });
         Ok(())
@@ -237,7 +273,7 @@ extern "system" fn unsubscribe(
     callback(&mut env, |env, scope| {
         let mut registry = scope.registry.borrow_mut();
         for (i, entry) in registry.listeners.iter().enumerate() {
-            if env.is_same_object(&entry.class, &class)?
+            if env.is_same_object(&entry.key, &class)?
                 && env.is_same_object(&entry.listener, &listener)?
             {
                 registry.listeners.remove(i);
@@ -248,10 +284,38 @@ extern "system" fn unsubscribe(
     })
 }
 
+/// A Java mod can fire its own class or enum events synchronously, including
+/// inside another listener. Registrations belong to the callee, not the sender.
+extern "system" fn fire(mut env: JNIEnv, _: JClass, key: JObject, event: JObject) {
+    callback(&mut env, |env, scope| {
+        let mut snapshot = Vec::new();
+        for listener in &scope.registry.borrow().listeners {
+            if env.is_same_object(&listener.key, &key)? {
+                snapshot.push(listener.clone());
+            }
+        }
+        for entry in snapshot {
+            let sender = scope.owner.replace(entry.owner);
+            let result = entry.call(env, &event);
+            scope.owner.set(sender);
+            result?;
+        }
+        Ok(())
+    });
+}
+
+extern "system" fn clear_events(mut env: JNIEnv, _: JClass) {
+    callback(&mut env, |_, scope| {
+        scope.registry.borrow_mut().listeners.clear();
+        Ok(())
+    });
+}
+
 extern "system" fn declare(mut env: JNIEnv, _: JClass, object: JObject) {
     callback(&mut env, |env, scope| {
-        java_content::declare(env, &object)?;
-        scope.declarations.push(env.new_global_ref(object)?);
+        let kind = java_content::declare(env, &object)?;
+        let object = env.new_global_ref(object)?;
+        scope.declarations.borrow_mut().push((kind, object));
         Ok(())
     });
 }
@@ -277,7 +341,7 @@ pub fn bind(env: &mut JNIEnv, class: &GlobalRef) -> JniResult<()> {
         ),
         (
             "subscribe",
-            "(Ljava/lang/Class;Ljava/lang/Object;)V",
+            "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/Object;)V",
             subscribe as *mut c_void,
         ),
         (
@@ -285,6 +349,12 @@ pub fn bind(env: &mut JNIEnv, class: &GlobalRef) -> JniResult<()> {
             "(Ljava/lang/Class;Ljava/lang/Object;)Z",
             unsubscribe as *mut c_void,
         ),
+        (
+            "fire",
+            "(Ljava/lang/Object;Ljava/lang/Object;)V",
+            fire as *mut c_void,
+        ),
+        ("clearEvents", "()V", clear_events as *mut c_void),
         (
             "declareContent",
             "(Ljava/lang/Object;)V",

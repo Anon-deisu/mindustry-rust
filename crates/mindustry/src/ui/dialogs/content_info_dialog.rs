@@ -34,7 +34,7 @@ use crate::{
     world::meta::{StatUnit, StatValue, Stats, stat_unit::StatIcon},
 };
 use super::{network_widgets::ContentTooltips, settings_menu_dialog::SettingsScroll};
-use crate::arc::scene::ui::tooltip::TooltipTarget;
+use crate::arc::scene::ui::{scroll_pane::ScrollPane, tooltip::TooltipTarget};
 use std::collections::BTreeSet;
 
 /// Block information retains its original canonical body; other content keeps
@@ -63,7 +63,7 @@ pub struct ContentInfoDialog {
     width: f32,
     height: f32,
     scale: f32,
-    scroll: SettingsScroll,
+    pub(super) scroll: ScrollPane,
     content_height: f32,
     pointer: [f32; 2],
     pressed: Option<usize>,
@@ -74,7 +74,6 @@ pub struct ContentInfoDialog {
     scroll_x: f32,
     content_width: f32,
     pressed_toggle: Option<String>,
-    horizontal_pan: Option<([f32; 2], bool)>,
     info_tips: Vec<(Bounds, String)>,
     tooltips: ContentTooltips,
     fields_bounds: Bounds,
@@ -92,7 +91,7 @@ impl Default for ContentInfoDialog {
             width: 0.0,
             height: 0.0,
             scale: 1.0,
-            scroll: SettingsScroll::default(),
+            scroll: ScrollPane::default(),
             content_height: 0.0,
             pointer: [0.0, 0.0],
             pressed: None,
@@ -103,7 +102,6 @@ impl Default for ContentInfoDialog {
             scroll_x: 0.0,
             content_width: 0.0,
             pressed_toggle: None,
-            horizontal_pan: None,
             info_tips: Vec::new(),
             tooltips: ContentTooltips::default(),
             fields_bounds: Bounds::default(),
@@ -1927,7 +1925,7 @@ impl ContentInfoDialog {
         self.patched = patched;
         self.console = console;
         self.class_name = class_name.into();
-        self.scroll = SettingsScroll::default();
+        self.scroll = ScrollPane::default();
         self.scroll_x = 0.0;
         self.content_width = 0.0;
         self.content_height = 0.0;
@@ -1938,7 +1936,6 @@ impl ContentInfoDialog {
         self.extra_text = None;
         self.pressed = None;
         self.pressed_toggle = None;
-        self.horizontal_pan = None;
         self.shown = true;
     }
     pub fn content_name<'a>(&'a self, world: &'a crate::core::World) -> Option<&'a str> {
@@ -1950,8 +1947,8 @@ impl ContentInfoDialog {
         self.width = width;
         self.height = height;
         self.scale = scale;
-        self.scroll.resize(self.pane(), self.content_height);
-        self.horizontal_pan = None;
+        self.scroll.cancel();
+        self.scroll.layout(self.pane(), [self.content_width, self.content_height]);
     }
     fn pane(&self) -> Bounds {
         let available = self.height - 154.0 * self.scale;
@@ -1975,9 +1972,7 @@ impl ContentInfoDialog {
         )
     }
     fn content_area(&self) -> Bounds {
-        let mut pane = self.pane();
-        pane.width = SettingsScroll::content_width(pane, self.content_height, self.scale);
-        pane
+        self.scroll.area
     }
     fn back(&self) -> Bounds {
         Bounds::new(
@@ -1993,9 +1988,7 @@ impl ContentInfoDialog {
     // ContentInfoDialog uses the default ScrollPane style. It allows both
     // axes but only draws the vertical bar; trackpad X and drag still pan X.
     pub fn scroll_horizontal(&mut self, amount: f32) {
-        let width = self.content_area().width;
-        self.scroll_x = (self.scroll_x - amount * width * 0.9 / 4.0)
-            .clamp(0.0, (self.content_width - width).max(0.0));
+        self.scroll.wheel(amount, 0.0);
     }
     fn hit(&self) -> Option<usize> {
         if self.back().contains(self.pointer[0], self.pointer[1]) {
@@ -2019,22 +2012,10 @@ impl ContentInfoDialog {
         None
     }
     pub fn input(&mut self, input: UiInput) -> Vec<UiAction> {
-        let pane = self.pane();
         let area = self.content_area();
         match input {
             UiInput::PointerMoved { x, y } => {
-                let dragged = self.scroll.drag(
-                    self.pointer, [x, y], pane, self.content_height, self.scale,
-                );
-                if let Some((start, mut active)) = self.horizontal_pan {
-                    active |= (x - start[0]).abs() >= 20.0 || (y - start[1]).abs() >= 20.0;
-                    if active {
-                        self.scroll_x = (self.scroll_x + self.pointer[0] - x)
-                            .clamp(0.0, (self.content_width - area.width).max(0.0));
-                    }
-                    self.horizontal_pan = Some((start, active));
-                }
-                if dragged || matches!(self.horizontal_pan, Some((_, true))) {
+                if self.scroll.drag([x, y]) {
                     self.pressed = None;
                     self.pressed_toggle = None;
                 }
@@ -2042,17 +2023,15 @@ impl ContentInfoDialog {
             }
             UiInput::KeyEscape => self.shown = false,
             UiInput::Scroll { amount } => {
-                self.scroll.wheel(amount, pane, self.content_height);
+                self.scroll.wheel(0.0, amount);
             }
             UiInput::PointerDown => {
-                if self.scroll.press(self.pointer, pane, self.content_height, self.scale) {
+                if self.scroll.press(self.pointer, true) {
                     self.pressed = None;
                     self.pressed_toggle = None;
                     return Vec::new();
                 }
                 let inside = area.contains(self.pointer[0], self.pointer[1]);
-                self.horizontal_pan = (inside && self.content_width > area.width)
-                    .then_some((self.pointer, false));
                 self.pressed = self.hit();
                 self.pressed_toggle = self
                     .toggles
@@ -2061,8 +2040,10 @@ impl ContentInfoDialog {
                     .map(|(_, key)| key.clone());
             }
             UiInput::PointerUp => {
-                self.scroll.release();
-                self.horizontal_pan = None;
+                if self.scroll.release(self.pointer) {
+                    self.pressed = None;
+                    self.pressed_toggle = None;
+                }
                 if let Some(key) = self.pressed_toggle.take() {
                     if area.contains(self.pointer[0], self.pointer[1])
                         && self.toggles.iter().any(|(bounds, current)| {
@@ -3415,8 +3396,12 @@ impl ContentInfoDialog {
         self.toggles.clear();
         self.info_tips.clear();
         let container = self.pane();
+        let style = styles.get("defaultPane");
+        self.scroll.set_style(style, atlas, self.scale);
+        self.scroll.layout(container, [self.content_width, self.content_height]);
         let pane = self.content_area();
-        let scroll_y = self.scroll.offset(container, self.content_height);
+        self.scroll_x = self.scroll.visual_scroll_x().trunc();
+        let scroll_y = self.scroll.max_y() - (self.scroll.max_y() - self.scroll.visual_scroll_y()).trunc();
         self.content_width = 0.0;
         styles
             .get("defaultDialog")
@@ -3696,11 +3681,9 @@ impl ContentInfoDialog {
             self.content_width = self.content_width.max(width + 42.0 * self.scale);
         }
         self.content_height = pane.y + pane.height + scroll_y - y + 10.0 * self.scale;
-        self.scroll_x = self
-            .scroll_x
-            .min((self.content_width - pane.width).max(0.0));
         list.pop_clip();
-        self.scroll.draw(list, styles, container, self.content_height, self.scale);
+        self.scroll.layout(container, [self.content_width, self.content_height]);
+        self.scroll.draw_bars(list, style, self.scale, WHITE);
         self.tooltips.targets.clear();
         for (index, (bounds, _, name)) in self.links.iter().enumerate() {
             if !name.is_empty() {

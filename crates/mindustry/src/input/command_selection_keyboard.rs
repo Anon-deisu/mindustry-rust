@@ -121,13 +121,10 @@ pub fn update_keyboard_selection(
         desktop.handler.command_units.borrow_mut().clear();
         desktop.handler.command_buildings.clear();
         if let Some(data) = state.teams.get(team) {
-            for id in data.buildings().iter() {
-                let building = &world.buildings[id];
+            for reference in data.buildings().iter() {
+                let building = world.resolve_building_ref(units, reference, None);
                 if is_commandable_building(world, building, &state.rules) {
-                    desktop
-                        .handler
-                        .command_buildings
-                        .push(building.reference.clone());
+                    desktop.handler.command_buildings.push(reference.clone());
                 }
             }
         }
@@ -189,14 +186,14 @@ pub fn update_keyboard_selection(
                 .extend(ids);
         }
 
-        // Control groups intentionally store current network IDs in the source.
-        // A selected Unit, in contrast, is retained by its original UnitRef.
+        // Groups.unit.getByID reads the group's own map, not the unit store.
+        // Reassigning an ID need not update those two lookups together.
         let group = desktop.handler.control_groups[index].as_mut().unwrap();
         group.retain(|id| {
-            units
-                .units
-                .get(id)
-                .is_some_and(|unit| is_commandable_unit(unit) && unit.is_valid())
+            units.unit_ref(*id).is_some_and(|reference| {
+                let unit = units.group_unit(&reference);
+                is_commandable_unit(unit) && unit.is_valid()
+            })
         });
 
         if !group.is_empty() && !creating {
@@ -205,8 +202,8 @@ pub fn update_keyboard_selection(
             {
                 let mut selected = desktop.handler.command_units.borrow_mut();
                 for id in group.iter() {
-                    if let Some(unit) = units.units.get(id) {
-                        selected.push(unit.unit_ref());
+                    if let Some(reference) = units.unit_ref(*id) {
+                        selected.push(reference);
                     }
                 }
             }

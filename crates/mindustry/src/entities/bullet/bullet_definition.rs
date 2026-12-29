@@ -171,7 +171,7 @@ impl BulletDefinition {
         query: &mut impl crate::entities::damage_laser::LineQueryContext,
         regions: &impl crate::graphics::draw::RegionSource,
         lod: &crate::graphics::Lod,
-        data_position: Option<crate::arc::math::Vec2>,
+        data_position: impl FnOnce() -> Option<crate::arc::math::Vec2>,
     ) {
         match self {
             Self::Base(_)
@@ -188,13 +188,7 @@ impl BulletDefinition {
             Self::LaserBolt(b) => b.draw(bullet, draw, regions, time),
             Self::Artillery(b) => b.basic.draw(bullet, draw, regions, time),
             Self::Fire(b) => b.draw(bullet, draw),
-            Self::SpaceLiquid(b) => b.draw(
-                bullet,
-                draw,
-                regions,
-                time,
-                bullet.data_liquid.map(|id| &liquids[id as usize]),
-            ),
+            Self::SpaceLiquid(b) => b.draw(bullet, draw, regions, time, liquids),
             Self::Laser(b) => b.draw(bullet, draw),
             Self::Liquid(b) => b.draw(
                 bullet,
@@ -219,7 +213,7 @@ impl BulletDefinition {
             Self::MassDriver(b) => b.basic.draw(bullet, draw, regions, time),
             Self::PointLaser(b) => b.draw(bullet, draw, time, regions, lod),
             Self::Sap(b) => {
-                if let Some(endpoint) = data_position {
+                if let Some(endpoint) = data_position() {
                     b.draw(bullet, draw, endpoint, regions, lod);
                 }
             }

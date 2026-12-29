@@ -214,7 +214,7 @@ impl super::Application {
                     let (volume, pitch) = if added { (0.6, 2.0) } else { (0.35, 0.67) };
                     audio.play_sound(
                         audio.sound_id("uiFavorite"),
-                        volume * audio.sfx_volume,
+                        volume,
                         pitch, 0.0, false, true,
                     );
                 }

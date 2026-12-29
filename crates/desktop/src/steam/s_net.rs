@@ -29,11 +29,29 @@ use std::{
     rc::Rc,
 };
 
+#[derive(Clone, Copy)]
+enum JoinSource {
+    Dialog,
+    Invite,
+}
+
+impl JoinSource {
+    fn rejected(self, app: &mut Application) -> io::Result<()> {
+        // An overlay invitation does not start a Net connection. A rejected
+        // invitation must leave the currently hosted or joined game running.
+        if matches!(self, Self::Dialog) {
+            app.ui.join.connection_cancelled();
+            app.net_client.disconnect_quietly(&mut app.net)?;
+        }
+        Ok(())
+    }
+}
+
 enum Callback {
     Direct(u64),
     Invite(u64),
-    Joined { lobby: u64, response: u32 },
-    JoinFailed,
+    Joined { lobby: u64, response: u32, source: JoinSource },
+    JoinFailed(JoinSource),
     Created { result: i32, lobby: u64 },
     Matches { count: Option<u32>, generation: u64 },
     Chat { user: u64, changes: u32 },
@@ -53,7 +71,7 @@ pub(crate) struct SNet {
     server: Cell<Option<u64>>,
     listen: Cell<Option<u32>>,
     connecting: Cell<Option<u32>>,
-    join_call: Cell<Option<u64>>,
+    join_call: Cell<Option<(u64, JoinSource)>>,
     create_call: Cell<Option<u64>>,
     discovery: Cell<Option<(u64, u64)>>,
     callbacks: RefCell<VecDeque<Callback>>,
@@ -152,12 +170,12 @@ impl SNet {
                                 self.push(Callback::Created { result: result.result, lobby: result.lobby });
                             }
                         }
-                        LOBBY_ENTER if self.join_call.get() == Some(call.call) => {
-                            self.join_call.set(None);
+                        LOBBY_ENTER if self.join_call.get().is_some_and(|(pending, _)| pending == call.call) => {
+                            let (_, source) = self.join_call.take().unwrap();
                             if let Some(result) = steam.call_result::<LobbyEnter>(call.call, call.callback) {
-                                self.push(Callback::Joined { lobby: result.lobby, response: result.response });
+                                self.push(Callback::Joined { lobby: result.lobby, response: result.response, source });
                             } else {
-                                self.push(Callback::JoinFailed);
+                                self.push(Callback::JoinFailed(source));
                             }
                         }
                         LOBBY_MATCH_LIST if self.discovery.get().is_some_and(|(pending, _)| pending == call.call) => {
@@ -273,12 +291,15 @@ impl SNet {
     }
 
     fn connect_p2p(&self, lobby: Option<u64>, server: u64) -> io::Result<()> {
-        self.lobby.set(lobby);
-        self.server.set(Some(server));
         let handle = self.api.connect(server);
         if handle == 0 {
+            if let Some(lobby) = lobby {
+                self.api.leave(lobby);
+            }
             return Err(io::Error::other("Steam could not connect to the P2P server"));
         }
+        self.lobby.set(lobby);
+        self.server.set(Some(server));
         self.connecting.set(Some(handle));
         Ok(())
     }
@@ -303,6 +324,13 @@ impl SNet {
         if let Some(id) = id {
             self.close_peer(id, DisconnectReason::Closed);
         }
+    }
+
+    fn client_handle(&self) -> Option<u32> {
+        self.connecting.get().or_else(|| {
+            self.peers.lock().unwrap().iter()
+                .find(|peer| !peer.server_side()).map(|peer| peer.handle)
+        })
     }
 
     fn connected(&self, peer: Peer) {
@@ -330,22 +358,29 @@ impl SNet {
                 }
                 CONNECTED if previous != CONNECTED => {
                     let id = app.net.provider.platform_connection_id(handle as i32);
-                    let mut peers = self.peers.lock().unwrap();
-                    if let Some(index) = peers.iter().position(|peer| peer.account == account) {
-                        let existing = peers.remove(index);
+                    let existing = self.peers.lock().unwrap().iter()
+                        .find(|peer| peer.account == account)
+                        .map(|peer| (peer.id, peer.handle));
+                    if let Some((old_id, old_handle)) = existing {
                         native_log::info!(
-                            "Duplicate connection from {account} (old={} new={handle}), closing old.",
-                            existing.handle,
+                            "Duplicate connection from {account} (old={old_handle} new={handle}), closing old.",
                         );
-                        self.api.close(existing.handle);
+                        // Net owns a session in addition to the transport peer.
+                        // Retire it before admission checks the replacement UUID.
+                        self.close_peer(old_id, DisconnectReason::Closed);
                     }
-                    drop(peers);
                     self.connected(Peer::server(id, account, handle));
                 }
-                CLOSED_BY_PEER | PROBLEM_DETECTED_LOCALLY => self.disconnect_account(account),
+                CLOSED_BY_PEER | PROBLEM_DETECTED_LOCALLY => {
+                    let id = self.peers.lock().unwrap().iter()
+                        .find(|peer| peer.handle == handle).map(|peer| peer.id);
+                    if let Some(id) = id {
+                        self.close_peer(id, DisconnectReason::Closed);
+                    }
+                }
                 _ => {}
             }
-        } else if self.server.get().is_some_and(|server| server as i32 == account) {
+        } else if self.client_handle() == Some(handle) {
             match state {
                 CONNECTED if previous != CONNECTED => {
                     self.connecting.set(None);
@@ -360,9 +395,19 @@ impl SNet {
                         "ProblemDetectedLocally"
                     };
                     app.post_native(move |app| {
+                        let provider = app.steam_net.as_ref().unwrap();
+                        if provider.client_handle() != Some(handle) {
+                            return Ok(());
+                        }
+                        let pending = provider.connecting.get().is_some();
                         app.ui.loading.hide();
                         app.ui.show_error_message(app.ui.bundle.format("disconnect.reason", &[reason]));
-                        app.net.disconnect()
+                        if pending {
+                            app.ui.join.connection_cancelled();
+                            app.net_client.disconnect_quietly(&mut app.net)
+                        } else {
+                            app.net.disconnect()
+                        }
                     });
                 }
                 _ => {}
@@ -371,7 +416,9 @@ impl SNet {
         Ok(())
     }
 
-    fn lobby_entered(&self, app: &mut Application, lobby: u64, response: u32) -> io::Result<()> {
+    fn lobby_entered(
+        &self, app: &mut Application, lobby: u64, response: u32, source: JoinSource,
+    ) -> io::Result<()> {
         if response != 1 {
             let name = match response {
                 2 => "DoesntExist",
@@ -388,8 +435,7 @@ impl SNet {
             };
             app.ui.loading.hide();
             app.ui.show_error_message(app.ui.bundle.format("cantconnect", &[name]));
-            app.ui.join.connection_cancelled();
-            return app.net_client.disconnect_quietly(&mut app.net);
+            return source.rejected(app);
         }
         let version = parse_int(&self.api.data(lobby, c"version"), -1);
         if version != app.version.build && self.api.data(lobby, c"hidden") != "true" {
@@ -408,8 +454,7 @@ impl SNet {
                 ),
             ));
             self.api.leave(lobby);
-            app.ui.join.connection_cancelled();
-            return app.net_client.disconnect_quietly(&mut app.net);
+            return source.rejected(app);
         }
         app.hide_editor_dialog();
         // Wait one application turn for the editor to finish closing.
@@ -447,12 +492,14 @@ impl SNet {
                     });
                 }
                 Callback::Invite(lobby) => {
-                    self.join_call.set(Some(self.api.join(lobby)));
+                    self.join_call.set(Some((self.api.join(lobby), JoinSource::Invite)));
                     app.show_steam_connecting();
                 }
-                Callback::Joined { lobby, response } => self.lobby_entered(app, lobby, response)?,
-                Callback::JoinFailed => {
-                    return Err(io::Error::other("Steam failed to join the requested lobby"));
+                Callback::Joined { lobby, response, source } => self.lobby_entered(app, lobby, response, source)?,
+                Callback::JoinFailed(source) => {
+                    app.ui.loading.hide();
+                    app.ui.show_error_message(app.ui.bundle.format("cantconnect", &["Error"]));
+                    source.rejected(app)?;
                 }
                 Callback::Created { result, lobby } => {
                     if result == OK && app.net.server() {
@@ -538,7 +585,7 @@ impl PlatformTransport for SNet {
             let lobby = name.parse::<i64>().map_err(|_| {
                 io::Error::new(io::ErrorKind::InvalidInput, format!("Invalid Steam ID: {name}"))
             })? as u64;
-            self.join_call.set(Some(self.api.join(lobby)));
+            self.join_call.set(Some((self.api.join(lobby), JoinSource::Dialog)));
         } else {
             let name = address.strip_prefix("steamserver:").unwrap();
             let server = name.parse::<i64>().map_err(|_| {
@@ -588,7 +635,7 @@ impl PlatformTransport for SNet {
     fn disconnect_client(&self) {
         self.join_call.set(None);
         self.callbacks.borrow_mut().retain(|event| {
-            !matches!(event, Callback::Direct(_) | Callback::Joined { .. })
+            !matches!(event, Callback::Direct(_) | Callback::Joined { .. } | Callback::JoinFailed(_))
         });
         if self.server.take().is_some() {
             self.reader.take();
@@ -678,11 +725,25 @@ impl Application {
         if let Some(lobby) = self.config.steam_lobby.take() {
             if self.steam.active() {
                 self.post_native(move |app| {
-                    app.ui.join.load(&mut app.ui.settings.settings, &app.version)?;
+                    let lobby = match lobby.parse::<i64>() {
+                        Ok(lobby) => lobby,
+                        Err(error) => {
+                            native_log::error!("Failed to parse steam lobby ID: {error}");
+                            return Ok(());
+                        }
+                    };
+                    let player = app.logic.players.player(app.local_player_id);
+                    app.ui.join.name = player.name.clone().unwrap();
+                    app.ui.join.color = player.color;
                     let commands = app.ui.join.connect_to(
                         format!("steam:{lobby}"), DEFAULT_PORT, &app.ui.bundle,
                     );
-                    app.pending_actions.extend(commands.into_iter().map(UiAction::JoinCommand));
+                    // Cold starts have no RPC to drain the packet action queue.
+                    for command in commands {
+                        if let Err(error) = app.handle_native_ui_action(UiAction::JoinCommand(command)) {
+                            app.ui.show_error_message(error.to_string());
+                        }
+                    }
                     Ok(())
                 });
             }

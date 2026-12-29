@@ -106,19 +106,17 @@ impl ControlEventHandler for NativeControlHost<'_> {
             core_delay = config.land_duration;
             player.death_timer =
                 mindustry::entities::comp::player_comp::Player::DEATH_DELAY - core_delay;
-            if frame.services.settings.get_int("musicvol") > 0 {
-                if let Some(name) = &config.land_music {
-                    if let Some(audio) = self.audio.as_mut() {
-                        use mindustry::audio::MusicBackend;
-                        let mut audio = audio.borrow_mut();
-                        let music = audio.music_id(name);
-                        audio.music_stop(music);
-                        audio.music_play(music);
-                        audio.music_set_volume(
-                            music,
-                            frame.services.settings.get_int("musicvol") as f32 / 100.0,
-                        );
-                    }
+            let volume = frame.services.settings.get_int("musicvol");
+            if volume > 0
+                && let Some(name) = &config.land_music
+                && let Some(audio) = self.audio.as_mut()
+            {
+                use mindustry::audio::{MusicBackend, SoundControl};
+                let mut audio = audio.borrow_mut();
+                if let Some(music) = SoundControl::find_music(Some(name), &mut *audio) {
+                    audio.music_stop(music);
+                    audio.music_play(music);
+                    audio.music_set_volume(music, volume as f32 / 100.0);
                 }
             }
             drop(config);
@@ -274,6 +272,10 @@ impl crate::Application {
     }
 
     pub(super) fn fire_native_control(&mut self, hosting: bool) -> io::Result<()> {
+        // Control uses its own event context instead of UnitFrameContext.
+        if !hosting {
+            self.net_server.fire_java_trigger(&mut self.net, &self.logic.players, Trigger::NewGame)?;
+        }
         let size = self.native.as_ref().unwrap().window.inner_size();
         let viewport = self.camera.view(size.width, size.height);
         let (regions, minimap) = self
@@ -321,6 +323,7 @@ impl crate::Application {
             state: &mut self.logic.state,
             paths: &mut self.logic.pathfinder,
             fog: &mut self.logic.fog,
+            fog_renderer: None, // NativeControlHost lends it to the frame inside handle().
             players: &mut self.logic.players,
             local_player_id: Some(self.local_player_id),
             planets: &mut self.planets.all,

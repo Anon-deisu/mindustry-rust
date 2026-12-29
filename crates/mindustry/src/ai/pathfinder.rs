@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/ai/Pathfinder.java
 
 use crate::TeamId;
-use crate::{arc::math::Rand, game::GameState, world::meta::BlockFlag};
+use crate::{arc::{math::Rand, util::Time}, game::GameState, world::meta::BlockFlag};
 use std::cell::{RefCell, RefMut};
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -273,7 +273,7 @@ pub struct Flowfield {
     pub frontier: VecDeque<i32>,
     pub targets: Vec<i32>,
     pub search: i32,
-    pub last_update_time: u64,
+    pub last_update_time: i64,
     pub initialized: bool,
 }
 
@@ -314,8 +314,8 @@ impl Flowfield {
         self.initialized = true;
     }
 
-    pub fn register(&mut self, now_ms: u64) {
-        self.last_update_time = now_ms;
+    pub fn register(&mut self) {
+        self.last_update_time = Time::millis();
         self.setup();
         self.weights.fill(IMPASSABLE);
         for &position in &self.targets {
@@ -476,8 +476,8 @@ impl Flowfield {
     }
 }
 
-/// Owns the thread-safe packed grid and cached flowfields. The game scheduler
-/// supplies target positions on its main thread, then calls update on its worker.
+/// Owns the packed grid and cached flowfields. Target collection and frontier
+/// expansion run on different clocks, as in Pathfinder's listener and worker.
 #[derive(Debug)]
 pub struct Pathfinder {
     pub width: i32,
@@ -485,7 +485,8 @@ pub struct Pathfinder {
     pub tiles: Vec<PathTile>,
     pub fields: RefCell<BTreeMap<(TeamId, PathCost, u8), Flowfield>>,
     pub needs_refresh: bool,
-    pub last_refresh_time: u64,
+    pub last_refresh_time: i64,
+    next_update: Instant,
 }
 
 impl Pathfinder {
@@ -497,6 +498,7 @@ impl Pathfinder {
             fields: RefCell::new(BTreeMap::new()),
             needs_refresh: false,
             last_refresh_time: 0,
+            next_update: Instant::now(),
         };
         for y in 0..result.height {
             for x in 0..result.width {
@@ -623,7 +625,6 @@ impl Pathfinder {
         team: TeamId,
         cost: PathCost,
         field_type: u8,
-        now_ms: u64,
         positions: impl FnOnce() -> Vec<i32>,
     ) {
         let field = self
@@ -633,10 +634,10 @@ impl Pathfinder {
             .expect("The flowfield is registered before querying its target");
         if field.refresh_rate > 0
             && field.refresh_rate != NEVER_REFRESH
-            && now_ms - field.last_update_time > field.refresh_rate as u64
+            && Time::time_since_millis(field.last_update_time) > i64::from(field.refresh_rate)
             && field.frontier.is_empty()
         {
-            field.last_update_time = now_ms;
+            field.last_update_time = Time::millis();
             field.replace_targets(positions());
             field.update_targets();
         }
@@ -650,13 +651,11 @@ impl Pathfinder {
         cost: PathCost,
         field_type: u8,
         targets: impl FnOnce() -> Vec<i32>,
-        now_ms: u64,
     ) -> RefMut<'_, Flowfield> {
         RefMut::map(self.fields.borrow_mut(), |fields| {
             fields.entry((team, cost, field_type)).or_insert_with(|| {
                 let mut field = Flowfield::new(self.width, self.height, 1, team, cost);
                 field.replace_targets(targets());
-                field.last_update_time = now_ms;
                 field
             })
         })
@@ -664,13 +663,12 @@ impl Pathfinder {
 
     pub fn refresh_targets(
         &mut self,
-        now_ms: u64,
         mut positions: impl FnMut(TeamId, PathCost, u8) -> Vec<i32>,
     ) {
-        if !self.needs_refresh || now_ms - self.last_refresh_time < 100 {
+        if !self.needs_refresh || Time::time_since_millis(self.last_refresh_time) < 100 {
             return;
         }
-        self.last_refresh_time = now_ms;
+        self.last_refresh_time = Time::millis();
         self.needs_refresh = false;
         for (&(team, cost, kind), field) in self.fields.get_mut() {
             if !field.initialized {
@@ -683,10 +681,17 @@ impl Pathfinder {
         }
     }
 
+    pub(crate) fn run_if_due(&mut self) {
+        if Instant::now() >= self.next_update {
+            self.update(Some(MAX_UPDATE));
+            self.next_update = Instant::now() + Duration::from_millis(UPDATE_INTERVAL_MS);
+        }
+    }
+
     pub fn update(&mut self, budget: Option<Duration>) {
         for field in self.fields.get_mut().values_mut() {
             if !field.initialized {
-                field.register(field.last_update_time);
+                field.register();
             }
             if field.dirty && field.frontier.is_empty() {
                 field.update_targets();

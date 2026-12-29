@@ -116,18 +116,6 @@ impl Fire {
         25.0
     }
 
-    pub fn update(
-        world: &mut World,
-        units: &mut UnitWorld,
-        combat: &mut CombatWorld,
-        id: EntityId,
-        context: FireContext,
-        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    ) -> std::io::Result<()> {
-        let identity = world.fires.by_id[&id].identity.clone();
-        Self::update_ref(world, units, combat, &identity, context, frame)
-    }
-
     pub fn update_ref(
         world: &mut World,
         units: &mut UnitWorld,
@@ -160,8 +148,6 @@ impl Fire {
                 let tile_ref = fire.tile.clone().unwrap();
                 let puddle_flammability = fire.puddle_flammability;
                 let tile = world.resolve_tile(&tile_ref);
-                let x = tile.worldx();
-                let y = tile.worldy();
                 let (tile_x, tile_y) = (tile.x as i32, tile.y as i32);
                 let building = tile.build.clone();
                 let flammability = world.tile_flammability(&tile_ref, units) + puddle_flammability;
@@ -214,7 +200,7 @@ impl Fire {
                 fire.damage_timer += context.delta;
                 if fire.damage_timer >= Self::DAMAGE_DELAY {
                     fire.damage_timer = 0.0;
-                    let puddle_flammability = Puddles::get(world, tile_ref.pos()).map_or(0.0, |puddle| {
+                    let puddle_flammability = Puddles::get_on_tile(world, &tile_ref).map_or(0.0, |puddle| {
                         puddle.get_flammability(&world.liquids[puddle.liquid as usize]) / 3.0
                     });
                     world.fires.resolve_mut(&identity).puddle_flammability = puddle_flammability;
@@ -230,7 +216,10 @@ impl Fire {
                             None,
                         )?;
                     }
-                    let area = Rect::new(x - 8.0, y - 8.0, 16.0, 16.0);
+                    // FireComp reads its tile after the building's damage callbacks.
+                    let fire = world.fires.resolve(identity);
+                    let tile = world.resolve_tile(fire.tile.as_ref().unwrap());
+                    let area = Rect::new(tile.worldx() - 8.0, tile.worldy() - 8.0, 16.0, 16.0);
                     // Damage.damageUnits(null, ...) uses Groups.unit.intersect,
                     // whose quadtree visit order also orders status RNG draws.
                     let targets = units.units_in_rect(world, None, area);

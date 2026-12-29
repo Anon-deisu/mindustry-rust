@@ -67,8 +67,10 @@ impl super::Application {
             }
             UiInput::PointerUp if controls.pressed => {
                 controls.pressed = false;
-                if on_button && controls.save_enabled {
-                    self.ui.menus.schematic_name();
+                if on_button && controls.save_enabled
+                    && let Some(last) = &self.desktop_input.last_schematic
+                {
+                    self.ui.menus.schematic_name(last);
                 }
                 true
             }
@@ -190,7 +192,7 @@ impl super::Application {
         let y = bottom + pad;
         let button = Bounds::new(x, y, 250.0 * scale, 50.0 * scale);
         controls.save_bounds = button;
-        controls.save_enabled = last.file.is_none();
+        controls.save_enabled = last.borrow().file.is_none();
         styles.drawables["black6"].draw(
             list,
             Bounds::new(

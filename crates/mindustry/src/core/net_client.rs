@@ -8,6 +8,7 @@ use crate::{
     },
     content::ContentRegistry,
     core::{Logic, Version},
+    entities::entity_pool::EntityHandle,
     game::State,
     io::{data::Reads, type_io},
     modding::data_asset_cache::DataAssetCache,
@@ -490,6 +491,7 @@ impl NetClient {
         world: &mut crate::core::World,
         units: &mut crate::entities::UnitWorld,
         combat: &mut crate::entities::CombatWorld,
+        weathers: &[crate::type_::Weather],
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         packet: &RpcPacket,
         time: f32,
@@ -526,6 +528,7 @@ impl NetClient {
             let mut reader = crate::io::entity_save::EntityReader {
                 world,
                 units: &mut *access.world,
+                weathers,
                 frame,
                 registry,
                 header: &header,
@@ -723,7 +726,7 @@ pub fn get_uuid(settings: &mut Settings) -> String {
 // Source: core/src/mindustry/input/InputHandler.java:pingLocation
 pub fn ping_location(
     logic: &mut Logic,
-    actor: Option<EntityId>,
+    actor: Option<&EntityHandle>,
     local_player: Option<EntityId>,
     x: f32,
     y: f32,
@@ -732,10 +735,10 @@ pub fn ping_location(
     let (Some(actor), Some(local_player)) = (actor, local_player) else {
         return;
     };
-    if logic.players.player(actor).team != logic.players.player(local_player).team {
+    if logic.players.resolve_handle(actor).team != logic.players.player(local_player).team {
         return;
     }
-    let player = logic.players.player_mut(actor);
+    let player = logic.players.resolve_handle_mut(actor);
     player.ping_x = x;
     player.ping_y = y;
     player.ping_time = 1.0;
@@ -757,12 +760,6 @@ pub fn unit_death(
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     id: EntityId,
 ) -> io::Result<()> {
-    frame
-        .services
-        .net_client
-        .as_mut()
-        .expect("Client UnitDeath requires canonical NetClient")
-        .add_removed_entity(id);
     units.unit_death(world, combat, frame, id, None)
 }
 pub fn unit_destroy(
@@ -772,12 +769,6 @@ pub fn unit_destroy(
     frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     id: EntityId,
 ) -> io::Result<()> {
-    frame
-        .services
-        .net_client
-        .as_mut()
-        .expect("Client UnitDestroy requires canonical NetClient")
-        .add_removed_entity(id);
     units.unit_destroy(world, combat, frame, id, None)
 }
 

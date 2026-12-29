@@ -143,7 +143,6 @@ impl AbilityWorld for UnitAbilityContext<'_, '_, '_> {
             network_client: self.network_client,
             headless: self.headless,
             fire_enabled: self.frame.state.rules.fire,
-            wave_team: self.frame.state.rules.wave_team,
         };
         Puddles::deposit(
             self.world,

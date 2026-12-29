@@ -22,9 +22,6 @@ impl super::Application {
         let target = &mut self.ui.editor_maps.list;
         target.set_maps(source.maps.clone());
         target.previews = source.previews.clone();
-        target.map_planets = source.map_planets.clone();
-        target.available_planets = source.available_planets.clone();
-        target.settings = source.settings.clone();
     }
 
     pub(super) fn editor_maps_command(
@@ -33,6 +30,7 @@ impl super::Application {
     ) -> Result<(), Box<dyn Error>> {
         use super::ui_actions::{EditorLoadTask, NativeUiFileRequest};
         match command {
+            EditorMapsCommand::RequestNewMap => self.ui.menus.new_map(),
             EditorMapsCommand::NewMap(name) => {
                 if self
                     .ui
@@ -46,7 +44,6 @@ impl super::Application {
                 } else {
                     self.schedule_editor_load(EditorLoadTask::NewMap(name));
                 }
-                self.ui.editor_maps.close_name_prompt();
             }
             EditorMapsCommand::Import => {
                 let request = FileChooser::open(["msav"]).submit_multi(&self.ui.bundle)?;

@@ -877,7 +877,8 @@ impl LCanvas {
             | UiInput::KeyBindingEvent(_)
             | UiInput::EditorKey { .. }
             | UiInput::PointerRightDown
-            | UiInput::PointerRightUp => {}
+            | UiInput::PointerRightUp
+            | UiInput::PointerMiddleUp => {}
             UiInput::KeyEscape => self.clear_interaction(),
             UiInput::Scroll { amount } => {
                 if let Some(selection) = &mut self.selection {

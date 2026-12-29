@@ -63,6 +63,7 @@ pub struct World {
     pub block_indexer: crate::ai::BlockIndexer,
     /// Active BuildingComp membership: insertion order with EntityGroup swap removal.
     pub building_group: crate::entities::entity_group::EntityIdGroup,
+    pub pending_ambient: crate::audio::AmbientRegistrations,
     pub all_entities: crate::entities::all_group::AllGroup,
     pub collisions: crate::entities::entity_collisions::EntityCollisions,
     pub sync_entities: crate::entities::sync_group::SyncGroup,
@@ -145,6 +146,7 @@ impl World {
             retired_buildings: BTreeMap::new(),
             block_indexer: crate::ai::BlockIndexer::default(),
             building_group: crate::entities::entity_group::EntityIdGroup::new(),
+            pending_ambient: Default::default(),
             all_entities: crate::entities::all_group::AllGroup::new(),
             collisions: crate::entities::entity_collisions::EntityCollisions::default(),
             sync_entities: crate::entities::sync_group::SyncGroup::new(),
@@ -216,17 +218,16 @@ impl World {
     ) {
         for &team in &frame.state.teams.present {
             let buildings = frame.state.teams.get(team).unwrap().buildings();
-            for id in buildings.iter() {
-                let building = self.buildings.get_mut(id).unwrap();
+            for reference in buildings.iter() {
+                let building = self.resolve_building_ref(units.world, reference, None);
                 if !building.enabled
                     && self.blocks.resolve(&building.block).auto_reset_enabled
                     && !previous.contains(building.tile_x() as f32, building.tile_y() as f32)
                 {
-                    building.enabled = true;
+                    self.resolve_building_ref_mut(units.world, reference, None).enabled = true;
                 }
-                let reference = building.object_ref();
                 crate::world::blocks::defense::block_unit_world::check_allow_update(
-                    self, units, frame, &reference, None, None,
+                    self, units, frame, reference, None, None,
                 );
             }
         }
@@ -243,7 +244,14 @@ impl World {
         combat: &crate::entities::CombatWorld,
         rules: &crate::game::Rules,
     ) -> f32 {
-        let building = &self.buildings[&id];
+        self.building_fog_radius(&self.buildings[&id], combat, rules)
+    }
+    pub(crate) fn building_fog_radius(
+        &self,
+        building: &Building,
+        combat: &crate::entities::CombatWorld,
+        rules: &crate::game::Rules,
+    ) -> f32 {
         let block = self.resolve_block(&building.block);
         self.defense
             .fog_radius(building, block, combat, rules)
@@ -677,9 +685,8 @@ impl World {
         self.generating = true;
         self.events.push(WorldEvent::LoadBegin);
     }
-    pub fn end_map_load(
+    pub(crate) fn fire_map_load_end(
         &mut self,
-        combat: &mut crate::entities::CombatWorld,
         access: &mut crate::entities::UnitCombatAccess<'_>,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
     ) -> std::io::Result<()> {
@@ -691,7 +698,14 @@ impl World {
             &mut crate::game::event_type::WorldLoadEndEvent,
             None,
             None,
-        )?;
+        )
+    }
+    pub(crate) fn finish_map_load(
+        &mut self,
+        combat: &mut crate::entities::CombatWorld,
+        access: &mut crate::entities::UnitCombatAccess<'_>,
+        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
+    ) -> std::io::Result<()> {
         // Source iterates every tile, including multiblock proxies, while the
         // world is still generating. Core registration belongs to these calls.
         for index in 0..self.tiles.array.len() {
@@ -1077,7 +1091,8 @@ impl World {
             );
             // Generated Building.add returns when already added. Editor
             // updateRenderer supplies the same live Building on a new Tile.
-            let add_to_group = block.update && should_add && !building.added;
+            let should_add = block.update && should_add;
+            let add_to_group = should_add && !building.added;
             if add_to_group {
                 building.update_group = Some(self.building_group.clone());
                 self.building_group.add(id);
@@ -1143,6 +1158,13 @@ impl World {
                 self.buildings.get_mut(&id).unwrap().added = true;
                 self.payloads.on_added(id, self.buildings[&id].rotation);
                 self.processors.added(id);
+            }
+            // BuildingComp.init registers even when a repeated add() returned
+            // early. The ambient source uses the retained Building's own Block.
+            if should_add && !frame.services.headless
+                && self.blocks.resolve(&building_block).ambient_sound != "none"
+            {
+                self.pending_ambient.add(&reference, &self.app_tasks);
             }
             block_unit_world::check_allow_update(
                 self,
@@ -1295,13 +1317,15 @@ impl World {
             self.tile_changes = self.tile_changes.wrapping_add(1);
             self.events
                 .push(WorldEvent::TileChanged(original_tile.pos()));
-            frame.fire_event(
+            frame.fire_combat_event(
                 self,
                 access,
+                combat,
                 &mut TileChangeEvent {
                     tile: Some(original_tile.clone()),
                 },
                 detached_unit.as_deref_mut(),
+                None,
                 None,
             )?;
         }
@@ -1326,6 +1350,7 @@ impl World {
         }
         self.building_group.remove(id);
         building.added = false;
+        self.defense.turrets.stop_sound_loop(building.block.object_id(), building.object_id);
         self.events.push(WorldEvent::BuildingRemoved(id));
     }
     /// Removes membership and moves the original body and every runtime state.
@@ -1411,6 +1436,9 @@ impl World {
             units,
             &building,
             detached_unit.as_deref_mut(),
+        );
+        crate::world::blocks::defense::runtime::DefenseRuntime::wall_proximity_removed(
+            self, &building, frame,
         );
         if self
             .defense
@@ -1654,13 +1682,15 @@ impl World {
                         world.block_indexer = indexer;
                         world.tile_changes = world.tile_changes.wrapping_add(1);
                         world.events.push(WorldEvent::TileChanged(position.pos()));
-                        frame.fire_event(
+                        frame.fire_combat_event(
                             world,
                             units,
+                            combat,
                             &mut crate::game::event_type::TileChangeEvent {
                                 tile: Some(position.clone()),
                             },
                             detached_unit.as_deref_mut(),
+                            None,
                             None,
                         )?;
                     }
@@ -1677,13 +1707,15 @@ impl World {
         if changing.is_none() && !self.generating {
             self.tile_changes = self.tile_changes.wrapping_add(1);
             self.events.push(WorldEvent::TileChanged(center));
-            frame.fire_event(
+            frame.fire_combat_event(
                 self,
                 units,
+                combat,
                 &mut crate::game::event_type::TileChangeEvent {
                     tile: Some(center_tile.clone()),
                 },
                 detached_unit,
+                None,
                 None,
             )?;
         }
@@ -1818,14 +1850,16 @@ impl World {
                         world.block_indexer = indexer;
                         world.tile_changes = world.tile_changes.wrapping_add(1);
                         world.events.push(WorldEvent::TileChanged(position.pos()));
-                        frame.fire_event(
+                        frame.fire_combat_event(
                             world,
                             units,
+                            combat,
                             &mut crate::game::event_type::TileChangeEvent {
                                 tile: Some(position.clone()),
                             },
                             detached_unit.as_deref_mut(),
                             Some(building),
+                            None,
                         )?;
                     }
                     Step::BeforeTile(_) | Step::AfterTile(_) => {}
@@ -1836,14 +1870,16 @@ impl World {
         if !self.generating {
             self.tile_changes = self.tile_changes.wrapping_add(1);
             self.events.push(WorldEvent::TileChanged(position));
-            frame.fire_event(
+            frame.fire_combat_event(
                 self,
                 units,
+                combat,
                 &mut crate::game::event_type::TileChangeEvent {
                     tile: Some(center_tile.clone()),
                 },
                 detached_unit,
                 Some(building),
+                None,
             )?;
         }
         Ok(())
@@ -1912,6 +1948,9 @@ impl World {
             units,
             building,
             detached_unit.as_deref_mut(),
+        );
+        crate::world::blocks::defense::runtime::DefenseRuntime::wall_proximity_removed(
+            self, building, frame,
         );
         if self
             .defense

@@ -16,6 +16,10 @@ public class Item extends UnlockableContent {
         this.color = color;
     }
     public Item(String name) { this(name, Color.black.cpy()); }
+    private Item(String name, short id) {
+        super(name, id);
+        color = new Color();
+    }
     @Override public ContentType getContentType() { return ContentType.item; }
     @Override public String toString() { return localizedName; }
     public boolean isHidden() { return hidden; }

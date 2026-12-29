@@ -1,11 +1,11 @@
 // Source: core/src/mindustry/game/Schematics.java
 //! The canonical user collection and launch-loadout index; rendering owns its preview buffers.
-use super::{Schematic, SchematicBlockKind, SchematicHandle, Schematics};
+use super::{Schematic, SchematicHandle, Schematics};
 use crate::{
     TilePosition,
     content::{ContentRegistry, Loadouts},
     core::World,
-    ctype::{ContentRef, ContentValue},
+    ctype::{ContentKey, ContentRef, ContentValue},
     entities::UnitWorld,
     world::{Block, BlockStore, BuildingRef, meta::BuildVisibility},
 };
@@ -73,7 +73,7 @@ impl SchematicsLibrary {
         workshop_files: &[PathBuf],
         mod_files: &[(String, PathBuf)],
         context: &SchematicLibraryContext<'_>,
-        kind: impl Fn(&ContentRef) -> SchematicBlockKind,
+        tech_node_exists: &impl Fn(ContentKey) -> io::Result<bool>,
     ) -> io::Result<SchematicLoadReport> {
         self.all.clear();
         for schematic in builtins.all() {
@@ -84,12 +84,12 @@ impl SchematicsLibrary {
         files.extend(workshop_files.iter().cloned());
         let mut report = SchematicLoadReport::default();
         for path in files {
-            if let Err(error) = self.load_file(&path, context, &kind) {
+            if let Err(error) = self.load_file(&path, context, tech_node_exists) {
                 report.failures.push((path, error.to_string()));
             }
         }
         for (mod_name, path) in mod_files {
-            match self.load_file(path, context, &kind) {
+            match self.load_file(path, context, tech_node_exists) {
                 Ok(Some(schematic)) => schematic.borrow_mut().mod_name = Some(mod_name.clone()),
                 Ok(None) => {}
                 Err(error) => report.failures.push((path.clone(), error.to_string())),
@@ -102,7 +102,7 @@ impl SchematicsLibrary {
         &mut self,
         path: &Path,
         context: &SchematicLibraryContext<'_>,
-        kind: impl Fn(&ContentRef) -> SchematicBlockKind,
+        tech_node_exists: &impl Fn(ContentKey) -> io::Result<bool>,
     ) -> io::Result<Option<SchematicHandle>> {
         if path.extension().and_then(|value| value.to_str()) != Some("msch") {
             return Ok(None);
@@ -111,7 +111,7 @@ impl SchematicsLibrary {
             path,
             context.registry,
             context.blocks,
-            kind,
+            tech_node_exists,
             &|position| context.world.current_build_ref(position),
             &|id| context.units.unit_ref(id),
         )?));
@@ -198,42 +198,35 @@ impl SchematicsLibrary {
     ) -> io::Result<()> {
         dispose_preview(target);
         let file = target.borrow().file.clone();
-        {
+        target.borrow_mut().tiles.clear();
+        if !Rc::ptr_eq(target, replacement) {
             let mut target = target.borrow_mut();
             let mut replacement = replacement.borrow_mut();
-            target.tiles.clear();
             target.tiles.extend(replacement.tiles.iter().cloned());
             target.width = replacement.width;
             target.height = replacement.height;
-            replacement.labels = target.labels.clone();
-            replacement.tags.extend(
-                target
-                    .tags
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.clone())),
-            );
+            replacement.labels = Rc::clone(&target.labels);
+            replacement.tags.put_all(&target.tags);
             replacement.file = file.clone();
         }
         for list in self.loadouts.values_mut() {
             remove_identity(list, target);
         }
         self.check_loadout(target, true, context);
-        if let Some(file) = file {
-            self.write_file(
-                replacement,
-                &file,
-                context.registry,
-                context.blocks,
-                &|reference| {
-                    context
-                        .world
-                        .resolve_building_ref(context.units, reference, None)
-                        .tile
-                },
-            )
-        } else {
-            Ok(())
-        }
+        let file =
+            file.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Schematic has no file"))?;
+        self.write_file(
+            replacement,
+            &file,
+            context.registry,
+            context.blocks,
+            &|reference| {
+                context
+                    .world
+                    .resolve_building_ref(context.units, reference, None)
+                    .tile
+            },
+        )
     }
     pub fn export_file(
         &self,
@@ -258,13 +251,13 @@ impl SchematicsLibrary {
         &mut self,
         path: &Path,
         context: &SchematicLibraryContext<'_>,
-        kind: impl Fn(&ContentRef) -> SchematicBlockKind,
+        tech_node_exists: &impl Fn(ContentKey) -> io::Result<bool>,
     ) -> io::Result<SchematicHandle> {
         let schematic = Rc::new(RefCell::new(Schematics::read_file(
             path,
             context.registry,
             context.blocks,
-            kind,
+            tech_node_exists,
             &|position| context.world.current_build_ref(position),
             &|id| context.units.unit_ref(id),
         )?));
@@ -275,13 +268,13 @@ impl SchematicsLibrary {
         &mut self,
         text: &str,
         context: &SchematicLibraryContext<'_>,
-        kind: impl Fn(&ContentRef) -> SchematicBlockKind,
+        tech_node_exists: &impl Fn(ContentKey) -> io::Result<bool>,
     ) -> io::Result<SchematicHandle> {
         let schematic = Rc::new(RefCell::new(Schematics::read_base64(
             text,
             context.registry,
             context.blocks,
-            kind,
+            tech_node_exists,
             &|position| context.world.current_build_ref(position),
             &|id| context.units.unit_ref(id),
         )?));

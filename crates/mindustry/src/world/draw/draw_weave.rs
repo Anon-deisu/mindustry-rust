@@ -32,7 +32,7 @@ impl DrawBehavior for DrawWeave {
         line_angle_center(d, x, y, 90.0, c.block.size as f32 * TILE_SIZE / 2.0);
         d.reset();
     }
-    fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
+    fn icons(&self, b: &Block, r: &dyn RegionSource, _: &TextureRegion) -> Vec<TextureRegion> {
         vec![r.region(&format!("{}-weave", b.name))]
     }
 }

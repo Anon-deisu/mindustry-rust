@@ -287,6 +287,14 @@ pub enum TurretTargetId {
     Entity(WeaponTargetRef),
     Fire(crate::entities::entity_pool::EntityHandle),
 }
+/// TurretBuild.soundLoop captures its source and base volume when the
+/// building is constructed, not on every lookup of the mutable definition.
+#[derive(Clone, Debug)]
+pub struct TurretLoop {
+    pub name: String,
+    pub base_volume: f32,
+}
+
 #[derive(Clone, Debug)]
 pub enum TurretEvent {
     Sound {
@@ -303,12 +311,15 @@ pub enum TurretEvent {
         volume: f32,
     },
     Loop {
-        building: EntityId,
-        name: String,
+        object: u64,
+        source: TurretLoop,
         x: f32,
         y: f32,
         playing: bool,
-        volume: f32,
+        volume_scl: f32,
+    },
+    StopLoop {
+        object: u64,
     },
     Shake {
         x: f32,
@@ -346,6 +357,7 @@ pub struct TurretBuild {
     pub heat_req: f32,
     pub side_heat: [f32; 4],
     pub last_range_change: f32,
+    pub sound_loop: Option<TurretLoop>,
     pub events: Vec<TurretEvent>,
 }
 impl Default for TurretBuild {
@@ -376,6 +388,7 @@ impl Default for TurretBuild {
             heat_req: 0.0,
             side_heat: [0.0; 4],
             last_range_change: 0.0,
+            sound_loop: None,
             events: Vec::new(),
         }
     }
@@ -447,6 +460,10 @@ impl TurretBuild {
     }
     pub fn new(config: &TurretDefinition, block: &crate::world::Block) -> Self {
         Self {
+            sound_loop: (config.loop_sound != "none").then(|| TurretLoop {
+                name: config.loop_sound.clone(),
+                base_volume: config.loop_sound_volume,
+            }),
             special: match config {
                 TurretDefinition::Continuous(_) => {
                     TurretSpecialState::Continuous(ContinuousState::new(block))

@@ -23,6 +23,7 @@ use crate::{
     entities::{CombatWorld, UnitCombatAccess},
     game::{Rules, State},
     graphics::draw::DrawList,
+    input::Key,
     maps::Map,
     ui::{
         Bundle, Styles, UiInput,
@@ -124,8 +125,8 @@ pub struct MapEditorDialog {
     pointer: [f32; 2],
     pressed: Option<Hit>,
     drawing: bool,
-    last_tool: Option<(EditorTool, i32)>,
-    before_pick: Option<(EditorTool, i32)>,
+    last_tool: Option<(Key, EditorTool)>,
+    before_pick: Option<EditorTool>,
     last_saved_rules: Option<Rules>,
     start: (i32, i32),
     last: (i32, i32),
@@ -248,16 +249,15 @@ impl MapEditorDialog {
     pub fn set_pick_shortcut(&mut self, held: bool) {
         if !held {
             if let Some(previous) = self.before_pick.take() {
-                if let Some(tool) = &mut self.last_tool {
+                if let Some((_, tool)) = &mut self.last_tool {
                     *tool = previous;
                 } else {
-                    (self.tool, self.mode) = previous;
+                    self.select_tool(previous);
                 }
             }
         } else if self.before_pick.is_none() && !self.drawing {
-            self.before_pick = Some((self.tool, self.mode));
-            self.tool = EditorTool::Pick;
-            self.mode = -1;
+            self.before_pick = Some(self.tool);
+            self.select_tool(EditorTool::Pick);
         }
     }
     pub fn hide_completed(&mut self) {
@@ -381,8 +381,6 @@ impl MapEditorDialog {
                 // The native scene sends the same edge event here, together
                 // with the modifier state, so keyboard editing remains
                 // available when the canvas owns the input focus.
-                use crate::input::Key;
-
                 if control {
                     match key {
                         Key::Z => {
@@ -509,12 +507,12 @@ impl MapEditorDialog {
                         .contains(self.pointer[0], self.pointer[1])
                     && self.hit().is_none()
                 {
-                    self.last_tool = Some((self.tool, self.mode));
-                    let tool = if matches!(event, UiInput::PointerMiddleDown) {
-                        EditorTool::Zoom
+                    let (button, tool) = if matches!(event, UiInput::PointerMiddleDown) {
+                        (Key::MouseMiddle, EditorTool::Zoom)
                     } else {
-                        EditorTool::Eraser
+                        (Key::MouseRight, EditorTool::Eraser)
                     };
+                    self.last_tool = Some((button, self.tool));
                     self.select_tool(tool);
                     return self.input(UiInput::PointerDown, world, combat, access, frame);
                 }
@@ -554,23 +552,27 @@ impl MapEditorDialog {
                     }
                 }
             }
-            UiInput::PointerRightUp => {
-                if let Some(tool) = self.mode_pressed.take() {
-                    if self.hit() == Some(Hit::Tool(tool)) {
-                        self.mode_menu = Some(tool);
-                    }
+            UiInput::PointerUp | UiInput::PointerRightUp | UiInput::PointerMiddleUp => {
+                let button = match event {
+                    UiInput::PointerRightUp => Key::MouseRight,
+                    UiInput::PointerMiddleUp => Key::MouseMiddle,
+                    _ => Key::MouseLeft,
+                };
+                if button == Key::MouseRight
+                    && let Some(tool) = self.mode_pressed.take()
+                    && self.hit() == Some(Hit::Tool(tool))
+                {
+                    self.mode_menu = Some(tool);
                 }
-                if self.tool == EditorTool::Eraser {
-                    self.end_temporary_tool();
-                }
-            }
-            UiInput::PointerUp => {
-                if self.last_tool.is_some() {
+                // Scene touch focus belongs to the initiating button, not
+                // whichever tool the keyboard has selected during this stroke.
+                if self.last_tool.map_or(Key::MouseLeft, |(key, _)| key) != button {
                     return Ok(commands);
                 }
                 if self.drawing {
                     self.drawing = false;
                     if self.tool == EditorTool::Line {
+                        self.saved = false;
                         let end = self.project(world);
                         self.tool.touched_line(
                             &mut self.editor,
@@ -582,9 +584,12 @@ impl MapEditorDialog {
                             access,
                             frame,
                         )?;
-                        self.saved = false;
                     }
                     self.editor.flush_op();
+                }
+                if button != Key::MouseLeft {
+                    self.end_temporary_tool();
+                    return Ok(commands);
                 }
                 let pressed = self.pressed.take();
                 if pressed != self.hit() {

@@ -568,14 +568,8 @@ impl SoundControl {
 
     pub fn update_loops(&mut self, audio: &mut impl SoundBackend, frame: &MusicFrame<'_>) {
         if !frame.selection.state.is_game() {
-            // Drop any active loop voices when leaving gameplay. Clearing the
-            // bookkeeping alone leaves the backend voices orphaned and they
-            // continue playing with no subsequent update to stop them.
-            for (&sound, data) in &self.sounds {
-                if data.sound_id > 0 {
-                    audio.stop_sound(sound);
-                }
-            }
+            // The game-state transition stopped the sound bus. Do not stop
+            // separate instances of the same source playing via another bus.
             self.sounds.clear();
             return;
         }

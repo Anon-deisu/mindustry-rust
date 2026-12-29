@@ -291,6 +291,7 @@ struct DesktopServerChatContext<'a> {
 impl DesktopServerChatContext<'_> {
     fn fire_chat(
         &mut self,
+        server: &mut NetServer,
         net: &mut Net,
         logic: &mut Logic,
         player: &EntityHandle,
@@ -305,6 +306,7 @@ impl DesktopServerChatContext<'_> {
             mindustry::core::net_server::dispatch_player_chat_script(
                 logic,
                 net,
+                server,
                 settings,
                 scripts,
                 self.registry,
@@ -313,6 +315,7 @@ impl DesktopServerChatContext<'_> {
                 &event,
             )?;
         }
+        server.fire_java_player_chat(net, logic, &event.player, &event.message)?;
         self.events.fire(
             &mut mindustry::core::simulation_events::SimulationEventContext {
                 control: None,
@@ -325,6 +328,7 @@ impl DesktopServerChatContext<'_> {
                 state: &mut logic.state,
                 paths: &mut logic.pathfinder,
                 fog: &mut logic.fog,
+                fog_renderer: None,
                 players: &mut logic.players,
                 local_player_id: Some(self.local_player),
                 planets: &mut self.planets.all,
@@ -661,6 +665,7 @@ impl DesktopClientContext<'_> {
                 mindustry::core::net_server::dispatch_player_chat_script(
                     logic,
                     net,
+                    self.server,
                     &mut self.ui.settings.settings,
                     scripts,
                     self.registry,
@@ -669,6 +674,7 @@ impl DesktopClientContext<'_> {
                     &event,
                 )?;
             }
+            self.server.fire_java_player_chat(net, logic, &event.player, &event.message)?;
             self.with_frame(client, logic, net, |world, units, combat, frame| {
                 frame.fire_combat_event(world, units, combat, &mut event, None, None, None)
             })?;
@@ -1139,7 +1145,7 @@ impl super::Application {
         if self.net.server() {
             self.refresh_network_host()?;
         }
-        while let Some(event) = self.net.poll_next()? {
+        while let Some(event) = self.net.poll_next(&self.net_server.admins)? {
             match event {
                 NetEvent::DosBlacklisted {
                     connection,
@@ -1658,8 +1664,7 @@ impl super::Application {
             .connections
             .get(&connection)
             .unwrap()
-            .player
-            .map(|id| self.logic.players.player(id).reference.clone())
+            .player_handle.clone()
     }
 
     fn receive_connect_packet(
@@ -1732,9 +1737,9 @@ impl super::Application {
                 &self.content,
             ),
             RpcId::ClientSnapshot => self.with_network_client(|client, logic, net, context| {
-                context.with_frame(client, logic, net, |world, units, combat, frame| {
+                context.with_weather_frame(client, logic, net, |world, units, _, weather, frame| {
                     mindustry::net::client_snapshot::read_client_snapshot(
-                        frame, world, units, combat, connection, &packet,
+                        frame, world, units, &weather.definitions, connection, &packet,
                     )
                 })
             }),
@@ -1800,13 +1805,7 @@ impl super::Application {
                     &self.planets,
                     &self.sector_presets,
                 )?;
-                let actor = self
-                    .net
-                    .connections
-                    .get(&connection)
-                    .unwrap()
-                    .player
-                    .unwrap();
+                let actor = self.connected_player(connection).unwrap();
                 self.with_simulation(|logic, services| {
                     NetServer::admin_request(logic, services, actor, target, action, &params)
                 })?;
@@ -1814,13 +1813,7 @@ impl super::Application {
             }
             RpcId::SendChatMessage => {
                 let message = packet.read(|input| type_io::read_string(input))?;
-                let actor = self
-                    .net
-                    .connections
-                    .get(&connection)
-                    .unwrap()
-                    .player
-                    .unwrap();
+                let actor = self.connected_player(connection).unwrap();
                 self.receive_chat_message(actor, message.as_deref())
             }
             RpcId::PingLocation => {
@@ -1831,17 +1824,11 @@ impl super::Application {
                         type_io::read_string(input)?,
                     ))
                 })?;
-                let actor = self
-                    .net
-                    .connections
-                    .get(&connection)
-                    .unwrap()
-                    .player
-                    .unwrap();
+                let actor = self.connected_player(connection).unwrap();
                 self.net_server.ping_location(
                     &mut self.net,
                     &mut self.logic,
-                    Some(actor),
+                    Some(&actor),
                     Some(self.local_player_id),
                     x,
                     y,
@@ -1850,13 +1837,12 @@ impl super::Application {
                 )?;
                 self.net.forward_rpc(
                     connection,
-                    &location_packet(Some(actor), x, y, text.as_deref())?,
+                    &location_packet(Some(actor.id()), x, y, text.as_deref())?,
                 )
             }
             RpcId::SetPlayerTeamEditor => {
                 let team = packet.read(|input| input.read_u8())?;
-                let actor = self.net.connections.get(&connection).unwrap().player.unwrap();
-                let player = self.logic.players.player(actor).reference.clone();
+                let player = self.connected_player(connection).unwrap();
                 set_editor_team(&mut self.logic, &player, team);
                 self.net
                     .forward_rpc(connection, &editor_team_packet(Some(player.id()), team)?)
@@ -1901,15 +1887,16 @@ impl super::Application {
                     })
                 })?);
         }
-        let actor = self.local_player_id;
+        let actor = self.logic.players.player(self.local_player_id).reference.clone();
+        let target = self.logic.players.player_group.get_by_id(target);
         if let AdminRequestResult::Trace { player, info } =
             self.with_simulation(|logic, services| {
-                NetServer::admin_request(logic, services, actor, Some(target), action, &params)
+                NetServer::admin_request(logic, services, actor, target, action, &params)
             })?
         {
             self.ui
                 .traces
-                .show(self.logic.players.player(player), &info);
+                .show(self.logic.players.resolve_handle(&player), &info);
         }
         Ok(())
     }
@@ -1930,11 +1917,12 @@ impl super::Application {
                     type_io::write_string(out, Some(message))
                 })?)
         } else {
-            self.receive_chat_message(self.local_player_id, Some(message))
+            let actor = self.logic.players.player(self.local_player_id).reference.clone();
+            self.receive_chat_message(actor, Some(message))
         }
     }
 
-    fn receive_chat_message(&mut self, actor: EntityId, message: Option<&str>) -> io::Result<()> {
+    fn receive_chat_message(&mut self, actor: EntityHandle, message: Option<&str>) -> io::Result<()> {
         let mut context = DesktopServerChatContext {
             console_shown: self.ui.menu.console_shown(),
             registry: &self.content,
@@ -1960,8 +1948,8 @@ impl super::Application {
             message,
             &mut self.ui.settings.settings,
             &mut context,
-            |net, logic, player, text, settings, context| {
-                context.fire_chat(net, logic, player, text, settings)
+            |server, net, logic, player, text, settings, context| {
+                context.fire_chat(server, net, logic, player, text, settings)
             },
             |server, net, logic, player, text, settings, context| {
                 let DesktopServerChatContext {
@@ -2008,7 +1996,7 @@ impl super::Application {
                     |message| present_command(chat, audio.as_deref_mut(), message),
                 )
             },
-            |net, logic, message, settings, context| {
+            |server, net, logic, message, settings, context| {
                 present_chat(
                     context.chat,
                     context.audio.as_deref_mut(),
@@ -2017,7 +2005,7 @@ impl super::Application {
                     Some(&message.message),
                     Some(&message.sender),
                 );
-                context.fire_chat(net, logic, &message.sender, &message.message, settings)
+                context.fire_chat(server, net, logic, &message.sender, &message.message, settings)
             },
         )?;
         Ok(())
@@ -2030,10 +2018,11 @@ impl super::Application {
         text: Option<&str>,
     ) -> io::Result<()> {
         if !self.net.client() {
+            let actor = self.logic.players.player(self.local_player_id).reference.clone();
             self.net_server.ping_location(
                 &mut self.net,
                 &mut self.logic,
-                Some(self.local_player_id),
+                Some(&actor),
                 Some(self.local_player_id),
                 x,
                 y,
@@ -2254,10 +2243,6 @@ fn read_player_handle(input: &mut Reads<&[u8]>, logic: &Logic) -> io::Result<Opt
     mindustry::net::rpc::read_player_handle(input, &logic.world)
 }
 
-fn read_player(input: &mut Reads<&[u8]>, logic: &Logic) -> io::Result<Option<EntityId>> {
-    Ok(read_player_handle(input, logic)?.map(|player| player.id()))
-}
-
 // Source: core/src/mindustry/ui/fragments/HudFragment.java (setPlayerTeamEditor)
 fn editor_team_packet(player: Option<EntityId>, team: TeamId) -> io::Result<RpcPacket> {
     RpcPacket::new(RpcId::SetPlayerTeamEditor, |out| {
@@ -2294,7 +2279,7 @@ fn receive_location_ping(
 ) -> io::Result<()> {
     let (actor, x, y, text) = packet.read(|input| {
         Ok((
-            read_player(input, logic)?,
+            read_player_handle(input, logic)?,
             input.read_f32()?,
             input.read_f32()?,
             type_io::read_string(input)?,
@@ -2302,7 +2287,7 @@ fn receive_location_ping(
     })?;
     mindustry::core::net_client::ping_location(
         logic,
-        actor,
+        actor.as_ref(),
         Some(local_player),
         x,
         y,
@@ -2682,8 +2667,10 @@ fn receive_client_rpc(
         RpcId::BlockSnapshot => {
             let time = logic.time.time;
             if let Err(error) =
-                context.with_frame(client, logic, net, |world, units, combat, frame| {
-                    NetClient::block_snapshot(world, units, combat, frame, &packet, time)
+                context.with_weather_frame(client, logic, net, |world, units, combat, weather, frame| {
+                    NetClient::block_snapshot(
+                        world, units, combat, &weather.definitions, frame, &packet, time,
+                    )
                 })
             {
                 crate::native_log::error!("[NetClient] Error reading block snapshot: {error}");
@@ -2987,7 +2974,7 @@ fn receive_client_rpc(
                             None,
                         )
                     } else {
-                        units.destroy_building_unit_payload(world, frame, &build)
+                        units.destroy_building_unit_payload(world, combat, frame, &build)
                     }
                 })?;
             }

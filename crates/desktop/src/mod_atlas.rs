@@ -6,12 +6,16 @@ use crate::asset_runtime::PatchPacker;
 use mindustry::{
     arc::util::log,
     ctype::ModOrigin,
+    game::event_type::AtlasPackEvent,
     graphics::{
         Pal,
-        multi_packer::{ContentIconPacker, IconPage},
+        multi_packer::{AtlasPacker, ContentIconPacker, IconPage, PackedRegion},
         unit_icons::RgbaImage,
     },
-    modding::mods::Mods,
+    modding::{
+        java_mod::{SpriteImage, SpritePacker, SpriteRegion},
+        mods::Mods,
+    },
     world::blocks::environment::{EnvironmentBlock, Floor, OreBlock},
 };
 use std::{
@@ -36,13 +40,15 @@ fn icon_page(path: &Path) -> IconPage {
 
 /// MultiPacker.printStats counts the final rect map, not the added-rect list
 /// (multiple replacements can leave duplicate names in that list).
-fn print_stats(pages: &[Vec<PatchAtlasPage>; 4]) {
+type PackedPage<'a> = (&'a RgbaImage, Vec<&'a PatchAtlasRegion>);
+
+fn print_stats(pages: &[Vec<PackedPage<'_>>; 4]) {
     if log::level() != log::Level::Debug {
         return;
     }
     log::debug!(
         "Total pages: {}",
-        pages.iter().flatten().filter(|p| !p.regions.is_empty()).count()
+        pages.iter().flatten().filter(|(_, regions)| !regions.is_empty()).count()
     );
     for (kind, pages) in IconPage::ALL.into_iter().zip(pages) {
         let count = pages.len();
@@ -50,11 +56,10 @@ fn print_stats(pages: &[Vec<PatchAtlasPage>; 4]) {
         let suffix = if count > 1 { "s" } else { "" };
         log::debug!("[Atlas] [&ly{}&fr]", kind.name());
         log::debug!("[Atlas] - {color}{count} page{suffix}&r");
-        for (index, page) in pages.iter().enumerate() {
-            let (width, height) = (page.image.width, page.image.height);
+        for (index, (image, regions)) in pages.iter().enumerate() {
+            let (width, height) = (image.width, image.height);
             let mut names = HashSet::new();
-            let area: f32 = page
-                .regions
+            let area: f32 = regions
                 .iter()
                 .filter(|r| names.insert(r.name.as_str()))
                 .map(|r| (r.width * r.height) as f32)
@@ -154,8 +159,61 @@ fn bleed(image: &mut RgbaImage, max_iterations: usize) {
 struct ModIconPacker<'a> {
     packers: &'a mut [PatchPacker; 4],
     atlas: &'a Renderer,
-    outlined: HashSet<String>,
+    outlined: &'a mut HashSet<String>,
 }
+
+struct PublishedPacker<'a> {
+    packer: ModIconPacker<'a>,
+    regions: HashMap<String, PackedRegion>,
+}
+
+fn packed_region(kind: usize, page: usize, rect: &PatchAtlasRegion) -> PackedRegion {
+    PackedRegion {
+        page: [kind, page],
+        bounds: [rect.x, rect.y, rect.width, rect.height].map(|v| v as i32),
+    }
+}
+
+impl AtlasPacker for PublishedPacker<'_> {
+    fn atlas(&self) -> &dyn RegionSource {
+        self.packer.atlas
+    }
+    fn outlined(&mut self, name: &str, register: bool) -> bool {
+        SpritePacker::outlined(&mut self.packer, name, register)
+    }
+    fn has(&self, page: Option<usize>, name: &str) -> bool {
+        SpritePacker::has(&self.packer, page, name)
+    }
+    fn get(&self, name: &str, packed: bool) -> Option<PackedRegion> {
+        if packed {
+            self.packer.packers.iter().enumerate().find_map(|(kind, packer)| {
+                let (page, rect) = packer.region_page(name)?;
+                Some(packed_region(kind, page, rect))
+            })
+        } else {
+            let name = self.atlas().region(name).name;
+            self.regions.get(&name).copied()
+        }
+    }
+    fn page(&mut self, [kind, page]: [usize; 2]) -> &mut RgbaImage {
+        self.packer.packers[kind].page_image(page)
+    }
+    fn add(
+        &mut self,
+        page: usize,
+        name: String,
+        image: RgbaImage,
+        splits: Option<[i32; 4]>,
+        pads: Option<[i32; 4]>,
+    ) -> Result<(), String> {
+        let original = [image.width, image.height];
+        self.packer.packers[page].pack_region(name, image, splits, pads, original, [0, 0])
+    }
+    fn print_stats(&self) {
+        print_stats(&self.packer.packers.each_ref().map(|packer| packer.pages().collect()));
+    }
+}
+
 impl RegionSource for ModIconPacker<'_> {
     fn region(&self, name: &str) -> TextureRegion {
         for packer in self.packers.iter() {
@@ -183,7 +241,7 @@ impl ContentIconPacker for ModIconPacker<'_> {
         self.packers.iter().any(|p| p.has(name))
     }
     fn outlined(&mut self) -> &mut HashSet<String> {
-        &mut self.outlined
+        self.outlined
     }
     fn pixels(&mut self, name: &str) -> Result<RgbaImage, Box<dyn Error>> {
         // Original Mods' shadow atlas uses the packed error region when the
@@ -207,6 +265,105 @@ impl ContentIconPacker for ModIconPacker<'_> {
             .pack(name, image)
             .map_err(io::Error::other)?;
         Ok(())
+    }
+}
+
+fn sprite(image: RgbaImage) -> SpriteImage {
+    SpriteImage {
+        width: image.width,
+        height: image.height,
+        pixels: image.pixels,
+    }
+}
+
+fn rgba(image: SpriteImage) -> RgbaImage {
+    RgbaImage {
+        width: image.width,
+        height: image.height,
+        pixels: image.pixels,
+    }
+}
+
+impl SpritePacker for ModIconPacker<'_> {
+    fn outlined(&mut self, name: &str, register: bool) -> bool {
+        if register {
+            self.register_outlined(name)
+        } else {
+            self.is_outlined(name)
+        }
+    }
+
+    fn has(&self, page: Option<usize>, name: &str) -> bool {
+        match page {
+            None => self.has_packed(name),
+            Some(page) => self.packers.get(page).is_some_and(|p| p.has(name)),
+        }
+    }
+
+    fn read(&self, name: &str, packed: bool) -> Result<Option<SpriteImage>, String> {
+        if packed {
+            return Ok(self.packers.iter().find_map(|p| {
+                let (image, rect) = p.get_region(name)?;
+                Some(sprite(image.crop(rect.x as i32, rect.y as i32, rect.width, rect.height)))
+            }));
+        }
+        // MultiPacker.get consults Core.atlas, not getPacked. Before the flush
+        // this is the original atlas; AtlasPackEvent sees the published one.
+        let name = RegionSource::region(self.atlas, name).name;
+        if let Some(image) = self.atlas.source_images.get(&name) {
+            return Ok(Some(sprite(image.clone())));
+        }
+        let region = &self.atlas.regions[&name];
+        let image = load_image(&region.image).map_err(|error| error.to_string())?;
+        Ok(Some(sprite(image.crop(
+            (region.uv[0].min(region.uv[2]) * image.width as f32).round() as i32,
+            (region.uv[1].min(region.uv[3]) * image.height as f32).round() as i32,
+            region.width as u32,
+            region.height as u32,
+        ))))
+    }
+
+    fn pack(&mut self, page: usize, name: String, region: SpriteRegion) -> Result<(), String> {
+        let packer = self.packers.get_mut(page).ok_or("Unknown MultiPacker page")?;
+        let [x, y, w, h] = region.bounds;
+        let image = rgba(region.image);
+        let image = if [x, y, w, h] == [0, 0, image.width as i32, image.height as i32] {
+            image
+        } else {
+            let w = u32::try_from(w).map_err(|_| "Negative PixmapRegion width")?;
+            let h = u32::try_from(h).map_err(|_| "Negative PixmapRegion height")?;
+            image.crop(x, y, w, h)
+        };
+        let original = [image.width, image.height];
+        packer.pack_region(name, image, region.splits, region.pads, original, [0, 0])
+    }
+
+    fn decode(&self, bytes: &[u8]) -> Result<SpriteImage, String> {
+        let image = image::load_from_memory(bytes)
+            .map_err(|error| error.to_string())?
+            .into_rgba8();
+        Ok(SpriteImage {
+            width: image.width(),
+            height: image.height(),
+            pixels: image.into_raw(),
+        })
+    }
+
+    fn outline(&self, image: SpriteImage, color: u32, radius: i32) -> SpriteImage {
+        sprite(rgba(image).outline(Color::rgba8888(color), radius))
+    }
+
+    fn draw(
+        &self,
+        image: SpriteImage,
+        source: SpriteImage,
+        [x, y]: [i32; 2],
+        [sx, sy, w, h]: [i32; 4],
+        blend: bool,
+    ) -> SpriteImage {
+        let mut image = rgba(image);
+        image.draw_region(&rgba(source), sx, sy, w, h, x, y, blend);
+        sprite(image)
     }
 }
 
@@ -295,7 +452,7 @@ pub(crate) fn create_block_icons(
             }
         }
     }
-    let icons = mindustry::graphics::BlockRenderer::generated_icons(world, reference, packer);
+    let icons = mindustry::graphics::BlockRenderer::icons(world, reference, packer);
     let mut last = None;
     if block.outline_icon {
         let index = if block.outlined_icon >= 0 {
@@ -426,10 +583,11 @@ impl Renderer {
         &mut self,
         mods: &Mods,
         assets: &Path,
-        world: &mut mindustry::core::World,
-        units: &mut mindustry::entities::UnitWorld,
+        logic: &mut mindustry::core::Logic,
         linear: bool,
+        fire: impl FnOnce(&mut mindustry::core::Logic, AtlasPackEvent<'_>) -> Result<(), Box<dyn Error>>,
     ) -> Result<(), Box<dyn Error>> {
+        let (world, units) = (&mut logic.world, &mut logic.units);
         let enabled = mods.ordered_mods();
         if enabled.is_empty() {
             return Ok(());
@@ -441,14 +599,17 @@ impl Renderer {
             PatchPacker::new(width, height)
         });
         let mut scales = HashMap::new();
-        let mut tasks = 0;
-        for loaded in &enabled {
-            let before = tasks;
+        let mut tasks = Vec::new();
+        let mut total_sprites = 0;
+        let mut outlined = HashSet::new();
+        for &loaded in &enabled {
+            let mut count = 0;
             for (directory, prefix) in [("sprites", true), ("sprites-override", false)] {
                 let mut files = Vec::new();
                 png_files(&loaded.root.join(directory), &mut files)?;
+                count += files.len();
                 for path in files {
-                    let base = path.file_stem().unwrap().to_str().unwrap();
+                    let base = path.file_name().unwrap().to_str().unwrap().strip_suffix(".png").unwrap();
                     if base.is_empty() {
                         continue;
                     }
@@ -459,52 +620,58 @@ impl Renderer {
                             loaded.name
                         );
                     }
-                    tasks += 1;
-                    let result = (|| -> Result<(), Box<dyn Error>> {
-                        let mut image = load_image(&path)?;
-                        if linear && !loaded.meta.pregenerated {
-                            bleed(&mut image, 2);
-                        }
-                        let categorized = base.split_once('-').is_some_and(|(_, tail)| {
-                            tail.starts_with(&format!("{}-", loaded.name))
-                        });
-                        let full = if prefix && !categorized {
-                            format!("{}-{base}", loaded.name)
-                        } else {
-                            base.to_owned()
-                        };
-                        packers[icon_page(&path).index()]
-                            .pack(full.clone(), image)
-                            .map_err(io::Error::other)?;
-                        if loaded.meta.texturescale != 1.0 {
-                            scales.insert(full, loaded.meta.texturescale);
-                        }
-                        Ok(())
-                    })();
-                    // Original Mods logs each failed PNG/fit independently and
-                    // continues the remaining original task sequence.
-                    if let Err(error) = result {
-                        crate::native_log::error!(
-                            "[Mods] Failed to load/pack image {} for mod {}: {error}",
-                            path.display(),
-                            loaded.name
-                        );
-                    }
+                    let categorized = base.split_once('-').is_some_and(|(_, tail)| {
+                        tail.starts_with(&format!("{}-", loaded.name))
+                    });
+                    let full = if prefix && !categorized {
+                        format!("{}-{base}", loaded.name)
+                    } else {
+                        base.to_owned()
+                    };
+                    tasks.push((loaded, path, full));
                 }
             }
-            if tasks > before {
-                mods.pack_java_sprites(loaded)?;
+            if count != 0 {
+                // The original submits file reads first but executes all pack
+                // runnables only after the last Mod.packSprites callback.
+                mods.pack_java_sprites(loaded, &mut ModIconPacker {
+                    packers: &mut packers,
+                    atlas: self,
+                    outlined: &mut outlined,
+                })?;
                 log::debug!(
-                    "Packed {} images for mod '{}'.",
-                    tasks - before,
+                    "Packed {count} images for mod '{}'.",
                     loaded.meta.name.as_deref().unwrap()
+                );
+                total_sprites += count;
+            }
+        }
+        if tasks.is_empty() {
+            return Ok(());
+        }
+        for (loaded, path, full) in tasks {
+            let result = (|| -> Result<(), Box<dyn Error>> {
+                let mut image = load_image(&path)?;
+                if linear && !loaded.meta.pregenerated {
+                    bleed(&mut image, 2);
+                }
+                packers[icon_page(&path).index()]
+                    .pack(full.clone(), image)
+                    .map_err(io::Error::other)?;
+                if loaded.meta.texturescale != 1.0 {
+                    scales.insert(full, loaded.meta.texturescale);
+                }
+                Ok(())
+            })();
+            if let Err(error) = result {
+                crate::native_log::error!(
+                    "[Mods] Failed to load/pack image {} for mod {}: {error}",
+                    path.display(),
+                    loaded.name
                 );
             }
         }
-        if tasks == 0 {
-            return Ok(());
-        }
-        log::debug!("Total sprites: {tasks}");
+        log::debug!("Total sprites: {total_sprites}");
         let mut base_environment = HashSet::new();
         if !self.packed_atlas && !self.base_generated {
             let before: HashSet<_> = self.regions.keys().cloned().collect();
@@ -623,7 +790,7 @@ impl Renderer {
         let mut shadow = ModIconPacker {
             packers: &mut packers,
             atlas: self,
-            outlined: HashSet::new(),
+            outlined: &mut outlined,
         };
         for item in &mut world.items {
             let Some(ModOrigin::Mod { name, .. }) = &item.minfo.origin else {
@@ -695,9 +862,29 @@ impl Renderer {
                 mindustry::graphics::unit_icons::create_icons(unit, &mut shadow, linear)?;
             }
         }
-        let pages = packers.map(PatchPacker::into_pages);
+        let pages = packers.each_ref().map(|packer| packer.pages().collect());
         print_stats(&pages);
+        // Core.atlas.getPixmap keeps its published coordinates even if a
+        // listener subsequently adds another region with the same name.
+        let mut regions = HashMap::new();
+        for (kind, pages) in pages.iter().enumerate() {
+            for (page, (_, rects)) in pages.iter().enumerate() {
+                for rect in rects {
+                    regions.insert(rect.name.clone(), packed_region(kind, page, rect));
+                }
+            }
+        }
         self.publish_mod_pages(pages.into_iter().flatten().collect(), scales, linear)?;
+        let mut published = PublishedPacker {
+            packer: ModIconPacker {
+                packers: &mut packers,
+                atlas: self,
+                outlined: &mut outlined,
+            },
+            regions,
+        };
+        mods.java_atlas_packed(&mut published.packer)?;
+        fire(logic, AtlasPackEvent { multi_packer: &mut published })?;
         log::debug!(
             "Total time to pack and generate sprites: {}ms",
             start.elapsed().as_millis()
@@ -707,7 +894,7 @@ impl Renderer {
 
     fn publish_mod_pages(
         &mut self,
-        pages: Vec<PatchAtlasPage>,
+        pages: Vec<PackedPage<'_>>,
         scales: HashMap<String, f32>,
         linear: bool,
     ) -> Result<(), Box<dyn Error>> {
@@ -721,6 +908,8 @@ impl Renderer {
             self.source_images.remove(&name);
         }
         for path in old_paths {
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            self.managed_pages.remove(&path);
             if let Some(texture) = self.textures.remove(&path) {
                 unsafe {
                     self.gl.delete_texture(texture.id);
@@ -728,27 +917,22 @@ impl Renderer {
             }
         }
         self.mod_region_scales.clear();
-        for (page_index, page) in pages.into_iter().filter(|p| !p.regions.is_empty()).enumerate() {
-            let mut texture = unsafe {
-                upload(
-                    &self.gl,
-                    page.image.width,
-                    page.image.height,
-                    &page.image.pixels,
-                )?
-            };
+        for (page_index, (page, regions)) in pages
+            .into_iter()
+            .filter(|(_, regions)| !regions.is_empty())
+            .enumerate()
+        {
+            let mut texture = unsafe { upload(&self.gl, page.width, page.height, &page.pixels)? };
             texture.fixed_linear = Some(linear);
             self.filter(texture);
             let path = PathBuf::from(format!("mod-atlas://{page_index}"));
             self.textures.insert(path.clone(), texture);
-            for rect in page.regions {
-                let image = page
-                    .image
-                    .crop(rect.x as i32, rect.y as i32, rect.width, rect.height);
+            for rect in regions {
+                let image = page.crop(rect.x as i32, rect.y as i32, rect.width, rect.height);
                 self.source_images.insert(rect.name.clone(), image);
                 self.atlas_order.push(rect.name.clone());
                 self.regions.insert(
-                    rect.name,
+                    rect.name.clone(),
                     Region {
                         identity: RegionIdentity::fresh(),
                         image: path.clone(),
@@ -771,6 +955,8 @@ impl Renderer {
                     },
                 );
             }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            self.managed_pages.insert(path, page.clone());
         }
         for (name, scale) in scales {
             let resolved = if self.regions.contains_key(&name) {

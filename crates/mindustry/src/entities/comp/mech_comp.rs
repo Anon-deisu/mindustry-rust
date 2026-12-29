@@ -127,11 +127,6 @@ impl Unit {
                 }
             }
         }
-        Some(
-            world
-                .tile_world(self.x, self.y)
-                .filter(|tile| tile.block == air)
-                .map_or_else(|| air.clone(), |tile| tile.floor.clone()),
-        )
+        Some(self.floor_on(world))
     }
 }

@@ -170,8 +170,9 @@ fn fix_map(runtime: &mut ServerRuntime, map: &mut Map, target: String, hidden: b
     let teams = &mut logic.state.teams;
     for team in teams.get_active(rules).to_vec() {
         let buildings = teams.get(team).unwrap().get_buildings(&processor);
-        for id in buildings.iter() {
-            let LogicState::Processor(build) = logic.world.processors.states.get_mut(id).unwrap()
+        for reference in buildings.iter() {
+            let LogicState::Processor(build) =
+                logic.world.processors.states.get_mut(&reference.id()).unwrap()
             else {
                 unreachable!("World processor owns a LogicBuild")
             };

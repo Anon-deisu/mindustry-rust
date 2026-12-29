@@ -7,7 +7,7 @@ use crate::{
     },
     entities::{comp::Player, units::BuildPlan},
     graphics::{DrawList, Drawf, Layer, Pal, Viewport, schematic_renderer::PlanRenderer},
-    input::{InputHandler, PlaceMode, plan_render::PlanPass},
+    input::{InputHandler, PlaceMode, input_handler::QueryEachable, plan_render::PlanPass},
     world::build::{Build, BuildContext},
 };
 
@@ -33,6 +33,12 @@ impl MobileInput {
         draw.reset();
         let mut pass = PlanPass::new(handler, context, player, time.global_time, renderer, draw);
         // Update animation before the plan trees take their read borrows.
+        for reference in &self.removals {
+            let mut plan = reference.borrow_mut();
+            if plan.tile(context.world).is_some() {
+                plan.anim_scale = Mathf::lerp_delta(plan.anim_scale, 0.0, 0.2, time.delta);
+            }
+        }
         for reference in &handler.select_plans {
             let valid = {
                 let plan = reference.borrow();
@@ -60,7 +66,7 @@ impl MobileInput {
             }
         }
         pass.with_plans(view, |pass, all, select_lines| {
-            pass.draw_mobile_bottom(self, all, select_lines, time.delta);
+            pass.draw_mobile_bottom(self, all, select_lines);
             pass.draw.reset();
             pass.draw.z = Layer::OVERLAY_UI;
             pass.draw_mobile_top(self, camera_scale, network_client);
@@ -98,19 +104,17 @@ impl PlanPass<'_, '_> {
     fn draw_mobile_bottom(
         &mut self,
         input: &MobileInput,
-        all: &[&BuildPlan],
+        all: QueryEachable<'_>,
         select_lines: &[&BuildPlan],
-        delta: f32,
     ) {
         let context = self.context;
         let world = context.world;
         let handler = self.handler;
         for reference in &input.removals {
-            let mut plan = reference.borrow_mut();
+            let plan = reference.borrow();
             if plan.tile(world).is_none() {
                 continue;
             }
-            plan.anim_scale = Mathf::lerp_delta(plan.anim_scale, 0.0, 0.2, delta);
             if plan.breaking {
                 self.select_plan(&plan, Pal::REMOVE);
             } else {
@@ -172,14 +176,14 @@ impl PlanPass<'_, '_> {
         // Config overlays use validPlace alone, even where an existing plan
         // made the line ghost invalid.
         for plan in lines {
-            self.draw_over(plan, select_lines, plan.cached_valid);
+            self.draw_over(plan, QueryEachable::sequence(select_lines), plan.cached_valid);
         }
     }
 
     fn draw_over_select(
         &mut self,
         input: &MobileInput,
-        all: &[&BuildPlan],
+        all: QueryEachable<'_>,
         select_lines: &[&BuildPlan],
         mut draw_place: impl FnMut(&BuildPlan, &mut DrawList),
     ) {
@@ -209,7 +213,7 @@ impl PlanPass<'_, '_> {
                 self.draw,
             );
             self.select_plan(plan, Pal::ACCENT);
-            self.draw_over(plan, select_lines, plan.cached_valid);
+            self.draw_over(plan, QueryEachable::sequence(select_lines), plan.cached_valid);
             if last {
                 // BuildPlan::new applies Block.planRotation to the preview.
                 let mut place = BuildPlan::new(plan.x, plan.y, plan.rotation, block);
@@ -314,6 +318,7 @@ mod tests {
         handler
             .select_plans
             .push(BuildPlan::breaking(3, 1, &world).into());
+        handler.update_select_quadtree(&world);
         let line = BuildPlanRef::new(BuildPlan::new(5, 2, 0, block));
         line.borrow_mut().anim_scale = 1.0;
         handler.line_plans.push(line);
@@ -368,6 +373,7 @@ mod tests {
 
         input.removals.clear();
         handler.select_plans.clear();
+        handler.update_select_quadtree(&world);
         handler.line_plans.clear();
         input.manual_shooting = true;
         input.line_mode = false;

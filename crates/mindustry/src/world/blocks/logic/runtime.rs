@@ -74,7 +74,6 @@ pub struct LogicRuntime {
     pub net_client: bool,
     pub rules: Rules,
     pub delta: f32,
-    pub unit_cache: HashMap<(crate::TeamId, ContentId), Vec<crate::entities::unit_ref::UnitRef>>,
     pub unit_timeouts: HashMap<EntityId, f32>,
     /// During the unit and payload passes this slot owns Logic.weather. A
     /// carried world processor reads and mutates that same weather group.
@@ -152,7 +151,6 @@ impl Default for LogicRuntime {
             net_client: false,
             rules: Rules::default(),
             delta: 1.0,
-            unit_cache: HashMap::new(),
             unit_timeouts: HashMap::new(),
             payload_weather: Default::default(),
             displays: Vec::new(),
@@ -329,7 +327,7 @@ impl LogicRuntime {
         block: &Block,
         input: &mut crate::io::data::Reads<R>,
         revision: i8,
-        resolve: &impl Fn(crate::io::type_io::WireObject) -> crate::io::type_io::Object,
+        resolve: &impl Fn(crate::io::type_io::WireObject) -> std::io::Result<crate::io::type_io::Object>,
     ) -> std::io::Result<bool> {
         if block.subclass.as_deref() == Some("SwitchBlock") {
             super::SwitchBlock::read_saved(building, input, revision as u8)?;
@@ -357,7 +355,6 @@ impl LogicRuntime {
         &mut self,
         world: &World,
         rules: &Rules,
-        content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
         unit_exists: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> std::io::Result<()> {
         self.rules = rules.clone();
@@ -373,7 +370,7 @@ impl LogicRuntime {
                         unreachable!()
                     };
                     processor
-                        .finish_read(def, base, world, rules, &self.globals, content, unit_exists)
+                        .finish_read(def, base, world, rules, &self.globals, unit_exists)
                         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
                 }
                 _ => {}
@@ -594,15 +591,6 @@ impl LogicRuntime {
     }
     pub fn begin_update(&mut self, world: &World, _units: &UnitWorld, state: &GameState) {
         self.rules = state.rules.clone();
-        self.unit_cache.clear();
-        for team in 0..256 {
-            if let Some(data) = state.teams.get(team as u8) {
-                for (kind, sequence) in &data.units_by_type {
-                    self.unit_cache
-                        .insert((team as u8, *kind), sequence.clone());
-                }
-            }
-        }
         for base in world.buildings.values() {
             if self.definitions.contains_key(&base.block.object_id())
                 && !self.states.contains_key(&base.id)
@@ -761,7 +749,6 @@ impl LogicRuntime {
                     world,
                     &frame.state.rules,
                     &self.globals,
-                    &|kind, id| frame.services.registry.name(kind, id).map(|_| id),
                     &|id| units.unit_ref(id),
                 )
                 .map_err(std::io::Error::other)?;
@@ -2368,7 +2355,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 output.setobj(
                     data.players
                         .get(index as usize)
-                        .and_then(|id| self.frame.players.player(*id).unit.as_ref())
+                        .and_then(|handle| self.frame.players.resolve_handle(handle).unit.as_ref())
                         .and_then(|reference| {
                             let unit = self.units.resolve_ref(self.world, reference, None);
                             if unit.entity_kind == crate::type_::UnitEntityKind::Block {
@@ -2399,7 +2386,8 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
                 output.setobj(
                     buildings
                         .get(index as usize)
-                        .map(|id| LogicObject::Building(self.world.buildings[id].object_ref())),
+                        .cloned()
+                        .map(LogicObject::Building),
                 );
             }
             FetchType::UnitCount => {
@@ -2615,8 +2603,7 @@ impl LogicHost for WorldLogicHost<'_, '_, '_> {
         crate::logic::unit_control::bind(
             self.world,
             self.units,
-            self.runtime,
-            &self.frame.state.rules,
+            self.frame.state,
             kind,
             binds,
             output,

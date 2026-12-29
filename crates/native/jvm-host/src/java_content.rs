@@ -2,11 +2,14 @@
 // Source: core/src/mindustry/type/{Item,Liquid,StatusEffect}.java
 //! Copy declaration fields across JNI once, after the mod's loadContent
 //! returns and therefore after anonymous-class initializer blocks ran.
+mod declarations;
+mod references;
 use jni::{
     JNIEnv,
     errors::{Error, Result},
     objects::{GlobalRef, JObject, JString, JValue},
 };
+pub(crate) use references::Refs;
 use std::cell::RefCell;
 
 #[derive(Debug)]
@@ -17,6 +20,9 @@ pub enum FieldValue {
     Text(String),
     Color([f32; 4]),
     Status(i16),
+    Reference(i16),
+    References(Vec<i16>),
+    Stacks(Vec<(i16, i32)>),
 }
 
 #[derive(Debug)]
@@ -24,6 +30,7 @@ pub struct ContentDeclaration {
     pub kind: i32,
     pub id: i16,
     pub name: String,
+    pub native_type: Option<String>,
     pub fields: Vec<(&'static str, FieldValue)>,
 }
 
@@ -80,7 +87,7 @@ fn string(env: &mut JNIEnv<'_>, object: &JObject<'_>, field: &str) -> Result<Opt
     Ok(Some(text))
 }
 
-pub(crate) fn declare(env: &mut JNIEnv<'_>, object: &JObject<'_>) -> Result<()> {
+pub(crate) fn declare(env: &mut JNIEnv<'_>, object: &JObject<'_>) -> Result<i32> {
     let kind = kind(env, object)?;
     let raw = string(env, object, "registeredName")?.ok_or(Error::NullPtr("Content.name"))?;
     let entry = CURRENT.with_borrow_mut(|current| {
@@ -104,21 +111,35 @@ pub(crate) fn declare(env: &mut JNIEnv<'_>, object: &JObject<'_>) -> Result<()> 
         "registeredName",
         "Ljava/lang/String;",
         JValue::Object(&name),
-    )
+    )?;
+    Ok(kind)
 }
 
-pub(crate) fn read(env: &mut JNIEnv<'_>, objects: &[GlobalRef]) -> Result<Vec<ContentDeclaration>> {
+pub(crate) fn read(
+    env: &mut JNIEnv<'_>,
+    objects: &[(i32, GlobalRef)],
+) -> Result<Vec<ContentDeclaration>> {
     objects
         .iter()
-        .map(|object| env.with_local_frame(48, |env| read_object(env, object.as_obj())))
+        .map(|(kind, object)| {
+            env.with_local_frame(48, |env| read_object(env, object.as_obj(), *kind))
+        })
         .collect()
 }
 
-fn read_object(env: &mut JNIEnv<'_>, object: &JObject<'_>) -> Result<ContentDeclaration> {
-    let kind = kind(env, object)?;
+fn read_object(
+    env: &mut JNIEnv<'_>,
+    object: &JObject<'_>,
+    kind: i32,
+) -> Result<ContentDeclaration> {
     let id = env.get_field(object, "id", "S")?.s()?;
     let name = string(env, object, "name")?.ok_or(Error::NullPtr("Content.name"))?;
     let mut fields = Vec::new();
+    let native_type = if matches!(kind, 1 | 6) {
+        string(env, object, "nativeType")?
+    } else {
+        None
+    };
     macro_rules! primitives {
         ($sig:literal, $method:ident, $variant:ident, $($key:literal),+) => {
             $(fields.push(($key, FieldValue::$variant(env.get_field(object, $key, $sig)?.$method()?)));)+
@@ -169,6 +190,7 @@ fn read_object(env: &mut JNIEnv<'_>, object: &JObject<'_>) -> Result<ContentDecl
             primitives!("Z", z, Bool, "lowPriority", "buildable", "hidden");
             &["color"]
         }
+        1 => declarations::block(env, object, native_type.as_deref().unwrap(), &mut fields)?,
         4 => {
             primitives!(
                 "Z",
@@ -239,6 +261,7 @@ fn read_object(env: &mut JNIEnv<'_>, object: &JObject<'_>) -> Result<ContentDecl
             );
             &["color", "applyColor"]
         }
+        6 => declarations::unit(env, object, &mut fields)?,
         _ => {
             env.throw_new(
                 "java/lang/UnsupportedOperationException",
@@ -249,7 +272,12 @@ fn read_object(env: &mut JNIEnv<'_>, object: &JObject<'_>) -> Result<ContentDecl
     };
     for &field in colors {
         let color = env.get_field(object, field, "Larc/graphics/Color;")?.l()?;
-        if color.is_null() && field == "barColor" {
+        if color.is_null()
+            && matches!(
+                field,
+                "barColor" | "shieldColor" | "engineColor" | "trailColor"
+            )
+        {
             continue;
         }
         let rgba = [
@@ -264,6 +292,7 @@ fn read_object(env: &mut JNIEnv<'_>, object: &JObject<'_>) -> Result<ContentDecl
         kind,
         id,
         name,
+        native_type,
         fields,
     })
 }

@@ -27,8 +27,8 @@ pub mod sap_bullet_type;
 pub mod shrapnel_bullet_type;
 pub mod space_liquid_bullet_type;
 pub use crate::entities::comp::bullet_comp::{
-    Bullet, BulletBuilding, BulletContext, BulletOwner, BulletPositionData, BulletTarget,
-    BulletTargetRef, BulletTile, StickyTarget,
+    Bullet, BulletBuilding, BulletContext, BulletData, BulletOwner, BulletTarget, BulletTargetRef,
+    BulletTile, StickyTarget,
 };
 pub use artillery_bullet_type::ArtilleryBulletType;
 pub use basic_bullet_type::BasicBulletType;

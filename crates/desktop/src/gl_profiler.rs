@@ -18,6 +18,8 @@ pub struct Context {
     gl: ::glow::Context,
     drawable: Cell<Option<Framebuffer>>,
     lost: Cell<bool>,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(super) cubemaps: RefCell<std::collections::HashMap<Texture, std::rc::Weak<crate::planet_gpu::NativeCubemap>>>,
     buffers: Option<RefCell<vertex_data::VertexBuffers>>,
     profiler: Option<Cell<FrameStats>>,
 }
@@ -86,6 +88,8 @@ impl Context {
             gl,
             drawable: Cell::new(None),
             lost: Cell::new(false),
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            cubemaps: RefCell::default(),
             profiler: trace.then(Cell::default),
         }
     }

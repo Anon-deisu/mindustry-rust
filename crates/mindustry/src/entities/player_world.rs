@@ -177,8 +177,10 @@ impl PlayerWorld {
         self.retired.push(self.pending.remove(index));
     }
     pub fn collect_retired(&mut self) {
-        self.retired
-            .retain(|player| player.reference.reference_count() > 1);
+        self.retired.retain(|player| {
+            let link = player.con.as_ref().is_some_and(|con| con.sole_player_link(&player.reference));
+            player.reference.reference_count() > 1 + usize::from(link)
+        });
     }
 
     pub fn player(&self, id: EntityId) -> &Player {

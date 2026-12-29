@@ -10,12 +10,14 @@
 //! Native CPAL output and Rust Ogg/MP3 decoding for the core audio controllers.
 mod client_audio;
 pub(super) mod logic_sound;
+mod voices;
+use voices::{BusState, Voice};
 pub use mindustry::audio::AudioSource as MapAudioSource;
 
 use mindustry::{
     arc::math::{Mathf, Rand},
     audio::{
-        AmbientEnvironment, AmbientSource, AmbientThread, MusicAssets, MusicBackend, MusicId,
+        AmbientEnvironment, AmbientSource, AmbientThread, AudioBus, MusicAssets, MusicBackend, MusicId,
         SoundBackend, SoundControl, SoundData, SoundId,
         sound_priority::{SoundPriority, SoundPriorityBackend},
     },
@@ -77,7 +79,7 @@ struct SoundAsset {
     file: Option<PathBuf>,
     data: SoundAssetData,
     inspected_duration: Option<f32>,
-    ui: bool,
+    bus: Option<AudioBus>,
     priority: f32,
     max_concurrent: usize,
     concurrent_group: Option<i32>,
@@ -98,7 +100,7 @@ impl SoundAsset {
             file: None,
             data: SoundAssetData::Empty,
             inspected_duration: None,
-            ui: false,
+            bus: Some(AudioBus::Sound),
             priority: 0.0,
             max_concurrent: 0,
             concurrent_group: None,
@@ -139,10 +141,8 @@ struct MusicAsset {
     inspected_duration: Option<f32>,
     volume: f32,
     pan: f32,
-    active_pan: Arc<PanControl>,
-    looping: Arc<AtomicBool>,
-    sink: Option<Sink>,
-    previous_voices: Vec<Sink>,
+    looping: bool,
+    voice: i32,
 }
 
 impl MusicAsset {
@@ -162,10 +162,8 @@ impl MusicAsset {
             inspected_duration: None,
             volume: 1.0,
             pan: 0.0,
-            active_pan: Arc::new(PanControl::new(0.0)),
-            looping: Arc::new(AtomicBool::new(false)),
-            sink: None,
-            previous_voices: Vec::new(),
+            looping: false,
+            voice: -1,
         }
     }
 }
@@ -186,7 +184,7 @@ struct PendingPlay {
     pitch: f32,
     pan: f32,
     check_frame: bool,
-    ui_bus: bool,
+    bus: Option<AudioBus>,
 }
 
 type StereoFileDecoder =
@@ -390,13 +388,19 @@ impl PanControl {
             left: AtomicU32::new(0),
             right: AtomicU32::new(0),
         };
-        result.set(pan);
+        result.set(pan, 0.0);
         result
     }
-    fn set(&self, pan: f32) {
+    fn set(&self, pan: f32, bus_pan: f32) {
         let angle = (pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
-        self.left.store(angle.cos().to_bits(), Ordering::Relaxed);
-        self.right.store(angle.sin().to_bits(), Ordering::Relaxed);
+        let (mut right, mut left) = angle.sin_cos();
+        if bus_pan != 0.0 {
+            let bus_angle = (bus_pan.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
+            left *= bus_angle.cos() * std::f32::consts::SQRT_2;
+            right *= bus_angle.sin() * std::f32::consts::SQRT_2;
+        }
+        self.left.store(left.to_bits(), Ordering::Relaxed);
+        self.right.store(right.to_bits(), Ordering::Relaxed);
     }
 }
 
@@ -588,17 +592,6 @@ impl Source for MusicStream {
     }
 }
 
-struct Voice {
-    sound: SoundId,
-    ui_bus: bool,
-    sink: Sink,
-    pan: Arc<PanControl>,
-    looping: Arc<AtomicBool>,
-    paused: bool,
-    started: Instant,
-    protected: bool,
-}
-
 struct FilterFade {
     from: f32,
     target: f32,
@@ -703,13 +696,12 @@ pub struct NativeMixer {
     music_names: HashMap<String, MusicId>,
     tree_music: HashMap<String, MusicId>,
     tree_sounds: HashMap<String, SoundId>,
+    content_groups: HashMap<String, SoundId>,
     voices: BTreeMap<i32, Voice>,
     next_voice: i32,
     filter: Arc<FilterControl>,
     filter_fade: Option<FilterFade>,
-    sound_bus_running: bool,
-    sound_bus_paused: bool,
-    music_bus_running: bool,
+    buses: [BusState; 3],
     random: Rand,
     pub sfx_volume: f32,
     pub global_pitch: f32,
@@ -719,7 +711,7 @@ pub struct NativeMixer {
     pub camera_y: f32,
     pub camera_width: f32,
     ambient_environment: Arc<AmbientCameraSnapshot>,
-    ambient_sources: BTreeMap<mindustry::EntityId, Arc<BuildingAmbientSnapshot>>,
+    ambient_sources: Vec<(mindustry::world::BuildingRef, Arc<BuildingAmbientSnapshot>)>,
     ambient_thread: Option<AmbientThread>,
     ambient_output: Vec<SoundData>,
     dialogs: mindustry::ui::dialogs::base_dialog::BaseDialogSounds,
@@ -768,20 +760,7 @@ impl NativeMixer {
     }
 
     pub(crate) fn editor_audio_active(&self, source: MapAudioSource) -> bool {
-        match source {
-            MapAudioSource::Sound(id) => self
-                .voices
-                .values()
-                .any(|voice| voice.sound == id && !voice.sink.empty()),
-            MapAudioSource::Music(id) => {
-                let track = &self.music[&id];
-                track
-                    .sink
-                    .iter()
-                    .chain(&track.previous_voices)
-                    .any(|sink| !sink.empty())
-            }
-        }
+        self.voices.values().any(|voice| voice.source == source && !voice.sink.empty())
     }
 
     pub(crate) fn editor_audio_playable(&self, source: MapAudioSource) -> bool {
@@ -841,7 +820,7 @@ impl NativeMixer {
     pub(crate) fn play_editor_audio_source(&mut self, source: MapAudioSource) {
         match source {
             MapAudioSource::Sound(id) => {
-                self.play_sound_on_bus(id, self.sfx_volume, 1.0, 0.0, false, true, true);
+                self.play_sound_on_bus(id, self.sfx_volume, 1.0, 0.0, false, true, Some(AudioBus::Ui));
             }
             MapAudioSource::Music(id) => self.music_play(id),
         }
@@ -853,8 +832,8 @@ impl NativeMixer {
         seconds: f32,
     ) -> std::io::Result<()> {
         if let MapAudioSource::Music(id) = source {
-            if let Some(sink) = &self.music[&id].sink {
-                sink.try_seek(Duration::from_secs_f32(seconds))
+            if let Some(voice) = self.voices.get(&self.music[&id].voice) {
+                voice.sink.try_seek(Duration::from_secs_f32(seconds))
                     .map_err(|error| std::io::Error::other(error.to_string()))?;
             }
         }
@@ -907,7 +886,7 @@ impl NativeMixer {
             patch.sound_ids.push(registered_id);
             self.registered_sound_ids.insert(registered_id, id);
             self.sound_to_id.insert(id, registered_id);
-            if headless || file.is_none() {
+            if headless || self.output.is_none() || file.is_none() {
                 continue;
             }
             world.processors.globals.put_number(
@@ -934,7 +913,7 @@ impl NativeMixer {
                 MusicAsset::new(file.clone().filter(|_| !headless)),
             );
             patch.music.push(id);
-            if headless || file.is_none() {
+            if headless || self.output.is_none() || file.is_none() {
                 continue;
             }
             let previous = self.music_names.insert(name.clone(), id);
@@ -957,28 +936,15 @@ impl NativeMixer {
         self.file_tree.bind_random_sounds(&self.sound_names);
         for sound in patch.sounds {
             self.sound_to_id.remove(&sound);
-            let voices: Vec<_> = self
-                .voices
-                .iter()
-                .filter_map(|(&id, voice)| (voice.sound == sound).then_some(id))
-                .collect();
-            for voice in voices {
-                self.stop_voice(voice);
-            }
+            self.stop_sound(sound);
             self.sounds.get_mut(&sound).unwrap().data = SoundAssetData::Empty;
         }
         for id in patch.sound_ids {
             self.registered_sound_ids.remove(&id);
         }
         for music in patch.music {
-            let track = self.music.get_mut(&music).unwrap();
-            if let Some(sink) = track.sink.take() {
-                sink.stop();
-            }
-            for sink in track.previous_voices.drain(..) {
-                sink.stop();
-            }
-            track.valid = false;
+            self.music_stop(music);
+            self.music.get_mut(&music).unwrap().valid = false;
         }
         for name in patch.names {
             if !headless {
@@ -1029,6 +995,22 @@ impl NativeMixer {
         })
     }
 
+    fn open_output() -> AudioResult<(OutputStream, OutputStreamHandle)> {
+        let device = rodio::cpal::default_host()
+            .default_output_device()
+            .ok_or_else(|| std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "No default audio output device",
+            ))?;
+        let config = device.default_output_config()?;
+        let name = device.name()?;
+        let sample_rate = config.sample_rate().0;
+        let channels = config.channels();
+        let output = OutputStream::try_from_device_config(&device, config)?;
+        crate::native_log::info!("[Audio] CPAL output: {name} / {sample_rate} Hz / {channels} channels");
+        Ok(output)
+    }
+
     /// ClientLauncher queues generated Sounds/Musics before loading scripts.
     /// FileTree content requests and SoundPriority.init run after mod declarations.
     pub fn new(
@@ -1037,23 +1019,18 @@ impl NativeMixer {
         has_ordered_mods: bool,
         enabled: bool,
     ) -> AudioResult<NativeAudio> {
-        let output = if enabled {
-            let device = rodio::cpal::default_host()
-                .default_output_device()
-                .ok_or_else(|| std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "No default audio output device",
-                ))?;
-            let config = device.default_output_config()?;
-            eprintln!(
-                "[Audio] CPAL output: {} / {} Hz / {} channels",
-                device.name()?, config.sample_rate().0, config.channels()
-            );
-            Some(OutputStream::try_from_device_config(&device, config)?)
-        } else {
-            None
+        // Arc Audio.initialize disables playback, not the asset manager or
+        // Sounds protocol registry, when no output device can be opened.
+        let output = match enabled.then(Self::open_output) {
+            Some(Ok(output)) => Some(output),
+            Some(Err(error)) => {
+                crate::native_log::error!("Failed to initialize audio, disabling sound: {error}");
+                None
+            }
+            None => None,
         };
         let seed = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos() as i64;
+        let initialized = output.is_some();
         let mut audio = Self {
             output,
             file_tree,
@@ -1068,13 +1045,12 @@ impl NativeMixer {
             music_names: HashMap::new(),
             tree_music: HashMap::new(),
             tree_sounds: HashMap::new(),
+            content_groups: HashMap::new(),
             voices: BTreeMap::new(),
             next_voice: 1,
             filter: Arc::new(FilterControl::new()),
             filter_fade: None,
-            sound_bus_running: true,
-            sound_bus_paused: false,
-            music_bus_running: true,
+            buses: std::array::from_fn(|_| BusState::new(initialized)),
             random: Rand::new(seed),
             sfx_volume: 1.0,
             global_pitch: 1.0,
@@ -1084,11 +1060,14 @@ impl NativeMixer {
             camera_y: 0.0,
             camera_width: 1.0,
             ambient_environment: Arc::new(AmbientCameraSnapshot::new()),
-            ambient_sources: BTreeMap::new(),
+            ambient_sources: Vec::new(),
             ambient_thread: None,
             ambient_output: Vec::new(),
             dialogs: Default::default(),
         };
+        for bus in [AudioBus::Sound, AudioBus::Music, AudioBus::Ui] {
+            audio.play_bus(bus);
+        }
         // AssetsProcess leaves these two unloaded sentinel objects unregistered.
         audio.sound_names.insert("none".into(), -1);
         audio.sound_names.insert("unset".into(), -2);
@@ -1120,11 +1099,14 @@ impl NativeMixer {
         Ok(Rc::new(std::cell::RefCell::new(audio)))
     }
 
-    pub fn finish_loading(&mut self) {
+    pub fn request_mod_sounds(&mut self) {
         for (name, logical) in self.file_tree.requested_sounds() {
             self.request_sound(&name, Some(&logical));
         }
         self.file_tree.bind_random_sounds(&self.sound_names);
+    }
+
+    pub fn finish_loading(&mut self) {
         SoundPriority::default().init(self);
     }
 
@@ -1182,7 +1164,7 @@ impl NativeMixer {
         self.music_names[name]
     }
     pub fn sound_id(&self, name: &str) -> SoundId {
-        if name.starts_with('/') {
+        if name.starts_with("/random-sound/") {
             return self.file_tree.random_sound_id(name).unwrap();
         }
         self.sound_names[name]
@@ -1190,8 +1172,9 @@ impl NativeMixer {
     /// GlobalVars.init exposes the registered file stems, not the full asset
     /// paths or the unloaded Sounds.none and Sounds.unset objects.
     pub(crate) fn register_logic_sounds(&self, globals: &mut mindustry::logic::GlobalVars) {
-        for (name, &id) in &self.sound_names {
-            if !name.contains('/') && !matches!(id, -1 | -2) {
+        for (&id, sound) in &self.sounds {
+            if let Some(file) = &sound.file {
+                let name = file.file_stem().unwrap().to_string_lossy();
                 let registered = self.registered_sound_id(id);
                 globals.put_number(&format!("@sfx-{name}"), f64::from(registered), false);
             }
@@ -1200,7 +1183,7 @@ impl NativeMixer {
     /// ContentParser.Sound resolves unknown names to Sounds.none; preserve that
     /// behavior for inline effects whose asset-manager lookup happens here.
     pub fn loaded_sound_id(&self, name: &str) -> Option<SoundId> {
-        if name.starts_with('/') {
+        if name.starts_with("/random-sound/") {
             return self.file_tree.random_sound_id(name);
         }
         let id = self.sound_names.get(name).copied()?;
@@ -1218,10 +1201,8 @@ impl NativeMixer {
     }
     /// Arc Music.getPosition: actual mixer playback position, not elapsed UI time.
     pub fn music_position(&self, music: MusicId) -> f32 {
-        self.music[&music]
-            .sink
-            .as_ref()
-            .map_or(0.0, |sink| sink.get_pos().as_secs_f32())
+        self.voices.get(&self.music[&music].voice)
+            .map_or(0.0, |voice| voice.sink.get_pos().as_secs_f32())
     }
     pub fn sound_count(&self) -> usize {
         self.sounds.len()
@@ -1252,68 +1233,42 @@ impl NativeMixer {
         self.ambient_output.clear();
     }
 
-    /// Publishes read-only values, never the !Send World or its entity groups.
-    /// Call after SoundControl.update: upstream copies 20 Hz ambient output after
-    /// consuming this frame's loop accumulator, preparing the next frame.
+    /// Publish snapshots of the objects registered by BuildingComp.init.
+    /// Neither the World nor BuildingRef (Rc) crosses into the 20 Hz worker.
     pub fn sync_world_ambient(
         &mut self,
-        world: &mindustry::core::World,
-        env_attrs: &mindustry::world::blocks::Attributes,
+        world: &mut mindustry::core::World,
         units: &mindustry::entities::UnitWorld,
         game: &mindustry::game::GameState,
-        is_game: bool,
-        is_playing: bool,
-        is_paused: bool,
         sound: &mut SoundControl,
     ) {
-        self.ambient_environment
-            .menu
-            .store(!is_game, Ordering::Release);
-        self.ambient_environment
-            .playing
-            .store(is_playing, Ordering::Release);
-        self.ambient_environment
-            .x
-            .store(self.camera_x.to_bits(), Ordering::Relaxed);
-        self.ambient_environment
-            .y
-            .store(self.camera_y.to_bits(), Ordering::Relaxed);
-        self.ambient_environment
-            .falloff
-            .store(self.falloff.to_bits(), Ordering::Relaxed);
-        if !is_game {
-            if let Some(mut thread) = self.ambient_thread.take() {
-                thread.stop();
-            }
-            self.ambient_sources.clear();
-            self.ambient_output.clear();
+        self.ambient_environment.menu.store(game.is_menu(), Ordering::Release);
+        self.ambient_environment.playing.store(game.is_playing(), Ordering::Release);
+        self.ambient_environment.x.store(self.camera_x.to_bits(), Ordering::Relaxed);
+        self.ambient_environment.y.store(self.camera_y.to_bits(), Ordering::Relaxed);
+        self.ambient_environment.falloff.store(self.falloff.to_bits(), Ordering::Relaxed);
+        if game.is_menu() {
+            self.reset_ambient();
             return;
         }
-        self.ambient_sources.retain(|id, source| {
-            let valid = world.buildings.get(id).is_some_and(|building| {
-                !building.dead && world.resolve_block(&building.block).ambient_sound != "none"
-            });
-            if !valid {
-                source.valid.store(false, Ordering::Release);
+        let Some((initial, incoming)) = world.pending_ambient.take() else {
+            return;
+        };
+
+        let mut sources = std::mem::take(&mut self.ambient_sources);
+        let values = |reference: &mindustry::world::BuildingRef| {
+            let building = world.buildings.get(&reference.id())?;
+            if &building.reference != reference || !world.building_is_valid(building) {
+                return None;
             }
-            valid
-        });
-        let mut fresh = Vec::new();
-        for (&id, building) in &world.buildings {
             let block = world.resolve_block(&building.block);
-            if building.dead || block.ambient_sound == "none" {
-                continue;
-            }
-            let sound_id = self.sound_id(&block.ambient_sound);
-            let volume = world
-                .production
-                .ambient_volume(world, building, env_attrs)
+            let volume = world.production.ambient_volume(world, building, &game.env_attrs)
                 .or_else(|| world.defense.repair_turret_ambient_volume(building, block))
                 .or_else(|| world.defense.force_projector_ambient_volume(building, block))
                 .or_else(|| world.defense.regen_projector_ambient_volume(building, block))
                 .or_else(|| world.cargo.ambient_volume(world, building))
                 .or_else(|| world.payloads.ambient_volume(world, building, units, game))
-                .or_else(|| mindustry::world::blocks::distribution::runtime::LogisticsRuntime::ambient_volume(world,building))
+                .or_else(|| mindustry::world::blocks::distribution::runtime::LogisticsRuntime::ambient_volume(world, building))
                 .unwrap_or_else(|| {
                     if building.should_consume() {
                         block.ambient_sound_volume * building.efficiency
@@ -1321,42 +1276,42 @@ impl NativeMixer {
                         0.0
                     }
                 });
-            if let Some(source) = self.ambient_sources.get(&id) {
-                source.update(building.x, building.y, volume, sound_id);
+            Some((building.x, building.y, volume, self.sound_id(&block.ambient_sound)))
+        };
+        sources.retain(|(reference, source)| {
+            if let Some((x, y, volume, sound)) = values(reference) {
+                source.update(x, y, volume, sound);
+                true
             } else {
-                let source = Arc::new(BuildingAmbientSnapshot::new(
-                    building.x, building.y, volume, sound_id,
-                ));
-                self.ambient_sources.insert(id, Arc::clone(&source));
-                fresh.push(source as Arc<dyn AmbientSource + Send + Sync>);
+                source.valid.store(false, Ordering::Release);
+                false
             }
-        }
-        if !fresh.is_empty() {
-            *self.ambient_environment.offsets.write().unwrap() = self
-                .sounds
-                .iter()
-                .map(|(&id, sound)| (id, sound.falloff_offset))
+        });
+        let mut register = |reference: mindustry::world::BuildingRef| {
+            let (x, y, volume, sound) = values(&reference)?;
+            let source = Arc::new(BuildingAmbientSnapshot::new(x, y, volume, sound));
+            sources.push((reference, Arc::clone(&source)));
+            Some(source as Arc<dyn AmbientSource + Send + Sync>)
+        };
+        let initial: Vec<_> = initial.into_iter().filter_map(&mut register).collect();
+        let incoming: Vec<_> = incoming.into_iter().filter_map(register).collect();
+        self.ambient_sources = sources;
+        if !initial.is_empty() || !incoming.is_empty() {
+            *self.ambient_environment.offsets.write().unwrap() = self.sounds.iter()
+                .map(|(&id, asset)| (id, asset.falloff_offset))
                 .collect();
-            if let Some(thread) = &self.ambient_thread {
-                for source in fresh {
-                    thread.add_source(source);
-                }
-            } else {
-                self.ambient_thread = Some(AmbientThread::start(
-                    Arc::clone(&self.ambient_environment) as Arc<dyn AmbientEnvironment>,
-                    fresh,
-                ));
-            }
         }
-        if let Some(thread) = &self.ambient_thread {
+        let thread = self.ambient_thread.get_or_insert_with(|| AmbientThread::start(
+            Arc::clone(&self.ambient_environment) as Arc<dyn AmbientEnvironment>,
+            initial,
+        ));
+        for source in incoming {
+            thread.add_source(source);
+        }
+        // SoundControl.updateLoops returns before consuming output on pause.
+        if game.is_playing() {
             thread.copy_output(&mut self.ambient_output);
-            // SoundControl.update_loops returns before consuming the worker
-            // output while paused. Keep that ordering here as well: feeding a
-            // paused frame's snapshot leaves stale loop accumulation queued
-            // and makes it play for one frame after resume.
-            if is_playing && !is_paused {
-                sound.accept_ambient_data(&self.ambient_output);
-            }
+            sound.accept_ambient_data(&self.ambient_output);
         }
     }
 
@@ -1393,13 +1348,10 @@ impl NativeMixer {
                 first.pan,
                 false,
                 first.check_frame,
-                first.ui_bus,
+                first.bus,
             );
         }
         self.voices.retain(|_, voice| !voice.sink.empty());
-        for track in self.music.values_mut() {
-            track.previous_voices.retain(|sink| !sink.empty());
-        }
         if let Some(fade) = &mut self.filter_fade {
             fade.elapsed += delta_seconds;
             let progress = (fade.elapsed / fade.duration).clamp(0.0, 1.0);
@@ -1466,7 +1418,7 @@ impl NativeMixer {
             self.calc_pan(sound, x, y),
             false,
             true,
-            true,
+            Some(AudioBus::Ui),
         )
     }
 
@@ -1494,7 +1446,7 @@ impl NativeMixer {
             self.calc_pan(-1, x, y),
             false,
             true,
-            false,
+            Some(AudioBus::Sound),
         )
     }
 
@@ -1510,8 +1462,9 @@ impl NativeMixer {
         if sound == -1 || sound == -2 {
             return -1;
         }
-        let ui_bus = !self.file_tree.is_random_sound(sound) && self.sounds[&sound].ui;
-        self.play_sound_on_bus(sound, volume, pitch, pan, looping, check_frame, ui_bus)
+        // RandomSound is not necessarily registered as a separate asset.
+        let bus = self.sounds.get(&sound).map_or(Some(AudioBus::Sound), |asset| asset.bus);
+        self.play_sound_on_bus(sound, volume, pitch, pan, looping, check_frame, bus)
     }
 
     fn play_sound_on_bus(
@@ -1522,7 +1475,7 @@ impl NativeMixer {
         pan: f32,
         looping: bool,
         check_frame: bool,
-        ui_bus: bool,
+        bus: Option<AudioBus>,
     ) -> i32 {
         if self.output.is_none() {
             return -1;
@@ -1542,11 +1495,11 @@ impl NativeMixer {
                 pitch,
                 pan,
                 check_frame,
-                ui_bus,
+                bus,
             }));
             return -1;
         }
-        if matches!(
+        if bus.is_none() || matches!(
             &asset.data,
             SoundAssetData::Empty | SoundAssetData::Loading { .. }
         ) || matches!(&asset.data, SoundAssetData::Decoded(clip) if clip.samples.is_empty())
@@ -1573,89 +1526,13 @@ impl NativeMixer {
         let pitch = if pitch.is_finite() { pitch } else { 1.0 };
         asset.last_volume = volume;
         asset.last_played = Some(now);
-        let group = asset.concurrent_group;
-        let max_concurrent = asset.max_concurrent;
-        let priority = asset.priority;
-        if asset.single_instance {
-            self.stop_sound(sound);
-        }
-        let matches: Vec<_> = self
-            .voices
-            .iter()
-            .filter(|(_, voice)| {
-                !voice.sink.empty()
-                    && match group {
-                        Some(group) => self.sounds[&voice.sound].concurrent_group == Some(group),
-                        None => voice.sound == sound,
-                    }
-            })
-            .map(|(&id, _)| id)
-            .collect();
-        if max_concurrent > 0 && matches.len() >= max_concurrent {
-            let oldest = matches
-                .into_iter()
-                .filter(|id| {
-                    let voice = &self.voices[id];
-                    let source = &self.sounds[&voice.sound];
-                    !voice.protected
-                        && source.priority <= priority
-                        && voice.sink.get_pos().as_secs_f32() >= source.min_playtime()
-                })
-                .min_by_key(|id| self.voices[id].started);
-            match oldest {
-                Some(id) => self.stop_voice(id),
-                None => return -1,
-            }
-        }
-        let asset = &self.sounds[&sound];
-        let sink = Sink::try_new(&self.output.as_ref().unwrap().1).expect("audio output mixer disconnected");
-        sink.set_volume(volume);
-        sink.set_speed((pitch * self.global_pitch).clamp(0.0001, 10.0));
-        let pan_control = Arc::new(PanControl::new(pan));
-        let looping = Arc::new(AtomicBool::new(looping));
-        let samples: Box<dyn Source<Item = f32> + Send> = match &asset.data {
-            SoundAssetData::Decoded(clip) => Box::new(ClipSamples {
-                clip: clip.clone(),
-                cursor: 0,
-                looping: Arc::clone(&looping),
-            }),
-            SoundAssetData::Stream(path) => Box::new(StreamSoundSamples {
-                path: path.clone(),
-                decoder: decode_stream(path).expect("registered sound stream must decode"),
-                looping: Arc::clone(&looping),
-            }),
-            SoundAssetData::Empty | SoundAssetData::Lazy(_) | SoundAssetData::Loading { .. } => {
-                unreachable!(
-                    "sound playback resolves lazy and empty assets before mixer submission"
-                )
-            }
-        };
-        sink.append(SoundSamples::new(
-            samples,
-            Arc::clone(&pan_control),
-            if ui_bus {
-                None
-            } else {
-                Some(Arc::clone(&self.filter))
-            },
-        ));
-        if !ui_bus && (!self.sound_bus_running || self.sound_bus_paused) {
-            sink.pause();
-        }
-        let id = self.next_voice;
-        self.next_voice += 1;
-        self.voices.insert(
-            id,
-            Voice {
-                sound,
-                ui_bus,
-                sink,
-                pan: pan_control,
-                looping,
-                paused: false,
-                started: now,
-                protected: false,
-            },
+        let id = self.start_voice(
+            MapAudioSource::Sound(sound),
+            bus,
+            volume,
+            (pitch * self.global_pitch).clamp(0.0001, 10.0),
+            pan.clamp(-1.0, 1.0),
+            looping,
         );
         self.sounds.get_mut(&sound).unwrap().last_voice = id;
         id
@@ -1670,11 +1547,7 @@ impl SoundBackend for NativeMixer {
         ((x - self.camera_x) / (self.camera_width / 2.0)).clamp(-0.9, 0.9)
     }
     fn calc_falloff(&self, sound: SoundId, x: f32, y: f32) -> f32 {
-        let offset = if self.file_tree.is_random_sound(sound) {
-            0.0
-        } else {
-            self.sounds[&sound].falloff_offset
-        };
+        let offset = self.sounds.get(&sound).map_or(0.0, |asset| asset.falloff_offset);
         let dx = x - self.camera_x;
         let dy = y - self.camera_y;
         let distance_squared = (dx * dx + dy * dy - offset * offset).max(0.0);
@@ -1684,35 +1557,21 @@ impl SoundBackend for NativeMixer {
         self.play_sound(sound, volume, pitch, pan, true, true)
     }
     fn stop_voice(&mut self, id: i32) {
-        if let Some(voice) = self.voices.remove(&id) {
+        if let Some(bus) = self.bus_for_id(id) {
+            self.stop_bus(bus);
+        } else if let Some(voice) = self.voices.remove(&id) {
             voice.sink.stop();
         }
     }
     fn stop_sound(&mut self, sound: SoundId) {
-        self.voices.retain(|_, voice| {
-            if voice.sound == sound {
-                voice.sink.stop();
-                false
-            } else {
-                true
-            }
-        });
+        self.stop_source(MapAudioSource::Sound(sound));
     }
     fn set_voice(&mut self, id: i32, pan: f32, volume: f32) {
-        if let Some(voice) = self.voices.get(&id) {
-            if pan.is_finite() {
-                voice.pan.set(pan);
-            }
-            if volume.is_finite() {
-                voice.sink.set_volume(volume);
-            }
-        }
+        self.mix_voice(id, pan.is_finite().then_some(pan), volume.is_finite().then_some(volume), None);
     }
     fn set_pitch(&mut self, id: i32, pitch: f32) {
         if pitch.is_finite() {
-            if let Some(voice) = self.voices.get(&id) {
-                voice.sink.set_speed(pitch.max(0.001));
-            }
+            self.mix_voice(id, None, None, Some(pitch.max(0.001)));
         }
     }
     fn protect_voice(&mut self, id: i32, protected: bool) {
@@ -1721,115 +1580,63 @@ impl SoundBackend for NativeMixer {
         }
     }
     fn is_voice_playing(&self, id: i32) -> bool {
-        self.voices
-            .get(&id)
-            .is_some_and(|voice| !voice.sink.empty())
+        self.bus_for_id(id).is_some()
+            || self.voices.get(&id).is_some_and(|voice| !voice.sink.empty())
     }
 }
 
 impl MusicBackend for NativeMixer {
     fn music_play(&mut self, music: MusicId) {
-        let track = self.music.get_mut(&music).unwrap();
+        let track = &self.music[&music];
         if !track.valid || self.output.is_none() {
             return;
         }
-        if let Some(sink) = &track.sink {
-            if sink.is_paused() && !sink.empty() {
-                sink.play();
-                return;
-            }
-        }
-        // Arc Music.play creates a new voice when the current one is already
-        // playing. Keep the old voice so Music.stop can stop every voice made
-        // from this source instead of leaving detached playback behind.
-        if let Some(previous) = track.sink.take() {
-            track.previous_voices.push(previous);
-        }
-        let sink = Sink::try_new(&self.output.as_ref().unwrap().1).expect("audio output mixer disconnected");
-        sink.set_volume(track.volume);
-        // Each Soloud voice receives its own looping flag. Updating Music's
-        // current voice must not change an older overlapping voice.
-        let looping = Arc::new(AtomicBool::new(track.looping.load(Ordering::Relaxed)));
-        track.looping = Arc::clone(&looping);
-        track.active_pan = Arc::new(PanControl::new(track.pan));
-        sink.append(MusicStream::new(
-            track.file.clone().unwrap(),
-            looping,
-            Arc::clone(&track.active_pan),
-        ));
-        if !self.music_bus_running {
-            sink.pause();
-        }
-        track.sink = Some(sink);
-    }
-    fn music_stop(&mut self, music: MusicId) {
-        let track = self.music.get_mut(&music).unwrap();
-        if let Some(sink) = track.sink.take() {
-            sink.stop();
-        }
-        for sink in track.previous_voices.drain(..) {
-            sink.stop();
-        }
-    }
-    fn music_is_playing(&self, music: MusicId) -> bool {
-        self.music[&music]
-            .sink
-            .as_ref()
-            .is_some_and(|sink| !sink.empty() && !sink.is_paused())
-    }
-    fn music_set_looping(&mut self, music: MusicId, looping: bool) {
-        self.music[&music].looping.store(looping, Ordering::Relaxed);
-    }
-    fn music_set_volume(&mut self, music: MusicId, volume: f32) {
-        let track = self.music.get_mut(&music).unwrap();
-        track.volume = volume;
-        if let Some(sink) = &track.sink {
-            sink.set_volume(volume);
-        }
-    }
-    fn sound_bus_play(&mut self) {
-        self.sound_bus_running = true;
-        if !self.sound_bus_paused {
-            for voice in self.voices.values() {
-                if !voice.ui_bus && !voice.paused {
-                    voice.sink.play();
-                }
-            }
-        }
-    }
-    fn sound_bus_stop(&mut self) {
-        self.sound_bus_running = false;
-        self.voices.retain(|_, voice| {
-            if voice.ui_bus {
-                true
-            } else {
-                voice.sink.stop();
-                false
-            }
-        });
-    }
-    fn music_bus_play(&mut self) {
-        if self.music_bus_running {
+        if self.voices.get(&track.voice).is_some_and(|voice| voice.paused && !voice.sink.empty()) {
+            self.pause_voice(track.voice, false);
             return;
         }
-        self.music_bus_running = true;
-        for track in self.music.values() {
-            if let Some(sink) = &track.sink {
-                sink.play();
-            }
+        let id = self.start_voice(
+            MapAudioSource::Music(music),
+            Some(AudioBus::Music),
+            track.volume,
+            1.0,
+            track.pan,
+            track.looping,
+        );
+        self.music.get_mut(&music).unwrap().voice = id;
+        self.protect_voice(id, true);
+    }
+    fn music_stop(&mut self, music: MusicId) {
+        self.stop_source(MapAudioSource::Music(music));
+        self.music.get_mut(&music).unwrap().voice = 0;
+    }
+    fn music_is_playing(&self, music: MusicId) -> bool {
+        self.voices.get(&self.music[&music].voice)
+            .is_some_and(|voice| !voice.sink.empty() && !voice.paused)
+    }
+    fn music_set_looping(&mut self, music: MusicId, looping: bool) {
+        let track = self.music.get_mut(&music).unwrap();
+        track.looping = looping;
+        if let Some(voice) = self.voices.get(&track.voice) {
+            voice.looping.store(looping, Ordering::Relaxed);
         }
     }
+    fn music_set_volume(&mut self, music: MusicId, volume: f32) {
+        self.music.get_mut(&music).unwrap().volume = volume;
+        self.mix_voice(self.music[&music].voice, None, Some(volume), None);
+    }
+    fn sound_bus_play(&mut self) {
+        self.play_bus(AudioBus::Sound);
+    }
+    fn sound_bus_stop(&mut self) {
+        self.stop_bus(AudioBus::Sound);
+        self.buses[AudioBus::Sound as usize].id = 0;
+    }
+    fn music_bus_play(&mut self) {
+        self.play_bus(AudioBus::Music);
+    }
     fn sound_bus_set_paused(&mut self, paused: bool) {
-        self.sound_bus_paused = paused;
-        for voice in self.voices.values() {
-            if !voice.ui_bus {
-                if paused {
-                    voice.sink.pause();
-                } else if self.sound_bus_running && !voice.paused {
-                    voice.sink.play();
-                }
-            }
-        }
+        self.pause_voice(self.buses[AudioBus::Sound as usize].id, paused);
     }
     fn setup_lowpass_filter(&mut self, frequency: f32, resonance: f32) {
         self.filter
@@ -1888,7 +1695,7 @@ impl MusicAssets for NativeMixer {
 impl SoundPriorityBackend for NativeMixer {
     fn set_ui_bus(&mut self, name: &str) {
         let id = self.sound_id(name);
-        self.sounds.get_mut(&id).unwrap().ui = true;
+        self.sounds.get_mut(&id).unwrap().bus = Some(AudioBus::Ui);
     }
     fn set_priority(&mut self, name: &str, priority: f32) {
         let id = self.sound_id(name);

@@ -5,12 +5,12 @@
 // Source: core/src/mindustry/service/GameService.java
 //! The Steam edition loads the official Steamworks runtime next to the executable.
 //! The application thread owns the SDK, pumps its callbacks and runs service timers.
-use super::{Application, native_log};
+use super::{Application, native_log, steam::SNet, steam_workshop::SWorkshop};
 use libloading::Library;
 use mindustry::{
     arc::{events::EventListener, settings::SettingValue},
     content::{Blocks, Items, Planets, SectorPresets, runtime_context::unlockable_content_value},
-    core::simulation_events::{ActiveGameService, SimulationEvents},
+    core::simulation_events::{ActiveGameService, SimulationEventBus, SimulationEvents},
     ctype::ContentType,
     game::event_type::{ResearchEvent, SectorLaunchLoadoutEvent, Trigger, UnlockEvent},
     service::{
@@ -241,6 +241,7 @@ impl GameService for SStats {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Steam {
     api: Option<Rc<SteamApi>>,
     error: Option<String>,
@@ -248,22 +249,41 @@ pub(super) struct Steam {
 }
 
 impl Steam {
-    pub(super) fn new(steam_edition: bool) -> Self {
-        let mut client = Self {
-            api: None,
-            error: None,
-            callbacks: RefCell::new(Vec::new()),
+    pub(super) fn initialize(
+        steam_edition: bool,
+        events: &SimulationEventBus,
+    ) -> (Self, Option<Rc<SNet>>, SWorkshop) {
+        if !steam_edition {
+            return Default::default();
+        }
+        // DesktopLauncher sets Vars.steam only after all Steam interfaces load.
+        // Register the network event listeners last so a failed SDK load leaves
+        // the normal desktop transport and UI untouched.
+        let start = || -> Result<_, Box<dyn Error>> {
+            let steam = Self {
+                api: SteamApi::start()?.map(Rc::new),
+                ..Self::default()
+            };
+            let workshop = SWorkshop::new(&steam)?;
+            let net = SNet::new(&steam, events)?;
+            Ok((steam, net, workshop))
         };
-        if steam_edition {
-            match SteamApi::start() {
-                Ok(api) => client.api = api.map(Rc::new),
-                Err(error) => {
-                    native_log::error!("Failed to load Steam native libraries: {error}");
-                    client.error = Some(error.to_string());
+        match start() {
+            Ok(platform) => platform,
+            Err(error) => {
+                native_log::error!("Failed to load Steam native libraries: {error}");
+                let path = format!("steam-error-log-{}.txt", mindustry::arc::util::Time::nanos());
+                let message = error.to_string();
+                if let Err(error) = std::fs::write(path, &message) {
+                    native_log::error!("{error}");
                 }
+                let steam = Self {
+                    error: Some(message),
+                    ..Self::default()
+                };
+                (steam, None, SWorkshop::default())
             }
         }
-        client
     }
 
     pub(super) fn active(&self) -> bool {
@@ -361,6 +381,8 @@ impl Application {
         let player = self.logic.players.player_mut(self.local_player_id);
         if player.name.as_deref() == Some("") {
             player.name = Some(name.clone());
+            self.ui.join.name.clone_from(&name);
+            self.ui.host.name.clone_from(&name);
             self.ui
                 .settings
                 .settings

@@ -43,12 +43,18 @@ pub(crate) mod nv_gpu_info;
 mod pixelator_gpu;
 #[path = "render_lines.rs"]
 pub(crate) mod render_lines;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[path = "restore_graphics.rs"]
+mod restore_graphics;
 #[path = "schematic_gpu.rs"]
 mod schematic_gpu;
+#[path = "sprite_batch_gpu.rs"]
+pub(crate) mod sprite_batch_gpu;
 #[path = "surface_gpu.rs"]
 mod surface_gpu;
 #[path = "weather_gpu.rs"]
 mod weather_gpu;
+use self::sprite_batch_gpu::Vertex;
 use crate::font::{Fonts, font_size};
 use crate::planet_gpu::{BloomPass, Target};
 use crate::gl_profiler as glow;
@@ -57,7 +63,7 @@ use mindustry::{
     graphics::{
         atlas::{TextureAtlas, index_loose_sprites},
         draw::{
-            BlendMode, DrawCommand, DrawList, FontKind, Primitive, RawVertex, RegionIdentity,
+            BlendMode, DrawCommand, DrawList, FontKind, Primitive, RegionIdentity,
             RegionSource, TextureBinding, TextureRegion, align,
         },
     },
@@ -162,7 +168,7 @@ pub struct Renderer {
     vao: glow::VertexArray,
     buffer: glow::Buffer,
     viewport: glow::UniformLocation,
-    mix_uniform: glow::UniformLocation,
+    mix_packed: f32,
     transform_uniform: glow::UniformLocation,
     // Main-batch transform uniforms are stable across runs of commands. Keep
     // the last value so sprite-heavy frames do not upload the same 3x3 matrix
@@ -174,6 +180,10 @@ pub struct Renderer {
     regions: HashMap<String, Region>,
     error_region: Option<(String, Region)>,
     source_images: HashMap<String, mindustry::graphics::unit_icons::RgbaImage>,
+    // Packed page gutters and hidden layers are not represented by the
+    // per-region CPU crops. Preserve the source of these managed textures.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    managed_pages: HashMap<PathBuf, mindustry::graphics::unit_icons::RgbaImage>,
     packed_atlas: bool,
     base_generated: bool,
     atlas_order: Vec<String>,
@@ -557,70 +567,21 @@ impl Renderer {
         let surface = surface_gpu::SurfaceGpu::new(&gl, assets, files)?;
         let construction = crate::construct_gpu::ConstructGpu::new(&gl, files)?;
         let planets = crate::planet_gpu::PlanetGpu::new(&gl, assets, files)?;
-        let (program, vao, buffer, viewport, mix_uniform, transform_uniform, white) = unsafe {
-            let program = gl.create_program()?;
-            let vertex = shader(
-                &gl,
-                glow::VERTEX_SHADER,
-                r#"#version 330 core
-layout(location=0) in vec2 position;
-layout(location=1) in vec2 texture_coordinates;
-layout(location=2) in vec4 color;
-layout(location=3) in vec4 vertex_mix;
-uniform vec2 viewport;
-uniform mat3 transform;
-out vec2 uv;
-out vec4 tint;
-out vec4 mix_tint;
-void main(){ vec2 p=(transform*vec3(position,1.0)).xy; gl_Position=vec4(p/viewport*2.0-1.0,0.0,1.0); uv=texture_coordinates; tint=color; mix_tint=vertex_mix; }
-"#,
-            )?;
-            let fragment = shader(
-                &gl,
-                glow::FRAGMENT_SHADER,
-                r#"#version 330 core
-in vec2 uv;
-in vec4 tint;
-in vec4 mix_tint;
-uniform sampler2D image;
-uniform vec4 mix_color;
-out vec4 out_color;
-void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0.0 ? mix_tint : mix_color; out_color=vec4(mix(sampled.rgb,selected_mix.rgb,selected_mix.a),sampled.a)*tint; }
-"#,
-            )?;
-            gl.attach_shader(program, vertex);
-            gl.attach_shader(program, fragment);
-            gl.bind_attrib_location(program, 0, "position");
-            gl.bind_attrib_location(program, 1, "texture_coordinates");
-            gl.bind_attrib_location(program, 2, "color");
-            gl.bind_attrib_location(program, 3, "vertex_mix");
-            gl.link_program(program);
-            if !gl.get_program_link_status(program) {
-                return Err(gl.get_program_info_log(program).into());
-            }
-            gl.detach_shader(program, vertex);
-            gl.detach_shader(program, fragment);
-            gl.delete_shader(vertex);
-            gl.delete_shader(fragment);
+        let (program, vao, buffer, viewport, transform_uniform, white) = unsafe {
+            let program = sprite_batch_gpu::program(&gl)?;
             gl.use_program(Some(program));
             let viewport = gl
-                .get_uniform_location(program, "viewport")
+                .get_uniform_location(program, "u_viewport")
                 .expect("viewport shader uniform");
-            let mix_uniform = gl
-                .get_uniform_location(program, "mix_color")
-                .expect("mix color shader uniform");
             let transform_uniform = gl
-                .get_uniform_location(program, "transform")
+                .get_uniform_location(program, "u_transform")
                 .expect("transform shader uniform");
-            gl.uniform_1_i32(gl.get_uniform_location(program, "image").as_ref(), 0);
+            gl.uniform_1_i32(gl.get_uniform_location(program, "u_texture0").as_ref(), 0);
             let vao = gl.create_vertex_array()?;
             gl.bind_vertex_array(Some(vao));
             let buffer = gl.create_buffer()?;
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(buffer));
-            for (index, count, offset) in [(0, 2, 0), (1, 2, 8), (2, 4, 16), (3, 4, 32)] {
-                gl.enable_vertex_attrib_array(index);
-                gl.vertex_attrib_pointer_f32(index, count, glow::FLOAT, false, 48, offset);
-            }
+            Vertex::attributes(&gl);
             gl.enable(glow::BLEND);
             // Arc's Blending.normal keeps alpha independent of the RGB source
             // factor (`srcAlpha, 1, 1-srcAlpha`), rather than applying the
@@ -633,15 +594,7 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             );
             gl.disable(glow::DEPTH_TEST);
             let white = upload(&gl, 1, 1, &[255, 255, 255, 255])?;
-            (
-                program,
-                vao,
-                buffer,
-                viewport,
-                mix_uniform,
-                transform_uniform,
-                white,
-            )
+            (program, vao, buffer, viewport, transform_uniform, white)
         };
         let mut renderer = Self {
             gl,
@@ -650,7 +603,7 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             vao,
             buffer,
             viewport,
-            mix_uniform,
+            mix_packed: Color::CLEAR.to_float_bits(),
             transform_uniform,
             transform_cache: None,
             white,
@@ -658,6 +611,8 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             regions,
             error_region,
             source_images: HashMap::new(),
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            managed_pages: HashMap::new(),
             atlas_order,
             mod_region_scales: HashMap::new(),
             packed_atlas: assets.join("sprites/sprites.aatls").is_file(),
@@ -1446,6 +1401,8 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         let snapshot = self.snapshot_patch_region(name, None);
         let path = PathBuf::from(format!("patch://region/{}", snapshot.generation));
         self.discard_owned_patch_texture(name);
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.managed_pages.insert(path.clone(), image.clone());
         self.textures.insert(path.clone(), texture);
         self.patch_regions
             .get_mut(name)
@@ -1537,6 +1494,8 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             .owned_texture
             .take()
         {
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            self.managed_pages.remove(&path);
             let texture = self.textures.remove(&path).unwrap();
             unsafe { self.gl.delete_texture(texture.id) };
         }
@@ -1554,6 +1513,8 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             .unwrap();
         let state = states.remove(index);
         if let Some(path) = state.owned_texture {
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            self.managed_pages.remove(&path);
             let texture = self.textures.remove(&path).unwrap();
             unsafe { self.gl.delete_texture(texture.id) };
         }
@@ -1642,6 +1603,8 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         texture.fixed_linear = Some(false);
         self.filter(texture);
         let path = PathBuf::from(format!("stream-texture://{owner}/{name}"));
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.managed_pages.insert(path.clone(), image.clone());
         let region_name = format!("net-{name}");
         self.textures.insert(path.clone(), texture);
         self.stream_textures
@@ -1675,6 +1638,8 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         {
             self.regions.remove(&format!("net-{name}"));
             self.source_images.remove(&format!("net-{name}"));
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            self.managed_pages.remove(&path);
             let texture = self.textures.remove(&path).unwrap();
             unsafe { self.gl.delete_texture(texture.id) };
         }
@@ -1687,6 +1652,8 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         for (name, path) in images {
             self.regions.remove(&format!("net-{name}"));
             self.source_images.remove(&format!("net-{name}"));
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            self.managed_pages.remove(&path);
             let texture = self.textures.remove(&path).unwrap();
             unsafe { self.gl.delete_texture(texture.id) };
         }
@@ -1737,6 +1704,8 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             state.pages.len()
         ));
         state.pages.push(path.clone());
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.managed_pages.insert(path.clone(), page.image.clone());
         self.textures.insert(path.clone(), texture);
         self.install_patch_page_regions(snapshot, page, &path, texture, [0, 0]);
         Ok(())
@@ -1901,6 +1870,8 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             }
         }
         for page in atlas.pages {
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            self.managed_pages.remove(&page);
             let texture = self.textures.remove(&page).unwrap();
             unsafe { self.gl.delete_texture(texture.id) };
         }
@@ -2027,6 +1998,14 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         reference: &mindustry::ctype::ContentRef,
         regions: &impl RegionSource,
     ) -> Result<(), String> {
+        Self::load_tile_regions(world, reference, regions);
+        mindustry::world::draw::Drawer::load_for(world, reference, regions)
+    }
+    fn load_tile_regions(
+        world: &mut mindustry::core::World,
+        reference: &mindustry::ctype::ContentRef,
+        regions: &impl RegionSource,
+    ) {
         use mindustry::world::blocks::distribution::runtime::LogisticsBlock;
         let block = world.blocks.resolve_mut(reference);
         world.environment.load(block, regions);
@@ -2035,7 +2014,6 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
         {
             duct.load(block);
         }
-        mindustry::world::draw::Drawer::load_for(world, reference, regions)
     }
     fn prepare_blocks_phase(
         &mut self,
@@ -2089,6 +2067,34 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             }
             let mut generated = Vec::new();
             let mut colors = Vec::new();
+            if base_only {
+                // Mod repacking precedes content.init. The vanilla generators
+                // need repair bases, turret parts and battery drawers now, but
+                // production liquid modules are only established by init.
+                use mindustry::world::blocks::{
+                    defense::runtime::DefenseBlock, distribution::runtime::LogisticsBlock,
+                };
+                for reference in world.blocks.snapshot_membership() {
+                    let block = world.resolve_block(&reference);
+                    if !block.generate_icons
+                        || matches!(block.minfo.origin, Some(mindustry::ctype::ModOrigin::Mod { .. }))
+                    {
+                        continue;
+                    }
+                    let id = reference.object_id();
+                    let needs_icon_regions = world.defense.turrets.blocks.contains_key(&id)
+                        || world.defense.blocks.get(&id).is_some_and(|config| {
+                            matches!(&*config.borrow(), DefenseBlock::RepairTurret(_))
+                        })
+                        || matches!(
+                            world.logistics.definition(&reference).as_deref(),
+                            Some(LogisticsBlock::Battery(_))
+                        );
+                    if needs_icon_regions {
+                        mindustry::world::draw::Drawer::load_for(world, &reference, self)?;
+                    }
+                }
+            }
             for block in world.blocks.active() {
                 // Generators skips ores in block-icons, including block_colors.
                 if block.kind == mindustry::world::BlockKind::OreBlock
@@ -2162,7 +2168,11 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             {
                 block.load_icon(self);
                 let reference = block.reference();
-                Self::load_block_regions(world, &reference, self)?;
+                if base_only || block.has_errored() {
+                    Self::load_tile_regions(world, &reference, self);
+                } else {
+                    Self::load_block_regions(world, &reference, self)?;
+                }
             }
         }
         Ok(missing)
@@ -2208,14 +2218,8 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             transform.mul_left(outer);
         }
         self.set_transform(Some(&transform));
+        self.mix_packed = command.mix.to_float_bits();
         unsafe {
-            self.gl.uniform_4_f32(
-                Some(&self.mix_uniform),
-                command.mix.r,
-                command.mix.g,
-                command.mix.b,
-                command.mix.a,
-            );
             match command.blend {
                 BlendMode::Normal => {
                     self.gl.enable(glow::BLEND);
@@ -2297,13 +2301,16 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                         return Err(format!("Marker texture unresolved: {reason}").into());
                     }
                 };
-                let mut packet = [0.0f32; 72];
-                for (vertex_index, index) in [0usize, 1, 2, 2, 3, 0].into_iter().enumerate() {
+                let mapped = if *map_region {
+                    Some(region_uv.ok_or(
+                        "Raw texture quad requested atlas UV mapping for standalone texture",
+                    )?)
+                } else {
+                    None
+                };
+                let packet = [0, 1, 2, 2, 3, 0].map(|index| {
                     let vertex = vertices[index];
-                    let uv = if *map_region {
-                        let [u, v, u2, v2] = region_uv.ok_or_else(
-                            || "Raw texture quad requested atlas UV mapping for standalone texture",
-                        )?;
+                    let uv = if let Some([u, v, u2, v2]) = mapped {
                         [
                             u + vertex.uv[0] * (u2 - u),
                             v + (1.0 - vertex.uv[1]) * (v2 - v),
@@ -2311,12 +2318,8 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                     } else {
                         vertex.uv
                     };
-                    raw_vertex_array(&mut packet, vertex_index * 12, vertex, uv);
-                }
-                unsafe {
-                    self.gl
-                        .uniform_4_f32(Some(&self.mix_uniform), 0.0, 0.0, 0.0, 0.0);
-                }
+                    Vertex::new(vertex.position, vertex.color, uv, vertex.mix.to_float_bits())
+                });
                 self.submit(&packet, texture);
             }
             Primitive::BlockBuild {
@@ -2456,23 +2459,7 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                 colors,
             } => {
                 let (region, texture) = self.region(region)?;
-                let uv = region.uv;
-                let uvs = [
-                    [uv[0], uv[3]],
-                    [uv[2], uv[3]],
-                    [uv[2], uv[1]],
-                    [uv[0], uv[1]],
-                ];
-                let mut vertices = [0.0f32; 72];
-                for (vertex_index, index) in [0, 1, 2, 2, 3, 0].into_iter().enumerate() {
-                    vertex_array(
-                        &mut vertices,
-                        vertex_index * 12,
-                        points[index],
-                        uvs[index],
-                        colors[index],
-                    );
-                }
+                let vertices = Vertex::quad(*points, *colors, region.uv, self.mix_packed);
                 self.submit(&vertices, texture);
             }
             Primitive::Quad(points) => {
@@ -2482,10 +2469,10 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
                 // Fan triangulation emits exactly 3 vertices per interior
                 // point. Reserve the complete packet once for large polygons
                 // (map outlines and editor shapes commonly have many points).
-                let mut vertices = Vec::with_capacity(points.len().saturating_sub(2) * 24);
+                let mut vertices = Vec::with_capacity(points.len().saturating_sub(2) * 3);
                 for index in 1..points.len().saturating_sub(1) {
                     for p in [points[0], points[index], points[index + 1]] {
-                        vertex(&mut vertices, p, [0.0; 2], command.color);
+                        vertices.push(Vertex::new(p, command.color, [0.0; 2], self.mix_packed));
                     }
                 }
                 self.submit(&vertices, self.white);
@@ -2971,28 +2958,10 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
     }
 
     fn quad(&self, points: [[f32; 2]; 4], uv: [f32; 4], texture: Texture, color: Color) {
-        // A quad is always exactly six vertices. Keeping this packet on the
-        // stack avoids a heap allocation for every sprite, glyph, and line
-        // segment while preserving the existing interleaved vertex layout.
-        let mut vertices = [0.0f32; 72];
-        let uvs = [
-            [uv[0], uv[3]],
-            [uv[2], uv[3]],
-            [uv[2], uv[1]],
-            [uv[0], uv[1]],
-        ];
-        for (vertex_index, index) in [0, 1, 2, 2, 3, 0].into_iter().enumerate() {
-            vertex_array(
-                &mut vertices,
-                vertex_index * 12,
-                points[index],
-                uvs[index],
-                color,
-            );
-        }
+        let vertices = Vertex::quad(points, [color; 4], uv, self.mix_packed);
         self.submit(&vertices, texture);
     }
-    fn submit(&self, vertices: &[f32], texture: Texture) {
+    fn submit(&self, vertices: &[Vertex], texture: Texture) {
         unsafe {
             self.gl.active_texture(glow::TEXTURE0);
             self.gl.bind_texture(glow::TEXTURE_2D, texture.binding());
@@ -3004,7 +2973,7 @@ void main(){ vec4 sampled=texture(image,uv); vec4 selected_mix = mix_tint.a >= 0
             self.gl
                 .buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STREAM_DRAW);
             self.gl
-                .draw_arrays(glow::TRIANGLES, 0, (vertices.len() / 12) as i32);
+                .draw_arrays(glow::TRIANGLES, 0, vertices.len() as i32);
         }
     }
 }
@@ -3113,21 +3082,6 @@ impl Drop for Renderer {
     }
 }
 
-unsafe fn shader(
-    gl: &glow::Context,
-    kind: u32,
-    source: &str,
-) -> Result<glow::Shader, Box<dyn Error>> {
-    unsafe {
-        let shader = gl.create_shader(kind)?;
-        gl.shader_source(shader, source);
-        gl.compile_shader(shader);
-        if !gl.get_shader_compile_status(shader) {
-            return Err(gl.get_shader_info_log(shader).into());
-        }
-        Ok(shader)
-    }
-}
 unsafe fn upload(
     gl: &glow::Context,
     width: u32,
@@ -3176,38 +3130,6 @@ unsafe fn upload(
             disposed: false,
         })
     }
-}
-fn vertex(vertices: &mut Vec<f32>, point: [f32; 2], uv: [f32; 2], color: Color) {
-    vertices.extend_from_slice(&[
-        point[0], point[1], uv[0], uv[1], color.r, color.g, color.b, color.a, 0.0, 0.0, 0.0, -1.0,
-    ]);
-}
-fn vertex_array(
-    vertices: &mut [f32; 72],
-    offset: usize,
-    point: [f32; 2],
-    uv: [f32; 2],
-    color: Color,
-) {
-    vertices[offset..offset + 12].copy_from_slice(&[
-        point[0], point[1], uv[0], uv[1], color.r, color.g, color.b, color.a, 0.0, 0.0, 0.0, -1.0,
-    ]);
-}
-fn raw_vertex_array(vertices: &mut [f32; 72], offset: usize, vertex: RawVertex, uv: [f32; 2]) {
-    vertices[offset..offset + 12].copy_from_slice(&[
-        vertex.position[0],
-        vertex.position[1],
-        uv[0],
-        uv[1],
-        vertex.color.r,
-        vertex.color.g,
-        vertex.color.b,
-        vertex.color.a,
-        vertex.mix.r,
-        vertex.mix.g,
-        vertex.mix.b,
-        vertex.mix.a,
-    ]);
 }
 fn rect(x: f32, y: f32, width: f32, height: f32) -> [[f32; 2]; 4] {
     [

@@ -306,9 +306,7 @@ impl LegsComp {
             index += 1;
         }
         if deeps != unit.legs.as_ref().unwrap().legs.len()
-            || !world.tile_world(unit.x, unit.y).is_some_and(|tile| {
-                tile.block == air && world.floor(&tile.floor).unwrap().is_deep()
-            })
+            || !world.floor(&unit.floor_on(world)).unwrap().is_deep()
         {
             unit.legs.as_mut().unwrap().last_deep_floor = None;
         }

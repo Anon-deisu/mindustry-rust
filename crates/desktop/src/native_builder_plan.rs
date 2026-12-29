@@ -2,7 +2,6 @@
 // Source: core/src/mindustry/input/InputHandler.java (allPlans/planMatches/drawBreaking)
 use crate::renderer::Renderer;
 use mindustry::{
-    EntityId,
     arc::{graphics::Color, math::Mathf},
     core::Logic,
     game::Team,
@@ -11,7 +10,7 @@ use mindustry::{
         draw::RegionSource,
         schematic_renderer::{PlanRenderOptions, PlanRenderer},
     },
-    input::InputHandler,
+    input::{InputHandler, input_handler::QueryEachable},
     world::build::{Build, BuildEnvironment},
 };
 use std::error::Error;
@@ -22,7 +21,6 @@ use std::error::Error;
 pub fn draw_building_plans(
     logic: &Logic,
     input: &InputHandler,
-    player_id: EntityId,
     renderer: &mut Renderer,
     options: PlanRenderOptions,
     draw: &mut DrawList,
@@ -37,7 +35,6 @@ pub fn draw_building_plans(
     };
     let world = &logic.world;
     let units = &logic.units;
-    let player = logic.players.player(player_id);
     let mut textures = Vec::new();
     let mut inserted = 0;
     for request in std::mem::take(&mut draw.builder_plans) {
@@ -78,23 +75,6 @@ pub fn draw_building_plans(
             }
         }
         current.borrow_mut().anim_scale = 1.0;
-        // QueryEachable queries the player's plans, the current placement line,
-        // then selected plans. Every entry borrows its original BuildPlanRef.
-        let player_plans = if player.dead(world, units) {
-            None
-        } else {
-            Some(&player.unit(world, units).unwrap().plans)
-        };
-        let all_guards: Vec<_> = player_plans
-            .into_iter()
-            .flat_map(|plans| plans.iter())
-            .chain(input.line_plans.iter())
-            .chain(input.select_plans.iter())
-            .map(|plan| plan.borrow())
-            .collect();
-        let all_plans: Vec<_> = all_guards.iter().map(|plan| &**plan).collect();
-        let own_guards: Vec<_> = unit.plans.iter().map(|plan| plan.borrow()).collect();
-        let own_plans: Vec<_> = own_guards.iter().map(|plan| &**plan).collect();
         let plan = current.borrow();
         let mut commands = request.draw_list();
         commands.z = Layer::PLANS - 1.0;
@@ -126,19 +106,23 @@ pub fn draw_building_plans(
                 true,
                 true,
             ) || matches;
-            plans.draw_plan(
-                &plan,
-                &all_plans,
-                valid,
-                0.5,
-                logic.time.global_time,
-                &mut commands,
-            );
+            input.with_all_plans(world, |all, _, _| {
+                plans.draw_plan(
+                    &plan,
+                    all,
+                    valid,
+                    0.5,
+                    logic.time.global_time,
+                    &mut commands,
+                );
+            });
             commands.reset();
             commands.mix = Color::WHITE;
             commands.mix.a = 0.24 + Mathf::absin(logic.time.global_time, 6.0, 0.28);
             commands.color.a = 0.5;
-            plans.draw_plan_config_top(&plan, &own_plans, &mut commands);
+            // BuilderComp.drawPlanTop passes a bare Queue. Block.findPlan
+            // only searches QueryEachable, so the queue exposes no link targets.
+            plans.draw_plan_config_top(&plan, QueryEachable::sequence(&[]), &mut commands);
         }
         let images = std::mem::take(&mut plans.textures);
         drop(plans);

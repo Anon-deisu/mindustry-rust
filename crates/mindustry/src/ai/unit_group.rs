@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/ai/UnitGroup.java
-use super::control_pathfinder::ControlPathGrid;
+use super::control_pathfinder::{ControlPathGrid, ControlPathfinder, PathDebugTask};
 use crate::{
     arc::math::{Mathf, Rect, Vec2},
     core::World,
@@ -18,7 +18,7 @@ pub struct UnitGroup {
     pub original_positions: Option<Vec<f32>>,
     pub valid: bool,
     pending: Option<JoinHandle<Vec<f32>>>,
-    destination: Vec2,
+    pub(super) destination: Vec2,
 }
 impl UnitGroup {
     pub fn calculate_formation(
@@ -60,7 +60,11 @@ impl UnitGroup {
     }
     /// Publishes the completed worker result, then performs the source raycasts
     /// against the current authoritative grid before declaring the group valid.
-    pub fn poll_formation(&mut self, mut raycast: impl FnMut(&UnitRef, Vec2, Vec2) -> i32) -> bool {
+    pub fn poll_formation(
+        &mut self,
+        world: &World,
+        mut raycast: impl FnMut(&UnitRef, Vec2, Vec2) -> i32,
+    ) -> bool {
         if !self.pending.as_ref().is_some_and(|task| task.is_finished()) {
             return false;
         }
@@ -68,13 +72,19 @@ impl UnitGroup {
         self.original_positions = Some(positions.clone());
         self.positions = Some(positions);
         for index in 0..self.units.len() {
-            self.update_raycast_with(index, self.destination, &mut raycast);
+            self.update_raycast_with(index, self.destination, world, &mut raycast);
         }
         self.valid = true;
         true
     }
-    pub fn update_raycast(&mut self, index: usize, destination: Vec2, grid: &ControlPathGrid<'_>) {
-        self.update_raycast_with(index, destination, &mut |_, from, to| {
+    pub fn update_raycast(
+        &mut self,
+        index: usize,
+        destination: Vec2,
+        grid: &ControlPathGrid<'_>,
+        world: &World,
+    ) {
+        self.update_raycast_with(index, destination, world, &mut |_, from, to| {
             grid.raycast_fast_avoid(
                 (World::to_tile(from.x), World::to_tile(from.y)),
                 (World::to_tile(to.x), World::to_tile(to.y)),
@@ -85,6 +95,7 @@ impl UnitGroup {
         &mut self,
         index: usize,
         destination: Vec2,
+        world: &World,
         raycast: &mut impl FnMut(&UnitRef, Vec2, Vec2) -> i32,
     ) {
         if self.collision_layer == crate::asyncs::physics_process::LAYER_FLYING {
@@ -103,6 +114,9 @@ impl UnitGroup {
                 offset.set_length((offset.len() - 12.0).max(0.0));
                 positions[index * 2] = offset.x;
                 positions[index * 2 + 1] = offset.y;
+            }
+            if ControlPathfinder::show_debug() {
+                PathDebugTask::Ray(self.units[index].clone(), destination, end).post(world);
             }
         }
     }

@@ -59,3 +59,28 @@ pub trait ContentIconPacker: RegionSource {
         self.outlined().contains(name)
     }
 }
+
+/// AtlasPackEvent runs after publication, while the original packer pages
+/// are still alive. Each PixmapRegion points into a page, not a cropped copy.
+#[derive(Clone, Copy, Debug)]
+pub struct PackedRegion {
+    pub page: [usize; 2],
+    pub bounds: [i32; 4],
+}
+
+pub trait AtlasPacker {
+    fn atlas(&self) -> &dyn RegionSource;
+    fn outlined(&mut self, name: &str, register: bool) -> bool;
+    fn has(&self, page: Option<usize>, name: &str) -> bool;
+    fn get(&self, name: &str, packed: bool) -> Option<PackedRegion>;
+    fn page(&mut self, page: [usize; 2]) -> &mut RgbaImage;
+    fn add(
+        &mut self,
+        page: usize,
+        name: String,
+        image: RgbaImage,
+        splits: Option<[i32; 4]>,
+        pads: Option<[i32; 4]>,
+    ) -> Result<(), String>;
+    fn print_stats(&self);
+}

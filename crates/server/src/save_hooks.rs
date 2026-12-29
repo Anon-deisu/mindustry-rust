@@ -9,12 +9,9 @@ use mindustry::{
         runtime_context::{RuntimeTechContext, flush_tech_nodes},
     },
     core::Logic,
-    game::Rules,
+    game::{Rules, event_type::{DataPatchLoadEvent, RulesLoadEvent}},
     io::{save_runtime::SaveRuntimeHooks, save_runtime_meta::MetaWriteHooks},
-    modding::{
-        data::Asset,
-        scripts::Scripts,
-    },
+    modding::{data::Asset, scripts::Scripts},
     type_::SectorId,
 };
 use std::io;
@@ -72,10 +69,8 @@ pub fn event_bus() -> mindustry::arc::events::Events<ServerSaveEventContext> {
     events
 }
 
-/// Event data is the canonical rules in ServerSaveEventState.logic, not a clone.
-pub struct ServerRulesLoadEvent {
-    pub from_save: bool,
-}
+pub type RulesLoadListener = Box<dyn for<'a> FnMut(&mut RulesLoadEvent<'a>) -> io::Result<()>>;
+pub type DataPatchLoadListener = Box<dyn for<'a> FnMut(&mut DataPatchLoadEvent<'a>) -> io::Result<()>>;
 pub struct ServerSaveHooks<'a> {
     pub announcement_text: mindustry::ui::announcements::AnnouncementText<'a>,
     pub tree: &'a TechTree,
@@ -83,8 +78,9 @@ pub struct ServerSaveHooks<'a> {
     pub presets: &'a mut SectorPresets,
     pub settings: &'a mut Settings,
     pub scripts: &'a mut Scripts,
-    pub assets: &'a [Asset],
     pub bus: &'a mindustry::arc::events::Events<ServerSaveEventContext>,
+    pub rules_load: &'a mut [RulesLoadListener],
+    pub data_patch_load: &'a mut [DataPatchLoadListener],
     pub auto_paused: &'a mut bool,
     pub autosave_count: &'a mut mindustry::arc::util::Interval,
     pub net: &'a mut mindustry::net::Net,
@@ -285,21 +281,17 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
     fn rules_load_event(
         &mut self,
         logic: &mut Logic,
-        registry: &ContentRegistry,
+        _registry: &ContentRegistry,
         from_save: bool,
     ) -> io::Result<()> {
-        self.bus.fire(
-            &mut ServerSaveEventState {
-                logic,
-                registry,
-                planets: self.planets,
-                presets: self.presets,
-                settings: self.settings,
-                auto_paused: self.auto_paused,
-                autosave_count: self.autosave_count,
-            },
-            &mut ServerRulesLoadEvent { from_save },
-        )
+        let mut event = RulesLoadEvent {
+            rules: &mut logic.state.rules,
+            from_save,
+        };
+        for listener in &mut *self.rules_load {
+            listener(&mut event)?;
+        }
+        Ok(())
     }
     fn apply_planet_rules(
         &mut self,
@@ -314,72 +306,13 @@ impl SaveRuntimeHooks for ServerSaveHooks<'_> {
             .map_err(io::Error::other)
     }
     fn random_uuid(&mut self) -> String {
-        let mut bytes = secure_uuid_bytes();
-        bytes[6] = (bytes[6] & 15) | 64;
-        bytes[8] = (bytes[8] & 63) | 128;
-        format!(
-            "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-            bytes[0],
-            bytes[1],
-            bytes[2],
-            bytes[3],
-            bytes[4],
-            bytes[5],
-            bytes[6],
-            bytes[7],
-            bytes[8],
-            bytes[9],
-            bytes[10],
-            bytes[11],
-            bytes[12],
-            bytes[13],
-            bytes[14],
-            bytes[15]
-        )
+        mindustry::service::random_uuid()
     }
     fn data_patch_load_event(&mut self, assets: &mut Vec<Asset>) -> io::Result<()> {
-        for asset in self.assets {
-            if let Some(index) = assets.iter().position(|value| {
-                value.base().asset_type == asset.base().asset_type
-                    && value.base().path.eq_ignore_ascii_case(&asset.base().path)
-            }) {
-                assets[index] = asset.clone();
-            } else {
-                assets.push(asset.clone());
-            }
+        let mut event = DataPatchLoadEvent { assets };
+        for listener in &mut *self.data_patch_load {
+            listener(&mut event)?;
         }
         Ok(())
     }
-}
-
-// UUID.randomUUID uses the platform secure entropy source, not the map's RNG.
-fn secure_uuid_bytes() -> [u8; 16] {
-    #[cfg(not(any(windows, unix)))]
-    compile_error!("The headless secure UUID entropy backend is not implemented for this target");
-    let mut bytes = [0u8; 16];
-    #[cfg(windows)]
-    {
-        #[link(name = "bcrypt")]
-        unsafe extern "system" {
-            fn BCryptGenRandom(
-                algorithm: *mut std::ffi::c_void,
-                buffer: *mut u8,
-                length: u32,
-                flags: u32,
-            ) -> i32;
-        }
-        let status = unsafe { BCryptGenRandom(std::ptr::null_mut(), bytes.as_mut_ptr(), 16, 2) };
-        assert!(
-            status >= 0,
-            "BCryptGenRandom failed with NTSTATUS {status:#x}"
-        );
-    }
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        std::fs::File::open("/dev/urandom")
-            .and_then(|mut input| input.read_exact(&mut bytes))
-            .expect("UUID secure entropy source");
-    }
-    bytes
 }

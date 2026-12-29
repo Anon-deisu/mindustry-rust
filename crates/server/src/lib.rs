@@ -2,7 +2,6 @@
 mod commands;
 mod config;
 mod crash_handler;
-mod headless_clock;
 mod headless_effects;
 mod maps;
 mod native_memory;

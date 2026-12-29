@@ -63,7 +63,7 @@ impl DrawBehavior for DrawMultiWeave {
         d.blend = BlendMode::Normal;
         d.reset();
     }
-    fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
+    fn icons(&self, b: &Block, r: &dyn RegionSource, _: &TextureRegion) -> Vec<TextureRegion> {
         if self.fade_weave {
             Vec::new()
         } else {

@@ -81,11 +81,13 @@ impl GameHost<'_> {
         };
         Ok(match name {
             "__keyCodes" => Array(Key::ALL.into_iter().map(|key| {
+                let display = if self.headless { key.value() } else { key.display_name() };
                 Array(vec![
                     java_name(key),
-                    String(key.display_name().to_owned()),
+                    String(key.value().to_owned()),
                     java_name(key.key_type()),
                     Bool(key.is_axis()),
+                    String(display.to_owned()),
                 ])
             }).collect()),
             "__bindings" => Array(all.iter().enumerate().map(|(id, binding)| {

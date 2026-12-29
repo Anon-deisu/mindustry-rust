@@ -261,8 +261,9 @@ impl LogicAI {
                 definition,
                 context.delta,
             );
-        } else if let Some(mount) = unit.mounts.first() {
-            if definition.has_weapons() && !definition.weapons[mount.weapon_index].ignore_rotation {
+        } else if let Some(handle) = unit.mounts.first().cloned() {
+            let mount = handle.borrow();
+            if definition.has_weapons() && !mount.weapon(context.units).ignore_rotation {
                 unit.look_at(
                     Angles::angle_between(unit.x, unit.y, mount.aim_x, mount.aim_y),
                     definition,

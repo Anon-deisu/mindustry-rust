@@ -1,5 +1,5 @@
 // Source: core/src/mindustry/entities/bullet/MassDriverBolt.java
-use super::{BasicBulletType, Bullet, BulletContext};
+use super::{BasicBulletType, Bullet, BulletContext, BulletData};
 use crate::{
     ContentId,
     arc::math::{Angles, Mathf, Vec2},
@@ -16,11 +16,8 @@ pub struct MassDriverEndpoint {
 }
 
 pub trait MassDriverContext: BulletContext + DynamicExplosionContext {
-    /// Copy the payload only for reads; the received inventory remains on Bullet.
-    fn mass_driver_data(&self, bullet: &Bullet) -> Option<DriverBulletData>;
     fn mass_driver_building(&self, reference: &DriverBuildingRef) -> MassDriverEndpoint;
-    /// Mutate the original DriverBulletData, transfer its items, then remove.
-    fn mass_driver_receive(&mut self, bullet: &mut Bullet) -> io::Result<()>;
+    fn mass_driver_receive(&mut self, data: &mut DriverBulletData, position: [f32; 2]);
     fn mass_driver_drop_item(&mut self, x: f32, y: f32, rotation: f32, item: ContentId);
     fn mass_driver_random_int(&mut self, maximum: i32) -> i32;
     fn mass_driver_random_range(&mut self, range: f32) -> f32;
@@ -58,16 +55,18 @@ impl MassDriverBolt {
         bullet: &mut Bullet,
         context: &mut impl MassDriverContext,
     ) -> io::Result<()> {
-        let Some(data) = context.mass_driver_data(bullet) else {
+        let Some(BulletData::Driver(data)) = &bullet.data else {
             // MassDriverBolt.java explicitly hits every update with invalid data.
-            context.hit(bullet, &self.basic.base, bullet.x, bullet.y)?;
-            return Ok(());
+            return context.hit(bullet, &self.basic.base, bullet.x, bullet.y);
         };
-        let to = context.mass_driver_building(&data.to);
-        if to.dead {
-            return Ok(());
-        }
-        let from = context.mass_driver_building(&data.from);
+        let (from, to) = {
+            let cargo = data.borrow();
+            let to = context.mass_driver_building(&cargo.to);
+            if to.dead {
+                return Ok(());
+            }
+            (context.mass_driver_building(&cargo.from), to)
+        };
         let hit_distance = 7.0;
         let base_distance = Mathf::dst(
             from.position.x,
@@ -95,14 +94,17 @@ impl MassDriverBolt {
             intersect = true;
         }
         if intersect {
-            context.mass_driver_receive(bullet)?;
+            context.mass_driver_receive(&mut data.borrow_mut(), [bullet.x, bullet.y]);
+            // The despawn hook reads the same manifest after the receiver has
+            // taken its share, including when MultiBulletType shared the data.
+            bullet.remove(&self.basic.base, context)?;
         }
         Ok(())
     }
 
     pub fn despawned_after_base(&self, bullet: &Bullet, context: &mut impl MassDriverContext) {
-        if let Some(data) = context.mass_driver_data(bullet) {
-            for (id, amount) in data.items.into_iter().enumerate() {
+        if let Some(BulletData::Driver(data)) = &bullet.data {
+            for (id, &amount) in data.borrow().items.iter().enumerate() {
                 let dropped = context.mass_driver_random_int(amount);
                 if dropped > 0 {
                     let angle = bullet.rotation() + context.mass_driver_random_range(100.0);
@@ -118,11 +120,11 @@ impl MassDriverBolt {
         context: &mut impl MassDriverContext,
     ) -> io::Result<()> {
         context.despawned(bullet, &self.basic.base)?;
-        if let Some(data) = context.mass_driver_data(bullet) {
+        if let Some(BulletData::Driver(data)) = &bullet.data {
             let mut explosiveness = 0.0;
             let mut flammability = 0.0;
             let mut power = 0.0;
-            for (id, amount) in data.items.into_iter().enumerate() {
+            for (id, &amount) in data.borrow().items.iter().enumerate() {
                 let item = context.mass_driver_item(id as ContentId);
                 explosiveness += item.explosiveness * amount as f32;
                 flammability += item.flammability * amount as f32;

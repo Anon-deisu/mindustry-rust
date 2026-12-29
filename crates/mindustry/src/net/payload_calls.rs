@@ -49,9 +49,9 @@ pub fn handles(id: RpcId) -> bool {
 fn player_from_connection(
     frame: &UnitFrameContext<'_, '_>,
     connection: ConnectionId,
-) -> Option<EntityId> {
+) -> Option<EntityHandle> {
     let session = frame.services.net.connections.get(&connection).unwrap();
-    session.player.filter(|_| !session.kicked)
+    session.player_handle.clone().filter(|_| !session.kicked)
 }
 
 fn building(
@@ -327,8 +327,7 @@ fn read_item_request(
 ) -> io::Result<()> {
     let (player, build, request) = packet.read(|input| {
         let player = match connection {
-            Some(id) => player_from_connection(frame, id)
-                .map(|id| frame.players.player(id).reference.clone()),
+            Some(id) => player_from_connection(frame, id),
             None => super::rpc::read_player_handle(input, world)?,
         };
         let build = building(world, input)?;
@@ -750,7 +749,7 @@ pub fn read_call(
                 let Some(player) = player_from_connection(frame, id) else {
                     return Ok(());
                 };
-                player
+                player.id()
             }
             None => packet.read(|input| input.read_i32())?,
         }

@@ -809,7 +809,14 @@ mod tests {
         let mut renderer = PlanRenderer::new(&world, &units, &Regions, Default::default(), "removal");
         let mut draw = DrawList::new();
         for valid in [true, false] {
-            renderer.draw_plan(&plan, &[&plan], valid, 0.5, 12.0, &mut draw);
+            renderer.draw_plan(
+                &plan,
+                crate::input::input_handler::QueryEachable::sequence(&[&plan]),
+                valid,
+                0.5,
+                12.0,
+                &mut draw,
+            );
         }
         assert_eq!(draw.commands[0].color.a, 0.5);
         assert_eq!(draw.commands[1].color.a, 0.1);

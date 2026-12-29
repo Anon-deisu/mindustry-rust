@@ -89,17 +89,26 @@ impl UnitWorld {
     /// already-added object in its live owning slot, exactly at the failing source call.
     pub fn add(
         &mut self,
-        mut unit: Unit,
+        unit: Unit,
         controller: Option<Box<ControllerState>>,
         context: &mut UnitCreateContext<'_, '_, '_>,
     ) -> io::Result<EntityId> {
-        unit.movement_delta = self.last_delta;
         let id = unit.id;
-        if let Some(previous) = self.units.remove(&id) {
-            // Replacing an ID lookup does not remove the previous object from
-            // its reference groups or invalidate existing UnitRef values.
-            self.retain_removed(previous);
-        }
+        let reference = unit.unit_ref();
+        self.install_group_unit(unit, controller);
+        self.add_group_ref(&reference, context)?;
+        Ok(id)
+    }
+
+    /// Transfer ownership without repeating any generated add() hooks. A payload
+    /// takes this step only when its parent clears the field after dump().
+    pub(crate) fn install_group_unit(
+        &mut self,
+        unit: Unit,
+        controller: Option<Box<ControllerState>>,
+    ) {
+        let id = unit.id;
+        self.store_group_unit(unit);
         if let Some(controller) = controller {
             if let Some(previous) = self.ai.controllers.insert(id, *controller) {
                 let object = previous
@@ -108,11 +117,28 @@ impl UnitWorld {
                 self.retired_controllers.insert(object, Box::new(previous));
             }
         }
+    }
+
+    /// Group entries are object references, independent of whether the unit is
+    /// owned by the ordinary ID map or still visible through a UnitPayload.
+    pub(crate) fn add_group_ref(
+        &mut self,
+        reference: &UnitRef,
+        context: &mut UnitCreateContext<'_, '_, '_>,
+    ) -> io::Result<()> {
+        let unit = super::unit_ref::resolve_parts_mut(
+            &mut self.units,
+            &mut self.block_units,
+            &mut self.retired_units,
+            &mut context.world.payloads.states,
+            &mut context.world.retired_buildings,
+            reference,
+            None,
+        );
+        unit.movement_delta = self.last_delta;
         if unit.added {
-            self.store_group_unit(unit);
-            return Ok(id);
+            return Ok(());
         }
-        let reference = unit.unit_ref();
         self.unit_group.add(reference.clone());
         self.sync_entities
             .add(super::sync_group::SyncEntity::Unit(reference.clone()));
@@ -126,7 +152,7 @@ impl UnitWorld {
         unit.delta_x = unit.hitbox.delta_x;
         unit.delta_y = unit.hitbox.delta_y;
         if let Some(legs) = &mut unit.legs {
-            let definition = self.unit_type(unit.type_id);
+            let definition = &self.unit_types[&unit.type_id];
             legs.reset(
                 unit.x,
                 unit.y,
@@ -137,18 +163,17 @@ impl UnitWorld {
             );
         }
         let (team, type_id) = (unit.team, unit.type_id);
-        self.store_group_unit(unit);
+        let (spawned_by_core, dead) = (unit.spawned_by_core, unit.dead);
         self.update_count(team, type_id, 1);
-        let unit = &self.units[&id];
         if self.unit_type(type_id).use_unit_cap
             && self.count_type(team, type_id)
                 > self.unit_payload_cap(context.frame.state, team) as usize
-            && !unit.spawned_by_core
-            && !unit.dead
+            && !spawned_by_core
+            && !dead
             && !context.frame.state.rules.editor
         {
-            self.call_unit_cap_death(&reference, context)?;
-            let unit = self.resolve_ref(context.world, &reference, None);
+            self.call_unit_cap_death(reference, context)?;
+            let unit = self.resolve_ref(context.world, reference, None);
             self.update_count(unit.team, unit.type_id, -1);
         }
         context.frame.unit_physics.add(
@@ -161,12 +186,12 @@ impl UnitWorld {
             },
         );
         if let Some(water_move) = &mut self
-            .resolve_ref_mut(context.world, &reference, None)
+            .resolve_ref_mut(context.world, reference, None)
             .water_move
         {
             water_move.add();
         }
-        Ok(id)
+        Ok(())
     }
 
     /// Promote the exact object retained by a network reader, with its decoded controller.

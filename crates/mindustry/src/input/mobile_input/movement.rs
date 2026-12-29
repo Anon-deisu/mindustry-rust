@@ -6,7 +6,7 @@ use crate::{
     core::World,
     entities::{Unit, UnitRef, UnitWorld, predict::Predict, units::WeaponTargetRef},
     game::team::DERELICT,
-    input::payload_input::PayloadInput,
+    input::input_handler::InputWorld,
     type_::{UnitEntityKind, UnitType},
     world::{
         BuildingRef,
@@ -53,8 +53,8 @@ impl MobileTarget {
 }
 
 impl<'frame, 'services> MobileContext<'_, 'frame, 'services> {
-    fn payload_input(&mut self) -> PayloadInput<'_, 'frame, 'services> {
-        PayloadInput {
+    fn payload_input(&mut self) -> InputWorld<'_, 'frame, 'services> {
+        InputWorld {
             player: self.player,
             world: self.world,
             units: self.units,
@@ -307,11 +307,12 @@ impl MobileInput {
             None
         };
         let shooting = ctx.frame.players.resolve_handle(ctx.player).shooting && !boosted;
-        let unit = ctx.units.resolve_ref_mut(ctx.world, &reference, None);
-        if let Some(point) = aim {
-            unit.aim(point.x, point.y, &ty, true);
-        }
-        unit.control_weapons(shooting, shooting, &ty);
+        ctx.units.with_unit_ref_mut_access(ctx.world, &reference, |unit, _, units| {
+            if let Some(point) = aim {
+                unit.aim(point.x, point.y, units, true);
+            }
+            unit.control_weapons(shooting, shooting, units);
+        });
         Ok(())
     }
 }
@@ -669,7 +670,10 @@ mod tests {
             mobile.update_movement(ctx, cursor, 1.0)?;
             let player = ctx.frame.players.resolve_handle(ctx.player);
             let unit = player.unit(ctx.world, ctx.units).unwrap();
-            assert!(player.shooting && unit.mounts.iter().all(|mount| mount.shoot && mount.rotate));
+            assert!(player.shooting && unit.mounts.iter().all(|handle| {
+                let mount = handle.borrow();
+                mount.shoot && mount.rotate
+            }));
             assert_eq!(player.mouse_x, 120.0);
             assert!((player.mouse_y - (80.0 + 40.0 / 5.25f32.sqrt())).abs() < 0.001);
 
@@ -797,11 +801,10 @@ mod tests {
             mobile.update(66_666_668, 1.0, ctx)?;
             let unit = ctx.units.group_unit(&reference);
             assert_eq!(unit.mine_tile, Some(mine));
-            assert!(
-                unit.mounts
-                    .iter()
-                    .all(|mount| !mount.shoot && !mount.rotate)
-            );
+            assert!(unit.mounts.iter().all(|handle| {
+                let mount = handle.borrow();
+                !mount.shoot && !mount.rotate
+            }));
             Ok(())
         })
     }

@@ -113,10 +113,20 @@ pub trait DrawBehavior {
         _lighting: &Lighting,
     ) {
     }
-    fn icons(&self, _block: &Block, _regions: &dyn RegionSource) -> Vec<TextureRegion> {
+    fn icons(
+        &self,
+        _block: &Block,
+        _regions: &dyn RegionSource,
+        _main: &TextureRegion,
+    ) -> Vec<TextureRegion> {
         Vec::new()
     }
-    fn outline_regions(&self, _block: &Block, _regions: &dyn RegionSource) -> Vec<TextureRegion> {
+    fn outline_regions(
+        &self,
+        _block: &Block,
+        _regions: &dyn RegionSource,
+        _root: &Drawer,
+    ) -> Vec<TextureRegion> {
         Vec::new()
     }
     fn prepare(&mut self) {}
@@ -131,6 +141,15 @@ pub trait DrawBehavior {
         _context: &DrawContext<'_>,
         _effects: &mut crate::entities::part::PartEffectContext<'_>,
     ) {
+    }
+}
+
+/// Block.load replaces the main region with variantRegions[0].
+pub(crate) fn block_region(block: &Block, regions: &dyn RegionSource) -> TextureRegion {
+    if block.variants != 0 {
+        regions.region(&format!("{}1", block.name))
+    } else {
+        regions.region(&block.name)
     }
 }
 

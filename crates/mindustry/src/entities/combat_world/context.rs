@@ -135,13 +135,13 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
     }
     fn extinguish_fire(
         &mut self,
-        position: Option<TilePosition>,
+        tile: Option<&TileRef>,
         intensity: f32,
         delta: f32,
     ) -> std::io::Result<()> {
         crate::entities::Fires::extinguish(
             self.world,
-            position,
+            tile,
             intensity,
             delta,
             &mut self.units,
@@ -150,37 +150,23 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             self.detached_building.as_deref_mut(),
         )
     }
-    pub(super) fn liquid_hit(
-        &mut self,
-        bullet: &Bullet,
-        definition: &crate::entities::bullet::LiquidBulletType,
-        x: f32,
-        y: f32,
-    ) -> std::io::Result<()> {
-        let liquid_id = definition.liquid.unwrap();
-        let liquid = &self.world.liquids[liquid_id as usize];
-        let color = liquid.color;
-        let extinguishes = liquid.temperature <= 0.5 && liquid.flammability < 0.3;
-        let intensity = 400.0 * (liquid.heat_capacity / 0.4) * (definition.puddle_size / 6.0);
-        self.frame
-            .emit_plain_effect(&self.world.timers, &definition.hit_effect, x, y, 0.0, color);
-        let env = self.combat.environment;
-        let context = crate::entities::PuddleContext::from_state(
-            self.frame.state,
-            env.delta,
-            self.frame.services.net.client(),
-            self.frame.services.headless,
-        );
-        if let Some(position) = self.world.tile_world(x, y).map(|tile| tile.pos()) {
-            crate::entities::Puddles::deposit_with_detached(
+    fn deposit_liquid(&mut self, x: f32, y: f32, liquid: ContentId, amount: f32) -> io::Result<()> {
+        if let Some(tile) = self.world.tile_world(x, y).map(|tile| tile.object_ref()) {
+            let context = crate::entities::PuddleContext::from_state(
+                self.frame.state,
+                self.combat.environment.delta,
+                self.frame.services.net.client(),
+                self.frame.services.headless,
+            );
+            crate::entities::Puddles::deposit_ref(
                 self.world,
                 self.combat,
                 &mut self.units,
                 self.frame,
-                position,
-                position,
-                liquid_id,
-                definition.puddle_size,
+                &tile,
+                &tile,
+                liquid,
+                amount,
                 true,
                 false,
                 context,
@@ -188,19 +174,32 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
                 self.detached_building.as_deref_mut(),
             )?;
         }
-        if extinguishes {
-            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)] {
-                let position = self
-                    .world
-                    .tile_world(x + dx as f32 * 8.0, y + dy as f32 * 8.0)
-                    .map(|tile| tile.pos());
-                self.extinguish_fire(position, intensity, env.delta)?;
-            }
-        }
-        let _ = bullet; // LiquidBulletType's hit override does not use the bullet state.
         Ok(())
     }
-
+    fn liquid_hit(
+        &mut self,
+        definition: &crate::entities::bullet::LiquidBulletType,
+        x: f32,
+        y: f32,
+    ) -> io::Result<()> {
+        let liquid_id = definition.liquid.unwrap();
+        let color = self.world.liquids[liquid_id as usize].color;
+        self.frame
+            .emit_plain_effect(&self.world.timers, &definition.hit_effect, x, y, 0.0, color);
+        self.deposit_liquid(x, y, liquid_id, definition.puddle_size)?;
+        let liquid = &self.world.liquids[liquid_id as usize];
+        if liquid.temperature <= 0.5 && liquid.flammability < 0.3 {
+            let intensity = 400.0 * (liquid.heat_capacity / 0.4) * (definition.puddle_size / 6.0);
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)] {
+                let tile = self
+                    .world
+                    .tile_world(x + dx as f32 * 8.0, y + dy as f32 * 8.0)
+                    .map(|tile| tile.object_ref());
+                self.extinguish_fire(tile.as_ref(), intensity, self.combat.environment.delta)?;
+            }
+        }
+        Ok(())
+    }
     pub(super) fn unit_snapshot(unit: &crate::entities::Unit) -> BulletTarget {
         BulletTarget {
             team: unit.team,
@@ -704,30 +703,7 @@ impl<'a, 'u, 'frame, 'services> CombatContext<'a, 'u, 'frame, 'services> {
             for _ in 0..definition.puddles {
                 let px = x + self.world.rng.range(definition.puddle_range);
                 let py = y + self.world.rng.range(definition.puddle_range);
-                if let Some(tile) = self.world.tile_world(px, py).map(|tile| tile.pos()) {
-                    let env = self.combat.environment;
-                    let context = crate::entities::PuddleContext::from_state(
-                        self.frame.state,
-                        env.delta,
-                        self.frame.services.net.client(),
-                        self.frame.services.headless,
-                    );
-                    crate::entities::Puddles::deposit_with_detached(
-                        self.world,
-                        self.combat,
-                        &mut self.units,
-                        self.frame,
-                        tile,
-                        tile,
-                        liquid_id,
-                        definition.puddle_amount,
-                        true,
-                        false,
-                        context,
-                        self.detached.as_deref_mut(),
-                        self.detached_building.as_deref_mut(),
-                    )?;
-                }
+                self.deposit_liquid(px, py, liquid_id, definition.puddle_amount)?;
             }
         }
         if definition.incend_chance > 0.0
@@ -1308,8 +1284,8 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             if liquid.can_extinguish() {
                 if let Some(tile) = self.world.tile_world(bullet.x, bullet.y) {
                     if crate::entities::Fires::has(self.world, tile.x as i32, tile.y as i32) {
-                        let position = tile.pos();
-                        self.extinguish_fire(Some(position), 100.0, delta)?;
+                        let reference = tile.object_ref();
+                        self.extinguish_fire(Some(&reference), 100.0, delta)?;
                         bullet.remove(definition, self)?;
                         self.hit(bullet, definition, bullet.x, bullet.y)?;
                     }
@@ -1328,7 +1304,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         if let BulletDefinition::Liquid(liquid) =
             self.combat.bullet_types[bullet.type_id as usize].clone()
         {
-            self.liquid_hit(bullet, &liquid, x, y)?;
+            self.liquid_hit(&liquid, x, y)?;
             return Ok(());
         }
         self.hit_effects(bullet, definition, x, y, true)?;
@@ -1475,7 +1451,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         );
         if definition.heals()
             && team == bullet.team
-            && self.world.resolve_block(&block).subclass.as_deref() != Some("ConstructBlock")
+            && self.world.blocks.class(&block) != crate::world::BlockClass::ConstructBlock
         {
             self.frame.emit_effect_data(
                 &self.world.timers,
@@ -1492,10 +1468,12 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
                 reference,
                 definition.heal_percent / 100.0 * max_health + definition.heal_amount,
             )?;
+            let healed = self.building_reference(reference);
+            let (x, y) = (healed.x, healed.y);
             self.combat.events.push(CombatEvent::Sound {
                 name: definition.heal_sound.clone(),
-                x: tx,
-                y: ty,
+                x,
+                y,
                 pitch: 1.0 + self.world.rng.range(0.1),
                 volume: definition.heal_sound_volume,
             });
@@ -1514,7 +1492,6 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
         if definition.handle_pierce(bullet, initial_health) {
             bullet.remove(definition, self)?;
         }
-        let _ = (x, y); // the base BulletType uses the bullet coordinate for hit effects.
         Ok(())
     }
     fn despawned(&mut self, bullet: &mut Bullet, definition: &BulletType) -> std::io::Result<()> {
@@ -1522,7 +1499,7 @@ impl BulletContext for CombatContext<'_, '_, '_, '_> {
             if let BulletDefinition::Liquid(liquid) =
                 self.combat.bullet_types[bullet.type_id as usize].clone()
             {
-                self.liquid_hit(bullet, &liquid, bullet.x, bullet.y)?;
+                self.liquid_hit(&liquid, bullet.x, bullet.y)?;
             } else {
                 self.hit_effects(bullet, definition, bullet.x, bullet.y, false)?;
             }
@@ -1791,43 +1768,15 @@ impl crate::entities::bullet::interceptor_bullet_type::InterceptorContext
     for CombatContext<'_, '_, '_, '_>
 {
     fn interceptor_target(
-        &self,
-        bullet: &Bullet,
-    ) -> Option<crate::entities::bullet::interceptor_bullet_type::InterceptorTarget> {
-        bullet.data_bullet.as_ref().map(|handle| {
-            let other = self.combat.captured_bullet_ref(handle);
-            crate::entities::bullet::interceptor_bullet_type::InterceptorTarget {
-                identity: handle.clone(),
-                added: other.added,
-                position: Vec2::new(other.x, other.y),
-                delta: Vec2::new(other.delta_x, other.delta_y),
-                hit_size: other.hit_size,
-            }
-        })
-    }
-    fn interceptor_clear_target(&mut self, bullet: &mut Bullet) {
-        bullet.data_bullet = None;
-    }
-    fn interceptor_target_damage(
-        &self,
-        target: &crate::entities::entity_pool::EntityHandle,
-    ) -> f32 {
-        self.combat.captured_bullet_ref(target).damage
-    }
-    fn interceptor_damage_target(
         &mut self,
         target: &crate::entities::entity_pool::EntityHandle,
-        amount: f32,
-    ) {
-        self.combat.captured_bullet_mut(target).damage -= amount;
+    ) -> &mut Bullet {
+        self.combat.captured_bullet_mut(target)
     }
     fn interceptor_remove_target(
         &mut self,
         target: &crate::entities::entity_pool::EntityHandle,
     ) -> std::io::Result<()> {
-        if !self.combat.captured_bullet_ref(target).added {
-            return Ok(());
-        } // Generated remove guard.
         let mut bullet = self.combat.take_captured_bullet(target);
         let definition = self.combat.bullet_types[bullet.type_id as usize].clone();
         let result = bullet.remove(&definition, self);

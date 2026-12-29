@@ -3,7 +3,9 @@
 // Source: core/src/mindustry/input/DesktopInput.java (drawBottom, drawTop)
 // Source: core/src/mindustry/input/InputHandler.java (drawBreakSelection, drawRebuildSelection, drawSelection)
 // Source: Arc/arc-core/src/arc/graphics/g2d/Lines.java (rect)
-use super::{DesktopInput, InputHandler, PlaceMode, placement::Placement};
+use super::{
+    DesktopInput, InputHandler, PlaceMode, input_handler::QueryEachable, placement::Placement,
+};
 use crate::{
     EntityId,
     arc::{
@@ -276,77 +278,57 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
     pub(crate) fn with_plans(
         &mut self,
         view: Viewport,
-        submit: impl FnOnce(&mut Self, &[&BuildPlan], &[&BuildPlan]),
+        submit: impl FnOnce(&mut Self, QueryEachable<'_>, &[&BuildPlan]),
     ) {
         let handler = self.handler;
         let context = self.context;
         let world = context.world;
         let unit = self.player.unit(world, context.units).unwrap();
-        let queue: Vec<_> = unit.plans.iter().filter(|plan| !plan.is_null()).collect();
+        let index = handler.player_plan_tree.borrow();
+        let queue = &index.plans;
         self.draw.z = Layer::PLANS;
         let builder = self.player.is_builder(world, context.units);
         let mut camera = Rect::default();
         camera.set_centered(view.x, view.y, view.width, view.height);
-        let bounds = Rect::new(0.0, 0.0, world.unit_width(), world.unit_height());
-        let mut player_tree = QuadTree::new(bounds);
-        let mut hitbox = |i: usize| queue[i].borrow().hitbox(world);
-        for i in 0..queue.len() {
-            player_tree.insert(i, &mut hitbox);
-        }
         let mut visible = Vec::new();
         if builder {
-            player_tree.intersect_into(camera, &mut hitbox, &mut visible);
-            visible.retain(|&i| !self.skip_queued(unit, queue[i]));
+            index.tree.intersect_into(
+                camera,
+                &mut |i| queue[i].borrow().hitbox(world),
+                &mut visible,
+            );
+            visible.retain(|&i| !self.skip_queued(unit, &queue[i]));
             for &i in &visible {
                 queue[i].borrow_mut().anim_scale = 1.0;
             }
         }
 
-        let queued: Vec<_> = queue.iter().map(|plan| plan.borrow()).collect();
-        let selected: Vec<_> = handler
-            .select_plans
-            .iter()
-            .map(BuildPlanRef::borrow)
-            .collect();
-        let lines: Vec<_> = handler
-            .line_plans
-            .iter()
-            .map(BuildPlanRef::borrow)
-            .collect();
-        let mut select_tree = QuadTree::new(bounds);
-        let indices: Vec<_> = (0..selected.len()).collect();
-        select_tree.fill(&indices, &mut |i| selected[i].hitbox(world));
-
-        // QueryEachable: allPlans uses the two trees around the current line;
-        // config searches use queued-tree order, then selected array order.
-        let mut all = Vec::with_capacity(queue.len() + selected.len() + lines.len());
-        player_tree.intersect_candidates(bounds, &mut |i| all.push(&*queued[i]));
-        let configs = render_config_plans(all.iter().copied(), selected.iter().map(|plan| &**plan));
-        all.extend(lines.iter().map(|plan| &**plan));
-        select_tree.intersect_candidates(bounds, &mut |i| all.push(&*selected[i]));
-        let select_lines: Vec<_> = selected.iter().chain(&lines).map(|plan| &**plan).collect();
-        if builder {
-            for i in visible {
-                self.draw_queued(&queued[i], &all);
-            }
-            self.draw.reset();
-            for (i, plan) in queued.iter().enumerate() {
-                if !plan.breaking
-                    && !self.skip_queued(unit, queue[i])
-                    && self.config_visible(plan, camera)
-                {
-                    self.draw_over(plan, &configs, true);
+        handler.with_all_plans(world, |all, configs, select_lines| {
+            if builder {
+                for i in visible {
+                    self.draw_queued(&queue[i].borrow(), all);
+                }
+                self.draw.reset();
+                // allRenderPlansConfig looks up queued-tree order first, then
+                // current selection array order. Its draw loop uses the live queue.
+                for reference in unit.plans.iter().filter(|plan| !plan.is_null()) {
+                    let plan = reference.borrow();
+                    if !plan.breaking
+                        && !self.skip_queued(unit, reference)
+                        && self.config_visible(&plan, camera)
+                    {
+                        self.draw_over(&plan, configs, true);
+                    }
                 }
             }
-        }
-
-        submit(self, &all, &select_lines);
+            submit(self, all, select_lines);
+        });
     }
 
     fn draw_desktop(
         &mut self,
         input: &DesktopInput,
-        all: &[&BuildPlan],
+        all: QueryEachable<'_>,
         select_lines: &[&BuildPlan],
         draw_place: impl FnOnce(&BuildPlan, &mut DrawList),
     ) {
@@ -380,7 +362,7 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
             );
         }
         for plan in selected {
-            self.draw_over(plan, select_lines, plan.cached_valid);
+            self.draw_over(plan, QueryEachable::sequence(select_lines), plan.cached_valid);
         }
         let selected_block = handler.block();
         let Some(reference) = selected_block
@@ -417,7 +399,7 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
                 );
             }
             for plan in lines {
-                self.draw_over(plan, select_lines, self.valid(plan, None));
+                self.draw_over(plan, QueryEachable::sequence(select_lines), self.valid(plan, None));
             }
         } else {
             self.draw_cursor(input, block, all, draw_place);
@@ -468,7 +450,7 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
             .overlaps(camera)
     }
 
-    fn draw_queued(&mut self, plan: &BuildPlan, all: &[&BuildPlan]) {
+    fn draw_queued(&mut self, plan: &BuildPlan, all: QueryEachable<'_>) {
         if plan.breaking {
             self.select_plan(plan, Pal::REMOVE);
             return;
@@ -491,14 +473,14 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
             .draw_plan(plan, all, valid, 1.0, self.global_time, self.draw);
     }
 
-    pub(crate) fn draw_over(&mut self, plan: &BuildPlan, plans: &[&BuildPlan], valid: bool) {
+    pub(crate) fn draw_over(&mut self, plan: &BuildPlan, plans: QueryEachable<'_>, valid: bool) {
         self.draw.reset();
         PlanRenderer::mix_plan(self.draw, valid, self.global_time);
         self.renderer.draw_plan_config_top(plan, plans, self.draw);
         self.draw.reset();
     }
 
-    fn draw_moving(&mut self, moving: &BuildPlanRef, all: &[&BuildPlan]) {
+    fn draw_moving(&mut self, moving: &BuildPlanRef, all: QueryEachable<'_>) {
         let plan = moving.borrow();
         let world = self.context.world;
         let block = world.resolve_block(plan.block.as_ref().unwrap());
@@ -527,7 +509,7 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
         &mut self,
         input: &DesktopInput,
         block: &Block,
-        all: &[&BuildPlan],
+        all: QueryEachable<'_>,
         draw_place: impl FnOnce(&BuildPlan, &mut DrawList),
     ) {
         let mut plan = BuildPlan::configured(
@@ -801,13 +783,6 @@ impl<'a, 'atlas> PlanPass<'a, 'atlas> {
             blocker.y - direction.y * other.size as f32 * TILE_SIZE / 2.0,
         );
     }
-}
-
-fn render_config_plans<'a>(
-    queued: impl IntoIterator<Item = &'a BuildPlan>,
-    selected: impl IntoIterator<Item = &'a BuildPlan>,
-) -> Vec<&'a BuildPlan> {
-    queued.into_iter().chain(selected).collect()
 }
 
 fn draw_frame(draw: &mut DrawList, bounds: Rect, back: Color, front: Color) {
@@ -1168,22 +1143,41 @@ mod tests {
 
     #[test]
     fn config_plan_search_keeps_queue_then_selected_order() {
-        let block = Block::new(1, "plan-config-order");
-        let queued = [
-            BuildPlan::new(1, 1, 0, &block),
-            BuildPlan::new(2, 1, 0, &block),
-        ];
-        let selected = [
-            BuildPlan::new(3, 1, 0, &block),
-            BuildPlan::new(4, 1, 0, &block),
-        ];
-        let plans = render_config_plans(queued.iter(), selected.iter());
-
-        assert_eq!(plans.len(), 4);
-        assert!(std::ptr::eq(plans[0], &queued[0]));
-        assert!(std::ptr::eq(plans[1], &queued[1]));
-        assert!(std::ptr::eq(plans[2], &selected[0]));
-        assert!(std::ptr::eq(plans[3], &selected[1]));
+        let mut scene = PreviewScene::new();
+        let block = scene.world.block(2);
+        let plan = |x| BuildPlanRef::new(BuildPlan::new(x, 1, 0, block));
+        let queued = [plan(1), plan(2)];
+        let mut unit = Unit::new(88, &UnitType::new(0, "builder"), 1);
+        unit.added = true;
+        unit.plans.extend(queued.iter().cloned());
+        let player = scene.players.player_mut(scene.local);
+        player.unit = Some(unit.unit_ref());
+        scene.units.units.insert(unit.id, unit);
+        let mut input = InputHandler::default();
+        input.index_player_plans(player, &scene.world, &scene.units);
+        input.select_plans.extend([plan(3), plan(4)]);
+        input.line_plans.push(plan(5));
+        input.update_select_quadtree(&scene.world);
+        input.with_all_plans(&scene.world, |all, configs, select_lines| {
+            let mut visited = Vec::new();
+            let first = configs.find(1, 1, 1, |other| {
+                visited.push(other.x);
+                other.x == 4
+            });
+            // Only tree nodes use the square; both selected plans are visited.
+            assert_eq!(visited, [1, 3, 4]);
+            assert!(std::ptr::eq(first.unwrap(), select_lines[1]));
+            assert!(std::ptr::eq(
+                configs.find(2, 1, 1, |_| true).unwrap(),
+                &*queued[1].borrow()
+            ));
+            visited.clear();
+            let _ = all.find(2, 1, 3, |other| {
+                visited.push(other.x);
+                false
+            });
+            assert_eq!(visited, [1, 2, 5, 3]);
+        });
     }
 
     #[test]
@@ -1249,9 +1243,11 @@ mod tests {
             sun_id: crate::content::Planets::SUN,
         };
         let mut input = DesktopInput::default();
+        input.handler.index_player_plans(&player, &world, &units);
         let schematic = BuildPlanRef::new(BuildPlan::new(5, 5, 0, block));
         schematic.borrow_mut().cached_valid = true;
         input.handler.select_plans.push(schematic.clone());
+        input.handler.update_select_quadtree(&world);
         *input.handler.block_mut() = Some(reference);
         input.handler.rotation = 1;
         input.cursor_x = 7;

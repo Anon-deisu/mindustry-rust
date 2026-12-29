@@ -113,7 +113,7 @@ impl TractorBeamTurret {
     ) -> Vec<TextureRegion> {
         vec![
             self.base_region(block, regions),
-            regions.region(&block.name),
+            crate::world::draw::block_region(block, regions),
         ]
     }
 }
@@ -390,7 +390,7 @@ impl TractorBeamBuild {
             base.height * base.scale,
             0.0,
         );
-        let region = regions.region(&block.name);
+        let region = crate::world::draw::block_region(block, regions);
         Drawf::shadow_region(
             draw,
             &region,

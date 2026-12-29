@@ -137,8 +137,12 @@ impl super::Application {
                 context.players.add_handle(&current);
                 context.set_state(events, State::Playing)
             }));
-        self.logic
-            .load_ai_bases(&self.config.assets, &self.content)?;
+        self.logic.load_ai_bases(
+            &self.config.assets,
+            &self.content,
+            &self.planets,
+            &self.sector_presets,
+        )?;
         mindustry::ai::RtsAI::register_build_damage(&self.simulation_events);
         // These are the same schematic objects, not a second loadout library.
         let loadouts = Loadouts {
@@ -485,11 +489,7 @@ impl super::Application {
             },
             UiAction::LaunchLoadoutCommand(command) => match command {
                 LaunchLoadoutCommand::Closed => {}
-                LaunchLoadoutCommand::InvalidAmount(amount) => self.ui.show_info(
-                    self.ui
-                        .bundle
-                        .format("configure.invalid", &[&amount.to_string()]),
-                ),
+                LaunchLoadoutCommand::Resource(command) => self.loadout_command(command),
                 LaunchLoadoutCommand::Launch { from, to, core: _ } => {
                     self.launch_campaign_loadout(from, to)?;
                     // The source confirm callback completes before the child is hidden.
@@ -1050,7 +1050,7 @@ impl super::Application {
                         task,
                     )
                 })?;
-                self.play_campaign_sector(None, destination)?;
+                self.play_campaign_sector(Some(destination), destination)?;
             }
             CampaignTask::Abandon => {
                 self.with_simulation(|logic, services| {
@@ -1337,14 +1337,6 @@ impl super::Application {
                 .unwrap()
                 .buildings()
                 .to_vec();
-            let buildings = buildings
-                .iter()
-                .map(|id| logic.world.buildings[id].object_ref())
-                .collect();
-            let derelicts = derelicts
-                .iter()
-                .map(|id| logic.world.buildings[id].object_ref())
-                .collect();
             Ok(RetainedSector {
                 buildings,
                 derelicts,
@@ -1375,9 +1367,7 @@ impl super::Application {
                 .get(DERELICT)
                 .unwrap()
                 .buildings()
-                .iter()
-                .map(|id| logic.world.buildings[id].object_ref())
-                .collect();
+                .to_vec();
             let mut access = UnitCombatAccess::new(&mut logic.units);
             for reference in generated {
                 let building = logic

@@ -110,6 +110,21 @@ impl ScrollPane {
         self.axes[1].amount
     }
 
+    pub fn visual_scroll_x(&self) -> f32 {
+        if self.max_x() > 0.0 { self.axes[0].visual } else { 0.0 }
+    }
+
+    pub fn visual_scroll_y(&self) -> f32 {
+        if self.max_y() > 0.0 { self.axes[1].visual } else { 0.0 }
+    }
+
+    /// A layout with known vertical knob dimensions can use the same
+    /// non-fading scroll mechanics without a reference to the texture atlas.
+    pub(crate) fn set_vertical_knob_size(&mut self, width: f32, height: f32) {
+        self.axes[1].knob_min = [width, height];
+        self.axes[1].thickness = width;
+    }
+
     pub fn max_x(&self) -> f32 {
         self.axes[0].max
     }

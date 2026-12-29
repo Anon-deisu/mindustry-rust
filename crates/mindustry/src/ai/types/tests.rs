@@ -414,7 +414,7 @@ fn missile_and_suicide_queries_resolve_changed_team_before_tree_refresh() {
     let mut missile = MissileAI::new(unit.id, context.time);
     missile.update_targeting(&mut unit, definition, &context);
     assert_eq!(missile.base.target, target);
-    assert_eq!(unit.mounts[0].target, target);
+    assert_eq!(unit.mounts[0].borrow().target, target);
 
     let mut suicide = SuicideAI::new(AIController::new(unit.id, 0.0, &mut Rand::new(0)));
     suicide.update_unit(&mut unit, definition, &context);

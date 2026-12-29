@@ -2,42 +2,20 @@
 use super::{Schematic, SchematicHandle, Schematics};
 use crate::{
     EntityId, TeamId,
-    arc::math::geom::Point2,
     content::Blocks,
     core::{World, runtime_context::UnitFrameContext},
-    ctype::ContentRef,
     entities::{CombatWorld, UnitCombatAccess, units::build_plan::BuildPlan},
     io::type_io::Object,
-    world::{BlockStore, TILE_SIZE, build::Build},
+    world::{TILE_SIZE, build::Build},
 };
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 impl Schematics {
     pub fn rotate(
         input: &SchematicHandle,
         times: i32,
-        blocks: &BlockStore,
-        mut block_transform: impl FnMut(&ContentRef, &Object, &mut dyn FnMut(&mut Point2)) -> Object,
-    ) -> SchematicHandle {
-        let result = Self::rotate_fallible(input, times, blocks, |block, config, transform| {
-            Ok::<Object, std::convert::Infallible>(block_transform(block, config, transform))
-        });
-        match result {
-            Ok(output) => output,
-            Err(error) => match error {},
-        }
-    }
-
-    pub fn rotate_fallible<E>(
-        input: &SchematicHandle,
-        times: i32,
-        blocks: &BlockStore,
-        mut block_transform: impl FnMut(
-            &ContentRef,
-            &Object,
-            &mut dyn FnMut(&mut Point2),
-        ) -> Result<Object, E>,
-    ) -> Result<SchematicHandle, E> {
+        world: &World,
+    ) -> std::io::Result<SchematicHandle> {
         let mut input = Rc::clone(input);
         let direction = if times > 0 { 1 } else { -1 };
         for _ in 0..times.wrapping_abs() {
@@ -45,29 +23,27 @@ impl Schematics {
             let (ox, oy) = (source.width / 2, source.height / 2);
             let mut output = Schematic::new(
                 source.tiles.clone(),
-                HashMap::new(),
+                Default::default(),
                 source.height,
                 source.width,
             );
             for tile in &mut output.tiles {
-                let mut plan = BuildPlan {
-                    block: Some(tile.block.clone()),
-                    config: Some(Rc::new(tile.config.clone())),
-                    ..BuildPlan::default()
-                };
-                plan.try_point_config(
-                    |point| {
-                        let (x, y) = (point.x, point.y);
-                        if direction >= 0 {
-                            point.set(y.wrapping_neg(), x);
-                        } else {
-                            point.set(y, x.wrapping_neg());
-                        }
-                    },
-                    &mut block_transform,
-                )?;
-                tile.config = plan.config.unwrap().as_ref().clone();
-                let block = blocks.resolve(&tile.block);
+                if let Some(config) = &tile.config {
+                    tile.config = Some(BuildPlan::point_config_shared(
+                        world,
+                        &tile.block,
+                        config,
+                        |point| {
+                            let (x, y) = (point.x, point.y);
+                            if direction >= 0 {
+                                point.set(y.wrapping_neg(), x);
+                            } else {
+                                point.set(y, x.wrapping_neg());
+                            }
+                        },
+                    )?);
+                }
+                let block = world.resolve_block(&tile.block);
                 let (wx, wy) = (
                     (tile.x as i32 - ox) as f32 * TILE_SIZE + block.offset,
                     (tile.y as i32 - oy) as f32 * TILE_SIZE + block.offset,
@@ -134,7 +110,7 @@ impl Schematics {
                 frame,
             )?;
             if let Some(building) = building {
-                configure(world, combat, access, frame, building, &tile.config)?;
+                configure(world, combat, access, frame, building, tile.config_value())?;
             }
         }
         Ok(())
@@ -200,7 +176,7 @@ impl Schematics {
                 access,
                 frame,
             )? {
-                configure(world, combat, access, frame, building, &tile.config)?;
+                configure(world, combat, access, frame, building, tile.config_value())?;
             }
             // Map generation defers proximity updates. A freshly configured
             // CoreBuild must already be visible to the next loadout and team.

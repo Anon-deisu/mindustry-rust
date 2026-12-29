@@ -463,8 +463,8 @@ impl SectorInfo {
         self.last_height = world.height();
         self.light_coverage = 0.0;
         if let Some(team) = state.teams.get(state.rules.default_team) {
-            for &id in team.buildings().iter() {
-                let building = &world.buildings[&id];
+            for reference in team.buildings().iter() {
+                let building = world.resolve_building_ref(units, reference, None);
                 let block = world.resolve_block(&building.block);
                 if block.emit_light {
                     self.light_coverage += block.light_radius * building.efficiency;

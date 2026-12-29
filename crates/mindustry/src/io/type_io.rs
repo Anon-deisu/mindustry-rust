@@ -116,7 +116,10 @@ impl WireObject {
         })
     }
 
-    fn validate_block_tech_nodes(&self, blocks: &crate::world::BlockStore) -> io::Result<()> {
+    pub(crate) fn validate_block_tech_nodes(
+        &self,
+        blocks: &crate::world::BlockStore,
+    ) -> io::Result<()> {
         match self {
             Self::BlockTechNode(id) if blocks.get(*id as usize).is_none() => {
                 return Err(io::Error::new(
@@ -135,18 +138,28 @@ impl WireObject {
     }
 }
 
-/// Save and schematic dictionaries remap decoded ordinals before any Block
-/// reference is bound. An already resolved runtime object never enters here.
+/// Apply the save's temporary content mapper before binding original Blocks.
+/// Unlike contentType, techNodeType dereferences its result immediately.
 pub fn map_wire_content(
     object: &mut WireObject,
     map: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
-) {
+) -> io::Result<()> {
+    let missing_node_owner = || io::Error::new(
+        io::ErrorKind::InvalidData,
+        "TechNode content is not a live UnlockableContent",
+    );
     match object {
-        Object::Block(id) | Object::BlockTechNode(id) => match map(ContentType::Block, *id) {
+        Object::BlockTechNode(id) => {
+            *id = map(ContentType::Block, *id).ok_or_else(missing_node_owner)?;
+        }
+        Object::TechNode(kind, id) => {
+            *id = map(*kind, *id).ok_or_else(missing_node_owner)?;
+        }
+        Object::Block(id) => match map(ContentType::Block, *id) {
             Some(mapped) => *id = mapped,
             None => *object = Object::Null,
         },
-        Object::Content(kind, id) | Object::TechNode(kind, id) => match map(*kind, *id) {
+        Object::Content(kind, id) => match map(*kind, *id) {
             Some(mapped) => *id = mapped,
             None => *object = Object::Null,
         },
@@ -156,11 +169,12 @@ pub fn map_wire_content(
         }
         Object::Objects(values) => {
             for value in values {
-                map_wire_content(value, map);
+                map_wire_content(value, map)?;
             }
         }
         _ => {}
     }
+    Ok(())
 }
 
 /// Applies readObject's immediate entity lookup after decoding a non-boxed value.
@@ -194,6 +208,81 @@ pub(crate) fn unbox_entity(
         Object::UnitBox(id) => *object = unit(*id).map_or(Object::Null, Object::Unit),
         _ => {}
     }
+}
+
+/// TypeIO's actual content owners, separate from the mutable gameplay
+/// stores (notably world.processors while a MemoryBuild is being read).
+pub struct ObjectContent<'a> {
+    pub registry: &'a crate::content::ContentRegistry,
+    pub blocks: &'a crate::world::BlockStore,
+    pub items: &'a [crate::type_::Item],
+    pub liquids: &'a [crate::type_::Liquid],
+    pub weathers: &'a [crate::type_::Weather],
+    pub planets: &'a [crate::type_::Planet],
+    pub presets: &'a [crate::type_::SectorPreset],
+}
+
+impl<'a> ObjectContent<'a> {
+    pub fn new(
+        world: &'a crate::core::World,
+        registry: &'a crate::content::ContentRegistry,
+        weathers: &'a [crate::type_::Weather],
+        services: &'a crate::core::runtime_context::RuntimeServices<'_>,
+    ) -> Self {
+        Self {
+            registry,
+            blocks: &world.blocks,
+            items: &world.items,
+            liquids: &world.liquids,
+            weathers,
+            planets: services.planets,
+            presets: services.presets,
+        }
+    }
+
+    pub(crate) fn tech_node_exists(
+        &self,
+        units: &crate::entities::UnitWorld,
+        key: crate::ctype::ContentKey,
+    ) -> io::Result<bool> {
+        let index = key.id as usize;
+        Ok(match key.content_type {
+            ContentType::Block => self.blocks[index].tech_node.is_some(),
+            ContentType::Item => self.items[index].unlockable.tech_node.is_some(),
+            ContentType::Liquid => self.liquids[index].unlockable.tech_node.is_some(),
+            ContentType::Unit => units.unit_type(key.id).unlockable.tech_node.is_some(),
+            ContentType::Status => units.status_effects[index].unlockable.tech_node.is_some(),
+            ContentType::Weather => self.weathers[index].unlockable.tech_node.is_some(),
+            ContentType::Planet => self.planets[index].unlockable.tech_node.is_some(),
+            ContentType::Sector => self.presets[index].unlockable.tech_node.is_some(),
+            ContentType::Team => self.registry.team_entry_ref(key.id).tech_node.is_some(),
+            _ => return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "TechNode content is not a live UnlockableContent",
+            )),
+        })
+    }
+}
+
+/// TypeIO tag 9 reads the node on the original UnlockableContent, not the
+/// unlocked/researched state used by NetworkIO's campaign writer.
+pub fn tech_node_exists(
+    logic: &crate::core::Logic,
+    registry: &crate::content::ContentRegistry,
+    planets: &[crate::type_::Planet],
+    presets: &[crate::type_::SectorPreset],
+    key: crate::ctype::ContentKey,
+) -> io::Result<bool> {
+    ObjectContent {
+        registry,
+        blocks: &logic.world.blocks,
+        items: &logic.world.items,
+        liquids: &logic.world.liquids,
+        weathers: &logic.weather.definitions,
+        planets,
+        presets,
+    }
+    .tech_node_exists(&logic.units, key)
 }
 
 /// Resolves ContentLoader's live lookup. A TechNode tag dereferences an actual
@@ -962,7 +1051,7 @@ pub fn read_plan<R: Read>(
     world: &crate::core::World,
     units: &crate::entities::UnitWorld,
     header: &super::save_version::ContentHeader,
-    registry: &crate::content::ContentRegistry,
+    content: &ObjectContent<'_>,
 ) -> io::Result<Option<crate::entities::units::BuildPlan>> {
     use crate::entities::units::BuildPlan;
     use std::rc::Rc;
@@ -975,13 +1064,12 @@ pub fn read_plan<R: Read>(
     let plan = if kind == 1 {
         BuildPlan::breaking(x, y, world)
     } else {
-        let block = header.map_id(registry, ContentType::Block, input.read_i16()?);
+        let block = header.map_id(content.registry, ContentType::Block, input.read_i16()?);
         let rotation = Mathf::modulo_int(input.read_i8()? as i32, 4);
         let has_config = input.read_u8()? == 1;
-        let mut config = read_object_safe(input)?;
-        map_wire_content(&mut config, &|kind, id| header.map_id(registry, kind, id));
+        let config = header.resolve_boxed_object(content, units, read_object_safe(input)?)?;
         let config = resolve_object_entities(
-            config.resolve_blocks(&world.blocks, Some),
+            config,
             &|position| world.current_build_ref(position),
             &|id| units.unit_ref(id),
         );
@@ -1041,7 +1129,7 @@ pub fn read_plans<R: Read>(
     world: &crate::core::World,
     units: &crate::entities::UnitWorld,
     header: &super::save_version::ContentHeader,
-    registry: &crate::content::ContentRegistry,
+    content: &ObjectContent<'_>,
 ) -> io::Result<Option<Vec<Option<crate::entities::units::BuildPlanRef>>>> {
     let length = input.read_i16()?;
     if length == -1 {
@@ -1049,7 +1137,7 @@ pub fn read_plans<R: Read>(
     }
     let mut plans = Vec::with_capacity(array_length(length as i32)?);
     for _ in 0..length {
-        plans.push(read_plan(input, world, units, header, registry)?.map(Into::into));
+        plans.push(read_plan(input, world, units, header, content)?.map(Into::into));
     }
     Ok(Some(plans))
 }
@@ -1061,7 +1149,7 @@ pub fn read_plans_queue<R: Read>(
     world: &crate::core::World,
     units: &crate::entities::UnitWorld,
     header: &super::save_version::ContentHeader,
-    registry: &crate::content::ContentRegistry,
+    content: &ObjectContent<'_>,
 ) -> io::Result<Option<crate::entities::units::BuildPlanQueue>> {
     let length = input.read_i32()?;
     if length == -1 {
@@ -1069,7 +1157,7 @@ pub fn read_plans_queue<R: Read>(
     }
     let mut plans = std::collections::VecDeque::new();
     for _ in 0..length {
-        plans.push_back(match read_plan(input, world, units, header, registry)? {
+        plans.push_back(match read_plan(input, world, units, header, content)? {
             Some(plan) => plan.into(),
             None => crate::entities::units::BuildPlanRef::null(),
         });
@@ -1222,7 +1310,7 @@ pub fn read_plans_queue_net<R: Read>(
     input: &mut Reads<R>,
     world: &crate::core::World,
     units: &crate::entities::UnitWorld,
-    registry: &crate::content::ContentRegistry,
+    content: &ObjectContent<'_>,
 ) -> io::Result<Option<crate::entities::units::BuildPlanQueue>> {
     let used = input.read_i32()?;
     if used == -1 {
@@ -1240,7 +1328,7 @@ pub fn read_plans_queue_net<R: Read>(
     };
     let mut plans = std::collections::VecDeque::new();
     for _ in 0..used {
-        plans.push_back(match read_plan(input, world, units, &live, registry)? {
+        plans.push_back(match read_plan(input, world, units, &live, content)? {
             Some(plan) => plan.into(),
             None => crate::entities::units::BuildPlanRef::null(),
         });

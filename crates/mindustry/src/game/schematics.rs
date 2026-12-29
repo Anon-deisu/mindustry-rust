@@ -2,20 +2,27 @@
 use super::{Schematic, Stile};
 use crate::{
     ContentId, EntityId, TilePosition,
-    arc::math::geom::Point2,
+    arc::{
+        math::geom::Point2,
+        structs::{IntMap, ObjectMap},
+    },
     content::ContentRegistry,
-    ctype::{ContentRef, ContentType},
+    ctype::{ContentKey, ContentType},
     entities::UnitRef,
     io::{
         data::{Reads, Writes},
-        json_io, json_reader,
+        json_io, json_reader, json_value,
         save_file_reader::map_fallback,
         type_io::{self, Object, WireObject},
     },
     world::{BlockStore, BuildingRef},
 };
-use base64::{Engine, engine::general_purpose::STANDARD};
+use base64::{
+    Engine, alphabet,
+    engine::general_purpose::{GeneralPurpose, NO_PAD, STANDARD},
+};
 use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+use serde_json::Value;
 use std::{
     collections::HashMap,
     io::{self, Read, Write},
@@ -64,12 +71,32 @@ impl Schematics {
         text: &str,
         registry: &ContentRegistry,
         block_store: &BlockStore,
-        kind: impl Fn(&ContentRef) -> SchematicBlockKind,
+        tech_node_exists: &impl Fn(ContentKey) -> io::Result<bool>,
         building: &impl Fn(TilePosition) -> Option<BuildingRef>,
         unit: &impl Fn(EntityId) -> Option<UnitRef>,
     ) -> io::Result<Schematic> {
-        let bytes = STANDARD.decode(text.trim()).map_err(invalid)?;
-        Self::read(bytes.as_slice(), registry, block_store, kind, building, unit)
+        // Java String.trim and Arc Base64Coder.decode, not decodeLines.
+        let text = text.trim_matches(|ch| ch <= ' ');
+        if text.encode_utf16().count() % 4 != 0 {
+            return Err(invalid(
+                "Length of Base64 encoded input string is not a multiple of 4.",
+            ));
+        }
+        const DECODER: GeneralPurpose = GeneralPurpose::new(
+            &alphabet::STANDARD,
+            NO_PAD.with_decode_allow_trailing_bits(true),
+        );
+        let bytes = DECODER
+            .decode(text.trim_end_matches('='))
+            .map_err(|_| invalid("Illegal character in Base64 encoded data."))?;
+        Self::read(
+            bytes.as_slice(),
+            registry,
+            block_store,
+            tech_node_exists,
+            building,
+            unit,
+        )
     }
     pub fn write_base64(
         schematic: &mut Schematic,
@@ -85,7 +112,7 @@ impl Schematics {
         path: &Path,
         registry: &ContentRegistry,
         block_store: &BlockStore,
-        kind: impl Fn(&ContentRef) -> SchematicBlockKind,
+        tech_node_exists: &impl Fn(ContentKey) -> io::Result<bool>,
         building: &impl Fn(TilePosition) -> Option<BuildingRef>,
         unit: &impl Fn(EntityId) -> Option<UnitRef>,
     ) -> io::Result<Schematic> {
@@ -93,7 +120,7 @@ impl Schematics {
             std::fs::File::open(path)?,
             registry,
             block_store,
-            kind,
+            tech_node_exists,
             building,
             unit,
         )?;
@@ -108,14 +135,15 @@ impl Schematics {
         mut input: impl Read,
         registry: &ContentRegistry,
         block_store: &BlockStore,
-        kind: impl Fn(&ContentRef) -> SchematicBlockKind,
+        tech_node_exists: &impl Fn(ContentKey) -> io::Result<bool>,
         building: &impl Fn(TilePosition) -> Option<BuildingRef>,
         unit: &impl Fn(EntityId) -> Option<UnitRef>,
     ) -> io::Result<Schematic> {
-        let mut header = [0; 4];
-        input.read_exact(&mut header)?;
-        if header != Self::HEADER {
-            return Err(invalid("Not a schematic file (missing header)."));
+        for expected in Self::HEADER {
+            let mut byte = [0];
+            if input.read(&mut byte)? == 0 || byte[0] != expected {
+                return Err(invalid("Not a schematic file (missing header)."));
+            }
         }
         let mut version = [0];
         input.read_exact(&mut version)?;
@@ -133,27 +161,40 @@ impl Schematics {
                 "Invalid schematic: Too large (max possible size is 128x128)",
             ));
         }
-        let mut tags = HashMap::new();
+        let mut tags = ObjectMap::new();
         for _ in 0..input.read_u8()? {
             tags.insert(input.read_utf()?, input.read_utf()?);
         }
         let mut content_map = HashMap::new();
-        let has_content_map = tags.contains_key("contentMap");
-        if let Some(text) = tags.get("contentMap") {
-            let map: HashMap<String, HashMap<String, i32>> =
-                serde_json::from_value(json_reader::parse(text).map_err(invalid)?)
-                    .map_err(invalid)?;
-            for (kind, names) in map {
+        let mapping = tags.get(&"contentMap".into());
+        if let Some(text) = mapping {
+            let map = json_reader::parse(text).map_err(invalid)?;
+            for (kind, names) in map
+                .as_object()
+                .ok_or_else(|| invalid("Expected a content map"))?
+            {
                 let kind = kind.parse::<u8>().map_err(invalid)?;
                 let kind = ContentType::from_ordinal(kind)
                     .ok_or_else(|| invalid("Unknown schematic content type"))?;
-                for (name, id) in names {
-                    content_map.insert((kind, id), registry.id(kind, &name));
+                // Json.readValue(ObjectIntMap.class) uses JsonValue.asInt, then
+                // Schematics visits the map's backing slots, not JSON key order.
+                let mut ids = ObjectMap::new();
+                for (name, value) in names
+                    .as_object()
+                    .ok_or_else(|| invalid("Expected content IDs"))?
+                {
+                    ids.put(
+                        name.as_str(),
+                        json_value::as_int(value, name).map_err(invalid)?,
+                    );
+                }
+                for (name, id) in &ids {
+                    content_map.insert((kind, *id.unwrap()), registry.id(kind, name));
                 }
             }
         }
         let map_content = |kind: ContentType, id: ContentId| {
-            if has_content_map {
+            if mapping.is_some() {
                 content_map.get(&(kind, i32::from(id))).copied().flatten()
             } else {
                 registry.name(kind, id).map(|_| id)
@@ -161,7 +202,7 @@ impl Schematics {
         };
         // Upstream ignores malformed label metadata without discarding the schematic.
         let labels = tags
-            .get("labels")
+            .get(&"labels".into())
             .and_then(|text| json_io::read_strings::<Vec<String>>(text).ok())
             .unwrap_or_default();
         let mut blocks = Vec::new();
@@ -171,11 +212,15 @@ impl Schematics {
                 .id(ContentType::Block, map_fallback(&name))
                 .unwrap_or(0);
             let block = block_store.current_ref(block);
-            blocks.push(if kind(&block) == SchematicBlockKind::Legacy {
-                block_store.current_ref(0)
-            } else {
-                block
-            });
+            blocks.push(
+                if SchematicBlockKind::for_block(block_store.resolve(&block))
+                    == SchematicBlockKind::Legacy
+                {
+                    block_store.current_ref(0)
+                } else {
+                    block
+                },
+            );
         }
         let total = input.read_i32()?;
         if total > 128 * 128 {
@@ -189,32 +234,35 @@ impl Schematics {
                 .ok_or_else(|| invalid("Unknown schematic block dictionary entry"))?
                 .clone();
             let position = input.read_i32()?;
-            let config = if version[0] == 0 {
-                map_config(kind(&block), input.read_i32()?, position, registry)
+            let wire = if version[0] == 0 {
+                map_config(
+                    SchematicBlockKind::for_block(block_store.resolve(&block)),
+                    input.read_i32()?,
+                    position,
+                    registry,
+                )
             } else {
-                // Only contentType uses the schematic's dictionary. The old
-                // unitCommandType carries a direct ordinal, including in Object[].
-                let mut config = type_io::read_object_mapped(&mut input, &map_content)?;
-                resolve_commands(&mut config, registry);
-                config
+                // Only contentType uses contentMap. Tech nodes and old unit commands
+                // look up the live content ordinal, including inside Object[].
+                type_io::read_object_mapped(&mut input, &map_content)?
             };
+            wire.validate_block_tech_nodes(block_store)?;
+            let mut config = wire.resolve_blocks(block_store, Some);
+            type_io::resolve_object_content(&mut config, registry, block_store, tech_node_exists)?;
+            let config = type_io::resolve_object_entities(config, building, unit);
             let rotation = input.read_i8()?;
             if block != block_store.current_ref(0) {
                 tiles.push(Stile::new(
                     block,
                     (position >> 16) as i16 as i32,
                     position as i16 as i32,
-                    type_io::resolve_object_entities(
-                        config.resolve_blocks(block_store, Some),
-                        building,
-                        unit,
-                    ),
+                    config,
                     rotation,
                 ));
             }
         }
-        let mut schematic = Schematic::new(tiles, tags, width, height);
-        schematic.labels = labels;
+        let schematic = Schematic::new(tiles, tags, width, height);
+        *schematic.labels_mut() = labels;
         Ok(schematic)
     }
     pub fn write_file(
@@ -244,13 +292,13 @@ impl Schematics {
         let mut output = Writes::new(ZlibEncoder::new(output, Compression::default()));
         output.write_i16(schematic.width as i16)?;
         output.write_i16(schematic.height as i16)?;
-        schematic.tags.insert(
-            "labels".into(),
-            json_io::write_value(&serde_json::to_value(&schematic.labels).map_err(invalid)?),
-        );
-        let mut content_map: HashMap<String, HashMap<String, ContentId>> = HashMap::new();
+        let labels = serde_json::to_value(&*schematic.labels()).map_err(invalid)?;
+        schematic
+            .tags
+            .insert("labels".into(), json_io::write_value(&labels));
+        let mut content_map: IntMap<ObjectMap<String, ContentId>> = IntMap::new();
         for tile in &schematic.tiles {
-            let content = match &tile.config {
+            let content = match tile.config_value() {
                 Object::Content(kind, id) => Some((
                     *kind,
                     *id,
@@ -273,20 +321,32 @@ impl Schematics {
                 _ => None,
             };
             if let Some((kind, id, name)) = content {
-                content_map
-                    .entry((kind as u8).to_string())
-                    .or_default()
-                    .insert(name.into(), id);
+                let ordinal = kind as i32;
+                if !content_map.contains_key(&ordinal) {
+                    content_map.insert(ordinal, ObjectMap::new());
+                }
+                content_map[&ordinal].put(name.into(), id);
             }
         }
-        schematic.tags.insert(
-            "contentMap".into(),
-            json_io::write_value(&serde_json::to_value(&content_map).map_err(invalid)?),
+        let names = Value::Object(
+            content_map
+                .iter()
+                .map(|(kind, ids)| {
+                    let values = ids
+                        .iter()
+                        .map(|(key, value)| (key.clone(), Value::from(*value.unwrap())))
+                        .collect();
+                    (kind.to_string(), Value::Object(values))
+                })
+                .collect(),
         );
+        schematic
+            .tags
+            .insert("contentMap".into(), json_io::write_value(&names));
         output.write_u8(schematic.tags.len() as u8)?;
         for (key, value) in &schematic.tags {
             output.write_utf(key)?;
-            output.write_utf(value)?;
+            output.write_utf(value.unwrap())?;
         }
         let mut blocks = Vec::new();
         for tile in &schematic.tiles {
@@ -307,7 +367,7 @@ impl Schematics {
                     .unwrap() as u8,
             )?;
             output.write_i32((i32::from(tile.x) << 16) | (i32::from(tile.y) & 0xffff))?;
-            type_io::write_object(&mut output, &tile.config, position)?;
+            type_io::write_object(&mut output, tile.config_value(), position)?;
             output.write_i8(tile.rotation)?;
         }
         output.into_inner().finish()?;
@@ -317,19 +377,6 @@ impl Schematics {
 
 fn invalid(error: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
-}
-fn resolve_commands(config: &mut WireObject, registry: &ContentRegistry) {
-    match config {
-        WireObject::UnitCommand(id) if *id as usize >= registry.count(ContentType::UnitCommand) => {
-            *config = WireObject::Null;
-        }
-        WireObject::Objects(objects) => {
-            for object in objects {
-                resolve_commands(object, registry);
-            }
-        }
-        _ => {}
-    }
 }
 fn map_config(
     kind: SchematicBlockKind,

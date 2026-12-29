@@ -23,7 +23,7 @@ pub struct DesktopConfig {
     pub capture_loading: Option<PathBuf>,
     pub map: Option<PathBuf>,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    pub steam_lobby: Option<i64>,
+    pub steam_lobby: Option<String>,
     pub input_script: Option<PathBuf>,
 }
 impl Default for DesktopConfig {
@@ -94,7 +94,12 @@ impl DesktopConfig {
             data_directory: std::env::var_os("MINDUSTRY_DATA_DIR").map(PathBuf::from),
             ..Self::default()
         };
-        let mut args = args.into_iter();
+        let mut args = args.into_iter().peekable();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if args.peek().is_some_and(|arg| arg == "+connect_lobby") {
+            args.next();
+            result.steam_lobby = args.next();
+        }
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or_else(|| format!("{arg} requires a value"));
             match arg.as_str() {
@@ -140,11 +145,8 @@ impl DesktopConfig {
                 "--map" => result.map = Some(value()?.into()),
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 "+connect_lobby" => {
-                    let lobby = value()?;
-                    match lobby.parse() {
-                        Ok(id) => result.steam_lobby = Some(id),
-                        Err(error) => log::error!("Failed to parse steam lobby ID: {error}"),
-                    }
+                    // DesktopLauncher only handles the leading lobby argument.
+                    args.next();
                 }
                 "--input-script" => result.input_script = Some(value()?.into()),
                 "--hidden" => result.visible = false,

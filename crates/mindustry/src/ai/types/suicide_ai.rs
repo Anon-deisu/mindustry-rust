@@ -178,7 +178,7 @@ impl SuicideAI {
                 );
             }
         }
-        unit.control_weapons(rotate, shoot, definition);
+        unit.control_weapons(rotate, shoot, context.units);
         self.base.face_target(unit, definition, context);
     }
 }

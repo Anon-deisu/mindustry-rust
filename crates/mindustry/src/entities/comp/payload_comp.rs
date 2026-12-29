@@ -308,6 +308,7 @@ impl UnitWorld {
     pub fn destroy_building_unit_payload(
         &mut self,
         world: &mut World,
+        combat: &mut crate::entities::CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
         building: &crate::world::building_ref::BuildingRef,
     ) -> std::io::Result<()> {
@@ -336,41 +337,42 @@ impl UnitWorld {
             return Ok(());
         };
         let reference = payload.unit.unit_ref();
-        let definition = self.unit_type_ref(payload.unit.type_id);
-        match self.dump_unit_payload(world, frame, payload)? {
-            Ok(()) => self
-                .resolve_ref_mut(world, &reference, None)
-                .killed(&definition),
-            Err(mut payload) => {
-                payload.unit.killed(&definition);
-                self.retire_payload(world, Payload::Unit(payload));
-            }
+        if let Err(payload) = self.dump_unit_payload(world, frame, payload)? {
+            self.retire_payload(world, Payload::Unit(payload));
         }
-        Ok(())
+        self.killed_ref(world, combat, frame, &reference, None)
     }
     pub(crate) fn destroy_carried_payloads(
         &mut self,
         world: &mut World,
         combat: &mut crate::entities::CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
-        unit: &mut Unit,
+        reference: &crate::entities::UnitRef,
+        mut detached: Option<&mut Unit>,
     ) -> std::io::Result<()> {
         if frame.state.rules.unit_payloads_explode {
             let mut access = crate::entities::UnitCombatAccess::new(self);
-            for index in 0..unit.payloads.len() {
-                // UnitPayload inherits the empty Payload.destroyed method.
-                if let Payload::Build(payload) = &unit.payloads[index] {
-                    let reference = payload.build.object_ref();
+            // Seq.each rereads size and items after each callback. UnitPayload
+            // inherits the empty Payload.destroyed method.
+            let mut index = 0;
+            while let Some(payload) = access
+                .resolve_ref(world, reference, detached.as_deref())
+                .payloads
+                .get(index)
+            {
+                if let Payload::Build(payload) = payload {
+                    let child = payload.build.object_ref();
                     crate::world::blocks::payloads::payload_lifecycle::destroy_build_payload(
                         world,
                         combat,
                         &mut access,
                         frame,
-                        &reference,
-                        Some(unit),
+                        &child,
+                        detached.as_deref_mut(),
                         None,
                     )?;
                 }
+                index += 1;
             }
         }
         Ok(())
@@ -554,8 +556,8 @@ impl UnitWorld {
                     .clear_removed_entity(payload.unit.id);
             }
         }
-        let receiver = world
-            .build_world(carrier.x, carrier.y)
+        let receiver = carrier
+            .build_on(world)
             .filter(|building| building.team == carrier.team)
             .map(|building| building.object_ref());
         if let Some(receiver) = receiver {
@@ -962,7 +964,8 @@ impl UnitWorld {
         &self,
         world: &World,
         state: &GameState,
-        payload: &mut UnitPayload,
+        payload: &UnitPayload,
+        detached: Option<&Unit>,
     ) -> bool {
         let definition = self.unit_type(payload.unit.type_id);
         if !self.can_create_payload_unit(state, payload.unit.team, payload.unit.type_id) {
@@ -989,7 +992,7 @@ impl UnitWorld {
                 payload.unit.x,
                 payload.unit.y,
                 payload.unit.physic_size() * 1.05,
-                &[&payload.unit],
+                detached.as_slice(),
                 |unit| {
                     unit.is_grounded()
                         && self.unit_type(unit.type_id).allow_leg_step == definition.allow_leg_step
@@ -1000,46 +1003,62 @@ impl UnitWorld {
         }
         true
     }
-    /// The distinct UnitPayload.dump path used by payload blocks. Unlike carrier
-    /// dropping this checks the unit cap and retains the unit's current ID.
+    /// Teams.destroyPayload has already taken the payload out of the building.
     pub fn dump_unit_payload(
         &mut self,
         world: &mut World,
         frame: &mut UnitFrameContext<'_, '_>,
-        mut payload: UnitPayload,
+        payload: UnitPayload,
     ) -> std::io::Result<Result<(), UnitPayload>> {
-        if !self.check_unit_payload_dump(world, frame.state, &mut payload) {
+        if !self.check_unit_payload_dump(world, frame.state, &payload, Some(&payload.unit)) {
             return Ok(Err(payload));
         }
         if frame.services.net.client() {
             self.retire_payload(world, Payload::Unit(payload));
             return Ok(Ok(()));
         }
-        payload
-            .unit
-            .vel
-            .add_xy(world.rng.range(0.5), world.rng.range(0.5));
-        let mut controller = payload.controller_state.take();
-        if let Some(controller) = &mut controller {
-            controller.set_unit(payload.unit.id);
-        }
         let reference = payload.unit.unit_ref();
-        self.add(
-            *payload.unit,
-            controller,
+        self.install_group_unit(*payload.unit, payload.controller_state);
+        self.add_dumped_unit(world, frame, &reference, None)?;
+        Ok(Ok(()))
+    }
+    /// UnitPayload.dump adds the original object, then fires its synchronous
+    /// event and serializes it before returning control to the parent building.
+    pub(crate) fn add_dumped_unit(
+        &mut self,
+        world: &mut World,
+        frame: &mut UnitFrameContext<'_, '_>,
+        reference: &crate::entities::UnitRef,
+        detached: Option<&mut Unit>,
+    ) -> std::io::Result<()> {
+        let (vx, vy) = (world.rng.range(0.5), world.rng.range(0.5));
+        let unit = self.resolve_ref_mut(world, reference, None);
+        unit.vel.add_xy(vx, vy);
+        let id = unit.id;
+        if let Some(controller) = self.controller_ref_mut(world, reference, None) {
+            controller.set_unit(id);
+        }
+        self.add_group_ref(
+            reference,
             &mut crate::entities::unit_creation::UnitCreateContext { world, frame },
         )?;
-        let definition = self.unit_type_ref(self.resolve_ref(world, &reference, None).type_id);
-        self.with_unit_ref_mut(world, &reference, |unit, world| {
-            unit.unloaded(&definition, &mut world.rng);
-        });
+        let unit = crate::entities::unit_ref::resolve_parts_mut(
+            &mut self.units,
+            &mut self.block_units,
+            &mut self.retired_units,
+            &mut world.payloads.states,
+            &mut world.retired_buildings,
+            reference,
+            None,
+        );
+        unit.unloaded(&self.unit_types[&unit.type_id], &mut world.rng);
         frame.fire_event(
             world,
             self,
             &mut crate::game::event_type::UnitUnloadEvent {
                 unit: reference.clone(),
             },
-            None,
+            detached,
             None,
         )?;
         crate::net::call::unit_spawn_parts(
@@ -1047,9 +1066,22 @@ impl UnitWorld {
             world,
             self,
             frame.state.rules.fog,
-            &reference,
+            reference,
             frame.services.registry,
-        )?;
-        Ok(Ok(()))
+        )
+    }
+    /// A client has not added the payload. A listener may also have removed
+    /// the unit or replaced its ID mapping during UnitUnloadEvent.
+    pub(crate) fn release_dumped_payload(&mut self, world: &mut World, payload: Payload) {
+        match payload {
+            Payload::Unit(payload)
+                if payload.unit.added
+                    && self.unit_group.get_by_id(payload.unit.id).as_ref()
+                        == Some(&payload.unit.reference) =>
+            {
+                self.install_group_unit(*payload.unit, payload.controller_state);
+            }
+            other => self.retire_payload(world, other),
+        }
     }
 }

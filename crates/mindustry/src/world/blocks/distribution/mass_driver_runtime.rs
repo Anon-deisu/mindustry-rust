@@ -17,8 +17,8 @@ use crate::{
     },
     core::{World, runtime_context::UnitFrameContext},
     entities::{
-        BulletSpawn, CombatWorld, Unit, UnitCombatAccess, combat_world::CombatEvent,
-        simulation_timers::SimulationTask,
+        BulletSpawn, CombatWorld, Unit, UnitCombatAccess, bullet::BulletData,
+        combat_world::CombatEvent, simulation_timers::SimulationTask,
     },
     world::{Building, BuildingRef, ItemContext, building_ref},
 };
@@ -71,7 +71,7 @@ impl MassDriverFireContext for LiveMassDriverContext<'_, '_, '_, '_> {
         spawn.damage = shot.damage;
         spawn.velocity_scale = shot.velocity_scale;
         spawn.lifetime_scale = shot.lifetime_scale;
-        spawn.driver_data = Some(Rc::new(RefCell::new(shot.data)));
+        spawn.data = Some(BulletData::Driver(Rc::new(RefCell::new(shot.data))));
         self.combat.create(world, spawn, self.access, self.frame)?;
 
         // Bullet.init runs synchronously, so resume through the original building.

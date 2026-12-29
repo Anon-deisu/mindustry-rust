@@ -35,7 +35,7 @@ impl DrawBehavior for DrawFrames {
             0.0,
         );
     }
-    fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
+    fn icons(&self, b: &Block, r: &dyn RegionSource, _: &TextureRegion) -> Vec<TextureRegion> {
         vec![r.region(&format!("{}-frame0", b.name))]
     }
 }

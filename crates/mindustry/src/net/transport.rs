@@ -16,7 +16,7 @@ use super::{Frame, FrameworkMessage, read_frame, write_frame};
 use crate::io::data::{Reads, Writes};
 use crate::net::{
     Host,
-    administration::Ratekeeper,
+    administration::{Administration, Ratekeeper},
     network_io,
     packet::PacketCodec,
     packets::{StreamBegin, StreamChunk},
@@ -469,6 +469,7 @@ impl DiscoveryRequests {
 
 pub struct ArcNetProvider {
     pub platform: Option<Rc<dyn PlatformTransport>>,
+    pub(crate) player_limit_cache: i32,
     server: Option<ServerSockets>,
     client: Option<ClientSockets>,
     pending_client: Option<PendingClient>,
@@ -487,6 +488,7 @@ impl ArcNetProvider {
     pub fn new() -> Self {
         Self {
             platform: None,
+            player_limit_cache: 0,
             server: None,
             client: None,
             pending_client: None,
@@ -865,13 +867,16 @@ impl ArcNetProvider {
                 return Ok(());
             }
         }
-        if let Some(peer) = self.peers.remove(&id) {
+        // Only peers that completed Arc registration have a NetConnection
+        // and therefore a Disconnect listener.
+        if let Some(peer) = self.peers.remove(&id)
+            && peer.registration == Registration::Connected
+        {
             self.events.push(TransportEvent::Disconnected {
                 id,
                 reason,
                 server: true,
             });
-            drop(peer);
         }
         Ok(())
     }
@@ -922,6 +927,9 @@ impl ArcNetProvider {
         self.server = None;
         let peers = std::mem::take(&mut self.peers);
         for (id, peer) in peers {
+            if peer.registration != Registration::Connected {
+                continue;
+            }
             self.events.push(TransportEvent::Disconnected {
                 id,
                 reason: DisconnectReason::Closed,
@@ -936,7 +944,7 @@ impl ArcNetProvider {
         let server = self.close_server();
         client.and(server)
     }
-    pub fn poll(&mut self) -> io::Result<Vec<TransportEvent>> {
+    pub fn poll(&mut self, admins: &Administration) -> io::Result<Vec<TransportEvent>> {
         if let Some(provider) = &self.platform {
             provider.drain_events(&mut self.events);
         }
@@ -963,14 +971,14 @@ impl ArcNetProvider {
             }
         }
         if self.server.is_some() {
-            self.poll_server()?;
+            self.poll_server(admins)?;
         }
         if self.client.is_some() {
             self.poll_client()?;
         }
         Ok(std::mem::take(&mut self.events))
     }
-    fn poll_server(&mut self) -> io::Result<()> {
+    fn poll_server(&mut self, admins: &Administration) -> io::Result<()> {
         let server = self.server.as_ref().unwrap();
         loop {
             match server.listener.accept() {
@@ -1031,9 +1039,26 @@ impl ArcNetProvider {
                                 peer.send_tcp(&Frame::Framework(FrameworkMessage::RegisterUdp {
                                     connection_id: 0,
                                 }))?;
+                                // ArcNetProvider.connected runs as soon as Server adds
+                                // this socket, before creating the game's connection.
+                                // Neither pending TCP sockets nor SNet peers count.
+                                let address = peer.address;
+                                let ip = address.ip().to_string();
+                                if (self.player_limit_cache > 0
+                                    && self.peers.values()
+                                        .filter(|p| p.registration == Registration::Connected)
+                                        .count() > self.player_limit_cache as usize)
+                                    || admins.is_dos_blacklisted(&ip)
+                                {
+                                    crate::arc::util::log::info!(
+                                        "Closing connection {ip} - IP marked as a potential DOS attack."
+                                    );
+                                    self.peers.remove(&connection_id);
+                                    continue;
+                                }
                                 self.events.push(TransportEvent::Connected {
-                                    id: peer.id,
-                                    address: PeerAddress::Socket(peer.address),
+                                    id: connection_id,
+                                    address: PeerAddress::Socket(address),
                                     server: true,
                                 });
                             }

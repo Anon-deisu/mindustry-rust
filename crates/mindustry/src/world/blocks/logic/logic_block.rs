@@ -215,7 +215,7 @@ pub(super) struct PreparedLogicCode {
     team: crate::TeamId,
 }
 pub struct LogicSavedState {
-    pub variables: Vec<(String, crate::logic::value_io::SavedValue)>,
+    pub variables: Vec<(String, crate::io::type_io::Object)>,
     pub waits: Vec<(usize, f32)>,
 }
 impl LogicBuild {
@@ -549,6 +549,7 @@ impl LogicBuild {
         revision: u8,
         definition: &LogicBlock,
         privileged: bool,
+        resolve: &impl Fn(crate::io::type_io::WireObject) -> io::Result<crate::io::type_io::Object>,
     ) -> io::Result<()> {
         use crate::io::type_io;
         if revision >= 1 {
@@ -571,13 +572,12 @@ impl LogicBuild {
         let var_count = type_io::array_length(input.read_i32()?)?;
         let mut variables = Vec::with_capacity(var_count);
         for _ in 0..var_count {
-            variables.push((
-                input.read_utf()?,
-                crate::logic::value_io::SavedValue::read(input)?,
-            ));
+            // TypeIO.readObjectBoxed binds the current content mapper now.
+            // Only entity boxes are held for the deferred code update.
+            variables.push((input.read_utf()?, resolve(type_io::read_object(input)?)?));
         }
         let memory = input.read_i32()?;
-        input.skip_bytes(memory.wrapping_mul(8) as usize)?;
+        input.skip_bytes(memory.wrapping_mul(8).max(0) as usize)?;
         if privileged && revision >= 2 {
             self.ipt = (input.read_i16()? as i32).clamp(1, definition.max_instructions_per_tick);
         }
@@ -687,7 +687,6 @@ impl LogicBuild {
         world: &World,
         rules: &Rules,
         globals: &GlobalVars,
-        content: &impl Fn(crate::ctype::ContentType, i16) -> Option<i16>,
         unit_exists: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> Result<(), AssembleError> {
         let Some(pending) = self.pending_load.take() else {
@@ -709,21 +708,16 @@ impl LogicBuild {
             self.apply_code(prepared);
             return Ok(());
         }
-        for (name, value) in pending.variables {
+        for (name, mut value) in pending.variables {
             if let Some(var) = prepared.assembler.get_var(&name) {
                 let mut var = var.borrow_mut();
                 if !var.constant || name == "@unit" {
-                    value
-                        .resolve(
-                            content,
-                            &|id| {
-                                content(crate::ctype::ContentType::Block, id)
-                                    .map(|id| world.block_ref(id))
-                            },
-                            &|position| world.build_at(position).map(Building::object_ref),
-                            unit_exists,
-                        )
-                        .apply(&mut var);
+                    crate::io::type_io::unbox_entity(
+                        &mut value,
+                        &|position| world.current_build_ref(position),
+                        unit_exists,
+                    );
+                    crate::logic::value_io::ResolvedValue::from_runtime(value).apply(&mut var);
                 }
             }
         }

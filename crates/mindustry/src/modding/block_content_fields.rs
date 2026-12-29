@@ -65,6 +65,20 @@ pub(crate) fn read_fields(
             "update" => Field::Bool(&mut block.update).assign(value, registry)?,
             "hasConsumers" => Field::Bool(&mut block.has_consumers).assign(value, registry)?,
             "size" => assign_declared(Field::I32(&mut block.size), value, registry, &mut warnings)?,
+            "timerDump" => block.timer_dump = declared_int(value, registry)?,
+            "lastConfig" if matches!(value, Jval::Null) => block.last_config = None,
+            "generatedIcons" => {
+                *block.generated_icons.get_mut() = declared_regions(value, registry)?
+                    .map(crate::world::block::GeneratedIcons::Declared);
+            }
+            // Block.load, Floor.load and UnlockableContent.loadIcon replace
+            // these references before drawing; only generatedIcons survives.
+            "fullIcon" | "uiIcon" | "region" | "customShadowRegion" | "teamRegion" => {
+                read_loaded_region(value, registry)?;
+            }
+            "teamRegions" | "variantRegions" | "variantShadowRegions" => {
+                declared_regions(value, registry)?;
+            }
             // Block.forceTeam is a Team object in Java; the native block keeps
             // its canonical TeamId, while ContentParser accepts both names and
             // numeric team ids.
@@ -142,21 +156,43 @@ pub(crate) fn read_fields(
     Ok(warnings)
 }
 
+/// The source TextureRegion reader does not inspect the JSON value when
+/// Core.atlas is absent (a dedicated server).
+pub(super) fn read_loaded_region(value: &Jval, registry: &ContentRegistry) -> Result<(), String> {
+    if !registry.mod_headless {
+        string(value)?;
+    }
+    Ok(())
+}
+
+fn declared_regions(
+    value: &Jval,
+    registry: &ContentRegistry,
+) -> Result<Option<Vec<String>>, String> {
+    match value {
+        Jval::Null => Ok(None),
+        Jval::Array(_) if registry.mod_headless => Ok(None),
+        Jval::Array(values) => values.iter().map(string).collect::<Result<_, _>>().map(Some),
+        _ => Err("Expected a TextureRegion[]".into()),
+    }
+}
+
 pub(super) fn read_campaign_field(
     world: &mut World,
     reference: &ContentRef,
     name: &str,
-    _: &Jval,
-    _: &ContentRegistry,
+    value: &Jval,
+    registry: &ContentRegistry,
     _: &mut Vec<String>,
 ) -> Result<bool, String> {
     let definition = world.logistics.definitions[&reference.object_id()].borrow();
     match (&*definition, name) {
         (LogisticsBlock::LaunchPad(_), "lightRegion" | "podRegion" | "previewRegion")
         | (LogisticsBlock::LandingPad(_), "podRegion")
-        | (LogisticsBlock::Accelerator(_), "arrowRegion" | "selectArrowRegion") => Err(format!(
-            "Campaign texture region '{name}' is assigned by Block.load"
-        )),
+        | (LogisticsBlock::Accelerator(_), "arrowRegion" | "selectArrowRegion") => {
+            read_loaded_region(value, registry)?;
+            Ok(true)
+        }
         _ => Ok(false),
     }
 }

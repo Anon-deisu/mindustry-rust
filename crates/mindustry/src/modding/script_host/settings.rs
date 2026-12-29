@@ -1,13 +1,16 @@
 // Source: core/src/mindustry/ui/dialogs/SettingsMenuDialog.java
 // Source: Arc/arc-core/src/arc/Settings.java
+// Source: annotations/src/main/java/mindustry/annotations/impl/AssetsProcess.java
 use super::{
     GameHost, HostError, HostEventHub, HostRuntime, HostValue, ScriptUiRequest, SettingValue, call_global,
     callback_arg, into_js, number_arg, string_arg, with_runtime,
 };
 use crate::{
+    arc::graphics::Color,
     modding::scripts::Scripts,
     ui::dialogs::settings_menu_dialog::{
-        Setting, SettingKind, SettingsMenuDialog, SettingsTable, ValueFormat, slider_derived, slider_value,
+        CategoryIcon, Setting, SettingKind, SettingsCategory, SettingsMenuDialog, SettingsTable,
+        ValueFormat, slider_derived, slider_value,
     },
 };
 use boa_engine::{JsResult, JsValue};
@@ -21,6 +24,20 @@ pub(super) struct MenuMetadata {
 }
 
 impl HostEventHub {
+    pub(crate) fn set_icon_source(&self, assets: &std::path::Path) {
+        self.icon_source.get_or_init(|| assets.join("icons/icons.properties"));
+    }
+
+    pub(super) fn texture_icon_codes(&self) -> Result<HostValue, HostError> {
+        use HostValue::{Array, String as Text};
+        let path = self.icon_source.get().ok_or_else(|| HostError::new("Script assets are not loaded"))?;
+        let source = std::fs::read_to_string(path).map_err(|error| HostError::new(error.to_string()))?;
+        let icons = crate::ui::fonts::ContentIcons::load_headless(&source).map_err(HostError::new)?;
+        Ok(Array(icons.entries().values().map(|icon| {
+            Array(vec![Text(icon.region_name.clone()), Text(icon.character.to_string())])
+        }).collect()))
+    }
+
     pub fn set_settings_menu(&self, menu: &SettingsMenuDialog) {
         self.settings_menu.get_or_init(|| MenuMetadata {
             tables: [
@@ -36,11 +53,7 @@ impl HostEventHub {
 }
 
 pub enum MenuRequest {
-    Category {
-        name: String,
-        icon: Option<String>,
-        rows: Vec<Setting>,
-    },
+    Categories(Vec<SettingsCategory>),
     Rebuild(i32, Vec<Setting>),
     Show,
     Hide,
@@ -49,14 +62,19 @@ pub enum MenuRequest {
 impl MenuRequest {
     pub fn apply(self, dialog: &mut SettingsMenuDialog) {
         match self {
-            Self::Category { name, icon, rows } => {
-                dialog.add_category(name, icon, move |table| table.settings.clone_from(&rows));
-            }
+            Self::Categories(categories) => dialog.set_script_categories(categories),
             Self::Rebuild(id, rows) => dialog.rebuild_table(id, rows),
             Self::Show => dialog.show(),
             Self::Hide => dialog.shown = false,
         }
     }
+}
+
+pub(super) fn icon_codes() -> HostValue {
+    use HostValue::{Array, String as Text};
+    Array(crate::ui::fonts::ICON_CODES.iter().map(|(name, code)| {
+        Array(vec![Text((*name).to_owned()), Text(code.to_string())])
+    }).collect())
 }
 
 impl GameHost<'_> {
@@ -220,6 +238,38 @@ impl GameHost<'_> {
         Ok(setting)
     }
 
+    fn settings_category(&self, entry: &HostValue) -> Result<SettingsCategory, HostError> {
+        use HostValue::{Array, Bool, Null, Number, String as Text};
+        let Array(fields) = entry else {
+            return Err(HostError::new("Expected a SettingsCategory"));
+        };
+        let [Number(id), Text(name), drawable, Array(rows)] = fields.as_slice() else {
+            return Err(HostError::new("Expected settings category table, name, icon and rows"));
+        };
+        let icon = match drawable {
+            Null => None,
+            Array(fields) => {
+                let [Text(name), Bool(glyph), tint] = fields.as_slice() else {
+                    return Err(HostError::new("Expected a category drawable"));
+                };
+                let tint = match tint {
+                    Null => Color::WHITE,
+                    value => super::renderer::color(value)?,
+                };
+                Some(CategoryIcon { name: name.clone(), glyph: *glyph, tint })
+            }
+            _ => return Err(HostError::new("Expected a category drawable")),
+        };
+        let rows: Vec<_> = rows.iter().map(|row| self.setting_row(row)).collect::<Result<_, _>>()?;
+        Ok(SettingsCategory {
+            name: name.clone(),
+            icon,
+            table: SettingsTable { settings: rows.clone() },
+            builder: Rc::new(RefCell::new(move |table: &mut SettingsTable| table.settings.clone_from(&rows))),
+            script_table: Some(*id as i32),
+        })
+    }
+
     pub(super) fn settings_menu_method(
         &mut self,
         name: &str,
@@ -288,18 +338,13 @@ impl GameHost<'_> {
                 self.settings.put(key, SettingValue::Int(value));
                 return Ok(HostValue::Number(value as f64));
             }
-            "__addCategory" => {
-                let Some(HostValue::Array(rows)) = args.get(2) else {
-                    return Err(HostError::new("Expected a category settings table"));
+            "__categories" => {
+                let Some(HostValue::Array(entries)) = args.first() else {
+                    return Err(HostError::new("Expected a sequence of settings categories"));
                 };
-                MenuRequest::Category {
-                    name: string_arg(args, 0)?.to_owned(),
-                    icon: match args.get(1) {
-                        Some(HostValue::Null) => None,
-                        _ => Some(string_arg(args, 1)?.to_owned()),
-                    },
-                    rows: rows.iter().map(|row| self.setting_row(row)).collect::<Result<_, _>>()?,
-                }
+                MenuRequest::Categories(
+                    entries.iter().map(|entry| self.settings_category(entry)).collect::<Result<_, _>>()?,
+                )
             }
             "__rebuild" => {
                 let Some(HostValue::Array(rows)) = args.get(1) else {

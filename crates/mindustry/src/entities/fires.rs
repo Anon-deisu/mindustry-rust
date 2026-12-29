@@ -4,15 +4,14 @@ use super::{
     all_group::AllEntity,
     comp::fire_comp::Fire,
     draw_group::DrawEntity,
-    entity_group,
     entity_pool::{EntityHandle, EntityPoolTask},
     sync_group::SyncEntity,
 };
 use crate::{
-    EntityId, TilePosition,
+    EntityId,
     core::World,
     game::GameState,
-    world::meta::{Attribute, env},
+    world::{TileRef, meta::{Attribute, env}},
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -78,10 +77,12 @@ impl Fires {
     }
     /// Each map key here is an allocation identity, not a network ID. Moving
     /// bodies between these stores never clones a generated entity.
-    pub fn store_unadded(&mut self, fire: Fire) {
+    pub fn store_unadded(&mut self, fire: Fire) -> EntityHandle {
+        let reference = fire.identity.clone();
         if let Some(previous) = self.by_id.insert(fire.id, fire) {
             self.retained.insert(previous.identity.clone(), previous);
         }
+        reference
     }
     pub fn collect_unreferenced(&mut self) {
         // One reference belongs to the HashMap key and one to the Fire body.
@@ -170,16 +171,16 @@ impl Fires {
         }
         Ok(())
     }
-    pub fn get(world: &World, position: TilePosition) -> Option<&Fire> {
-        let tile = world.tile_at(position)?;
-        Some(
-            world
-                .fires
-                .resolve(&world.tiles.get_fire(tile.array(world.width()))?),
-        )
+    pub fn get<'a>(world: &'a World, reference: &TileRef) -> Option<&'a Fire> {
+        let index = world.resolve_tile(reference).array(world.width());
+        Some(world.fires.resolve(&world.tiles.get_fire(index)?))
     }
     pub fn get_xy(world: &World, x: i32, y: i32) -> Option<&Fire> {
-        Self::get(world, world.tile(x, y)?.pos())
+        if !world.tiles.in_bounds(x, y) {
+            return None;
+        }
+        let index = world.pack_array(x, y) as usize;
+        Some(world.fires.resolve(&world.tiles.get_fire(index)?))
     }
     pub fn has(world: &World, x: i32, y: i32) -> bool {
         Self::get_xy(world, x, y).is_some_and(|fire| {
@@ -190,7 +191,7 @@ impl Fires {
     }
     pub fn extinguish(
         world: &mut World,
-        position: Option<TilePosition>,
+        tile: Option<&TileRef>,
         intensity: f32,
         delta: f32,
         units: &mut super::UnitCombatAccess<'_>,
@@ -198,8 +199,8 @@ impl Fires {
         detached: Option<&mut super::Unit>,
         detached_building: Option<&mut crate::world::Building>,
     ) -> std::io::Result<()> {
-        let Some(reference) = position
-            .and_then(|position| Self::get(world, position))
+        let Some(reference) = tile
+            .and_then(|tile| Self::get(world, tile))
             .map(|fire| fire.identity.clone())
         else {
             return Ok(());
@@ -228,10 +229,7 @@ impl Fires {
         }
         Ok(())
     }
-    pub fn register(world: &mut World, id: EntityId) {
-        let reference = world.fires.by_id[&id].identity.clone();
-        Self::register_ref(world, &reference);
-    }
+
     pub fn register_ref(world: &mut World, reference: &EntityHandle) {
         if let Some(tile_ref) = &world.fires.resolve(reference).tile {
             let tile = world.resolve_tile(tile_ref);
@@ -239,18 +237,15 @@ impl Fires {
             world.tiles.set_fire(index, Some(reference.clone()));
         }
     }
-    pub fn add(world: &mut World, mut fire: Fire) {
-        entity_group::check_next_id(fire.id);
-        fire.identity.set_id(fire.id);
-        let id = fire.id;
-        world.fires.store_unadded(fire);
-        Self::add_existing(world, id);
-        Self::register(world, id);
+    pub fn add(world: &mut World, fire: Fire) {
+        let reference = world.fires.store_unadded(fire);
+        Self::add_existing_ref(world, &reference);
+        Self::register_ref(world, &reference);
     }
     /// Generated Fire.add for a sync object already installed in the canonical
     /// store. EntityMapping's network path does not advance the local ID sequence.
-    pub fn add_existing(world: &mut World, id: EntityId) {
-        let fire = world.fires.by_id.get_mut(&id).unwrap();
+    pub fn add_existing_ref(world: &mut World, reference: &EntityHandle) {
+        let fire = world.fires.resolve_mut(reference);
         if fire.added {
             return;
         }
@@ -272,14 +267,7 @@ impl Fires {
             world.tiles.set_fire(index, None);
         }
     }
-    pub fn remove(
-        world: &mut World,
-        id: EntityId,
-        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    ) {
-        let identity = world.fires.by_id[&id].identity.clone();
-        Self::remove_ref(world, &identity, frame);
-    }
+
     pub fn remove_ref(
         world: &mut World,
         identity: &EntityHandle,
@@ -335,16 +323,6 @@ impl Fires {
         world.fires.retired.insert(fire.identity.clone(), fire);
     }
     /// Called by the shared Groups.all dispatcher at this entity's insertion position.
-    pub fn update_one(
-        world: &mut World,
-        units: &mut UnitWorld,
-        combat: &mut CombatWorld,
-        id: EntityId,
-        context: FireContext,
-        frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
-    ) -> std::io::Result<()> {
-        Fire::update(world, units, combat, id, context, frame)
-    }
     pub fn update_ref(
         world: &mut World,
         units: &mut UnitWorld,

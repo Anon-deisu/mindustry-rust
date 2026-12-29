@@ -1,14 +1,16 @@
 // Source: core/src/mindustry/game/Schematic.java
 use crate::{
+    arc::structs::ObjectMap,
     ctype::ContentRef,
     io::type_io::Object,
     type_::ItemSeq,
     world::{Block, BlockStore},
 };
 use std::{
-    collections::HashMap,
+    cell::{Ref, RefCell, RefMut},
     io,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 #[derive(Clone, Debug)]
@@ -16,11 +18,23 @@ pub struct Stile {
     pub block: ContentRef,
     pub x: i16,
     pub y: i16,
-    pub config: Object,
+    pub config: Option<Rc<Object>>,
     pub rotation: i8,
 }
 impl Stile {
     pub fn new(block: ContentRef, x: i32, y: i32, config: Object, rotation: i8) -> Self {
+        Self::with_config(block, x, y, Self::config_ref(config), rotation)
+    }
+    pub(super) fn config_ref(value: Object) -> Option<Rc<Object>> {
+        (!matches!(value, Object::Null)).then(|| Rc::new(value))
+    }
+    pub(super) fn with_config(
+        block: ContentRef,
+        x: i32,
+        y: i32,
+        config: Option<Rc<Object>>,
+        rotation: i8,
+    ) -> Self {
         Self {
             block,
             x: x as i16,
@@ -28,6 +42,9 @@ impl Stile {
             config,
             rotation,
         }
+    }
+    pub(super) fn config_value(&self) -> &Object {
+        self.config.as_deref().unwrap_or(&Object::Null)
     }
     pub fn set(&mut self, other: &Self) -> &mut Self {
         *self = other.clone();
@@ -41,24 +58,37 @@ impl Stile {
 #[derive(Clone, Debug)]
 pub struct Schematic {
     pub tiles: Vec<Stile>,
-    pub labels: Vec<String>,
-    pub tags: HashMap<String, String>,
+    // Schematics.overwrite assigns the target's label Seq to the new schematic.
+    pub(super) labels: Rc<RefCell<Vec<String>>>,
+    // Arc StringMap is an ObjectMap; its traversal order is written into .msch.
+    pub tags: ObjectMap<String, String>,
     pub width: i32,
     pub height: i32,
     pub file: Option<PathBuf>,
     pub mod_name: Option<String>,
 }
 impl Schematic {
-    pub fn new(tiles: Vec<Stile>, tags: HashMap<String, String>, width: i32, height: i32) -> Self {
+    pub fn new(
+        tiles: Vec<Stile>,
+        tags: ObjectMap<String, String>,
+        width: i32,
+        height: i32,
+    ) -> Self {
         Self {
             tiles,
-            labels: Vec::new(),
+            labels: Rc::default(),
             tags,
             width,
             height,
             file: None,
             mod_name: None,
         }
+    }
+    pub fn labels(&self) -> Ref<'_, [String]> {
+        Ref::map(self.labels.borrow(), Vec::as_slice)
+    }
+    pub fn labels_mut(&self) -> RefMut<'_, Vec<String>> {
+        self.labels.borrow_mut()
     }
     /// `production` returns PowerGenerator.getDisplayedPowerProduction, or 0 for other blocks.
     pub fn power_production(&self, mut production: impl FnMut(&ContentRef) -> f32) -> f32 {
@@ -102,18 +132,18 @@ impl Schematic {
     }
     pub fn name(&self) -> &str {
         self.tags
-            .get("name")
+            .get(&"name".into())
             .map(String::as_str)
             .unwrap_or("unknown")
     }
     pub fn description(&self) -> &str {
         self.tags
-            .get("description")
+            .get(&"description".into())
             .map(String::as_str)
             .unwrap_or("")
     }
     pub fn steam_id(&self) -> Option<&str> {
-        self.tags.get("steamid").map(String::as_str)
+        self.tags.get(&"steamid".into()).map(String::as_str)
     }
     pub fn add_steam_id(
         &mut self,
@@ -127,7 +157,7 @@ impl Schematic {
         &mut self,
         save: impl FnOnce(&mut Self) -> io::Result<()>,
     ) -> io::Result<()> {
-        self.tags.remove("steamid");
+        self.tags.remove(&"steamid".into());
         save(self)
     }
     pub fn steam_title(&self) -> &str {

@@ -23,6 +23,7 @@ use crate::{
         element::{Bounds, TextMetrics, WHITE},
         fonts::icon_code,
         menu_builder::MenuAssetSource,
+        menus::{MenuCommand, Menus},
     },
 };
 use serde::{Deserialize, Serialize};
@@ -162,10 +163,15 @@ struct CommunityGroup {
     hosts: Vec<Host>,
 }
 const FAVORITE_COUNT_OFFSET: i32 = 9_999_999;
-enum Popup {
-    Address { index: Option<usize>, value: String },
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JoinConfirmation {
     Delete(usize),
-    Disclaimer { address: SavedServer, version: i32 },
+    AcceptDisclaimer { address: SavedServer, version: i32 },
+    DeclineDisclaimer,
+}
+struct AddressDialog {
+    index: Option<usize>,
+    value: String,
 }
 enum RowKind {
     Section(usize),
@@ -210,10 +216,10 @@ pub struct JoinDialog {
     search_query: String,
     time: f32,
     refresh_on_resize: bool,
-    scroll: SettingsScroll,
+    pub(super) scroll: SettingsScroll,
     fields: DialogFields<3>,
     tooltips: DialogTooltips,
-    popup: Option<Popup>,
+    address_dialog: Option<AddressDialog>,
     address_draft: String,
     reconnect_generation: u64,
     reconnect_timer: Option<TimerTask>,
@@ -252,7 +258,7 @@ impl Default for JoinDialog {
             scroll: SettingsScroll::default(),
             fields: DialogFields::new([40, 0, 100]),
             tooltips: DialogTooltips::default(),
-            popup: None,
+            address_dialog: None,
             address_draft: String::new(),
             reconnect_generation: 0,
             reconnect_timer: None,
@@ -261,7 +267,7 @@ impl Default for JoinDialog {
 }
 impl JoinDialog {
     pub(crate) fn address_dialog_shown(&self) -> bool {
-        matches!(self.popup, Some(Popup::Address { .. }))
+        self.address_dialog.is_some()
     }
 
     pub fn parse_server_string(text: &str) -> Result<Vec<ServerGroup>, Box<dyn std::error::Error>> {
@@ -319,7 +325,6 @@ impl JoinDialog {
         self.name = settings.get_string_or("name", "").into();
         self.color = Color::rgba8888(settings.get_int_or("color-0", -1) as u32);
         self.version = version.clone();
-        self.steam = version.is_steam;
         self.address_draft = settings.get_string_or("ip", "").into();
         self.sort_ping = settings.get_bool_or("sort-servers-ping", true);
         self.community_enabled = settings.get_bool_or("communityservers", true);
@@ -566,7 +571,7 @@ impl JoinDialog {
         self.cancel_reconnect_timer();
         self.connecting = false;
         self.shown = false;
-        self.popup = None;
+        self.address_dialog = None;
     }
     pub fn connection_failed(&mut self, message: String) {
         self.cancel_reconnect_timer();
@@ -630,6 +635,21 @@ impl JoinDialog {
             8.0 * self.frame.scale,
             60.0 * self.frame.scale,
             64.0 * self.frame.scale,
+        )
+    }
+    fn footer(&self, index: usize) -> Bounds {
+        let s = self.frame.scale;
+        let (width, height, padding) = if self.address_dialog.is_some() {
+            (140.0, 60.0, 4.0)
+        } else {
+            (if self.mobile { 190.0 } else { 210.0 }, 64.0, 3.0)
+        };
+        let cell = ((width + padding * 2.0) * s).min(self.frame.width / 2.0);
+        Bounds::new(
+            self.frame.width / 2.0 + (index as f32 - 1.0) * cell + padding * s,
+            (5.0 + padding) * s,
+            cell - padding * 2.0 * s,
+            height * s,
         )
     }
     fn address_field(&self) -> Bounds {
@@ -766,29 +786,19 @@ impl JoinDialog {
         (rows, height)
     }
     fn buttons(&self) -> Vec<(usize, Bounds, bool)> {
-        if let Some(popup) = &self.popup {
-            return match popup {
-                Popup::Address { value, .. } => vec![
-                    (20, self.frame.footer(0, 2), true),
-                    (
-                        21,
-                        self.frame.footer(1, 2),
-                        !value.is_empty() && !self.network_active,
-                    ),
-                    (22, self.address_field(), true),
-                ],
-                Popup::Delete(_) | Popup::Disclaimer { .. } => vec![
-                    (20, self.frame.footer(0, 2), true),
-                    (21, self.frame.footer(1, 2), true),
-                ],
-            };
+        if let Some(dialog) = &self.address_dialog {
+            return vec![
+                (20, self.footer(0), true),
+                (21, self.footer(1), !dialog.value.is_empty() && !self.network_active),
+                (22, self.address_field(), true),
+            ];
         }
         if self.connecting {
-            return vec![(5, self.frame.footer(0, 1), true)];
+            return Vec::new();
         }
         let mut buttons = vec![
-            (0, self.frame.footer(0, 2), true),
-            (3, self.frame.footer(1, 2), !self.network_active),
+            (0, self.footer(0), true),
+            (3, self.footer(1), true),
             (1, self.name_field(), true),
             (2, self.color_button(), true),
         ];
@@ -962,6 +972,7 @@ impl JoinDialog {
         host: Host,
         settings: &Settings,
         bundle: &Bundle,
+        menus: &mut Menus,
     ) -> Vec<JoinCommand> {
         let address = SavedServer {
             ip: host.address.clone(),
@@ -974,7 +985,14 @@ impl JoinDialog {
             JoinHost::Community(group, index) => {
                 self.groups[group].hosts[index] = host;
                 if !settings.get_bool_or("server-disclaimer", false) {
-                    self.popup = Some(Popup::Disclaimer { address, version });
+                    menus.custom_confirm_with_denied(
+                        "@warning".into(),
+                        "@servers.disclaimer".into(),
+                        "@ok",
+                        "@back",
+                        MenuCommand::Join(JoinConfirmation::AcceptDisclaimer { address, version }),
+                        Some(MenuCommand::Join(JoinConfirmation::DeclineDisclaimer)),
+                    );
                     return Vec::new();
                 }
             }
@@ -984,46 +1002,38 @@ impl JoinDialog {
     pub fn connect_to(&mut self, ip: String, port: i32, bundle: &Bundle) -> Vec<JoinCommand> {
         self.connect(SavedServer { ip, port }, None, bundle)
     }
-    fn accept_popup(&mut self, bundle: &Bundle) -> Vec<JoinCommand> {
-        let popup = self.popup.take().unwrap();
-        match popup {
-            Popup::Address { index, value } => {
-                let server = RemoteServer::new(SavedServer::parse(&value));
-                match index {
-                    Some(index) => self.remote[index] = server,
-                    None => self.remote.push(server),
-                }
-            }
-            Popup::Delete(index) => {
+    pub fn confirm(&mut self, confirmation: JoinConfirmation, bundle: &Bundle) -> Vec<JoinCommand> {
+        match confirmation {
+            JoinConfirmation::Delete(index) => {
                 self.remote.remove(index);
+                self.save_remote(false)
             }
-            Popup::Disclaimer { address, version } => {
+            JoinConfirmation::AcceptDisclaimer { address, version } => {
                 let mut commands = vec![JoinCommand::Setting {
                     key: "server-disclaimer".into(),
                     value: true,
                 }];
                 commands.extend(self.connect(address, Some(version), bundle));
-                return commands;
+                commands
             }
+            JoinConfirmation::DeclineDisclaimer => vec![JoinCommand::Setting {
+                key: "server-disclaimer".into(),
+                value: false,
+            }],
         }
-        self.save_remote(false)
     }
-    fn activate(&mut self, id: usize, bundle: &Bundle) -> Vec<JoinCommand> {
+    fn activate(&mut self, id: usize, bundle: &Bundle, menus: &mut Menus) -> Vec<JoinCommand> {
         match id {
             0 => self.shown = false,
             1 | 15 => {}
             2 => return vec![JoinCommand::ChooseColor],
             3 => {
-                self.popup = Some(Popup::Address {
+                self.address_dialog = Some(AddressDialog {
                     index: None,
                     value: self.address_draft.clone(),
                 })
             }
             4 => return self.refresh_local(),
-            5 => {
-                self.cancel_reconnect_timer();
-                return vec![JoinCommand::CancelConnect];
-            }
             6 => return vec![JoinCommand::Info("@join.info".into())],
             10..=12 => {
                 let section = id - 10;
@@ -1048,15 +1058,16 @@ impl JoinDialog {
                 return vec![self.refresh_community()];
             }
             16 => return vec![self.refresh_community()],
-            20 => {
-                if matches!(self.popup.take(), Some(Popup::Disclaimer { .. })) {
-                    return vec![JoinCommand::Setting {
-                        key: "server-disclaimer".into(),
-                        value: false,
-                    }];
+            20 => self.address_dialog = None,
+            21 => {
+                let dialog = self.address_dialog.take().unwrap();
+                let server = RemoteServer::new(SavedServer::parse(&dialog.value));
+                match dialog.index {
+                    Some(index) => self.remote[index] = server,
+                    None => self.remote.push(server),
                 }
+                return self.save_remote(false);
             }
-            21 => return self.accept_popup(bundle),
             22 => {}
             1000..=99_999 => {
                 let index = (id - 1000) / 8;
@@ -1082,12 +1093,16 @@ impl JoinDialog {
                     }
                     3 => return vec![self.remote[index].ping(self.remote_generation, index)],
                     4 => {
-                        self.popup = Some(Popup::Address {
+                        self.address_dialog = Some(AddressDialog {
                             index: Some(index),
                             value: self.remote[index].address.display_ip(),
                         })
                     }
-                    5 => self.popup = Some(Popup::Delete(index)),
+                    5 => menus.confirm(
+                        "@confirm",
+                        "@server.delete",
+                        MenuCommand::Join(JoinConfirmation::Delete(index)),
+                    ),
                     _ => unreachable!(),
                 }
             }
@@ -1139,9 +1154,8 @@ impl JoinDialog {
         if !self.shown || self.connecting {
             return &[];
         }
-        match self.popup {
-            Some(Popup::Address { .. }) => &[2],
-            Some(_) => &[],
+        match self.address_dialog {
+            Some(_) => &[2],
             None if self.community_enabled => &[0, 1],
             None => &[0],
         }
@@ -1153,7 +1167,7 @@ impl JoinDialog {
         self.fields.cancel_native_repeat(field_id);
     }
     pub fn tooltip_targets(&mut self, bundle: &Bundle) -> Vec<TooltipTarget> {
-        if !self.community_enabled || self.popup.is_some() || self.connecting {
+        if !self.community_enabled || self.address_dialog.is_some() || self.connecting {
             return Vec::new();
         }
         let mut targets = Vec::new();
@@ -1177,10 +1191,10 @@ impl JoinDialog {
     }
     fn prepare_fields(&mut self, metrics: &impl TextMetrics) {
         let s = self.frame.scale;
-        if let Some(Popup::Address { value, .. }) = &self.popup {
+        if let Some(dialog) = &self.address_dialog {
             let bounds = self.address_field();
-            self.fields.prepare(2, value, bounds, s, self.mobile, metrics);
-        } else if self.popup.is_none() && !self.connecting {
+            self.fields.prepare(2, &dialog.value, bounds, s, self.mobile, metrics);
+        } else {
             let name = self.name_field();
             self.fields.prepare(0, &self.name, name, s, self.mobile, metrics);
             if self.community_enabled {
@@ -1196,6 +1210,7 @@ impl JoinDialog {
         event: UiInput,
         bundle: &Bundle,
         metrics: &impl TextMetrics,
+        menus: &mut Menus,
     ) -> std::io::Result<Vec<UiAction>> {
         self.prepare_fields(metrics);
         let target = if matches!(event, UiInput::PointerDown | UiInput::PointerUp) {
@@ -1222,9 +1237,7 @@ impl JoinDialog {
                     self.update_search();
                 }
                 2 => {
-                    let Some(Popup::Address { value, .. }) = &mut self.popup else {
-                        unreachable!();
-                    };
+                    let value = &mut self.address_dialog.as_mut().unwrap().value;
                     *value = text;
                     self.address_draft.clone_from(value);
                     actions.push(UiAction::JoinCommand(JoinCommand::AddressDraft(value.clone())));
@@ -1235,11 +1248,11 @@ impl JoinDialog {
         if response.enter == Some(1) {
             actions.push(UiAction::JoinCommand(self.refresh_community()));
         }
-        actions.extend(self.input(event, bundle).into_iter().map(UiAction::JoinCommand));
+        actions.extend(self.input(event, bundle, menus).into_iter().map(UiAction::JoinCommand));
         Ok(actions)
     }
-    pub fn input(&mut self, event: UiInput, bundle: &Bundle) -> Vec<JoinCommand> {
-        let active = self.popup.is_none() && !self.connecting;
+    pub fn input(&mut self, event: UiInput, bundle: &Bundle, menus: &mut Menus) -> Vec<JoinCommand> {
+        let active = self.address_dialog.is_none() && !self.connecting;
         match event {
             UiInput::PointerMoved { x, y } => {
                 let previous = self.frame.pointer;
@@ -1270,7 +1283,7 @@ impl JoinDialog {
                     .hits(self.buttons())
                     .filter(|id| Some(*id) == pressed)
                 {
-                    return self.activate(id, bundle);
+                    return self.activate(id, bundle, menus);
                 }
             }
             UiInput::KeyEscape => {
@@ -1278,14 +1291,11 @@ impl JoinDialog {
                     self.cancel_reconnect_timer();
                     return vec![JoinCommand::CancelConnect];
                 }
-                if self.popup.take().is_none() {
+                if self.address_dialog.take().is_none() {
                     self.shown = false;
                 }
             }
-            UiInput::KeyF5 if self.popup.is_none() && !self.connecting => return self.refresh(),
-            UiInput::KeyEnter if matches!(self.popup, Some(Popup::Delete(_))) => {
-                return self.accept_popup(bundle);
-            }
+            UiInput::KeyF5 if active => return self.refresh(),
             UiInput::Scroll { amount } if active => {
                 let pane = self.scroll_pane();
                 let height = self.rows().1;
@@ -1480,106 +1490,35 @@ impl JoinDialog {
         assets: &impl MenuAssetSource,
     ) {
         self.prepare_fields(metrics);
-        let title = match &self.popup {
-            Some(Popup::Address { index: Some(_), .. }) => "@server.edit",
-            Some(Popup::Address { index: None, .. }) => "@server.add",
-            Some(Popup::Disclaimer { .. }) => "@warning",
-            Some(Popup::Delete(_)) => "@confirm",
-            _ => "@joingame",
-        };
-        self.frame.background(list, bundle, styles, title);
         let s = self.frame.scale;
-        if let Some(popup) = &self.popup {
-            match popup {
-                Popup::Address { value, .. } => {
-                    let field = self.address_field();
-                    list.color = WHITE;
-                    list.text(
-                        bundle.resolve("@joingame.ip"),
-                        [field.x - 5.0 * s, field.y + field.height / 2.0],
-                        s,
-                        0.0,
-                        align::RIGHT,
-                        FontKind::Default,
-                    );
-                    self.fields.draw(2, list, styles, metrics, assets);
-                    self.frame.button(
-                        list,
-                        bundle,
-                        styles,
-                        20,
-                        self.frame.footer(0, 2),
-                        "@cancel",
-                        true,
-                    );
-                    self.frame.button(
-                        list,
-                        bundle,
-                        styles,
-                        21,
-                        self.frame.footer(1, 2),
-                        "@ok",
-                        !value.is_empty() && !self.network_active,
-                    );
-                }
-                Popup::Delete(_) | Popup::Disclaimer { .. } => {
-                    let disclaimer = matches!(popup, Popup::Disclaimer { .. });
-                    self.frame.message(
-                        list,
-                        bundle.resolve(if disclaimer {
-                            "@servers.disclaimer"
-                        } else {
-                            "@server.delete"
-                        }),
-                        self.frame
-                            .center(if self.mobile { 400.0 } else { 500.0 }, 180.0),
-                    );
-                    self.frame.button(
-                        list,
-                        bundle,
-                        styles,
-                        20,
-                        self.frame.footer(0, 2),
-                        if disclaimer { "@back" } else { "@cancel" },
-                        true,
-                    );
-                    self.frame.button(
-                        list,
-                        bundle,
-                        styles,
-                        21,
-                        self.frame.footer(1, 2),
-                        "@ok",
-                        true,
-                    );
-                }
-            }
-            list.reset();
-            return;
-        }
-        if self.connecting {
-            self.frame.label(
-                list,
-                bundle,
-                if self.reconnecting() {
-                    "@reconnecting"
-                } else {
-                    "@connecting"
-                },
-                self.frame.center(400.0, 100.0),
+        if let Some(dialog) = &self.address_dialog {
+            let title = if dialog.index.is_some() { "@server.edit" } else { "@server.add" };
+            self.frame.background(list, bundle, styles, title);
+            let field = self.address_field();
+            list.color = WHITE;
+            list.text(
+                bundle.resolve("@joingame.ip"),
+                [field.x - 5.0 * s, field.y + field.height / 2.0],
+                s,
+                0.0,
+                align::RIGHT,
+                FontKind::Default,
             );
+            self.fields.draw(2, list, styles, metrics, assets);
+            self.frame.button(list, bundle, styles, 20, self.footer(0), "@cancel", true);
             self.frame.button(
                 list,
                 bundle,
                 styles,
-                5,
-                self.frame.footer(0, 1),
-                "@cancel",
-                true,
+                21,
+                self.footer(1),
+                "@ok",
+                !dialog.value.is_empty() && !self.network_active,
             );
             list.reset();
             return;
         }
+        self.frame.background(list, bundle, styles, "@joingame");
         let name = self.name_field();
         list.color = WHITE;
         list.text(
@@ -1842,15 +1781,16 @@ impl JoinDialog {
         }
         list.pop_clip();
         self.scroll.draw(list, styles, self.scroll_pane(), content_height, s);
-        for (index, id, text) in [(0, 0, "@back"), (1, 3, "@server.add")] {
-            self.frame.button(
+        for (index, id, text, icon) in [(0, 0, "@back", "left"), (1, 3, "@server.add", "add")] {
+            self.frame.text_button(
                 list,
                 bundle,
                 styles,
                 id,
-                self.frame.footer(index, 2),
+                self.footer(index),
                 text,
-                id != 3 || !self.network_active,
+                Some(icon),
+                true,
             );
         }
         if !self.steam && !self.mobile {

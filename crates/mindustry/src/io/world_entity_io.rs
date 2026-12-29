@@ -212,7 +212,6 @@ pub(super) fn read_world_entities<R: Read>(
             &mut logic.units,
             &logic.state.rules,
             read_buildings,
-            &|kind, id| header.map_id(registry, kind, id),
         );
         logic.world.processors = processors;
         result?;

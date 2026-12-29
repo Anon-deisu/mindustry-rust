@@ -55,7 +55,7 @@ impl DrawBehavior for DrawBlurSpin {
             c.total_progress * self.rotate_speed,
         );
     }
-    fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
+    fn icons(&self, b: &Block, r: &dyn RegionSource, _: &TextureRegion) -> Vec<TextureRegion> {
         vec![r.region(&format!("{}{}", b.name, self.suffix))]
     }
 }

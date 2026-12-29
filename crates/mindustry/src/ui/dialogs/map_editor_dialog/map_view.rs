@@ -62,11 +62,8 @@ impl MapEditorDialog {
     }
 
     pub(super) fn end_temporary_tool(&mut self) {
-        if let Some((tool, mode)) = self.last_tool.take() {
-            self.drawing = false;
-            self.editor.flush_op();
-            self.tool = tool;
-            self.mode = mode;
+        if let Some((_, tool)) = self.last_tool.take() {
+            self.select_tool(tool);
             self.pressed = None;
         }
     }
@@ -78,9 +75,6 @@ impl MapEditorDialog {
         delta_ticks: f32,
         active: bool,
     ) {
-        if input.released(Key::MouseMiddle) && self.tool == EditorTool::Zoom {
-            self.end_temporary_tool();
-        }
         if !active {
             return;
         }

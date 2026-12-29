@@ -7,7 +7,7 @@ use crate::{
     },
     arc::math::{
         Angles, Mathf, Rand, Vec2,
-        geom::{Geometry, Point2},
+        geom::Geometry,
     },
     content::Blocks,
     core::{World, runtime_context::UnitFrameContext},
@@ -68,8 +68,6 @@ impl GenerationRandom<'_> {
     }
 }
 
-pub type PointConfigCallback<'a, E> =
-    dyn FnMut(&ContentRef, &Object, &mut dyn FnMut(&mut Point2)) -> Result<Object, E> + 'a;
 pub type PositionCallback<'a, E> = dyn FnMut(
         &mut World,
         &mut UnitCombatAccess<'_>,
@@ -98,7 +96,6 @@ pub type PlacedCallback<'a, E> = dyn FnMut(
     + 'a;
 
 pub struct BaseGeneratorCallbacks<'a, E> {
-    pub point_config: &'a mut PointConfigCallback<'a, E>,
     pub configure: &'a mut ConfigureCallback<'a, E>,
     pub placed: &'a mut PlacedCallback<'a, E>,
 }
@@ -521,12 +518,7 @@ impl BaseGenerator {
             (schematic.height as f32 / 2.0) as i32 as f32,
         );
         drop(schematic);
-        let result = Schematics::rotate_fallible(
-            &part.schematic,
-            rotation,
-            &world.blocks,
-            |block, config, transform| (callbacks.point_config)(block, config, transform),
-        )?;
+        let result = Schematics::rotate(&part.schematic, rotation, world)?;
         let mut rotator = Vec2::new(part.center_x as f32, part.center_y as f32);
         rotator.rotate_around(axis, rotation as f32 * 90.0);
         let (cx, cy) = (x - rotator.x as i32, y - rotator.y as i32);

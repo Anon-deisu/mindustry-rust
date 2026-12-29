@@ -8,14 +8,14 @@ use crate::{
     arc::math::{Mathf, Vec2, geom::Rect},
     core::World,
     entities::{UnitWorld, comp::Player, units::BuildPlan},
-    game::{Schematic, Schematics, team::DERELICT},
+    game::{Schematic, SchematicHandle, Schematics, team::DERELICT},
     io::type_io::Object,
     world::{
         TILE_SIZE,
         build::{Build, BuildContext, BuildEnvironment},
     },
 };
-use std::{collections::HashSet, io, rc::Rc};
+use std::{cell::RefCell, collections::HashSet, io, rc::Rc};
 
 impl DesktopInput {
     pub const MAX_SCHEMATIC_SIZE: i32 = InputHandler::MAX_SCHEMATIC_SIZE;
@@ -48,48 +48,6 @@ impl DesktopInput {
     pub fn clear_schematic(&mut self) {
         self.handler.select_plans.clear();
         self.last_schematic = None;
-    }
-
-    /// ConstructBuild.tapped resumes the actual unfinished building at the
-    /// head of the same canonical player queue used by schematic placement.
-    pub fn resume_construction(
-        &mut self,
-        reference: &crate::world::BuildingRef,
-        player: &Player,
-        world: &mut World,
-        units: &mut UnitWorld,
-        environment: &BuildEnvironment<'_>,
-    ) -> bool {
-        let building = world.resolve_building_ref(units, reference, None);
-        if world.resolve_block(&building.block).subclass.as_deref() != Some("ConstructBlock") {
-            return false;
-        }
-        let state = &world.construction.states[&building.id];
-        let block = world.resolve_block(&state.current);
-        if block.is_placeable(
-            &environment.state.rules,
-            Some(environment.visibility),
-            environment.advanced_launch_pad_unlocked,
-        ) && player.is_builder(world, units)
-        {
-            if self.handler.build_was_auto_paused && !self.handler.is_building {
-                self.handler.is_building = true;
-            }
-            let plan = BuildPlan::configured(
-                building.tile_x(),
-                building.tile_y(),
-                building.rotation,
-                block,
-                state.last_config.clone(),
-            );
-            let reference = player.unit.as_ref().unwrap();
-            let definition = units.unit_type_ref(player.unit(world, units).unwrap().type_id);
-            units.with_unit_ref_mut(world, reference, |unit, world| {
-                unit.add_build(plan, false, &definition, world);
-                unit.update_building = self.handler.is_building;
-            });
-        }
-        true
     }
 
     pub(super) fn move_schematic(&mut self, cursor_world: Vec2) {
@@ -125,7 +83,7 @@ impl DesktopInput {
         player: &Player,
         world: &World,
         environment: &BuildEnvironment<'_>,
-    ) -> io::Result<Schematic> {
+    ) -> io::Result<SchematicHandle> {
         Schematics::create(
             world,
             environment,
@@ -136,6 +94,7 @@ impl DesktopInput {
             World::to_tile(cursor_world.y),
             Self::MAX_SCHEMATIC_SIZE,
         )
+        .map(|schematic| Rc::new(RefCell::new(schematic)))
         .map_err(io::Error::other)
     }
 
@@ -165,6 +124,47 @@ impl DesktopInput {
 
 impl InputHandler {
     pub const MAX_SCHEMATIC_SIZE: i32 = 64;
+
+    /// ConstructBuild.tapped resumes the actual unfinished building at the
+    /// head of the same canonical player queue used by schematic placement.
+    pub(super) fn resume_construction(
+        &mut self,
+        reference: &crate::world::BuildingRef,
+        player: &Player,
+        world: &mut World,
+        units: &mut UnitWorld,
+        environment: &BuildEnvironment<'_>,
+    ) -> bool {
+        let building = world.resolve_building_ref(units, reference, None);
+        if world.resolve_block(&building.block).subclass.as_deref() != Some("ConstructBlock") {
+            return false;
+        }
+        let state = &world.construction.states[&building.id];
+        let block = world.resolve_block(&state.current);
+        if block.is_placeable(
+            &environment.state.rules,
+            Some(environment.visibility),
+            environment.advanced_launch_pad_unlocked,
+        ) && player.is_builder(world, units)
+        {
+            if self.build_was_auto_paused && !self.is_building {
+                self.is_building = true;
+            }
+            let plan = BuildPlan::configured(
+                building.tile_x(),
+                building.tile_y(),
+                building.rotation,
+                block,
+                state.last_config.clone(),
+            );
+            let reference = player.unit.as_ref().unwrap();
+            let definition = units.unit_type_ref(player.unit(world, units).unwrap().type_id);
+            units.with_unit_ref_mut(world, reference, |unit, world| {
+                unit.add_build(plan, false, &definition, world);
+            });
+        }
+        true
+    }
 
     /// The desktop cursor or mobile plan center is sampled before mutating any plan.
     pub fn rotate_plans(

@@ -18,7 +18,8 @@ mod workshop_map;
 
 use mindustry::{
     arc::settings::SettingValue,
-    game::{Schematic, SchematicBlockKind, SchematicHandle, SchematicLibraryContext, Schematics},
+    game::{Schematic, SchematicHandle, SchematicLibraryContext, Schematics},
+    io::type_io,
     modding::script_host::ScriptUiRequest,
     net::{
         Host,
@@ -32,6 +33,7 @@ use mindustry::{
             campaign_complete_dialog::CampaignCompleteCommand, controls_dialog::ControlsCommand,
             game_data_dialog::GameDataCommand, host_dialog::HostCommand,
             join_dialog::{JoinCommand, JoinDialog},
+            loadout_dialog::{LoadoutCommand, LoadoutOwner},
             map_editor_dialog::EditorCommand, mods_dialog::ModsCommand,
             paused_dialog::PauseCommand, restart_dialog::RestartCommand,
             schematic_tags::SchematicTagCommand, schematics_dialog::SchematicCommand,
@@ -128,10 +130,10 @@ pub struct NativeUiState {
 impl super::Application {
     /// Called once after the canonical mod/content startup sequence.
     pub(super) fn initialize_native_ui(&mut self) -> io::Result<()> {
+        self.ui.join.steam = self.ui.menu.platform.steam;
         self.ui
             .join
             .load(&mut self.ui.settings.settings, &self.version)?;
-        self.ui.join.steam = self.ui.menu.platform.steam;
         self.fetch_community_catalog()?;
         self.ui.host.load(&self.ui.settings.settings);
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -170,13 +172,21 @@ impl super::Application {
             workshop_schematics,
             &mod_files,
             &context,
-            |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
+            &|key| {
+                type_io::tech_node_exists(
+                    &self.logic,
+                    &self.content,
+                    &self.planets.all,
+                    &self.sector_presets.all,
+                    key,
+                )
+            },
         )?;
         for (path, error) in report.failures {
             crate::native_log::error!("[Schematics] {}: {error}", path.display());
         }
         for schematic in self.schematics.all() {
-            for tag in &schematic.borrow().labels {
+            for tag in schematic.borrow().labels().iter() {
                 if !self.schematic_tags.contains(tag) {
                     self.schematic_tags.push(tag.clone());
                 }
@@ -236,7 +246,6 @@ impl super::Application {
                 self.ui
                     .join
                     .load(&mut self.ui.settings.settings, &self.version)?;
-                self.ui.join.steam = self.ui.menu.platform.steam;
                 self.ui.join.network_active = self.net.active();
                 self.ui.join.show();
                 for command in self.ui.join.refresh() {
@@ -248,6 +257,7 @@ impl super::Application {
             }
             UiAction::ModContentError => self.ui.show_info("@mod.noerrorplay"),
             UiAction::PauseCommand(PauseCommand::HostServer) => {
+                self.ui.host.set_color(self.logic.players.player(self.local_player_id).color);
                 self.ui.host.show();
                 self.post_network_info_once("hostinfo", "@host.info");
             }
@@ -330,8 +340,7 @@ impl super::Application {
             {
                 let testing = self.ui.custom.play.last_map.as_ref().unwrap().clone();
                 let edited_rules = self.ui.custom.play.rules().cloned();
-                self.hide_editor_dialog();
-                self.play_map_with_rules(&path, mode, edited_rules, Some(testing))?;
+                self.start_editor_playtest(testing, mode, edited_rules)?;
             }
             UiAction::PauseCommand(PauseCommand::CustomizeRules) => self.ui.show_game_rules(
                 &self.logic.state,
@@ -346,7 +355,7 @@ impl super::Application {
                 )));
             }
             UiAction::MapAssetsCommand(command) => self.map_assets_command(command)?,
-            UiAction::MapObjectivesCommand(command) => return self.handle_map_objectives(command),
+            UiAction::MapObjectivesCommand(command) => self.handle_map_objectives(command)?,
             UiAction::MapResizeCommand(command) => self.map_resize_command(command),
             UiAction::MapProcessorsCommand(command) => self.map_processors_command(command)?,
             UiAction::PauseCommand(PauseCommand::WorldProcessors) => self.show_map_processors()?,
@@ -357,7 +366,6 @@ impl super::Application {
             UiAction::SchematicCommand(command) => self.schematic_command(command)?,
             UiAction::JoinCommand(command) => self.join_command(command)?,
             UiAction::HostCommand(command) => self.host_command(command)?,
-            UiAction::AdministrationCommand(command) => self.administration_command(command)?,
             UiAction::ModsCommand(command) => self.mods_command(command)?,
             UiAction::ModBrowserCommand(command) => self.mod_browser_command(command)?,
             UiAction::PlayerListCommand(command) => self.player_list_command(command)?,
@@ -374,7 +382,13 @@ impl super::Application {
                 .map_err(io::Error::other)?,
             UiAction::ControlsCommand(command) => self.controls_command(command)?,
             UiAction::SettingsCommand(command) => match command {
-                SettingsCommand::Controls => self.ui.controls.show(),
+                SettingsCommand::Controls => {
+                    self.ui.controls.show();
+                    self.post_native(|app| {
+                        app.ui.controls.request_keyboard();
+                        Ok(())
+                    });
+                }
                 SettingsCommand::GameData => {
                     self.ui.game_data.set_planets(&self.planets);
                     self.ui.game_data.show();
@@ -539,8 +553,7 @@ impl super::Application {
                     } else {
                         Gamemode::Sandbox
                     };
-                    self.hide_editor_dialog();
-                    return self.play_map_with_rules(&map.file.clone(), mode, None, Some(map));
+                    return self.start_editor_playtest(map, mode, None);
                 }
                 let high_score = self
                     .ui
@@ -667,13 +680,44 @@ impl super::Application {
         result
     }
 
+    fn start_editor_playtest(
+        &mut self,
+        map: mindustry::maps::Map,
+        mode: mindustry::game::Gamemode,
+        edited_rules: Option<mindustry::game::Rules>,
+    ) -> Result<(), Box<dyn Error>> {
+        self.hide_editor_dialog();
+        // MapEditorDialog.playtest applies rules before Control.playMap's loadAnd.
+        let rules = match edited_rules {
+            Some(rules) => rules,
+            None => map.apply_rules(
+                mode,
+                &self.content,
+                &mut self.waves,
+                &mut self.logic.state.rules.teams,
+            )?,
+        };
+        let path = map.file.clone();
+        self.load_and("@loading", move |app| {
+            if let Err(error) = app.play_map_with_rules(&path, mode, Some(rules), Some(map)) {
+                app.ui.show_error_message(error.to_string());
+            }
+            Ok(())
+        });
+        Ok(())
+    }
+
+    pub(super) fn resume_after_playtest(&mut self, file: PathBuf) {
+        self.ui_actions.editor_playtest = None;
+        self.schedule_editor_load(EditorLoadTask::OpenMap(file));
+    }
+
     pub(super) fn resume_editor_playtest(&mut self) -> Result<bool, Box<dyn Error>> {
         let Some(map) = self.logic.state.playtesting_map.clone() else {
             return Ok(false);
         };
         self.reset_logic()?;
-        self.schedule_editor_load(EditorLoadTask::OpenMap(map.file));
-        self.ui_actions.editor_playtest = None;
+        self.resume_after_playtest(map.file);
         Ok(true)
     }
 
@@ -772,10 +816,10 @@ impl super::Application {
                     advanced_launch_pad_unlocked: super::advanced_launch_unlocked(&self.logic),
                     sun_id: mindustry::content::Planets::SUN,
                 };
-                let schematic = self.schematics.all()[*index].borrow();
+                let schematic = &self.schematics.all()[*index];
                 if let Some(mobile) = &mut self.mobile_input {
                     mobile.input.use_schematic(
-                        schematic.clone(),
+                        Rc::clone(schematic),
                         mindustry::arc::math::Vec2::new(self.camera.x, self.camera.y),
                         &mut self.desktop_input.handler,
                         &self.logic.world,
@@ -785,7 +829,7 @@ impl super::Application {
                     );
                 } else {
                     self.desktop_input.use_schematic(
-                        &schematic,
+                        &schematic.borrow(),
                         self.desktop_input.raw_cursor_world,
                         &self.logic.world,
                         &environment,
@@ -801,7 +845,15 @@ impl super::Application {
                     &text,
                     &self.content,
                     blocks,
-                    |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
+                    &|key| {
+                        type_io::tech_node_exists(
+                            &self.logic,
+                            &self.content,
+                            &self.planets.all,
+                            &self.sector_presets.all,
+                            key,
+                        )
+                    },
                     &|position| self.logic.world.current_build_ref(position),
                     &|id| self.logic.units.unit_ref(id),
                 );
@@ -883,11 +935,12 @@ impl super::Application {
             } => {
                 let schematic = Rc::clone(&self.schematics.all()[*index]);
                 {
-                    let mut value = schematic.borrow_mut();
+                    let value = schematic.borrow();
+                    let mut labels = value.labels_mut();
                     if *present {
-                        value.labels.push(tag.clone());
-                    } else if let Some(index) = value.labels.iter().position(|label| label == tag) {
-                        value.labels.remove(index);
+                        labels.push(tag.clone());
+                    } else if let Some(index) = labels.iter().position(|label| label == tag) {
+                        labels.remove(index);
                     }
                 }
                 self.save_schematic_changes(&schematic);
@@ -965,7 +1018,7 @@ impl super::Application {
                 schematic.borrow_mut().tags.insert("steamid".into(), id.into());
             }
             None => {
-                schematic.borrow_mut().tags.remove("steamid");
+                schematic.borrow_mut().tags.remove(&"steamid".into());
             }
         }
         self.save_schematic_changes(schematic);
@@ -990,7 +1043,7 @@ impl super::Application {
 
     fn add_imported_schematic(&mut self, schematic: Schematic) -> SchematicHandle {
         let schematic = Rc::new(RefCell::new(schematic));
-        schematic.borrow_mut().tags.remove("steamid");
+        schematic.borrow_mut().tags.remove(&"steamid".into());
         // Schematic.removeSteamID calls save before Schematics.add. Both source
         // writers report their own exception and retain the same in-memory object.
         self.save_schematic_changes(&schematic);
@@ -1005,7 +1058,7 @@ impl super::Application {
         if let Err(error) = self.schematics.add(Rc::clone(&schematic), &context) {
             self.ui.show_exception("", &error);
         }
-        for tag in &schematic.borrow().labels {
+        for tag in schematic.borrow().labels().iter() {
             if !self.schematic_tags.contains(tag) {
                 self.schematic_tags.push(tag.clone());
             }
@@ -1013,7 +1066,7 @@ impl super::Application {
         schematic
     }
 
-    fn schematic_index(&self, schematic: &SchematicHandle) -> usize {
+    pub(super) fn schematic_index(&self, schematic: &SchematicHandle) -> usize {
         self.schematics
             .all()
             .iter()
@@ -1029,7 +1082,15 @@ impl super::Application {
                 &file,
                 &self.content,
                 blocks,
-                |reference| SchematicBlockKind::for_block(blocks.resolve(reference)),
+                &|key| {
+                    type_io::tech_node_exists(
+                        &self.logic,
+                        &self.content,
+                        &self.planets.all,
+                        &self.sector_presets.all,
+                        key,
+                    )
+                },
                 &|position| self.logic.world.current_build_ref(position),
                 &|id| self.logic.units.unit_ref(id),
             );
@@ -1051,7 +1112,7 @@ impl super::Application {
                 self.save_schematic_tags()?;
                 if let Some(index) = schematic {
                     let value = Rc::clone(&self.schematics.all()[*index]);
-                    value.borrow_mut().labels.push(tag.clone());
+                    value.borrow().labels_mut().push(tag.clone());
                     self.save_schematic_changes(&value);
                     self.save_schematic_tags()?;
                 }
@@ -1060,12 +1121,12 @@ impl super::Application {
             SchematicTagCommand::Rename { from, to } => {
                 let values = self.schematics.all().to_vec();
                 for value in values {
-                    if !value.borrow().labels.is_empty() {
+                    if !value.borrow().labels().is_empty() {
                         {
-                            let mut value = value.borrow_mut();
-                            if let Some(index) = value.labels.iter().position(|label| label == from)
-                            {
-                                value.labels[index] = to.clone();
+                            let value = value.borrow();
+                            let mut labels = value.labels_mut();
+                            if let Some(index) = labels.iter().position(|label| label == from) {
+                                labels[index] = to.clone();
                             }
                         }
                         self.save_schematic_changes(&value);
@@ -1080,12 +1141,12 @@ impl super::Application {
             SchematicTagCommand::Delete(tag) => {
                 let values = self.schematics.all().to_vec();
                 for value in values {
-                    if !value.borrow().labels.is_empty() {
+                    if !value.borrow().labels().is_empty() {
                         {
-                            let mut value = value.borrow_mut();
-                            if let Some(index) = value.labels.iter().position(|label| label == tag)
-                            {
-                                value.labels.remove(index);
+                            let value = value.borrow();
+                            let mut labels = value.labels_mut();
+                            if let Some(index) = labels.iter().position(|label| label == tag) {
+                                labels.remove(index);
                             }
                         }
                         self.save_schematic_changes(&value);
@@ -1205,7 +1266,11 @@ impl super::Application {
                     }
                     return Ok(());
                 }
-                Err(error) => self.ui.game_data.operation_failed(error.to_string()),
+                Err(error) => {
+                    self.ui.game_data.operation_cancelled();
+                    self.ui.show_exception("", error.as_ref());
+                    return Ok(());
+                }
             }
         }
         result
@@ -1303,6 +1368,7 @@ impl super::Application {
                     event.host,
                     &self.ui.settings.settings,
                     &self.ui.bundle,
+                    &mut self.ui.menus,
                 ) {
                     self.join_command(command)?;
                 }
@@ -1345,12 +1411,7 @@ impl super::Application {
                 .settings
                 .settings
                 .put("steampublichost2", SettingValue::Bool(!value)),
-            HostCommand::Host { port } => {
-                let player = self.logic.players.player_mut(self.local_player_id);
-                player.name = Some(self.ui.host.name.clone());
-                player.color = self.ui.host.color;
-                self.begin_native_host(port);
-            }
+            HostCommand::Host { port } => self.begin_native_host(port),
         }
         self.ui.settings.settings.autosave()?;
         Ok(())
@@ -1485,11 +1546,10 @@ impl super::Application {
     fn administration_command(&mut self, command: AdministrationCommand) -> io::Result<()> {
         let changed = command.apply(&mut self.net_server.admins);
         if let AdministrationCommand::Unadmin(uuid) = &command {
-            for connection in self.net.connections.values() {
-                if connection.uuid == *uuid {
-                    if let Some(player) = connection.player {
-                        self.logic.players.player_mut(player).admin = false;
-                    }
+            for handle in self.logic.players.player_group.handles() {
+                let player = self.logic.players.resolve_handle_mut(&handle);
+                if !player.local && player.uuid() == *uuid {
+                    player.admin = false;
                 }
             }
         } else if changed {
@@ -1546,6 +1606,7 @@ impl super::Application {
     }
 
     fn game_data_command(&mut self, command: GameDataCommand) -> Result<(), Box<dyn Error>> {
+        self.ui.game_data.pending = Some(command.clone());
         let result = (|| -> Result<bool, Box<dyn Error>> {
             match &command {
                 GameDataCommand::ExportData => {
@@ -1565,7 +1626,8 @@ impl super::Application {
                 GameDataCommand::ExportLogs => {
                     let logs = self.ui.settings.get_logs()?;
                     if logs.is_empty() {
-                        self.ui.game_data.operation_information("@crash.none");
+                        self.ui.show_info("@crash.none");
+                        return Ok(true);
                     } else {
                         let request = FileChooser::export_request("logs", "txt", &self.ui.bundle)?;
                         self.queue_native_ui_file(request, NativeUiFileRequest::LogsExport(logs))?;
@@ -1610,8 +1672,8 @@ impl super::Application {
             Ok(true) => self.ui.game_data.operation_completed(&command),
             Ok(false) => {}
             Err(error) => {
-                self.ui.game_data.operation_failed(error.to_string());
-                return Err(error);
+                self.ui.game_data.operation_cancelled();
+                self.ui.show_exception("", error.as_ref());
             }
         }
         Ok(())
@@ -1626,16 +1688,7 @@ impl super::Application {
             ControlsCommand::ResetBinding(binding) => self.bindings.reset(binding),
             ControlsCommand::ResetBindings => self.bindings.reset_all(),
         }
-        match self.bindings.save(&mut self.ui.settings.settings) {
-            Ok(()) => {
-                self.ui.controls.operation_completed(&command);
-                Ok(())
-            }
-            Err(error) => {
-                self.ui.controls.operation_failed(error.to_string());
-                Err(error)
-            }
-        }
+        self.bindings.save(&mut self.ui.settings.settings)
     }
 
     fn clear_game_research(&mut self, planet_name: Option<&str>) -> io::Result<()> {
@@ -1758,8 +1811,16 @@ impl super::Application {
                     }
                     return Ok(false);
                 }
-                ModsCommand::ImportGithub(repo) => {
-                    self.import_github_mod(repo)?;
+                ModsCommand::RequestGithub => {
+                    let last_repo = self.ui.settings.settings.get_string_or("lastmod", "");
+                    self.ui.menus.import_github(last_repo.to_owned());
+                    return Ok(false);
+                }
+                ModsCommand::ImportGithub(text) => {
+                    let text = text.trim_matches(|c: char| c <= ' ').replace(' ', "");
+                    let repo = text.strip_prefix("https://github.com/").unwrap_or(&text);
+                    self.ui.mods.busy = true;
+                    self.import_github_mod(repo.to_owned())?;
                     return Ok(false);
                 }
                 ModsCommand::Reinstall { repo, is_java } => {
@@ -1865,12 +1926,8 @@ impl super::Application {
                     self.submit_admin_request(player, action, team)?;
                 }
                 PlayerListCommand::SetAdmin { player, admin } => {
-                    let connection = self
-                        .net
-                        .connections
-                        .values()
-                        .find(|connection| connection.player == Some(player))
-                        .ok_or("Player is no longer connected")?;
+                    let player = self.logic.players.player_mut(player);
+                    let connection = player.con.as_ref().ok_or("Player is no longer connected")?.borrow();
                     if admin {
                         self.net_server
                             .admins
@@ -1878,13 +1935,22 @@ impl super::Application {
                     } else {
                         self.net_server.admins.unadmin_player(&connection.uuid);
                     }
-                    self.logic.players.player_mut(player).admin = admin;
+                    player.admin = admin;
                     self.net_server
                         .admins
                         .force_save(&mut self.ui.settings.settings)?;
                 }
+                PlayerListCommand::RequestVoteKick { player, name } => {
+                    let message = self.ui.bundle.format("votekick.reason.message", &[&name]);
+                    self.ui.menus.vote_kick_reason(player, message);
+                }
                 PlayerListCommand::VoteKick { player, reason } => {
-                    self.submit_chat_message(&format!("/votekick #{player} {reason}"))?;
+                    let id = player.id();
+                    // A replacement connection with the same network ID is not
+                    // the player whose row opened this prompt.
+                    if self.logic.players.player_group.get_by_id(id).as_ref() == Some(&player) {
+                        self.submit_chat_message(&format!("/votekick #{id} {reason}"))?;
+                    }
                 }
             }
             Ok(())
@@ -1927,7 +1993,55 @@ impl super::Application {
         result.map_err(Into::into)
     }
 
-    fn menu_command(&mut self, command: MenuCommand) -> Result<(), Box<dyn Error>> {
+    pub(super) fn loadout_command(&mut self, command: LoadoutCommand) {
+        match command {
+            LoadoutCommand::PostHide => {
+                let owner = self.ui.active_loadout_owner().unwrap();
+                // LoadoutDialog's escape/back listener uses Core.app.post(this::hide).
+                self.post_native(move |app| {
+                    match owner {
+                        LoadoutOwner::Game => app.ui.hide_game_loadout(),
+                        LoadoutOwner::Custom => app.ui.custom.play.hide_loadout(),
+                        LoadoutOwner::Editor => {
+                            app.ui.editor.info_rules.hide_loadout(&mut app.logic.state.rules);
+                            app.ui.editor.saved = false;
+                        }
+                        LoadoutOwner::Launch => {
+                            let view = mindustry::ui::dialogs::research_dialog::CampaignView {
+                                logic: &app.logic,
+                                planets: &app.planets,
+                                presets: &app.sector_presets,
+                                tree: &app.tech_tree,
+                                bundle: &app.ui.bundle,
+                            };
+                            let mut services = mindustry::ui::dialogs::launch_loadout_dialog::LaunchLoadoutServices {
+                                universe: &mut app.universe,
+                                settings: &mut app.ui.settings.settings,
+                                registry: &app.content,
+                                schematics: &app.schematics,
+                                loadouts: &app.loadouts,
+                                debug_select: app.ui.planet_dialog.debug_select,
+                            };
+                            app.ui.planet_dialog.loadouts.hide_resources(&view, &mut services)?;
+                        }
+                    }
+                    Ok(())
+                });
+            }
+            LoadoutCommand::Edit { index, item, amount } => {
+                let owner = self.ui.active_loadout_owner().unwrap();
+                let name = self.logic.world.items[item as usize].localized_name.clone();
+                self.ui.menus.loadout_amount(owner, index, name, amount);
+            }
+            LoadoutCommand::SetAmount { owner, index, text } => {
+                if let Err(capacity) = self.ui.loadout_mut(owner).set_amount(index, &text) {
+                    self.ui.show_info(self.ui.bundle.format("configure.invalid", &[&capacity.to_string()]));
+                }
+            }
+        }
+    }
+
+    pub(super) fn menu_command(&mut self, command: MenuCommand) -> Result<(), Box<dyn Error>> {
         match command {
             MenuCommand::CheckBeUpdate => self.check_be_update(true)?,
             MenuCommand::DownloadBeBuild(build) => self.download_be_build(build)?,
@@ -1946,6 +2060,20 @@ impl super::Application {
                 }
             }
             MenuCommand::SaveDialog(kind, command) => self.handle_save_command(kind, command)?,
+            MenuCommand::Loadout(command) => self.loadout_command(command),
+            MenuCommand::PlayerList(command) => self.player_list_command(command)?,
+            MenuCommand::Mods(command) => self.mods_command(command)?,
+            MenuCommand::EditorMaps(command) => self.editor_maps_command(command)?,
+            MenuCommand::MapAssets(command) => self.map_assets_command(command)?,
+            MenuCommand::MapProcessors(command) => self.map_processors_command(command)?,
+            MenuCommand::Logic(command) => self.handle_native_logic_dialog(command)?,
+            MenuCommand::Join(confirmation) => {
+                for command in self.ui.join.confirm(confirmation, &self.ui.bundle) {
+                    self.join_command(command)?;
+                }
+            }
+            MenuCommand::Administration(command) => self.administration_command(command)?,
+            MenuCommand::GameData(command) => self.game_data_command(command)?,
             MenuCommand::MenuChoose { menu_id, option } => {
                 self.submit_menu_choice(menu_id, option)?
             }
@@ -1955,9 +2083,7 @@ impl super::Application {
             } => {
                 self.submit_text_input_result(text_input_id, text.as_deref())?;
             }
-            MenuCommand::SaveSchematic { name, confirmed } => {
-                self.save_selected_schematic(name, confirmed)?;
-            }
+            MenuCommand::SaveSchematic(save) => self.save_selected_schematic(save)?,
             MenuCommand::Schematic(command) => self.schematic_command(command)?,
             MenuCommand::PingLocation { map_position, text } => {
                 let icons = self.native.as_ref().unwrap().renderer.content_icons();

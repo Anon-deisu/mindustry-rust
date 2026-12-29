@@ -1,11 +1,8 @@
 // Source: core/src/mindustry/world/blocks/logic/MemoryBlock.java
 use crate::{
     game::Rules,
-    io::type_io::{Object, WireObject},
-    logic::{
-        LVar, LogicAccess, LogicObject,
-        value_io::{SavedValue, logic_object},
-    },
+    io::type_io::{self, Object, WireObject},
+    logic::{LVar, LogicAccess, LogicObject, value_io::logic_object},
     world::{
         Block, Building,
         meta::{BlockGroup, env},
@@ -95,7 +92,7 @@ impl MemoryBuild {
         &mut self,
         input: &mut crate::io::data::Reads<R>,
         revision: u8,
-        resolve: &impl Fn(WireObject) -> Object,
+        resolve: &impl Fn(WireObject) -> std::io::Result<Object>,
     ) -> std::io::Result<()> {
         if revision == 0 {
             return self.read_v0(input);
@@ -103,12 +100,12 @@ impl MemoryBuild {
         // A carried MemoryBuild does not receive afterReadAll. Its contents,
         // including boxed references, already belong to the original slots.
         for i in 0..input.read_i32()? {
-            let value = match SavedValue::read_memory(input)? {
-                SavedValue::Number(value) => MemoryValue::Number(value),
-                SavedValue::String(value) => {
-                    MemoryValue::Object(Some(LogicObject::String(value.into())))
-                }
-                SavedValue::Object(value) => MemoryValue::Object(logic_object(resolve(value))),
+            let kind = input.read_u8()?;
+            let value = if kind == 11 {
+                MemoryValue::Number(input.read_f64()?)
+            } else {
+                let object = type_io::read_object_type(input, kind, false, true)?;
+                MemoryValue::Object(logic_object(resolve(object)?))
             };
             if let Some(slot) = self.memory.get_mut(i as usize) {
                 *slot = value;

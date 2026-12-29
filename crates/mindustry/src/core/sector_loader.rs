@@ -2,10 +2,10 @@
 use crate::{
     ContentId, EntityId,
     ai::BaseRegistry,
-    arc::{math::geom::Point2, settings::Settings},
+    arc::settings::Settings,
     content::{ContentRegistry, Loadouts},
     core::{World, runtime_context::UnitFrameContext},
-    ctype::{ContentKey, ContentRef, ContentType, ContentValue},
+    ctype::{ContentKey, ContentType, ContentValue},
     entities::{CombatWorld, UnitCombatAccess, UnitWorld},
     game::{GameState, Schematics, Universe},
     io::{
@@ -19,7 +19,7 @@ use crate::{
         },
     },
     type_::{Planet, SectorId, SectorPreset, Weather, WeatherEntry},
-    world::{WorldParams, blocks::logic::LogicBlock, meta::VisibilityContext},
+    world::{WorldParams, meta::VisibilityContext},
 };
 use std::{
     cell::RefCell,
@@ -141,28 +141,6 @@ impl SectorLoader {
                 world.get_darkness_bounds(x, y, &boundary_rules)
             }
         };
-        let processor_ids: HashSet<_> = runtime
-            .logic
-            .world
-            .processors
-            .definitions
-            .iter()
-            .filter_map(|(&id, definition)| {
-                matches!(
-                    &*definition.borrow(),
-                    crate::world::blocks::logic::runtime::LogicDefinition::Processor(_)
-                )
-                .then_some(id)
-            })
-            .collect();
-        let mut point_config =
-            |block: &ContentRef, config: &Object, transform: &mut dyn FnMut(&mut Point2)| {
-                if processor_ids.contains(&block.object_id()) {
-                    LogicBlock::point_config(config, transform).map_err(io::Error::other)
-                } else {
-                    Ok(config.clone())
-                }
-            };
         let mut placed = |world: &mut World,
                           combat: &mut CombatWorld,
                           access: &mut UnitCombatAccess<'_>,
@@ -206,7 +184,6 @@ impl SectorLoader {
                     };
                     let mut configure = Self::configure;
                     let mut callbacks = BaseGeneratorCallbacks {
-                        point_config: &mut point_config,
                         configure: &mut configure,
                         placed: &mut placed,
                     };
@@ -248,7 +225,6 @@ impl SectorLoader {
             with_frame(runtime, |world, combat, access, frame| {
                 let mut configure = Self::configure;
                 let mut callbacks = BaseGeneratorCallbacks {
-                    point_config: &mut point_config,
                     configure: &mut configure,
                     placed: &mut placed,
                 };

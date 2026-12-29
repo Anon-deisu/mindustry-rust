@@ -4,6 +4,7 @@ use crate::{
     core::World,
     entities::units::BuildPlan,
     graphics::{DrawList, draw::RegionSource},
+    input::input_handler::QueryEachable,
     io::{
         data::{Reads, Writes},
         type_io::Object,
@@ -128,12 +129,12 @@ impl CanvasBlock {
             );
         }
     }
-    pub fn plan_blending(&self, block: &Block, plan: &BuildPlan, plans: &[&BuildPlan]) -> u8 {
+    pub fn plan_blending(&self, block: &Block, plan: &BuildPlan, plans: QueryEachable<'_>) -> u8 {
         let mut blending = 0;
-        for other in plans
-            .iter()
-            .filter(|other| other.block.as_ref() == Some(&block.reference()))
-        {
+        let _ = plans.find(plan.x, plan.y, block.size + 1, |other| {
+            if other.block != plan.block {
+                return false;
+            }
             for (i, direction) in Geometry::D4.iter().enumerate() {
                 if other.x == plan.x + direction.x * block.size
                     && other.y == plan.y + direction.y * block.size
@@ -141,7 +142,8 @@ impl CanvasBlock {
                     blending |= 1 << i;
                 }
             }
-        }
+            false
+        });
         blending
     }
     /// Schematic-only preview. The returned pixmap must be uploaded before
@@ -150,7 +152,7 @@ impl CanvasBlock {
         &self,
         block: &Block,
         plan: &BuildPlan,
-        plans: &[&BuildPlan],
+        plans: QueryEachable<'_>,
         texture_region: &str,
         regions: &(impl RegionSource + ?Sized),
         draw: &mut DrawList,

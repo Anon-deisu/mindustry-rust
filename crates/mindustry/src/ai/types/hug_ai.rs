@@ -32,8 +32,9 @@ impl HugAI {
                     + context.world.resolve_block(&core.block).size as f32 * 4.0,
             ) {
                 self.base.target = Some(WeaponTargetRef::Building(core.object_ref()));
-                for mount in &mut unit.mounts {
-                    let weapon = &definition.weapons[mount.weapon_index];
+                for handle in &unit.mounts {
+                    let mut mount = handle.borrow_mut();
+                    let weapon = mount.weapon(context.units);
                     if weapon.controllable
                         && context.combat.bullet_types[weapon.bullet as usize].collides_ground
                     {

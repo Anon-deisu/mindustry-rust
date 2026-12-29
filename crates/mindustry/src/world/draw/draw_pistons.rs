@@ -87,7 +87,7 @@ impl DrawBehavior for DrawPistons {
             sprite(d, &r.region(&name), c.x, c.y, 0.0);
         }
     }
-    fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
+    fn icons(&self, b: &Block, r: &dyn RegionSource, _: &TextureRegion) -> Vec<TextureRegion> {
         vec![r.region(&format!("{}{}-icon", b.name, self.suffix))]
     }
 }

@@ -3,11 +3,9 @@
 use super::{Gesture, MobileContext, MobileInput, TouchEvent, TouchPhase};
 use crate::{
     arc::math::Vec2,
-    ctype::RuntimeUnlockContext,
     entities::units::{BuildPlan, BuildPlanRef},
-    input::{DesktopInputEvent, InputHandler, PlaceMode, remote_control},
+    input::{DesktopInputEvent, InputHandler, PlaceMode, input_handler::InputWorld, remote_control},
     net::input_calls::{InputCall, call_input, call_ping_location},
-    ui::fragments::block_config_fragment::BuildingConfigContext,
     world::TILE_SIZE,
 };
 use std::io;
@@ -28,7 +26,7 @@ impl MobileInput {
         match event.phase {
             TouchPhase::Down => self.touch_down(event.pointer, point, ctx),
             TouchPhase::Up => {
-                self.touch_up(point, ctx, &mut output)?;
+                self.touch_up(point, ctx)?;
                 ctx.handler.select_units_rect(
                     self.cursor_world,
                     ctx.world,
@@ -110,7 +108,6 @@ impl MobileInput {
         &mut self,
         point: Vec2,
         ctx: &mut MobileContext<'_, '_, '_>,
-        events: &mut Vec<DesktopInputEvent>,
     ) -> io::Result<()> {
         self.last_zoom = ctx.camera.target_scale;
         if !self.detector.any_touched() {
@@ -122,7 +119,7 @@ impl MobileInput {
             let (x, y) = self.tile_position(ctx, point);
             if self.is_placing(ctx.handler) {
                 self.flush_select_plans(ctx);
-                events.push(DesktopInputEvent::LineConfirmed);
+                InputHandler::fire_line_confirmed(ctx.world, ctx.units, ctx.combat, ctx.frame)?;
             } else if self.mode == PlaceMode::Breaking {
                 ctx.handler.remove_selection(
                     (self.line_start_x, self.line_start_y),
@@ -386,7 +383,7 @@ impl MobileInput {
                 ctx.scene.has_mouse,
                 double_tap_mine,
             ) {
-                Self::tile_tapped(ctx, building, screen, events);
+                Self::tile_tapped(ctx, building, screen, events)?;
             }
             return Ok(());
         }
@@ -425,7 +422,7 @@ impl MobileInput {
                 ctx.units,
                 InputHandler::MOBILE_PLAYER_SELECT_RANGE,
             )
-            || Self::tile_tapped(ctx, building, screen, events)
+            || Self::tile_tapped(ctx, building, screen, events)?
             || self.mode != PlaceMode::None
             || double_tap_mine
         {
@@ -447,28 +444,21 @@ impl MobileInput {
         building: Option<crate::EntityId>,
         screen: [f32; 2],
         events: &mut Vec<DesktopInputEvent>,
-    ) -> bool {
-        let unlocks = RuntimeUnlockContext {
-            state: ctx.frame.state,
-            network_client: ctx.units.network_client,
-            settings: ctx.frame.services.settings,
-            unlocked_event: |key| ctx.unlock_events.push(key),
-        };
-        let context = BuildingConfigContext {
-            units: ctx.units,
-            game: ctx.frame.state,
-            visibility: ctx.visibility,
-            advanced_launch_pad_unlocked: ctx.advanced_launch_pad_unlocked,
-            planet: ctx.frame.state.get_planet(),
-            sun: ctx.sun_id,
-        };
+    ) -> io::Result<bool> {
         ctx.handler.tile_tapped(
             building,
-            ctx.frame.players.resolve_handle(ctx.player),
-            ctx.world,
+            InputWorld {
+                player: ctx.player,
+                world: ctx.world,
+                units: ctx.units,
+                combat: ctx.combat,
+                frame: ctx.frame,
+                visibility: ctx.visibility,
+                advanced_launch_pad_unlocked: ctx.advanced_launch_pad_unlocked,
+                sun_id: ctx.sun_id,
+            },
             ctx.config,
-            &unlocks,
-            &context,
+            |key| ctx.unlock_events.push(key),
             screen,
             events,
         )
@@ -483,7 +473,7 @@ mod tests {
         content::{Blocks, Items, UnitTypes},
         core::simulation_events::SimulationEvents,
         entities::{UnitRef, unit_creation::UnitCreateContext},
-        game::{event_type::UnitDestroyEvent, team::SHARDED},
+        game::{event_type::{LineConfirmEvent, UnitDestroyEvent}, team::SHARDED},
         input::mobile_input::{MobileAction, movement::with_mobile_context},
     };
     use std::{cell::Cell, rc::Rc};
@@ -572,11 +562,16 @@ mod tests {
             mobile.update(330_000_000, 1.0, ctx)?;
             assert_eq!(ctx.handler.line_plans.len(), 4);
             assert!(ctx.handler.select_plans.is_empty());
-            let release = mobile.touch(event(TouchPhase::Up, 432.0, 350), ctx)?;
-            assert!(matches!(
-                release.as_slice(),
-                [DesktopInputEvent::LineConfirmed]
-            ));
+            let count = Rc::new(Cell::new(0));
+            let fired = count.clone();
+            ctx.frame.services.events.on(
+                &EventListener::<SimulationEvents, LineConfirmEvent>::new(move |_, _, _| {
+                    fired.set(fired.get() + 1);
+                    Ok(())
+                }),
+            );
+            mobile.touch(event(TouchPhase::Up, 432.0, 350), ctx)?;
+            assert_eq!(count.get(), 1);
             assert_eq!(ctx.handler.select_plans.len(), 4);
             assert!(!mobile.line_mode);
             let player = ctx.frame.players.resolve_handle(ctx.player);
@@ -702,16 +697,18 @@ mod tests {
     #[test]
     fn self_destruct_notifies_once_before_remove_and_stops_manual_fire() -> io::Result<()> {
         with_mobile_context(|ctx| {
+            InputHandler::register_unit_destroyed(&ctx.frame.services.events);
             let mut mobile = MobileInput::default();
             let crawler = spawn(ctx, UnitTypes::CRAWLER, 80.0)?;
             ctx.frame
                 .set_player_unit(ctx.world, ctx.units, ctx.player, Some(crawler.clone()))?;
             let unit = ctx.units.group_unit_mut(&crawler);
-            unit.mounts[0].total_shots = 1;
+            unit.mounts[0].borrow_mut().total_shots = 1;
             unit.spawned_by_core = true;
             mobile.touch(event(TouchPhase::Down, 360.0, 1), ctx)?;
             mobile.update(301_000_000, 1.0, ctx)?;
             assert!(mobile.manual_shooting);
+            ctx.frame.players.resolve_handle_mut(ctx.player).shooting = true;
             let count = Rc::new(Cell::new(0));
             let fired = count.clone();
             let watched = crawler.clone();
@@ -721,6 +718,7 @@ mod tests {
                         assert_eq!(event.unit, watched);
                         let unit = context.unit(&event.unit);
                         assert!(unit.added && unit.local && unit.is_player());
+                        assert!(!context.players.player(context.local_player_id.unwrap()).shooting);
                         fired.set(fired.get() + 1);
                         Ok(())
                     },

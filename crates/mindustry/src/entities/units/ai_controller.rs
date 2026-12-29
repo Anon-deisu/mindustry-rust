@@ -122,8 +122,8 @@ impl AIController {
         false
     }
     pub fn stop_shooting(&self, unit: &mut Unit) {
-        for mount in &mut unit.mounts {
-            mount.shoot = false;
+        for mount in &unit.mounts {
+            mount.borrow_mut().shoot = false;
         }
     }
     pub fn should_unload_payload(
@@ -241,24 +241,25 @@ impl AIController {
             self.no_target_time = 0.0;
         }
         unit.is_shooting = false;
-        for index in 0..unit.mounts.len() {
-            let weapon = &definition.weapons[unit.mounts[index].weapon_index];
+        for handle in &unit.mounts {
+            let mut mount = handle.borrow_mut();
+            let weapon = mount.weapon(context.units);
             let bullet = &context.combat.bullet_types[weapon.bullet as usize];
             let range = weapon.range(&context.combat.bullet_types);
             if !weapon.controllable || weapon.no_attack {
                 continue;
             }
             if !weapon.ai_controllable {
-                unit.mounts[index].rotate = false;
+                mount.rotate = false;
                 continue;
             }
             let mount_x = unit.x + Angles::trnsx_xy(rotation, weapon.x, weapon.y);
             let mount_y = unit.y + Angles::trnsy_xy(rotation, weapon.x, weapon.y);
             if definition.single_target {
-                unit.mounts[index].target = self.target.clone();
+                mount.target = self.target.clone();
             } else {
                 if retarget {
-                    unit.mounts[index].target = targeting.find_target(
+                    mount.target = targeting.find_target(
                         unit,
                         definition,
                         context,
@@ -271,17 +272,17 @@ impl AIController {
                 }
                 if targeting.check_target(
                     context,
-                    unit.mounts[index].target.as_ref(),
+                    mount.target.as_ref(),
                     unit,
                     mount_x,
                     mount_y,
                     range,
                 ) {
-                    unit.mounts[index].target = None;
+                    mount.target = None;
                 }
             }
             let mut shoot = false;
-            if let Some(reference) = unit.mounts[index].target.as_ref() {
+            if let Some(reference) = mount.target.as_ref() {
                 let target = context.target_with_detached(reference, Some(unit));
                 shoot = Mathf::within(
                     target.position.x,
@@ -316,10 +317,9 @@ impl AIController {
                     shoot = self.bomber_target.is_some();
                 }
                 let aim = Predict::intercept_bullet(unit, &target, bullet, context.delta);
-                unit.mounts[index].aim_x = aim.x;
-                unit.mounts[index].aim_y = aim.y;
+                mount.aim_x = aim.x;
+                mount.aim_y = aim.y;
             }
-            let mount = &mut unit.mounts[index];
             mount.shoot = shoot;
             mount.rotate = shoot;
             if !targeting.should_fire() {

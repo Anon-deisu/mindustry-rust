@@ -56,7 +56,7 @@ impl LogicDialog {
 
     pub(super) fn back(&self) -> Bounds {
         match self.page {
-            Page::Clear | Page::Rename => self.prompt_button(false),
+            Page::Clear => self.prompt_button(false),
             Page::Variables { globals: false, .. } => self.footer(0, 2, 210.0, 0),
             _ => self.footer(0, 1, 210.0, 0),
         }
@@ -192,16 +192,8 @@ impl LogicDialog {
     pub(super) fn prompt(&self) -> Bounds {
         let s = self.scale;
         let [left, right, top, bottom] = self.window_padding;
-        let (width, height) = if matches!(self.page, Page::Clear) {
-            (
-                514.0 * s,
-                89.0 * s + self.line_height + self.confirm_text_height,
-            )
-        } else {
-            (412.0 * s, 144.0 * s + self.line_height * 2.0)
-        };
-        let width = width + left + right;
-        let height = height + top + bottom;
+        let width = 514.0 * s + left + right;
+        let height = 89.0 * s + self.line_height + self.confirm_text_height + top + bottom;
         Bounds::new(
             (self.width - width) * 0.5,
             (self.height - height) * 0.5,
@@ -210,25 +202,10 @@ impl LogicDialog {
         )
     }
 
-    pub(super) fn name_bounds(&self) -> Bounds {
-        let content = self.inner(self.prompt());
-        let s = self.scale;
-        Bounds::new(
-            content.x + content.width * 0.5 - 200.0 * s,
-            content.y + 74.0 * s,
-            400.0 * s,
-            50.0 * s,
-        )
-    }
-
     pub(super) fn prompt_button(&self, accept: bool) -> Bounds {
         let content = self.inner(self.prompt());
         let s = self.scale;
-        let (width, pad) = if matches!(self.page, Page::Clear) {
-            (200.0, 2.0)
-        } else {
-            (120.0, 4.0)
-        };
+        let (width, pad) = (200.0, 2.0);
         let x = if accept { pad } else { -width - pad };
         Bounds::new(
             content.x + content.width * 0.5 + x * s,

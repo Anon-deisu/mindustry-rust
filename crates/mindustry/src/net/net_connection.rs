@@ -6,7 +6,6 @@ use super::{
     packets::KickReason,
 };
 use crate::{
-    EntityId,
     arc::util::{Time, log},
     entities::{entity_pool::EntityHandle, units::BuildPlan},
 };
@@ -23,15 +22,16 @@ pub enum Kick<'a> {
     Message(&'a str),
 }
 
-/// Network session metadata references the canonical PlayerWorld by entity ID.
+/// Network session metadata references the canonical PlayerWorld object.
 pub struct NetConnection {
     pub id: ConnectionId,
     pub address: String,
+    /// ArcConnection retains the peer address after close for blacklist().
+    pub(crate) udp_address: Option<std::net::IpAddr>,
     pub uuid: String,
     pub usid: String,
     pub mobile: bool,
     pub modclient: bool,
-    pub player: Option<EntityId>,
     /// The same player object stays attached to a retained connection after removal.
     pub player_handle: Option<EntityHandle>,
     pub kicked: bool,
@@ -59,11 +59,11 @@ impl NetConnection {
         Self {
             id,
             address,
+            udp_address: None,
             uuid: "AAAAAAAA".into(),
             usid: "AAAAAAAA".into(),
             mobile: false,
             modclient: false,
-            player: None,
             player_handle: None,
             kicked: false,
             connect_time: now_millis,
@@ -121,6 +121,22 @@ impl NetConnectionRef {
     }
     pub fn id(&self) -> ConnectionId {
         self.borrow().id
+    }
+    pub fn is_connected(&self, net: &Net) -> bool {
+        net.connections.contains_session(self) && net.provider.connection_info(self.id()).is_some()
+    }
+    pub fn blacklist(&self, admins: &mut Administration) {
+        let session = self.borrow();
+        admins.blacklist_dos(&session.address);
+        if let Some(address) = session.udp_address {
+            admins.blacklist_dos(&address.to_string());
+        }
+    }
+    /// A player and its original connection may be the only remaining owners
+    /// of one another once a retained network callback is released.
+    pub(crate) fn sole_player_link(&self, player: &EntityHandle) -> bool {
+        Rc::strong_count(&self.0) == 1
+            && self.borrow().player_handle.as_ref() == Some(player)
     }
     /// NetConnection.kick owns the duration, moderation record and logging.
     /// Net only serializes the appropriate overload and closes the transport.

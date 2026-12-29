@@ -4,23 +4,30 @@ use super::{BaseBuilderAI, RtsAI, base_builder_ai::core_unit_type};
 use crate::{
     TeamId,
     arc::graphics::Color,
-    content::{ContentRegistry, Planets},
+    content::{ContentRegistry, Planets, SectorPresets},
     core::{
         Logic, World,
         runtime_context::{RuntimeServices, UnitFrameContext},
     },
     entities::{UnitWorld, unit_creation::UnitCreateContext},
-    game::{GameState, SchematicBlockKind},
+    game::GameState,
+    io::type_io,
 };
 use std::{cell::RefCell, io, path::Path, rc::Rc};
 
 impl Logic {
     /// Sector generation and the server's base AI share the very same schematics.
-    pub fn load_ai_bases(&self, assets: &Path, registry: &ContentRegistry) -> io::Result<()> {
+    pub fn load_ai_bases(
+        &self,
+        assets: &Path,
+        registry: &ContentRegistry,
+        planets: &Planets,
+        presets: &SectorPresets,
+    ) -> io::Result<()> {
         self.bases
             .borrow_mut()
-            .load(assets, &self.world, &self.units, registry, |reference| {
-                SchematicBlockKind::for_block(self.world.resolve_block(reference))
+            .load(assets, &self.world, &self.units, registry, &|key| {
+                type_io::tech_node_exists(self, registry, &planets.all, &presets.all, key)
             })
     }
 

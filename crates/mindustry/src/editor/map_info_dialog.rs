@@ -92,6 +92,10 @@ impl Default for MapInfoDialog {
     }
 }
 impl MapInfoDialog {
+    pub(crate) fn act_scroll(&mut self, delta: f32) {
+        self.scroll.act(delta);
+    }
+
     pub fn show(
         &mut self,
         tags: &mut HashMap<String, String>,

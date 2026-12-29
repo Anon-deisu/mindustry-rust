@@ -10,9 +10,8 @@ use super::{
     runtime::{LogicDefinition, LogicRuntime, LogicState},
 };
 use crate::{
-    ContentId, EntityId, TilePosition,
+    EntityId, TilePosition,
     core::World,
-    ctype::ContentType,
     game::Rules,
     io::data::{Reads, Writes},
     logic::{AssembleError, GlobalVars},
@@ -57,7 +56,6 @@ impl LogicRuntime {
         units: &mut crate::entities::UnitWorld,
         rules: &Rules,
         references: &[crate::world::building_ref::BuildingRef],
-        content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
     ) -> io::Result<()> {
         use crate::world::building_ref::{BuildingRefTarget, with_building_ref};
         self.rules = rules.clone();
@@ -81,7 +79,6 @@ impl LogicRuntime {
                                 world,
                                 rules,
                                 &self.globals,
-                                content,
                                 &|id| units.unit_ref(id),
                             );
                             self.states.insert(id, state);
@@ -99,7 +96,6 @@ impl LogicRuntime {
                                 world,
                                 rules,
                                 &self.globals,
-                                content,
                                 &|id| units.unit_ref(id),
                             )
                         }
@@ -131,7 +127,7 @@ impl LogicState {
         block: &Block,
         input: &mut Reads<R>,
         revision: u8,
-        resolve: &impl Fn(crate::io::type_io::WireObject) -> crate::io::type_io::Object,
+        resolve: &impl Fn(crate::io::type_io::WireObject) -> io::Result<crate::io::type_io::Object>,
     ) -> io::Result<()> {
         match (self, definition) {
             (Self::Canvas(state), LogicDefinition::Canvas(_)) => state.read_saved(input),
@@ -140,7 +136,7 @@ impl LogicState {
                 state.read(input, revision)
             }
             (Self::Processor(state), LogicDefinition::Processor(definition)) => {
-                state.read_saved(input, revision, definition, block.privileged)
+                state.read_saved(input, revision, definition, block.privileged, resolve)
             }
             (Self::Memory(state), LogicDefinition::Memory(_)) => {
                 state.read_saved(input, revision, resolve)
@@ -183,7 +179,6 @@ impl LogicState {
         world: &World,
         rules: &Rules,
         globals: &GlobalVars,
-        content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
         unit_exists: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
     ) -> Result<(), AssembleError> {
         match (self, definition) {
@@ -193,7 +188,6 @@ impl LogicState {
                 world,
                 rules,
                 globals,
-                content,
                 unit_exists,
             ),
             (Self::Memory(state), LogicDefinition::Memory(_)) => {

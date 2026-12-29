@@ -4,9 +4,10 @@
 // Source: Arc/arc-core/src/arc/util/Timekeeper.java (7445105cd2683daf5b9ac7033ebb07265d3e814d)
 //! Client slash commands borrow the server's Administration and canonical Logic.
 mod java_commands;
+pub(crate) use java_commands::JavaEvent;
 
 use super::{
-    Net, NetConnectionRef,
+    Net,
     administration::{Administration, ChatDecision},
     arc_net_provider::ConnectionId,
     net::now_millis,
@@ -43,7 +44,7 @@ pub struct ClientCommandContext<'a> {
     pub admins: &'a mut Administration,
     pub net: &'a mut Net,
     pub logic: &'a mut Logic,
-    pub player: EntityId,
+    pub player: &'a EntityHandle,
     pub settings: &'a Settings,
     pub sync_world: &'a mut dyn FnMut(&mut Net, &mut Logic, ConnectionId) -> io::Result<()>,
     pub local_message: &'a mut dyn FnMut(LocalCommandMessage),
@@ -135,20 +136,17 @@ pub struct LocalCommandMessage {
 }
 
 pub struct VoteSession {
-    /// Like VoteSession.target and target.con, these references outlive removal
-    /// from Groups.player and do not start referring to a new player with the same ID.
+    /// The target retains its original connection after leaving Groups.player.
     pub target: EntityHandle,
-    pub target_connection: NetConnectionRef,
     pub voted: RefCell<HashMap<String, i32>>,
     pub votes: Cell<i32>,
     task: OnceCell<TimerTask>,
 }
 
 impl VoteSession {
-    fn new(target: &Player, net: &Net, logic: &Logic, duration: f32) -> Rc<Self> {
+    fn new(target: &Player, logic: &Logic, duration: f32) -> Rc<Self> {
         let session = Rc::new(Self {
             target: target.reference.clone(),
-            target_connection: net.connections.for_player(&target.reference).unwrap(),
             voted: RefCell::new(HashMap::new()),
             votes: Cell::new(0),
             task: OnceCell::new(),
@@ -232,7 +230,7 @@ impl ClientCommands {
                 "[lightgray]Vote failed. Not enough votes to kick[orange] {}[lightgray].",
                 name_of(logic.players.resolve_handle(&vote.target))
             );
-            self.broadcast(net, logic, &message, local_message)?;
+            self.broadcast(net, &message, local_message)?;
             self.currently_kicking = None;
             vote.cancel();
         }
@@ -246,7 +244,7 @@ impl ClientCommands {
         admins: &mut Administration,
         net: &mut Net,
         logic: &mut Logic,
-        player: EntityId,
+        player: &EntityHandle,
         message: &str,
         settings: &Settings,
         mut sync_world: impl FnMut(&mut Net, &mut Logic, ConnectionId) -> io::Result<()>,
@@ -259,7 +257,7 @@ impl ClientCommands {
             | ResponseType::FewArguments
             | ResponseType::ManyArguments => {
                 if let Some(message) =
-                    (self.invalid_handler)(logic.players.player(player), &response, &self.commands)
+                    (self.invalid_handler)(logic.players.resolve_handle(player), &response, &self.commands)
                 {
                     self.reply(net, logic, player, &message, &mut local_message)?;
                 }
@@ -321,7 +319,8 @@ impl ClientCommands {
             )?,
             "vote" => self.vote(admins, net, logic, player, arguments[0], local_message)?,
             "sync" => {
-                if logic.players.player(player).local {
+                let actor = logic.players.resolve_handle(player);
+                if actor.local {
                     self.reply(
                         net,
                         logic,
@@ -330,8 +329,8 @@ impl ClientCommands {
                         local_message,
                     )?;
                 } else {
-                    let connection = net.connections.for_player(&logic.players.player(player).reference).unwrap().id();
-                    let uuid = net.connections.get(&connection).unwrap().uuid.clone();
+                    let connection = actor.con.clone().unwrap();
+                    let uuid = actor.uuid();
                     let now = now_millis();
                     let info = admins.get_info(&uuid);
                     if now - info.last_sync_time < 1000 * 5 {
@@ -342,13 +341,13 @@ impl ClientCommands {
                             "[scarlet]You may only /sync every 5 seconds.",
                             local_message,
                         )?;
-                    } else {
+                    } else if net.connections.contains_session(&connection) {
                         info.last_sync_time = now;
                         net.send_rpc_to(
-                            connection,
+                            connection.id(),
                             &RpcPacket::new(RpcId::WorldDataBegin, |_| Ok(()))?,
                         )?;
-                        sync_world(net, logic, connection)?;
+                        sync_world(net, logic, connection.id())?;
                     }
                 }
             }
@@ -361,7 +360,7 @@ impl ClientCommands {
         &mut self,
         net: &mut Net,
         logic: &Logic,
-        player: EntityId,
+        player: &EntityHandle,
         args: &[&str],
         local_message: &mut dyn FnMut(LocalCommandMessage),
     ) -> io::Result<()> {
@@ -408,16 +407,16 @@ impl ClientCommands {
         admins: &mut Administration,
         net: &mut Net,
         logic: &Logic,
-        player: EntityId,
+        player: &EntityHandle,
         message: &str,
         settings: &Settings,
         local_message: &mut dyn FnMut(LocalCommandMessage),
     ) -> io::Result<()> {
-        let actor = logic.players.player(player);
-        let uuid = player_uuid(net, actor);
+        let actor = logic.players.resolve_handle(player);
+        let uuid = actor.uuid();
         let now = now_millis();
         let message = match admins.filter_message_for_player(
-            player,
+            player.id(),
             &uuid,
             message,
             actor.local,
@@ -430,7 +429,7 @@ impl ClientCommands {
             ChatDecision::Suppressed { message, kick } => {
                 self.reply(net, logic, player, &message, local_message)?;
                 if let Some((reason, duration)) = kick {
-                    net.connections.for_player(&actor.reference).unwrap().kick(
+                    actor.con.as_ref().unwrap().kick(
                         net, admins, Kick::Message(&reason), Some(duration),
                     )?;
                 }
@@ -449,11 +448,10 @@ impl ClientCommands {
         {
             self.send_player(
                 net,
-                logic,
-                recipient.id,
+                recipient,
                 &formatted,
                 Some(&message),
-                Some(player),
+                Some(player.id()),
                 local_message,
             )?;
         }
@@ -464,11 +462,11 @@ impl ClientCommands {
         &mut self,
         net: &mut Net,
         logic: &Logic,
-        player: EntityId,
+        player: &EntityHandle,
         message: &str,
         local_message: &mut dyn FnMut(LocalCommandMessage),
     ) -> io::Result<()> {
-        let actor = logic.players.player(player);
+        let actor = logic.players.resolve_handle(player);
         if !actor.admin {
             return self.reply(
                 net,
@@ -490,11 +488,10 @@ impl ClientCommands {
         {
             self.send_player(
                 net,
-                logic,
-                recipient.id,
+                recipient,
                 &formatted,
                 Some(message),
-                Some(player),
+                Some(player.id()),
                 local_message,
             )?;
         }
@@ -506,7 +503,7 @@ impl ClientCommands {
         admins: &mut Administration,
         net: &mut Net,
         logic: &Logic,
-        player: EntityId,
+        player: &EntityHandle,
         args: &[&str],
         settings: &Settings,
         local_message: &mut dyn FnMut(LocalCommandMessage),
@@ -529,7 +526,7 @@ impl ClientCommands {
                 local_message,
             );
         }
-        let actor = logic.players.player(player);
+        let actor = logic.players.resolve_handle(player);
         if actor.local {
             return self.reply(
                 net,
@@ -553,7 +550,7 @@ impl ClientCommands {
             for target in logic.players.iter_group().filter(|target| {
                 !target.admin
                     && !target.reference.ptr_eq(&actor.reference)
-                    && net.connections.for_player(&target.reference).is_some()
+                    && target.con.is_some()
             }) {
                 message.push_str(&format!(
                     "[lightgray] {}[accent] (#{})\n",
@@ -623,7 +620,7 @@ impl ClientCommands {
                 local_message,
             );
         }
-        let uuid = player_uuid(net, actor);
+        let uuid = actor.uuid();
         let cooldown = self.cooldowns.entry(uuid.clone())
             .or_insert_with(|| Timekeeper::of_seconds(self.vote_cooldown as f32));
         if !cooldown.get() {
@@ -638,11 +635,10 @@ impl ClientCommands {
                 local_message,
             );
         }
-        let session = VoteSession::new(target, net, logic, self.vote_duration);
+        let session = VoteSession::new(target, logic, self.vote_duration);
         self.cast_vote(admins, net, logic, &session, player, 1, local_message)?;
         self.broadcast(
             net,
-            logic,
             &format!("[lightgray]Reason:[orange] {}[lightgray].", args[1]),
             local_message,
         )?;
@@ -656,7 +652,7 @@ impl ClientCommands {
         admins: &mut Administration,
         net: &mut Net,
         logic: &Logic,
-        player: EntityId,
+        player: &EntityHandle,
         argument: &str,
         local_message: &mut dyn FnMut(LocalCommandMessage),
     ) -> io::Result<()> {
@@ -669,11 +665,10 @@ impl ClientCommands {
                 local_message,
             );
         };
-        let actor = logic.players.player(player);
+        let actor = logic.players.resolve_handle(player);
         if actor.admin && argument.eq_ignore_ascii_case("c") {
             self.broadcast(
                 net,
-                logic,
                 &format!(
                     "[lightgray]Vote canceled by admin[orange] {}[lightgray].",
                     name_of(actor)
@@ -699,7 +694,7 @@ impl ClientCommands {
             "n" | "no" => -1,
             _ => 0,
         };
-        let uuid = player_uuid(net, actor);
+        let uuid = actor.uuid();
         let ip = &admins.get_info(&uuid).last_ip;
         if vote.voted.borrow().get(&uuid).copied().unwrap_or(2) == sign
             || vote.voted.borrow().get(ip).copied().unwrap_or(2) == sign
@@ -748,12 +743,12 @@ impl ClientCommands {
         net: &mut Net,
         logic: &Logic,
         vote: &VoteSession,
-        player: EntityId,
+        player: &EntityHandle,
         sign: i32,
         local_message: &mut dyn FnMut(LocalCommandMessage),
     ) -> io::Result<()> {
-        let message = record_vote(vote, admins, net, logic, player, sign);
-        self.broadcast(net, logic, &message, local_message)?;
+        let message = record_vote(vote, admins, logic, player, sign);
+        self.broadcast(net, &message, local_message)?;
         self.check_pass(admins, net, logic, vote, local_message)?;
         Ok(())
     }
@@ -774,18 +769,15 @@ impl ClientCommands {
             name_of(logic.players.resolve_handle(&vote.target)),
             self.kick_duration / 60
         );
-        self.broadcast(net, logic, &message, local_message)?;
-        for player in logic.players.iter_group() {
-            if let Some(session) = net.connections.for_player(&player.reference) {
-                if session.borrow().uuid == vote.target_connection.borrow().uuid {
-                    session.kick(
-                        net,
-                        admins,
-                        Kick::Reason(KickReason::Vote),
-                        Some(self.kick_duration.wrapping_mul(1000).into()),
-                    )?;
-                }
-            }
+        self.broadcast(net, &message, local_message)?;
+        let uuid = logic.players.resolve_handle(&vote.target).uuid();
+        for player in logic.players.iter_group().filter(|p| p.uuid() == uuid) {
+            player.con.as_ref().unwrap().kick(
+                net,
+                admins,
+                Kick::Reason(KickReason::Vote),
+                Some(self.kick_duration.wrapping_mul(1000).into()),
+            )?;
         }
         self.currently_kicking = None;
         vote.cancel();
@@ -796,41 +788,38 @@ impl ClientCommands {
         &mut self,
         net: &mut Net,
         logic: &Logic,
-        player: EntityId,
+        player: &EntityHandle,
         text: &str,
         local_message: &mut dyn FnMut(LocalCommandMessage),
     ) -> io::Result<()> {
-        self.send_player(net, logic, player, text, None, None, local_message)
+        self.send_player(net, logic.players.resolve_handle(player), text, None, None, local_message)
     }
 
     fn send_player(
         &mut self,
         net: &mut Net,
-        logic: &Logic,
-        player: EntityId,
+        player: &Player,
         text: &str,
         unformatted: Option<&str>,
         sender: Option<EntityId>,
         local_message: &mut dyn FnMut(LocalCommandMessage),
     ) -> io::Result<()> {
-        if logic.players.player(player).local {
+        if player.local {
             local_message(LocalCommandMessage {
                 formatted: text.into(),
                 message: None,
                 sender: None,
                 play_sound: false,
             });
-            Ok(())
-        } else {
-            let id = net.connections.for_player(&logic.players.player(player).reference).unwrap().id();
-            super::call::send_player_chat(net, id, text, unformatted, sender)
+        } else if let Some(con) = &player.con && net.connections.contains_session(con) {
+            super::call::send_player_chat(net, con.id(), text, unformatted, sender)?;
         }
+        Ok(())
     }
 
     fn broadcast(
         &mut self,
         net: &mut Net,
-        _logic: &Logic,
         text: &str,
         local_message: &mut dyn FnMut(LocalCommandMessage),
     ) -> io::Result<()> {
@@ -857,12 +846,11 @@ impl ClientCommands {
 fn record_vote(
     vote: &VoteSession,
     admins: &mut Administration,
-    net: &Net,
     logic: &Logic,
-    player: EntityId,
+    player: &EntityHandle,
     sign: i32,
 ) -> String {
-    let uuid = player_uuid(net, logic.players.player(player));
+    let uuid = logic.players.resolve_handle(player).uuid();
     let ip = &admins.get_info(&uuid).last_ip;
     let mut voted = vote.voted.borrow_mut();
     let last = voted.get(&uuid).copied().unwrap_or(0) | voted.get(ip).copied().unwrap_or(0);
@@ -871,7 +859,7 @@ fn record_vote(
     voted.insert(ip.clone(), sign);
     format!(
         "[lightgray]{}[lightgray] has voted on kicking[orange] {}[lightgray].[accent] ({}/{})\n[lightgray]Type[orange] /vote <y/n>[] to agree.",
-        name_of(logic.players.player(player)),
+        name_of(logic.players.resolve_handle(player)),
         name_of(logic.players.resolve_handle(&vote.target)),
         vote.votes.get(),
         ClientCommands::votes_required(logic)
@@ -880,12 +868,6 @@ fn record_vote(
 
 fn name_of(player: &Player) -> &str {
     player.name.as_deref().unwrap_or("null")
-}
-
-fn player_uuid(net: &Net, player: &Player) -> String {
-    net.connections
-        .for_player(&player.reference)
-        .map_or_else(|| "[LOCAL]".into(), |connection| connection.borrow().uuid.clone())
 }
 
 fn closest<'a, R>(handler: &'a CommandHandler<R>, name: &str) -> Option<&'a Command<R>> {

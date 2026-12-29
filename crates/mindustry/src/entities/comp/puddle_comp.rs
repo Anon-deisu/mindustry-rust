@@ -13,7 +13,7 @@ use crate::{
         CombatWorld, UnitCombatAccess, UnitWorld, entity_group,
         entity_pool::EntityHandle,
         fires::Fires,
-        puddles::{CellPuddleWorld, PuddleContext, Puddles, chance},
+        puddles::{CellPuddleWorld, PuddleContext, Puddles},
     },
     graphics::{DrawList, Drawf, Layer},
     type_::Liquid,
@@ -107,35 +107,15 @@ impl Puddle {
     pub const fn clip_size(&self) -> f32 {
         50.0
     }
-    pub fn remove(world: &mut World, id: EntityId, services: &mut crate::core::runtime_context::RuntimeServices<'_>) {
-        Puddles::remove(world, id, services);
-    }
-    pub fn after_read(world: &mut World, id: EntityId) {
-        Puddles::register(world, id);
-    }
+
     pub fn after_read_ref(world: &mut World, identity: &EntityHandle) {
         Puddles::register_ref(world, identity);
     }
-    pub fn after_sync(world: &mut World, id: EntityId) {
-        let identity = world.puddles.by_id[&id].identity.clone();
-        Self::after_sync_ref(world, &identity);
-    }
+
     pub fn after_sync_ref(world: &mut World, identity: &EntityHandle) {
         if world.puddles.resolve(identity).liquid >= 0 {
             Puddles::register_ref(world, identity);
         }
-    }
-
-    pub fn update(
-        world: &mut World,
-        combat: &mut CombatWorld,
-        units: &mut UnitWorld,
-        id: EntityId,
-        context: PuddleContext,
-        frame: &mut UnitFrameContext<'_, '_>,
-    ) -> io::Result<()> {
-        let identity = world.puddles.by_id[&id].identity.clone();
-        Self::update_ref(world, combat, units, &identity, context, frame)
     }
 
     pub fn update_ref(
@@ -182,21 +162,22 @@ impl Puddle {
                         other.block == world.block_ref(crate::content::Blocks::AIR)
                             || liquid.move_through_blocks
                     })
-                    .map(|other| other.pos());
+                    .map(|other| other.object_ref());
                 if let Some(other) = other {
                     targets += 1;
-                    Puddles::deposit(
+                    Puddles::deposit_ref(
                         world,
                         combat,
                         &mut UnitCombatAccess::new(units),
                         frame,
-                        other,
-                        tile.pos(),
+                        &other,
+                        &tile,
                         liquid_id,
                         deposited,
                         false,
                         false,
                         context,
+                        None,
                         None,
                     )?;
                 }
@@ -266,7 +247,7 @@ impl Puddle {
             }
             if liquid.temperature > 0.7
                 && world.resolve_tile(&tile).build.is_some()
-                && chance(&mut world.rng, 0.5)
+                && Mathf::chance(&mut world.rng, 0.5)
             {
                 Fires::create(
                     world,
@@ -306,13 +287,14 @@ impl Puddle {
             let mut access = UnitCombatAccess::new(units);
             cell.update(
                 &mut CellPuddleWorld {
+                    puddle: identity,
                     world,
                     combat,
                     access: &mut access,
                     frame,
                     context,
                 },
-                tile.pos(),
+                &tile,
                 liquid_id,
                 amount,
                 Puddles::MAX_LIQUID,

@@ -1,7 +1,7 @@
 // Source: core/src/mindustry/type/CellLiquid.java
 use crate::{
-    ContentId, TilePosition,
-    arc::{graphics::Color, math::geom::Geometry},
+    ContentId,
+    arc::{graphics::Color, math::{Mathf, geom::Geometry}},
 };
 use std::io;
 
@@ -34,21 +34,23 @@ impl Default for CellLiquid {
 
 /// Operations used by CellLiquid's source update, supplied by the world/puddle owner.
 pub trait CellLiquidWorld {
-    fn nearby(&self, tile: TilePosition, dx: i32, dy: i32) -> Option<TilePosition>;
-    fn building_liquid(&self, tile: TilePosition, liquid: ContentId) -> Option<f32>;
-    fn remove_building_liquid(&mut self, tile: TilePosition, liquid: ContentId, amount: f32);
+    type Tile;
+    type Puddle;
+    fn nearby(&self, tile: &Self::Tile, dx: i32, dy: i32) -> Option<Self::Tile>;
+    fn building_liquid(&self, tile: &Self::Tile, liquid: ContentId) -> Option<f32>;
+    fn remove_building_liquid(&mut self, tile: &Self::Tile, liquid: ContentId, amount: f32);
     fn deposit(
         &mut self,
-        source: TilePosition,
-        target: TilePosition,
+        target: &Self::Tile,
+        source: &Self::Tile,
         liquid: ContentId,
         amount: f32,
     ) -> io::Result<()>;
-    fn damage_building(&mut self, tile: TilePosition, amount: f32) -> io::Result<()>;
-    fn puddle(&self, tile: TilePosition) -> Option<(ContentId, f32)>;
-    fn subtract_puddle(&mut self, tile: TilePosition, amount: f32);
-    fn add_puddle_liquid(&mut self, tile: TilePosition, amount: f32);
-    fn remove_puddle(&mut self, tile: TilePosition);
+    fn damage_building(&mut self, tile: &Self::Tile, amount: f32) -> io::Result<()>;
+    fn puddle(&self, tile: &Self::Tile) -> Option<(Self::Puddle, ContentId, f32)>;
+    fn subtract_puddle(&mut self, puddle: &Self::Puddle, amount: f32);
+    fn add_puddle_liquid(&mut self, amount: f32);
+    fn remove_puddle(&mut self, puddle: &Self::Puddle);
     fn neoplasm_reacted(&mut self) -> io::Result<()>;
 }
 impl CellLiquid {
@@ -59,10 +61,10 @@ impl CellLiquid {
             0.0
         }
     }
-    pub fn update(
+    pub fn update<W: CellLiquidWorld>(
         &self,
-        world: &mut impl CellLiquidWorld,
-        tile: TilePosition,
+        world: &mut W,
+        tile: &W::Tile,
         liquid: ContentId,
         amount: f32,
         max_liquid: f32,
@@ -76,14 +78,14 @@ impl CellLiquid {
         let Some(target) = self.spread_target else {
             return Ok(());
         };
-        let scaling = (amount / max_liquid).clamp(0.0, 1.0).powf(2.0);
+        let scaling = Mathf::pow(Mathf::clamp(amount / max_liquid), 2.0);
         let mut reacted = false;
         for point in Geometry::D4C {
             if let Some(other) = world.nearby(tile, point.x, point.y) {
-                if let Some(stored) = world.building_liquid(other, target).filter(|&v| v > 0.0001) {
-                    let converted = stored.min(self.max_spread * delta * scaling);
-                    world.remove_building_liquid(other, target, converted * self.remove_scaling);
-                    world.deposit(other, other, liquid, converted * self.spread_conversion)?;
+                if let Some(stored) = world.building_liquid(&other, target).filter(|&v| v > 0.0001) {
+                    let converted = Mathf::min(stored, self.max_spread * delta * scaling);
+                    world.remove_building_liquid(&other, target, converted * self.remove_scaling);
+                    world.deposit(&other, &other, liquid, converted * self.spread_conversion)?;
                     reacted = true;
                 }
             }
@@ -91,10 +93,10 @@ impl CellLiquid {
         if self.spread_damage > 0.0 {
             if let Some(stored) = world.building_liquid(tile, target).filter(|&v| v > 0.0001) {
                 reacted = true;
-                let spread = (stored * self.spread_conversion).min(self.max_spread * delta) / 2.0;
+                let spread = Mathf::min(stored * self.spread_conversion, self.max_spread * delta) / 2.0;
                 for point in Geometry::D4 {
                     if let Some(other) = world.nearby(tile, point.x, point.y) {
-                        world.deposit(other, tile, liquid, spread)?;
+                        world.deposit(tile, &other, liquid, spread)?;
                     }
                 }
                 world.damage_building(tile, self.spread_damage * delta * scaling)?;
@@ -102,17 +104,18 @@ impl CellLiquid {
         }
         for point in Geometry::D4 {
             if let Some(other) = world.nearby(tile, point.x, point.y) {
-                if let Some((other_liquid, other_amount)) = world.puddle(other) {
+                if let Some((puddle, other_liquid, other_amount)) = world.puddle(&other) {
                     if other_liquid == target {
-                        let converted = other_amount.min(
-                            (self.max_spread * delta * scaling).max(other_amount * 0.25 * scaling),
+                        let converted = Mathf::min(
+                            other_amount,
+                            Mathf::max(self.max_spread * delta * scaling, other_amount * 0.25 * scaling),
                         );
-                        world.subtract_puddle(other, converted);
-                        world.add_puddle_liquid(tile, converted);
+                        world.subtract_puddle(&puddle, converted);
+                        world.add_puddle_liquid(converted);
                         reacted = true;
                         if other_amount - converted <= max_liquid / 3.0 {
-                            world.remove_puddle(other);
-                            world.deposit(tile, other, liquid, converted.max(max_liquid / 3.0))?;
+                            world.remove_puddle(&puddle);
+                            world.deposit(&other, tile, liquid, Mathf::max(converted, max_liquid / 3.0))?;
                         }
                     }
                 }
@@ -128,6 +131,7 @@ impl CellLiquid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TilePosition;
     use std::collections::HashMap;
 
     #[derive(Default)]
@@ -138,34 +142,36 @@ mod tests {
     }
 
     impl CellLiquidWorld for World {
-        fn nearby(&self, tile: TilePosition, dx: i32, dy: i32) -> Option<TilePosition> {
-            Some(tile + dx + dy * 100)
+        type Tile = TilePosition;
+        type Puddle = TilePosition;
+        fn nearby(&self, tile: &TilePosition, dx: i32, dy: i32) -> Option<TilePosition> {
+            Some(*tile + dx + dy * 100)
         }
-        fn building_liquid(&self, tile: TilePosition, liquid: ContentId) -> Option<f32> {
-            self.building_liquids.get(&(tile, liquid)).copied()
+        fn building_liquid(&self, tile: &TilePosition, liquid: ContentId) -> Option<f32> {
+            self.building_liquids.get(&(*tile, liquid)).copied()
         }
-        fn remove_building_liquid(&mut self, tile: TilePosition, liquid: ContentId, amount: f32) {
-            self.removed.push((tile, liquid, amount));
+        fn remove_building_liquid(&mut self, tile: &TilePosition, liquid: ContentId, amount: f32) {
+            self.removed.push((*tile, liquid, amount));
         }
         fn deposit(
             &mut self,
-            source: TilePosition,
-            target: TilePosition,
+            target: &TilePosition,
+            source: &TilePosition,
             liquid: ContentId,
             amount: f32,
         ) -> io::Result<()> {
-            self.deposits.push((source, target, liquid, amount));
+            self.deposits.push((*target, *source, liquid, amount));
             Ok(())
         }
-        fn damage_building(&mut self, _: TilePosition, _: f32) -> io::Result<()> {
+        fn damage_building(&mut self, _: &TilePosition, _: f32) -> io::Result<()> {
             Ok(())
         }
-        fn puddle(&self, _: TilePosition) -> Option<(ContentId, f32)> {
+        fn puddle(&self, _: &TilePosition) -> Option<(TilePosition, ContentId, f32)> {
             None
         }
-        fn subtract_puddle(&mut self, _: TilePosition, _: f32) {}
-        fn add_puddle_liquid(&mut self, _: TilePosition, _: f32) {}
-        fn remove_puddle(&mut self, _: TilePosition) {}
+        fn subtract_puddle(&mut self, _: &TilePosition, _: f32) {}
+        fn add_puddle_liquid(&mut self, _: f32) {}
+        fn remove_puddle(&mut self, _: &TilePosition) {}
         fn neoplasm_reacted(&mut self) -> io::Result<()> {
             Ok(())
         }
@@ -183,7 +189,7 @@ mod tests {
         world.building_liquids.insert((0, 1), 10.0);
 
         liquid
-            .update(&mut world, 0, 2, 70.0, 70.0, 1.0, true, 99)
+            .update(&mut world, &0, 2, 70.0, 70.0, 1.0, true, 99)
             .unwrap();
 
         assert_eq!(world.removed, [(1, 1, 0.125), (0, 1, 0.1875)]);

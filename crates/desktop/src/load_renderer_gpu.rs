@@ -6,6 +6,7 @@
 use crate::{
     font::TechFont,
     planet_gpu::{GpuMesh, program},
+    renderer::sprite_batch_gpu::{self, Vertex},
 };
 use crate::gl_profiler as glow;
 use mindustry::{
@@ -116,6 +117,7 @@ pub(crate) struct LoadRendererGpu {
     blur_a: Target,
     blur_b: Target,
     program: glow::Program,
+    mix_packed: f32,
     threshold: glow::Program,
     convolve: glow::Program,
     combine: glow::Program,
@@ -181,7 +183,7 @@ impl LoadRendererGpu {
             .or_else(|_| pair(false, false))?;
         let blur_a = Target::new(gl, [2, 2], false, false)?;
         let blur_b = Target::new(gl, [2, 2], false, false)?;
-        let draw_program = program(gl, DRAW_VERTEX, DRAW_FRAGMENT, true)?;
+        let draw_program = sprite_batch_gpu::program(gl)?;
         let threshold = program(gl, SCREEN_VERTEX, THRESHOLD_FRAGMENT, true)?;
         let convolve = program(gl, SCREEN_VERTEX, CONVOLVE_FRAGMENT, true)?;
         let combine = program(gl, SCREEN_VERTEX, COMBINE_FRAGMENT, true)?;
@@ -197,10 +199,7 @@ impl LoadRendererGpu {
             let buffer = gl.create_buffer()?;
             gl.bind_vertex_array(Some(vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(buffer));
-            for (index, count, offset) in [(0, 2, 0), (1, 2, 8), (2, 4, 16)] {
-                gl.enable_vertex_attrib_array(index);
-                gl.vertex_attrib_pointer_f32(index, count, glow::FLOAT, false, 32, offset);
-            }
+            Vertex::attributes(gl);
             let screen_vao = gl.create_vertex_array()?;
             let screen_buffer = gl.create_buffer()?;
             gl.bind_vertex_array(Some(screen_vao));
@@ -237,6 +236,7 @@ impl LoadRendererGpu {
             blur_a,
             blur_b,
             program: draw_program,
+            mix_packed: Color::CLEAR.to_float_bits(),
             threshold,
             convolve,
             combine,
@@ -386,6 +386,7 @@ impl LoadRendererGpu {
         }
     }
     fn command(&mut self, gl: &glow::Context, c: &DrawCommand) -> Result<()> {
+        self.mix_packed = c.mix.to_float_bits();
         unsafe {
             gl.uniform_matrix_3_f32_slice(
                 gl.get_uniform_location(self.program, "u_transform")
@@ -545,7 +546,7 @@ impl LoadRendererGpu {
         let mut vertices = Vec::new();
         for i in 1..points.len() - 1 {
             for point in [points[0], points[i], points[i + 1]] {
-                vertex(&mut vertices, point, [0., 0.], color);
+                vertices.push(Vertex::new(point, color, [0., 0.], self.mix_packed));
             }
         }
         self.submit(gl, &vertices, self.white);
@@ -557,21 +558,17 @@ impl LoadRendererGpu {
         colors: [Color; 4],
         texture: glow::Texture,
     ) {
-        let uv = [[0., 1.], [1., 1.], [1., 0.], [0., 0.]];
-        let mut vertices = Vec::with_capacity(48);
-        for i in [0, 1, 2, 2, 3, 0] {
-            vertex(&mut vertices, points[i], uv[i], colors[i]);
-        }
+        let vertices = Vertex::quad(points, colors, [0., 0., 1., 1.], self.mix_packed);
         self.submit(gl, &vertices, texture);
     }
-    fn submit(&self, gl: &glow::Context, vertices: &[f32], texture: glow::Texture) {
+    fn submit(&self, gl: &glow::Context, vertices: &[Vertex], texture: glow::Texture) {
         unsafe {
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(texture));
             gl.bind_vertex_array(Some(self.vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.buffer));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes(vertices), glow::STREAM_DRAW);
-            gl.draw_arrays(glow::TRIANGLES, 0, (vertices.len() / 8) as i32);
+            gl.draw_arrays(glow::TRIANGLES, 0, vertices.len() as i32);
         }
     }
     fn screen(&self, gl: &glow::Context, program: glow::Program, texture: glow::Texture) {
@@ -774,9 +771,6 @@ unsafe fn texture(
 fn bytes<T>(v: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(v.as_ptr().cast(), std::mem::size_of_val(v)) }
 }
-fn vertex(v: &mut Vec<f32>, p: [f32; 2], uv: [f32; 2], c: Color) {
-    v.extend([p[0], p[1], uv[0], uv[1], c.r, c.g, c.b, c.a]);
-}
 fn rect(b: [f32; 4]) -> [[f32; 2]; 4] {
     [
         [b[0], b[1]],
@@ -785,15 +779,6 @@ fn rect(b: [f32; 4]) -> [[f32; 2]; 4] {
         [b[0], b[1] + b[3]],
     ]
 }
-const DRAW_VERTEX: &str = r#"
-layout(location=0) in vec2 a_position;
-layout(location=1) in vec2 a_texCoord0;
-layout(location=2) in vec4 a_color;
-uniform vec2 u_viewport; uniform mat3 u_transform;
-out vec2 v_texCoords; out vec4 v_color;
-void main(){vec2 p=(u_transform*vec3(a_position,1.0)).xy;gl_Position=vec4(p/u_viewport*2.0-1.0,0.0,1.0);v_texCoords=a_texCoord0;v_color=a_color;}
-"#;
-const DRAW_FRAGMENT: &str = r#"in vec2 v_texCoords;in vec4 v_color;uniform sampler2D u_texture0;void main(){gl_FragColor=texture2D(u_texture0,v_texCoords)*v_color;}"#;
 const SCREEN_VERTEX: &str = r#"attribute vec4 a_position;attribute vec2 a_texCoord0;varying vec2 v_texCoords;void main(){v_texCoords=a_texCoord0;gl_Position=a_position;}"#;
 const COPY_FRAGMENT: &str = r#"varying vec2 v_texCoords;uniform sampler2D u_texture0;void main(){gl_FragColor=texture2D(u_texture0,v_texCoords);}"#;
 const THRESHOLD_FRAGMENT: &str = r#"uniform sampler2D u_texture0;uniform float treshold;uniform float tresholdInvTx;varying vec2 v_texCoords;void main(){vec4 tex=texture2D(u_texture0,v_texCoords);gl_FragColor=(tex-treshold)*tresholdInvTx;}"#;

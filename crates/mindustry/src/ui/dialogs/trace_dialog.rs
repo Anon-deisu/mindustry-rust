@@ -15,7 +15,7 @@ pub struct TraceDialog {
     frame: DialogFrame,
     player_name: String,
     info: Option<TraceInfo>,
-    list_scroll: [SettingsScroll; 2],
+    pub(super) list_scroll: [SettingsScroll; 2],
 }
 impl Default for TraceDialog {
     fn default() -> Self {

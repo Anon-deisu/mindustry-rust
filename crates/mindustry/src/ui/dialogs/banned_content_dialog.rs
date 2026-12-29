@@ -151,6 +151,12 @@ impl Default for BannedContentDialog {
     }
 }
 impl BannedContentDialog {
+    pub(super) fn act_scroll(&mut self, delta: f32) {
+        for scroll in &mut self.scroll {
+            scroll.act(delta);
+        }
+    }
+
     const HEADING_HEIGHT: f32 = 40.0;
     const BULK_ROW_HEIGHT: f32 = 40.0 + 10.0;
 

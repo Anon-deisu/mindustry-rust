@@ -50,7 +50,17 @@ pub fn read_data_patches<R: Read>(
         return Ok(assets);
     }
     input.read_i32()?; // DataPatcher patch format version: upstream currently ignores it.
-    let count = input.read_i32()?;
+    read_assets(input, cache)
+}
+
+/// SaveVersion.readDataPatches reads the v13 format version before looking
+/// up the headless planet hint, then consumes this asset list.
+pub(super) fn read_assets<R: Read>(
+    input: &mut Reads<R>,
+    cache: &mut DataAssetCache,
+) -> io::Result<Vec<Asset>> {
+    let count = super::type_io::array_length(input.read_i32()?)?;
+    let mut assets = Vec::new();
     for _ in 0..count {
         let ordinal = input.read_i8()?;
         let kind = DataAssetType::ALL

@@ -1,11 +1,18 @@
 // Source: core/src/mindustry/entities/comp/ShieldComp.java
 use super::{HealthComp, HealthEvent};
+use crate::arc::math::Mathf;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[must_use]
 pub struct ShieldDamage {
     pub health_event: HealthEvent,
-    pub shield_broken: bool,
+    check_shield_break: bool,
+}
+impl ShieldDamage {
+    /// rawDamage reads shield *after* the synchronous kill callback.
+    pub fn shield_broken(self, shield: &ShieldComp) -> bool {
+        self.check_shield_break && shield.shield <= 0.0001
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -101,24 +108,20 @@ impl ShieldComp {
         if had_shields {
             self.shield_alpha = 1.0;
         }
-        let shield_damage = if self.shield.is_nan() || amount.is_nan() {
-            f32::NAN
-        } else {
-            self.shield.max(0.0).min(amount)
-        };
+        let shield_damage = Mathf::min(Mathf::max_zero(self.shield), amount);
         self.shield -= shield_damage;
         health.hit_time = 1.0;
         amount -= shield_damage;
         let mut result = ShieldDamage {
             health_event: HealthEvent::Unchanged,
-            shield_broken: false,
+            check_shield_break: false,
         };
         if amount > 0.0 && killable {
             health.health -= amount;
             if health.health <= 0.0 && !health.dead {
                 result.health_event = HealthEvent::Killed;
             }
-            result.shield_broken = had_shields && self.shield <= 0.0001;
+            result.check_shield_break = had_shields;
         }
         result
     }

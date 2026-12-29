@@ -722,16 +722,17 @@ impl ContentParser {
                             if let Jval::Object(properties) = &generator
                                 && let Some((_, loadout)) = properties.iter().find(|(key, _)| key == "defaultLoadout")
                             {
-                                planet.generator_loadout = Some(parse_schematic(
+                                let schematic = parse_schematic(
                                     loadout,
-                                    campaign.loadouts,
-                                    campaign.file_tree,
+                                    campaign,
                                     world,
                                     units.as_deref(),
                                     registry,
-                                )?);
+                                )?;
+                                campaign.planets.all[key.id as usize].generator_loadout = Some(schematic);
                             }
                         }
+                        let planet = &mut campaign.planets.all[key.id as usize];
                         if let Some(mesh) = take_value(&mut remaining, "mesh") {
                             planet.mesh_loader = parse_surface_mesh_loader(&mesh, registry)?;
                         }
@@ -1597,15 +1598,15 @@ fn read_unit_waves(
 
 fn parse_schematic(
     value: &Jval,
-    loadouts: &crate::content::Loadouts,
-    file_tree: Option<&crate::core::FileTree>,
+    campaign: &CampaignContentOwners<'_>,
     world: &World,
     units: Option<&UnitWorld>,
     registry: &ContentRegistry,
 ) -> Result<crate::game::SchematicHandle, String> {
-    use crate::game::{SchematicBlockKind, Schematics};
-    use std::{cell::RefCell, rc::Rc};
+    use crate::game::Schematics;
+    use std::{cell::RefCell, io, rc::Rc};
 
+    let loadouts = campaign.loadouts;
     let name = string(value)?;
     match name.as_str() {
         "basicShard" => return Ok(Rc::clone(&loadouts.basic_shard)),
@@ -1614,16 +1615,32 @@ fn parse_schematic(
         "basicBastion" => return Ok(Rc::clone(&loadouts.basic_bastion)),
         _ => {}
     }
-    let kind = |block: &crate::ctype::ContentRef| SchematicBlockKind::for_block(world.resolve_block(block));
+    // During deferred declarations Weather and TeamEntry are owned by the registry.
+    let tech_node_exists = |key: ContentKey| {
+        let id = key.id as usize;
+        let missing = || io::Error::new(io::ErrorKind::InvalidData, format!("Missing {} owner", key.content_type));
+        let node = match key.content_type {
+            ContentType::Item => world.items[id].unlockable.tech_node,
+            ContentType::Liquid => world.liquids[id].unlockable.tech_node,
+            ContentType::Unit => units.ok_or_else(missing)?.unit_type(key.id).unlockable.tech_node,
+            ContentType::Status => units.ok_or_else(missing)?.status_effects[id].unlockable.tech_node,
+            ContentType::Planet => campaign.planets.all[id].unlockable.tech_node,
+            ContentType::Sector => campaign.presets.all[id].unlockable.tech_node,
+            ContentType::Weather => registry.weather(key.id).ok_or_else(missing)?.tech_node,
+            ContentType::Team => registry.team_entry(key.id).ok_or_else(missing)?.tech_node,
+            _ => unreachable!("TypeIO validates TechNode content and binds blocks separately"),
+        };
+        Ok(node.is_some())
+    };
     let building = |position| world.current_build_ref(position);
     let unit = |id| units.and_then(|units| units.unit_ref(id));
     let schematic = if name.starts_with("bXNjaA") {
-        Schematics::read_base64(&name, registry, &world.blocks, kind, &building, &unit)
+        Schematics::read_base64(&name, registry, &world.blocks, &tech_node_exists, &building, &unit)
     } else if DataAsset::valid_path(&name) {
-        let path = file_tree
+        let path = campaign.file_tree
             .ok_or("Mod schematics require a file tree")?
             .get(&format!("schematics/{name}.msch"));
-        Schematics::read_file(&path, registry, &world.blocks, kind, &building, &unit)
+        Schematics::read_file(&path, registry, &world.blocks, &tech_node_exists, &building, &unit)
     } else {
         return Err(format!("Invalid schematic name: {name}"));
     }

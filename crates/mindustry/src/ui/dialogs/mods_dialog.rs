@@ -33,6 +33,7 @@ pub enum ModsCommand {
     OpenFolder(PathBuf),
     OpenUri(String),
     Browse,
+    RequestGithub,
     ImportGithub(String),
     Reinstall { repo: String, is_java: bool },
     ViewContent(String),
@@ -58,7 +59,6 @@ struct ModRow {
 }
 enum Popup {
     Import,
-    Github(String),
     Details(String),
     Remove(String),
 }
@@ -76,13 +76,12 @@ pub struct ModsDialog {
     icons: BTreeMap<String, TextureRegion>,
     content_counts: BTreeMap<String, usize>,
     search: String,
-    fields: DialogFields<2>,
+    fields: DialogFields<1>,
     scroll: SettingsScroll,
     detail_scroll: SettingsScroll,
     detail_height: f32,
     content_errors: Option<content_errors::ContentErrors>,
     popup: Option<Popup>,
-    last_repo: String,
 }
 impl Default for ModsDialog {
     fn default() -> Self {
@@ -100,17 +99,26 @@ impl Default for ModsDialog {
             icons: BTreeMap::new(),
             content_counts: BTreeMap::new(),
             search: String::new(),
-            fields: DialogFields::new([0, 64]),
+            fields: DialogFields::new([0]),
             scroll: SettingsScroll::default(),
             detail_scroll: SettingsScroll::default(),
             detail_height: 0.0,
             content_errors: None,
             popup: None,
-            last_repo: String::new(),
         }
     }
 }
 impl ModsDialog {
+    pub(super) fn act_scroll(&mut self, delta: f32) {
+        self.scroll.act(delta);
+        if matches!(self.popup, Some(Popup::Details(_))) {
+            self.detail_scroll.act(delta);
+        }
+        if let Some(errors) = &mut self.content_errors {
+            errors.act_scroll(delta);
+        }
+    }
+
     pub(crate) fn child_dialog_shown(&self) -> bool {
         matches!(self.popup, Some(Popup::Import | Popup::Details(_)))
     }
@@ -118,7 +126,6 @@ impl ModsDialog {
     pub fn sync(&mut self, mods: &Mods, settings: &Settings, version: &Version) {
         self.directory = mods.directory.clone();
         self.requires_reload = mods.requires_reload();
-        self.last_repo = settings.get_string_or("lastmod", "").into();
         self.rows = mods
             .mods
             .iter()
@@ -179,7 +186,7 @@ impl ModsDialog {
         self.shown = true;
         self.updates.clear();
         self.search.clear();
-        self.fields = DialogFields::new([0, 64]);
+        self.fields = DialogFields::new([0]);
         self.error = None;
     }
     pub fn show_content_errors(&mut self, mods: &Mods) {
@@ -461,11 +468,6 @@ impl ModsDialog {
                     (21, self.import_button(0), !self.busy),
                     (22, self.import_button(1), !self.busy),
                 ],
-                Popup::Github(repo) => vec![
-                    (20, self.frame.footer(0, 2), true),
-                    (23, self.frame.footer(1, 2), !repo.is_empty() && !self.busy),
-                    (24, self.frame.center(400.0, 50.0), !self.busy),
-                ],
                 Popup::Remove(_) => vec![
                     (20, self.frame.footer(0, 2), !self.busy),
                     (25, self.frame.footer(1, 2), !self.busy),
@@ -597,22 +599,9 @@ impl ModsDialog {
                 return vec![ModsCommand::ImportFiles];
             }
             22 => {
-                self.popup = Some(Popup::Github(self.last_repo.clone()));
-                self.fields.fields[1].set_focused(true);
+                self.popup = None;
+                return vec![ModsCommand::RequestGithub];
             }
-            23 => {
-                let Some(Popup::Github(value)) = self.popup.take() else {
-                    unreachable!()
-                };
-                let text = value.trim().replace(' ', "");
-                let repo = text
-                    .strip_prefix("https://github.com/")
-                    .unwrap_or(&text)
-                    .to_owned();
-                self.busy = true;
-                return vec![ModsCommand::ImportGithub(repo)];
-            }
-            24 => {}
             25 => {
                 let Some(Popup::Remove(name)) = self.popup.take() else {
                     unreachable!()
@@ -673,7 +662,6 @@ impl ModsDialog {
             return &[];
         }
         match self.popup {
-            Some(Popup::Github(_)) => &[1],
             None if self.search_visible() => &[0],
             _ => &[],
         }
@@ -686,10 +674,7 @@ impl ModsDialog {
     }
     fn prepare_fields(&mut self, metrics: &impl TextMetrics) {
         let s = self.frame.scale;
-        if let Some(Popup::Github(repo)) = &self.popup {
-            let bounds = self.frame.center(400.0, 50.0);
-            self.fields.prepare(1, repo, bounds, s, self.mobile, metrics);
-        } else if self.popup.is_none() && self.search_visible() {
+        if self.popup.is_none() && self.search_visible() {
             let bounds = self.search_bounds();
             self.fields.prepare(0, &self.search, bounds, s, self.mobile, metrics);
         }
@@ -710,22 +695,11 @@ impl ModsDialog {
         });
         let response = self.fields.input(active, target, self.frame.pointer, &event, metrics)?;
         let mut actions = response.actions;
-        if let Some((index, value)) = response.changed {
-            if index == 0 {
-                self.search = value;
-                self.scroll.resize(self.pane(), self.content_height(&self.visible()));
-            } else if let Some(Popup::Github(repo)) = &mut self.popup {
-                *repo = value;
-            }
+        if let Some((_, value)) = response.changed {
+            self.search = value;
+            self.scroll.resize(self.pane(), self.content_height(&self.visible()));
         }
-        let github = matches!(self.popup, Some(Popup::Github(_)));
-        let event = if response.enter == Some(1) { UiInput::KeyEnter } else { event };
         actions.extend(self.input(event, bundle).into_iter().map(UiAction::ModsCommand));
-        if !github && matches!(self.popup, Some(Popup::Github(_))) {
-            self.prepare_fields(metrics);
-            let field = &mut self.fields.fields[1];
-            field.set_cursor_position(field.text_utf16().len());
-        }
         Ok(actions)
     }
     fn active_scroll(&mut self) -> Option<(&mut SettingsScroll, Bounds, f32)> {
@@ -787,9 +761,6 @@ impl ModsDialog {
                 }
             }
             UiInput::KeyEnter if !self.busy => {
-                if matches!(&self.popup,Some(Popup::Github(text)) if !text.is_empty()) {
-                    return self.activate(23);
-                }
                 if matches!(self.popup, Some(Popup::Remove(_))) {
                     return self.activate(25);
                 }
@@ -896,26 +867,6 @@ impl ModsDialog {
                     true,
                 );
             }
-            Popup::Github(repo) => {
-                self.frame.button(
-                    list,
-                    bundle,
-                    styles,
-                    20,
-                    self.frame.footer(0, 2),
-                    "@cancel",
-                    true,
-                );
-                self.frame.button(
-                    list,
-                    bundle,
-                    styles,
-                    23,
-                    self.frame.footer(1, 2),
-                    "@ok",
-                    !repo.is_empty() && !self.busy,
-                );
-            }
             Popup::Remove(_) => {
                 self.frame.label(
                     list,
@@ -1012,7 +963,6 @@ impl ModsDialog {
         }
         self.prepare_fields(metrics);
         let title = match &self.popup {
-            Some(Popup::Github(_)) => "@mod.import.github",
             Some(Popup::Import) => "@mod.import",
             Some(Popup::Details(name)) => self.row_by_name(name).loaded.meta.display_name.as_deref().unwrap(),
             Some(Popup::Remove(_)) => "@confirm",
@@ -1021,9 +971,6 @@ impl ModsDialog {
         self.frame.background(list, bundle, styles, title);
         if let Some(popup) = &self.popup {
             self.detail_height = self.draw_popup(list, bundle, styles, popup, metrics);
-            if matches!(popup, Popup::Github(_)) {
-                self.fields.draw(1, list, styles, metrics, assets);
-            }
         } else {
             let p = self.pane();
             let s = self.frame.scale;

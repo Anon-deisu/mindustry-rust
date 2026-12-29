@@ -1,10 +1,13 @@
 // Source: desktop/src/mindustry/desktop/DesktopLauncher.java
 // Source: core/src/mindustry/ClientLauncher.java
 mod asset_runtime;
+#[cfg(target_os = "android")]
+mod android_pointer;
 mod audio_backend;
 mod camera;
 mod campaign_context;
 mod capture_save;
+mod client_bundle;
 mod client_window;
 #[cfg(any(target_os = "android", target_os = "ios"))]
 mod platform;
@@ -36,6 +39,8 @@ mod map_objectives_editor;
 mod map_preview_gpu;
 mod map_processors_editor;
 mod map_resize_editor;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+mod mobile_crash;
 mod mod_catalog;
 mod be_control;
 mod native_app_tasks;
@@ -87,6 +92,8 @@ use client_window::ApplicationEventLoop;
 use client_window::{MobileWindow as Window, PhysicalSize};
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub use platform::{Clipboard, MobileClientHost, MobileConfig, PlatformRequest};
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub use mobile_crash::log_native_crash;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use winit::dpi::PhysicalSize;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -161,6 +168,8 @@ struct Application {
     last_frame: Instant,
     native_text_modifiers: TextModifiers,
     native_text_focused_field: Option<u64>,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    mobile_text_target: Option<native_text::MobileTextTarget>,
     frames: u64,
     draw_list: DrawList,
     screenshot_writes: Vec<renderer::map_screenshot::ScreenshotWrite>,
@@ -227,7 +236,6 @@ struct Application {
     clipboard: Option<arboard::Clipboard>,
     ui_scale: f32,
     fps_cap: i32,
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     last_target_fps: i32,
     next_frame: Instant,
     menu_renderer: MenuRenderer,
@@ -266,7 +274,7 @@ impl Application {
         if let Some(scripts) = &mut self.scripts {
             scripts.dispatch_load_event(
                 class, &mut self.logic, &self.content, &mut self.ui.settings.settings,
-                &self.ui.bundle, Some(&mut self.net), Some(self.local_player_id), false,
+                &self.ui.bundle, &mut self.net, Some(&mut self.net_server), Some(self.local_player_id), false,
                 &mut self.script_event_cursor,
             )?;
             native_log::flush_console(&self.ui.menu.console);
@@ -280,6 +288,10 @@ impl Application {
     ) -> Result<Box<Self>, Box<dyn Error>> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let platform_presence = native_network::presence::PlatformPresence::new(config.use_discord);
+        let simulation_events = mindustry::core::simulation_events::SimulationEventBus::new();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let (steam, steam_net, workshop) =
+            steam_stats::Steam::initialize(loading.version.is_steam, &simulation_events);
         loading.stage("settings").await?;
         // Vars.checkLaunch must precede settings, mods and the rest of the
         // asset queue. Keep the previous launch result until ClientLoadEvent.
@@ -298,18 +310,11 @@ impl Application {
             intel_gpu_check::was_intel(&intel_marker),
         ));
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let steam = steam_stats::Steam::new(loading.version.is_steam);
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let steam_enabled = steam.active();
         #[cfg(any(target_os = "android", target_os = "ios"))]
         let steam_enabled = false;
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let workshop = steam_workshop::SWorkshop::new(&steam)?;
-        let mut bundle = Bundle::parse(&fs::read_to_string(
-            config.assets.join("bundles/bundle.properties"),
-        )?)?;
         let mut settings =
-            mindustry::ui::dialogs::settings_menu_dialog::SettingsMenuDialog::new(&bundle);
+            mindustry::ui::dialogs::settings_menu_dialog::SettingsMenuDialog::new(&Bundle::default());
         if config.is_mobile() || steam_enabled {
             settings.configure_platform(
                 mindustry::ui::dialogs::settings_menu_dialog::SettingsPlatform {
@@ -321,6 +326,14 @@ impl Application {
         }
         settings.settings.set_app_name("MindustryRust");
         settings.settings.set_data_directory(&data_directory);
+        settings.settings.defaults(
+            "locale",
+            mindustry::arc::settings::SettingValue::String("default".into()),
+        );
+        settings
+            .settings
+            .defaults("blocksync", mindustry::arc::settings::SettingValue::Bool(true));
+        settings.settings.set_autosave(false);
         settings.settings.load()?;
         loading
             .stage_settings("bundles", &mut settings.settings)
@@ -329,42 +342,24 @@ impl Application {
         let system_locale = system_locale();
         #[cfg(any(target_os = "android", target_os = "ios"))]
         let system_locale = loading.display.locale.clone();
-        let locale = config
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let local = std::env::current_dir()?;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let local = loading.display.local.clone();
+        let configured = config
             .locale
-            .clone()
-            .or_else(|| {
-                settings
-                    .settings
-                    .get_string("locale")
-                    .filter(|locale| *locale != "default")
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| system_locale.clone());
-        let language = locale.split('_').next().unwrap();
-        for variant in if language == locale {
-            vec![locale.as_str()]
-        } else {
-            vec![language, locale.as_str()]
-        } {
-            let path = config
-                .assets
-                .join(format!("bundles/bundle_{variant}.properties"));
-            if path.is_file() {
-                bundle = Bundle::with_parent(variant, bundle);
-                bundle.overlay(&fs::read_to_string(path)?)?;
-            }
-        }
-        let mut locales = vec!["en".into()];
-        for entry in fs::read_dir(config.assets.join("bundles"))? {
-            let name = entry?.file_name();
-            let name = name.to_string_lossy();
-            if let Some(locale) = name
-                .strip_prefix("bundle_")
-                .and_then(|s| s.strip_suffix(".properties"))
-            {
-                locales.push(locale.to_owned());
-            }
-        }
+            .as_deref()
+            .unwrap_or_else(|| settings.settings.get_string("locale").unwrap());
+        let locale = match configured {
+            "default" => system_locale.clone(),
+            code => code.to_owned(),
+        };
+        let (mut bundle, external_bundle) =
+            client_bundle::load(&config.assets, &local, &locale, &system_locale)?;
+        let locales = fs::read_to_string(config.assets.join("locales"))?
+            .lines()
+            .map(str::to_owned)
+            .collect();
         // Control.init observes the previous session's flag before UI.init builds the slider.
         let confirm_scale = settings.settings.get_bool("uiscalechanged");
         // Vars.loadSettings applies the saved value before slider step rounding.
@@ -466,7 +461,11 @@ impl Application {
             world.block_ref(mindustry::content::Blocks::STONE),
             settings,
         );
-        ui.system_locale = system_locale;
+        ui.system_locale = if external_bundle.is_some() {
+            system_locale
+        } else {
+            locale.clone()
+        };
         ui.menu.platform.steam = steam_enabled;
         let mobile_input = native_mobile_input::configure_platform(&mut ui);
         ui.language.set_locales(locales);
@@ -489,7 +488,8 @@ impl Application {
         fs::create_dir_all(data_directory.join("schematics"))?;
         fs::create_dir_all(data_directory.join("maps"))?;
         mindustry::net::administration::install_config_defaults(&mut ui.settings.settings, false);
-        let net_server = mindustry::core::net_server::NetServer::new(
+        let mut net = mindustry::net::Net::default();
+        let mut net_server = mindustry::core::net_server::NetServer::new(
             mindustry::net::administration::Administration::load(&ui.settings.settings)?,
             false,
         );
@@ -558,18 +558,23 @@ impl Application {
             scripts.event_hub().bind_audio(&sound);
             scripts.event_hub().set_key_bindings(&bindings);
             scripts.event_hub().set_settings_menu(&ui.settings);
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             planet_gpu::install_cubemap_loader(&scripts.event_hub(), &loading.gl, file_tree.clone());
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            planet_gpu::install_mobile_cubemap_loader(
+                &scripts.event_hub(), loading.display.gl.clone(), file_tree.clone(),
+            );
             let mut host = mindustry::modding::script_host::GameHost::new(
                 &mut logic,
                 &loader.registry,
                 &mut ui.settings.settings,
                 &ui.bundle,
-                None,
+                Some(&mut net),
                 None,
                 false,
                 scripts.event_hub(),
                 &mut script_event_cursor,
-            );
+            ).with_net_server(&mut net_server);
             scripts.load_global(&config.assets, &mut host)?;
             mod_messages.extend(mod_load_messages(
                 scripts.load_mods_with_runtime(&mods, &mut host)?,
@@ -601,6 +606,7 @@ impl Application {
                 &mut logic.weather,
             )?,
         ));
+        mixer.borrow_mut().request_mod_sounds();
         sound.control.borrow_mut().set_planets(&planets.all);
         logic.effects.sync_inline_effects(&loader.registry)?;
         loading
@@ -627,7 +633,7 @@ impl Application {
         if let Some(scripts) = &mut scripts {
             scripts.dispatch_load_event(
                 "ModContentLoadEvent", &mut logic, &loader.registry, &mut ui.settings.settings,
-                &ui.bundle, None, None, false, &mut script_event_cursor,
+                &ui.bundle, &mut net, Some(&mut net_server), None, false, &mut script_event_cursor,
             )?;
             native_log::flush_console(&ui.menu.console);
         }
@@ -660,10 +666,8 @@ impl Application {
             .stage_settings("audio", &mut ui.settings.settings)
             .await?;
         mixer.borrow_mut().finish_loading();
-        let audio = config.audio.then_some(mixer);
-        if let Some(audio) = &audio {
-            audio.borrow().register_logic_sounds(&mut logic.world.processors.globals);
-        }
+        mixer.borrow().register_logic_sounds(&mut logic.world.processors.globals);
+        let audio = Some(mixer);
         loading
             .stage_settings("control", &mut ui.settings.settings)
             .await?;
@@ -682,19 +686,13 @@ impl Application {
             ui.settings.settings.get_int("color-0") as u32,
         );
         let native_minimap = native_minimap::NativeMinimapState::default();
-        let simulation_events = mindustry::core::simulation_events::SimulationEventBus::new();
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        let steam_net = steam::SNet::new(&steam, &simulation_events)?;
-        let mut net = mindustry::net::Net::default();
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let Some(provider) = &steam_net {
             net.provider.platform = Some(provider.clone());
         }
         mindustry::maps::map_preview_loader::setup_loaders(&simulation_events);
         visual_effects.register_camera_events(&simulation_events);
-        if audio.is_some() {
-            sound.control.borrow().register_wave_events(&simulation_events);
-        }
+        sound.control.borrow().register_wave_events(&simulation_events);
         let audio_reset_pending = std::rc::Rc::new(std::cell::Cell::new(false));
         let reset_pending = std::rc::Rc::clone(&audio_reset_pending);
         simulation_events.on(&mindustry::arc::events::EventListener::<
@@ -721,6 +719,7 @@ impl Application {
         mindustry::core::simulation_events::register_logic_unit_created(&simulation_events);
         mindustry::core::simulation_events::register_logic_campaign_stats(&simulation_events);
         mindustry::core::simulation_events::register_native_control(&simulation_events);
+        mindustry::input::InputHandler::register_unit_destroyed(&simulation_events);
         simulation_events.on(&ui.announcements.unlock_listener());
         ui.announcements.register_hud_events(&simulation_events);
         native_minimap::register_control_indicators(&simulation_events, &native_minimap);
@@ -734,6 +733,7 @@ impl Application {
         let os_username = loading.username.clone();
         let campaign_events = campaign_context::CampaignEvents::default();
         let network_state = native_network::NativeNetworkState::default();
+        let desktop_input = mindustry::input::DesktopInput::new(ui.menu.platform.mobile);
         let mut application = Box::new(Self {
             config,
             version,
@@ -746,6 +746,8 @@ impl Application {
             last_frame: Instant::now(),
             native_text_modifiers: TextModifiers::default(),
             native_text_focused_field: None,
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            mobile_text_target: None,
             frames: 0,
             draw_list: DrawList::new(),
             screenshot_writes: Vec::new(),
@@ -816,7 +818,6 @@ impl Application {
             clipboard: None,
             ui_scale,
             fps_cap,
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             last_target_fps: -1,
             next_frame: Instant::now(),
             menu_renderer,
@@ -824,7 +825,7 @@ impl Application {
             lights: mindustry::graphics::light_renderer::LightRenderer::new(),
             local_player_id,
             bindings,
-            desktop_input: mindustry::input::DesktopInput::default(),
+            desktop_input,
             desktop_controls: native_placement::DesktopControls::default(),
             mobile_input,
             mobile_button: None,
@@ -844,6 +845,9 @@ impl Application {
         application.initialize_platform_presence();
         application.initialize_native_campaign()?;
         application.init_be_control();
+        if let Some(path) = external_bundle {
+            client_bundle::announce_external(&mut application, path);
+        }
         if confirm_scale {
             application.post_native(|app| {
                 app.post_native(|app| {
@@ -867,19 +871,27 @@ impl Application {
             .await?;
         let mut renderer = Renderer::new(loading.gl.clone(), &self.config.assets, &self.file_tree)?;
         renderer.set_mobile_schematic_cache(self.ui.menu.platform.mobile);
-        loading
-            .stage_settings("mod-atlas", &mut self.ui.settings.settings)
-            .await?;
+        loading.stage_renderer("mod-atlas", self, Some(&mut renderer)).await?;
         renderer.repack_mod_atlas(
             &self.mods,
             &self.config.assets,
-            &mut self.logic.world,
-            &mut self.logic.units,
+            &mut self.logic,
             self.ui.settings.settings.get_bool_or("linear", true),
+            |logic, event| {
+                if let Some(scripts) = &mut self.scripts {
+                    mindustry::modding::script_host::GameHost::new(
+                        logic, &self.content, &mut self.ui.settings.settings, &self.ui.bundle,
+                        Some(&mut self.net), Some(self.local_player_id), false,
+                        scripts.event_hub(), &mut self.script_event_cursor,
+                    )
+                    .with_net_server(&mut self.net_server)
+                    .dispatch_atlas_pack(scripts, event.multi_packer)?;
+                    native_log::flush_console(&self.ui.menu.console);
+                }
+                Ok(())
+            },
         )?;
-        loading
-            .stage_settings("mod-icons", &mut self.ui.settings.settings)
-            .await?;
+        loading.stage_renderer("mod-icons", self, Some(&mut renderer)).await?;
         renderer.load_mod_icons(&self.mods)?;
         for loaded in &self.mods.mods {
             let name = format!("mod-icon:{}", loaded.name);
@@ -890,9 +902,7 @@ impl Application {
                 );
             }
         }
-        loading
-            .stage_settings("fonts", &mut self.ui.settings.settings)
-            .await?;
+        loading.stage_renderer("fonts", self, Some(&mut renderer)).await?;
         renderer.register_launch_clouds(&self.config.assets)?;
         renderer.load_schematic_textures(&self.config.assets)?;
         renderer.register_background_events(&self.simulation_events);
@@ -907,13 +917,9 @@ impl Application {
             1,
             &mindustry::ui::dialogs::color_picker::hue_rgba(),
         )?;
-        loading
-            .stage_settings("ui", &mut self.ui.settings.settings)
-            .await?;
+        loading.stage_renderer("ui", self, Some(&mut renderer)).await?;
         self.initialize_native_ui()?;
-        loading
-            .stage_settings("contentinit", &mut self.ui.settings.settings)
-            .await?;
+        loading.stage_renderer("contentinit", self, Some(&mut renderer)).await?;
         self.mod_messages
             .extend(mod_load_messages(self.mods.initialize_content(
                 &mut self.logic.world,
@@ -936,9 +942,7 @@ impl Application {
             &self.logic.world.blocks,
         );
         self.dispatch_load_event("ContentInitEvent")?;
-        loading
-            .stage_settings("saves", &mut self.ui.settings.settings)
-            .await?;
+        loading.stage_renderer("saves", self, Some(&mut renderer)).await?;
         let save_report = self.saves.load_slots(
             &self.content,
             Some(&self.ui.custom.list.maps),
@@ -956,9 +960,7 @@ impl Application {
             native_log::warn!("[Mods] {message}");
         }
 
-        loading
-            .stage_settings("contenticons", &mut self.ui.settings.settings)
-            .await?;
+        loading.stage_renderer("contenticons", self, Some(&mut renderer)).await?;
         renderer.prepare_units(&mut self.logic.units.unit_types)?;
         renderer.prepare_content_icons(&self.logic.world, &self.logic.units.status_effects)?;
         for item in &mut self.logic.world.items {
@@ -996,22 +998,20 @@ impl Application {
         for preset in &mut self.sector_presets.all {
             preset.load_icon(&renderer, Some(&terrain_icon));
         }
-        loading
-            .stage_settings("contentload", &mut self.ui.settings.settings)
-            .await?;
-        for reference in self.logic.world.blocks.snapshot_membership() {
-            mindustry::world::draw::Drawer::load_for(&mut self.logic.world, &reference, &renderer)?;
+        loading.stage_renderer("contentload", self, Some(&mut renderer)).await?;
+        for message in mod_load_messages(self.mods.load_block_drawers(
+            &mut self.logic.world,
+            &renderer,
+            window.scale_factor() as f32 * self.ui_scale,
+        )?) {
+            native_log::error!("[Mods] {message}");
         }
         self.logic.combat.load_definitions_from(0);
-        loading
-            .stage_settings("blockicons", &mut self.ui.settings.settings)
-            .await?;
+        loading.stage_renderer("blockicons", self, Some(&mut renderer)).await?;
         for missing in renderer.prepare_blocks(&mut self.logic.world, &self.config.assets)? {
             native_log::warn!("[Icons] {missing}");
         }
-        loading
-            .stage_settings("modpatches", &mut self.ui.settings.settings)
-            .await?;
+        loading.stage_renderer("modpatches", self, Some(&mut renderer)).await?;
         {
             let mut patch_context = mindustry::modding::data_patcher::PatchContext::from_logic(
                 &mut self.logic,
@@ -1023,17 +1023,13 @@ impl Application {
                 native_log::warn!("[Mods] {message}");
             }
         }
-        loading
-            .stage_settings("uiicons", &mut self.ui.settings.settings)
-            .await?;
+        loading.stage_renderer("uiicons", self, Some(&mut renderer)).await?;
         renderer.load_content_icons(&self.config.assets)?;
         renderer.prepare_effect_regions()?;
         renderer.prepare_large_icons(
             mindustry::ui::dialogs::planet_dialog::PlanetDialog::projection_icon_names(),
         )?;
-        loading
-            .stage_settings("planets", &mut self.ui.settings.settings)
-            .await?;
+        loading.stage_renderer("planets", self, Some(&mut renderer)).await?;
         mindustry::graphics::g3d::PlanetRenderer::initialize_mesh_materials(
             &mut self.planets.all,
             &self.logic.world,
@@ -1051,9 +1047,7 @@ impl Application {
             .world
             .processors
             .set_logic_font(advance, line_height, glyphs);
-        loading
-            .stage_settings("world", &mut self.ui.settings.settings)
-            .await?;
+        loading.stage_renderer("world", self, Some(&mut renderer)).await?;
         renderer.register_rgba(
             MenuRenderer::SHADOW_REGION,
             self.menu_renderer.width as u32,
@@ -1062,6 +1056,10 @@ impl Application {
         )?;
         self.menu_renderer.cache(&self.logic.world, &renderer);
         let size = window.inner_size();
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            self.ui.safe_insets = window.safe_insets();
+        }
         self.ui.resize(
             size.width as f32,
             size.height as f32,
@@ -1077,13 +1075,9 @@ impl Application {
             surface: display.surface.clone(),
             window: display.window.clone(),
         });
-        loading
-            .stage_settings("map-previews", &mut self.ui.settings.settings)
-            .await?;
+        loading.stage_renderer("map-previews", self, None).await?;
         self.prepare_editor_map_previews()?;
-        loading
-            .stage_settings("launch", &mut self.ui.settings.settings)
-            .await?;
+        loading.stage_renderer("launch", self, None).await?;
         eprintln!(
             "[Desktop] OpenGL window, original fonts, sprites and menu cache initialized; visible={}",
             self.config.visible
@@ -1161,6 +1155,10 @@ impl Application {
     ) {
         let height = self.native.as_ref().unwrap().window.inner_size().height;
         let point = [position.x as f32, height as f32 - position.y as f32];
+        self.pointer_motion_at(point, event_loop);
+    }
+    #[cfg(not(target_os = "ios"))]
+    fn pointer_motion_at(&mut self, point: [f32; 2], event_loop: &dyn ApplicationEventLoop) {
         if !self.input.pressed(Key::MouseLeft)
             && !self.input.pressed(Key::MouseRight)
             && self.performance_overlay.motion(point)
@@ -1169,6 +1167,7 @@ impl Application {
             self.leave_native_tooltips();
             return;
         }
+        #[cfg(not(target_os = "android"))]
         if self.mobile_input.is_some() {
             self.mobile_mouse_event(mindustry::input::TouchPhase::Drag, point, event_loop);
             self.mouse_native_tooltips(point);
@@ -1183,7 +1182,9 @@ impl Application {
             },
             event_loop,
         );
-        self.native_command_pointer_motion();
+        if self.mobile_input.is_none() {
+            self.native_command_pointer_motion();
+        }
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn pointer_button(
@@ -1192,89 +1193,78 @@ impl Application {
         button: MouseButton,
         event_loop: &ActiveEventLoop,
     ) {
-        let key = mouse_key(button);
-        let capturing = self.ui.wants_key_capture();
-        if state == ElementState::Pressed && !capturing {
-            if let Some(key) = key {
-                self.fullscreen_key_pressed(key, event_loop);
-            }
+        if let Some(key) = mouse_key(button) {
+            self.pointer_button_key(key, state == ElementState::Pressed, event_loop);
         }
-        if key.is_some_and(|key| {
-            self.performance_overlay.button(
-                self.input.pointer,
-                key,
-                state == ElementState::Pressed,
-                &mut self.ui.settings.settings,
-            )
-        }) {
+    }
+    #[cfg(not(target_os = "ios"))]
+    fn pointer_button_key(
+        &mut self,
+        key: Key,
+        down: bool,
+        event_loop: &dyn ApplicationEventLoop,
+    ) {
+        let capturing = self.ui.wants_key_capture();
+        #[cfg(not(target_os = "android"))]
+        if down && !capturing {
+            self.fullscreen_key_pressed(key, event_loop);
+        }
+        if self.performance_overlay.button(
+            self.input.pointer,
+            key,
+            down,
+            &mut self.ui.settings.settings,
+        ) {
             self.leave_native_tooltips();
             return;
         }
-        if self.mobile_input.is_some() && button == MouseButton::Left {
-            let phase = match state {
-                ElementState::Pressed => mindustry::input::TouchPhase::Down,
-                ElementState::Released => mindustry::input::TouchPhase::Up,
+        #[cfg(not(target_os = "android"))]
+        if self.mobile_input.is_some() && key == Key::MouseLeft {
+            let phase = if down {
+                mindustry::input::TouchPhase::Down
+            } else {
+                mindustry::input::TouchPhase::Up
             };
             self.mobile_mouse_event(phase, self.input.pointer, event_loop);
             return;
         }
         let desktop = self.mobile_input.is_none();
         let scene_handled = desktop
-            && state == ElementState::Pressed
-            && key.is_some_and(|key| {
-                self.native_minimap_pointer_down_handled(key)
-                    || (key == Key::MouseLeft && self.console_field_contains(self.input.pointer))
-                    || (key == Key::MouseLeft && self.ui.chat.field_contains(self.input.pointer))
-                    || (key == Key::MouseLeft && self.native_hints.consumes_pointer_down(self.input.pointer))
-                    || (key == Key::MouseLeft && self.desktop_controls.consumes_pointer_down(self.input.pointer))
-                    || self.command_scene_pointer_down_handled(key)
-            });
-        if let Some(key) = key {
-            if state == ElementState::Pressed {
-                self.input.key_down(key);
-            } else {
-                self.input.key_up(key);
-            }
+            && down
+            && (self.native_minimap_pointer_down_handled(key)
+                || (key == Key::MouseLeft && self.console_field_contains(self.input.pointer))
+                || (key == Key::MouseLeft && self.ui.chat.field_contains(self.input.pointer))
+                || (key == Key::MouseLeft && self.native_hints.consumes_pointer_down(self.input.pointer))
+                || (key == Key::MouseLeft && self.desktop_controls.consumes_pointer_down(self.input.pointer))
+                || self.command_scene_pointer_down_handled(key));
+        if down {
+            self.input.key_down(key);
+        } else {
+            self.input.key_up(key);
         }
-        if state == ElementState::Pressed
-            && !capturing
-            && key.is_some_and(|key| self.game_menu_pressed(key, event_loop))
-        {
+        if down && !capturing && self.game_menu_pressed(key, event_loop) {
             return;
         }
-        if let Some(key) = key {
-            self.button_native_tooltips(key, state == ElementState::Pressed);
-        }
-        if button == MouseButton::Left {
-            self.ui_input(
-                if state == ElementState::Pressed {
-                    UiInput::PointerDown
-                } else {
-                    UiInput::PointerUp
-                },
-                event_loop,
-            );
-        } else if button == MouseButton::Right && state == ElementState::Pressed {
-            self.ui_input(UiInput::PointerRightDown, event_loop);
-        } else if button == MouseButton::Right && state == ElementState::Released {
-            self.ui_input(UiInput::PointerRightUp, event_loop);
-        } else if button == MouseButton::Middle && state == ElementState::Pressed {
-            self.ui_input(UiInput::PointerMiddleDown, event_loop);
-        } else if desktop && capturing && state == ElementState::Pressed {
-            if let Some(key @ (Key::MouseBack | Key::MouseForward)) = key {
-                self.ui_input(UiInput::KeyBindingEvent(key), event_loop);
+        self.button_native_tooltips(key, down);
+        let event = match (key, down) {
+            (Key::MouseLeft, true) => Some(UiInput::PointerDown),
+            (Key::MouseLeft, false) => Some(UiInput::PointerUp),
+            (Key::MouseRight, true) => Some(UiInput::PointerRightDown),
+            (Key::MouseRight, false) => Some(UiInput::PointerRightUp),
+            (Key::MouseMiddle, true) => Some(UiInput::PointerMiddleDown),
+            (Key::MouseMiddle, false) => Some(UiInput::PointerMiddleUp),
+            (Key::MouseBack | Key::MouseForward, true) if desktop && capturing => {
+                Some(UiInput::KeyBindingEvent(key))
             }
+            _ => None,
+        };
+        if let Some(event) = event {
+            self.ui_input(event, event_loop);
         }
-        if desktop {
-            if let Some(key) = key {
-                if let Err(error) = self.native_command_pointer_button(
-                    state == ElementState::Pressed,
-                    key,
-                    scene_handled,
-                ) {
-                    self.fail(event_loop, error);
-                }
-            }
+        if desktop
+            && let Err(error) = self.native_command_pointer_button(down, key, scene_handled)
+        {
+            self.fail(event_loop, error);
         }
     }
     /// Keyboard-mode clients, including phones with the keyboard setting on,
@@ -1329,6 +1319,15 @@ impl Application {
             MouseScrollDelta::LineDelta(x, y) => (x, y),
             MouseScrollDelta::PixelDelta(p) => (p.x as f32 / 40.0, p.y as f32 / 40.0),
         };
+        self.pointer_scroll_amount(horizontal, amount, event_loop);
+    }
+    #[cfg(not(target_os = "ios"))]
+    fn pointer_scroll_amount(
+        &mut self,
+        horizontal: f32,
+        amount: f32,
+        event_loop: &dyn ApplicationEventLoop,
+    ) {
         if self.performance_overlay.scroll(
             self.input.pointer, amount, &mut self.ui.settings.settings,
         ) {
@@ -1355,6 +1354,11 @@ impl Application {
     // unlike a Dialog's physical Escape/back close listener. Route each edge
     // once, before that listener can close a dialog in the same frame.
     fn game_menu_pressed(&mut self, key: Key, event_loop: &dyn ApplicationEventLoop) -> bool {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if key == Key::Back && self.logic.state.is_menu() && !self.ui.has_dialog() {
+            self.platform.request(PlatformRequest::Hide);
+            return true;
+        }
         let bound = if self.mobile_input.is_some() {
             key == Key::Back
         } else {
@@ -2042,17 +2046,14 @@ impl Application {
     ) -> Result<(), Box<dyn Error>> {
         self.visual_effects.reset(&mut self.audio);
         self.ui.inventory.force_hide();
-        self.load_custom_map(path, mode, edited_rules)?;
-        if let Some(map) = playtest {
-            self.logic.state.playtesting_map = Some(map);
-            self.logic.state.rules.playtesting = true;
-        }
+        let testing = playtest.is_some();
+        self.load_custom_map(path, mode, edited_rules, playtest)?;
         self.fog_renderer.world_loaded();
         self.refresh_minimap()?;
         self.with_simulation(|logic, services| logic.play(services))?;
         if self.ui.settings.settings.get_bool("savecreate")
             && !self.logic.world.is_invalid_map()
-            && self.logic.state.playtesting_map.is_none()
+            && !testing
         {
             let date = mindustry::service::date_format::format_new_save_date(
                 mindustry::arc::util::Time::millis(),
@@ -2061,6 +2062,11 @@ impl Application {
             self.add_game_save(name)?;
         }
         self.fire_native_control(false)?;
+        if testing && self.logic.world.is_invalid_map() {
+            // World already posted State.menu. Reopen the saved editor map
+            // after NewGame; Ui.draw_overlays keeps the error above the editor.
+            self.resume_after_playtest(path.to_path_buf());
+        }
         self.map_render_dirty = true;
         self.ui
             .placement
@@ -2142,7 +2148,7 @@ impl Application {
     ) -> Result<(), Box<dyn Error>> {
         if self.ui.menu.platform.mobile {
             self.sync_mobile_touch_focus();
-            self.sync_native_mobile_ui();
+            self.sync_mobile_hud();
         }
         if !self.logic.state.is_game() {
             if let Some(mobile) = self.mobile_input.as_mut() {
@@ -2554,44 +2560,6 @@ impl Application {
     ) -> std::io::Result<()> {
         for event in events {
             match event {
-                mindustry::input::DesktopInputEvent::TappedBuilding(reference) => {
-                    let visibility = crate::visibility(&self.logic);
-                    let environment = mindustry::world::build::BuildEnvironment {
-                        state: &self.logic.state,
-                        fog: &self.logic.fog,
-                        visibility: &visibility,
-                        advanced_launch_pad_unlocked: advanced_launch_unlocked(&self.logic),
-                        sun_id: mindustry::content::Planets::SUN,
-                    };
-                    if !self.desktop_input.resume_construction(
-                        &reference,
-                        self.logic.players.player(self.local_player_id),
-                        &mut self.logic.world,
-                        &mut self.logic.units,
-                        &environment,
-                    ) {
-                        self.with_simulation(|logic, services| {
-                            let mut frame = mindustry::core::runtime_context::UnitFrameContext {
-                                state: &mut logic.state,
-                                paths: &mut logic.pathfinder,
-                                fog: &mut logic.fog,
-                                players: &mut logic.players,
-                                effects: &mut logic.effects,
-                                spawner: &mut logic.spawner,
-                                unit_physics: &mut logic.physics,
-                                services,
-                            };
-                            mindustry::world::blocks::defense::runtime::DefenseRuntime::tapped_door(
-                                &mut logic.world,
-                                &mut logic.units,
-                                &mut logic.combat,
-                                &mut frame,
-                                &reference,
-                            )
-                            .map(|_| ())
-                        })?;
-                    }
-                }
                 mindustry::input::DesktopInputEvent::ShowInventory(reference) => {
                     self.ui.inventory.show_for(
                         &self.logic.world,
@@ -2601,10 +2569,6 @@ impl Application {
                     )?;
                 }
                 mindustry::input::DesktopInputEvent::HideInventory => self.ui.inventory.hide(),
-                mindustry::input::DesktopInputEvent::LineConfirmed => {
-                    self.fire_native_ui_event(&mut mindustry::game::event_type::LineConfirmEvent)?;
-                }
-                _ => {}
             }
         }
         let config_actions = self
@@ -2690,15 +2654,10 @@ impl Application {
             let music = SoundControl::find_music(Some(&name), audio);
             sound.play_music(audio, music, interrupt, volume);
         }
-        let state = &self.logic.state;
         audio.sync_world_ambient(
-            &self.logic.world,
-            &state.env_attrs,
+            &mut self.logic.world,
             &self.logic.units,
-            state,
-            state.is_game(),
-            state.is_playing(),
-            state.is_paused(),
+            &self.logic.state,
             &mut sound,
         );
         audio.update(delta);
@@ -2716,6 +2675,7 @@ impl Application {
     ) -> Result<(), Box<dyn Error>> {
         use mindustry::core::PerfCounter;
         self.logic.perf.begin_client_update(self.frames as i64);
+        self.logic.units.ai.control_pathfinder.begin_graphics_frame(self.frames);
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let mut captures = Vec::new();
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -2763,12 +2723,9 @@ impl Application {
         let delta = (now - self.last_frame).as_secs_f32();
         self.last_frame = now;
         self.logic.begin_frame(delta, false, self.net.client());
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        {
-            self.next_frame = startup_launcher::next_frame_deadline(
-                self.next_frame, now, self.fps_cap, &mut self.last_target_fps,
-            );
-        }
+        self.next_frame = startup_launcher::next_frame_deadline(
+            self.next_frame, now, self.fps_cap, &mut self.last_target_fps,
+        );
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             self.steam.update();
@@ -2873,15 +2830,19 @@ impl Application {
         }
         self.ui.sync_game(&self.logic.state);
         self.ui.sync_world_size(&self.logic.world);
+        let audio_delta = self.logic.time.delta;
         self.visual_effects.consume(
             &mut self.logic,
             &mut self.audio,
             &mut self.sound.control.borrow_mut(),
             self.camera.x,
             self.camera.y,
-            delta * 60.0,
+            audio_delta,
         );
         self.update_audio(delta);
+        if self.logic.state.is_menu() {
+            self.with_simulation(|logic, services| logic.update_menu_time(services))?;
+        }
         self.logic.perf[PerfCounter::Ui].begin_part();
         self.ui.update(delta, self.logic.time.delta);
         if let Some(action) = self.ui.settings.update_scale_confirmation(self.logic.time.delta) {
@@ -2923,7 +2884,9 @@ impl Application {
         self.desktop_input.handler.logic_hide_hud = cutscene.hide_hud;
         self.ui.hud.logic_hide_hud = cutscene.hide_hud;
         self.update_hud_bindings()?;
-        if !self.ui.menu.platform.mobile {
+        if self.ui.menu.platform.mobile {
+            self.sync_mobile_placement();
+        } else {
             self.ui.placement.set_mobile_input(
                 false,
                 self.ui.hud.shown() && self.logic.state.is_game(),
@@ -2995,7 +2958,10 @@ impl Application {
         }
         self.update_native_network();
         self.logic.end_frame();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.run_native_app_tasks()?;
+        #[cfg(target_os = "android")]
+        startup_launcher::wait_for_frame(self.next_frame);
         let native = self.native.as_ref().unwrap();
         if Instant::now() >= self.next_frame {
             self.logic.perf.end_client_update();
@@ -3033,7 +2999,7 @@ impl Application {
         };
         let pixelate_bounds = (!self.logic.state.is_menu() && settings.get_bool("pixelate"))
             .then_some(scale_bounds);
-        let (world_view, pixelator) = if screenshot.is_some() {
+        let (mut world_view, pixelator) = if screenshot.is_some() {
             (self.camera.view(size.width, size.height), None)
         } else {
             let display = self.camera.display_view(size.width, size.height);
@@ -3049,6 +3015,16 @@ impl Application {
         if self.logic.state.is_game() {
             self.fire_render_trigger(Trigger::PreDraw, world_view)?;
             self.logic.check_previews();
+            if self.camera.x.is_nan() || self.camera.y.is_nan() {
+                let player = self.logic.players.player(self.local_player_id);
+                self.camera.x = player.x;
+                self.camera.y = player.y;
+                world_view.x = player.x;
+                world_view.y = player.y;
+                if self.camera.pixelated_view.is_some() {
+                    self.camera.pixelated_view = Some(world_view);
+                }
+            }
         }
         let native_pre = self.native.as_mut().unwrap();
         let lighting = mindustry::graphics::light_renderer::Lighting {
@@ -3134,6 +3110,15 @@ impl Application {
                 &self.logic.units,
                 &mut self.draw_list,
             );
+            if mindustry::ai::ControlPathfinder::show_debug() {
+                self.logic.units.ai.control_pathfinder.draw_debug(
+                    self.logic.players.player(self.local_player_id).team,
+                    &self.logic.pathfinder.pathfinder,
+                    self.camera.world_point(self.input.pointer, size.width, size.height),
+                    self.ui_scale,
+                    &mut self.draw_list,
+                );
+            }
             self.logic.check_previews();
             self.append_world_background([size.width, size.height], view)?;
             let native_pre = self.native.as_mut().unwrap();
@@ -3300,7 +3285,6 @@ impl Application {
             builder_plan_textures = native_builder_plan::draw_building_plans(
                 &self.logic,
                 &self.desktop_input.handler,
-                self.local_player_id,
                 &mut native_pre.renderer,
                 plan_options,
                 &mut self.draw_list,
@@ -3465,7 +3449,7 @@ impl Application {
                 &self.logic.units,
                 &self.logic.combat,
                 &self.logic.fog,
-                &self.logic.state.rules,
+                &mut self.logic.state,
                 self.logic.player_team,
             )
         } else {
@@ -3809,26 +3793,15 @@ impl ApplicationHandler for Application {
                         NonZeroU32::new(size.width).unwrap(),
                         NonZeroU32::new(size.height).unwrap(),
                     );
-                    let scale = native.window.scale_factor() as f32 * self.ui_scale;
-                    self.ui.resize(size.width as f32, size.height as f32, scale);
-                    drop(native);
-                    if let Err(error) =
-                        self.fire_native_ui_event(&mut mindustry::game::event_type::ResizeEvent)
-                    {
+                    let scale = native.window.scale_factor();
+                    if let Err(error) = self.resize_ui(size, scale) {
                         self.fail(event_loop, error);
                     }
                 }
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 let size = self.native.as_ref().unwrap().window.inner_size();
-                self.ui.resize(
-                    size.width as f32,
-                    size.height as f32,
-                    scale_factor as f32 * self.ui_scale,
-                );
-                if let Err(error) =
-                    self.fire_native_ui_event(&mut mindustry::game::event_type::ResizeEvent)
-                {
+                if let Err(error) = self.resize_ui(size, scale_factor) {
                     self.fail(event_loop, error);
                 }
             }
@@ -3949,6 +3922,30 @@ impl ApplicationHandler for Application {
         }
     }
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.dispose_client();
+    }
+}
+
+impl Application {
+    fn resize_client(&mut self) -> std::io::Result<()> {
+        let window = &self.native.as_ref().unwrap().window;
+        self.resize_ui(window.inner_size(), window.scale_factor())
+    }
+
+    fn resize_ui(&mut self, size: PhysicalSize<u32>, scale_factor: f64) -> std::io::Result<()> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            self.ui.safe_insets = self.native.as_ref().unwrap().window.safe_insets();
+        }
+        self.ui.resize(
+            size.width as f32,
+            size.height as f32,
+            scale_factor as f32 * self.ui_scale,
+        );
+        self.fire_native_ui_event(&mut mindustry::game::event_type::ResizeEvent)
+    }
+
+    fn dispose_client(&mut self) {
         self.finish_map_screenshots(true);
         if let Err(error) = self.dispatch_load_event("DisposeEvent") {
             self.error = Some(mindustry::net::crash_handler::Crash::capture(error.to_string()));
@@ -3966,6 +3963,13 @@ impl ApplicationHandler for Application {
             if let Err(error) = self.ui.settings.settings.force_save() {
                 self.error = Some(mindustry::net::crash_handler::Crash::from_error(&error));
             }
+        }
+        self.save_on_dispose();
+        if let Some(audio) = &self.audio {
+            audio.borrow_mut().stop_all_music();
+        }
+        if let Err(error) = self.net.dispose() {
+            native_log::error!("Failed to dispose network: {error}");
         }
     }
 }

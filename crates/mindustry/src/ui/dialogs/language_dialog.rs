@@ -18,7 +18,7 @@ pub struct LanguageDialog {
     width: f32,
     height: f32,
     scale: f32,
-    scroll: SettingsScroll,
+    pub(super) scroll: SettingsScroll,
     pointer: [f32; 2],
     pressed: Option<usize>,
 }

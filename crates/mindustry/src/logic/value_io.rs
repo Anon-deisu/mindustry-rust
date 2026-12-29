@@ -3,81 +3,19 @@
 // Source: core/src/mindustry/world/blocks/logic/MemoryBlock.java
 use super::{LVar, LogicObject, l_var::LogicData};
 use crate::{
-    ContentId, EntityId, TilePosition,
-    ctype::{ContentRef, ContentType},
+    ContentId, TilePosition,
+    ctype::ContentType,
     io::{
-        data::{Reads, Writes},
-        type_io::{self, Object, WireObject},
+        data::Writes,
+        type_io::{self, Object},
     },
     world::building_ref::BuildingRef,
 };
 use std::{
-    io::{self, Read, Write},
+    io::{self, Write},
     rc::Rc,
 };
 
-#[derive(Clone, Debug)]
-pub enum SavedValue {
-    Number(f64),
-    String(Vec<u16>),
-    Object(WireObject),
-}
-impl SavedValue {
-    pub fn read_memory<R: Read>(input: &mut Reads<R>) -> io::Result<Self> {
-        let kind = input.read_u8()?;
-        if kind == 11 {
-            return Ok(Self::Number(input.read_f64()?));
-        }
-        if kind == 4 {
-            return if input.read_u8()? == 0 {
-                Ok(Self::Object(Object::Null))
-            } else {
-                Ok(Self::String(input.read_utf16()?))
-            };
-        }
-        Ok(Self::Object(type_io::read_object_type(
-            input, kind, false, true,
-        )?))
-    }
-    pub fn read<R: Read>(input: &mut Reads<R>) -> io::Result<Self> {
-        let kind = input.read_u8()?;
-        if kind == 4 {
-            return if input.read_u8()? == 0 {
-                Ok(Self::Object(Object::Null))
-            } else {
-                Ok(Self::String(input.read_utf16()?))
-            };
-        }
-        Ok(match type_io::read_object_type(input, kind, false, true)? {
-            Object::Integer(n) => Self::Number(n as f64),
-            Object::Long(n) => Self::Number(n as f64),
-            Object::Float(n) => Self::Number(n as f64),
-            Object::Double(n) => Self::Number(n),
-            object => Self::Object(object),
-        })
-    }
-    pub fn resolve(
-        self,
-        content: &impl Fn(ContentType, ContentId) -> Option<ContentId>,
-        block: &impl Fn(ContentId) -> Option<ContentRef>,
-        building: &impl Fn(TilePosition) -> Option<BuildingRef>,
-        unit: &impl Fn(EntityId) -> Option<crate::entities::unit_ref::UnitRef>,
-    ) -> ResolvedValue {
-        match self {
-            Self::Number(value) => ResolvedValue::Number(value),
-            Self::String(value) => ResolvedValue::Object(Some(LogicObject::String(value.into()))),
-            Self::Object(mut object) => {
-                // The Block closure already applies the save's content dictionary.
-                type_io::map_wire_content(&mut object, &|kind, id| {
-                    if kind == ContentType::Block { Some(id) } else { content(kind, id) }
-                });
-                let mut object = object.map_blocks(&mut |id| block(id));
-                type_io::unbox_entity(&mut object, building, unit);
-                ResolvedValue::Object(logic_object(object))
-            }
-        }
-    }
-}
 pub enum ResolvedValue {
     Number(f64),
     Object(Option<LogicObject>),

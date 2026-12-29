@@ -6,6 +6,22 @@
 // worker boundary. Each await is an actual completed asset-task boundary.
 use crate::{Application, DesktopConfig, load_renderer_gpu::LoadRendererGpu};
 use crate::gl_profiler as glow;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::{ffi::CString, num::NonZeroU32};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use mindustry::net::crash_handler::Runtime;
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(super) struct NativeDisplay {
+    pub window: Rc<crate::client_window::MobileWindow>,
+    pub platform: crate::platform::PlatformServices,
+    pub gl: Rc<RefCell<Rc<glow::Context>>>,
+    pub locale: String,
+    pub username: String,
+    pub local: std::path::PathBuf,
+    pub pause_requested: Cell<bool>,
+}
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use glutin::{
     config::{ConfigTemplateBuilder, GlConfig},
     context::{ContextApi, ContextAttributesBuilder, GlProfile, PossiblyCurrentContext, Version},
@@ -13,26 +29,27 @@ use glutin::{
     prelude::*,
     surface::{Surface, SurfaceAttributesBuilder, SwapInterval, WindowSurface},
 };
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use glutin_winit::DisplayBuilder;
 use mindustry::{
     core::Version as GameVersion,
     graphics::load_renderer::{LoadInput, LoadMetrics, LoadPlatform, LoadRenderer, LoadedAsset},
-    net::crash_handler::{Crash, CrashHandler, Runtime},
+    net::crash_handler::{Crash, CrashHandler},
     ui::fragments::hud_fragment::HudMemory,
 };
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use raw_window_handle::HasWindowHandle;
 use std::{
     cell::{Cell, RefCell},
     error::Error,
-    ffi::CString,
     future::Future,
-    num::NonZeroU32,
     path::Path,
     pin::Pin,
     rc::Rc,
     task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
@@ -41,12 +58,14 @@ use winit::{
     window::{Icon, Window, WindowId},
 };
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) struct NativeDisplay {
     pub cursors: Rc<super::native_cursor::NativeCursors>,
     pub context: Rc<PossiblyCurrentContext>,
     pub surface: Rc<Surface<WindowSurface>>,
     pub window: Rc<Window>,
 }
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl NativeDisplay {
     fn create(
         config: &DesktopConfig,
@@ -194,19 +213,29 @@ const RENDERER_TASK: usize = 15;
 
 // ClientLauncher.update advances an absolute clock. A cap change starts a
 // new schedule immediately instead of adding a frame to the old deadline.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(super) fn next_frame_deadline(
     previous: Instant,
     now: Instant,
     fps: i32,
     last_target: &mut i32,
 ) -> Instant {
+    let fps = if cfg!(target_os = "ios") { 0 } else { fps };
     let changed = *last_target != -1 && *last_target != fps;
     *last_target = fps;
     if (1..=240).contains(&fps) && !changed {
         previous + Duration::from_nanos(1_000_000_000 / fps as u64)
     } else {
         now
+    }
+}
+
+// Android's render thread has no winit WaitUntil. ClientLauncher delays
+// presentation there; on iOS the display link supplies the frame rate.
+#[cfg(target_os = "android")]
+pub(super) fn wait_for_frame(deadline: Instant) {
+    let now = Instant::now();
+    if deadline > now {
+        std::thread::sleep(deadline - now);
     }
 }
 
@@ -221,7 +250,6 @@ pub(super) struct StartupLoader {
     completed: usize,
     pub ui_scale: f32,
     pub fps_cap: i32,
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     last_target_fps: i32,
     pub settings_keys: usize,
     pub mods_count: Option<usize>,
@@ -264,7 +292,6 @@ impl StartupLoader {
             gpu: Some(LoadRendererGpu::new(&gl, assets)?),
             scene: LoadRenderer::new(),
             gl,
-            display,
             tasks: if resuming {
                 &TASKS[RENDERER_TASK..]
             } else {
@@ -274,12 +301,15 @@ impl StartupLoader {
             completed: 0,
             ui_scale: 1.0,
             fps_cap: 120,
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             last_target_fps: -1,
             settings_keys: 0,
             mods_count: None,
             save_slots: None,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             username: std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" })?,
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            username: display.username.clone(),
+            display,
             version_string: version.build_string(),
             version,
             cores: std::thread::available_parallelism()?.get(),
@@ -297,6 +327,14 @@ impl StartupLoader {
         })
     }
     pub async fn stage(&mut self, name: &str) -> Result<(), Box<dyn Error>> {
+        self.checkpoint(name, None).await
+    }
+    async fn checkpoint(
+        &mut self,
+        name: &str,
+        #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(unused_variables, unused_mut))]
+        mut settings: Option<&mut mindustry::arc::settings::Settings>,
+    ) -> Result<(), Box<dyn Error>> {
         if let Some(index) = self.current.take() {
             self.completed = index + 1;
         }
@@ -310,9 +348,33 @@ impl StartupLoader {
         {
             self.render()?;
             YieldFrame(false).await;
+            // Android may pause while the startup future owns the only Settings.
+            // A pause poll saves the launch marker without running the next task.
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            while self.display.pause_requested.replace(false) {
+                if let Some(settings) = settings.as_deref_mut() {
+                    let path = settings.get_data_directory().join("launchid.dat");
+                    mindustry::entities::application_tasks::finish_launch(settings, &path, &self.version)?;
+                    settings.force_save()?;
+                }
+                YieldFrame(false).await;
+            }
         }
         if self.cancelled.get() {
             return Err(Box::new(LoadingCancelled));
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if self.gl.is_lost() {
+            let gl = self.display.gl.borrow().clone();
+            crate::planet_gpu::NativeCubemap::restore_all(&self.gl, &gl)?;
+            self.gpu.take().unwrap().dispose(&self.gl);
+            self.gl = gl;
+            self.gpu = Some(LoadRendererGpu::new(&self.gl, &self.assets)?);
+            if self.tech_scale.is_some() {
+                let scale = self.display.window.scale_factor() as f32 * self.ui_scale;
+                self.gpu.as_mut().unwrap().load_tech(&self.gl, &self.assets, scale)?;
+                self.tech_scale = Some(scale);
+            }
         }
         Ok(())
     }
@@ -322,7 +384,7 @@ impl StartupLoader {
         settings: &mut mindustry::arc::settings::Settings,
     ) -> Result<(), Box<dyn Error>> {
         self.settings_keys = settings.key_size();
-        match self.stage(name).await {
+        match self.checkpoint(name, Some(settings)).await {
             Err(error) if error.is::<LoadingCancelled>() => {
                 if !self.application_ready {
                     let path = settings.get_data_directory().join("launchid.dat");
@@ -338,19 +400,41 @@ impl StartupLoader {
             result => result,
         }
     }
+    /// The renderer is a local in create_window until the first world cache is
+    /// complete. Restore that renderer, not a new application, across EGL loss.
+    pub async fn stage_renderer(
+        &mut self,
+        name: &str,
+        app: &mut Application,
+        _renderer: Option<&mut crate::Renderer>,
+    ) -> Result<(), Box<dyn Error>> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let previous = self.gl.clone();
+        self.stage_settings(name, &mut app.ui.settings.settings).await?;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if previous.is_lost() {
+            if let Some(renderer) = _renderer {
+                app.restore_loading_renderer(renderer, self.gl.clone(), name)?;
+            } else {
+                app.restore_graphics(self.gl.clone())?;
+            }
+        }
+        Ok(())
+    }
     pub fn preferences(
         &mut self,
         scale: f32,
         fps_cap: i32,
         settings_keys: usize,
-        vsync: bool,
+        _vsync: bool,
     ) -> Result<(), Box<dyn Error>> {
         self.ui_scale = scale;
         self.fps_cap = fps_cap;
         self.settings_keys = settings_keys;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.display.surface.set_swap_interval(
             &self.display.context,
-            if vsync {
+            if _vsync {
                 SwapInterval::Wait(NonZeroU32::new(1).unwrap())
             } else {
                 SwapInterval::DontWait
@@ -428,12 +512,14 @@ impl StartupLoader {
             self.capture_frame(directory, [size.width, size.height])?;
         }
         self.gl.end_frame();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.display.surface.swap_buffers(&self.display.context)?;
         self.last_render = Some(Instant::now());
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         self.next_frame.set(next_frame_deadline(
             self.next_frame.get(), Instant::now(), self.fps_cap, &mut self.last_target_fps,
         ));
+        #[cfg(target_os = "android")]
+        wait_for_frame(self.next_frame.get());
         Ok(())
     }
     // stage() renders each current task at most once; finish() renders the
@@ -670,17 +756,22 @@ struct LoadFailure {
 type LoadFuture = Pin<Box<dyn Future<Output = Result<Box<Application>, LoadFailure>>>>;
 struct Loading {
     future: LoadFuture,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    started: bool,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     display: Rc<NativeDisplay>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     next_frame: Rc<Cell<Instant>>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     visible: bool,
     cancelled: Rc<Cell<bool>>,
 }
 pub(super) struct ClientLauncher {
     config: Option<DesktopConfig>,
     loading: Option<Loading>,
-    application: Option<Box<Application>>,
+    pub(super) application: Option<Box<Application>>,
     error: Option<Crash>,
-    crash: Rc<RefCell<CrashHandler>>,
+    pub(super) crash: Rc<RefCell<CrashHandler>>,
 }
 impl ClientLauncher {
     pub fn new(config: DesktopConfig) -> Self {
@@ -693,28 +784,43 @@ impl ClientLauncher {
             error: None,
         }
     }
-    fn start(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Box<dyn Error>> {
+    pub(super) fn start(
+        &mut self,
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        event_loop: &ActiveEventLoop,
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        display: Rc<NativeDisplay>,
+    ) -> Result<(), Box<dyn Error>> {
         if self.loading.is_some() {
             return Ok(());
         }
-        let config = if let Some(app) = &self.application {
-            &app.config
+        let (config, _directory, version) = if let Some(app) = &self.application {
+            (&app.config, app.config.resolved_data_directory(), app.version.clone())
         } else {
-            self.config.as_ref().unwrap()
-        };
-        let directory = config.resolved_data_directory();
-        let version = if let Some(app) = &self.application {
-            app.version.clone()
-        } else {
+            let config = self.config.as_mut().unwrap();
             let version = GameVersion::load(&config.assets)?;
-            self.crash.borrow_mut().version = version.clone();
+            // Vars.loadSettings uses the Steam edition's local data directory
+            // even when the client isn't running. Explicit paths take priority.
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if version.is_steam && config.data_directory.is_none() {
+                config.data_directory = Some(std::env::current_dir()?.join("saves"));
+            }
+            let directory = config.resolved_data_directory();
+            let mut crash = self.crash.borrow_mut();
+            crash.version = version.clone();
+            crash.data_directory.clone_from(&directory);
             std::fs::create_dir_all(&directory)?;
             crate::native_log::load_file_logger(&directory);
-            version
+            (&*config, directory, version)
         };
-        let intel = crate::intel_gpu_check::was_intel(&directory.join("was_intel_gpu"));
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let intel = crate::intel_gpu_check::was_intel(&_directory.join("was_intel_gpu"));
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let (display, gl) = NativeDisplay::create(config, &version, intel, event_loop)?;
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let visible = config.visible;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let gl = display.gl.borrow().clone();
         let next_frame = Rc::new(Cell::new(Instant::now()));
         let cancelled = Rc::new(Cell::new(false));
         let mut loader = StartupLoader::new(
@@ -779,30 +885,56 @@ impl ClientLauncher {
             }
             // Final current dimensions, after the final loading await. The same
             // surface may have resized at map-previews or launch checkpoints.
-            let native = app.native.as_ref().unwrap();
-            let size = native.window.inner_size();
-            app.ui.resize(
-                size.width as f32,
-                size.height as f32,
-                native.window.scale_factor() as f32 * app.ui_scale,
-            );
+            if let Err(error) = app.resize_client() {
+                return Err(LoadFailure {
+                    error: error.into(),
+                    application: Some(app),
+                });
+            }
             app.last_frame = Instant::now();
             app.next_frame = Instant::now();
             Ok(app)
         });
         self.loading = Some(Loading {
             future,
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            started: false,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             display,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             next_frame,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             visible,
             cancelled,
         });
         Ok(())
     }
-    fn advance(&mut self, event_loop: &ActiveEventLoop) {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(super) fn pause_loading(&mut self, display: &NativeDisplay) {
+        if self.loading.as_ref().is_some_and(|loading| loading.started) {
+            display.pause_requested.set(true);
+            self.advance(display.window.as_ref());
+        }
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(super) fn cancel_loading(&mut self, window: &crate::client_window::MobileWindow) {
+        if let Some(loading) = &self.loading {
+            if loading.started {
+                loading.cancelled.set(true);
+                self.advance(window);
+            } else {
+                self.loading = None;
+            }
+        }
+    }
+    pub(super) fn advance(&mut self, event_loop: &dyn crate::client_window::ApplicationEventLoop) {
         let Some(loading) = &mut self.loading else {
             return;
         };
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            loading.started = true;
+        }
         let mut context = Context::from_waker(Waker::noop());
         match loading.future.as_mut().poll(&mut context) {
             Poll::Pending => {}
@@ -825,17 +957,18 @@ impl ClientLauncher {
             }
         }
     }
+    pub(super) fn take_error(&mut self) -> Option<Crash> {
+        self.error.take().or_else(|| self.application.as_mut().and_then(|app| app.error.take()))
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn result(&mut self) -> Result<(), Box<dyn Error>> {
-        if let Some(error) = self
-            .error
-            .take()
-            .or_else(|| self.application.as_mut().and_then(|app| app.error.take()))
-        {
+        if let Some(error) = self.take_error() {
             return Err(error.into());
         }
         Ok(())
     }
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub(super) fn handle_crash(&mut self, visible: bool, crash: &Crash) -> std::process::ExitCode {
         let mut handler = self.crash.borrow_mut();
         let runtime = self.application.as_mut().map(|app| Runtime {
@@ -847,6 +980,7 @@ impl ClientLauncher {
         crate::error_dialog::crash(visible, crash, &mut handler, runtime)
     }
 }
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl ApplicationHandler for ClientLauncher {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self

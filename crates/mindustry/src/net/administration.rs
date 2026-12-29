@@ -240,32 +240,26 @@ impl Administration {
     pub fn allow_player_action(
         &mut self,
         net: &mut Net,
-        local: bool,
+        actor: Option<&crate::entities::comp::player_comp::Player>,
         action: &PlayerAction<'_>,
         game_time: f32,
         settings: &Settings,
     ) -> io::Result<bool> {
-        let Some(player) = action.player else {
+        let Some(player) = actor else {
             return Ok(true);
         };
-        let connection = net
-            .connections
-            .values()
-            .find(|session| session.player == Some(player))
-            .map(|session| session.id);
-        let uuid = connection.map_or_else(
-            || "[LOCAL]".to_owned(),
-            |id| net.connections.get(&id).unwrap().uuid.clone(),
-        );
         let now = Time::millis();
-        match self.allow_action(&uuid, local, action, now, game_time, settings) {
+        match self.allow_action(&player.uuid(), player.local, action, now, game_time, settings) {
             ActionDecision::Allowed => Ok(true),
             ActionDecision::Denied { message, kick } => {
-                if let Some(message) = message {
-                    send_player_message(net, connection.unwrap(), &message)?;
+                if let Some(message) = message
+                    && let Some(connection) = &player.con
+                    && net.connections.contains_session(connection)
+                {
+                    send_player_message(net, connection.id(), &message)?;
                 }
                 if let Some((reason, duration)) = kick {
-                    net.connections.reference(connection.unwrap()).kick(
+                    player.con.as_ref().unwrap().kick(
                         net, self, Kick::Message(&reason), Some(duration),
                     )?;
                 }

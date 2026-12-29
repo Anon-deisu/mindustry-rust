@@ -278,7 +278,7 @@ pub fn help<R>(handler: &CommandHandler<R>, name: Option<&str>) -> std::io::Resu
     };
     if let Some(name) = name {
         let command = commands.into_iter()
-            .find(|command| command.text.eq_ignore_ascii_case(name))
+            .find(|command| mindustry::arc::util::strings::equals_ignore_case(&command.text, name))
             .ok_or_else(|| std::io::Error::other(format!("Command {name} not found!")))?;
         Ok(vec![format!("{}:", command.text), usage(command)])
     } else {

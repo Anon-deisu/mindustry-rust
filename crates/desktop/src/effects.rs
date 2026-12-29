@@ -27,7 +27,7 @@ use mindustry::{
         effect::{Effect, EffectData, EffectSpawn},
         fires::FireEvent,
         unit_abilities::AbilityEvent,
-        units::weapon_mount::WeaponEvent,
+        units::weapon_mount::{WeaponEvent, WeaponSoundLoop},
     },
     game::event_type::{GameOverEvent, ResetEvent},
     graphics::{
@@ -116,7 +116,8 @@ pub struct VisualEffects {
     pub unsupported: Vec<PendingEffect>,
     reported: BTreeSet<String>,
     shake: Rc<RefCell<CameraShake>>,
-    loops: BTreeMap<(u8, EntityId, usize), SoundLoop>,
+    weapon_loops: BTreeMap<usize, Rc<WeaponSoundLoop>>,
+    turret_loops: BTreeMap<u64, SoundLoop>,
 }
 impl VisualEffects {
     pub fn new(logic: &mut Logic) -> Self {
@@ -128,17 +129,22 @@ impl VisualEffects {
             unsupported: Vec::new(),
             reported: BTreeSet::new(),
             shake: Default::default(),
-            loops: BTreeMap::new(),
+            weapon_loops: BTreeMap::new(),
+            turret_loops: BTreeMap::new(),
         }
     }
     pub fn reset(&mut self, audio: &mut Option<NativeAudio>) {
         if let Some(audio) = audio {
             let audio = &mut *audio.borrow_mut();
-            for sound in self.loops.values_mut() {
+            for sound in self.weapon_loops.values() {
+                sound.voice.borrow_mut().as_mut().unwrap().stop(audio);
+            }
+            for sound in self.turret_loops.values_mut() {
                 sound.stop(audio);
             }
         }
-        self.loops.clear();
+        self.weapon_loops.clear();
+        self.turret_loops.clear();
         self.unsupported.clear();
         self.shake.replace(CameraShake::default());
     }
@@ -422,21 +428,31 @@ impl VisualEffects {
                 } => {
                     play(audio, &name, x, y, pitch, volume);
                 }
-                WeaponEvent::SoundLoop {
-                    name,
-                    unit,
-                    mount,
-                    x,
-                    y,
-                    playing,
-                    volume,
-                } => {
-                    self.loop_sound(audio, (0, unit, mount), &name, x, y, playing, volume, delta);
-                }
-                WeaponEvent::ActiveSound { name, unit, volume } => {
-                    if let Some(u) = logic.units.units.get(&unit) {
-                        add_loop(audio, sound, &name, u.x, u.y, volume);
+                WeaponEvent::SoundLoop { sound, x, y, playing } => {
+                    if let Some(audio) = audio.as_deref_mut() {
+                        let key = Rc::as_ptr(&sound) as usize;
+                        let mut slot = sound.voice.borrow_mut();
+                        let voice = slot.get_or_insert_with(|| {
+                            SoundLoop::new(audio.sound_id(&sound.name), 1.0)
+                        });
+                        voice.update(audio, x, y, playing, 1.0, delta);
+                        if voice.id() < 0 {
+                            self.weapon_loops.remove(&key);
+                        } else {
+                            self.weapon_loops.insert(key, sound.clone());
+                        }
                     }
+                }
+                WeaponEvent::SoundStop { sound } => {
+                    self.weapon_loops.remove(&(Rc::as_ptr(&sound) as usize));
+                    if let Some(audio) = audio.as_deref_mut()
+                        && let Some(voice) = sound.voice.borrow_mut().as_mut()
+                    {
+                        voice.stop(audio);
+                    }
+                }
+                WeaponEvent::ActiveSound { name, x, y, volume } => {
+                    add_loop(audio, sound, &name, x, y, volume);
                 }
                 WeaponEvent::Shake {
                     x,
@@ -481,14 +497,6 @@ impl VisualEffects {
                         sound.add_loop(audio, id, x, y, volume, pitch);
                     }
                 }
-                UnitEvent::WeaponSoundStop { unit, mount } => {
-                    if let Some(mut sound) = self.loops.remove(&(0, unit, mount)) {
-                        if let Some(audio) = audio.as_deref_mut() {
-                            sound.stop(audio);
-                        }
-                    }
-                }
-                other => logic.units.events.push(other),
             }
         }
         for event in std::mem::take(&mut logic.world.defense.events) {
@@ -519,15 +527,20 @@ impl VisualEffects {
                 TurretEvent::Ambient { name, x, y, volume } => {
                     add_loop(audio, sound, &name, x, y, volume);
                 }
-                TurretEvent::Loop {
-                    building,
-                    name,
-                    x,
-                    y,
-                    playing,
-                    volume,
-                } => {
-                    self.loop_sound(audio, (1, building, 0), &name, x, y, playing, volume, delta);
+                TurretEvent::Loop { object, source, x, y, playing, volume_scl } => {
+                    if let Some(audio) = audio.as_deref_mut() {
+                        let voice = self.turret_loops.entry(object).or_insert_with(|| {
+                            SoundLoop::new(audio.sound_id(&source.name), source.base_volume)
+                        });
+                        voice.update(audio, x, y, playing, volume_scl, delta);
+                    }
+                }
+                TurretEvent::StopLoop { object } => {
+                    if let Some(mut voice) = self.turret_loops.remove(&object)
+                        && let Some(audio) = audio.as_deref_mut()
+                    {
+                        voice.stop(audio);
+                    }
                 }
                 TurretEvent::Shake { x, y, intensity } => {
                     self.shake
@@ -554,7 +567,7 @@ impl VisualEffects {
                     sound: name,
                     volume,
                 } => {
-                    add_loop_at(audio, sound, &name, camera_x, camera_y, volume);
+                    add_loop(audio, sound, &name, camera_x, camera_y, volume);
                 }
                 // Creation/removal are lifecycle notifications for the draw
                 // and sync groups; they are not deferred audio effects.
@@ -572,42 +585,6 @@ impl VisualEffects {
                     duration,
                 } => self.shake.borrow_mut().at(camera, x, y, amount, duration),
             }
-        }
-        if let Some(audio) = audio.as_deref_mut() {
-            self.loops.retain(|(kind, id, _), loop_| {
-                let present = if *kind == 0 {
-                    logic.units.units.contains_key(id)
-                } else {
-                    logic.world.buildings.contains_key(id)
-                };
-                if !present {
-                    loop_.stop(audio);
-                }
-                present
-            });
-        }
-    }
-    fn loop_sound(
-        &mut self,
-        audio: &mut Option<&mut NativeMixer>,
-        key: (u8, EntityId, usize),
-        name: &str,
-        x: f32,
-        y: f32,
-        playing: bool,
-        volume: f32,
-        delta: f32,
-    ) {
-        if name == "none" {
-            return;
-        }
-        if let Some(audio) = audio.as_deref_mut() {
-            let id = audio.sound_id(name);
-            let sound = self
-                .loops
-                .entry(key)
-                .or_insert_with(|| SoundLoop::new(id, 1.0));
-            sound.update(audio, x, y, playing, volume, delta);
         }
     }
     /// Draw before camera.project; effect light requests use world coordinates.
@@ -645,23 +622,6 @@ fn play(audio: &mut Option<&mut NativeMixer>, name: &str, x: f32, y: f32, pitch:
     }
 }
 fn add_loop(
-    audio: &mut Option<&mut NativeMixer>,
-    sound: &mut SoundControl,
-    name: &str,
-    x: f32,
-    y: f32,
-    volume: f32,
-) {
-    if name == "none" {
-        return;
-    }
-    if let Some(audio) = audio.as_deref_mut() {
-        let id = audio.sound_id(name);
-        sound.add_loop(audio, id, x, y, volume, 1.0);
-    }
-}
-
-fn add_loop_at(
     audio: &mut Option<&mut NativeMixer>,
     sound: &mut SoundControl,
     name: &str,

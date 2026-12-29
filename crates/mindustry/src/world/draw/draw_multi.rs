@@ -43,16 +43,16 @@ impl DrawBehavior for DrawMulti {
             drawer.draw_light(c, r, l, s);
         }
     }
-    fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
+    fn icons(&self, b: &Block, r: &dyn RegionSource, main: &TextureRegion) -> Vec<TextureRegion> {
         self.drawers
             .iter()
-            .flat_map(|drawer| drawer.icons(b, r))
+            .flat_map(|drawer| drawer.behavior().icons(b, r, main))
             .collect()
     }
-    fn outline_regions(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
+    fn outline_regions(&self, b: &Block, r: &dyn RegionSource, root: &Drawer) -> Vec<TextureRegion> {
         self.drawers
             .iter()
-            .flat_map(|drawer| drawer.outline_regions(b, r))
+            .flat_map(|drawer| drawer.behavior().outline_regions(b, r, root))
             .collect()
     }
     fn prepare(&mut self) {

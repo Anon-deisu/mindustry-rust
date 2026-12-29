@@ -302,13 +302,15 @@ impl ContentRegistry {
         *self.attributes.borrow_mut() = attributes;
     }
 
-    pub fn attribute_id(&self, name: &str) -> usize {
-        let existing = self
-            .attributes
+    pub(crate) fn attribute_id_if_present(&self, name: &str) -> Option<usize> {
+        self.attributes
             .borrow()
             .get_or_null(name)
-            .map(|attribute| attribute.id);
-        if let Some(id) = existing {
+            .map(|attribute| attribute.id)
+    }
+
+    pub fn attribute_id(&self, name: &str) -> usize {
+        if let Some(id) = self.attribute_id_if_present(name) {
             return id;
         }
         self.attributes.borrow_mut().add(name.to_owned()).id

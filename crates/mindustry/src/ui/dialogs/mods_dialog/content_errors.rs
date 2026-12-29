@@ -28,6 +28,10 @@ pub(super) struct ContentErrors {
 }
 
 impl ContentErrors {
+    pub(super) fn act_scroll(&mut self, delta: f32) {
+        self.scroll[usize::from(self.detail.is_some())].act(delta);
+    }
+
     pub(super) fn new(mods: &Mods) -> Self {
         let mut entries = Vec::new();
         for loaded in mods.mods.iter().filter(|loaded| loaded.enabled()) {

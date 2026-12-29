@@ -48,7 +48,7 @@ pub fn read_entities<R: Read>(
         BTreeMap::new()
     };
     if version >= 3 {
-        save_version::read_team_blocks(input, logic, registry, header, version == 3)?;
+        save_version::read_team_blocks(input, logic, registry, header, version == 3, services)?;
     }
     if version <= 3 {
         return skip_legacy_entities(input);

@@ -23,8 +23,8 @@ pub fn read_call(
         RpcId::BuildingControlSelect => {
             let (player, build) = packet.read(|input| {
                 let player = match connection {
-                    Some(connection) => frame.services.net.connections.get(&connection).unwrap().player,
-                    None => super::rpc::read_player_handle(input, world)?.map(|player| player.id()),
+                    Some(connection) => frame.services.net.connections.get(&connection).unwrap().player_handle.clone(),
+                    None => super::rpc::read_player_handle(input, world)?,
                 };
                 let build = world
                     .build_at(input.read_i32()?)

@@ -179,7 +179,7 @@ pub fn destroy_to_derelict(
                 world, combat, units, frame, &reference, None, None,
             )?;
         } else {
-            schedule_derelict(world, units, frame, reference)?;
+            schedule_derelict(world, combat, units, frame, reference)?;
         }
     }
     finish_schedule_derelict(world, combat, units, frame)?;
@@ -225,7 +225,7 @@ pub fn time_destroy(
                 range,
             )
         {
-            schedule_derelict(world, units, frame, reference)?;
+            schedule_derelict(world, combat, units, frame, reference)?;
         }
     }
     finish_schedule_derelict(world, combat, units, frame)?;
@@ -272,6 +272,7 @@ pub fn time_destroy(
 
 fn schedule_derelict(
     world: &mut World,
+    combat: &mut CombatWorld,
     units: &mut UnitCombatAccess<'_>,
     frame: &mut UnitFrameContext<'_, '_>,
     reference: BuildingRef,
@@ -288,7 +289,7 @@ fn schedule_derelict(
     .map_err(io::Error::other)?;
     if matches!(payload, Some(Payload::Unit(_))) {
         if frame.services.net.invokes_locally(RpcId::DestroyPayload) {
-            units.destroy_building_unit_payload(world, frame, &reference)?;
+            units.destroy_building_unit_payload(world, combat, frame, &reference)?;
         }
         if frame.services.net.transmits(RpcId::DestroyPayload) {
             let packet =

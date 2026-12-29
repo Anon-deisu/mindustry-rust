@@ -1,31 +1,36 @@
-//! The game owns the process. Load the invocation API only on the first
-//! enabled Java mod and compile its glue with the in-process JDK compiler.
+//! The first enabled Java mod uses the desktop JDK's invocation API or the
+//! Android app's existing VM. The two loader paths are mutually exclusive.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use jni::sys::{self, JNI_OK, JNI_VERSION_1_8};
 use jni::{
     JNIEnv, JavaVM,
     errors::Result as JniResult,
     objects::{GlobalRef, JObject, JObjectArray, JString, JValue},
-    sys::{self, JNI_OK, JNI_VERSION_1_8},
 };
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use libloading::Library;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::{
     env,
     ffi::c_void,
-    fs, io,
+    fs,
     path::{Path, PathBuf},
     ptr,
-    sync::OnceLock,
     time::{SystemTime, UNIX_EPOCH},
 };
+use std::{io, sync::OnceLock};
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 const ABI: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/abi.rs"));
 
 #[cfg(windows)]
 const LIBRARY: &str = "bin/server/jvm.dll";
 #[cfg(target_os = "macos")]
 const LIBRARY: &str = "lib/server/libjvm.dylib";
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "android", target_os = "ios")))]
 const LIBRARY: &str = "lib/server/libjvm.so";
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn java_home() -> io::Result<PathBuf> {
     if let Some(home) = env::var_os("JAVA_HOME") {
         return Ok(PathBuf::from(home));
@@ -65,8 +70,12 @@ fn java_home() -> io::Result<PathBuf> {
 }
 
 pub(crate) struct Vm {
+    #[cfg(not(target_os = "android"))]
     vm: JavaVM,
+    #[cfg(target_os = "android")]
+    vm: &'static JavaVM,
     // The invocation table and every GlobalRef point into this library.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     _library: Library,
     #[cfg(windows)]
     _runtime: Vec<Library>,
@@ -85,6 +94,42 @@ impl Vm {
             .map_err(|message| io::Error::other(message.clone()))
     }
 
+    #[cfg(target_os = "ios")]
+    fn start() -> io::Result<Self> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Java class mods are not supported on iOS.",
+        ))
+    }
+
+    #[cfg(target_os = "android")]
+    fn start() -> io::Result<Self> {
+        let vm = ART
+            .get()
+            .ok_or_else(|| io::Error::other("No Android Activity bound"))?;
+        let [bridge, handler, player, plugin, packer] = frame(vm, |env| {
+            let activity = activity(env)?;
+            let loader = env
+                .call_method(
+                    &activity,
+                    "getClassLoader",
+                    "()Ljava/lang/ClassLoader;",
+                    &[],
+                )?
+                .l()?;
+            load_api(env, &loader)
+        })?;
+        Ok(Self {
+            vm,
+            bridge,
+            handler,
+            player,
+            plugin,
+            packer,
+        })
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     fn start() -> io::Result<Self> {
         let home = java_home()?;
         let library = home.join(LIBRARY);
@@ -166,6 +211,35 @@ impl Vm {
     }
 }
 
+// Source: android/src/mindustry/android/AndroidLauncher.java
+#[cfg(target_os = "android")]
+static ART: OnceLock<JavaVM> = OnceLock::new();
+#[cfg(target_os = "android")]
+thread_local! {
+    static ACTIVITY: std::cell::RefCell<Option<jni::objects::WeakRef>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Installed on the GL thread. Do not extend the Activity's lifetime after
+/// the client and its loader chain are dropped.
+#[cfg(target_os = "android")]
+pub fn bind_android(env: &mut JNIEnv, activity: &JObject) -> JniResult<()> {
+    let vm = env.get_java_vm()?;
+    ART.get_or_init(|| vm);
+    ACTIVITY.set(env.new_weak_ref(activity)?);
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
+pub fn activity<'env>(env: &JNIEnv<'env>) -> JniResult<JObject<'env>> {
+    ACTIVITY.with_borrow(|slot| {
+        slot.as_ref()
+            .ok_or(jni::errors::Error::NullPtr("No Android GL Activity"))?
+            .upgrade_local(env)?
+            .ok_or(jni::errors::Error::NullPtr("Android Activity was released"))
+    })
+}
+
 pub(crate) fn string(env: &mut JNIEnv, text: &JString) -> JniResult<String> {
     env.get_string(text).map(Into::into)
 }
@@ -217,7 +291,9 @@ fn frame<T>(vm: &JavaVM, f: impl FnOnce(&mut JNIEnv) -> JniResult<T>) -> io::Res
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 struct SourceDir(PathBuf);
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl Drop for SourceDir {
     fn drop(&mut self) {
         // Only the newly created, process-private directory below is owned.
@@ -225,6 +301,7 @@ impl Drop for SourceDir {
     }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn compile_abi(vm: &JavaVM) -> io::Result<[GlobalRef; 5]> {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -304,33 +381,42 @@ fn compile_abi(vm: &JavaVM) -> io::Result<[GlobalRef; 5]> {
             "([Ljava/net/URL;Ljava/lang/ClassLoader;)V",
             &[(&urls).into(), (&parent).into()],
         )?;
-        let mut load = |name: &str| -> JniResult<GlobalRef> {
-            let path = env.auto_local(env.new_string(name)?);
-            let class = env
-                .call_method(
-                    &loader,
-                    "loadClass",
-                    "(Ljava/lang/String;)Ljava/lang/Class;",
-                    &[(&*path).into()],
-                )?
-                .l()?;
-            let class = env.auto_local(class);
-            env.new_global_ref(&class)
-        };
         for name in names {
-            load(&name)?;
+            load_class(env, &loader, &name)?;
         }
-        let bridge = load("mindustry.rust.Bridge")?;
-        let handler = load("arc.util.CommandHandler")?;
-        let player = load("mindustry.gen.Player")?;
-        let plugin = load("mindustry.mod.Plugin")?;
-        let packer = load("mindustry.graphics.MultiPacker")?;
+        let api = load_api(env, &loader)?;
         env.call_method(loader, "close", "()V", &[])?;
-        crate::callbacks::bind(env, &bridge)?;
-        Ok([bridge, handler, player, plugin, packer])
+        Ok(api)
     })
 }
 
+#[cfg(not(target_os = "ios"))]
+fn load_class(env: &mut JNIEnv, loader: &JObject, name: &str) -> JniResult<GlobalRef> {
+    let path = env.auto_local(env.new_string(name)?);
+    let class = env
+        .call_method(
+            loader,
+            "loadClass",
+            "(Ljava/lang/String;)Ljava/lang/Class;",
+            &[(&*path).into()],
+        )?
+        .l()?;
+    let class = env.auto_local(class);
+    env.new_global_ref(&class)
+}
+
+#[cfg(not(target_os = "ios"))]
+fn load_api(env: &mut JNIEnv, loader: &JObject) -> JniResult<[GlobalRef; 5]> {
+    let bridge = load_class(env, loader, "mindustry.rust.Bridge")?;
+    let handler = load_class(env, loader, "arc.util.CommandHandler")?;
+    let player = load_class(env, loader, "mindustry.gen.Player")?;
+    let plugin = load_class(env, loader, "mindustry.mod.Plugin")?;
+    let packer = load_class(env, loader, "mindustry.graphics.MultiPacker")?;
+    crate::callbacks::bind(env, &bridge)?;
+    Ok([bridge, handler, player, plugin, packer])
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn class_names(root: &Path, path: &Path, out: &mut Vec<String>) -> io::Result<()> {
     for entry in fs::read_dir(path)? {
         let child = entry?.path();

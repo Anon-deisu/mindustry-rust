@@ -195,11 +195,7 @@ impl super::Application {
             MapProcessorsCommand::Rename(reference) => {
                 let info =
                     context::processor_info(&self.logic.world, &self.logic.units, &reference);
-                self.ui.editor.processors.begin_rename(
-                    reference,
-                    info.tag.as_deref(),
-                    self.native.as_ref().unwrap().renderer.font_metrics(),
-                );
+                self.ui.menus.rename_map_processor(reference, info.tag);
             }
             MapProcessorsCommand::SetTag(reference, tag) => {
                 LogicRuntime::set_tag_for_reference(

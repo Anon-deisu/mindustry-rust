@@ -27,6 +27,12 @@ pub(crate) struct BlockFlagIndices {
     pub array: Vec<BlockFlag>,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) enum GeneratedIcons {
+    Declared(Vec<String>),
+    Loaded(Vec<crate::graphics::TextureRegion>),
+}
+
 /// Shared block definition. Primitive defaults retain their upstream values.
 #[derive(Clone, Debug)]
 pub struct Block {
@@ -160,6 +166,7 @@ pub struct Block {
     pub crush_damage_multiplier: f32,
     pub crush_fragile: bool,
     pub timers: i32,
+    pub timer_dump: i32,
     pub draw_dynamic: bool,
     pub draw_cached: bool,
     pub fills_tile: bool,
@@ -222,6 +229,7 @@ pub struct Block {
     pub allow_derelict_repair: bool,
     pub select_scroll: f32,
     pub has_consumers: bool,
+    pub(crate) generated_icons: std::cell::RefCell<Option<GeneratedIcons>>,
     pub region_rotated1: i32,
     pub region_rotated2: i32,
     pub dump_time: i32,
@@ -369,6 +377,7 @@ impl Block {
             crush_fragile: false,
             // Block.timerDump is allocated before subclass instance timers.
             timers: 1,
+            timer_dump: 0,
             draw_dynamic: true,
             draw_cached: false,
             fills_tile: true,
@@ -431,10 +440,22 @@ impl Block {
             allow_derelict_repair: true,
             select_scroll: 0.0,
             has_consumers: false,
+            generated_icons: std::cell::RefCell::new(None),
             region_rotated1: -1,
             region_rotated2: -1,
             dump_time: 5,
         }
+    }
+    /// A JSON field assignment precedes the desktop atlas. A turret may
+    /// already ask for this cache and clear it during the shadow-atlas pass.
+    pub(crate) fn declared_icons(
+        &self,
+        regions: &dyn crate::graphics::draw::RegionSource,
+    ) -> Option<Vec<crate::graphics::TextureRegion>> {
+        self.generated_icons.borrow().as_ref().map(|icons| match icons {
+            GeneratedIcons::Declared(names) => names.iter().map(|key| regions.region(key)).collect(),
+            GeneratedIcons::Loaded(icons) => icons.clone(),
+        })
     }
     pub fn synthetic(&self) -> bool {
         self.update || self.destructible

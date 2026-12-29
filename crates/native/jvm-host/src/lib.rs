@@ -6,9 +6,13 @@
 
 mod callbacks;
 mod java_content;
+mod java_sprites;
 mod vm;
+#[cfg(target_os = "android")]
+pub use vm::bind_android;
 
 pub use java_content::{ContentDeclaration, FieldValue};
+pub use java_sprites::{SpriteImage, SpritePacker, SpriteRegion};
 use jni::{
     JNIEnv,
     errors::Result as JniResult,
@@ -39,9 +43,30 @@ pub struct PlayerRef {
     pub identity: usize,
     pub id: i32,
     pub name: String,
+    pub plain_name: String,
+    pub colored_name: String,
+    pub locale: String,
+    pub color: [f32; 4],
     pub admin: bool,
+    pub local: bool,
+    pub added: bool,
+    pub typing: bool,
+    pub shooting: bool,
+    pub boosting: bool,
+    pub mouse_x: f32,
+    pub mouse_y: f32,
+    pub selected_rotation: i32,
     pub x: f32,
     pub y: f32,
+}
+
+enum Payload<'a> {
+    Marker,
+    Atlas,
+    Trigger,
+    Player(&'a PlayerRef),
+    PlayerChat(&'a PlayerRef, &'a str),
+    SaveLoad(bool),
 }
 
 #[derive(Clone, Debug)]
@@ -86,14 +111,26 @@ pub struct JavaHost {
     next_instance: Cell<u64>,
     mods: RefCell<HashMap<u64, GlobalRef>>,
     registry: Rc<RefCell<Registry>>,
+    content_refs: RefCell<java_content::Refs>,
 }
 
 impl JavaHost {
-    pub fn new() -> io::Result<Self> {
+    pub fn new(headless: bool, directory: &Path) -> io::Result<Self> {
         let vm = Vm::get()?;
+        let directory = std::path::absolute(directory)?;
         vm.call(|env| {
-            let object = env.new_object(&vm.bridge, "()V", &[])?;
+            #[cfg(not(target_os = "android"))]
+            let activity = JObject::null();
+            #[cfg(target_os = "android")]
+            let activity = vm::activity(env)?;
+            let directory = env.new_string(directory.to_string_lossy())?;
+            let object = env.new_object(
+                &vm.bridge,
+                "(ZLjava/lang/String;Lmindustry/rust/Bridge$JarFactory;)V",
+                &[headless.into(), (&directory).into(), (&activity).into()],
+            )?;
             let bridge = env.new_global_ref(object)?;
+            java_sprites::bind(env, &vm.packer)?;
             let packer = env.new_object(&vm.packer, "()V", &[])?;
             let packer = env.new_global_ref(packer)?;
             let mut handler = |prefix: &str| -> JniResult<GlobalRef> {
@@ -110,6 +147,7 @@ impl JavaHost {
                 next_instance: Cell::new(1),
                 mods: RefCell::new(HashMap::new()),
                 registry: Rc::new(RefCell::new(Registry::default())),
+                content_refs: RefCell::new(java_content::Refs::default()),
             })
         })
     }
@@ -185,6 +223,7 @@ impl JavaHost {
             )?;
             self.registry.borrow_mut().unload(instance);
             self.mods.borrow_mut().remove(&instance);
+            self.content_refs.borrow_mut().unload(instance);
             Ok(())
         })
     }
@@ -193,7 +232,13 @@ impl JavaHost {
         let object = self.instance(instance)?;
         self.vm.call(|env| {
             let (_, actions, _) = enter(&self.registry, instance, || {
-                env.call_method(&object, "init", "()V", &[])?.v()
+                env.call_method(
+                    &self.bridge,
+                    "init",
+                    "(Lmindustry/mod/Mod;Larc/util/CommandHandler;)V",
+                    &[object.as_obj().into(), self.handlers[0].as_obj().into()],
+                )?
+                .v()
             })?;
             Ok(actions)
         })
@@ -207,28 +252,45 @@ impl JavaHost {
     ) -> io::Result<(Vec<HostAction>, Vec<ContentDeclaration>)> {
         let object = self.instance(instance)?;
         self.vm.call(|env| {
-            let _scope = java_content::Scope::new(prefix, counts);
-            let (_, actions, declarations) = enter(&self.registry, instance, || {
+            let (_, mut actions, declarations) = enter(&self.registry, instance, || {
+                let _scope = java_content::Scope::new(prefix, counts);
                 env.call_method(&object, "loadContent", "()V", &[])?.v()
             })?;
-            Ok((actions, java_content::read(env, &declarations)?))
+            // Extracting UnitType metadata can invoke a mod's constructor
+            // supplier. Keep its logging and subscriptions owned by this mod.
+            let (content, metadata_actions, _) = enter(&self.registry, instance, || {
+                java_content::read(env, &declarations)
+            })?;
+            actions.extend(metadata_actions);
+            self.content_refs.borrow_mut().add(env, instance, &declarations)?;
+            Ok((actions, content))
         })
     }
 
-    pub fn pack_sprites(&self, instance: u64) -> io::Result<Vec<HostAction>> {
+    pub fn pack_sprites(
+        &self,
+        instance: u64,
+        packer: &mut dyn SpritePacker,
+    ) -> io::Result<Vec<HostAction>> {
         let object = self.instance(instance)?;
         self.vm.call(|env| {
             let (_, actions, _) = enter(&self.registry, instance, || {
-                env.call_method(
-                    &object,
-                    "packSprites",
-                    "(Lmindustry/graphics/MultiPacker;)V",
-                    &[self.packer.as_obj().into()],
-                )?
-                .v()
+                java_sprites::enter(packer, || {
+                    env.call_method(
+                        &object,
+                        "packSprites",
+                        "(Lmindustry/graphics/MultiPacker;)V",
+                        &[self.packer.as_obj().into()],
+                    )?
+                    .v()
+                })
             })?;
             Ok(actions)
         })
+    }
+
+    pub fn atlas_packed(&self, packer: &mut dyn SpritePacker) -> io::Result<Vec<HostAction>> {
+        java_sprites::enter(packer, || self.dispatch("AtlasPackEvent", Payload::Atlas))
     }
 
     pub fn register_server_commands(
@@ -247,6 +309,28 @@ impl JavaHost {
         self.register(instance, commands, true)
     }
 
+    /// Dedicated servers construct NetServer before ServerControl, but invoke
+    /// Mod.registerClientCommands only after firing ServerLoadEvent.
+    pub fn bind_client_commands(&self, commands: &[CommandInfo]) -> io::Result<()> {
+        self.vm.call(|env| self.seed(env, commands, true))
+    }
+
+    fn seed(&self, env: &mut JNIEnv, commands: &[CommandInfo], client: bool) -> JniResult<()> {
+        let metadata = commands
+            .iter()
+            .flat_map(|command| [&command.text, &command.param_text, &command.description])
+            .collect::<Vec<_>>();
+        let metadata = strings(env, &metadata)?;
+        let handler = &self.handlers[usize::from(client)];
+        env.call_method(
+            &self.bridge,
+            "seed",
+            "(Larc/util/CommandHandler;[Ljava/lang/String;Z)V",
+            &[handler.as_obj().into(), (&metadata).into(), client.into()],
+        )?
+        .v()
+    }
+
     fn register(
         &self,
         instance: u64,
@@ -261,17 +345,7 @@ impl JavaHost {
             "registerServerCommands"
         };
         self.vm.call(|env| {
-            let metadata = commands
-                .iter()
-                .flat_map(|command| [&command.text, &command.param_text, &command.description])
-                .collect::<Vec<_>>();
-            let metadata = strings(env, &metadata)?;
-            env.call_method(
-                handler,
-                "seed",
-                "([Ljava/lang/String;)V",
-                &[(&metadata).into()],
-            )?;
+            self.seed(env, commands, client)?;
             let (_, actions, _) = enter(&self.registry, instance, || {
                 env.call_method(
                     &object,
@@ -296,23 +370,61 @@ impl JavaHost {
                 entry.insert(env.new_global_ref(object)?)
             }
         };
-        let name = env.new_string(&data.name)?;
-        env.set_field(object.as_obj(), "id", "I", data.id.into())?;
+        let player = object.as_obj();
+        env.set_field(player, "id", "I", data.id.into())?;
         env.set_field(
-            object.as_obj(),
-            "name",
-            "Ljava/lang/String;",
-            (&name).into(),
+            player,
+            "selectedRotation",
+            "I",
+            data.selected_rotation.into(),
         )?;
-        env.set_field(object.as_obj(), "admin", "Z", data.admin.into())?;
-        env.set_field(object.as_obj(), "x", "F", data.x.into())?;
-        env.set_field(object.as_obj(), "y", "F", data.y.into())?;
+        for (field, value) in [
+            ("name", &data.name),
+            ("plainName", &data.plain_name),
+            ("coloredName", &data.colored_name),
+            ("locale", &data.locale),
+        ] {
+            let text = env.new_string(value)?;
+            env.set_field(player, field, "Ljava/lang/String;", (&text).into())?;
+        }
+        for (field, value) in [
+            ("admin", data.admin),
+            ("local", data.local),
+            ("added", data.added),
+            ("typing", data.typing),
+            ("shooting", data.shooting),
+            ("boosting", data.boosting),
+        ] {
+            env.set_field(player, field, "Z", value.into())?;
+        }
+        for (field, value) in [
+            ("x", data.x),
+            ("y", data.y),
+            ("mouseX", data.mouse_x),
+            ("mouseY", data.mouse_y),
+        ] {
+            env.set_field(player, field, "F", value.into())?;
+        }
+        let color = env
+            .get_field(player, "color", "Larc/graphics/Color;")?
+            .l()?;
+        for (channel, value) in ["r", "g", "b", "a"].into_iter().zip(data.color) {
+            env.set_field(&color, channel, "F", value.into())?;
+        }
         Ok(object.clone())
     }
 
     pub fn release_player(&self, identity: usize) -> io::Result<()> {
         self.registry.borrow_mut().players.remove(&identity);
         Ok(())
+    }
+
+    pub fn callback_owner(&self, callback: CallbackId) -> Option<u64> {
+        self.registry
+            .borrow()
+            .commands
+            .get(&callback)
+            .map(|command| command.owner)
     }
 
     pub fn run_command(
@@ -356,40 +468,78 @@ impl JavaHost {
         name: &str,
         player: Option<&PlayerRef>,
     ) -> io::Result<Vec<HostAction>> {
-        let key = format!("mindustry.game.EventType${name}");
+        self.dispatch(name, player.map_or(Payload::Marker, Payload::Player))
+    }
+
+    pub fn fire_player_chat(
+        &self,
+        player: &PlayerRef,
+        message: &str,
+    ) -> io::Result<Vec<HostAction>> {
+        self.dispatch("PlayerChatEvent", Payload::PlayerChat(player, message))
+    }
+
+    pub fn fire_save_load(&self, is_map: bool) -> io::Result<Vec<HostAction>> {
+        self.dispatch("SaveLoadEvent", Payload::SaveLoad(is_map))
+    }
+
+    pub fn fire_trigger(&self, name: &str) -> io::Result<Vec<HostAction>> {
+        self.dispatch(name, Payload::Trigger)
+    }
+
+    fn dispatch(&self, name: &str, payload: Payload<'_>) -> io::Result<Vec<HostAction>> {
+        let class_name;
+        let key = if matches!(payload, Payload::Trigger) {
+            name
+        } else {
+            class_name = format!("mindustry.game.EventType${name}");
+            &class_name
+        };
         let listeners = self
             .registry
             .borrow()
             .listeners
             .iter()
-            .filter(|entry| entry.name == key)
+            .filter(|entry| entry.name.as_deref() == Some(key))
             .cloned()
             .collect::<Vec<_>>();
         let Some(first) = listeners.first() else {
             return Ok(Vec::new());
         };
         self.vm.call(|env| {
-            let event = if let Some(data) = player {
-                let player = self.player(env, data)?;
-                env.new_object(
-                    &first.class,
-                    "(Lmindustry/gen/Player;)V",
-                    &[player.as_obj().into()],
-                )?
-            } else {
-                env.new_object(&first.class, "()V", &[])?
+            let event = match payload {
+                Payload::Marker => env.new_object(&first.key, "()V", &[])?,
+                Payload::Trigger => env.new_local_ref(&first.key)?,
+                Payload::Atlas => env.new_object(
+                    &first.key,
+                    "(Lmindustry/graphics/MultiPacker;)V",
+                    &[self.packer.as_obj().into()],
+                )?,
+                Payload::Player(data) => {
+                    let player = self.player(env, data)?;
+                    env.new_object(
+                        &first.key,
+                        "(Lmindustry/gen/Player;)V",
+                        &[player.as_obj().into()],
+                    )?
+                }
+                Payload::PlayerChat(data, message) => {
+                    let player = self.player(env, data)?;
+                    let message = env.new_string(message)?;
+                    env.new_object(
+                        &first.key,
+                        "(Lmindustry/gen/Player;Ljava/lang/String;)V",
+                        &[player.as_obj().into(), (&message).into()],
+                    )?
+                }
+                Payload::SaveLoad(is_map) => {
+                    env.new_object(&first.key, "(Z)V", &[is_map.into()])?
+                }
             };
             let mut result = Vec::new();
             for entry in &listeners {
-                let (_, actions, _) = enter(&self.registry, entry.owner, || {
-                    env.call_method(
-                        &entry.listener,
-                        "get",
-                        "(Ljava/lang/Object;)V",
-                        &[(&event).into()],
-                    )?
-                    .v()
-                })?;
+                let (_, actions, _) =
+                    enter(&self.registry, entry.owner, || entry.call(env, &event))?;
                 result.extend(actions);
             }
             Ok(result)

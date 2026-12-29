@@ -32,7 +32,7 @@ use mindustry::{
     modding::script_host::HostEventHub,
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::BTreeMap,
     error::Error,
     path::{Path, PathBuf},
@@ -375,8 +375,10 @@ pub(crate) enum BloomPass {
 }
 
 // Source: Arc/arc-core/src/arc/graphics/gl/FacedCubemapData.java
-struct NativeCubemap {
-    gl: Weak<glow::Context>,
+pub(crate) struct NativeCubemap {
+    gl: RefCell<Weak<glow::Context>>,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    paths: [PathBuf; 6],
     texture: Cell<Option<glow::Texture>>,
     size: [u32; 2],
     filter: Cell<[u32; 2]>,
@@ -388,21 +390,35 @@ impl NativeCubemap {
         gl: &Rc<glow::Context>,
         path: impl Fn(&str) -> PathBuf,
     ) -> Result<Rc<dyn Cubemap>, Box<dyn Error>> {
-        let images = FACES.into_iter()
-            .map(|face| image::open(path(face)).map(|image| image.into_rgba8()))
-            .collect::<Result<Vec<_>, _>>()?;
+        let paths = FACES.map(path);
+        let images = Self::read_faces(&paths)?;
         let width = [4, 5, 2, 3].map(|i| images[i].width()).into_iter().max().unwrap();
         let height = [4, 5, 0, 1].map(|i| images[i].height()).into_iter().max().unwrap();
         let texture = unsafe { gl.create_texture()? };
         let map = Rc::new(Self {
-            gl: Rc::downgrade(gl),
+            gl: RefCell::new(Rc::downgrade(gl)),
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            paths,
             texture: Cell::new(Some(texture)),
             size: [width, height],
             filter: Cell::new([glow::NEAREST; 2]),
             wrap: Cell::new([glow::CLAMP_TO_EDGE; 2]),
         });
-        map.set_filter(glow::NEAREST, glow::NEAREST);
-        map.set_wrap(glow::CLAMP_TO_EDGE, glow::CLAMP_TO_EDGE);
+        map.upload_faces(gl, &images);
+        Ok(map)
+    }
+
+    fn read_faces(paths: &[PathBuf; 6]) -> image::ImageResult<Vec<image::RgbaImage>> {
+        paths.iter().map(|path| image::open(path).map(|image| image.into_rgba8())).collect()
+    }
+
+    fn upload_faces(self: &Rc<Self>, gl: &glow::Context, images: &[image::RgbaImage]) {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        gl.cubemaps.borrow_mut().insert(self.texture.get().unwrap(), Rc::downgrade(self));
+        let [min, mag] = self.filter();
+        self.set_filter(min, mag);
+        let [u, v] = self.wrap();
+        self.set_wrap(u, v);
         unsafe {
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
             for (index, image) in images.iter().enumerate() {
@@ -420,12 +436,28 @@ impl NativeCubemap {
             }
             gl.bind_texture(glow::TEXTURE_CUBE_MAP, None);
         }
-        Ok(map)
+    }
+
+    /// Script handles may outlive a surface. Rebind the same Rc, including
+    /// pending skybox replacements, without re-running script constructors.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    pub(crate) fn restore_all(
+        old: &glow::Context,
+        gl: &Rc<glow::Context>,
+    ) -> Result<(), Box<dyn Error>> {
+        for map in old.cubemaps.take().into_values().filter_map(|weak| weak.upgrade()) {
+            let images = Self::read_faces(&map.paths)?;
+            let texture = unsafe { gl.create_texture()? };
+            map.gl.replace(Rc::downgrade(gl));
+            map.texture.set(Some(texture));
+            map.upload_faces(gl, &images);
+        }
+        Ok(())
     }
 
     fn parameters(&self, names: [u32; 2], values: [u32; 2]) {
         self.bind(None);
-        let gl = self.gl.upgrade().unwrap();
+        let gl = self.gl.borrow().upgrade().unwrap();
         for (name, value) in names.into_iter().zip(values) {
             unsafe { gl.tex_parameter_i32(glow::TEXTURE_CUBE_MAP, name, value as i32) };
         }
@@ -437,7 +469,7 @@ impl Cubemap for NativeCubemap {
         self.size
     }
     fn bind(&self, unit: Option<u32>) {
-        let gl = self.gl.upgrade().unwrap();
+        let gl = self.gl.borrow().upgrade().unwrap();
         unsafe {
             if let Some(unit) = unit {
                 gl.active_texture(glow::TEXTURE0 + unit);
@@ -464,7 +496,9 @@ impl Cubemap for NativeCubemap {
     }
     fn dispose(&self) {
         // A script may outlive the window and its current OpenGL context.
-        if let (Some(texture), Some(gl)) = (self.texture.take(), self.gl.upgrade()) {
+        if let (Some(texture), Some(gl)) = (self.texture.take(), self.gl.borrow().upgrade()) {
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            gl.cubemaps.borrow_mut().remove(&texture);
             if !gl.is_lost() {
                 unsafe { gl.delete_texture(texture) };
             }
@@ -485,6 +519,21 @@ pub(crate) fn install_cubemap_loader(
     let context = Rc::downgrade(gl);
     hub.set_cubemap_loader(move |base| {
         NativeCubemap::load(&context.upgrade().unwrap(), |face| {
+            files.resolve(&format!("{base}{face}.png"))
+        }).map_err(|error| error.to_string())
+    });
+}
+
+/// An in-progress startup can yield to the host and resume on a new EGL
+/// context before Application owns a native renderer. Resolve it at each call.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn install_mobile_cubemap_loader(
+    hub: &HostEventHub,
+    gl: Rc<RefCell<Rc<glow::Context>>>,
+    files: Rc<FileTree>,
+) {
+    hub.set_cubemap_loader(move |base| {
+        NativeCubemap::load(&gl.borrow(), |face| {
             files.resolve(&format!("{base}{face}.png"))
         }).map_err(|error| error.to_string())
     });
@@ -1073,6 +1122,9 @@ pub(crate) fn program(
         gl.bind_attrib_location(program, 2, "a_color");
         if screen || vertex.contains("a_texCoord0") {
             gl.bind_attrib_location(program, 1, "a_texCoord0");
+            if vertex.contains("a_mix_color") {
+                gl.bind_attrib_location(program, 3, "a_mix_color");
+            }
         } else if vertex.contains("a_size") {
             gl.bind_attrib_location(program, 1, "a_size");
         } else {

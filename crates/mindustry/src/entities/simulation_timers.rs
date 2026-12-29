@@ -23,6 +23,7 @@ pub enum SimulationTask {
     Combat(CombatTask),
     Wave(crate::ai::WaveTask),
     WaveVisual(crate::ai::WaveVisualTask),
+    PathfinderExpire(crate::ai::control_pathfinder::PathfinderExpire),
     WaveMusic(crate::audio::sound_control::WaveMusicTask),
     Weapon(crate::type_::weapon::WeaponShotTask),
     Turret(crate::world::blocks::defense::turrets::runtime::TurretShotTask),

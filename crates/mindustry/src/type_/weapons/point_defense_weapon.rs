@@ -8,7 +8,7 @@ use crate::{
     entities::{
         CombatWorld, UnitCombatAccess,
         comp::unit_comp::Unit,
-        units::weapon_mount::{WeaponEvent, WeaponMount, WeaponTarget, WeaponTargetRef},
+        units::weapon_mount::{WeaponEvent, WeaponMountRef, WeaponTarget, WeaponTargetRef},
     },
     type_::Weapon,
 };
@@ -94,8 +94,8 @@ impl PointDefenseWeapon {
     pub fn shoot(
         &self,
         base: &Weapon,
-        unit: &Unit,
-        mount: &mut WeaponMount,
+        unit: &mut Unit,
+        handle: &WeaponMountRef,
         world: &mut World,
         combat: &mut CombatWorld,
         frame: &mut UnitFrameContext<'_, '_>,
@@ -104,10 +104,9 @@ impl PointDefenseWeapon {
         rotation: f32,
         units: &mut UnitCombatAccess<'_>,
     ) -> io::Result<()> {
-        let Some(WeaponTargetRef::Bullet(reference)) = mount.target.as_ref() else {
+        let Some(WeaponTargetRef::Bullet(reference)) = handle.borrow().target.clone() else {
             return Ok(());
         };
-        let reference = reference.clone();
         let damage = combat.bullet_types[base.bullet as usize].damage
             * unit.damage_multiplier
             * frame.state.rules.unit_damage(unit.team);
@@ -115,7 +114,14 @@ impl PointDefenseWeapon {
         if target.damage > damage {
             target.damage -= damage;
         } else {
-            combat.remove_captured_bullet(world, &reference, units, frame)?;
+            combat.remove_captured_bullet_detached(
+                world,
+                &reference,
+                units.reborrow(),
+                frame,
+                Some(unit),
+                None,
+            )?;
         }
         // Bullet.remove may execute callbacks. Java reads this same target's
         // coordinates afterwards, rather than a pre-removal position snapshot.
@@ -151,7 +157,7 @@ impl PointDefenseWeapon {
         );
         let pitch = world.rng.random(0.9, 1.1);
         if !frame.services.headless {
-            mount.events.push(WeaponEvent::Sound {
+            units.weapon_events.push(WeaponEvent::Sound {
                 name: base.shoot_sound.clone(),
                 x,
                 y,
@@ -159,6 +165,7 @@ impl PointDefenseWeapon {
                 volume: 1.0,
             });
         }
+        let mut mount = handle.borrow_mut();
         mount.recoil = 1.0;
         mount.heat = 1.0;
         Ok(())

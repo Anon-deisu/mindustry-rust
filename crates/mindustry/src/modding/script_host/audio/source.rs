@@ -1,24 +1,27 @@
-// Source: Arc/arc-core/src/arc/audio/{Audio,Sound,Music,AudioSource}.java
+// Source: Arc/arc-core/src/arc/audio/{Audio,AudioBus,Sound,Music,AudioSource}.java
 use super::{
-    AudioDevice, AudioSource, GameHost, HostError, HostHandle, HostReference, HostValue, MusicId,
-    SoundId, is_ui_bus, number,
+    AudioBus, AudioDevice, AudioSource, GameHost, HostError, HostHandle, HostReference, HostValue,
+    MusicId, SoundId, bus_handle, bus_value, number,
 };
 use crate::audio::SoundParameter;
 use std::path::Path;
 
-pub(super) fn file(path: &Path) -> HostValue {
-    HostHandle::new("arc.files.Fi", format!("audio:file:{}", path.display()))
-        .retaining(HostReference::AudioFile(path.to_owned()))
+pub(super) fn file((path, file): (&Path, &Path)) -> HostValue {
+    HostHandle::new("arc.files.Fi", format!("audio:file:{}", file.display()))
+        .retaining(HostReference::AudioFile { path: path.to_owned(), file: file.to_owned() })
 }
 
-pub(super) fn file_call(path: &Path, name: &str) -> Result<HostValue, HostError> {
+pub(super) fn file_call(path: &Path, file: &Path, name: &str) -> Result<HostValue, HostError> {
     let text = match name {
         "name" => path.file_name().unwrap().to_string_lossy(),
         "nameWithoutExtension" => path.file_stem().unwrap().to_string_lossy(),
         "extension" => path.extension().unwrap_or_default().to_string_lossy(),
         "path" | "toString" => path.to_string_lossy(),
-        "exists" => return Ok(HostValue::Bool(path.exists())),
-        "length" => return Ok(number(path.metadata().map_err(io_error)?.len() as f64)),
+        "pathWithoutExtension" => return Ok(HostValue::String(
+            path.with_extension("").to_string_lossy().replace('\\', "/"),
+        )),
+        "exists" => return Ok(HostValue::Bool(file.exists())),
+        "length" => return Ok(number(file.metadata().map_err(io_error)?.len() as f64)),
         _ => return Err(HostError::new(format!("Unknown Fi method '{name}'"))),
     };
     Ok(HostValue::String(text.replace('\\', "/")))
@@ -44,6 +47,29 @@ fn stop(device: &mut dyn AudioDevice, source: AudioSource) {
     }
 }
 
+pub(super) fn bus_call(
+    device: &mut dyn AudioDevice,
+    bus: AudioBus,
+    method: &str,
+    args: &[HostValue],
+) -> Result<HostValue, HostError> {
+    use HostValue::{Bool, Number, Undefined};
+    let id = device.bus_id(bus);
+    match (method, args) {
+        ("playing", []) => return Ok(Bool(device.is_voice_playing(id))),
+        ("valid", []) => return Ok(Bool(device.bus_valid(bus))),
+        ("isLazy", []) => return Ok(Bool(false)),
+        ("getLength", []) => return Ok(number(0)),
+        ("countPlaying", []) => return Ok(number(i32::from(device.is_voice_playing(id)))),
+        ("play", []) => device.bus_play(bus),
+        ("stop", []) => device.bus_stop(bus),
+        ("dispose", []) => device.bus_dispose(bus),
+        ("setVolume", [Number(volume)]) => device.voice_set_volume(id, *volume as f32),
+        _ => return Err(HostError::new(format!("No matching AudioBus.{method} overload"))),
+    }
+    Ok(Undefined)
+}
+
 pub(super) fn audio_call(
     device: &mut dyn AudioDevice,
     method: &str,
@@ -53,10 +79,19 @@ pub(super) fn audio_call(
     match (method, args) {
         ("initialized", []) => return Ok(Bool(device.initialized())),
         ("isPlaying", [Number(id)]) => return Ok(Bool(device.is_voice_playing(*id as i32))),
+        ("play", [value, Number(v), Number(p), Number(pan), Bool(looping)]) => {
+            return Ok(number(device.play_source(source(value)?, *v as f32, *p as f32, *pan as f32, *looping)));
+        }
+        ("countPlaying", [HostValue::Object(handle)]) if handle.class() == "arc.audio.AudioBus" => {
+            return bus_call(device, bus_handle(handle).unwrap(), method, &[]);
+        }
         ("countPlaying", [value]) => return Ok(number(device.count_playing(source(value)?) as i32)),
         ("countTotalPlaying", []) => return Ok(number(device.count_total_playing() as i32)),
         ("protect", [Number(id), Bool(protect)]) => device.protect_voice(*id as i32, *protect),
         ("stop", [Number(id)]) => device.stop_voice(*id as i32),
+        ("stop", [HostValue::Object(handle)]) if handle.class() == "arc.audio.AudioBus" => {
+            device.stop_voice(device.bus_id(bus_handle(handle).unwrap()));
+        }
         ("stop", [value]) => stop(device, source(value)?),
         ("setPaused", [Number(id), Bool(paused)]) => device.voice_set_paused(*id as i32, *paused),
         ("setLooping", [Number(id), Bool(looping)]) => device.voice_set_looping(*id as i32, *looping),
@@ -87,7 +122,7 @@ impl GameHost<'_> {
             ("stop", []) => stop(device, source),
             ("dispose", []) => device.dispose_source(source),
             ("toString", []) => {
-                let file = device.source_file(source).map(|path| path.to_string_lossy().replace('\\', "/"));
+                let file = device.source_file(source).map(|(path, _)| path.to_string_lossy().replace('\\', "/"));
                 return Ok(HostValue::String(match source {
                     AudioSource::Sound(_) => format!("Sound: {}", file.as_deref().unwrap_or("(uninitialized)")),
                     AudioSource::Music(_) => format!("SoloudMusic: {}", file.as_deref().unwrap_or("null")),
@@ -109,7 +144,7 @@ impl GameHost<'_> {
         args: &[HostValue],
     ) -> Result<HostValue, HostError> {
         use HostValue::{Bool, Null, Number, Object, Undefined};
-        let ui = device.ui_bus(sound);
+        let assigned = device.sound_bus(sound);
         let invalid = || HostError::new(format!("No matching Sound.{name} overload"));
         let param = match (name, args) {
             ("calcPan", [Number(x), Number(y)]) => return Ok(number(device.calc_pan(sound, *x as f32, *y as f32))),
@@ -125,11 +160,11 @@ impl GameHost<'_> {
                     [] => return Err(invalid()),
                 };
                 let (pitch, volume, check, bus) = match rest {
-                    [] => (1.0, 1.0, true, ui),
-                    [Number(p)] => (*p as f32, 1.0, true, ui),
-                    [Number(p), Number(v)] => (*p as f32, *v as f32, true, ui),
-                    [Number(p), Number(v), Bool(check)] => (*p as f32, *v as f32, *check, ui),
-                    [Number(p), Number(v), bus] => (*p as f32, *v as f32, true, is_ui_bus(bus)?),
+                    [] => (1.0, 1.0, true, assigned),
+                    [Number(p)] => (*p as f32, 1.0, true, assigned),
+                    [Number(p), Number(v)] => (*p as f32, *v as f32, true, assigned),
+                    [Number(p), Number(v), Bool(check)] => (*p as f32, *v as f32, *check, assigned),
+                    [Number(p), Number(v), bus] => (*p as f32, *v as f32, true, bus_value(bus)?),
                     _ => return Err(invalid()),
                 };
                 let volume = volume * device.calc_volume(sound, x, y);
@@ -142,16 +177,15 @@ impl GameHost<'_> {
             ("play" | "loop", _) => {
                 let looping = name == "loop";
                 let (volume, pitch, pan, looping, check, bus) = match args {
-                    [] => (if looping { 1.0 } else { device.audio_settings().sfx_volume }, 1.0, 0.0, looping, true, ui),
-                    [Number(v)] => (*v as f32, 1.0, 0.0, looping, true, ui),
-                    [bus @ Object(_)] if !looping => (device.audio_settings().sfx_volume, 1.0, 0.0, false, true, is_ui_bus(bus)?),
+                    [] => (if looping { 1.0 } else { device.audio_settings().sfx_volume }, 1.0, 0.0, looping, true, assigned),
+                    [Number(v)] => (*v as f32, 1.0, 0.0, looping, true, assigned),
+                    [bus @ (Object(_) | Null)] if !looping => (device.audio_settings().sfx_volume, 1.0, 0.0, false, true, bus_value(bus)?),
                     [Number(v), Number(p), Number(pan), extra @ ..] => {
                         let (looping, check, bus) = match extra {
-                            [] => (looping, true, ui),
-                            [Bool(repeat)] if !looping => (*repeat, true, ui),
-                            [Bool(repeat), Bool(check)] if !looping => (*repeat, *check, ui),
-                            [Bool(_), Bool(_), Null] if !looping => return Ok(number(-1)),
-                            [Bool(repeat), Bool(check), bus] if !looping => (*repeat, *check, is_ui_bus(bus)?),
+                            [] => (looping, true, assigned),
+                            [Bool(repeat)] if !looping => (*repeat, true, assigned),
+                            [Bool(repeat), Bool(check)] if !looping => (*repeat, *check, assigned),
+                            [Bool(repeat), Bool(check), bus] if !looping => (*repeat, *check, bus_value(bus)?),
                             _ => return Err(invalid()),
                         };
                         (*v as f32, *p as f32, *pan as f32, looping, check, bus)
@@ -160,7 +194,7 @@ impl GameHost<'_> {
                 };
                 return Ok(number(device.play_sound_on_bus(sound, volume, pitch, pan, looping, check, bus)));
             }
-            ("setBus", [bus]) => SoundParameter::UiBus(is_ui_bus(bus)?),
+            ("setBus", [bus]) => SoundParameter::Bus(bus_value(bus)?),
             ("setFalloffOffset", [Number(v)]) => SoundParameter::FalloffOffset(*v as f32),
             ("setMinInterval", [Number(v)]) => SoundParameter::MinInterval(*v as i64),
             ("setPriority", [Number(v)]) => SoundParameter::Priority(*v as f32),

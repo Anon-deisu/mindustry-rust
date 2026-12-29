@@ -11,7 +11,11 @@ use crate::{
     core::Version,
 };
 use mindustry_jvm_host::JavaHost;
-pub use mindustry_jvm_host::{CallbackId, CommandInfo, HostAction, PlayerRef};
+#[cfg(target_os = "android")]
+pub use mindustry_jvm_host::bind_android;
+pub use mindustry_jvm_host::{
+    CallbackId, CommandInfo, HostAction, PlayerRef, SpriteImage, SpritePacker, SpriteRegion,
+};
 use std::{cell::RefCell, io, path::Path, rc::Rc};
 
 pub fn java_log(level: &str, text: &str) {
@@ -46,7 +50,6 @@ struct Binding {
     owner: u64,
     client: bool,
     text: String,
-    callback: CallbackId,
 }
 
 struct Provider {
@@ -60,14 +63,14 @@ struct Provider {
 pub struct JavaModProvider(Rc<Provider>);
 
 impl JavaModProvider {
-    fn new() -> io::Result<Self> {
+    fn new(headless: bool, directory: &Path) -> io::Result<Self> {
         Ok(Self(Rc::new(Provider {
-            host: JavaHost::new()?,
+            host: JavaHost::new(headless, directory)?,
             bindings: RefCell::new(Vec::new()),
         })))
     }
 
-    fn remember(&self, owner: u64, actions: &[HostAction]) {
+    fn remember(&self, actions: &[HostAction]) {
         for action in actions {
             match action {
                 HostAction::Register {
@@ -77,12 +80,15 @@ impl JavaModProvider {
                 } => {
                     let mut bindings = self.0.bindings.borrow_mut();
                     bindings.retain(|b| b.client != *client || b.text != command.text);
-                    bindings.push(Binding {
-                        owner,
-                        client: *client,
-                        text: command.text.clone(),
-                        callback: *callback,
-                    });
+                    // One event can run listeners belonging to several mods.
+                    // A later listener may already have removed this command.
+                    if let Some(owner) = self.0.host.callback_owner(*callback) {
+                        bindings.push(Binding {
+                            owner,
+                            client: *client,
+                            text: command.text.clone(),
+                        });
+                    }
                 }
                 HostAction::Remove { client, text } => {
                     self.0
@@ -106,16 +112,7 @@ impl JavaModProvider {
             .host
             .run_command(callback, args, player)
             .map_err(|e| e.to_string())?;
-        let owner = self
-            .0
-            .bindings
-            .borrow()
-            .iter()
-            .find(|binding| binding.callback == callback)
-            .map(|binding| binding.owner);
-        if let Some(owner) = owner {
-            self.remember(owner, &actions);
-        }
+        self.remember(&actions);
         Ok(actions)
     }
 
@@ -137,10 +134,43 @@ impl JavaModProvider {
         name: &str,
         player: Option<&PlayerRef>,
     ) -> Result<Vec<HostAction>, String> {
-        self.0
+        let actions = self
+            .0
             .host
             .fire_event(name, player)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        self.remember(&actions);
+        Ok(actions)
+    }
+
+    pub fn fire_player_chat(
+        &self,
+        player: &PlayerRef,
+        message: &str,
+    ) -> Result<Vec<HostAction>, String> {
+        let actions = self
+            .0
+            .host
+            .fire_player_chat(player, message)
+            .map_err(|e| e.to_string())?;
+        self.remember(&actions);
+        Ok(actions)
+    }
+
+    pub fn fire_save_load(&self, is_map: bool) -> Result<Vec<HostAction>, String> {
+        let actions = self
+            .0
+            .host
+            .fire_save_load(is_map)
+            .map_err(|e| e.to_string())?;
+        self.remember(&actions);
+        Ok(actions)
+    }
+
+    pub fn fire_trigger(&self, name: &str) -> Result<Vec<HostAction>, String> {
+        let actions = self.0.host.fire_trigger(name).map_err(|e| e.to_string())?;
+        self.remember(&actions);
+        Ok(actions)
     }
 
     pub fn release_player(&self, identity: usize) -> Result<(), String> {
@@ -220,7 +250,7 @@ impl JavaMods {
             ));
         }
         if self.provider.is_none() {
-            self.provider = Some(JavaModProvider::new()?);
+            self.provider = Some(JavaModProvider::new(headless, directory)?);
         }
         let provider = self.provider.as_ref().unwrap();
         let folder = std::path::absolute(directory.join(loaded.meta.name.as_ref().unwrap()))?;
@@ -309,7 +339,7 @@ impl Mods {
                     loaded.meta.name.as_deref().unwrap()
                 )
             })?;
-            provider.remember(class.instance, &result);
+            provider.remember(&result);
             actions.extend(result);
         }
         Ok(actions)
@@ -319,7 +349,11 @@ impl Mods {
         self.each_class(|host, instance, _| host.init(instance))
     }
 
-    pub fn pack_java_sprites(&self, loaded: &LoadedMod) -> io::Result<()> {
+    pub fn pack_java_sprites(
+        &self,
+        loaded: &LoadedMod,
+        packer: &mut dyn SpritePacker,
+    ) -> io::Result<()> {
         if let Some(class) = self
             .java
             .loaded
@@ -327,7 +361,25 @@ impl Mods {
             .find(|class| class.name == loaded.name)
         {
             let host = &self.java.provider.as_ref().unwrap().0.host;
-            before_network(host.pack_sprites(class.instance)?)?;
+            before_network(host.pack_sprites(class.instance, packer)?)?;
+        }
+        Ok(())
+    }
+
+    pub fn java_atlas_packed(&self, packer: &mut dyn SpritePacker) -> io::Result<()> {
+        if let Some(provider) = &self.java.provider {
+            before_network(provider.0.host.atlas_packed(packer)?)?;
+        }
+        Ok(())
+    }
+
+    pub fn bind_java_client_commands(&self, commands: &[CommandInfo]) -> Result<(), String> {
+        if let Some(provider) = &self.java.provider {
+            provider
+                .0
+                .host
+                .bind_client_commands(commands)
+                .map_err(|error| error.to_string())?;
         }
         Ok(())
     }

@@ -253,6 +253,7 @@ impl RestartDialog {
 
     pub fn update(&mut self, seconds: f32, ticks: f32) {
         if self.shown {
+            self.scroll.act(seconds);
             for row in &mut self.rows {
                 row.act(seconds, ticks);
             }

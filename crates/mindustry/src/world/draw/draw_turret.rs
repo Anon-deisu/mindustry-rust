@@ -47,12 +47,12 @@ impl DrawTurret {
             ..Self::default()
         }
     }
-    fn preview(&self, b: &Block, r: &dyn RegionSource) -> TextureRegion {
+    fn preview(&self, b: &Block, r: &dyn RegionSource, main: &TextureRegion) -> TextureRegion {
         let name = format!("{}-preview", b.name);
         if r.has_region(&name) {
             r.region(&name)
         } else {
-            r.region(&b.name)
+            main.clone()
         }
     }
     fn base(&self, b: &Block, r: &dyn RegionSource) -> TextureRegion {
@@ -140,6 +140,7 @@ impl DrawTurret {
         d: &mut DrawList,
     ) {
         let block = world.resolve_block(&b.block);
+        let main = super::block_region(block, r);
         let (x, y) = (b.x + state.recoil_offset.x, b.y + state.recoil_offset.y);
         let rotation = state.rotation - 90.0;
         sprite(d, &self.base(block, r), b.x, b.y, 0.0);
@@ -147,14 +148,14 @@ impl DrawTurret {
         d.z = self.shadow_layer;
         Drawf::shadow_region(
             d,
-            &self.preview(block, r),
+            &self.preview(block, r, &main),
             x - config.elevation,
             y - config.elevation,
             rotation,
         );
         d.z = self.turret_layer;
-        if r.has_region(&block.name) {
-            sprite(d, &r.region(&block.name), x, y, rotation);
+        if r.is_found(&main) {
+            sprite(d, &main, x, y, rotation);
         }
         let liquid = format!("{}-liquid", block.name);
         if r.has_region(&liquid) {
@@ -272,7 +273,8 @@ impl DrawBehavior for DrawTurret {
         } else {
             0.0
         };
-        sprite(d, &self.preview(c.block, r), c.x, c.y, rotation);
+        let main = super::block_region(c.block, r);
+        sprite(d, &self.preview(c.block, r, &main), c.x, c.y, rotation);
         let top = format!("{}-top", c.block.name);
         if r.has_region(&top) {
             sprite(d, &r.region(&top), c.x, c.y, rotation);
@@ -292,29 +294,37 @@ impl DrawBehavior for DrawTurret {
         }
         Ok(())
     }
-    fn icons(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
-        let mut icons = vec![self.base(b, r), self.preview(b, r)];
+    fn icons(&self, b: &Block, r: &dyn RegionSource, main: &TextureRegion) -> Vec<TextureRegion> {
+        let mut icons = vec![self.base(b, r), self.preview(b, r, main)];
         let top = format!("{}-top", b.name);
         if r.has_region(&top) {
             icons.push(r.region(&top));
         }
         icons
     }
-    fn outline_regions(&self, b: &Block, r: &dyn RegionSource) -> Vec<TextureRegion> {
+    fn outline_regions(
+        &self,
+        b: &Block,
+        r: &dyn RegionSource,
+        root: &super::Drawer,
+    ) -> Vec<TextureRegion> {
         let mut output = self
             .parts
             .iter()
             .chain(self.ammo_parts.values().flatten())
             .flat_map(|part| part.get_outlines(r))
             .collect::<Vec<_>>();
-        let icons = self.icons(b, r);
-        if r.has_region(&b.name)
+        let main = super::block_region(b, r);
+        if r.is_found(&main)
             && !(b.outlined_icon > 0
-                && (b.outlined_icon as usize) < icons.len()
-                && icons[b.outlined_icon as usize].name == b.name)
+                && b.declared_icons(r)
+                    .unwrap_or_else(|| root.final_icons_with_main(b, r, &main))
+                    .get(b.outlined_icon as usize)
+                    .is_some_and(|icon| icon.identity == main.identity))
         {
-            output.push(r.region(&b.name));
+            output.push(main);
         }
+        b.generated_icons.replace(None);
         output
     }
 }

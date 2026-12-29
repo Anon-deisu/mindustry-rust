@@ -1,12 +1,24 @@
 // Source: core/src/mindustry/entities/units/WeaponMount.java
 use crate::{
-    EntityId,
+    ContentId,
     arc::math::Vec2,
     audio::SoundLoop,
-    entities::{UnitRef, entity_pool::EntityHandle},
+    entities::{UnitRef, UnitWorld, entity_pool::EntityHandle},
     type_::Weapon,
     world::BuildingRef,
 };
+use std::{cell::RefCell, rc::Rc};
+
+/// The delayed pattern callback and the unit's array refer to the same mount.
+pub type WeaponMountRef = Rc<RefCell<WeaponMount>>;
+
+/// SoundLoop belongs to one WeaponMount even while its unit changes network ID.
+/// The platform supplies the mixer and resolves the sound when consuming the update.
+#[derive(Debug)]
+pub struct WeaponSoundLoop {
+    pub name: String,
+    pub voice: RefCell<Option<SoundLoop>>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum WeaponTargetRef {
@@ -44,17 +56,18 @@ pub enum WeaponEvent {
         volume: f32,
     },
     SoundLoop {
-        name: String,
-        unit: EntityId,
-        mount: usize,
+        sound: Rc<WeaponSoundLoop>,
         x: f32,
         y: f32,
         playing: bool,
-        volume: f32,
+    },
+    SoundStop {
+        sound: Rc<WeaponSoundLoop>,
     },
     ActiveSound {
         name: String,
-        unit: EntityId,
+        x: f32,
+        y: f32,
         volume: f32,
     },
     Shake {
@@ -65,9 +78,9 @@ pub enum WeaponEvent {
     },
 }
 
-/// The immutable Weapon is addressed through its slot in UnitType.weapons.
-#[derive(Clone)]
+/// UnitComp.setType keeps the original weapon when the new array has equal length.
 pub struct WeaponMount {
+    pub source_type: ContentId,
     pub weapon_index: usize,
     pub reload: f32,
     pub rotation: f32,
@@ -89,16 +102,23 @@ pub struct WeaponMount {
     pub barrel_counter: i32,
     pub last_length: f32,
     pub bullet: Option<crate::entities::entity_pool::EntityHandle>,
-    pub sound: Option<SoundLoop>,
+    pub sound: Option<Rc<WeaponSoundLoop>>,
     pub target: Option<WeaponTargetRef>,
     pub retarget: f32,
-    pub events: Vec<WeaponEvent>,
-    pub sound_started: bool,
     pub heal: Option<crate::type_::weapons::repair_beam_weapon::HealBeamMount>,
 }
 impl WeaponMount {
-    pub fn new(weapon_index: usize, weapon: &Weapon) -> Self {
+    pub fn weapon<'a>(&self, units: &'a UnitWorld) -> &'a Weapon {
+        &units.unit_type(self.source_type).weapons[self.weapon_index]
+    }
+
+    pub fn into_ref(self) -> WeaponMountRef {
+        Rc::new(RefCell::new(self))
+    }
+
+    pub fn new(source_type: ContentId, weapon_index: usize, weapon: &Weapon) -> Self {
         Self {
+            source_type,
             weapon_index,
             reload: 0.0,
             rotation: weapon.base_rotation,
@@ -123,8 +143,6 @@ impl WeaponMount {
             sound: None,
             target: None,
             retarget: 0.0,
-            events: Vec::new(),
-            sound_started: false,
             heal: matches!(
                 &weapon.behavior,
                 crate::type_::weapon::WeaponBehavior::RepairBeam(_)

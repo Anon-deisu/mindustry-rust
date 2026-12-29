@@ -72,6 +72,11 @@ pub enum TextFieldInput {
         field_id: u64,
         text: Vec<u16>,
     },
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    DialogResult {
+        field_id: u64,
+        text: Option<String>,
+    },
     ImePreedit {
         text: String,
         cursor: Option<(usize, usize)>,
@@ -91,6 +96,13 @@ pub enum TextFieldInput {
 pub enum TextFieldCommand {
     CopyClipboard(Vec<u16>),
     RequestClipboard { field_id: u64 },
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    InputDialog {
+        field_id: u64,
+        text: Vec<u16>,
+        multiline: bool,
+        max_length: usize,
+    },
     TraverseFocus { backwards: bool },
     OnscreenKeyboard(bool),
     Typed(u16),
@@ -408,7 +420,7 @@ impl Default for TextField {
             alignment: align::LEFT,
             blink_millis: 320,
             continuous_rendering: true,
-            mobile: false,
+            mobile: cfg!(any(target_os = "android", target_os = "ios")),
             mac: cfg!(target_os = "macos"),
             filter: None,
             validator: None,
@@ -936,6 +948,7 @@ impl TextField {
                 self.has_selection = true;
                 TextFieldResponse {
                     handled: true,
+                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
                     commands: vec![TextFieldCommand::OnscreenKeyboard(true)],
                     ..Default::default()
                 }
@@ -1059,6 +1072,29 @@ impl TextField {
                     ..Default::default()
                 }
             }
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            TextFieldInput::DialogResult { field_id, text } => {
+                if *field_id != self.instance_id() {
+                    return TextFieldResponse::default();
+                }
+                if let Some(text) = text {
+                    // Arc's accepted listener performs programmatic edits, then
+                    // fires change() even for a submission equal to the old text.
+                    let old = self.change_listener.as_ref().map(|_| self.text.clone());
+                    self.clear_text(metrics);
+                    self.append_text(text, metrics);
+                    if let (Some(listener), Some(old)) = (&self.change_listener, old) {
+                        listener(&old, &self.text);
+                    }
+                } else {
+                    self.set_focused(false);
+                }
+                TextFieldResponse {
+                    handled: true,
+                    changed: text.is_some(),
+                    ..Default::default()
+                }
+            }
             TextFieldInput::ImePreedit { text, cursor } => {
                 self.ime_candidate(&text.encode_utf16().collect::<Vec<_>>(), *cursor, metrics)
             }
@@ -1086,6 +1122,17 @@ impl TextField {
                         3 => self.select_all(),
                         _ => {}
                     }
+                    #[cfg(any(target_os = "android", target_os = "ios"))]
+                    return TextFieldResponse {
+                        handled: true,
+                        commands: vec![TextFieldCommand::InputDialog {
+                            field_id: self.instance_id(),
+                            text: self.text.clone(),
+                            multiline: self.area.is_some(),
+                            max_length: self.max_length,
+                        }],
+                        ..Default::default()
+                    };
                 }
                 TextFieldResponse {
                     handled: true,

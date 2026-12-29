@@ -127,7 +127,7 @@ impl Application {
                 &self.logic,
                 player_id,
                 &self.desktop_input.handler,
-                self.mobile_input.is_some(),
+                self.ui.menu.platform.mobile,
                 point,
                 &mut self.draw_list,
             );

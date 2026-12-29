@@ -112,7 +112,6 @@ impl BaseBuilderAI {
                     spawner.get_spawns(),
                     self.team,
                     PathCost::Ground,
-                    super::types::simulation_time_ms(state.tick),
                     |building| {
                         super::types::building_status(world, units, combat, building, state)
                             == BlockStatus::NoInput
@@ -268,29 +267,7 @@ impl BaseBuilderAI {
             (source.height as f32 / 2.0) as i32 as f32,
         );
         drop(source);
-        let result = Schematics::rotate_fallible(
-            &part.schematic,
-            rotation,
-            &world.blocks,
-            |block, config, transform| {
-                if world
-                    .processors
-                    .definitions
-                    .get(&block.object_id())
-                    .is_some_and(|definition| {
-                        matches!(
-                            &*definition.borrow(),
-                            crate::world::blocks::logic::runtime::LogicDefinition::Processor(_)
-                        )
-                    })
-                {
-                    crate::world::blocks::logic::LogicBlock::point_config(config, transform)
-                        .map_err(std::io::Error::other)
-                } else {
-                    Ok(config.clone())
-                }
-            },
-        )?;
+        let result = Schematics::rotate(&part.schematic, rotation, world)?;
         let mut center = Vec2::new(part.center_x as f32, part.center_y as f32);
         center.rotate_around(axis, rotation as f32 * 90.0);
         let (cx, cy) = (x - center.x as i32, y - center.y as i32);
@@ -366,15 +343,14 @@ impl BaseBuilderAI {
         }
         let data = environment.state.teams.get(self.team).unwrap();
         for tile in &result.tiles {
-            data.plans
-                .borrow_mut()
-                .push_back(BlockPlanRef::new(BlockPlan::new(
-                    cx + tile.x as i32,
-                    cy + tile.y as i32,
-                    tile.rotation as i16,
-                    tile.block.clone(),
-                    tile.config.clone(),
-                )));
+            data.plans.borrow_mut().push_back(BlockPlanRef::new(BlockPlan {
+                x: (cx + tile.x as i32) as i16,
+                y: (cy + tile.y as i32) as i16,
+                rotation: tile.rotation as i16,
+                block: tile.block.clone(),
+                config: tile.config.clone(),
+                removed: false,
+            }));
         }
         Ok(true)
     }

@@ -601,7 +601,7 @@ impl UnitState {
             Self::AssemblerModule(state) => &mut state.payload,
         }
     }
-    pub fn spawned(&mut self) {
+    pub fn spawned(&mut self) -> Option<Payload> {
         match self {
             Self::Block(state) => state.spawned(),
             Self::Factory(state) => state.unit.spawned(),

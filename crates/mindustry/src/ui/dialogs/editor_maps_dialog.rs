@@ -1,26 +1,27 @@
 // Source: core/src/mindustry/ui/dialogs/EditorMapsDialog.java
 // Source: core/src/mindustry/core/UI.java (showTextInput, showConfirm)
-use std::{path::PathBuf, string::FromUtf16Error};
+use std::{io, path::PathBuf};
 
 use super::{map_list_dialog::MapListDialog, network_widgets::DialogFrame};
 use crate::{
-    arc::scene::ui::text_field::{
-        TextField, TextFieldCommand, TextFieldInput, TextFieldKey, TextFieldStyle,
-    },
+    arc::scene::ui::text_field::TextFieldCommand,
     graphics::{
         Pal,
         draw::{DrawList, FontKind, align},
     },
     maps::{Map, map::MapRef},
     ui::{
-        Bundle, Styles, UiInput,
+        Bundle, Styles, UiAction, UiInput,
         element::{Bounds, TextMetrics, WHITE, rgba},
         fonts::icon_code,
+        fragments::menu_fragment::MenuPlatform,
+        menu_builder::MenuAssetSource,
     },
 };
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditorMapsCommand {
+    RequestNewMap,
     NewMap(String),
     Import,
     Open(PathBuf),
@@ -50,7 +51,6 @@ pub struct EditorMapsDialog {
     pub steam: bool,
     frame: DialogFrame,
     selected: Option<Map>,
-    name: Option<TextField>,
     confirmations: Vec<Confirmation>,
     description_scroll: f32,
 }
@@ -64,7 +64,6 @@ impl Default for EditorMapsDialog {
             steam: false,
             frame: DialogFrame::default(),
             selected: None,
-            name: None,
             confirmations: Vec::new(),
             description_scroll: 0.0,
         }
@@ -79,7 +78,6 @@ impl EditorMapsDialog {
     pub fn shown(&self) -> bool {
         self.list.shown
             || self.selected.is_some()
-            || self.name.is_some()
             || !self.confirmations.is_empty()
     }
     pub fn show(&mut self) {
@@ -87,9 +85,8 @@ impl EditorMapsDialog {
         self.frame.pressed = None;
     }
     pub fn hide(&mut self) {
-        self.list.shown = false;
+        self.list.hide();
         self.close_map_info();
-        self.name = None;
         self.confirmations.clear();
     }
     /// The host closes map information after scheduling beginEditMap, or after removeMap succeeds.
@@ -101,11 +98,6 @@ impl EditorMapsDialog {
     pub fn show_map(&mut self, map: Map) {
         self.selected = Some(map);
         self.description_scroll = 0.0;
-        self.frame.pressed = None;
-    }
-    /// UI.showTextInput invokes its confirmed callback before hiding this dialog.
-    pub fn close_name_prompt(&mut self) {
-        self.name = None;
         self.frame.pressed = None;
     }
     pub fn show_import_conflict(
@@ -131,64 +123,20 @@ impl EditorMapsDialog {
         if changed
             && self.list.shown
             && self.selected.is_none()
-            && self.name.is_none()
             && self.confirmations.is_empty()
             && !self.list.filters.shown
         {
-            self.list.show();
+            self.list.setup();
         }
-        if let Some(field) = &mut self.name {
-            field.scale = scale;
-        }
+    }
+    pub fn list_active(&self) -> bool {
+        self.list.shown && self.selected.is_none() && self.confirmations.is_empty()
     }
     pub fn focused_text_field_id(&self) -> Option<u64> {
-        if !self.confirmations.is_empty() {
-            return None;
-        }
-        self.name
-            .as_ref()
-            .filter(|field| field.focused())
-            .map(TextField::instance_id)
+        self.list_active().then(|| self.list.focused_text_field_id()).flatten()
     }
     pub fn cancel_native_repeat(&mut self, id: u64) {
-        if let Some(field) = &mut self.name {
-            field.cancel_native_repeat(id);
-        }
-    }
-    pub fn with_text_field<R>(
-        &mut self,
-        id: u64,
-        f: impl FnOnce(&mut TextField) -> R,
-    ) -> Option<R> {
-        self.name
-            .as_mut()
-            .filter(|field| field.instance_id() == id)
-            .map(f)
-    }
-    pub fn prepare_text_field(&mut self, style: TextFieldStyle, metrics: &impl TextMetrics) {
-        let bounds = self.name_field_bounds();
-        if let Some(field) = &mut self.name {
-            field.style = style;
-            field.set_bounds(bounds, metrics);
-        }
-    }
-    fn name_field_bounds(&self) -> Bounds {
-        let s = self.frame.scale;
-        Bounds::new(
-            self.frame.width / 2.0 - 200.0 * s,
-            self.frame.height / 2.0 - 7.0 * s,
-            400.0 * s,
-            50.0 * s,
-        )
-    }
-    fn name_button(&self, index: usize) -> Bounds {
-        let s = self.frame.scale;
-        Bounds::new(
-            self.frame.width / 2.0 - 124.0 * s + index as f32 * 128.0 * s,
-            self.frame.height / 2.0 - 80.0 * s,
-            120.0 * s,
-            54.0 * s,
-        )
+        self.list.cancel_native_repeat(id);
     }
     fn confirmation_button(&self, index: usize) -> Bounds {
         let s = self.frame.scale;
@@ -237,16 +185,6 @@ impl EditorMapsDialog {
             64.0 * s,
         )
     }
-    fn name_hit(&self) -> Option<usize> {
-        self.frame.hits([
-            (20, self.name_button(0), true),
-            (
-                21,
-                self.name_button(1),
-                !self.name.as_ref().unwrap().text_utf16().is_empty(),
-            ),
-        ])
-    }
     fn map_hit(&self) -> Option<usize> {
         let map = self.selected.as_ref().unwrap();
         self.frame.hits([
@@ -267,10 +205,6 @@ impl EditorMapsDialog {
             (2, self.list.footer_button_bounds(2), true),
         ])
     }
-    fn accept_name(&mut self) -> Result<Vec<EditorMapsCommand>, FromUtf16Error> {
-        let text = self.name.as_ref().unwrap().text()?;
-        Ok(vec![EditorMapsCommand::NewMap(text)])
-    }
     fn accept_confirmation(&mut self) -> Vec<EditorMapsCommand> {
         match self.confirmations.pop().unwrap() {
             Confirmation::Delete(map) => vec![EditorMapsCommand::Delete(map.reference())],
@@ -288,7 +222,7 @@ impl EditorMapsDialog {
         event: UiInput,
         bundle: &Bundle,
         metrics: &impl TextMetrics,
-    ) -> Result<Vec<EditorMapsCommand>, FromUtf16Error> {
+    ) -> io::Result<Vec<EditorMapsCommand>> {
         if let UiInput::PointerMoved { x, y } = &event {
             self.frame.pointer = [*x, *y];
             self.list.set_pointer([*x, *y]);
@@ -315,49 +249,6 @@ impl EditorMapsDialog {
                 _ => {}
             }
             return Ok(Vec::new());
-        }
-        if self.name.is_some() {
-            match event {
-                UiInput::KeyEscape => {
-                    self.name = None;
-                    return Ok(Vec::new());
-                }
-                UiInput::KeyEnter
-                | UiInput::KeyShiftEnter
-                | UiInput::TextField(TextFieldInput::KeyDown {
-                    key: TextFieldKey::Enter,
-                    ..
-                }) if !self.name.as_ref().unwrap().text_utf16().is_empty() => {
-                    return self.accept_name();
-                }
-                UiInput::PointerDown => self.frame.pressed = self.name_hit(),
-                UiInput::PointerUp => {
-                    let pressed = self.frame.pressed.take();
-                    if pressed == self.name_hit() {
-                        match pressed {
-                            Some(20) => {
-                                self.name = None;
-                                return Ok(Vec::new());
-                            }
-                            Some(21) => return self.accept_name(),
-                            _ => {}
-                        }
-                    }
-                }
-                _ => {}
-            }
-            let response = self.name.as_mut().unwrap().input(&event, metrics);
-            return Ok(response
-                .commands
-                .into_iter()
-                .filter_map(|command| match command {
-                    TextFieldCommand::Typed(_) => None,
-                    TextFieldCommand::TraverseFocus { .. } => Some(EditorMapsCommand::TextField(
-                        TextFieldCommand::OnscreenKeyboard(false),
-                    )),
-                    command => Some(EditorMapsCommand::TextField(command)),
-                })
-                .collect());
         }
         if self.selected.is_some() {
             match event {
@@ -404,7 +295,7 @@ impl EditorMapsDialog {
             return Ok(Vec::new());
         }
         if self.list.filters.shown {
-            self.list.input(event);
+            self.list.input(event, metrics)?;
             return Ok(Vec::new());
         }
         match event {
@@ -418,21 +309,7 @@ impl EditorMapsDialog {
                 let pressed = self.frame.pressed.take();
                 if pressed == self.footer_hit() {
                     match pressed {
-                        Some(1) => {
-                            let mut field = TextField::default();
-                            field.max_length = 32;
-                            field.scale = self.frame.scale;
-                            field.set_bounds(self.name_field_bounds(), metrics);
-                            field.set_focused(true);
-                            field.input(
-                                &UiInput::PointerMoved {
-                                    x: self.frame.pointer[0],
-                                    y: self.frame.pointer[1],
-                                },
-                                metrics,
-                            );
-                            self.name = Some(field);
-                        }
+                        Some(1) => return Ok(vec![EditorMapsCommand::RequestNewMap]),
                         Some(2) => return Ok(vec![EditorMapsCommand::Import]),
                         _ => {}
                     }
@@ -441,10 +318,14 @@ impl EditorMapsDialog {
             }
             _ => {}
         }
-        if let Some(index) = self.list.input(event) {
+        let (actions, chosen) = self.list.input(event, metrics)?;
+        if let Some(index) = chosen {
             self.show_map(self.list.maps[index].clone());
         }
-        Ok(Vec::new())
+        Ok(actions.into_iter().map(|action| match action {
+            UiAction::TextFieldCommand(command) => EditorMapsCommand::TextField(command),
+            _ => unreachable!("Map list fields emit only text commands"),
+        }).collect())
     }
     fn description_rows<'a>(&'a self, bundle: &'a Bundle) -> Vec<(&'a str, &'a str)> {
         let map = self.selected.as_ref().unwrap();
@@ -552,9 +433,11 @@ impl EditorMapsDialog {
         bundle: &Bundle,
         styles: &Styles,
         metrics: &impl TextMetrics,
+        assets: &impl MenuAssetSource,
+        platform: MenuPlatform,
     ) {
         if self.list.shown {
-            self.list.draw(list, bundle, styles);
+            self.list.draw(list, bundle, styles, metrics, assets, platform);
             if !self.list.filters.shown {
                 self.icon_button(
                     list,
@@ -662,55 +545,6 @@ impl EditorMapsDialog {
                 "left",
                 true,
                 metrics,
-            );
-        }
-        if self.name.is_some() {
-            let s = self.frame.scale;
-            let panel = Bounds::new(
-                self.frame.width / 2.0 - 216.0 * s,
-                self.frame.height / 2.0 - 96.0 * s,
-                432.0 * s,
-                230.0 * s,
-            );
-            self.panel(list, styles, panel, bundle.resolve("@editor.newmap"));
-            list.color = Pal::ACCENT;
-            list.rect(
-                self.frame.width / 2.0 - 200.0 * s,
-                self.frame.height / 2.0 + 87.0 * s,
-                400.0 * s,
-                4.0 * s,
-            );
-            list.color = WHITE;
-            list.text(
-                bundle.resolve("@editor.mapname"),
-                [self.frame.width / 2.0, self.frame.height / 2.0 + 64.0 * s],
-                s,
-                0.0,
-                align::CENTER,
-                FontKind::Default,
-            );
-            let bounds = self.name_field_bounds();
-            let field = self.name.as_mut().unwrap();
-            field.set_bounds(bounds, metrics);
-            field.draw(list, metrics, 1.0);
-            let enabled = !field.text_utf16().is_empty();
-            self.frame.button(
-                list,
-                bundle,
-                styles,
-                20,
-                self.name_button(0),
-                "@cancel",
-                true,
-            );
-            self.frame.button(
-                list,
-                bundle,
-                styles,
-                21,
-                self.name_button(1),
-                "@ok",
-                enabled,
             );
         }
         for confirmation in &self.confirmations {

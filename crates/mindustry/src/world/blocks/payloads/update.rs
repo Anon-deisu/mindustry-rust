@@ -349,74 +349,39 @@ impl PayloadRuntime {
                     )?;
                 }
             } else if can_dump {
-                let mut payload = with_payload_state(
-                    world,
-                    units,
-                    receiver,
-                    detached.as_deref_mut(),
-                    |_, state| state.take().unwrap(),
-                );
                 let unit_block = matches!(&*definition.borrow(), PayloadDefinition::Units(config) if config.is_unit_block());
-                let rotation = payload.rotation();
-                let (dx, dy) = (
-                    Mathf::cos_deg(rotation) * 0.1,
-                    Mathf::sin_deg(rotation) * 0.1,
-                );
-                if !unit_block {
-                    payload.set(payload.x() + dx, payload.y() + dy, rotation);
-                }
-                if unit_block && frame.services.net.client() {
-                    let Payload::Unit(unit) = &mut payload else {
-                        unreachable!("UnitBlock owns UnitPayload")
-                    };
-                    let accepted = units.check_unit_payload_dump(world, &frame.state, unit);
-                    with_payload_state(
-                        world,
-                        units,
-                        receiver,
-                        detached.as_deref_mut(),
-                        |_, state| state.put(payload),
-                    );
-                    if accepted {
+                let offset = (!unit_block).then(|| {
+                    with_payload_state(world, units, receiver, detached.as_deref_mut(), |_, state| {
+                        let payload = state.payload_mut().unwrap();
+                        let rotation = payload.rotation();
+                        let dx = Mathf::cos_deg(rotation) * 0.1;
+                        let dy = Mathf::sin_deg(rotation) * 0.1;
+                        payload.set(payload.x() + dx, payload.y() + dy, rotation);
+                        (dx, dy)
+                    })
+                });
+                if Payload::dump(world, units, frame, receiver, detached.as_deref_mut())
+                    .map_err(|error| PayloadRuntimeError::Event {
+                        block: definition.content_ref().id(),
+                        error: error.to_string(),
+                    })?
+                {
+                    if unit_block {
                         Self::unit_block_spawn_call_ref(
                             world,
                             units,
                             frame,
                             receiver,
-                            detached.as_deref(),
-                        )?;
-                    }
-                    return Ok(());
-                }
-                match payload.dump(world, units, frame).map_err(|error| {
-                    PayloadRuntimeError::Event {
-                        block: definition.content_ref().id(),
-                        error: error.to_string(),
-                    }
-                })? {
-                    Err(mut payload) => {
-                        if !unit_block {
-                            payload.set(payload.x() - dx, payload.y() - dy, rotation);
-                        }
-                        with_payload_state(
-                            world,
-                            units,
-                            receiver,
                             detached.as_deref_mut(),
-                            |_, state| state.put(payload),
-                        );
+                        )?;
+                    } else {
+                        Self::clear_dumped_ref(world, units, receiver, detached.as_deref_mut());
                     }
-                    Ok(()) => {
-                        if unit_block {
-                            Self::unit_block_spawn_call_ref(
-                                world,
-                                units,
-                                frame,
-                                receiver,
-                                detached.as_deref(),
-                            )?;
-                        }
-                    }
+                } else if let Some((dx, dy)) = offset {
+                    with_payload_state(world, units, receiver, detached.as_deref_mut(), |_, state| {
+                        let payload = state.payload_mut().unwrap();
+                        payload.set(payload.x() - dx, payload.y() - dy, payload.rotation());
+                    });
                 }
             }
         }
@@ -539,77 +504,60 @@ impl PayloadRuntime {
                 } else if !payload_state(world, units, receiver, detached.as_deref())
                     .conveyor()
                     .blocked
-                {
-                    let payload = with_payload_state(
-                        world,
-                        units,
-                        receiver,
-                        detached.as_deref_mut(),
-                        |_, state| state.take().unwrap(),
-                    );
-                    match payload.dump(world, units, frame).map_err(|error| {
-                        PayloadRuntimeError::Event {
+                    && Payload::dump(world, units, frame, receiver, detached.as_deref_mut())
+                        .map_err(|error| PayloadRuntimeError::Event {
                             block: definition.content_ref().id(),
                             error: error.to_string(),
-                        }
-                    })? {
-                        Ok(()) => {
-                            let building =
-                                resolve_payload_build(world, units, receiver, detached.as_deref());
-                            let state = payload_state(world, units, receiver, detached.as_deref());
-                            let writer = crate::io::entity_save::EntityWriter {
-                                world,
-                                units,
-                                registry: frame.services.registry,
-                                fog: frame.state.rules.fog,
-                            };
-                            frame
-                                .services
-                                .net_server
-                                .sync_building(frame.services.net, building, |out| {
-                                    building.write_base(out, writer.fog, world, |disabler| {
-                                        if let Some(unit) = detached.as_deref() {
-                                            writer.building_in_scope(
-                                                disabler,
-                                                crate::io::entity_save::EntityWriteScope::Unit(unit),
-                                            )
-                                        } else {
-                                            writer.units.building(world, disabler)
-                                        }
-                                    })?;
-                                    world.payloads.write_payload_state(
-                                        &building.block,
-                                        state,
-                                        out,
-                                        &mut |out, payload| {
-                                            if let Some(unit) = detached.as_deref() {
-                                                writer.write_payload_scoped(
-                                                    out,
-                                                    payload,
-                                                    crate::io::entity_save::EntityWriteScope::Unit(
-                                                        unit,
-                                                    ),
-                                                )
-                                            } else {
-                                                writer.write_payload(out, payload)
-                                            }
-                                        },
-                                    )?;
-                                    Ok(())
-                                })
-                                .map_err(|error| PayloadRuntimeError::Event {
-                                    block: definition.content_ref().id(),
-                                    error: error.to_string(),
-                                })?;
-                        }
-                        Err(payload) => with_payload_state(
-                            world,
-                            units,
-                            receiver,
-                            detached.as_deref_mut(),
-                            |_, state| state.put(payload),
-                        ),
-                    }
+                        })?
+                {
+                    Self::clear_dumped_ref(world, units, receiver, detached.as_deref_mut());
+                    let building =
+                        resolve_payload_build(world, units, receiver, detached.as_deref());
+                    let state = payload_state(world, units, receiver, detached.as_deref());
+                    let writer = crate::io::entity_save::EntityWriter {
+                        world,
+                        units,
+                        registry: frame.services.registry,
+                        fog: frame.state.rules.fog,
+                    };
+                    frame
+                        .services
+                        .net_server
+                        .sync_building(frame.services.net, building, |out| {
+                            building.write_base(out, writer.fog, world, |disabler| {
+                                if let Some(unit) = detached.as_deref() {
+                                    writer.building_in_scope(
+                                        disabler,
+                                        crate::io::entity_save::EntityWriteScope::Unit(unit),
+                                    )
+                                } else {
+                                    writer.units.building(world, disabler)
+                                }
+                            })?;
+                            world.payloads.write_payload_state(
+                                &building.block,
+                                state,
+                                out,
+                                &mut |out, payload| {
+                                    if let Some(unit) = detached.as_deref() {
+                                        writer.write_payload_scoped(
+                                            out,
+                                            payload,
+                                            crate::io::entity_save::EntityWriteScope::Unit(
+                                                unit,
+                                            ),
+                                        )
+                                    } else {
+                                        writer.write_payload(out, payload)
+                                    }
+                                },
+                            )?;
+                            Ok(())
+                        })
+                        .map_err(|error| PayloadRuntimeError::Event {
+                            block: definition.content_ref().id(),
+                            error: error.to_string(),
+                        })?;
                 }
             }
             if had
@@ -944,17 +892,31 @@ impl PayloadRuntime {
         }
         Ok(())
     }
+    fn clear_dumped_ref(
+        world: &mut World,
+        units: &mut UnitWorld,
+        receiver: &crate::world::BuildingRef,
+        detached: Option<&mut crate::entities::Unit>,
+    ) {
+        let payload = with_payload_state(world, units, receiver, detached, |_, state| state.take());
+        if let Some(payload) = payload {
+            units.release_dumped_payload(world, payload);
+        }
+    }
     fn unit_block_spawn_call_ref(
         world: &mut World,
         units: &mut UnitWorld,
         frame: &mut crate::core::runtime_context::UnitFrameContext<'_, '_>,
         receiver: &crate::world::BuildingRef,
-        detached: Option<&crate::entities::Unit>,
+        detached: Option<&mut crate::entities::Unit>,
     ) -> Result<(), PayloadRuntimeError> {
-        let building = resolve_payload_build(world, units, receiver, detached);
+        let building = resolve_payload_build(world, units, receiver, detached.as_deref());
         let (tile, block) = (building.tile, building.block.id());
         let rpc = crate::net::rpc_schema::RpcId::UnitBlockSpawn;
         if frame.services.net.invokes_locally(rpc) {
+            if world.current_build_ref(tile).as_ref() != Some(receiver) {
+                Self::clear_dumped_ref(world, units, receiver, detached);
+            }
             crate::world::blocks::units::UnitDefinition::unit_block_spawned(
                 world,
                 units,

@@ -1,4 +1,4 @@
-// Source: Arc/arc-core/src/arc/audio/{Audio,Sound,Music,AudioSource}.java
+// Source: Arc/arc-core/src/arc/audio/{Audio,AudioBus,Sound,Music,AudioSource}.java
 // Source: core/src/mindustry/audio/SoundControl.java
 use super::{MusicAssets, MusicBackend, MusicId, SoundBackend, SoundControl, SoundId};
 use std::{cell::RefCell, io, path::Path, rc::Rc};
@@ -31,9 +31,18 @@ pub enum AudioSource {
     Music(MusicId),
 }
 
+/// Buses created by Core.audio and SoundControl. The script-facing bus
+/// object survives stop/play; each play allocates a new mixer voice ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioBus {
+    Sound,
+    Music,
+    Ui,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum SoundParameter {
-    UiBus(bool),
+    Bus(Option<AudioBus>),
     FalloffOffset(f32),
     MinInterval(i64),
     Priority(f32),
@@ -58,12 +67,21 @@ pub trait AudioDevice: MusicAssets + MusicBackend + SoundBackend {
     fn camera_position(&self) -> (f32, f32);
     fn route_ui_sounds(&mut self);
     fn generated_sound(&self, name: &str) -> Option<SoundId>;
+    fn content_sound(&mut self, name: &str) -> Option<SoundId>;
+    fn content_sound_name(&mut self, sound: SoundId) -> String;
+    fn content_choices(&mut self, owner: &str, names: &[String]) -> SoundId;
+    fn sound_children(&self, sound: SoundId) -> Option<Vec<SoundId>>;
     fn load_sound(&mut self, name: &str) -> SoundId;
     fn get_sound(&self, registered: i32) -> SoundId;
     fn get_sound_id(&self, sound: SoundId) -> i32;
     fn register_sound_id(&mut self, sound: SoundId, id: i32);
     fn unregister_sound(&mut self, sound: SoundId);
-    fn ui_bus(&self, sound: SoundId) -> bool;
+    fn bus_id(&self, bus: AudioBus) -> i32;
+    fn bus_valid(&self, bus: AudioBus) -> bool;
+    fn bus_play(&mut self, bus: AudioBus);
+    fn bus_stop(&mut self, bus: AudioBus);
+    fn bus_dispose(&mut self, bus: AudioBus);
+    fn sound_bus(&self, sound: SoundId) -> Option<AudioBus>;
     fn sound_parameter(&mut self, sound: SoundId, value: SoundParameter);
     fn play_sound_on_bus(
         &mut self,
@@ -73,9 +91,18 @@ pub trait AudioDevice: MusicAssets + MusicBackend + SoundBackend {
         pan: f32,
         looping: bool,
         check_frame: bool,
-        ui_bus: bool,
+        bus: Option<AudioBus>,
     ) -> i32;
-    fn source_file(&self, source: AudioSource) -> Option<&Path>;
+    fn play_source(
+        &mut self,
+        source: AudioSource,
+        volume: f32,
+        pitch: f32,
+        pan: f32,
+        looping: bool,
+    ) -> i32;
+    /// (Fi.path(), backing file). Internal assets keep their logical paths.
+    fn source_file(&self, source: AudioSource) -> Option<(&Path, &Path)>;
     fn source_valid(&self, source: AudioSource) -> bool;
     fn source_is_lazy(&self, source: AudioSource) -> bool;
     fn source_length(&mut self, source: AudioSource) -> io::Result<f32>;

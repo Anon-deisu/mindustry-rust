@@ -10,14 +10,14 @@ use crate::{
         comp::Player,
         units::{BuildPlan, BuildPlanRef},
     },
-    game::Schematic,
+    game::SchematicHandle,
     input::{Binding, InputHandler, PlaceMode},
     world::{
         TILE_SIZE,
         build::{Build, BuildEnvironment},
     },
 };
-use std::io;
+use std::{cell::RefCell, io, rc::Rc};
 
 impl MobileInput {
     pub fn has_schematic(&self, handler: &InputHandler) -> bool {
@@ -45,7 +45,7 @@ impl MobileInput {
 
     pub fn use_schematic(
         &mut self,
-        schematic: Schematic,
+        schematic: SchematicHandle,
         camera: Vec2,
         handler: &mut InputHandler,
         world: &World,
@@ -54,7 +54,7 @@ impl MobileInput {
         check_hidden: bool,
     ) {
         handler.select_plans = crate::game::Schematics::to_plans(
-            &schematic,
+            &schematic.borrow(),
             &world.blocks,
             environment,
             network_client,
@@ -265,7 +265,7 @@ impl MobileInput {
                     )
                     .map_err(io::Error::other)?;
                     self.use_schematic(
-                        schematic,
+                        Rc::new(RefCell::new(schematic)),
                         camera,
                         handler,
                         world,

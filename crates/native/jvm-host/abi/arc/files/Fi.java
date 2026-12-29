@@ -2,11 +2,11 @@
 package arc.files;
 
 import java.io.File;
+import java.io.ByteArrayOutputStream;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.StandardOpenOption;
 
 /** File handles returned from Mod.getConfigFolder and Mod.getConfig. */
 public class Fi {
@@ -25,8 +25,13 @@ public class Fi {
     public long length() { return file.length(); }
     public boolean mkdirs() { return file.mkdirs(); }
     public byte[] readBytes() {
-        try { return Files.readAllBytes(file.toPath()); }
-        catch (IOException e) { throw new UncheckedIOException(e); }
+        try (FileInputStream input = new FileInputStream(file)) {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            return output.toByteArray();
+        } catch (IOException e) { throw new RuntimeException(e); }
     }
     public String readString() { return new String(readBytes(), StandardCharsets.UTF_8); }
     public void writeString(String text) { writeString(text, false); }
@@ -35,11 +40,10 @@ public class Fi {
         writeBytes(text.getBytes(StandardCharsets.UTF_8), append);
     }
     public void writeBytes(byte[] bytes, boolean append) {
-        try {
-            File parent = file.getParentFile();
-            if (parent != null) parent.mkdirs();
-            Files.write(file.toPath(), bytes, StandardOpenOption.CREATE,
-                append ? StandardOpenOption.APPEND : StandardOpenOption.TRUNCATE_EXISTING);
-        } catch (IOException e) { throw new UncheckedIOException(e); }
+        File parent = file.getParentFile();
+        if (parent != null) parent.mkdirs();
+        try (FileOutputStream output = new FileOutputStream(file, append)) {
+            output.write(bytes);
+        } catch (IOException e) { throw new RuntimeException(e); }
     }
 }

@@ -18,10 +18,6 @@ pub struct Maps {
     pub custom_directory: PathBuf,
 }
 impl Maps {
-    pub fn is_builtin(&self, map: &Map) -> bool {
-        map.is_default()
-    }
-
     pub fn reload(
         &mut self,
         build: i32,

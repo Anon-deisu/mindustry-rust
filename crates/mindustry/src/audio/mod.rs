@@ -6,8 +6,8 @@ pub mod sound_control;
 pub mod sound_loop;
 pub mod sound_priority;
 
-pub use ambient_source::AmbientSource;
-pub use client_audio::{AudioDevice, AudioSettings, AudioSource, ClientAudio, SoundParameter};
+pub use ambient_source::{AmbientRegistrations, AmbientSource};
+pub use client_audio::{AudioBus, AudioDevice, AudioSettings, AudioSource, ClientAudio, SoundParameter};
 pub use music_container::MusicContainer;
 pub use sound_control::{
     AmbientEnvironment, AmbientThread, MusicAssets, MusicBackend, MusicFrame, MusicPlaylist,

@@ -167,7 +167,7 @@ impl Drawer {
     pub fn region(suffix: impl Into<String>) -> Self {
         DrawRegion::new(suffix).into()
     }
-    fn behavior(&self) -> &dyn DrawBehavior {
+    pub(super) fn behavior(&self) -> &dyn DrawBehavior {
         match &self.kind {
             DrawerKind::Block(d) => d,
             DrawerKind::ArcSmelt(d) => d,
@@ -341,19 +341,29 @@ impl Drawer {
             .draw_light(context, regions, lights, lighting);
     }
     pub fn icons(&self, block: &Block, regions: &dyn RegionSource) -> Vec<TextureRegion> {
-        self.behavior().icons(block, regions)
+        self.behavior().icons(block, regions, &super::block_region(block, regions))
     }
     pub fn outline_regions(&self, block: &Block, regions: &dyn RegionSource) -> Vec<TextureRegion> {
-        self.behavior().outline_regions(block, regions)
+        self.behavior().outline_regions(block, regions, self)
     }
     pub fn final_icons(&self, block: &Block, regions: &dyn RegionSource) -> Vec<TextureRegion> {
+        self.final_icons_with_main(block, regions, &super::block_region(block, regions))
+    }
+    /// Reuse block.region across nested drawers even when a shadow atlas
+    /// returns a new object for every explicit find(name).
+    pub(super) fn final_icons_with_main(
+        &self,
+        block: &Block,
+        regions: &dyn RegionSource,
+        main: &TextureRegion,
+    ) -> Vec<TextureRegion> {
         if let Some(suffixes) = &self.icon_override {
             return suffixes
                 .iter()
                 .map(|suffix| regions.region(&format!("{}{suffix}", block.name)))
                 .collect();
         }
-        let icons = self.icons(block, regions);
+        let icons = self.behavior().icons(block, regions, main);
         if icons.is_empty() {
             vec![regions.region("error")]
         } else {

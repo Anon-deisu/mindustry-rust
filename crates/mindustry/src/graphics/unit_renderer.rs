@@ -65,16 +65,22 @@ impl UnitRenderer {
     }
     /// Generated entity draw methods run UnitComp before WaterMoveComp. A
     /// carried UnitPayload calls UnitType.draw directly and skips this phase.
-    pub fn draw_components(
+    pub fn draw_components<R>(
         unit: &mut Unit,
         def: &UnitType,
         context: &UnitDrawContext<'_>,
         draw: &mut DrawList,
-    ) {
+        draw_type: impl FnOnce(&mut Unit, &mut DrawList) -> R,
+    ) -> R {
+        if let Some(underwater) = unit.underwater_move() {
+            return underwater.draw(draw, |draw| draw_type(unit, draw));
+        }
+        let result = draw_type(unit, draw);
         if let Some(mut water) = unit.water_move.take() {
             water.draw(unit, def, context.world, draw, context.delta);
             unit.water_move = Some(water);
         }
+        result
     }
     /// Uses the same source phases as ordinary rendering, with the original
     /// Payloadc callback before soft shadow/body. The mutable backend is only
@@ -205,11 +211,12 @@ impl UnitRenderer {
                 .map(|head| head.crawl_time);
             Self::draw_crawl(unit, def, head_time, regions, draw, context.time);
         }
-        Self::draw_outlines(unit, def, regions, draw, z);
+        Self::draw_outlines(unit, def, regions, draw, z, |mount| mount.weapon(context.units));
         if def.trail_length > 0 && !def.naval && (unit.is_flying() || !def.use_engine_elevation) {
             Self::draw_trail(unit, def, draw, context.time);
         }
-        Self::draw_body_suffix(unit, def, regions, draw, context.time, z);
+        let underwater_mix = unit.underwater_move().map(|water| water.body_mix(unit, context.world));
+        Self::draw_body_suffix(unit, def, regions, draw, context.time, z, underwater_mix);
         draw.scale = [scale; 2];
         Self::draw_weapons(
             unit,
@@ -249,7 +256,9 @@ impl UnitRenderer {
         if unit.shield_comp.shield_alpha > 0.0 && def.draw_shields {
             Self::draw_shield(unit, def, draw);
         }
-        Self::draw_parts(unit, def, regions, draw, context.time);
+        Self::draw_parts(unit, def, regions, draw, context.time, |mount| {
+            mount.weapon(context.units)
+        });
         Self::draw_abilities(unit, def, draw, context, regions, random);
         unit.x -= offset.x;
         unit.y -= offset.y;
@@ -433,9 +442,9 @@ impl UnitRenderer {
             type_::{weapon::WeaponBehavior, weapons::repair_beam_weapon::HealBeamTarget},
         };
         Self::apply_color(unit, def, draw);
-        let mut mounts = std::mem::take(&mut unit.mounts);
-        for mount in &mut mounts {
-            let weapon = &def.weapons[mount.weapon_index];
+        for handle in &unit.mounts {
+            let mount = &mut *handle.borrow_mut();
+            let weapon = mount.weapon(units);
             Self::draw_weapon(unit, def, weapon, mount, regions, draw, time);
             match &weapon.behavior {
                 WeaponBehavior::Base
@@ -508,7 +517,6 @@ impl UnitRenderer {
                 ),
             }
         }
-        unit.mounts = mounts;
         draw.reset();
     }
     /// UnitType.drawShield delegates to Arc Fill.light's paired-triangle fan.
@@ -634,11 +642,12 @@ impl UnitRenderer {
         let z = Self::layer(unit, def, draw.z);
         draw.z = (z - 0.01).min(Layer::BULLET - 1.0);
         Self::draw_body_shadow(unit, def, regions, draw, linear, z);
-        Self::draw_outlines(unit, def, regions, draw, z);
-        Self::draw_body_suffix(unit, def, regions, draw, time, z);
+        Self::draw_outlines(unit, def, regions, draw, z, |mount| &def.weapons[mount.weapon_index]);
+        Self::draw_body_suffix(unit, def, regions, draw, time, z, None);
         draw.scale = [scale; 2];
         Self::apply_color(unit, def, draw);
-        for mount in &unit.mounts {
+        for handle in &unit.mounts {
+            let mount = &*handle.borrow();
             Self::draw_weapon(
                 unit,
                 def,
@@ -650,7 +659,7 @@ impl UnitRenderer {
             );
         }
         draw.reset();
-        Self::draw_parts(unit, def, regions, draw, time);
+        Self::draw_parts(unit, def, regions, draw, time, |mount| &def.weapons[mount.weapon_index]);
         draw.reset();
     }
     fn draw_body_shadow(
@@ -666,19 +675,21 @@ impl UnitRenderer {
         }
         draw.z = z;
     }
-    fn draw_outlines(
+    fn draw_outlines<'a>(
         unit: &Unit,
         def: &UnitType,
         regions: &impl RegionSource,
         draw: &mut DrawList,
         z: f32,
+        weapon_for: impl Fn(&WeaponMount) -> &'a Weapon,
     ) {
         if def.draw_body {
             Self::draw_outline(unit, def, regions, draw);
         }
         Self::apply_color(unit, def, draw);
-        for mount in &unit.mounts {
-            let weapon = &def.weapons[mount.weapon_index];
+        for handle in &unit.mounts {
+            let mount = &*handle.borrow();
+            let weapon = weapon_for(mount);
             if !weapon.top {
                 draw.z = z + weapon.layer_offset;
                 Self::draw_weapon_outline(unit, weapon, mount, regions, draw);
@@ -697,31 +708,34 @@ impl UnitRenderer {
         draw: &mut DrawList,
         time: f32,
         z: f32,
+        underwater_mix: Option<Color>,
     ) {
         Self::draw_engines(unit, def, draw, time);
         draw.z = z;
         if def.draw_body {
-            Self::draw_body(unit, def, regions, draw);
+            Self::draw_body(unit, def, regions, draw, underwater_mix);
         }
         if def.draw_cell && unit.crawl.is_none() {
             Self::draw_cell(unit, def, regions, draw, time);
         }
     }
-    fn draw_parts(
+    fn draw_parts<'a>(
         unit: &Unit,
         def: &UnitType,
         regions: &impl RegionSource,
         draw: &mut DrawList,
         time: f32,
+        weapon_for: impl Fn(&WeaponMount) -> &'a Weapon,
     ) {
         for part in &def.parts {
             let mut params = if part.weapon_index >= 0 {
                 unit.mounts
                     .get(part.weapon_index as usize)
-                    .map(|mount| {
+                    .map(|handle| {
+                        let mount = &*handle.borrow();
                         part_params(
                             unit,
-                            &def.weapons[mount.weapon_index],
+                            weapon_for(mount),
                             mount,
                             unit.x,
                             unit.y,
@@ -743,7 +757,7 @@ impl UnitRenderer {
                 }
             };
             if unit.entity_kind == UnitEntityKind::TimedKill {
-                params.life = unit.time / unit.lifetime;
+                params.life = unit.fin();
             }
             Self::apply_color(unit, def, draw);
             part.draw(&params, regions, draw, time);
@@ -772,6 +786,7 @@ impl UnitRenderer {
         def: &UnitType,
         _regions: &impl RegionSource,
         draw: &mut DrawList,
+        underwater_mix: Option<Color>,
     ) {
         Self::apply_color(unit, def, draw);
         let body = def
@@ -780,6 +795,10 @@ impl UnitRenderer {
             .expect("UnitType regions loaded before rendering");
         match def.body_draw {
             crate::type_::unit_type::UnitBodyDraw::Default => {
+                if let Some(mix) = underwater_mix {
+                    draw.color.a = 1.0;
+                    draw.mix = mix;
+                }
                 region(draw, body, unit.x, unit.y, unit.rotation - 90.0);
             }
             crate::type_::unit_type::UnitBodyDraw::SpinSprite => {

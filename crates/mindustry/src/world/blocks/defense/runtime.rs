@@ -987,21 +987,7 @@ impl DefenseRuntime {
         }
     }
     pub fn remove_state(&mut self, building: &Building) -> DefensePayloadState {
-        if let Some(definition) = self.turrets.blocks.get(&building.block.object_id()) {
-            let config = definition.borrow();
-            if config.loop_sound != "none" {
-                self.turrets
-                    .events
-                    .push(super::turrets::turret::TurretEvent::Loop {
-                        building: building.id,
-                        name: config.loop_sound.clone(),
-                        x: building.x,
-                        y: building.y,
-                        playing: false,
-                        volume: 0.0,
-                    });
-            }
-        }
+        self.turrets.stop_sound_loop(building.block.object_id(), building.object_id);
         self.detach_payload_state(building.id)
     }
     pub fn read_state<R: Read>(

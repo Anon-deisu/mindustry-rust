@@ -8,6 +8,14 @@ use std::io;
 
 impl ServerControl {
     pub(super) fn register_plugin_commands(&mut self) -> io::Result<()> {
+        if self.runtime.mods.java_provider().is_none() {
+            return Ok(());
+        }
+        // Vars.netServer and its built-in client commands already exist when
+        // ServerControl invokes Mod.registerServerCommands.
+        self.runtime.mods.bind_java_client_commands(
+            &self.runtime.net_server.java_client_command_metadata(),
+        ).map_err(io::Error::other)?;
         let commands = self.handler.get_command_list().into_iter()
             .map(|command| CommandInfo {
                 text: command.text.clone(),

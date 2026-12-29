@@ -5,17 +5,54 @@ import arc.func.Cons;
 import java.util.Arrays;
 import java.util.Iterator;
 
-/** Typed view of the Rust command registry returned by getCommandList(). */
+/** Binary sequence shared by command metadata and declaration arrays. */
 public class Seq<T> implements Iterable<T> {
     public T[] items;
     public int size;
-    public Seq(T[] values) { items = values; size = values.length; }
+    public boolean ordered;
+    public Seq() { this(16); }
+    public Seq(int capacity) { this(true, capacity); }
+    public Seq(boolean ordered) { this(ordered, 16); }
+    @SuppressWarnings("unchecked")
+    public Seq(boolean ordered, int capacity) {
+        this.ordered = ordered;
+        items = (T[])new Object[capacity];
+    }
+    public Seq(T[] values) { ordered = true; items = values.clone(); size = values.length; }
+    @SafeVarargs public static <T> Seq<T> with(T... values) { return new Seq<>(values); }
+    public Seq<T> add(T value) {
+        if (size == items.length) items = Arrays.copyOf(items, Math.max(8, (int)(size * 1.75f)));
+        items[size++] = value;
+        return this;
+    }
+    public Seq<T> add(T a, T b) { return add(a).add(b); }
+    public Seq<T> add(T a, T b, T c) { return add(a, b).add(c); }
+    public Seq<T> add(T a, T b, T c, T d) { return add(a, b, c).add(d); }
+    public Seq<T> add(Seq<? extends T> seq) { return addAll(seq); }
+    public Seq<T> add(T[] values) { return addAll(values); }
+    @SafeVarargs public final Seq<T> addAll(T... values) { return addAll(values, 0, values.length); }
+    public Seq<T> addAll(Seq<? extends T> seq) { return addAll(seq.items, 0, seq.size); }
+    public Seq<T> addAll(T[] values, int from, int count) {
+        int end = size + count;
+        if (end > items.length) items = Arrays.copyOf(items, Math.max(8, (int)(end * 1.75f)));
+        System.arraycopy(values, from, items, size, count);
+        size = end;
+        return this;
+    }
+    public Seq<T> clear() {
+        Arrays.fill(items, 0, size, null);
+        size = 0;
+        return this;
+    }
     public boolean isEmpty() { return size == 0; }
     public boolean any() { return size != 0; }
     public T first() { return get(0); }
-    public T get(int index) { return items[index]; }
+    public T get(int index) {
+        if (index >= size) throw new IndexOutOfBoundsException(index + " >= " + size);
+        return items[index];
+    }
     public void each(Cons<? super T> action) {
         for (int i = 0; i < size; i++) action.get(items[i]);
     }
-    public Iterator<T> iterator() { return Arrays.asList(items).iterator(); }
+    public Iterator<T> iterator() { return Arrays.asList(items).subList(0, size).iterator(); }
 }
