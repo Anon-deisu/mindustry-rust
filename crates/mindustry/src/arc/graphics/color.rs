@@ -533,6 +533,7 @@ impl<'de> Deserialize<'de> for Color {
         #[serde(untagged)]
         enum Repr {
             Hex(String),
+            Numeric(f64),
             Components {
                 #[serde(default)]
                 r: f32,
@@ -546,7 +547,30 @@ impl<'de> Deserialize<'de> for Color {
         }
         match Repr::deserialize(deserializer)? {
             Repr::Hex(hex) => Self::from_hex(&hex).map_err(serde::de::Error::custom),
+            // JsonIO only calls Color.valueOf for strings. A numeric JsonValue
+            // (such as the unquoted 00000000 in navalFortress) has no fields
+            // for Json.readFields to copy into the zero-initialized Color.
+            Repr::Numeric(_number) => Ok(Self::CLEAR),
             Repr::Components { r, g, b, a } => Ok(Self { r, g, b, a }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Color;
+    use crate::{content::ContentRegistry, game::Rules, io::json_io};
+
+    #[test]
+    fn map_rule_colors_distinguish_numeric_values_from_hex_strings() {
+        let rules: Rules = json_io::read(
+            r#"{ambientLight:00000000,dynamicColor:12345678,staticColor:"12345678",cloudColor:{a:0.5}}"#,
+            &ContentRegistry::new(),
+        )
+        .unwrap();
+        assert_eq!(rules.ambient_light, Color::CLEAR);
+        assert_eq!(rules.dynamic_color, Color::CLEAR);
+        assert_eq!(rules.static_color, Color::rgba8888(0x12345678));
+        assert_eq!(rules.cloud_color, Color::new(0.0, 0.0, 0.0, 0.5));
     }
 }

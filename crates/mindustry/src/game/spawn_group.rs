@@ -165,10 +165,16 @@ impl SpawnGroup {
             ("shieldScaling", self.shield_scaling, 0.0),
         ] {
             if value != default {
-                out.insert(
-                    name.into(),
-                    serde_json::to_value(value).map_err(|e| e.to_string())?,
-                );
+                // serde_json converts non-finite floats to null. Arc accepts
+                // their Java spelling as a string on the next getFloat call.
+                let encoded = if value.is_finite() {
+                    Value::from(value)
+                } else {
+                    Value::String(crate::arc::util::floating_decimal::float_to_java_string(
+                        value,
+                    ))
+                };
+                out.insert(name.into(), encoded);
             }
         }
         if let Some(effect) = self.effect {
@@ -219,9 +225,9 @@ impl SpawnGroup {
         out.end = read(object, "end", Self::NEVER)?;
         out.spacing = read(object, "spacing", 1)?;
         out.max = read(object, "max", 40)?;
-        out.unit_scaling = read(object, "scaling", Self::NEVER as f32)?;
-        out.shields = read(object, "shields", 0.0)?;
-        out.shield_scaling = read(object, "shieldScaling", 0.0)?;
+        out.unit_scaling = read_float(object, "scaling", Self::NEVER as f32)?;
+        out.shields = read_float(object, "shields", 0.0)?;
+        out.shield_scaling = read_float(object, "shieldScaling", 0.0)?;
         out.unit_amount = read(object, "amount", 1)?;
         out.spawn = read(object, "spawn", -1)?;
         if let Some(payloads) = object.get("payloads") {
@@ -444,6 +450,19 @@ fn read<T: serde::de::DeserializeOwned>(
         None => Ok(default),
     }
 }
+// Arc JsonValue.getFloat/asFloat also parses strings, including the
+// unquoted Infinity found in Serpulo sector wave definitions.
+fn read_float(object: &Map<String, Value>, name: &str, default: f32) -> Result<f32, String> {
+    match object.get(name) {
+        Some(Value::String(text)) => text
+            .trim()
+            .parse::<f32>()
+            .map_err(|error| format!("SpawnGroup.{name}: {error}")),
+        Some(Value::Bool(value)) => Ok(if *value { 1.0 } else { 0.0 }),
+        Some(Value::Number(value)) => Ok(value.as_f64().unwrap() as f32),
+        _ => Ok(default),
+    }
+}
 fn float_equal(a: f32, b: f32) -> bool {
     (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits()
 }
@@ -463,3 +482,28 @@ impl PartialEq for SpawnGroup {
     }
 }
 impl Eq for SpawnGroup {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{game::Rules, io::json_io};
+
+    #[test]
+    fn sector_wave_infinite_scaling_survives_rule_load_and_resave() {
+        let mut registry = ContentRegistry::new();
+        registry.register(ContentType::Unit, "scepter").unwrap();
+        let mut rules: Rules = json_io::read(
+            r#"{spawns:[{type:scepter,begin:20,end:38,spacing:2,max:2,scaling:Infinity,shields:2400,shieldScaling:"2.5"}]}"#,
+            &registry,
+        )
+        .unwrap();
+        let wave = &mut rules.spawns[0];
+        assert_eq!(wave.unit_scaling, f32::INFINITY);
+        assert_eq!((wave.get_spawned(20), wave.get_spawned(38)), (1, 1));
+        assert_eq!(wave.get_shield(22), 2405.0);
+        let saved = wave.to_json(&registry).unwrap();
+        assert_eq!(saved["scaling"], "Infinity");
+        assert!(saved["shields"].is_number());
+        assert_eq!(SpawnGroup::from_json(&saved, &registry).unwrap(), *wave);
+    }
+}
