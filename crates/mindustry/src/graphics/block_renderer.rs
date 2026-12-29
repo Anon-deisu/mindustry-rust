@@ -3,6 +3,7 @@
 // Source: core/src/mindustry/world/Block.java
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
 // Source: core/src/mindustry/world/blocks/environment/StaticWall.java
+// Source: core/src/mindustry/world/blocks/power/LightBlock.java
 //! World terrain, building visibility and block draw dispatch.
 use super::{
     Drawf, Layer, Lod, Pal,
@@ -742,35 +743,68 @@ impl BlockRenderer {
         lighting: &Lighting,
         delta: f32,
     ) {
-        use crate::world::{BlockClass, blocks::distribution::runtime::LogisticsRuntime};
+        use crate::world::blocks::{
+            defense::runtime::DefenseState,
+            distribution::runtime::LogisticsRuntime,
+            logic::runtime::{LogicDefinition, LogicState},
+        };
         if !lighting.enabled() {
             return;
         }
         let mut bounds = view.bounds();
         bounds.grow(TILE_SIZE * 2.0);
-        let ids: Vec<_> = world.buildings.values().filter_map(|building| {
-            let block = world.resolve_block(&building.block);
-            let mut hitbox = Rect::default();
-            hitbox.set_centered_square(building.x, building.y, block.light_clip_size);
-            (block.emit_light && bounds.overlaps(hitbox)).then_some(building.id)
-        }).collect();
+        let ids: Vec<_> = world
+            .buildings
+            .values()
+            .filter_map(|building| {
+                let block = world.resolve_block(&building.block);
+                if !block.emit_light || block.cache_layer != CacheLayer::NORMAL || block.is_air() {
+                    return None;
+                }
+                let mut hitbox = Rect::default();
+                hitbox.set_centered_square(building.x, building.y, block.light_clip_size);
+                bounds.overlaps(hitbox).then_some(building.id)
+            })
+            .collect();
         for id in ids {
-            if LogisticsRuntime::draw_reactor_light(
-                world, id, delta, regions, draw, lights, lighting, &self.lod,
-            ) || LogisticsRuntime::draw_campaign_light(world, &world.buildings[&id], draw) {
+            if let Some(LogicState::Light(state)) = world.processors.states.get(&id) {
+                let building = &world.buildings[&id];
+                let config = world.processors.definitions[&building.block.object_id()].borrow();
+                let LogicDefinition::Light(definition) = &*config else {
+                    unreachable!("LightBlock owns LightBuild");
+                };
+                state.draw_light(
+                    definition,
+                    building,
+                    world.resolve_block(&building.block),
+                    draw,
+                );
                 continue;
             }
-            let building = world.buildings.get_mut(&id).unwrap();
-            let block = world.blocks.resolve(&building.block);
-            // Mend and overdrive replace BuildingComp.drawLight; regen, pumps
-            // and crafters call it before their drawer.
-            if !matches!(world.blocks.class(&building.block),
-                BlockClass::MendProjector | BlockClass::OverdriveProjector | BlockClass::LightBlock) {
+            if LogisticsRuntime::draw_reactor_light(
+                world, id, delta, regions, draw, lights, lighting, &self.lod,
+            ) || LogisticsRuntime::draw_campaign_light(world, &world.buildings[&id], draw)
+            {
+                continue;
+            }
+            // Built-in projectors are anonymous classes. Their actual state
+            // determines whether drawLight calls the base liquid pass.
+            if !matches!(
+                world.defense.states.get(&id),
+                Some(DefenseState::Mend { .. } | DefenseState::Overdrive { .. })
+            ) {
+                let building = world.buildings.get_mut(&id).unwrap();
+                let block = world.blocks.resolve(&building.block);
                 building.draw_liquid_light(block, &world.liquids, delta, lights, lighting);
             }
             let building = &world.buildings[&id];
-            if !world.defense.draw_light(world, building, regions, lights, lighting, self.lod) {
-                world.production.draw_light(world, building, regions, lights, lighting, &self.lod);
+            if !world
+                .defense
+                .draw_light(world, building, regions, lights, lighting, self.lod)
+            {
+                world
+                    .production
+                    .draw_light(world, building, regions, lights, lighting, &self.lod);
             }
         }
     }
@@ -1225,6 +1259,356 @@ mod status_tests {
         }
     }
 
+    const LIGHT_VIEW: Viewport = Viewport {
+        x: 0.0,
+        y: 0.0,
+        width: 32.0,
+        height: 32.0,
+    };
+    const LIGHTING: Lighting = Lighting {
+        lighting: true,
+        draw_light: true,
+        enable_light: true,
+        ambient_light: Color::WHITE,
+        screen_width: 800,
+        screen_height: 600,
+    };
+
+    fn light_logic() -> Logic {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut world = World::new(blocks, 0, 1);
+        let mut liquid = crate::type_::Liquid::new(0, "glow", Color::WHITE);
+        liquid.light_color = Color::new(0.1, 0.2, 0.8, 0.5);
+        world.liquids.push(liquid);
+        let mut logic = Logic::new(world, vec![], 0);
+        logic.world.resize(16, 3);
+        logic
+    }
+
+    fn place_emitter(
+        world: &mut World,
+        block: &crate::ctype::ContentRef,
+        id: crate::EntityId,
+        x: i32,
+    ) {
+        let base = world.blocks.resolve_mut(block);
+        base.has_liquids = true;
+        base.init_geometry(|_| 0.0);
+        let base = world.resolve_block(block);
+        let mut building = Building::new(base, 1, (0, 1), 0);
+        building.set_id(id);
+        building.set_tile(world.raw_tile(x, 1), base, 0);
+        building.liquids.as_mut().unwrap().add(0, 1.0);
+        let tile = world.tiles.getn_mut(x, 1);
+        tile.block = block.clone();
+        tile.build = Some(building.object_ref());
+        world.buildings.insert(id, building);
+    }
+
+    fn building_lights(
+        world: &mut World,
+        lighting: &Lighting,
+    ) -> Vec<crate::graphics::DrawCommand> {
+        let mut draw = DrawList::new();
+        let mut lights = LightRenderer::new();
+        BlockRenderer::new().draw_building_lights(
+            world,
+            LIGHT_VIEW,
+            &Regions,
+            &mut draw,
+            &mut lights,
+            lighting,
+            1.0,
+        );
+        if !lighting.enabled() {
+            assert!(draw.lights.is_empty());
+        }
+        for request in &draw.lights {
+            lights.enqueue(lighting, request);
+        }
+        lights.take_frame(lighting).unwrap().commands
+    }
+
+    fn circle(command: &crate::graphics::DrawCommand) -> ([f32; 2], f32, Color) {
+        let Primitive::Sprite {
+            center,
+            size,
+            region,
+            ..
+        } = &command.primitive
+        else {
+            unreachable!();
+        };
+        assert_eq!(region, "circle-shadow");
+        assert_eq!(size[0], size[1]);
+        (*center, size[0] / 2.0, command.color)
+    }
+
+    #[test]
+    fn building_lights_clip_illuminators_and_read_live_color_and_power() {
+        use crate::world::blocks::{
+            logic::runtime::{LogicDefinition, LogicState},
+            power::{LightBlock, LightBuild},
+        };
+        let mut world = light_logic().world;
+        let mut block = Block::new(1, "lamp");
+        let lamp = LightBlock {
+            radius: 20.0,
+            brightness: 0.75,
+        };
+        lamp.apply(&mut block);
+        lamp.init(&mut block);
+        let lamp_ref = world.blocks.declare(block, BlockClass::Anonymous("lamp"));
+        world
+            .processors
+            .register(&lamp_ref, LogicDefinition::Light(lamp));
+        // Both sprites are outside the camera. Only the nearer light's
+        // 150-unit clip square overlaps its padded bounds.
+        for (id, x) in [(1, 10), (2, 13)] {
+            place_emitter(&mut world, &lamp_ref, id, x);
+            world.buildings.get_mut(&id).unwrap().efficiency = 0.5;
+            world.processors.states.insert(
+                id,
+                LogicState::Light(LightBuild {
+                    smooth_time: 3.0,
+                    color: 0x123456ff,
+                    ..Default::default()
+                }),
+            );
+        }
+        let disabled = Lighting {
+            draw_light: false,
+            ..LIGHTING
+        };
+        assert!(building_lights(&mut world, &disabled).is_empty());
+        let frame = building_lights(&mut world, &LIGHTING);
+        assert_eq!(frame.len(), 1);
+        assert_eq!(
+            circle(&frame[0]),
+            (
+                [80.0, 8.0],
+                100.0,
+                Color {
+                    a: 0.375,
+                    ..Color::rgba8888(0x123456ff)
+                }
+            )
+        );
+        assert_eq!(world.buildings[&1].visual_liquid, 0.0);
+        let Some(LogicState::Light(state)) = world.processors.states.get_mut(&1) else {
+            unreachable!()
+        };
+        state.color = 0x654321ff;
+        state.smooth_time = 0.5;
+        world.buildings.get_mut(&1).unwrap().efficiency = 1.0;
+        let frame = building_lights(&mut world, &LIGHTING);
+        assert_eq!(frame.len(), 1);
+        assert_eq!(
+            circle(&frame[0]),
+            (
+                [80.0, 8.0],
+                25.0,
+                Color {
+                    a: 0.75,
+                    ..Color::rgba8888(0x654321ff)
+                }
+            )
+        );
+        world.blocks.resolve_mut(&lamp_ref).emit_light = false;
+        assert!(building_lights(&mut world, &LIGHTING).is_empty());
+    }
+
+    #[test]
+    fn building_lights_dispatch_generators_once_and_battery_after_liquid() {
+        use crate::world::{
+            blocks::{
+                distribution::runtime::{LogisticsBlock, LogisticsRuntime, LogisticsState},
+                power::{Battery, ConsumeGenerator, HeaterGenerator, ThermalGenerator},
+            },
+            draw::DrawPlasma,
+        };
+        let mut logic = light_logic();
+        let world = &mut logic.world;
+        let mut thermal = ThermalGenerator::default();
+        thermal.generator.drawer = DrawPlasma::default().into();
+        let mut consume = ConsumeGenerator::default();
+        consume.generator.drawer = DrawPlasma::default().into();
+        let mut heater = HeaterGenerator::default();
+        heater.consumer.generator.drawer = DrawPlasma::default().into();
+        let battery = Battery {
+            drawer: Some(DrawPlasma::default().into()),
+            ..Default::default()
+        };
+        let mut draw = DrawList::new();
+        let mut random = Rand::new(0);
+        for (id, x, name, config) in [
+            (1, 1, "thermal", LogisticsBlock::ThermalGenerator(thermal)),
+            (2, 4, "consume", LogisticsBlock::ConsumeGenerator(consume)),
+            (3, 7, "heater", LogisticsBlock::HeaterGenerator(heater)),
+            (4, 9, "battery", LogisticsBlock::Battery(battery)),
+        ] {
+            let mut block = Block::new(id, name);
+            block.size = 2;
+            let reference = world.blocks.declare(block, BlockClass::Anonymous(name));
+            world.register_logistics_block(&reference, config);
+            let id = id as crate::EntityId;
+            place_emitter(world, &reference, id, x);
+            world.initialize_new_logistics_state_for(id);
+            let building = world.buildings.get_mut(&id).unwrap();
+            let state = world
+                .logistics
+                .states
+                .get_ref_mut(&building.reference)
+                .unwrap();
+            match state {
+                LogisticsState::ThermalGenerator(state) => {
+                    state.generator.production_efficiency = 3.0
+                }
+                LogisticsState::ConsumeGenerator(state) => state.warmup = 0.5,
+                LogisticsState::HeaterGenerator(state) => state.consumer.warmup = 0.25,
+                LogisticsState::Battery => building.power.as_mut().unwrap().status = 0.75,
+                _ => unreachable!(),
+            }
+            assert!(LogisticsRuntime::draw(
+                world,
+                &logic.units,
+                &world.buildings[&id],
+                &Regions,
+                &mut draw,
+                &mut random,
+                &Lod::default(),
+                1.0,
+            ));
+            // BuildingComp.payloadDraw calls drawCached/draw, never drawLight.
+            let mut payload = world.buildings[&id].clone();
+            let mut state = world
+                .logistics
+                .states
+                .get_ref(&payload.reference)
+                .unwrap()
+                .clone();
+            assert!(LogisticsRuntime::draw_payload(
+                world,
+                &logic.units,
+                &mut payload,
+                &mut state,
+                &Regions,
+                &mut draw,
+                &mut random,
+                &Lod::default(),
+                1.0,
+                1.0,
+                1.0,
+                false,
+            ));
+        }
+        assert!(!draw.commands.is_empty());
+        assert!(draw.lights.is_empty());
+        let frame = building_lights(world, &LIGHTING);
+        assert_eq!(frame.len(), 7);
+        // Immediate drawer lights, followed by DrawList requests as on desktop.
+        let circles: Vec<_> = frame.iter().map(circle).collect();
+        for ((center, radius, color), (x, expected_radius, alpha)) in circles.iter().zip([
+            (36.0, 56.25, 0.4),
+            (60.0, 28.125, 0.2),
+            (76.0, 60.0, 0.03),
+            (76.0, 84.375, 0.6),
+            (12.0, 170.0, 0.4),
+            (36.0, 125.0, 0.25),
+            (60.0, 125.0, 0.125),
+        ]) {
+            assert_eq!(*center, [x, 12.0]);
+            assert_eq!(*radius, expected_radius);
+            assert!((color.a - alpha).abs() < 0.00001);
+        }
+        assert_eq!(
+            circles[4].2,
+            Color {
+                a: 0.4,
+                ..Color::SCARLET
+            }
+        );
+        assert_eq!(
+            circles[5].2,
+            Color {
+                a: 0.25,
+                ..Color::ORANGE
+            }
+        );
+        assert_eq!(
+            circles[6].2,
+            Color {
+                a: 0.125,
+                ..Color::ORANGE
+            }
+        );
+        for id in 1..=3 {
+            assert_eq!(world.buildings[&id].visual_liquid, 0.0);
+        }
+        assert!((world.buildings[&4].visual_liquid - 0.06).abs() < 0.00001);
+    }
+
+    #[test]
+    fn building_lights_only_regen_inherits_liquid_among_anonymous_projectors() {
+        use crate::world::{
+            blocks::defense::{
+                MendProjector, OverdriveProjector,
+                regen_projector::RegenProjector,
+                runtime::{DefenseBlock, DefenseState},
+            },
+            draw::DrawPlasma,
+        };
+        let mut logic = light_logic();
+        let world = &mut logic.world;
+        let mut mend = Block::new(1, "mend");
+        let config = MendProjector::new(&mut mend);
+        let mend = world.blocks.declare(mend, BlockClass::Anonymous("mend"));
+        world.defense.register(&mend, DefenseBlock::Mend(config));
+        let mut overdrive = Block::new(2, "overdrive");
+        let config = OverdriveProjector::new(&mut overdrive);
+        let overdrive = world
+            .blocks
+            .declare(overdrive, BlockClass::Anonymous("overdrive"));
+        world
+            .defense
+            .register(&overdrive, DefenseBlock::Overdrive(config));
+        let mut regen = Block::new(3, "regen");
+        let mut config = RegenProjector::new(&mut regen);
+        config.drawer = DrawPlasma::default().into();
+        let regen = world.blocks.declare(regen, BlockClass::Anonymous("regen"));
+        world.defense.register(&regen, DefenseBlock::Regen(config));
+        for (id, reference) in [(1, mend), (2, overdrive), (3, regen)] {
+            place_emitter(world, &reference, id, id);
+            world.defense.initialize_new_state(
+                world.buildings.get_mut(&id).unwrap(),
+                world.blocks.resolve(&reference),
+                0.0,
+                &mut world.rng,
+                &mut logic.units,
+            );
+            match world.defense.states.get_mut(&id).unwrap() {
+                DefenseState::Mend {
+                    smooth_efficiency, ..
+                }
+                | DefenseState::Overdrive {
+                    smooth_efficiency, ..
+                } => *smooth_efficiency = 0.5,
+                DefenseState::Regen(state) => state.warmup = 0.5,
+                _ => unreachable!(),
+            }
+        }
+        let frame = building_lights(world, &LIGHTING);
+        assert_eq!(frame.len(), 4);
+        assert_eq!(world.buildings[&1].visual_liquid, 0.0);
+        assert_eq!(world.buildings[&2].visual_liquid, 0.0);
+        assert!((world.buildings[&3].visual_liquid - 0.06).abs() < 0.00001);
+        assert_eq!(
+            frame.iter().map(|c| circle(c).1).collect::<Vec<_>>(),
+            [25.0, 25.0, 30.0, 56.25]
+        );
+    }
+
     #[test]
     fn liquid_lights_follow_the_light_clip_and_the_selected_liquid() {
         use crate::type_::Liquid;
@@ -1257,26 +1641,12 @@ mod status_tests {
             }
             world.buildings.insert(id, building);
         }
-        let view = Viewport { x: 0.0, y: 0.0, width: 32.0, height: 32.0 };
-        let mut lighting = Lighting {
-            lighting: true,
-            draw_light: true,
-            enable_light: true,
-            ambient_light: Color::WHITE,
-            screen_width: 800,
-            screen_height: 600,
-        };
-        let renderer = BlockRenderer::new();
-        let render = |world: &mut World, lighting: &Lighting| {
-            let mut lights = LightRenderer::new();
-            renderer.draw_building_lights(
-                world, view, &Regions, &mut DrawList::default(), &mut lights, lighting, 1.0,
-            );
-            lights.take_frame(lighting).unwrap().commands
-        };
-        let lights = render(&mut world, &lighting);
+        let mut lighting = LIGHTING;
+        let lights = building_lights(&mut world, &lighting);
         assert_eq!(lights.len(), 2);
-        let Primitive::Sprite { center, size, .. } = &lights[0].primitive else { unreachable!() };
+        let Primitive::Sprite { center, size, .. } = &lights[0].primitive else {
+            unreachable!()
+        };
         assert_eq!(*center, [56.0, 0.0]);
         assert_eq!(*size, [120.0, 120.0]);
         assert!((lights[0].color.a - 0.75 * 0.06).abs() < 0.00001);
@@ -1284,12 +1654,26 @@ mod status_tests {
         let level = world.buildings[&2].visual_liquid;
         assert!((level - 0.06).abs() < 0.00001);
         lighting.draw_light = false;
-        assert!(render(&mut world, &lighting).is_empty());
+        assert!(building_lights(&mut world, &lighting).is_empty());
         assert_eq!(world.buildings[&2].visual_liquid, level);
         lighting.draw_light = true;
-        world.buildings.get_mut(&1).unwrap().liquids.as_mut().unwrap().add(0, 1.0);
-        world.buildings.get_mut(&2).unwrap().liquids.as_mut().unwrap().set(1, 0.009);
-        assert_eq!(render(&mut world, &lighting).len(), 1);
+        world
+            .buildings
+            .get_mut(&1)
+            .unwrap()
+            .liquids
+            .as_mut()
+            .unwrap()
+            .add(0, 1.0);
+        world
+            .buildings
+            .get_mut(&2)
+            .unwrap()
+            .liquids
+            .as_mut()
+            .unwrap()
+            .set(1, 0.009);
+        assert_eq!(building_lights(&mut world, &lighting).len(), 1);
         assert!((world.buildings[&2].visual_liquid - level * 0.94).abs() < 0.00001);
     }
 

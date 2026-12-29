@@ -3210,9 +3210,6 @@ impl Application {
                 &lighting,
                 self.camera.scale,
             );
-            native
-                .renderer
-                .draw_logic_lights(&self.logic.world, &mut self.draw_list);
             self.blocks.draw_building_lights(
                 &mut self.logic.world,
                 world_view,

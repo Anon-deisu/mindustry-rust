@@ -482,25 +482,6 @@ impl Renderer {
         draw.reset();
     }
 
-    /// Building light bounds are independent of the visible block sprite.
-    pub fn draw_logic_lights(&self, world: &World, draw: &mut DrawList) {
-        for (&id, state) in &world.processors.states {
-            if let LogicState::Light(state) = state {
-                let building = &world.buildings[&id];
-                let config = world.processors.definitions[&building.block.object_id()].borrow();
-                let LogicDefinition::Light(definition) = &*config else {
-                    unreachable!("LightBlock owns LightBuild");
-                };
-                state.draw_light(
-                    definition,
-                    building,
-                    world.resolve_block(&building.block),
-                    draw,
-                );
-            }
-        }
-    }
-
     fn collect_logic_resources(&mut self, world: &World) {
         let mut buffers = self.logic_gpu.payload_buffers.clone();
         let mut canvases = self.logic_gpu.payload_canvases.clone();
