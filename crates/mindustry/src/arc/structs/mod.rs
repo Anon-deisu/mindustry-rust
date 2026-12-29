@@ -1,6 +1,6 @@
 // Source: Arc/arc-core/src/arc/struct/
 pub mod int_map;
-pub use int_map::IntMap;
+pub use int_map::{IntMap, IntSet, LongMap};
 pub mod int_float_map;
 pub use int_float_map::IntFloatMap;
 pub mod object_set;

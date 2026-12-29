@@ -8,7 +8,11 @@ use super::{PathTile, PathfindQueue};
 use crate::{
     TeamId,
     arc::{
-        math::{Vec2, geom::Intersector},
+        math::{
+            Vec2,
+            geom::{Intersector, Point2},
+        },
+        structs::{IntFloatMap, IntMap, IntSet, JavaHash, LongMap, ObjectMap, ObjectSet},
         util::Time,
     },
     core::World,
@@ -19,7 +23,7 @@ use crate::{
     game::{GameState, Rules, Team},
     type_::UnitType,
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 use std::{cell::RefCell, rc::Rc};
 
@@ -397,9 +401,41 @@ pub struct Cluster {
 
 #[derive(Debug)]
 enum PathTask {
-    Recalculate(u64),
+    Register(RequestRef),
+    Recalculate(RequestRef),
+    RemoveRequest(RequestRef),
+    UpdateCluster(i32),
+    UpdateInner(i32),
     AddFlowCluster(Rc<RefCell<FieldCache>>, i32, i32),
     RemoveField(i64),
+}
+
+/// Replacing the destination creates a different PathRequest for the same
+/// unit. Worker tasks and invalidation sets refer to that exact request.
+#[derive(Clone, Debug)]
+struct RequestRef {
+    identity: i32,
+    data: Rc<RefCell<PathRequest>>,
+}
+impl RequestRef {
+    fn new(request: PathRequest) -> Self {
+        use std::sync::atomic::{AtomicI32, Ordering};
+        static NEXT_REQUEST: AtomicI32 = AtomicI32::new(1);
+        Self {
+            identity: NEXT_REQUEST.fetch_add(1, Ordering::Relaxed),
+            data: Rc::new(RefCell::new(request)),
+        }
+    }
+}
+impl PartialEq for RequestRef {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.data, &other.data)
+    }
+}
+impl JavaHash for RequestRef {
+    fn java_hash_code(&self) -> i32 {
+        self.identity
+    }
 }
 
 type FieldList = Rc<RefCell<Vec<Rc<RefCell<FieldCache>>>>>;
@@ -415,18 +451,14 @@ fn remove_field(list: &FieldList, field: &Rc<RefCell<FieldCache>>) {
 
 #[derive(Clone)]
 pub enum PathfinderExpire {
-    Request(u64),
+    Request(UnitRef),
     Field(Rc<RefCell<FieldCache>>),
 }
 impl PathfinderExpire {
     pub(crate) fn run(self, paths: &mut ControlPathfinder) {
         match self {
-            Self::Request(id) => {
-                paths.requests.remove(&id);
-                paths.invalid_requests.remove(&id);
-                paths.tasks.retain(|task| {
-                    !matches!(task, PathTask::Recalculate(pending) if *pending == id)
-                });
+            Self::Request(unit) => {
+                paths.requests.remove(&unit);
             }
             Self::Field(field) => remove_field(&paths.field_list, &field),
         }
@@ -442,17 +474,20 @@ pub struct ControlPathfinder {
     pub cluster_width: i32,
     pub cluster_height: i32,
     pub clusters: BTreeMap<(TeamId, ControlPathCost, i32), Cluster>,
-    pub clusters_to_update: BTreeSet<i32>,
-    pub clusters_to_inner_update: BTreeSet<i32>,
-    pub fields: BTreeMap<i64, Rc<RefCell<FieldCache>>>,
+    pub clusters_to_update: IntSet,
+    pub clusters_to_inner_update: IntSet,
+    pub fields: LongMap<Rc<RefCell<FieldCache>>>,
     field_list: FieldList,
-    pub requests: BTreeMap<u64, PathRequest>,
+    requests: ObjectMap<UnitRef, RequestRef>,
+    thread_requests: Vec<RequestRef>,
     pub(crate) debug_steering: bool,
     tasks: Vec<PathTask>,
-    invalid_requests: BTreeSet<u64>,
+    invalid_requests: ObjectSet<RequestRef>,
+    requests_to_recalculate: ObjectSet<RequestRef>,
     next_update: Instant,
     last_invalid_check: i64,
-    inner_costs: HashMap<i32, f32>,
+    used_edges: IntSet,
+    inner_costs: IntFloatMap,
     inner_frontier: PathfindQueue,
 }
 
@@ -464,17 +499,20 @@ impl ControlPathfinder {
             cluster_width: (width as f32 / CLUSTER_SIZE as f32).ceil() as i32,
             cluster_height: (height as f32 / CLUSTER_SIZE as f32).ceil() as i32,
             clusters: BTreeMap::new(),
-            clusters_to_update: BTreeSet::new(),
-            clusters_to_inner_update: BTreeSet::new(),
-            fields: BTreeMap::new(),
+            clusters_to_update: IntSet::new(),
+            clusters_to_inner_update: IntSet::new(),
+            fields: LongMap::new(),
             field_list: FieldList::default(),
-            requests: BTreeMap::new(),
+            requests: ObjectMap::new(),
+            thread_requests: Vec::new(),
             debug_steering: false,
             tasks: Vec::new(),
-            invalid_requests: BTreeSet::new(),
+            invalid_requests: ObjectSet::new(),
+            requests_to_recalculate: ObjectSet::new(),
             next_update: Instant::now(),
             last_invalid_check: Time::millis() + INVALIDATE_CHECK_INTERVAL,
-            inner_costs: HashMap::new(),
+            used_edges: IntSet::new(),
+            inner_costs: IntFloatMap::new(),
             inner_frontier: PathfindQueue::default(),
         }
     }
@@ -502,13 +540,13 @@ impl ControlPathfinder {
             }
             self.queue_cluster_update(cx, cy);
         } else {
-            self.clusters_to_inner_update.insert(cluster);
+            self.tasks.push(PathTask::UpdateInner(cluster));
         }
     }
 
     pub fn queue_cluster_update(&mut self, x: i32, y: i32) {
         if x >= 0 && y >= 0 && x < self.cluster_width && y < self.cluster_height {
-            self.clusters_to_update.insert(x + y * self.cluster_width);
+            self.tasks.push(PathTask::UpdateCluster(x + y * self.cluster_width));
         }
     }
 
@@ -617,12 +655,12 @@ impl ControlPathfinder {
             (minimum.0 + CLUSTER_SIZE - 1).min(grid.width - 1),
             (minimum.1 + CLUSTER_SIZE - 1).min(grid.height - 1),
         );
-        let mut used = BTreeSet::new();
+        self.used_edges.clear();
         cluster.portal_connections =
             std::array::from_fn(|direction| vec![Vec::new(); cluster.portals[direction].len()]);
         for direction in 0..4 {
             for index in 0..cluster.portals[direction].len() {
-                used.insert((direction, index));
+                self.used_edges.add(Point2::pack(direction as i32, index as i32));
                 let (x, y) = Self::portal_position(
                     cx,
                     cy,
@@ -631,7 +669,9 @@ impl ControlPathfinder {
                 );
                 for other_direction in 0..4 {
                     for other_index in 0..cluster.portals[other_direction].len() {
-                        if used.contains(&(other_direction, other_index)) {
+                        if self.used_edges.contains_key(&Point2::pack(
+                            other_direction as i32, other_index as i32,
+                        )) {
                             continue;
                         }
                         let other = cluster.portals[other_direction][other_index];
@@ -686,7 +726,7 @@ impl ControlPathfinder {
     ) -> f32 {
         self.inner_costs.clear();
         self.inner_frontier.clear();
-        self.inner_costs.insert(start, 0.0);
+        self.inner_costs.put(start, 0.0);
         self.inner_frontier.add(start, 0.0);
         let (gx1, gy1) = (goal_a.0.min(goal_b.0), goal_a.1.min(goal_b.1));
         let (gx2, gy2) = (goal_a.0.max(goal_b.0), goal_a.1.max(goal_b.1));
@@ -694,7 +734,7 @@ impl ControlPathfinder {
             let current = self.inner_frontier.poll();
             let (x, y) = (current % grid.width, current / grid.width);
             if (x >= gx1 && y >= gy1 && x <= gx2 && y <= gy2) || current == goal {
-                return self.inner_costs[&current];
+                return self.inner_costs.get(current);
             }
             for (dx, dy) in D4 {
                 let (nx, ny) = (x + dx, y + dy);
@@ -711,15 +751,9 @@ impl ControlPathfinder {
                 if add < 0.0 {
                     continue;
                 }
-                let cost = self.inner_costs[&current] + add;
-                if cost
-                    < self
-                        .inner_costs
-                        .get(&next)
-                        .copied()
-                        .unwrap_or(f32::INFINITY)
-                {
-                    self.inner_costs.insert(next, cost);
+                let cost = self.inner_costs.get(current) + add;
+                if cost < self.inner_costs.get_or(next, f32::INFINITY) {
+                    self.inner_costs.put(next, cost);
                     self.inner_frontier
                         .add(next, cost + grid.heuristic(next, goal));
                 }
@@ -789,7 +823,7 @@ pub struct FieldCache {
     pub team: TeamId,
     pub goal_position: i32,
     pub frontier: VecDeque<i32>,
-    pub fields: BTreeMap<i32, Vec<i32>>,
+    pub fields: IntMap<Vec<i32>>,
     pub map_key: FieldIndex,
     pub last_update_id: i64,
 }
@@ -803,6 +837,7 @@ pub struct PathRequest {
     pub last_update_id: i64,
     pub last_recompute_time: i64,
     pub not_found: bool,
+    pub invalidated: bool,
     pub old_cache: Option<Rc<RefCell<FieldCache>>>,
     pub last_raycast_result: bool,
     pub last_raycast_tile: i32,
@@ -827,6 +862,7 @@ impl PathRequest {
             last_update_id: update_id,
             last_recompute_time: now_ms,
             not_found: false,
+            invalidated: false,
             old_cache: None,
             last_raycast_result: false,
             last_raycast_tile: 0,
@@ -860,11 +896,14 @@ impl ControlPathfinder {
         update_id: i64,
         mut added: impl FnMut(&UnitRef) -> bool,
     ) {
-        for (&id, request) in &self.requests {
+        for handle in self.requests.values().flatten() {
+            let mut request = handle.data.borrow_mut();
             if request.last_update_id <= update_id - 10 || !added(&request.unit) {
+                request.invalidated = true;
+                self.tasks.push(PathTask::RemoveRequest(handle.clone()));
                 world.timers.run(
                     0.0,
-                    SimulationTask::PathfinderExpire(PathfinderExpire::Request(id)),
+                    SimulationTask::PathfinderExpire(PathfinderExpire::Request(request.unit.clone())),
                 );
             }
         }
@@ -906,8 +945,26 @@ impl ControlPathfinder {
         // TaskQueue.run takes the current batch in insertion order. New tasks
         // posted while invalidating fields wait for the next worker update.
         for task in std::mem::take(&mut self.tasks) {
-            let id = match task {
-                PathTask::Recalculate(id) => id,
+            let handle = match task {
+                PathTask::Register(handle) => {
+                    self.thread_requests.push(handle.clone());
+                    handle
+                }
+                PathTask::Recalculate(handle) => handle,
+                PathTask::RemoveRequest(handle) => {
+                    if let Some(index) = self.thread_requests.iter().position(|r| *r == handle) {
+                        self.thread_requests.swap_remove(index);
+                    }
+                    continue;
+                }
+                PathTask::UpdateCluster(cluster) => {
+                    self.clusters_to_update.add(cluster);
+                    continue;
+                }
+                PathTask::UpdateInner(cluster) => {
+                    self.clusters_to_inner_update.add(cluster);
+                    continue;
+                }
                 PathTask::RemoveField(key) => {
                     self.fields.remove(&key);
                     continue;
@@ -925,7 +982,10 @@ impl ControlPathfinder {
                     continue;
                 }
             };
-            let mut request = self.requests.remove(&id).unwrap();
+            let mut request = handle.data.borrow_mut();
+            if request.invalidated {
+                continue;
+            }
             let unit = units.resolve_ref(world, &request.unit, None);
             let grid =
                 ControlPathGrid::for_team(world, &state.rules, tiles, request.team, request.cost);
@@ -940,66 +1000,35 @@ impl ControlPathfinder {
                 request.not_found = true;
                 request.old_cache = None;
             }
-            self.requests.insert(id, request);
         }
-        let complete = std::mem::take(&mut self.clusters_to_update);
-        for cluster in &complete {
-            self.clusters_to_inner_update.remove(cluster);
+        let complete: Vec<_> = self.clusters_to_update.keys().copied().collect();
+        for cluster in complete {
+            self.update_changed_cluster(world, state, tiles, cluster, true);
+            self.clusters_to_inner_update.remove(&cluster);
         }
-        let inner = std::mem::take(&mut self.clusters_to_inner_update);
-        for (cluster, full) in complete
-            .iter()
-            .map(|v| (*v, true))
-            .chain(inner.iter().map(|v| (*v, false)))
-        {
-            let keys: Vec<_> = self
-                .clusters
-                .keys()
-                .copied()
-                .filter(|(_, _, index)| *index == cluster)
-                .collect();
-            for (team, cost, _) in keys {
-                let grid = ControlPathGrid::for_team(world, &state.rules, tiles, team, cost);
-                if full {
-                    self.update_cluster(
-                        &grid,
-                        cluster % self.cluster_width,
-                        cluster / self.cluster_width,
-                    );
-                } else {
-                    self.update_inner_edges(
-                        &grid,
-                        cluster % self.cluster_width,
-                        cluster / self.cluster_width,
-                    );
-                }
-                for (id, request) in &self.requests {
-                    let key = FieldIndex::new(request.destination, cost, team).0;
-                    if request.not_found
-                        || self
-                            .fields
-                            .get(&key)
-                            .is_some_and(|field| field.borrow().fields.contains_key(&cluster))
-                    {
-                        self.invalid_requests.insert(*id);
-                    }
-                }
-            }
+        let inner: Vec<_> = self.clusters_to_inner_update.keys().copied().collect();
+        for cluster in inner {
+            self.update_changed_cluster(world, state, tiles, cluster, false);
         }
+        self.clusters_to_inner_update.clear();
+        self.clusters_to_update.clear();
         if Time::time_since_millis(self.last_invalid_check) > INVALIDATE_CHECK_INTERVAL {
             self.last_invalid_check = Time::millis();
-            let invalid = std::mem::take(&mut self.invalid_requests);
-            let mut recalculate = BTreeSet::new();
-            for id in invalid {
-                let request = &self.requests[&id];
+            let mut invalid = self.invalid_requests.iterator();
+            while let Some(handle) = invalid.next() {
+                let request = handle.data.borrow();
+                if request.invalidated {
+                    invalid.remove();
+                    continue;
+                }
                 let destination = request.destination;
                 let key = FieldIndex::new(destination, request.cost, request.team).0;
+                drop(request);
                 if self
                     .fields
                     .get(&key)
                     .is_some_and(|field| !field.borrow().frontier.is_empty())
                 {
-                    self.invalid_requests.insert(id);
                     continue;
                 }
                 if let Some(field) = self.fields.remove(&key) {
@@ -1008,19 +1037,61 @@ impl ControlPathfinder {
                     world.app_tasks.post(ApplicationTask::Runnable(Rc::new(move || {
                         remove_field(&list, &retired);
                     })));
-                    for (other_id, other) in &mut self.requests {
-                        if other.destination == destination {
-                            other.old_cache = Some(field.clone());
-                            recalculate.insert(*other_id);
+                    for other in &self.thread_requests {
+                        let mut data = other.data.borrow_mut();
+                        if data.destination == destination {
+                            data.old_cache = Some(field.clone());
+                            self.requests_to_recalculate.add(other.clone());
                         }
                     }
                 }
-                recalculate.insert(id);
+                self.requests_to_recalculate.add(handle);
+                invalid.remove();
             }
-            self.tasks
-                .extend(recalculate.into_iter().map(PathTask::Recalculate));
+            self.tasks.extend(
+                self.requests_to_recalculate.iter().cloned().map(PathTask::Recalculate),
+            );
+            self.requests_to_recalculate.clear();
         }
         self.update_fields(world.width(), world.height(), tiles, budget);
+    }
+
+    fn update_changed_cluster(
+        &mut self,
+        world: &World,
+        state: &GameState,
+        tiles: &[PathTile],
+        cluster: i32,
+        full: bool,
+    ) {
+        // The Java cluster array visits teams, then cost IDs, in ascending order.
+        let keys: Vec<_> = self
+            .clusters
+            .keys()
+            .copied()
+            .filter(|(_, _, index)| *index == cluster)
+            .collect();
+        let (cx, cy) = (cluster % self.cluster_width, cluster / self.cluster_width);
+        for (team, cost, _) in keys {
+            let grid = ControlPathGrid::for_team(world, &state.rules, tiles, team, cost);
+            if full {
+                self.update_cluster(&grid, cx, cy);
+            } else {
+                self.update_inner_edges(&grid, cx, cy);
+            }
+            for handle in &self.thread_requests {
+                let request = handle.data.borrow();
+                let key = FieldIndex::new(request.destination, cost, team).0;
+                if request.not_found
+                    || self
+                        .fields
+                        .get(&key)
+                        .is_some_and(|field| field.borrow().fields.contains_key(&cluster))
+                {
+                    self.invalid_requests.add(handle.clone());
+                }
+            }
+        }
     }
 
     pub fn get_path_position(
@@ -1053,7 +1124,8 @@ impl ControlPathfinder {
             result.unreachable = true;
             return result;
         }
-        let mut request = self.requests.remove(&unit.object_id);
+        let handle = self.requests.get(&unit.reference).cloned();
+        let mut request = handle.as_ref().map(|handle| handle.data.borrow_mut());
         let rectangle_size = 8.0 + unit.hitbox.hitbox_tile(unit.x, unit.y).height;
         let previous_tile = request
             .as_ref()
@@ -1084,9 +1156,6 @@ impl ControlPathfinder {
         if raycast_result {
             result.destination = destination;
             result.move_unit = true;
-            if let Some(request) = request {
-                self.requests.insert(unit.object_id, request);
-            }
             return result;
         }
         let reuse = request.as_ref().is_some_and(|request| {
@@ -1106,21 +1175,21 @@ impl ControlPathfinder {
                 update_id,
                 Time::millis(),
             );
-            if let Some(previous) = request {
-                self.invalid_requests.remove(&unit.object_id);
-                self.tasks.retain(|task| {
-                    !matches!(task, PathTask::Recalculate(id) if *id == unit.object_id)
-                });
+            if let Some(mut previous) = request {
+                previous.last_update_id = -1000;
+                previous.invalidated = true;
+                self.tasks.push(PathTask::RemoveRequest(handle.as_ref().unwrap().clone()));
                 let current = self
                     .fields
                     .get(&FieldIndex::new(previous.destination, grid.path_cost, unit.team).0);
                 new.old_cache = match current {
                     Some(field) if field.borrow().frontier.is_empty() => Some(field.clone()),
-                    _ => previous.old_cache.or_else(|| current.cloned()),
+                    _ => previous.old_cache.clone().or_else(|| current.cloned()),
                 };
             }
-            self.requests.insert(unit.object_id, new);
-            self.tasks.push(PathTask::Recalculate(unit.object_id));
+            let request = RequestRef::new(new);
+            self.requests.put(unit.unit_ref(), request.clone());
+            self.tasks.push(PathTask::Register(request));
             return result;
         }
         let mut request = request.unwrap();
@@ -1168,7 +1237,6 @@ impl ControlPathfinder {
         if !result.move_unit {
             result.unreachable = request.not_found;
         }
-        self.requests.insert(unit.object_id, request);
         result
     }
 }
@@ -1274,7 +1342,7 @@ impl FieldCache {
             team,
             goal_position,
             frontier: VecDeque::new(),
-            fields: BTreeMap::new(),
+            fields: IntMap::new(),
             map_key: FieldIndex::new(goal_position, cost, team),
             last_update_id: update_id,
         }
@@ -1428,8 +1496,10 @@ impl ControlPathfinder {
         if start == end {
             return Some(vec![start]);
         }
-        let mut costs = HashMap::from([(start.0, 0.0f32)]);
-        let mut came_from = HashMap::from([(start.0, start.0)]);
+        let mut costs = IntFloatMap::new();
+        let mut came_from = IntMap::new();
+        costs.put(start.0, 0.0);
+        came_from.insert(start.0, start.0);
         let mut frontier = PathfindQueue::default();
         frontier.add(start.0, 0.0);
         while !frontier.empty() {
@@ -1498,8 +1568,8 @@ impl ControlPathfinder {
         goal: NodeIndex,
         cluster: (i32, i32),
         connections: &[IntraEdge],
-        costs: &mut HashMap<i32, f32>,
-        came_from: &mut HashMap<i32, i32>,
+        costs: &mut IntFloatMap,
+        came_from: &mut IntMap<i32>,
         frontier: &mut PathfindQueue,
     ) {
         for connection in connections {
@@ -1509,9 +1579,9 @@ impl ControlPathfinder {
                 connection.direction as i32,
                 connection.portal as i32,
             );
-            let cost = costs[&current.0] + connection.cost;
-            if cost < costs.get(&next.0).copied().unwrap_or(f32::INFINITY) {
-                costs.insert(next.0, cost);
+            let cost = costs.get(current.0) + connection.cost;
+            if cost < costs.get_or(next.0, f32::INFINITY) {
+                costs.put(next.0, cost);
                 frontier.add(next.0, cost + self.cluster_node_heuristic(grid, next, goal));
                 came_from.insert(next.0, current.0);
             }
@@ -1537,18 +1607,18 @@ impl ControlPathfinder {
         let position = goal.0 + goal.1 * grid.width;
         let key = FieldIndex::new(position, grid.path_cost, grid.team);
         let adding_frontier = self.fields.contains_key(&key.0);
-        let cache = self.fields.entry(key.0).or_insert_with(|| {
-            let mut cache = FieldCache::new(grid.team, grid.path_cost, position, update_id);
-            cache.frontier.push_front(position);
+        if !adding_frontier {
+            let cache = FieldCache::new(grid.team, grid.path_cost, position, update_id);
             let cache = Rc::new(RefCell::new(cache));
+            self.fields.insert(key.0, cache.clone());
             let published = cache.clone();
             let list = self.field_list.clone();
             world.app_tasks.post(ApplicationTask::Runnable(Rc::new(move || {
                 list.borrow_mut().push(published.clone());
             })));
-            cache
-        });
-        let mut cache = cache.borrow_mut();
+            cache.borrow_mut().frontier.push_front(position);
+        }
+        let mut cache = self.fields[&key.0].borrow_mut();
         cache.add_flow_cluster(
             world,
             grid.width,
@@ -1591,10 +1661,10 @@ impl ControlPathfinder {
         tiles: &[PathTile],
         budget: Option<Duration>,
     ) {
-        for cache in self.fields.values_mut() {
+        self.fields.each_value(|cache| {
             cache
                 .borrow_mut()
                 .update_fields(width, height, tiles, self.cluster_width, budget);
-        }
+        });
     }
 }

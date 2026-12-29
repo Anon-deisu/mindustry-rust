@@ -716,6 +716,11 @@ impl Hash for UnitRef {
         self.object_id.hash(state);
     }
 }
+impl crate::arc::structs::JavaHash for UnitRef {
+    fn java_hash_code(&self) -> i32 {
+        self.object_id as i32
+    }
+}
 
 pub(crate) fn find_in_unit<'a>(unit: &'a Unit, reference: &UnitRef) -> Option<&'a Unit> {
     if unit.object_id == reference.object_id {
