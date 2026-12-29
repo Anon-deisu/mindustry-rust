@@ -61,7 +61,7 @@ impl ShootAlternate {
         for i in 0..self.base.shots {
             let index = (total_shots.wrapping_add(i).wrapping_add(self.barrel_offset)
                 % self.barrels) as f32
-                - (self.barrels - 1) as f32 / 2.0;
+                - self.barrels.wrapping_sub(1) as f32 / 2.0;
             handler(
                 Shot::new(
                     index * self.spread * if self.mirror { -1.0 } else { 1.0 },

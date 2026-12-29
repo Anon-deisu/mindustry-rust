@@ -21,6 +21,12 @@ impl Default for ShootHelix {
     }
 }
 impl ShootHelix {
+    pub fn with_offset(scl: f32, mag: f32, offset: f32) -> Self {
+        Self {
+            offset,
+            ..Self::new(scl, mag)
+        }
+    }
     pub fn new(scl: f32, mag: f32) -> Self {
         Self {
             scl,

@@ -19,7 +19,7 @@ impl Default for ShootBarrel {
 }
 impl ShootBarrel {
     pub fn flip(&mut self) {
-        for barrel in self.barrels.chunks_exact_mut(3) {
+        for barrel in self.barrels.chunks_mut(3) {
             barrel[0] *= -1.0;
             barrel[2] *= -1.0;
         }
