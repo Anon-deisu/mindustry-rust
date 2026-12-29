@@ -35,6 +35,15 @@ impl Refs {
     }
 }
 
+pub(super) fn loader<'a>(env: &mut JNIEnv<'a>, bridge: &GlobalRef) -> Result<JObject<'a>> {
+    env.call_method(bridge, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()
+}
+
+pub(super) fn catalog<'a>(env: &mut JNIEnv<'a>, loader: &JObject) -> Result<JObject<'a>> {
+    let vars = class(env, loader, "mindustry.Vars")?;
+    env.get_static_field(&vars, "content", "Lmindustry/core/ContentLoader;")?.l()
+}
+
 fn class<'a>(env: &mut JNIEnv<'a>, loader: &JObject, name: &str) -> Result<JClass<'a>> {
     let key = env.new_string(name)?;
     Ok(env
@@ -79,14 +88,7 @@ impl crate::JavaHost {
         groups: &[(&str, &[i16])],
     ) -> std::io::Result<()> {
         self.vm.call(|env| {
-            let loader = env
-                .call_method(
-                    &self.vm.bridge,
-                    "getClassLoader",
-                    "()Ljava/lang/ClassLoader;",
-                    &[],
-                )?
-                .l()?;
+            let loader = loader(env, &self.vm.bridge)?;
             let class_items = class(env, &loader, "mindustry.content.Items")?;
             let class_item = class(env, &loader, "mindustry.type.Item")?;
             let class_seq = class(env, &loader, "arc.struct.Seq")?;

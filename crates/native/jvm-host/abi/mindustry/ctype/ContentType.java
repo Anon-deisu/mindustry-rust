@@ -2,17 +2,19 @@
 package mindustry.ctype;
 
 import mindustry.type.*;
+import mindustry.ai.*;
+import mindustry.entities.bullet.BulletType;
 import mindustry.world.Block;
 
 /** The ordinals are also the Rust registry indices. */
 public enum ContentType {
     item("items", Item.class), block("blocks", Block.class), mech_UNUSED,
-    bullet("bullets", null), liquid("liquids", Liquid.class),
+    bullet("bullets", BulletType.class), liquid("liquids", Liquid.class),
     status("statuses", StatusEffect.class), unit("units", UnitType.class),
-    weather("weather", null), effect_UNUSED, sector("sectors", null),
-    loadout_UNUSED, typeid_UNUSED, error, planet("planets", null),
-    ammo_UNUSED, team("teams", null), unitCommand("unitCommands", null),
-    unitStance("unitStances", null);
+    weather("weather", Weather.class), effect_UNUSED, sector("sectors", SectorPreset.class),
+    loadout_UNUSED, typeid_UNUSED, error, planet("planets", Planet.class),
+    ammo_UNUSED, team("teams", TeamEntry.class), unitCommand("unitCommands", UnitCommand.class),
+    unitStance("unitStances", UnitStance.class);
 
     public static final ContentType[] all = values();
     public final String folderName;

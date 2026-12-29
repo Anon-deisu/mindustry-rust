@@ -9,6 +9,7 @@ public class Conveyor extends Block {
     public boolean pushUnits = true;
     public Block junctionReplacement, bridgeReplacement;
 
+    private Conveyor(String name, short id) { super(name, id); }
     public Conveyor(String name) {
         super(name, "mindustry.world.blocks.distribution.Conveyor");
         rotate = update = hasItems = true;

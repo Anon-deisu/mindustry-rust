@@ -4,6 +4,7 @@
 //! The JNI host owns Java class loaders and global references. Mods owns their
 //! game lifetime and the ordered callbacks into the Rust command registries.
 mod content;
+pub(crate) mod simulation;
 
 use super::{LoadedMod, Mods};
 use crate::{
@@ -16,6 +17,8 @@ pub use mindustry_jvm_host::bind_android;
 pub use mindustry_jvm_host::{
     CallbackId, CommandInfo, HostAction, PlayerRef, SpriteImage, SpritePacker, SpriteRegion,
 };
+pub use mindustry_jvm_host::{ChatMessage, MenuCall, MessageTarget, PlayerConnection};
+pub use mindustry_jvm_host::UnitRef;
 use std::{cell::RefCell, io, path::Path, rc::Rc};
 
 pub fn java_log(level: &str, text: &str) {
@@ -35,7 +38,9 @@ fn before_network(actions: Vec<HostAction>) -> io::Result<()> {
     for action in actions {
         match action {
             HostAction::Log { level, text } => java_log(&level, &text),
-            HostAction::SendMessage { player: None, text } => log::info!("{text}"),
+            HostAction::SendMessage { text } => log::info!("{text}"),
+            // These @Remote overloads have no local body and no clients before init.
+            HostAction::Chat { .. } | HostAction::Menu { .. } => continue,
             other => {
                 return Err(io::Error::other(format!(
                     "No command or player owner for {other:?}"
@@ -64,8 +69,10 @@ pub struct JavaModProvider(Rc<Provider>);
 
 impl JavaModProvider {
     fn new(headless: bool, directory: &Path) -> io::Result<Self> {
+        let host = JavaHost::new(headless, directory)?;
+        host.bind_teams(crate::game::Team::all().iter().map(simulation::team_ref))?;
         Ok(Self(Rc::new(Provider {
-            host: JavaHost::new(headless, directory)?,
+            host,
             bindings: RefCell::new(Vec::new()),
         })))
     }

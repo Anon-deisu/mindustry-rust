@@ -19,6 +19,7 @@ public class Liquid extends UnlockableContent {
         this.color = color.cpy();
     }
     public Liquid(String name) { this(name, Color.black); }
+    private Liquid(String name, short id) { super(name, id); }
     @Override public ContentType getContentType() { return ContentType.liquid; }
     @Override public String toString() { return localizedName; }
     public boolean isHidden() { return hidden; }

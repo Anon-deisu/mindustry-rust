@@ -14,6 +14,7 @@ import mindustry.gen.Player;
 import mindustry.mod.Mod;
 import mindustry.mod.ModClassLoader;
 import mindustry.mod.Mods;
+import mindustry.net.NetConnection;
 import mindustry.server.ServerControl;
 
 /** The only JNI boundary. Game state, event order and command execution live in Rust. */
@@ -45,6 +46,7 @@ public final class Bridge {
         Vars.bebuildDirectory = Vars.dataDirectory.child("be_builds");
         Vars.serverCacheFile = Vars.dataDirectory.child("server_list.json");
         Vars.mods = new Mods(loader);
+        Vars.content = new mindustry.core.ContentLoader();
         Vars.netServer = null;
         ServerControl.instance = null;
     }
@@ -97,7 +99,16 @@ public final class Bridge {
     public static native void register(boolean client, String text, String params, String description, Object callback);
     public static native void remove(boolean client, String text);
     public static native void prefix(boolean client, String prefix);
-    public static native void sendMessage(Player player, String text);
+    public static native void sendMessage(String text);
+    public static native void chat(Object target, Player from, String text, String raw, boolean format);
+    public static native void announce(NetConnection target, String text);
+    public static native void infoMessage(NetConnection target, String text);
+    public static native void infoToast(NetConnection target, String text, float duration);
+    public static native void warningToast(NetConnection target, int unicode, String text);
+    public static native void infoPopup(NetConnection target, boolean reliable, boolean withId,
+        String text, String id, float duration, int align, int top, int left, int bottom, int right);
+    public static native void hudText(NetConnection target, String text, boolean reliable);
+    public static native void hideHudText(NetConnection target);
     public static native void log(String level, String format, String[] arguments);
     public static native void subscribe(Object type, String name, Object listener);
     public static native boolean unsubscribe(Class<?> type, Object listener);

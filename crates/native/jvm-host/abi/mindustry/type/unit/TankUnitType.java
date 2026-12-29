@@ -2,6 +2,7 @@
 package mindustry.type.unit;
 
 public class TankUnitType extends ErekirUnitType {
+    private TankUnitType(String name, short id) { super(name, id); }
     public TankUnitType(String name) {
         super(name, "TankUnitType");
         squareShape = rotateMoveFirst = true;

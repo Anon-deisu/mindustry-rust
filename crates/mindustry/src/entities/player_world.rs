@@ -139,12 +139,16 @@ impl PlayerWorld {
         handle
     }
     pub fn resolve_handle(&self, handle: &EntityHandle) -> &Player {
+        self.by_allocation_id(handle.allocation_id())
+            .expect("A retained Player handle has one canonical object")
+    }
+    /// JNI callbacks run synchronously, including PlayerConnect before add.
+    pub(crate) fn by_allocation_id(&self, identity: usize) -> Option<&Player> {
         self.players
             .values()
             .chain(self.pending.iter())
             .chain(self.retired.iter())
-            .find(|player| player.reference.ptr_eq(handle))
-            .expect("A retained Player handle has one canonical object")
+            .find(|player| player.reference.allocation_id() == identity)
     }
     pub fn resolve_handle_mut(&mut self, handle: &EntityHandle) -> &mut Player {
         self.players

@@ -3,6 +3,9 @@
 // Source: Arc/arc-core/src/arc/util/Strings.java
 // Source: core/src/mindustry/entities/comp/PlayerComp.java
 //! Only a synchronous game-thread entry can access the active host.
+#[path = "java_messages.rs"]
+mod java_messages;
+pub use java_messages::{ChatMessage, MenuCall, MessageTarget};
 use crate::{CallbackId, CommandInfo, HostAction, java_content, vm::string};
 use jni::{
     JNIEnv, NativeMethod,
@@ -49,8 +52,13 @@ impl Listener {
 pub(crate) struct Registry {
     sequence: u64,
     pub commands: HashMap<CallbackId, Command>,
-    pub players: HashMap<usize, GlobalRef>,
+    pub players: HashMap<usize, PlayerReceiver>,
     pub listeners: Vec<Listener>,
+}
+
+pub(crate) struct PlayerReceiver {
+    pub object: GlobalRef,
+    pub connection: Option<(usize, GlobalRef)>,
 }
 
 impl Registry {
@@ -185,32 +193,6 @@ extern "system" fn prefix(mut env: JNIEnv, _: JClass, client: jboolean, text: JS
     });
 }
 
-extern "system" fn send(mut env: JNIEnv, _: JClass, player: JObject, text: JString) {
-    callback(&mut env, |env, scope| {
-        let receiver = if player.is_null() {
-            None
-        } else {
-            let mut identity = None;
-            for (id, object) in &scope.registry.borrow().players {
-                if env.is_same_object(object, &player)? {
-                    identity = Some(*id);
-                    break;
-                }
-            }
-            // A retained, disconnected Player must never become a broadcast.
-            let Some(identity) = identity else {
-                return Ok(());
-            };
-            Some(identity)
-        };
-        scope.emit(HostAction::SendMessage {
-            player: receiver,
-            text: string(env, &text)?,
-        });
-        Ok(())
-    });
-}
-
 extern "system" fn log(
     mut env: JNIEnv,
     _: JClass,
@@ -330,11 +312,6 @@ pub fn bind(env: &mut JNIEnv, class: &GlobalRef) -> JniResult<()> {
         ("remove", "(ZLjava/lang/String;)V", remove as *mut c_void),
         ("prefix", "(ZLjava/lang/String;)V", prefix as *mut c_void),
         (
-            "sendMessage",
-            "(Lmindustry/gen/Player;Ljava/lang/String;)V",
-            send as *mut c_void,
-        ),
-        (
             "log",
             "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;)V",
             log as *mut c_void,
@@ -366,5 +343,6 @@ pub fn bind(env: &mut JNIEnv, class: &GlobalRef) -> JniResult<()> {
         sig: sig.into(),
         fn_ptr,
     });
-    env.register_native_methods(class, &methods)
+    env.register_native_methods(class, &methods)?;
+    java_messages::bind(env, class)
 }

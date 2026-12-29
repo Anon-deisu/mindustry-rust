@@ -11,6 +11,7 @@ public class Wall extends Block {
     public Color lightningColor = Color.valueOf("f3e979"), flashColor = Color.white;
     public boolean flashHit, autotile;
 
+    private Wall(String name, short id) { super(name, id); }
     public Wall(String name) {
         super(name, "mindustry.world.blocks.defense.Wall");
         solid = destructible = true;

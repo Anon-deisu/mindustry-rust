@@ -6,12 +6,17 @@
 
 mod callbacks;
 mod java_content;
+mod java_player;
+mod simulation;
 mod java_sprites;
 mod vm;
 #[cfg(target_os = "android")]
 pub use vm::bind_android;
 
 pub use java_content::{ContentDeclaration, FieldValue};
+pub use callbacks::{ChatMessage, MenuCall, MessageTarget};
+pub use java_player::PlayerConnection;
+pub use simulation::{TeamRef, UnitRef};
 pub use java_sprites::{SpriteImage, SpritePacker, SpriteRegion};
 use jni::{
     JNIEnv,
@@ -42,10 +47,23 @@ pub struct CommandInfo {
 pub struct PlayerRef {
     pub identity: usize,
     pub id: i32,
+    pub team: i32,
+    pub unit: Option<UnitRef>,
+    pub connection: Option<PlayerConnection>,
+    pub dead: bool,
+    pub builder: bool,
+    pub display_ammo: bool,
     pub name: String,
     pub plain_name: String,
     pub colored_name: String,
     pub locale: String,
+    pub last_text: String,
+    pub text_fade_time: f32,
+    pub death_timer: f32,
+    pub ping_text: Option<String>,
+    pub ping_time: f32,
+    pub ping_x: f32,
+    pub ping_y: f32,
     pub color: [f32; 4],
     pub admin: bool,
     pub local: bool,
@@ -89,8 +107,16 @@ pub enum HostAction {
         text: String,
     },
     SendMessage {
-        player: Option<usize>,
         text: String,
+    },
+    Chat {
+        target: MessageTarget,
+        sender: Option<usize>,
+        message: ChatMessage,
+    },
+    Menu {
+        target: MessageTarget,
+        call: MenuCall,
     },
 }
 
@@ -112,6 +138,7 @@ pub struct JavaHost {
     mods: RefCell<HashMap<u64, GlobalRef>>,
     registry: Rc<RefCell<Registry>>,
     content_refs: RefCell<java_content::Refs>,
+    entities: RefCell<simulation::Entities>,
 }
 
 impl JavaHost {
@@ -148,6 +175,7 @@ impl JavaHost {
                 mods: RefCell::new(HashMap::new()),
                 registry: Rc::new(RefCell::new(Registry::default())),
                 content_refs: RefCell::new(java_content::Refs::default()),
+                entities: RefCell::new(simulation::Entities::default()),
             })
         })
     }
@@ -253,8 +281,7 @@ impl JavaHost {
         let object = self.instance(instance)?;
         self.vm.call(|env| {
             let (_, mut actions, declarations) = enter(&self.registry, instance, || {
-                let _scope = java_content::Scope::new(prefix, counts);
-                env.call_method(&object, "loadContent", "()V", &[])?.v()
+                java_content::load(env, &self.vm.bridge, object.as_obj(), prefix, counts)
             })?;
             // Extracting UnitType metadata can invoke a mod's constructor
             // supplier. Keep its logging and subscriptions owned by this mod.
@@ -362,15 +389,28 @@ impl JavaHost {
     /// Keep the same Java Player across requests for the same Rust allocation.
     /// A recycled network ID deliberately does not reuse a player.
     fn player(&self, env: &mut JNIEnv, data: &PlayerRef) -> JniResult<GlobalRef> {
+        let team = self.team(env, data.team)?;
+        let unit = data.unit.as_ref().map(|unit| self.unit(env, unit)).transpose()?;
         let mut state = self.registry.borrow_mut();
-        let object = match state.players.entry(data.identity) {
+        let receiver = match state.players.entry(data.identity) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
                 let object = env.new_object(&self.vm.player, "()V", &[])?;
-                entry.insert(env.new_global_ref(object)?)
+                entry.insert(callbacks::PlayerReceiver {
+                    object: env.new_global_ref(object)?,
+                    connection: None,
+                })
             }
         };
-        let player = object.as_obj();
+        receiver.update_connection(self, env, data.connection.as_ref())?;
+        let player = receiver.object.as_obj();
+        let null = JObject::null();
+        env.set_field(player, "team", "Lmindustry/game/Team;", team.as_obj().into())?;
+        env.set_field(player, "unit", "Lmindustry/gen/Unit;",
+            unit.as_ref().map_or(&null, GlobalRef::as_obj).into())?;
+        let ping = data.ping_text.as_ref().map(|text| env.new_string(text)).transpose()?;
+        let ping = ping.as_ref().map_or(&null, |value| value.as_ref());
+        env.set_field(player, "pingText", "Ljava/lang/String;", ping.into())?;
         env.set_field(player, "id", "I", data.id.into())?;
         env.set_field(
             player,
@@ -383,6 +423,7 @@ impl JavaHost {
             ("plainName", &data.plain_name),
             ("coloredName", &data.colored_name),
             ("locale", &data.locale),
+            ("lastText", &data.last_text),
         ] {
             let text = env.new_string(value)?;
             env.set_field(player, field, "Ljava/lang/String;", (&text).into())?;
@@ -391,6 +432,9 @@ impl JavaHost {
             ("admin", data.admin),
             ("local", data.local),
             ("added", data.added),
+            ("dead", data.dead),
+            ("builder", data.builder),
+            ("displayAmmo", data.display_ammo),
             ("typing", data.typing),
             ("shooting", data.shooting),
             ("boosting", data.boosting),
@@ -402,6 +446,11 @@ impl JavaHost {
             ("y", data.y),
             ("mouseX", data.mouse_x),
             ("mouseY", data.mouse_y),
+            ("deathTimer", data.death_timer),
+            ("textFadeTime", data.text_fade_time),
+            ("pingTime", data.ping_time),
+            ("pingX", data.ping_x),
+            ("pingY", data.ping_y),
         ] {
             env.set_field(player, field, "F", value.into())?;
         }
@@ -411,11 +460,13 @@ impl JavaHost {
         for (channel, value) in ["r", "g", "b", "a"].into_iter().zip(data.color) {
             env.set_field(&color, channel, "F", value.into())?;
         }
-        Ok(object.clone())
+        Ok(receiver.object.clone())
     }
 
     pub fn release_player(&self, identity: usize) -> io::Result<()> {
-        self.registry.borrow_mut().players.remove(&identity);
+        if let Some(receiver) = self.registry.borrow_mut().players.remove(&identity) {
+            self.vm.call(|env| receiver.detach(env))?;
+        }
         Ok(())
     }
 
@@ -468,7 +519,11 @@ impl JavaHost {
         name: &str,
         player: Option<&PlayerRef>,
     ) -> io::Result<Vec<HostAction>> {
-        self.dispatch(name, player.map_or(Payload::Marker, Payload::Player))
+        let result = self.dispatch(name, player.map_or(Payload::Marker, Payload::Player));
+        if name == "ResetEvent" {
+            self.entities.borrow_mut().clear();
+        }
+        result
     }
 
     pub fn fire_player_chat(

@@ -16,6 +16,7 @@ public class StatusEffect extends UnlockableContent {
         super(name);
         allDatabaseTabs = true;
     }
+    private StatusEffect(String name, short id) { super(name, id); }
     @Override public ContentType getContentType() { return ContentType.status; }
     @Override public String toString() { return localizedName; }
     public boolean isHidden() { return localizedName.equals(name) || !show; }

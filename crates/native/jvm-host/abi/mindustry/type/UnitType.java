@@ -6,8 +6,7 @@ import arc.graphics.Color;
 import arc.struct.Seq;
 import mindustry.content.Items;
 import mindustry.ctype.*;
-import mindustry.gen.Unit;
-import mindustry.gen.UnitEntity;
+import mindustry.gen.*;
 
 /** Constructor samples identify the same generated entity family used by
  * the Rust unit factory, save layer and network synchronizer. */
@@ -66,10 +65,40 @@ public class UnitType extends UnlockableContent {
         this.nativeType = nativeType;
         selectionSize = 30f;
     }
-    private UnitType(String name, short id) {
+    protected UnitType(String name, short id) {
         super(name, id);
-        this.nativeType = "UnitType";
+        this.nativeType = getClass().getSimpleName();
         selectionSize = 30f;
+    }
+    private void bindConstructor(int classId) {
+        switch (classId) {
+            case 0: constructor = UnitEntityLegacyAlpha::create; break;
+            case 2: constructor = BlockUnitUnit::create; break;
+            case 3: constructor = UnitEntity::create; break;
+            case 4: constructor = MechUnit::create; break;
+            case 5: constructor = PayloadUnit::create; break;
+            case 16: constructor = UnitEntityLegacyMono::create; break;
+            case 17: constructor = MechUnitLegacyNova::create; break;
+            case 18: constructor = UnitEntityLegacyPoly::create; break;
+            case 19: constructor = MechUnitLegacyPulsar::create; break;
+            case 20: constructor = UnitWaterMove::create; break;
+            case 21: constructor = LegsUnitLegacySpiroct::create; break;
+            case 23: constructor = PayloadUnitLegacyQuad::create; break;
+            case 24: constructor = LegsUnit::create; break;
+            case 26: constructor = PayloadUnitLegacyOct::create; break;
+            case 29: constructor = LegsUnitLegacyArkyid::create; break;
+            case 30: constructor = UnitEntityLegacyBeta::create; break;
+            case 31: constructor = UnitEntityLegacyGamma::create; break;
+            case 32: constructor = MechUnitLegacyQuasar::create; break;
+            case 33: constructor = LegsUnitLegacyToxopid::create; break;
+            case 36: constructor = BuildingTetherPayloadUnit::create; break;
+            case 39: constructor = TimedKillUnit::create; break;
+            case 43: constructor = TankUnit::create; break;
+            case 45: constructor = ElevationMoveUnit::create; break;
+            case 46: constructor = CrawlUnit::create; break;
+            case 49: constructor = TargetDummyUnit::create; break;
+            default: throw new IllegalArgumentException("Unknown generated unit class " + classId);
+        }
     }
     @Override public ContentType getContentType() { return ContentType.unit; }
 }

@@ -2,6 +2,7 @@
 package arc.struct;
 
 import arc.func.Cons;
+import arc.func.Boolf;
 import java.util.Arrays;
 import java.util.Iterator;
 
@@ -47,6 +48,29 @@ public class Seq<T> implements Iterable<T> {
     public boolean isEmpty() { return size == 0; }
     public boolean any() { return size != 0; }
     public T first() { return get(0); }
+    public T peek() { return get(size - 1); }
+    public boolean contains(T value) { return contains(value, false); }
+    public boolean contains(T value, boolean identity) { return indexOf(value, identity) >= 0; }
+    public boolean contains(Boolf<T> test) { return indexOf(test) >= 0; }
+    public int indexOf(T value) { return indexOf(value, false); }
+    public int indexOf(T value, boolean identity) {
+        for (int i = 0; i < size; i++)
+            if (identity || value == null ? items[i] == value : value.equals(items[i])) return i;
+        return -1;
+    }
+    public int indexOf(Boolf<T> test) {
+        for (int i = 0; i < size; i++) if (test.get(items[i])) return i;
+        return -1;
+    }
+    public T find(Boolf<T> test) {
+        int i = indexOf(test);
+        return i == -1 ? null : items[i];
+    }
+    public int count(Boolf<T> test) {
+        int result = 0;
+        for (int i = 0; i < size; i++) if (test.get(items[i])) result++;
+        return result;
+    }
     public T get(int index) {
         if (index >= size) throw new IndexOutOfBoundsException(index + " >= " + size);
         return items[index];

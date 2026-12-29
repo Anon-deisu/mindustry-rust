@@ -5,6 +5,7 @@ import arc.graphics.Color;
 import mindustry.type.UnitType;
 
 public class NeoplasmUnitType extends UnitType {
+    private NeoplasmUnitType(String name, short id) { super(name, id); }
     public NeoplasmUnitType(String name) {
         super(name, "NeoplasmUnitType");
         outlineColor = Color.valueOf("2e191d");

@@ -59,11 +59,11 @@ public class Block extends UnlockableContent {
         this.selectionSize = 28f;
         this.subclass = getClass().isAnonymousClass() ? getClass().getSuperclass() : getClass();
     }
-    private Block(String name, short id) {
+    protected Block(String name, short id) {
         super(name, id);
-        this.nativeType = "mindustry.world.Block";
+        this.nativeType = getClass().getName();
         this.selectionSize = 28f;
-        this.subclass = Block.class;
+        this.subclass = getClass();
     }
     @Override public ContentType getContentType() { return ContentType.block; }
     public void setupRequirements(Category category, ItemStack[] stacks) { requirements(category, stacks); }

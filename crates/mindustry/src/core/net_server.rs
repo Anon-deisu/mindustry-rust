@@ -422,7 +422,7 @@ impl NetServer {
         players: &PlayerWorld,
         event: JavaEvent<'_>,
     ) -> io::Result<()> {
-        let actions = self.client_commands.java_event(event)?;
+        let actions = self.client_commands.java_event(event, net)?;
         self.apply_java_player_actions(net, players, actions)
     }
 
@@ -449,7 +449,7 @@ impl NetServer {
         self.dispatch_java_event(
             net,
             &logic.players,
-            JavaEvent::PlayerChat(logic.players.resolve_handle(player), message),
+            JavaEvent::PlayerChat(logic.players.resolve_handle(player), message, logic),
         )
     }
 
@@ -2207,7 +2207,7 @@ impl<E: 'static> NetworkEventDispatcher<E> for RuntimeNetworkEventDispatcher<'_,
             self.services.net_server.dispatch_java_event(
                 self.services.net,
                 &logic.players,
-                JavaEvent::Player(name, logic.players.resolve_handle(player)),
+                JavaEvent::Player(name, logic.players.resolve_handle(player), logic),
             )?;
         }
         let mut frame = crate::core::runtime_context::UnitFrameContext {

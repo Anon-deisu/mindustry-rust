@@ -390,8 +390,7 @@ fn compile_abi(vm: &JavaVM) -> io::Result<[GlobalRef; 5]> {
     })
 }
 
-#[cfg(not(target_os = "ios"))]
-fn load_class(env: &mut JNIEnv, loader: &JObject, name: &str) -> JniResult<GlobalRef> {
+pub(crate) fn load_class(env: &mut JNIEnv, loader: &JObject, name: &str) -> JniResult<GlobalRef> {
     let path = env.auto_local(env.new_string(name)?);
     let class = env
         .call_method(

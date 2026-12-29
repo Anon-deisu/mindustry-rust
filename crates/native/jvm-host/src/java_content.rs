@@ -23,6 +23,11 @@ pub enum FieldValue {
     Reference(i16),
     References(Vec<i16>),
     Stacks(Vec<(i16, i32)>),
+    Link(i32, i16),
+    Sequence(i32, Vec<i16>),
+    Symbol(&'static str, &'static str),
+    Constructor(i32),
+    Team(u8),
 }
 
 #[derive(Debug)]
@@ -37,6 +42,7 @@ pub struct ContentDeclaration {
 struct Context {
     prefix: String,
     counts: [i32; 18],
+    catalog: GlobalRef,
 }
 
 thread_local! {
@@ -45,15 +51,30 @@ thread_local! {
 
 /// The constructor sees the ID and prefixed name that the Rust registry
 /// will use. The next mod receives the updated counts from that registry.
-pub(crate) struct Scope(Option<Context>);
+struct Scope(Option<Context>);
 
-impl Scope {
-    pub(crate) fn new(prefix: &str, counts: [i32; 18]) -> Self {
-        Self(CURRENT.replace(Some(Context {
-            prefix: prefix.to_owned(),
-            counts,
-        })))
-    }
+pub(crate) fn load(
+    env: &mut JNIEnv,
+    bridge: &GlobalRef,
+    object: &JObject,
+    prefix: &str,
+    counts: [i32; 18],
+) -> Result<()> {
+    let loader = references::loader(env, bridge)?;
+    let catalog = references::catalog(env, &loader)?;
+    let prefix = format!("{prefix}-");
+    let java_prefix = env.new_string(&prefix)?;
+    let _scope = Scope(CURRENT.replace(Some(Context {
+        prefix,
+        counts,
+        catalog: env.new_global_ref(&catalog)?,
+    })));
+    env.call_method(
+        catalog,
+        "loadContent",
+        "(Lmindustry/mod/Mod;Ljava/lang/String;)V",
+        &[object.into(), (&java_prefix).into()],
+    )?.v()
 }
 
 impl Drop for Scope {
@@ -90,14 +111,12 @@ fn string(env: &mut JNIEnv<'_>, object: &JObject<'_>, field: &str) -> Result<Opt
 pub(crate) fn declare(env: &mut JNIEnv<'_>, object: &JObject<'_>) -> Result<i32> {
     let kind = kind(env, object)?;
     let raw = string(env, object, "registeredName")?.ok_or(Error::NullPtr("Content.name"))?;
-    let entry = CURRENT.with_borrow_mut(|current| {
-        let context = current.as_mut()?;
-        let count = context.counts.get_mut(kind as usize)?;
-        let id = *count as i16;
-        *count += 1;
-        Some((id, format!("{}-{raw}", context.prefix)))
+    let entry = CURRENT.with_borrow(|current| {
+        let context = current.as_ref()?;
+        let id = context.counts[kind as usize] as i16;
+        Some((id, format!("{}{raw}", context.prefix), context.catalog.clone()))
     });
-    let Some((id, name)) = entry else {
+    let Some((id, name, catalog)) = entry else {
         env.throw_new(
             "java/lang/IllegalStateException",
             "Content must be declared in Mod.loadContent",
@@ -112,6 +131,15 @@ pub(crate) fn declare(env: &mut JNIEnv<'_>, object: &JObject<'_>) -> Result<i32>
         "Ljava/lang/String;",
         JValue::Object(&name),
     )?;
+    env.call_method(
+        &catalog,
+        "declare",
+        "(ILjava/lang/String;Lmindustry/ctype/MappableContent;)V",
+        &[kind.into(), (&name).into(), object.into()],
+    )?.v()?;
+    CURRENT.with_borrow_mut(|current| {
+        current.as_mut().unwrap().counts[kind as usize] += 1;
+    });
     Ok(kind)
 }
 

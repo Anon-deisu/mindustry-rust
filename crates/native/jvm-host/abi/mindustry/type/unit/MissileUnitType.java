@@ -6,6 +6,7 @@ import mindustry.type.UnitType;
 import mindustry.gen.TimedKillUnit;
 
 public class MissileUnitType extends UnitType {
+    private MissileUnitType(String name, short id) { super(name, id); }
     public MissileUnitType(String name) {
         super(name, "MissileUnitType");
         playerControllable = logicControllable = createWreck = createScorch = false;

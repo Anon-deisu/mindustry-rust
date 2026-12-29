@@ -3,13 +3,15 @@
 // Source: core/src/mindustry/game/EventType.java
 // Source: Arc/arc-core/src/arc/Events.java
 // Source: Arc/arc-core/src/arc/util/CommandHandler.java
+mod messages;
 use super::{ClientCommandContext, ClientCommandRunner, ClientCommands, LocalCommandMessage, name_of};
 use crate::{
+    core::Logic,
     entities::{PlayerWorld, comp::player_comp::Player},
     game::event_type::Trigger,
     modding::{
         Mods,
-        java_mod::{CommandInfo, HostAction, JavaModProvider, PlayerRef, java_log},
+        java_mod::{CommandInfo, HostAction, JavaModProvider, PlayerConnection, PlayerRef, java_log},
     },
     net::Net,
 };
@@ -25,20 +27,60 @@ pub(super) struct JavaCommands {
 /// exists. Triggers are enum keys in Events.run, not event class names.
 pub(crate) enum JavaEvent<'a> {
     Simple(&'a str),
-    Player(&'a str, &'a Player),
-    PlayerChat(&'a Player, &'a str),
+    Player(&'a str, &'a Player, &'a Logic),
+    PlayerChat(&'a Player, &'a str, &'a Logic),
     SaveLoad(bool),
     Trigger(Trigger),
 }
 
-fn player_ref(player: &Player) -> PlayerRef {
+fn player_ref(player: &Player, logic: &Logic, net: &Net) -> PlayerRef {
+    let unit = player.unit(&logic.world, &logic.units);
     PlayerRef {
         identity: player.reference.allocation_id(),
         id: player.id,
+        team: player.team.into(),
+        unit: unit.map(|unit| crate::modding::java_mod::simulation::unit_ref(
+            unit, logic.units.unit_type(unit.type_id),
+        )),
+        dead: unit.is_none_or(|unit| !unit.is_valid()),
+        builder: player.is_builder(&logic.world, &logic.units),
+        display_ammo: player.display_ammo(&logic.world, &logic.units),
+        connection: player.con.as_ref().map(|connection| {
+            let con = connection.borrow();
+            PlayerConnection {
+                identity: connection.allocation_id(),
+                connected: connection.is_connected(net),
+                address: con.address.clone(),
+                uuid: con.uuid.clone(),
+                usid: con.usid.clone(),
+                mobile: con.mobile,
+                modclient: con.modclient,
+                kicked: con.kicked,
+                connect_time: con.connect_time,
+                last_received_client_snapshot: con.last_received_client_snapshot,
+                last_received_client_time: con.last_received_client_time,
+                has_connected: con.has_connected,
+                has_begun_connecting: con.has_begun_connecting,
+                determining_assets: con.determining_assets,
+                receiving_assets: con.receiving_assets,
+                has_disconnected: con.has_disconnected,
+                view_width: con.view_width,
+                view_height: con.view_height,
+                view_x: con.view_x,
+                view_y: con.view_y,
+            }
+        }),
         name: name_of(player).into(),
         plain_name: player.plain_name(),
         colored_name: player.colored_name(),
         locale: player.locale.clone(),
+        last_text: player.last_text.clone(),
+        text_fade_time: player.text_fade_time,
+        death_timer: player.death_timer,
+        ping_text: player.ping_text.clone(),
+        ping_time: player.ping_time,
+        ping_x: player.ping_x,
+        ping_y: player.ping_y,
         color: [player.color.r, player.color.g, player.color.b, player.color.a],
         admin: player.admin,
         local: player.local,
@@ -74,15 +116,17 @@ impl ClientCommands {
         std::mem::take(&mut self.java.server_actions)
     }
 
-    pub(crate) fn java_event(&self, event: JavaEvent<'_>) -> io::Result<Vec<HostAction>> {
+    pub(crate) fn java_event(&self, event: JavaEvent<'_>, net: &Net) -> io::Result<Vec<HostAction>> {
         let Some(provider) = &self.java.provider else {
             return Ok(Vec::new());
         };
         match event {
             JavaEvent::Simple(name) => provider.fire_event(name, None),
-            JavaEvent::Player(name, player) => provider.fire_event(name, Some(&player_ref(player))),
-            JavaEvent::PlayerChat(player, message) => {
-                provider.fire_player_chat(&player_ref(player), message)
+            JavaEvent::Player(name, player, logic) => {
+                provider.fire_event(name, Some(&player_ref(player, logic, net)))
+            }
+            JavaEvent::PlayerChat(player, message, logic) => {
+                provider.fire_player_chat(&player_ref(player, logic, net), message)
             }
             JavaEvent::SaveLoad(is_map) => provider.fire_save_load(is_map),
             JavaEvent::Trigger(trigger) => provider.fire_trigger(trigger.name()),
@@ -113,7 +157,9 @@ impl ClientCommands {
                         move |commands: &mut ClientCommands,
                               context: &mut ClientCommandContext<'_>,
                               args: &[&str]| {
-                            let player = player_ref(context.logic.players.resolve_handle(context.player));
+                            let player = player_ref(
+                                context.logic.players.resolve_handle(context.player), context.logic, context.net,
+                            );
                             let actions = commands.java.provider.as_ref().unwrap()
                                 .run_client_command(callback, args, &player)
                                 .map_err(io::Error::other)?;
@@ -129,24 +175,14 @@ impl ClientCommands {
                 HostAction::Remove { client: true, text } => self.commands.remove_command(&text),
                 HostAction::SetPrefix { client: true, prefix } => self.commands.set_prefix(prefix),
                 HostAction::Log { level, text } => java_log(&level, &text),
-                HostAction::SendMessage { player: None, text } => {
+                HostAction::SendMessage { text } => {
                     self.broadcast(net, &text, local_message)?;
                 }
-                HostAction::SendMessage { player: Some(identity), text } => {
-                    // PlayerConnect runs before Groups.player.add. Its player
-                    // already owns a connection and may receive a private reply.
-                    let connection = net.connections.values().find_map(|session| {
-                        session.player_handle.as_ref()
-                            .filter(|p| p.allocation_id() == identity)
-                            .map(|_| session.id)
-                    });
-                    if let Some(connection) = connection {
-                        crate::net::call::send_player_message(net, connection, &text)?;
-                    } else if let Some(local) = players.players.values().find(|player| {
-                        player.local && player.reference.allocation_id() == identity
-                    }) {
-                        self.send_player(net, local, &text, None, None, local_message)?;
-                    }
+                HostAction::Chat { target, sender, message } => {
+                    self.java_chat(net, players, target, sender, message, local_message)?;
+                }
+                HostAction::Menu { target, call } => {
+                    messages::menu(net, players, target, call)?;
                 }
                 action @ (HostAction::Register { client: false, .. }
                     | HostAction::Remove { client: false, .. }
