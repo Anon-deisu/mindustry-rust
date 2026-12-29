@@ -2198,6 +2198,7 @@ dependencies = [
  "if-addrs",
  "jiff",
  "lz4_flex",
+ "mindustry-jvm-host",
  "regex",
  "regress",
  "serde",
@@ -2245,6 +2246,14 @@ version = "0.1.0"
 dependencies = [
  "cc",
  "mindustry",
+]
+
+[[package]]
+name = "mindustry-jvm-host"
+version = "0.1.0"
+dependencies = [
+ "jni 0.21.1",
+ "libloading",
 ]
 
 [[package]]

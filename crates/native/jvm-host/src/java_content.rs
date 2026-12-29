@@ -1,0 +1,269 @@
+// Source: core/src/mindustry/ctype/{Content,MappableContent,UnlockableContent}.java
+// Source: core/src/mindustry/type/{Item,Liquid,StatusEffect}.java
+//! Copy declaration fields across JNI once, after the mod's loadContent
+//! returns and therefore after anonymous-class initializer blocks ran.
+use jni::{
+    JNIEnv,
+    errors::{Error, Result},
+    objects::{GlobalRef, JObject, JString, JValue},
+};
+use std::cell::RefCell;
+
+#[derive(Debug)]
+pub enum FieldValue {
+    Bool(bool),
+    Int(i32),
+    Float(f32),
+    Text(String),
+    Color([f32; 4]),
+    Status(i16),
+}
+
+#[derive(Debug)]
+pub struct ContentDeclaration {
+    pub kind: i32,
+    pub id: i16,
+    pub name: String,
+    pub fields: Vec<(&'static str, FieldValue)>,
+}
+
+struct Context {
+    prefix: String,
+    counts: [i32; 18],
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<Context>> = const { RefCell::new(None) };
+}
+
+/// The constructor sees the ID and prefixed name that the Rust registry
+/// will use. The next mod receives the updated counts from that registry.
+pub(crate) struct Scope(Option<Context>);
+
+impl Scope {
+    pub(crate) fn new(prefix: &str, counts: [i32; 18]) -> Self {
+        Self(CURRENT.replace(Some(Context {
+            prefix: prefix.to_owned(),
+            counts,
+        })))
+    }
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        CURRENT.set(self.0.take());
+    }
+}
+
+fn kind(env: &mut JNIEnv<'_>, object: &JObject<'_>) -> Result<i32> {
+    let kind = env
+        .call_method(
+            object,
+            "getContentType",
+            "()Lmindustry/ctype/ContentType;",
+            &[],
+        )?
+        .l()?;
+    let ordinal = env.call_method(&kind, "ordinal", "()I", &[])?.i()?;
+    env.delete_local_ref(kind)?;
+    Ok(ordinal)
+}
+
+fn string(env: &mut JNIEnv<'_>, object: &JObject<'_>, field: &str) -> Result<Option<String>> {
+    let value = env.get_field(object, field, "Ljava/lang/String;")?.l()?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    let value = JString::from(value);
+    let text: String = env.get_string(&value)?.into();
+    env.delete_local_ref(value)?;
+    Ok(Some(text))
+}
+
+pub(crate) fn declare(env: &mut JNIEnv<'_>, object: &JObject<'_>) -> Result<()> {
+    let kind = kind(env, object)?;
+    let raw = string(env, object, "registeredName")?.ok_or(Error::NullPtr("Content.name"))?;
+    let entry = CURRENT.with_borrow_mut(|current| {
+        let context = current.as_mut()?;
+        let count = context.counts.get_mut(kind as usize)?;
+        let id = *count as i16;
+        *count += 1;
+        Some((id, format!("{}-{raw}", context.prefix)))
+    });
+    let Some((id, name)) = entry else {
+        env.throw_new(
+            "java/lang/IllegalStateException",
+            "Content must be declared in Mod.loadContent",
+        )?;
+        return Err(Error::JavaException);
+    };
+    env.set_field(object, "id", "S", JValue::Short(id))?;
+    let name = env.new_string(name)?;
+    env.set_field(
+        object,
+        "registeredName",
+        "Ljava/lang/String;",
+        JValue::Object(&name),
+    )
+}
+
+pub(crate) fn read(env: &mut JNIEnv<'_>, objects: &[GlobalRef]) -> Result<Vec<ContentDeclaration>> {
+    objects
+        .iter()
+        .map(|object| env.with_local_frame(48, |env| read_object(env, object.as_obj())))
+        .collect()
+}
+
+fn read_object(env: &mut JNIEnv<'_>, object: &JObject<'_>) -> Result<ContentDeclaration> {
+    let kind = kind(env, object)?;
+    let id = env.get_field(object, "id", "S")?.s()?;
+    let name = string(env, object, "name")?.ok_or(Error::NullPtr("Content.name"))?;
+    let mut fields = Vec::new();
+    macro_rules! primitives {
+        ($sig:literal, $method:ident, $variant:ident, $($key:literal),+) => {
+            $(fields.push(($key, FieldValue::$variant(env.get_field(object, $key, $sig)?.$method()?)));)+
+        };
+    }
+    for field in [
+        "localizedName",
+        "description",
+        "details",
+        "credit",
+        "fullOverride",
+        "databaseCategory",
+        "databaseTag",
+    ] {
+        if let Some(value) = string(env, object, field)?
+            && (field != "localizedName" || value != name)
+        {
+            fields.push((field, FieldValue::Text(value)));
+        }
+    }
+    primitives!(
+        "Z",
+        z,
+        Bool,
+        "alwaysUnlocked",
+        "inlineDescription",
+        "hideDetails",
+        "hideDatabase",
+        "generateIcons",
+        "allDatabaseTabs"
+    );
+    primitives!("F", f, Float, "selectionSize");
+    let colors: &[&'static str] = match kind {
+        0 => {
+            primitives!(
+                "F",
+                f,
+                Float,
+                "explosiveness",
+                "flammability",
+                "radioactivity",
+                "charge",
+                "cost",
+                "healthScaling",
+                "frameTime"
+            );
+            primitives!("I", i, Int, "hardness", "frames", "transitionFrames");
+            primitives!("Z", z, Bool, "lowPriority", "buildable", "hidden");
+            &["color"]
+        }
+        4 => {
+            primitives!(
+                "Z",
+                z,
+                Bool,
+                "gas",
+                "blockReactive",
+                "coolant",
+                "moveThroughBlocks",
+                "incinerable",
+                "capPuddles",
+                "hidden"
+            );
+            primitives!(
+                "F",
+                f,
+                Float,
+                "flammability",
+                "temperature",
+                "heatCapacity",
+                "viscosity",
+                "explosiveness",
+                "particleSpacing",
+                "boilPoint"
+            );
+            let effect = env
+                .get_field(object, "effect", "Lmindustry/type/StatusEffect;")?
+                .l()?;
+            if !effect.is_null() {
+                fields.push((
+                    "effect",
+                    FieldValue::Status(env.get_field(effect, "id", "S")?.s()?),
+                ));
+            }
+            &["color", "gasColor", "barColor", "lightColor"]
+        }
+        5 => {
+            primitives!(
+                "F",
+                f,
+                Float,
+                "damageMultiplier",
+                "healthMultiplier",
+                "speedMultiplier",
+                "reloadMultiplier",
+                "buildSpeedMultiplier",
+                "dragMultiplier",
+                "transitionDamage",
+                "damage",
+                "intervalDamageTime",
+                "intervalDamage",
+                "effectChance"
+            );
+            primitives!(
+                "Z",
+                z,
+                Bool,
+                "disarm",
+                "intervalDamagePierce",
+                "parentizeEffect",
+                "permanent",
+                "reactive",
+                "dynamic",
+                "show",
+                "applyExtend",
+                "parentizeApplyEffect",
+                "outline"
+            );
+            &["color", "applyColor"]
+        }
+        _ => {
+            env.throw_new(
+                "java/lang/UnsupportedOperationException",
+                format!("Unknown Java content type: {kind}"),
+            )?;
+            return Err(Error::JavaException);
+        }
+    };
+    for &field in colors {
+        let color = env.get_field(object, field, "Larc/graphics/Color;")?.l()?;
+        if color.is_null() && field == "barColor" {
+            continue;
+        }
+        let rgba = [
+            env.get_field(&color, "r", "F")?.f()?,
+            env.get_field(&color, "g", "F")?.f()?,
+            env.get_field(&color, "b", "F")?.f()?,
+            env.get_field(&color, "a", "F")?.f()?,
+        ];
+        fields.push((field, FieldValue::Color(rgba)));
+    }
+    Ok(ContentDeclaration {
+        kind,
+        id,
+        name,
+        fields,
+    })
+}
