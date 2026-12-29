@@ -387,6 +387,7 @@ impl PatchObject for UnitType {
             "crawlSlowdownFrac" => Field::F32(&mut self.crawl_slowdown_frac),
             "lifetime" => Field::F32(&mut self.lifetime),
             "homingDelay" => Field::F32(&mut self.homing_delay),
+            "abilities" => Field::Abilities(&mut self.abilities),
             "weapons" => Field::Weapons(&mut self.weapons),
             "engines" => Field::Engines(&mut self.engines),
             "immunities" => Field::ContentSet(&mut self.immunities, ContentType::Status),

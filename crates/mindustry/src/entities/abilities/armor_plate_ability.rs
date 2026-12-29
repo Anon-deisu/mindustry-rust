@@ -26,6 +26,8 @@ pub struct ArmorPlateAbility {
     pub base: AbilityData,
     pub plate_region: Option<TextureRegion>,
     pub shine_region: Option<TextureRegion>,
+    pub plate_region_name: Option<String>,
+    pub shine_region_name: Option<String>,
     pub plate_suffix: String,
     pub shine_suffix: String,
     pub color: Option<Color>,
@@ -42,6 +44,8 @@ impl Default for ArmorPlateAbility {
             base: AbilityData::default(),
             plate_region: None,
             shine_region: None,
+            plate_region_name: None,
+            shine_region_name: None,
             plate_suffix: "-armor".into(),
             shine_suffix: "-shine".into(),
             color: None,
@@ -81,13 +85,17 @@ impl ArmorPlateAbility {
         if self.warmup > 0.001 {
             if self.plate_region.is_none() {
                 let name = format!("{}{}", unit_name, self.plate_suffix);
-                let plate = if regions.has_region(&name) {
+                let plate = if let Some(explicit) = &self.plate_region_name {
+                    regions.region(explicit)
+                } else if regions.has_region(&name) {
                     regions.region(&name)
                 } else {
                     unit_region.clone()
                 };
                 let name = format!("{}{}", unit_name, self.shine_suffix);
-                self.shine_region = Some(if regions.has_region(&name) {
+                self.shine_region = Some(if let Some(explicit) = &self.shine_region_name {
+                    regions.region(explicit)
+                } else if regions.has_region(&name) {
                     regions.region(&name)
                 } else {
                     plate.clone()

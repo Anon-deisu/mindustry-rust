@@ -11,7 +11,7 @@ use crate::{
         Effect, EffectContainer, ExplosionEffect, NoiseEffect, ParticleEffect, SeqEffect,
         TriangleEffect, WaveEffect,
     },
-    entities::unit_sorts::UnitSort,
+    entities::{abilities::Ability, unit_sorts::UnitSort},
     io::json_reader::Jval,
     type_::{
         ControllerFactory, ControllerSelection, ItemStack, LiquidStack, UnitEngine, UnitEntityKind,
@@ -193,6 +193,8 @@ pub(crate) enum Field<'a> {
     Patterns(&'a mut Vec<crate::entities::pattern::Pattern>),
     Pattern(&'a mut crate::entities::pattern::Pattern),
     OptionalPattern(&'a mut Option<crate::entities::pattern::Pattern>),
+    Abilities(&'a mut Vec<Ability>),
+    Ability(&'a mut Ability),
     Weapons(&'a mut Vec<Weapon>),
     Engines(&'a mut Vec<UnitEngine>),
     Attributes(&'a mut Attributes),
@@ -272,6 +274,8 @@ pub(crate) enum Stored {
     Patterns(Vec<crate::entities::pattern::Pattern>),
     Pattern(crate::entities::pattern::Pattern),
     OptionalPattern(Option<crate::entities::pattern::Pattern>),
+    Abilities(Vec<Ability>),
+    Ability(Box<Ability>),
     Weapons(Vec<Weapon>),
     Engines(Vec<UnitEngine>),
     Attributes(Attributes),
@@ -385,6 +389,19 @@ impl<'a> Field<'a> {
                     choices, scalar, value, registry, Some((headless, sound_assets)),
                 );
             }
+            Self::Abilities(target) => {
+                super::patch_abilities::read_abilities(
+                    target, value, registry, combat, &mut warnings,
+                )?;
+            }
+            Self::Ability(target) => {
+                *target = super::patch_abilities::construct(
+                    value, registry, combat, &mut warnings,
+                )?;
+            }
+            Self::Weapons(target) => {
+                *target = read_weapons(array(value)?, registry, combat, &mut warnings)?;
+            }
             Self::Content(target, ContentType::Bullet) => {
                 *target = projectile(value)?;
             }
@@ -441,7 +458,20 @@ impl<'a> Field<'a> {
         bullets: Option<crate::content::bullets::Bullets>,
         mut combat: Option<&mut crate::entities::CombatWorld>,
     ) -> Result<(), String> {
-        if let Self::ContentVec(target, ContentType::Bullet) = self {
+        if let Self::Abilities(target) = self {
+            super::patch_abilities::append(target, value, registry, combat)
+        } else if let Self::Weapons(target) = self {
+            let values = match value {
+                Jval::Array(values) => values.as_slice(),
+                value => std::slice::from_ref(value),
+            };
+            let mut warnings = Vec::new();
+            target.extend(read_weapons(values, registry, combat, &mut warnings)?);
+            for warning in warnings {
+                eprintln!("{warning}");
+            }
+            Ok(())
+        } else if let Self::ContentVec(target, ContentType::Bullet) = self {
             let mut warnings = Vec::new();
             let values = match value {
                 Jval::Array(values) => values.as_slice(),
@@ -558,6 +588,11 @@ impl<'a> Field<'a> {
                 .as_mut()
                 .ok_or("Cannot resolve field on null Color")?
                 .field(name),
+            Self::Abilities(values) => {
+                let index = index(name, values.len())?;
+                Ok(Self::Ability(&mut values[index]))
+            }
+            Self::Ability(value) => value.field(name),
             Self::Weapons(values) => {
                 let index = index(name, values.len())?;
                 Ok(Self::Object(&mut values[index]))
@@ -702,6 +737,8 @@ impl<'a> Field<'a> {
                 | Self::OptionalPattern(Some(_))
                 | Self::Consumer(Some(_), _)
                 | Self::TurretCoolant(Some(_))
+                | Self::Abilities(_)
+                | Self::Ability(_)
                 | Self::Weapons(_)
                 | Self::Patterns(_)
                 | Self::Pattern(_)
@@ -821,6 +858,8 @@ impl<'a> Field<'a> {
             Self::RequiredLiquidField(stack, RequirementMember::Amount) => {
                 Stored::RequiredLiquidAmount(stack.clone(), stack.borrow().amount)
             }
+            Self::Abilities(v) => Stored::Abilities((**v).clone()),
+            Self::Ability(v) => Stored::Ability(Box::new((**v).clone())),
             Self::Weapons(v) => Stored::Weapons((**v).clone()),
             Self::Patterns(v) => Stored::Patterns((**v).clone()),
             Self::Pattern(v) => Stored::Pattern((**v).clone()),
@@ -928,6 +967,8 @@ impl<'a> Field<'a> {
             (Self::LiquidStacks(v), Stored::LiquidStacks(p)) => *v = p,
             (Self::RequiredItems(v), Stored::RequiredItems(p)) => *v = p,
             (Self::RequiredLiquids(v), Stored::RequiredLiquids(p)) => *v = p,
+            (Self::Abilities(v), Stored::Abilities(p)) => *v = p,
+            (Self::Ability(v), Stored::Ability(p)) => *v = *p,
             (Self::Weapons(v), Stored::Weapons(p)) => *v = p,
             (Self::Patterns(v), Stored::Patterns(p)) => *v = p,
             (Self::Pattern(v), Stored::Pattern(p)) => *v = p,
@@ -1255,6 +1296,12 @@ impl<'a> Field<'a> {
             Self::RequiredItemField(stack, RequirementMember::Amount) => stack.borrow_mut().amount = integer(value)?,
             Self::RequiredLiquidField(stack, RequirementMember::Content) => stack.borrow_mut().liquid = content(value, ContentType::Liquid, registry)?,
             Self::RequiredLiquidField(stack, RequirementMember::Amount) => stack.borrow_mut().amount = number(value)? as f32,
+            Self::Abilities(v) => {
+                super::patch_abilities::read_abilities(v, value, registry, None, &mut Vec::new())?;
+            }
+            Self::Ability(v) => {
+                *v = super::patch_abilities::construct(value, registry, None, &mut Vec::new())?;
+            }
             Self::Weapons(v) => {
                 *v = array(value)?
                     .iter()
@@ -1431,6 +1478,7 @@ impl<'a> Field<'a> {
                 entries.extend(added);
                 *target = RequirementArray::from_refs(entries);
             }
+            Self::Abilities(target) => super::patch_abilities::append(target, value, registry, None)?,
             Self::Weapons(target) => target.extend(
                 values
                     .iter()
@@ -2417,7 +2465,29 @@ pub(crate) fn liquid_stack(value: &Jval, registry: &ContentRegistry) -> Result<L
     Ok(stack)
 }
 fn weapon(value: &Jval, registry: &ContentRegistry) -> Result<Weapon, String> {
-    use crate::type_::weapons::{PointDefenseBulletWeapon, PointDefenseWeapon, RepairBeamWeapon};
+    read_weapon(value, registry, None, &mut Vec::new())
+}
+
+pub(super) fn read_weapons(
+    values: &[Jval],
+    registry: &ContentRegistry,
+    mut combat: Option<&mut crate::entities::CombatWorld>,
+    warnings: &mut Vec<String>,
+) -> Result<Vec<Weapon>, String> {
+    values.iter()
+        .map(|value| read_weapon(value, registry, combat.as_deref_mut(), warnings))
+        .collect()
+}
+
+fn read_weapon(
+    value: &Jval,
+    registry: &ContentRegistry,
+    mut combat: Option<&mut crate::entities::CombatWorld>,
+    warnings: &mut Vec<String>,
+) -> Result<Weapon, String> {
+    use crate::type_::weapons::{
+        BuildWeapon, MineWeapon, PointDefenseBulletWeapon, PointDefenseWeapon, RepairBeamWeapon,
+    };
     let Jval::Object(fields) = value else {
         return Err("Weapon constructor requires an object".into());
     };
@@ -2427,52 +2497,43 @@ fn weapon(value: &Jval, registry: &ContentRegistry) -> Result<Weapon, String> {
         .map(|(_, value)| string(value))
         .transpose()?
         .unwrap_or_default();
-    // ContentParser.resolve capitalizes the first character for ClassMap lookup.
-    // Fully qualified names below identify the same implemented native classes.
-    let class = if class.starts_with("mindustry.type.") {
-        class
-    } else {
-        let mut chars = class.chars();
-        match chars.next() {
-            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-            None => String::new(),
-        }
-    };
-    let mut weapon = match class.as_str() {
-        "" | "Weapon" | "mindustry.type.Weapon" => Weapon::default(),
-        "RepairBeamWeapon" | "mindustry.type.weapons.RepairBeamWeapon" => {
-            Weapon::repair_beam("", RepairBeamWeapon::default())
-        }
-        "PointDefenseWeapon" | "mindustry.type.weapons.PointDefenseWeapon" => {
-            Weapon::point_defense("", PointDefenseWeapon::default())
-        }
-        "PointDefenseBulletWeapon" | "mindustry.type.weapons.PointDefenseBulletWeapon" => {
+    let class = super::block_content::resolve_nested(&class, "Weapon", warnings, registry);
+    let mut weapon = match class {
+        "Weapon" => Weapon::default(),
+        "RepairBeamWeapon" => Weapon::repair_beam("", RepairBeamWeapon::default()),
+        "PointDefenseWeapon" => Weapon::point_defense("", PointDefenseWeapon::default()),
+        "PointDefenseBulletWeapon" => {
             Weapon::point_defense_bullet("", PointDefenseBulletWeapon::default())
         }
-        "BuildWeapon"
-        | "MineWeapon"
-        | "mindustry.type.weapons.BuildWeapon"
-        | "mindustry.type.weapons.MineWeapon" => {
-            return Err(format!(
-                "Weapon class {class} requires its constructor-owned BulletType registration context"
-            ));
-        }
-        _ => {
-            return Err(format!(
-                "Weapon class {class} has no native ContentParser constructor"
-            ));
-        }
+        "BuildWeapon" => Weapon::build("", BuildWeapon),
+        "MineWeapon" => Weapon::mine("", MineWeapon),
+        _ => return Err(format!("Class '{class}' is not a Weapon")),
     };
-    for (name, value) in fields {
-        if name == "type" {
-            continue;
-        }
-        let mut field = Field::Object(&mut weapon);
-        for segment in name.split('.') {
-            field = field.child(segment, registry)?;
-        }
-        field.assign(value, registry)?;
+    let bullets = combat.as_deref().and_then(|combat| combat.special_bullets);
+    if matches!(class, "BuildWeapon" | "MineWeapon") {
+        // Constructor-owned projectiles precede even an explicit bullet override.
+        let combat = combat.as_deref_mut().ok_or("Visual weapon requires the bullet registry")?;
+        weapon.bullet = combat.allocate_definition(crate::entities::bullet::BulletDefinition::Base(
+            crate::entities::bullet::BulletType::default(),
+        ));
+    } else if let Some(bullets) = bullets {
+        weapon.bullet = bullets.placeholder;
     }
+    for (name, value) in fields {
+        match name.as_str() {
+            "type" => {}
+            "bullet" => {
+                weapon.bullet = resolve_bullet(value, bullets, registry, &mut combat, warnings)?;
+            }
+            "parts" => {
+                weapon.parts = super::block_content::draw_part::read_parts(value, registry, warnings)?;
+            }
+            _ => {
+                super::content_parser::read_property(&mut weapon, name, value, registry, warnings)?;
+            }
+        }
+    }
+    weapon.name = registry.transform_name(&weapon.name);
     // ContentParser constructs and reads fields only. UnitType.init/load own
     // weapon initialization and region-part loading after all fields are read.
     Ok(weapon)

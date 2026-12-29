@@ -293,65 +293,39 @@ impl ContentParser {
             }
             ContentType::Unit => {
                 let units = units.ok_or("New UnitType requires the canonical UnitWorld")?;
-                let template = fields
-                    .iter()
-                    .find(|(key, _)| key == "template")
-                    .map(|(_, value)| string(value))
-                    .transpose()?;
-                let constructor = class.as_deref().or(template.as_deref()).unwrap_or("flying");
-                // Resolve the factory before publishing its name and ordinal.
-                // BuildTurret.init appends hidden units to this same table.
-                let create: fn(crate::ContentId, &str) -> UnitType = match constructor {
-                    "flying" | "UnitType" | "unit" => |id, name| UnitType::new(id, name),
-                    "mech" => |id, name| {
-                        let mut unit = UnitType::new(id, name);
-                        unit.constructor = crate::type_::UnitEntityKind::Mech;
-                        unit
-                    },
-                    "legs" => |id, name| {
-                        let mut unit = UnitType::new(id, name);
-                        unit.constructor = crate::type_::UnitEntityKind::Legs;
-                        unit
-                    },
-                    "naval" => |id, name| {
-                        let mut unit = UnitType::new(id, name);
-                        unit.constructor = crate::type_::UnitEntityKind::WaterMove;
-                        unit.naval = true;
-                        unit
-                    },
-                    "payload" => |id, name| {
-                        let mut unit = UnitType::new(id, name);
-                        unit.constructor = crate::type_::UnitEntityKind::Payload;
-                        unit
-                    },
-                    "missile" => |id, name| MissileUnitType::new(id, name),
-                    "tank" => |id, name| TankUnitType::new(id, name),
-                    "hover" => |id, name| {
-                        let mut unit = UnitType::new(id, name);
-                        unit.constructor = crate::type_::UnitEntityKind::ElevationMove;
-                        unit.hovering = true;
-                        unit
-                    },
-                    "tether" => |id, name| {
-                        let mut unit = UnitType::new(id, name);
-                        unit.constructor = crate::type_::UnitEntityKind::BuildingTetherPayload;
-                        unit
-                    },
-                    "crawl" => |id, name| {
-                        let mut unit = UnitType::new(id, name);
-                        unit.constructor = crate::type_::UnitEntityKind::Crawl;
-                        unit
-                    },
-                    "erekir" | "ErekirUnitType" => |id, name| ErekirUnitType::new(id, name),
-                    "neoplasm" | "NeoplasmUnitType" => |id, name| NeoplasmUnitType::new(id, name),
-                    value => return Err(format!("Invalid unit type: '{value}'")),
+                // "template" selects UnitType defaults. "type" only selects the
+                // generated entity class; e.g. a tank does not imply TankUnitType.
+                let template = take_value(&mut fields, "template")
+                    .as_ref()
+                    .map(string)
+                    .transpose()?
+                    .unwrap_or_default();
+                let template = super::block_content::resolve_nested(
+                    &template, "UnitType", &mut warnings, registry,
+                );
+                let create: fn(crate::ContentId, &str) -> UnitType = match template {
+                    "UnitType" => |id, name| UnitType::new(id, name),
+                    "ErekirUnitType" => |id, name| ErekirUnitType::new(id, name),
+                    "NeoplasmUnitType" => |id, name| NeoplasmUnitType::new(id, name),
+                    "TankUnitType" => |id, name| TankUnitType::new(id, name),
+                    "MissileUnitType" => |id, name| MissileUnitType::new(id, name),
+                    _ => return Err(format!("Class '{template}' is not a UnitType")),
                 };
+                let mut constructor = crate::type_::UnitEntityKind::Unit;
+                if let Some(kind) = take_value(&mut fields, "type") {
+                    if !matches!(kind, Jval::String(_)) {
+                        return Err(format!("Unit '{name}' has an incorrect type. Types must be strings."));
+                    }
+                    Field::UnitKind(&mut constructor).assign(&kind, registry)?;
+                }
                 let id = registry
                     .register(ContentType::Unit, name)
                     .map_err(|error| error.to_string())?;
                 let mut value = create(id, name);
+                if class.is_some() {
+                    value.constructor = constructor;
+                }
                 metadata(&mut value.unlockable, asset, origin, &mut fields)?;
-                fields.retain(|(key, _)| key != "type" && key != "template");
                 units.unit_types.insert(id, Arc::new(value));
                 asset.content = Some(PatchTarget::Other(ContentKey {
                     content_type: ContentType::Unit,
@@ -825,7 +799,7 @@ impl ContentParser {
         fields: &[(String, Jval)],
         registry: &ContentRegistry,
         mut campaign: Option<&mut CampaignContentOwners<'_>>,
-        combat: Option<&mut CombatWorld>,
+        mut combat: Option<&mut CombatWorld>,
     ) -> Result<Vec<String>, String> {
         match target {
             PatchTarget::Block(reference) => {
@@ -1062,10 +1036,12 @@ impl ContentParser {
                         if let Some((_, controller)) = fields.iter().find(|(name, _)| name == "controller")
                             .or_else(|| fields.iter().find(|(name, _)| name == "aiController"))
                         {
-                            Field::AiController(&mut unit.ai_controller).assign(controller, registry)?;
+                            unit.ai_controller = Some(resolve_controller(controller, registry, &mut warnings)?);
                         }
                         if let Some((_, controller)) = fields.iter().find(|(name, _)| name == "defaultController") {
-                            Field::Controller(&mut unit.controller).assign(controller, registry)?;
+                            unit.controller = crate::type_::ControllerSelection::Always(
+                                resolve_controller(controller, registry, &mut warnings)?,
+                            );
                         }
                         if let Some((_, waves)) = fields.iter().find(|(name, _)| name == "waves") {
                             let groups = read_unit_waves(key.id, waves, registry)?;
@@ -1075,15 +1051,8 @@ impl ContentParser {
                                 .waves
                                 .add_all(registry, groups)?;
                         }
-                        for field in fields.iter().filter(|(name, _)| {
-                            !matches!(name.as_str(), "requirements" | "controller" | "aiController" | "defaultController" | "waves")
-                        }) {
-                            Self::read_fields(
-                                unit,
-                                std::slice::from_ref(field),
-                                registry,
-                                &mut warnings,
-                            )?;
+                        for (name, value) in fields {
+                            read_unit_field(unit, name, value, registry, combat.as_deref_mut(), &mut warnings)?;
                         }
                     }
                     _ => Self::read_fields(
@@ -1105,13 +1074,88 @@ impl ContentParser {
         warnings: &mut Vec<String>,
     ) -> Result<(), String> {
         for (name, value) in fields {
-            let mut field = Field::Object(object);
-            for segment in name.replace(' ', "_").split('.') {
-                field = field.child(segment, registry)?;
-            }
-            read_field(field, value, registry, warnings)?;
+            read_property(object, name, value, registry, warnings)?;
         }
         Ok(())
+    }
+}
+
+fn resolve_controller(
+    value: &Jval,
+    registry: &ContentRegistry,
+    warnings: &mut Vec<String>,
+) -> Result<crate::type_::ControllerFactory, String> {
+    let class = super::block_content::resolve_nested(&string(value)?, "FlyingAI", warnings, registry);
+    if class == "NoAI" {
+        return Ok(crate::type_::ControllerFactory::None);
+    }
+    let mut controller = None;
+    Field::AiController(&mut controller).assign(&Jval::String(class.into()), registry)?;
+    Ok(controller.unwrap())
+}
+
+fn read_unit_field(
+    unit: &mut UnitType,
+    name: &str,
+    value: &Jval,
+    registry: &ContentRegistry,
+    combat: Option<&mut CombatWorld>,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
+    match name {
+        "requirements" | "controller" | "aiController" | "defaultController" | "waves" => Ok(()),
+        "abilities" => super::patch_abilities::read_abilities(
+            &mut unit.abilities, value, registry, combat, warnings,
+        ),
+        "weapons" => {
+            let add = sequence_add(value);
+            let Jval::Array(values) = add.unwrap_or(value) else {
+                return Err("Expected weapon array".into());
+            };
+            let weapons = super::patch_fields::read_weapons(values, registry, combat, warnings)?;
+            if add.is_some() {
+                unit.weapons.extend(weapons);
+            } else {
+                unit.weapons = weapons;
+            }
+            Ok(())
+        }
+        "parts" => {
+            let parts = super::block_content::draw_part::read_parts(value, registry, warnings)?;
+            if sequence_add(value).is_some() {
+                unit.parts.extend(parts);
+            } else {
+                unit.parts = parts;
+            }
+            Ok(())
+        }
+        _ => read_property(unit, name, value, registry, warnings),
+    }
+}
+
+fn sequence_add(value: &Jval) -> Option<&Jval> {
+    let Jval::Object(fields) = value else {
+        return None;
+    };
+    fields.iter().find(|(name, _)| name == "add").map(|(_, value)| value)
+}
+
+pub(super) fn read_property(
+    object: &mut dyn PatchObject,
+    name: &str,
+    value: &Jval,
+    registry: &ContentRegistry,
+    warnings: &mut Vec<String>,
+) -> Result<(), String> {
+    // ContentParser ignores unrecognised property names, but not malformed
+    // values on known fields. Dotted paths belong to DataPatcher, not here.
+    match object.field(&name.replace(' ', "_")) {
+        Ok(field) => read_field(field, value, registry, warnings),
+        Err(error) if error.starts_with("Unknown ") => {
+            warnings.push(format!("Unknown field '{name}'"));
+            Ok(())
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -1906,31 +1950,19 @@ pub(crate) fn read_field(
     registry: &ContentRegistry,
     warnings: &mut Vec<String>,
 ) -> Result<(), String> {
-    if let Field::SoundName(target) = field {
-        warnings.extend(super::patch_fields::assign_sound(
-            target,
-            value,
-            registry,
-            registry.patch_audio(),
-        )?);
-        return Ok(());
-    }
-    if field.nested() && !matches!(field, Field::Attributes(_)) {
-        if let Jval::Object(children) = value {
-            // New content properties are ordinary ContentParser object reads,
-            // not DataPatcher append expressions.
-            match field {
-                Field::Object(object) => {
-                    return ContentParser::read_fields(object, children, registry, warnings);
-                }
-                Field::Color(color) => {
-                    return ContentParser::read_fields(color, children, registry, warnings);
-                }
-                field => return field.assign(value, registry),
-            }
+    match (field, value) {
+        (Field::Object(object), Jval::Object(children)) => {
+            ContentParser::read_fields(object, children, registry, warnings)
         }
+        (Field::Color(color), Jval::Object(children)) => {
+            ContentParser::read_fields(color, children, registry, warnings)
+        }
+        (field @ (Field::ContentVec(..) | Field::Engines(_)), value) => match sequence_add(value) {
+            Some(add) => field.append(add, registry),
+            None => field.assign(value, registry),
+        },
+        (field, value) => super::block_content_fields::assign_declared(field, value, registry, warnings),
     }
-    field.assign(value, registry)
 }
 
 pub(crate) fn definition_mut<'a>(

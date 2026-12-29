@@ -16,6 +16,7 @@ pub mod mod_listing;
 mod mod_patches;
 pub mod mod_source;
 pub mod mods;
+mod patch_abilities;
 mod patch_assets;
 mod patch_blocks;
 mod patch_bullets;
