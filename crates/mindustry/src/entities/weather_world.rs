@@ -125,8 +125,22 @@ impl WeatherWorld {
         self.retained
             .retain(|state| state.identity.reference_count() > 1);
     }
-    pub fn add(&mut self, world: &mut World, state: WeatherState) {
+    pub fn add(&mut self, world: &mut World, mut state: WeatherState) {
         let id = state.id;
+        if let Some(existing) = self.states.get_mut(&id) {
+            // Entity IDs are expected to be unique, but a network/map replay
+            // can deliver a second body before the first one is retired. Keep
+            // the canonical allocation identity already held by all/sync/draw
+            // groups, and replace only the gameplay fields.
+            state.identity = existing.identity.clone();
+            state.added = existing.added;
+            let added = state.added;
+            *existing = state;
+            if !added {
+                self.add_existing(world, id);
+            }
+            return;
+        }
         self.states.insert(id, state);
         self.add_existing(world, id);
     }
@@ -333,6 +347,10 @@ impl WeatherWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        core::World,
+        world::{Block, BlockClass, BlockStore},
+    };
 
     #[test]
     fn reconciliation_appends_declared_ids_once_and_preserves_live_definitions() {
@@ -357,5 +375,31 @@ mod tests {
         assert_eq!(weather.definitions[1].name, "first-weather");
         assert_eq!(weather.definitions[2].id, 2);
         assert_eq!(weather.definitions[2].name, "second-weather");
+    }
+
+    #[test]
+    fn same_id_weather_replaces_body_without_invalidating_group_handles() {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut world = World::new(blocks, 0, 0);
+        let mut weather = WeatherWorld::default();
+
+        let mut first = WeatherState::new(&mut world.rng);
+        let id = first.id;
+        first.weather = 0;
+        first.intensity = 0.2;
+        weather.add(&mut world, first);
+        let handle = weather.states[&id].identity.clone();
+
+        let mut replacement = WeatherState::new(&mut world.rng);
+        replacement.set_id(id);
+        replacement.weather = 1;
+        replacement.intensity = 0.8;
+        weather.add(&mut world, replacement);
+
+        assert_eq!(weather.group.copy(), vec![id]);
+        assert!(weather.states[&id].identity.ptr_eq(&handle));
+        assert_eq!(weather.resolve(&handle).weather, 1);
+        assert_eq!(weather.resolve(&handle).intensity, 0.8);
     }
 }
