@@ -6,7 +6,7 @@ use crate::{
     arc::math::{Interp, Rand},
     core::World,
     entities::UnitWorld,
-    game::GameState,
+    game::{FogControl, GameState},
     graphics::{DrawList, Lod, unit_renderer::UnitDrawContext},
     world::{
         BuildingRef,
@@ -22,6 +22,8 @@ use crate::{
 #[derive(Clone, Copy)]
 pub struct PayloadRenderSettings<'a> {
     pub game: &'a GameState,
+    pub fog: &'a FogControl,
+    pub player_team: crate::TeamId,
     pub lod: &'a Lod,
     pub time: f32,
     pub delta: f32,
@@ -39,6 +41,9 @@ impl PayloadRenderSettings<'_> {
             world,
             units,
             rules: &self.game.rules,
+            fog: self.fog,
+            player_team: self.player_team,
+            campaign: self.game.is_campaign(),
             lod: self.lod,
             editor: self.game.is_editor(),
             time: self.time,

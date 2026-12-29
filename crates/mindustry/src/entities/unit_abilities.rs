@@ -414,15 +414,22 @@ impl crate::entities::abilities::move_effect_ability::MoveEffectUnit for Unit {
     fn velocity(&self) -> (f32, f32) {
         (self.vel.x, self.vel.y)
     }
-    fn in_fog_to_player(&self) -> bool {
-        self.hidden_in_fog
-    }
 }
 impl crate::entities::abilities::move_effect_ability::MoveEffectWorld
     for UnitAbilityContext<'_, '_, '_>
 {
     fn headless(&self) -> bool {
         self.headless
+    }
+    fn in_fog_to_player(&self, unit: &Unit) -> bool {
+        let player = self.frame.services.local_player_id.unwrap();
+        crate::input::command_selection_queries::unit_in_fog(
+            unit,
+            self.frame.players.player(player).team,
+            self.frame.fog,
+            &self.frame.state.rules,
+            self.frame.state.is_campaign(),
+        )
     }
     fn team_color(&self, team: TeamId) -> Color {
         crate::game::Team::get(team as i32).color
@@ -515,5 +522,111 @@ impl crate::entities::abilities::status_field_ability::StatusFieldWorld
                 self.frame,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        arc::settings::Settings,
+        content::fx::Fx,
+        core::{
+            Logic,
+            net_server::NetServer,
+            runtime_context::{RuntimePlayerUnitResolver, RuntimeServices},
+        },
+        entities::abilities::MoveEffectAbility,
+        game::{Universe, team::{CRUX, SHARDED}},
+        graphics::Viewport,
+        net::{Net, administration::Administration},
+        service::AchievementContext,
+        type_::UnitType,
+        world::{Block, BlockClass, BlockStore},
+    };
+
+    #[test]
+    fn unit_fog_live_move_effect_keeps_elapsed_time_until_revealed() -> std::io::Result<()> {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 1);
+        Fx::load(&mut logic.effects);
+        logic.state.rules.fog = true;
+        logic.fog.world_loaded(9, 9);
+        let player = logic.players.create();
+        logic.players.player_mut(player).team = SHARDED;
+        let mut settings = Settings::new();
+        let mut services = RuntimeServices {
+            announcements: None,
+            announcement_text: None,
+            events: Default::default(),
+            script_runtime: None,
+            script_bundle: None,
+            net: &mut Net::default(),
+            net_server: &mut NetServer::new(Administration::load(&settings)?, false),
+            net_client: None,
+            planets: &mut [],
+            presets: &[],
+            universe: &mut Universe::new(&settings, 0),
+            registry: &Default::default(),
+            settings: &mut settings,
+            service: None,
+            achievement: AchievementContext {
+                console_shown: false,
+                username: "",
+            },
+            regions: None,
+            blocks: None,
+            fog_renderer: None,
+            minimap: None,
+            player_units: &mut RuntimePlayerUnitResolver::new(),
+            local_player_id: Some(player),
+            command_selection: None,
+            headless: false,
+            effect_viewport: Some(Viewport {
+                x: 32.0,
+                y: 32.0,
+                width: 72.0,
+                height: 72.0,
+            }),
+        };
+        let mut frame = UnitFrameContext {
+            state: &mut logic.state,
+            paths: &mut logic.pathfinder,
+            fog: &mut logic.fog,
+            players: &mut logic.players,
+            effects: &mut logic.effects,
+            spawner: &mut logic.spawner,
+            unit_physics: &mut logic.physics,
+            services: &mut services,
+        };
+        let mut unit = Unit::new(1, &UnitType::new(0, "missile"), CRUX);
+        unit.x = 32.0;
+        unit.y = 32.0;
+        unit.vel.x = 1.0;
+        let mut ability = MoveEffectAbility::default();
+        let mut context = UnitAbilityContext {
+            world: &mut logic.world,
+            units: &mut logic.units,
+            combat: &mut logic.combat,
+            frame: &mut frame,
+            delta: 1.0,
+            headless: false,
+            network_client: false,
+            environment_heat: 0.0,
+        };
+        ability.update(&unit, &mut context, 3.0);
+        assert!(context.frame.effects.states.is_empty());
+        assert_eq!(ability.counter, 3.0);
+        unit.hidden_in_fog = true;
+        context.frame.fog.ensure_team(SHARDED).read.set_range(40, 41);
+        ability.update(&unit, &mut context, 1.0);
+        assert_eq!(context.frame.effects.states.len(), 1);
+        assert_eq!(ability.counter, 1.0);
+        context.frame.fog.ensure_team(SHARDED).read.clear();
+        context.frame.players.player_mut(player).team = CRUX;
+        ability.update(&unit, &mut context, 2.0);
+        assert_eq!(context.frame.effects.states.len(), 2);
+        Ok(())
     }
 }

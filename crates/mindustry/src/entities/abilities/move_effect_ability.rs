@@ -10,10 +10,10 @@ use crate::{
 
 pub trait MoveEffectUnit: AbilityUnit {
     fn velocity(&self) -> (f32, f32);
-    fn in_fog_to_player(&self) -> bool;
 }
 pub trait MoveEffectWorld: AbilityWorld {
     fn headless(&self) -> bool;
+    fn in_fog_to_player(&self, unit: &Self::Unit) -> bool;
     fn team_color(&self, team: TeamId) -> Color;
 }
 
@@ -91,7 +91,7 @@ impl MoveEffectAbility {
         if vx * vx + vy * vy >= self.min_velocity * self.min_velocity
             && (self.counter >= self.interval
                 || (self.chance > 0.0 && world.chance_delta(self.chance as f64, delta)))
-            && !unit.in_fog_to_player()
+            && !world.in_fog_to_player(unit)
         {
             let mut offset = Vec2::default();
             if self.range_length_max > 0.0 {

@@ -14,7 +14,8 @@ use crate::{
     },
     core::World,
     entities::{comp::unit_comp::Unit, part::PartParams, units::weapon_mount::WeaponMount},
-    game::Team,
+    game::{FogControl, Team},
+    input::command_selection_queries::unit_in_fog,
     type_::{UnitEntityKind, UnitType, Weapon},
 };
 
@@ -24,6 +25,9 @@ use crate::{
 pub struct UnitDrawContext<'a> {
     pub world: &'a World,
     pub rules: &'a crate::game::Rules,
+    pub fog: &'a FogControl,
+    pub player_team: crate::TeamId,
+    pub campaign: bool,
     pub units: &'a crate::entities::UnitWorld,
     pub lod: &'a super::Lod,
     pub editor: bool,
@@ -94,7 +98,13 @@ impl UnitRenderer {
         regions: &impl RegionSource,
         draw: &mut DrawList,
     ) -> Option<UnitDrawState> {
-        if unit.hidden_in_fog {
+        if unit_in_fog(
+            unit,
+            context.player_team,
+            context.fog,
+            context.rules,
+            context.campaign,
+        ) {
             return None;
         }
         // UnitType.applyColor applies the drowning tint to every subsequent
@@ -420,9 +430,6 @@ impl UnitRenderer {
             entities::units::weapon_mount::WeaponTargetRef,
             type_::{weapon::WeaponBehavior, weapons::repair_beam_weapon::HealBeamTarget},
         };
-        if unit.hidden_in_fog {
-            return;
-        }
         Self::apply_color(unit, def, draw);
         let mut mounts = std::mem::take(&mut unit.mounts);
         for mount in &mut mounts {
@@ -612,8 +619,7 @@ impl UnitRenderer {
         draw.sprite(name, x, y, size, size, rotation - 90.0);
         draw.color = Color::WHITE;
     }
-    /// UnitType.draw's ordinary flying/payload visual branch, using real mount
-    /// positions and engine configuration. Specialized branches remain explicit.
+    /// MenuRenderer's decorative flyers have no world fog or player viewpoint.
     pub fn draw_flying(
         unit: &Unit,
         def: &UnitType,
@@ -622,9 +628,6 @@ impl UnitRenderer {
         time: f32,
         linear: bool,
     ) {
-        if unit.hidden_in_fog {
-            return;
-        }
         let scale = draw.scale[0];
         let z = Self::layer(unit, def, draw.z);
         draw.z = (z - 0.01).min(Layer::BULLET - 1.0);
@@ -1147,5 +1150,92 @@ impl crate::entities::abilities::ArmorPlateDraw for UnitRenderer {
         color: Color,
     ) {
         Drawf::unit_armor(draw, region, x, y, rotation, progress, time, color);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        core::Logic,
+        game::team::{CRUX, SHARDED},
+        world::{Block, BlockClass, BlockStore},
+    };
+
+    struct Atlas;
+    impl RegionSource for Atlas {
+        fn region(&self, name: &str) -> TextureRegion {
+            TextureRegion::new(name, 8.0, 8.0)
+        }
+        fn has_region(&self, name: &str) -> bool {
+            matches!(name, "body" | "gun")
+        }
+        fn is_found(&self, region: &TextureRegion) -> bool {
+            self.has_region(&region.name)
+        }
+    }
+
+    #[test]
+    fn unit_fog_live_body_weapons_and_payload_share_the_viewer_check() {
+        let mut blocks = BlockStore::new();
+        blocks.declare(Block::new(0, "air"), BlockClass::AirBlock);
+        let mut logic = Logic::new(World::new(blocks, 0, 0), Vec::new(), 1);
+        logic.state.rules.fog = true;
+        logic.fog.world_loaded(9, 9);
+        let mut def = UnitType::new(0, "body");
+        def.draw_cell = false;
+        def.draw_soft_shadow = false;
+        let mut gun = Weapon::new("gun");
+        gun.shadow = 0.0;
+        def.weapons.push(gun);
+        def.load_regions(&Atlas, false);
+        let mut unit = Unit::new(1, &def, CRUX);
+        unit.added = true;
+        unit.x = 32.0;
+        unit.y = 32.0;
+        unit.hit_size = 16.0;
+        let render = |unit: &mut Unit, fog: &FogControl, player_team| {
+            let context = UnitDrawContext {
+                world: &logic.world,
+                rules: &logic.state.rules,
+                fog,
+                player_team,
+                campaign: false,
+                units: &logic.units,
+                lod: &super::super::Lod::default(),
+                editor: false,
+                time: 0.0,
+                delta: 1.0,
+                linear: false,
+                pixelate: false,
+                ui_scale: 1.0,
+                unit_laser_opacity: 1.0,
+                animate_shields: false,
+            };
+            let mut draw = DrawList::new();
+            let mut payloads = 0;
+            UnitRenderer::draw_with_payload(
+                unit,
+                &def,
+                &context,
+                &mut Atlas,
+                &mut draw,
+                &mut |_, _, _| payloads += 1,
+            );
+            (draw.commands.len(), payloads)
+        };
+
+        assert_eq!(render(&mut unit, &logic.fog, SHARDED), (0, 0));
+        unit.hidden_in_fog = true;
+        assert_eq!(render(&mut unit, &logic.fog, CRUX), (2, 1));
+        // Only the center tile (4,4) is visible. Above 16, only the eight
+        // perimeter samples count, including the diagonal tile (6,6).
+        logic.fog.ensure_team(SHARDED).read.set_range(40, 41);
+        assert_eq!(render(&mut unit, &logic.fog, SHARDED), (2, 1));
+        unit.added = false;
+        unit.hit_size = 32.0;
+        assert_eq!(render(&mut unit, &logic.fog, SHARDED), (0, 0));
+        logic.fog.ensure_team(SHARDED).read.set_range(60, 61);
+        assert_eq!(render(&mut unit, &logic.fog, SHARDED), (2, 1));
     }
 }

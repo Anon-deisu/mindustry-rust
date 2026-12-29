@@ -3018,6 +3018,8 @@ impl Application {
                         world,
                         units,
                         &self.logic.state,
+                        &self.logic.fog,
+                        self.logic.player_team,
                         time,
                         self.logic.time.delta,
                         renderer,

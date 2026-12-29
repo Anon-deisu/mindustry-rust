@@ -87,6 +87,9 @@ pub fn draw_entities(
                         let context = UnitDrawContext {
                             world,
                             rules,
+                            fog: &logic.fog,
+                            player_team: logic.player_team,
+                            campaign: game.is_campaign(),
                             units,
                             lod,
                             editor,

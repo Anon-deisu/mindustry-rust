@@ -5,7 +5,7 @@ use mindustry::{
     arc::{math::Rand, settings::Settings},
     core::{Logic, World},
     entities::UnitWorld,
-    game::GameState,
+    game::{FogControl, GameState},
     graphics::{
         DrawList, Lod,
         draw::{PayloadDrawState, RegionSource, TextureRegion},
@@ -97,6 +97,8 @@ pub fn draw_holders(
     world: &mut World,
     units: &mut UnitWorld,
     game: &GameState,
+    fog: &FogControl,
+    player_team: mindustry::TeamId,
     time: f32,
     delta: f32,
     renderer: &mut Renderer,
@@ -111,7 +113,7 @@ pub fn draw_holders(
     let mut inserted = 0;
     for request in std::mem::take(&mut draw.payload_holders) {
         let mut submission = draw.payload_submission(&request.state);
-        let context = frame_settings(game, time, delta, lod, settings, ui_scale);
+        let context = frame_settings(game, fog, player_team, time, delta, lod, settings, ui_scale);
         let mut backend = NativePayloadGraphics {
             renderer: &mut *renderer,
             bundle,
@@ -156,6 +158,8 @@ pub fn draw_effect_transfers(
         let mut submission = draw.payload_submission(&request.state);
         let context = frame_settings(
             &logic.state,
+            &logic.fog,
+            logic.player_team,
             logic.world.time,
             logic.time.delta,
             lod,
@@ -199,6 +203,8 @@ pub fn draw_effect_transfers(
 
 fn frame_settings<'a>(
     game: &'a GameState,
+    fog: &'a FogControl,
+    player_team: mindustry::TeamId,
     time: f32,
     delta: f32,
     lod: &'a Lod,
@@ -207,6 +213,8 @@ fn frame_settings<'a>(
 ) -> PayloadRenderSettings<'a> {
     PayloadRenderSettings {
         game,
+        fog,
+        player_team,
         lod,
         time,
         delta,
