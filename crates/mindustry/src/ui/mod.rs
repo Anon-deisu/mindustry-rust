@@ -1009,6 +1009,7 @@ impl Ui {
         platform.margin_bottom = (bottom + vertical) as f32;
         self.hud.set_mobile_platform(*platform);
         self.placement.set_margins(*platform);
+        self.chat.mobile = platform.mobile;
     }
     pub fn resize(&mut self, width: f32, height: f32, scale: f32) {
         self.viewport = [width, height];
@@ -1695,7 +1696,8 @@ impl Ui {
     }
     pub fn draw_chat(&self, list: &mut DrawList, metrics: &impl element::TextMetrics) {
         list.z = crate::graphics::Layer::MAX + 1.0;
-        self.chat.draw(list, &self.bundle, &self.styles, metrics);
+        self.chat
+            .draw(list, &self.settings.settings, self.menu.platform, metrics);
     }
     pub fn update_menus(&mut self, network_active: bool, client: bool, in_game: bool) {
         self.pending_actions.extend(

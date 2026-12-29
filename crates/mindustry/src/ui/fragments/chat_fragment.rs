@@ -1,13 +1,15 @@
 // Source: core/src/mindustry/ui/fragments/ChatFragment.java
 use crate::{
+    arc::{graphics::Color, scene::ui::text_field::TextField, settings::Settings},
     graphics::draw::{DrawList, FontKind, align},
     input::{Binding, InputState, KeyBindings},
     ui::{
-        Bundle, Styles, UiInput,
+        UiInput,
         dialogs::network_widgets::append_text,
-        element::{TextMetrics, WHITE, rgba},
+        element::{Bounds, TextMetrics, WHITE, alpha, rgba},
         fonts::{ContentIcons, icon_code},
         format::format_icons,
+        fragments::menu_fragment::MenuPlatform,
     },
 };
 
@@ -48,7 +50,6 @@ pub struct ChatFragment {
     pub hud_shown: bool,
     pub mobile: bool,
     pub admin: bool,
-    pub opacity: f32,
     pub input_text: String,
     pub mode: ChatMode,
     pub error: Option<String>,
@@ -71,7 +72,6 @@ impl Default for ChatFragment {
             hud_shown: true,
             mobile: false,
             admin: false,
-            opacity: 1.0,
             input_text: String::new(),
             mode: ChatMode::Normal,
             error: None,
@@ -243,7 +243,7 @@ impl ChatFragment {
         self.error = Some(error);
     }
     pub fn update(&mut self, delta_ticks: f32) {
-        if self.fade_time > 0.0 && !self.shown {
+        if self.network_active && self.hud_shown && self.fade_time > 0.0 && !self.shown {
             self.fade_time -= delta_ticks / 180.0;
         }
     }
@@ -298,35 +298,62 @@ impl ChatFragment {
     pub fn draw(
         &self,
         list: &mut DrawList,
-        _bundle: &Bundle,
-        _styles: &Styles,
+        settings: &Settings,
+        scene: MenuPlatform,
         metrics: &impl TextMetrics,
     ) {
         if !self.network_active || !self.hud_shown {
             return;
         }
+        let opacity = settings.get_int("chatopacity") as f32 / 100.0;
         let s = self.scale;
-        let bottom = if self.mobile { 105.0 * s } else { 4.0 * s };
+        let offset = 4.0 * s;
+        // Table.margin* and Cell.pad* scale the already scaled offsets in setup().
+        let pad = offset * s;
+        let bottom = scene.margin_bottom + if self.mobile { 105.0 * s } else { pad };
         let width = (self.viewport[0] / 1.5).min(700.0 * s);
         if self.shown {
-            list.color = rgba(0x00000080);
+            let label_width = metrics.width(">", FontKind::Default, s);
+            let field_height = 28.0 * s;
+            let row_height =
+                (field_height + pad).max(metrics.line_height(FontKind::Default, s) + 6.0 * s);
+            let scene_width = self.viewport[0] - scene.margin_left - scene.margin_right;
+            let right = if self.mobile { 240.0 * s } else { 0.0 };
+            let mut field = TextField::default();
+            field.scale = s;
+            field.bounds = Bounds::new(
+                scene.margin_left + (3.0 * pad + label_width).round(),
+                bottom + (row_height - field_height + pad) / 2.0,
+                (scene_width - right - 4.0 * pad - label_width).round(),
+                field_height.round(),
+            );
+            field.append_text(&self.input_text, metrics);
+            // ChatFragment draws the shadow in screen coordinates, before the table children.
+            list.color = alpha(Color::BLACK, 0.5);
             list.rect(
-                4.0 * s,
-                bottom,
-                self.viewport[0] - if self.mobile { 240.0 * s } else { 8.0 * s },
-                27.0 * s,
+                offset,
+                field.bounds.y,
+                field.bounds.width + 15.0,
+                field.bounds.height - 1.0,
             );
             list.color = WHITE;
             list.text(
-                format!("> {}", self.input_text),
-                [8.0 * s, bottom + 14.0 * s],
+                ">",
+                [
+                    scene.margin_left + (2.0 * pad).round(),
+                    bottom + (row_height + 6.0 * s) / 2.0,
+                ],
                 s,
                 0.0,
                 align::LEFT,
                 FontKind::Default,
             );
+            field.draw(list, metrics, 1.0);
         }
-        let mut y = 4.0 * s + 50.0 * s + bottom;
+        let spacing = 10.0 * s;
+        let mut y = offset + 50.0 * s + bottom;
+        // wrapped_height includes Label's descent padding; the chat uses raw GlyphLayout.
+        let descent = metrics.text_field_layout(&[], FontKind::Default, s).descent;
         for (position, message) in self
             .messages
             .iter()
@@ -337,29 +364,24 @@ impl ChatFragment {
             if !self.shown && position as f32 >= self.fade_time {
                 break;
             }
-            let height = metrics.wrapped_height(message, FontKind::Default, s, width);
-            y += height + 10.0 * s;
+            let height =
+                metrics.wrapped_height(message, FontKind::Default, s, width) + 2.0 * descent;
+            y += height + spacing;
             if position == self.scroll_pos {
-                y -= 11.0 * s;
+                y -= spacing + 1.0;
             }
             let fade = if !self.shown && self.fade_time - (position as f32) < 1.0 {
                 self.fade_time - position as f32
             } else {
                 1.0
             };
-            list.color = rgba(0x000000ff);
-            list.color.a = 0.5 * fade * self.opacity;
-            list.rect(
-                4.0 * s,
-                y - height - 2.0 * s,
-                width + 4.0 * s,
-                height + 10.0 * s,
-            );
-            list.color = WHITE;
-            list.color.a = fade * self.opacity;
+            let message_alpha = fade * opacity;
+            list.color = alpha(Color::BLACK, 0.5 * message_alpha);
+            list.rect(offset, y - height - 2.0, width + offset, height + spacing);
+            list.color = alpha(WHITE, message_alpha);
             list.text_wrapped(
                 message,
-                [6.0 * s, y + 4.0 * s],
+                [offset + 2.0 * s, y + offset],
                 width,
                 s,
                 align::LEFT | align::TOP,
@@ -384,7 +406,100 @@ impl ChatFragment {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::{BindingValue, Key};
+    use crate::{
+        arc::settings::SettingValue,
+        content::Blocks,
+        ctype::{Content, ContentType},
+        graphics::draw::Primitive,
+        input::{BindingValue, Key},
+        ui::{
+            Bundle, Ui, dialogs::settings_menu_dialog::SettingsMenuDialog, element::TextFieldLayout,
+        },
+    };
+
+    struct Font;
+    impl TextMetrics for Font {
+        fn width(&self, text: &str, _: FontKind, scale: f32) -> f32 {
+            text.len() as f32 * 10.0 * scale
+        }
+        fn line_height(&self, _: FontKind, scale: f32) -> f32 {
+            24.0 * scale
+        }
+        fn wrapped_height(&self, _: &str, font: FontKind, scale: f32, _: f32) -> f32 {
+            self.line_height(font, scale)
+        }
+        fn has_glyph(&self, _: u16, _: FontKind) -> bool {
+            true
+        }
+        fn text_field_layout(&self, text: &[u16], font: FontKind, scale: f32) -> TextFieldLayout {
+            TextFieldLayout {
+                positions: (0..=text.len()).map(|i| i as f32 * 10.0 * scale).collect(),
+                font_offset: 0.0,
+                cursor_x: 0.0,
+                cap_height: 16.0 * scale,
+                descent: -4.0 * scale,
+                line_height: self.line_height(font, scale),
+            }
+        }
+    }
+
+    #[test]
+    fn chat_draw_tracks_live_opacity_fade_and_scene_margins() {
+        let bundle = Bundle::default();
+        let mut settings = SettingsMenuDialog::new(&bundle);
+        settings.settings.put("chatopacity", SettingValue::Int(40));
+        settings.loaded();
+        let stone = Content::new(Blocks::STONE, ContentType::Block).reference();
+        let mut ui = Ui::new(bundle, String::new(), stone, settings);
+        ui.safe_insets = [10, 30, 5, 7];
+        ui.resize(1200.0, 800.0, 1.5);
+        ui.chat.sync(true, true, false);
+        ui.chat.add_message("[red]message".into());
+        ui.chat.update(270.0);
+        let mut list = DrawList::new();
+        ui.draw_chat(&mut list, &Font);
+        assert_eq!(list.commands[0].color.a, 0.1);
+        assert_eq!(list.commands[1].color.a, 0.2);
+        assert!(matches!(
+            &list.commands[1].primitive,
+            Primitive::TextWrapped {
+                position: [9.0, 126.0],
+                width: 800.0,
+                ..
+            }
+        ));
+
+        ui.menu.platform.mobile = true;
+        ui.resize(1200.0, 800.0, 1.0);
+        ui.chat.show();
+        ui.chat.input(UiInput::Text("[red]draft".into()));
+        ui.settings.change("chatopacity", SettingValue::Int(0));
+        list.commands.clear();
+        ui.draw_chat(&mut list, &Font);
+        assert_eq!(list.commands[0].color.a, 0.5);
+        assert!(matches!(
+            &list.commands[0].primitive,
+            Primitive::Quad([[4.0, 116.0], _, [913.0, 143.0], _])
+        ));
+        assert!(list.commands.iter().any(|command| command.color == WHITE &&
+            matches!(&command.primitive, Primitive::Text { text, markup: false, .. } if text == "[red]draft")));
+        let messages = &list.commands[list.commands.len() - 2..];
+        assert_eq!((messages[0].color.a, messages[1].color.a), (0.0, 0.0));
+        assert!(matches!(
+            &messages[1].primitive,
+            Primitive::TextWrapped {
+                position: [6.0, 185.0],
+                width: 700.0,
+                ..
+            }
+        ));
+
+        ui.settings.settings.remove("chatopacity");
+        list.commands.clear();
+        ui.draw_chat(&mut list, &Font);
+        let reset = &list.commands[list.commands.len() - 2..];
+        assert_eq!((reset[0].color.a, reset[1].color.a), (0.5, 1.0));
+    }
 
     #[test]
     fn chat_bindings_use_taps_for_history_mode_and_send() {
