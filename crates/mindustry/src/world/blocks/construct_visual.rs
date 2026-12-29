@@ -8,6 +8,47 @@ use crate::{
     world::TileRef,
 };
 
+pub(crate) fn repaired(
+    world: &mut World,
+    tile: &TileRef,
+    block: &ContentRef,
+    team: TeamId,
+    combat: &mut CombatWorld,
+    frame: &mut UnitFrameContext<'_, '_>,
+) {
+    if !frame.fog.is_visible_tile(
+        Some(team),
+        tile.x(),
+        tile.y(),
+        &frame.state.rules,
+        frame.state.is_campaign(),
+    ) {
+        return;
+    }
+    let original = world.resolve_tile(tile);
+    let current = world.resolve_block(&original.block);
+    let (x, y) = (original.drawx(current), original.drawy(current));
+    let target = world.resolve_block(block);
+    frame.emit_position_effect(world, &target.place_effect, x, y, target.size as f32, Color::WHITE);
+    let building = &world.buildings[&original.build_id().unwrap()];
+    frame.emit_position_effect(
+        world, "rotateBlock", building.x, building.y, current.size as f32, Color::WHITE,
+    );
+    if !frame.services.headless && world.construction.sounds.should_play(Time::millis()) {
+        let pitch = world
+            .construction
+            .sounds
+            .calculate_pitch(Time::millis(), true, &mut world.rng);
+        combat.events.push(CombatEvent::Sound {
+            name: "blockRepair".into(),
+            x,
+            y,
+            pitch,
+            volume: 1.0,
+        });
+    }
+}
+
 /// Runs at the original finish callback, before the build-end event/removal.
 /// The sound uses the native application's existing canonical audio consumer.
 pub fn finish(

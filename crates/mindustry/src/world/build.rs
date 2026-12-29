@@ -1,13 +1,13 @@
 // Source: core/src/mindustry/world/Build.java
 use crate::{
     ContentId, EntityId, TeamId,
-    arc::math::geom::Rect,
+    arc::{graphics::Color, math::geom::Rect},
     core::World,
     core::runtime_context::UnitFrameContext,
     ctype::ContentRef,
-    entities::{CombatWorld, UnitCombatAccess, UnitRef, UnitWorld},
+    entities::{CombatWorld, UnitCombatAccess, UnitRef, UnitWorld, combat_world::CombatEvent},
     game::{GameState, Teams, fog_control::FogControl, team::DERELICT},
-    world::{Block, TILE_SIZE, edges, meta::VisibilityContext},
+    world::{Block, TILE_SIZE, blocks::construction_lifecycle, edges, meta::VisibilityContext},
 };
 
 pub struct BuildContext<'a> {
@@ -499,6 +499,12 @@ impl Build {
             )?;
             return Ok(None);
         }
+        if let Some(reference) = &old {
+            construction_lifecycle::on_deconstructed(
+                world, combat, access, frame, reference, detached.as_deref_mut(),
+            )?;
+            world.buildings.get_mut(&reference.id()).unwrap().dead = true;
+        }
         let previous_build = old.into_iter().collect();
         let id = ConstructRuntime::begin_deconstruct(
             world,
@@ -514,6 +520,10 @@ impl Build {
             frame,
             detached.as_deref_mut(),
         )?;
+        let receiver = world.buildings[&id].object_ref();
+        construction_lifecycle::update_last_access(
+            world, access, frame, &receiver, unit, detached.as_deref_mut(),
+        );
         let event_tile = world.buildings[&id].tile_ref().clone();
         frame.fire_combat_event(
             world,
@@ -546,7 +556,7 @@ impl Build {
         frame: &mut UnitFrameContext<'_, '_>,
         mut detached: Option<&mut crate::entities::Unit>,
     ) -> std::io::Result<Option<EntityId>> {
-        use super::blocks::construct_block::{ConstructEvent, ConstructRuntime};
+        use super::blocks::construct_block::ConstructRuntime;
         let valid = {
             let visibility = crate::core::logic::frame_build_visibility(world, frame);
             let environment =
@@ -567,23 +577,54 @@ impl Build {
             return Ok(None);
         }
         let original_tile = world.raw_tile(x, y).object_ref();
-        let position = original_tile.pos();
         let builder = unit.map(UnitRef::id);
         if let Some(existing) = world.build(x, y) {
             let id = existing.id;
+            let receiver = existing.object_ref();
             if existing.team == team
                 && existing.block == result
                 && world.resolve_block(&result).quick_rotate
             {
                 let previous_rotation = existing.rotation;
+                construction_lifecycle::update_last_access(
+                    world, access, frame, &receiver, unit, detached.as_deref_mut(),
+                );
                 let building = world.buildings.get_mut(&id).unwrap();
                 building.rotation = rotation.rem_euclid(4);
-                world.rebuild_proximity(access, frame);
-                world.construction.events.push(ConstructEvent::Rotated {
-                    building: id,
-                    builder,
-                    previous_rotation,
-                });
+                world.update_building_proximity_ref(&receiver, combat, access, frame)?;
+                let building = world.buildings.get_mut(&id).unwrap();
+                building.no_sleep();
+                let (bx, by) = (building.x, building.y);
+                frame.emit_position_effect(
+                    world,
+                    "rotateBlock",
+                    bx,
+                    by,
+                    world.resolve_block(&result).size as f32,
+                    Color::WHITE,
+                );
+                frame.fire_combat_event(
+                    world,
+                    access,
+                    combat,
+                    &mut crate::game::event_type::BuildRotateEvent {
+                        build: id,
+                        unit: builder,
+                        previous: previous_rotation,
+                    },
+                    detached.as_deref_mut(),
+                    None,
+                    None,
+                )?;
+                if !frame.services.headless {
+                    combat.events.push(CombatEvent::Sound {
+                        name: "blockRotate".into(),
+                        x: bx,
+                        y: by,
+                        pitch: 1.0 + world.rng.range(0.1),
+                        volume: 1.0,
+                    });
+                }
                 return Ok(Some(id));
             }
             if existing.team == DERELICT
@@ -592,20 +633,17 @@ impl Build {
                 && world.resolve_block(&result).allow_derelict_repair
                 && frame.state.rules.derelict_repair
             {
-                let building = world.buildings.get_mut(&id).unwrap();
-                building.rotation = rotation;
-                building.team = team;
-                building.enabled = true;
-                if let Some(power) = &mut building.power {
-                    power.links.clear();
-                }
-                world.tile_changes = world.tile_changes.wrapping_add(1);
-                world.rebuild_proximity(access, frame);
-                world.construction.events.push(ConstructEvent::Repaired {
-                    building: id,
-                    builder,
-                });
+                world.buildings.get_mut(&id).unwrap().rotation = rotation.rem_euclid(4);
+                construction_lifecycle::repair(
+                    world, combat, access, frame, &receiver, team, detached.as_deref_mut(),
+                )?;
                 let repaired = world.tile_build_ref(&original_tile).unwrap();
+                construction_lifecycle::update_last_access(
+                    world, access, frame, &repaired, unit, detached.as_deref_mut(),
+                );
+                super::blocks::construct_visual::repaired(
+                    world, &original_tile, &result, team, combat, frame,
+                );
                 let repaired_config =
                     crate::world::building_configuration::configuration_for_reference_detached(
                         world,
@@ -640,22 +678,26 @@ impl Build {
                 if tile.block != world.block_ref(crate::content::Blocks::AIR)
                     && world.resolve_block(&tile.block).always_replace
                 {
-                    let event = ConstructEvent::PropRemoved {
-                        tile: tile.pos(),
-                        block: tile.block.clone(),
-                    };
+                    let prop = world.resolve_block(&tile.block);
+                    frame.emit_position_effect(
+                        world,
+                        &prop.break_effect,
+                        tile.drawx(prop),
+                        tile.drawy(prop),
+                        prop.size as f32,
+                        prop.map_color,
+                    );
                     world.set_block_with_detached(
                         x + offset + dx,
                         y + offset + dy,
                         world.block_ref(crate::content::Blocks::AIR),
-                        team,
+                        DERELICT,
                         0,
                         combat,
                         access,
                         frame,
                         detached.as_deref_mut(),
                     )?;
-                    world.construction.events.push(event);
                 }
             }
         }
@@ -715,6 +757,10 @@ impl Build {
             frame,
             detached.as_deref_mut(),
         )?;
+        let receiver = world.buildings[&id].object_ref();
+        construction_lifecycle::update_last_access(
+            world, access, frame, &receiver, unit, detached.as_deref_mut(),
+        );
         let event_tile = world.buildings[&id].tile_ref().clone();
         frame.fire_combat_event(
             world,

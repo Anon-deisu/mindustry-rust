@@ -1,4 +1,6 @@
 // Source: core/src/mindustry/entities/comp/BuildingComp.java
+// Source: core/src/mindustry/entities/comp/UnitComp.java
+// Source: core/src/mindustry/world/Build.java
 // Source: core/src/mindustry/world/blocks/distribution/ItemBridge.java
 // Source: core/src/mindustry/world/blocks/storage/CoreBlock.java
 // Source: core/src/mindustry/world/blocks/sandbox/LiquidVoid.java
@@ -20,6 +22,109 @@ use crate::{
     },
 };
 use std::{cell::RefMut, io};
+
+pub(crate) fn update_last_access(
+    world: &mut World,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &UnitFrameContext<'_, '_>,
+    receiver: &BuildingRef,
+    builder: Option<&UnitRef>,
+    detached: Option<&mut Unit>,
+) {
+    use crate::entities::units::UnitControllerKind;
+    let Some(builder) = builder else { return };
+    let name = match &access.resolve_ref(world, builder, detached.as_deref()).controller {
+        UnitControllerKind::Player(player) => Some(frame.players.player(*player).colored_name()),
+        UnitControllerKind::Logic(Some(controller)) => {
+            resolve_building(world, access, controller, detached.as_deref(), None)
+                .last_accessed
+                .clone()
+        }
+        _ => None,
+    };
+    if let Some(name) = name {
+        resolve_building_mut(world, access, receiver, detached, None).last_accessed = Some(name);
+    }
+}
+
+pub(crate) fn on_deconstructed(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    receiver: &BuildingRef,
+    mut detached: Option<&mut Unit>,
+) -> io::Result<()> {
+    use crate::entities::{PuddleContext, Puddles};
+    let building = resolve_building(world, access, receiver, detached.as_deref(), None);
+    let Some(module) = &building.liquids else {
+        return Ok(());
+    };
+    let (liquid, amount) = (module.current(), module.current_amount());
+    let block = world.resolve_block(&building.block);
+    if amount <= 0.0 || (world.liquids[liquid as usize].incinerable && !block.deconstruct_drop_all_liquid) {
+        return Ok(());
+    }
+    let (x, y) = (building.tile_x(), building.tile_y());
+    let (size, offset) = (block.size, block.size_offset);
+    let per_cell = amount / (size * size) as f32 * 2.0;
+    let context = PuddleContext::from_state(
+        frame.state,
+        combat.environment.delta,
+        frame.services.net.client(),
+        frame.services.headless,
+    );
+    for dx in 0..size {
+        for dy in 0..size {
+            if let Some(tile) = world.tile(x + dx + offset, y + dy + offset) {
+                let pos = tile.pos();
+                Puddles::deposit(
+                    world, combat, access, frame, pos, pos, liquid, per_cell, true, false,
+                    context, detached.as_deref_mut(),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn repair(
+    world: &mut World,
+    combat: &mut CombatWorld,
+    access: &mut UnitCombatAccess<'_>,
+    frame: &mut UnitFrameContext<'_, '_>,
+    receiver: &BuildingRef,
+    team: crate::TeamId,
+    mut detached: Option<&mut Unit>,
+) -> io::Result<()> {
+    use super::defense::block_unit_world::{change_team, check_allow_update};
+    change_team(
+        world, combat, access.world, frame, receiver, team, true, detached.as_deref_mut(), None,
+    )?;
+    let building = resolve_building_mut(world, access, receiver, detached.as_deref_mut(), None);
+    building.enabled = true;
+    if let Some(power) = &mut building.power {
+        power.links.clear();
+        // powerGraphRemoved splits the connected branches, but the repaired
+        // building itself remains present and retains its original graph.
+        let id = power.graph;
+        let mut graph = world.logistics.graphs.remove(&id).unwrap();
+        for branch in graph.remove(world, receiver, combat.environment.delta) {
+            world.logistics.graphs.insert(branch.id(), branch);
+        }
+        world.logistics.graphs.insert(id, graph);
+    }
+    check_allow_update(world, access, frame, receiver, detached.as_deref_mut(), None);
+    world.update_building_proximity_ref(receiver, combat, access, frame)?;
+    placed(world, combat, access, frame, receiver, detached.as_deref_mut())?;
+    let building = resolve_building(world, access, receiver, detached.as_deref(), None);
+    let block = world.resolve_block(&building.block);
+    if block.flags.contains(&crate::world::meta::BlockFlag::HasFogRadius) {
+        frame.force_fog_update(building, world.fog_radius(building.id));
+    }
+    world.tile_changes = world.tile_changes.wrapping_add(1);
+    Ok(())
+}
 
 fn bridge_definition_mut<'a>(world: &'a World, block: &ContentRef) -> RefMut<'a, ItemBridge> {
     RefMut::map(

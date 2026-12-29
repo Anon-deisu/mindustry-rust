@@ -440,27 +440,11 @@ impl ConstructState {
     }
 }
 
-pub enum ConstructEvent {
-    Rotated {
-        building: EntityId,
-        builder: Option<EntityId>,
-        previous_rotation: i32,
-    },
-    Repaired {
-        building: EntityId,
-        builder: Option<EntityId>,
-    },
-    PropRemoved {
-        tile: TilePosition,
-        block: ContentRef,
-    },
-}
 #[derive(Default)]
 pub struct ConstructRuntime {
     /// ConstructBlock.consBlocks stores original definitions, not loader ordinals.
     pub blocks: [Option<ContentRef>; 16],
     pub states: BTreeMap<EntityId, ConstructState>,
-    pub events: Vec<ConstructEvent>,
     pub sounds: ConstructSounds,
 }
 impl ConstructRuntime {
@@ -1120,42 +1104,15 @@ impl ConstructRuntime {
                     detached.as_deref_mut(),
                 )?;
             }
-            if let Some(builder) = &builder {
-                use crate::entities::units::unit_controller::UnitControllerKind;
-                let controller = &access
-                    .world
-                    .resolve_ref(world, builder, detached.as_deref())
-                    .controller;
-                let name = match controller {
-                    UnitControllerKind::Player(player) => {
-                        Some(frame.players.player(*player).colored_name())
-                    }
-                    UnitControllerKind::Logic(Some(controller)) => world
-                        .resolve_building_ref_with_detached(
-                            access.world,
-                            controller,
-                            &[],
-                            detached.as_deref().as_slice(),
-                            &[],
-                        )
-                        .last_accessed
-                        .clone(),
-                    _ => None,
-                };
-                if let Some(name) = name {
-                    let receiver = world.tile_build_ref(tile).unwrap();
-                    world
-                        .resolve_building_ref_mut_with_detached(
-                            access.world,
-                            &receiver,
-                            None,
-                            detached.as_deref_mut(),
-                            None,
-                        )
-                        .last_accessed = Some(name);
-                }
-            }
             let receiver = world.tile_build_ref(tile).unwrap();
+            super::construction_lifecycle::update_last_access(
+                world,
+                access,
+                frame,
+                &receiver,
+                builder.as_ref(),
+                detached.as_deref_mut(),
+            );
             let mut indexer = std::mem::take(&mut world.block_indexer);
             indexer.notify_health_changed(super::defense::block_unit_world::resolve_building(
                 world,
