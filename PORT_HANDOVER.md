@@ -8,14 +8,14 @@
 
 | 状态 | 文件数 | 含义与下一步 |
 | :-- | --: | :-- |
-| 待定位 | **13 个** | 尚未找到对应实现，先查合并实现和调用处。 |
-| 未实现 | **13 个** | 已确认所列功能缺失，需要补齐。 |
-| 仅映射 | **329 个** | 已有代码位置，尚未对照行为。 |
-| 已核部分 | **254 个** | 已对照部分行为，继续查其余分支。 |
-| 已补待验 | **133 个** | 本机已修改，等待统一构建或合入。 |
-| 编译已过 | **107 个** | 所列改动通过工作区检查并推送，待运行验证。 |
-| 已验局部 | **12 个** | 所列场景已实际运行，其余场景仍待验。 |
-| 整体验收 | **0 个** | 该文件的全部行为及调用链均已验收。 |
+| 待定位 | **3 个** | 尚未找到对应实现，先查合并实现和调用处。 |
+| 未实现 | **4 个** | 已确认所列功能缺失，需要补齐。 |
+| 仅映射 | **21 个** | 已有代码位置，尚未对照行为。 |
+| 已核部分 | **351 个** | 已对照部分行为，继续查其余分支。 |
+| 已补待验 | **291 个** | 本机已修改，等待统一构建或合入。 |
+| 编译已过 | **177 个** | 所列改动通过工作区检查并推送，待运行验证。 |
+| 已验局部 | **9 个** | 所列场景已实际运行，其余场景仍待验。 |
+| 整体验收 | **5 个** | 按文件职责验收。纯常量、枚举逐项核对定义和使用处；复杂行为须运行验证。 |
 | 仅参考 | **10 个** | 上游测试源码，只作行为参考。 |
 | **合计** | **871 个** | 全部原版 Java 源文件 |
 
@@ -26,33 +26,33 @@
 | 目录 | 共计 | 状态与文件数 |
 | :-- | --: | :-- |
 | [core/root](#core-root) | **2 个** | 已补待验 2 个 |
-| [core/ai](#core-ai) | **30 个** | 已核部分 20 个 · 已补待验 1 个 · 编译已过 9 个 |
-| [core/async](#core-async) | **4 个** | 仅映射 1 个 · 已核部分 3 个 |
-| [core/audio](#core-audio) | **5 个** | 仅映射 5 个 |
-| [core/content](#core-content) | **15 个** | 仅映射 1 个 · 已核部分 13 个 · 已补待验 1 个 |
-| [core/core](#core-core) | **13 个** | 仅映射 3 个 · 已补待验 7 个 · 编译已过 2 个<br>已验局部 1 个 |
-| [core/ctype](#core-ctype) | **4 个** | 已核部分 4 个 |
-| [core/editor](#core-editor) | **28 个** | 仅映射 16 个 · 已核部分 1 个 · 已补待验 5 个<br>编译已过 3 个 · 已验局部 3 个 |
-| [core/entities](#core-entities) | **139 个** | 待定位 2 个 · 仅映射 56 个 · 已核部分 41 个<br>已补待验 16 个 · 编译已过 24 个 |
-| [core/game](#core-game) | **21 个** | 仅映射 9 个 · 已核部分 1 个 · 已补待验 5 个<br>编译已过 6 个 |
-| [core/graphics](#core-graphics) | **40 个** | 待定位 1 个 · 仅映射 29 个 · 已核部分 3 个<br>已补待验 6 个 · 编译已过 1 个 |
-| [core/input](#core-input) | **6 个** | 仅映射 2 个 · 已核部分 1 个 · 已补待验 3 个 |
-| [core/io](#core-io) | **28 个** | 仅映射 2 个 · 已核部分 11 个 · 已补待验 8 个<br>编译已过 7 个 |
-| [core/logic](#core-logic) | **36 个** | 仅映射 21 个 · 已核部分 4 个 · 已补待验 5 个<br>编译已过 6 个 |
-| [core/maps](#core-maps) | **34 个** | 仅映射 9 个 · 已核部分 17 个 · 已补待验 4 个<br>编译已过 4 个 |
-| [core/mod](#core-mod) | **24 个** | 未实现 4 个 · 仅映射 8 个 · 已核部分 4 个<br>已补待验 4 个 · 编译已过 4 个 |
-| [core/net](#core-net) | **15 个** | 未实现 2 个 · 仅映射 1 个 · 已核部分 8 个<br>已补待验 1 个 · 编译已过 3 个 |
-| [core/service](#core-service) | **3 个** | 仅映射 3 个 |
-| [core/type](#core-type) | **34 个** | 已核部分 23 个 · 已补待验 6 个 · 编译已过 5 个 |
-| [core/ui](#core-ui) | **84 个** | 未实现 1 个 · 仅映射 53 个 · 已核部分 3 个<br>已补待验 15 个 · 编译已过 8 个 · 已验局部 4 个 |
-| [core/world](#core-world) | **258 个** | 仅映射 95 个 · 已核部分 95 个 · 已补待验 43 个<br>编译已过 23 个 · 已验局部 2 个 |
-| [android](#android) | **2 个** | 仅映射 2 个 |
-| [desktop](#desktop) | **7 个** | 未实现 6 个 · 仅映射 1 个 |
-| [ios](#ios) | **1 个** | 仅映射 1 个 |
-| [server](#server) | **2 个** | 已验局部 2 个 |
-| [annotations](#annotations) | **18 个** | 待定位 7 个 · 仅映射 6 个 · 已核部分 2 个<br>已补待验 1 个 · 编译已过 2 个 |
+| [core/ai](#core-ai) | **30 个** | 已核部分 18 个 · 已补待验 6 个 · 编译已过 6 个 |
+| [core/async](#core-async) | **4 个** | 已核部分 1 个 · 已补待验 3 个 |
+| [core/audio](#core-audio) | **5 个** | 已核部分 4 个 · 已补待验 1 个 |
+| [core/content](#core-content) | **15 个** | 已核部分 4 个 · 已补待验 11 个 |
+| [core/core](#core-core) | **13 个** | 已核部分 2 个 · 已补待验 9 个 · 编译已过 2 个 |
+| [core/ctype](#core-ctype) | **4 个** | 已核部分 2 个 · 已补待验 2 个 |
+| [core/editor](#core-editor) | **28 个** | 仅映射 11 个 · 已核部分 4 个 · 已补待验 3 个<br>编译已过 7 个 · 已验局部 3 个 |
+| [core/entities](#core-entities) | **139 个** | 已核部分 66 个 · 已补待验 40 个 · 编译已过 33 个 |
+| [core/game](#core-game) | **21 个** | 已核部分 5 个 · 已补待验 7 个 · 编译已过 9 个 |
+| [core/graphics](#core-graphics) | **40 个** | 仅映射 1 个 · 已核部分 15 个 · 已补待验 22 个<br>编译已过 1 个 · 整体验收 1 个 |
+| [core/input](#core-input) | **6 个** | 已核部分 1 个 · 已补待验 4 个 · 整体验收 1 个 |
+| [core/io](#core-io) | **28 个** | 已核部分 12 个 · 已补待验 3 个 · 编译已过 13 个 |
+| [core/logic](#core-logic) | **36 个** | 已核部分 23 个 · 已补待验 9 个 · 编译已过 4 个 |
+| [core/maps](#core-maps) | **34 个** | 已核部分 19 个 · 已补待验 6 个 · 编译已过 9 个 |
+| [core/mod](#core-mod) | **24 个** | 未实现 2 个 · 已核部分 8 个 · 已补待验 11 个<br>编译已过 3 个 |
+| [core/net](#core-net) | **15 个** | 未实现 1 个 · 已核部分 4 个 · 已补待验 6 个<br>编译已过 3 个 · 已验局部 1 个 |
+| [core/service](#core-service) | **3 个** | 已核部分 2 个 · 已补待验 1 个 |
+| [core/type](#core-type) | **34 个** | 已核部分 17 个 · 已补待验 9 个 · 编译已过 6 个<br>整体验收 2 个 |
+| [core/ui](#core-ui) | **84 个** | 仅映射 7 个 · 已核部分 18 个 · 已补待验 37 个<br>编译已过 19 个 · 已验局部 3 个 |
+| [core/world](#core-world) | **258 个** | 已核部分 108 个 · 已补待验 91 个 · 编译已过 57 个<br>已验局部 1 个 · 整体验收 1 个 |
+| [android](#android) | **2 个** | 已核部分 2 个 |
+| [desktop](#desktop) | **7 个** | 未实现 1 个 · 已补待验 3 个 · 编译已过 3 个 |
+| [ios](#ios) | **1 个** | 已核部分 1 个 |
+| [server](#server) | **2 个** | 已补待验 1 个 · 已验局部 1 个 |
+| [annotations](#annotations) | **18 个** | 已核部分 13 个 · 已补待验 3 个 · 编译已过 2 个 |
 | [tests](#tests) | **10 个** | 仅参考 10 个 |
-| [tools](#tools) | **8 个** | 待定位 3 个 · 仅映射 5 个 |
+| [tools](#tools) | **8 个** | 待定位 3 个 · 仅映射 2 个 · 已核部分 2 个<br>已补待验 1 个 |
 
 ## 接力说明
 
@@ -62,7 +62,7 @@
 
 ## 已推送范围与下一步
 
-以下批次均经隔离源码 `cargo check --workspace --locked` 并推送到 `origin/main`。这项验收只覆盖代码接入和编译；实际联机互通、存档往返和交互画面需按场景另记结果。
+以下批次均已推送到 `origin/main`。01–12 经隔离源码 `cargo check --workspace --locked`，13b 已检查移动端宿主，13c 已构建桌面和专服。编译与运行分开记录，**全部移植验收前不进入性能优化阶段**。
 
 | 批次 | 已推送的范围 | 下一步验收 |
 | :-- | :-- | :-- |
@@ -77,6 +77,8 @@
 | 09 | 导弹及电磁弹、单位模板与能力、队伍补丁、地形面板、建筑感知、核心换队 | 核发射者切换、模组撤销、核心资源合并与拆分 |
 | 10 | 队伍边界、雾区取整、旧版实体、编队、地图脚本、核心升级、逻辑拆除、弹体绘制及履带 | 核旧存档、换队、脚本失败、核心库存、履带压伤与画面层次 |
 | 11 | 规则、滤镜、联机、战役结算、专服与脚本事件、编辑器、控制台、建造配置和战役提示 | 桌面及服务端已构建；运行范围见下表，续核对端操作与战役全流程 |
+| 12 | 地图与预览、存档物资、蓝图、绘制补丁、弹体引用、物流、电网、控制与逻辑编辑 | 核地图兼容、多格边界、导弹归属、模组撤销及组合输入 |
+| 13 | Arc 工具、环境图集、分片流、炮管翻转、热光、世界与脚本事件、实体同步、专服、战役、编辑器及渲染 | 核存档脚本、联机事件、载荷更新、编辑器资源和地图图层；仅实测下列场景 |
 
 本轮前已推送的天气同 ID 对象身份、队友建造预览、单位读档、失焦暂停与聊天等保留在对应行。旧版 `docs/PORT_STATUS.md` 属历史快照，不能据其统计当前进度。
 
@@ -91,6 +93,10 @@
 | 10+11 中文桌面 | 第 90 帧淡入后见背景、标志及 6 项主菜单；Maze 可见波次、小地图和 WASD 提示。快捷键与鼠标建 Duo：第 219 帧进度 0.3143，第 330 帧建成并扣 35 铜，取 30 后核心 135，再投 15 后玩家余 15、炮塔 30 发。 | `runtime-ui/batch11/zh-menu.png`、`maze-ready-*.png` |
 | 10+11 编辑器 | 从主菜单进入列表、新建命名，画布、图层工具栏及平移已见。该次 `editor-brush.png` 记录的是平移，不计画笔操作。 | `runtime-ui/batch11/editor-*.png` |
 | 10+11 桌面控制台 | Maze 中文界面，F8 打开，脚本可读 sharded、库存 200 和玩家；↑/↓ 切换历史并还原草稿，`17+25` 得 42，滚轮移动一条，`clear` 清空，F8 隐藏未提交内容。 | `console-20261229/` |
+| 10+11 Rust 桌面 → 原版专服 | 原版 160.8 开启 `allowCustomClients=true`，Rust 以 custom 连入 Maze 沙盒。两端坐标 x 从 888 到 1054.7014，聊天回显；第 590 帧 (136,84) 的传送带同为 45 HP、队伍 1。第 650 帧客户端同步到第 2 波和 1 个移动敌人。右键拆除后第 816 帧两端均为空，正常断开，双方退出码 0。 | `runtime-server/net11d/` |
+| 10+11 内置地图编辑 | 从中文目录进入 Triad，详情、石墙和阴影、矿脉、核心、浅水及深水可见；滚轮缩放和中键平移生效。未验建筑旋转。 | `runtime-ui/batch11/terrain-*.png` |
+| 13c 原生桌面截图 | Maze 第 210 帧按 F12；1350×1050 窗口保存 2048×2048 不透明全图，无 HUD、朝向正常，随后镜头和 HUD 恢复，退出码 0。极长路径提示按原版居中溢出。未包含后续阴影与着色器调整。 | `runtime-render/batch13/` |
+| 13c Rust 专服 | Maze 沙盒执行 `runwave`，脚本 `WaveEvent` 打印 WAVE，波次 1→2，1 单位、1 敌人；已写 `remote_belt.msav`。`Vars.world.tile(31,64).block()` 报 TypeError。另一次联机尝试因局域网列表变化未连到目标专服，联机结果作废。 | `runtime-server/net13c/server/` |
 
 ## 逐文件记录
 
@@ -100,8 +106,8 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `ClientLauncher.java` | 已补待验 | `@desktop/main.rs`<br>`@desktop/startup_launcher.rs` | 11 已编译初始化；另补加载日志、GL 信息、控制台及 last_log.txt |
-| `Vars.java` | 已补待验 | `@desktop/main.rs`<br>`@desktop/native_console.rs` | 11 已编译初始化；另补加载日志、GL 信息、控制台及 last_log.txt |
+| `ClientLauncher.java` | 已补待验 | `@desktop/main.rs`<br>`@desktop/startup_launcher.rs` | 11 已编译初始化；另补加载日志、GL 信息、控制台和音频按需载入 |
+| `Vars.java` | 已补待验 | `@desktop/main.rs`<br>`@desktop/native_console.rs` | 11 已编译初始化；另接加载日志、GL 信息、控制台及聊天 150 上限 |
 
 ### core-ai
 
@@ -112,16 +118,16 @@
 | `Astar.java` | 已核部分 | `ai/astar.rs` | 寻路队列和路径回溯 |
 | `BaseBuilderAI.java` | 编译已过 | `ai/base_builder_ai.rs`<br>`ai/team_runtime.rs` | 04：随机序列与核心类型判定 |
 | `BaseRegistry.java` | 已核部分 | `ai/base_registry.rs` | 资源分组与排序 |
-| `BlockIndexer.java` | 编译已过 | `ai/block_indexer.rs` | 07：子弹索敌接入空队伍及脱表建筑查询 |
-| `ControlPathfinder.java` | 已补待验 | `ai/control_pathfinder.rs` | 两级寻路、流场、射线及费用；补簇失效、周期清理与目标更新，线程及调试绘制待核 |
+| `BlockIndexer.java` | 已补待验 | `ai/block_indexer.rs` | 07 已编译脱表建筑查询；另补地面与墙矿统一查询 |
+| `ControlPathfinder.java` | 编译已过 | `ai/control_pathfinder.rs` | 13：簇失效、射线、周期清理和目标更新；独立线程和调试绘制待核 |
 | `ItemUnitStance.java` | 已核部分 | `ai/item_unit_stance.rs` | 8 个姿态、物品姿态与互斥注册 |
 | `PathfindQueue.java` | 已核部分 | `ai/pathfind_queue.rs` | 寻路队列和路径回溯 |
-| `Pathfinder.java` | 编译已过 | `ai/pathfinder.rs`<br>`ai/world_adapter.rs` | 11：流场预载、门与在建实体；后台队列及 PositionTarget 待核 |
-| `RtsAI.java` | 编译已过 | `ai/rts_ai.rs` | 04：随机序列、海军判定、战力及非头段不派令 |
-| `UnitCommand.java` | 已核部分 | `ai/unit_command.rs` | 10 个内置指令及注册顺序 |
-| `UnitGroup.java` | 编译已过 | `ai/unit_group.rs` | 10：编队中心直接除人数；另核四叉树插入及碰撞，续核释放 |
-| `UnitStance.java` | 已核部分 | `ai/unit_stance.rs` | 8 个姿态、物品姿态与互斥注册 |
-| `WaveSpawner.java` | 编译已过 | `ai/unit_wave_spawn_host.rs`<br>`ai/wave_spawner.rs` | 01：出生冲击统一范围伤害、死亡事件与建筑结算 |
+| `Pathfinder.java` | 编译已过 | `ai/pathfinder.rs`<br>`ai/world_adapter.rs` | 13：首次实际取目标、未注册场不移动，波次载入强制注册 |
+| `RtsAI.java` | 已补待验 | `ai/rts_ai.rs`<br>`entities/world_labels.rs` | 04 已编译战力判定及派令；另补真实建筑权重与调试标签 |
+| `UnitCommand.java` | 已补待验 | `ai/unit_command.rs` | 10 指令和 8 姿态顺序已核；补 Small 图标测量和脚本静态访问 |
+| `UnitGroup.java` | 编译已过 | `ai/unit_group.rs` | 13：命令持有及释放编队，客户端共享编队及射线顺序 |
+| `UnitStance.java` | 已补待验 | `ai/unit_stance.rs` | 10 指令和 8 姿态顺序已核；补 Small 图标测量和脚本静态访问 |
+| `WaveSpawner.java` | 已补待验 | `ai/unit_wave_spawn_host.rs`<br>`ai/wave_spawner.rs` | 01 已编译出生冲击；另改逐点动态读取覆盖层、队伍核心、指令坐标和地形 |
 
 #### `core/src/mindustry/ai/types/`
 
@@ -129,9 +135,9 @@
 | :-- | :-- | :-- | :-- |
 | `AssemblerAI.java` | 已核部分 | `ai/types/assembler_ai.rs` | 目标筛选、计时、移动及相应资源或回调 |
 | `BoostAI.java` | 已核部分 | `ai/types/boost_ai.rs` | 目标筛选、计时、移动及相应资源或回调 |
-| `BuilderAI.java` | 已核部分 | `ai/types/builder_ai.rs` | nearEnemy 以敌塔范围扫描判定；原版查炮塔树 |
+| `BuilderAI.java` | 已核部分 | `ai/types/builder_ai.rs` | 建造队列、计划、充能及转移，nearEnemy 范围扫描与原版炮塔树有别 |
 | `CargoAI.java` | 已核部分 | `ai/types/cargo_ai.rs` | 目标筛选、计时、移动及相应资源或回调 |
-| `CommandAI.java` | 编译已过 | `ai/types/command_ai.rs`<br>`ai/types/command_runtime.rs` | 09：发射者与命令控制单位保持真实引用 |
+| `CommandAI.java` | 已补待验 | `ai/types/command_ai.rs`<br>`ai/types/command_runtime.rs` | 命令持有编队及成员顺序；另改高位姿态读取 |
 | `DefenderAI.java` Δ | 已核部分 | `ai/types/defender_ai.rs` | 跟随目标筛选、间距及无目标处理 |
 | `FlyingAI.java` | 已核部分 | `ai/types/flying_ai.rs` | 目标筛选、计时、移动及相应资源或回调 |
 | `FlyingFollowAI.java` | 已核部分 | `ai/types/flying_follow_ai.rs` | 跟随目标筛选、间距及无目标处理 |
@@ -141,7 +147,7 @@
 | `MinerAI.java` | 已核部分 | `ai/types/miner_ai.rs` | 目标筛选、计时、移动及相应资源或回调 |
 | `MissileAI.java` | 编译已过 | `ai/types/missile_ai.rs` | 09：建筑碰撞同步击杀，保留导弹射手与控制单位 |
 | `NoAI.java` | 已核部分 | `ai/types/no_ai.rs` | 目标筛选、计时、移动及相应资源或回调 |
-| `PrebuildAI.java` | 已核部分 | `ai/types/prebuild_ai.rs` | 目标筛选、计时、移动及相应资源或回调 |
+| `PrebuildAI.java` | 已核部分 | `ai/types/prebuild_ai.rs` | 建造计划、目标筛选、计时、移动与充能 |
 | `RepairAI.java` | 已核部分 | `ai/types/repair_ai.rs` | 目标筛选、计时、移动及相应资源或回调 |
 | `SuicideAI.java` | 已核部分 | `ai/types/suicide_ai.rs` | 目标筛选、计时、移动及相应资源或回调 |
 
@@ -151,10 +157,10 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `AsyncCore.java` | 已核部分 | `asyncs/async_core.rs`<br>`asyncs/avoidance_process.rs` | 更新顺序、分层碰撞及双缓冲；待核单帧实际前后关系 |
-| `AsyncProcess.java` | 仅映射 | `asyncs/async_process.rs` | 待核 `init`、`reset` |
-| `AvoidanceProcess.java` | 已核部分 | `asyncs/avoidance_process.rs` | 更新顺序、分层碰撞及双缓冲；待核单帧实际前后关系 |
-| `PhysicsProcess.java` | 已核部分 | `asyncs/physics_process.rs`<br>`asyncs/unit_physics.rs` | 更新顺序、分层碰撞及双缓冲；待核单帧实际前后关系 |
+| `AsyncCore.java` | 已补待验 | `asyncs/async_core.rs`<br>`asyncs/avoidance_process.rs` | 客户端和专服帧首、模块更新及帧尾，重置和世界载入；动态注册待接 |
+| `AsyncProcess.java` | 已核部分 | `asyncs/async_process.rs`<br>`asyncs/async_core.rs` | 5 个空默认回调、shouldProcess 默认 true；通用动态进程扩展待接 |
+| `AvoidanceProcess.java` | 已补待验 | `asyncs/avoidance_process.rs` | 活跃及 AI 过滤、双缓冲交换、载入时初始化世界尺寸及半径取整 |
+| `PhysicsProcess.java` | 已补待验 | `asyncs/physics_process.rs`<br>`asyncs/unit_physics.rs` | 四层物理、上帧位移及交换删除已核；另补等待计时与帧循环 |
 
 ### core-audio
 
@@ -162,11 +168,11 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `AmbientSource.java` | 仅映射 | `audio/ambient_source.rs` | 待核 `isValid`、`shouldAmbientSound` |
-| `MusicContainer.java` | 仅映射 | `audio/music_container.rs` | 待核 `get` |
-| `SoundControl.java` | 仅映射 | `audio/sound_control.rs`<br>`@desktop/effects.rs` | 待核 `update`、`run` |
-| `SoundLoop.java` | 仅映射 | `audio/sound_loop.rs` | 待核 `update`、`stop` |
-| `SoundPriority.java` | 仅映射 | `audio/sound_priority.rs` | 待核 `init`、`max` |
+| `AmbientSource.java` | 已核部分 | `audio/ambient_source.rs` | 位置、有效性和音量协议；续核各类建筑实际贡献 |
+| `MusicContainer.java` | 已核部分 | `audio/music_container.rs` | 空名、可空参数和未命中也保留的惰性缓存 |
+| `SoundControl.java` | 已补待验 | `audio/sound_control.rs`<br>`core/logic.rs` | 波次音效、延迟音乐、首领抽样及循环音效跳过空值 |
+| `SoundLoop.java` | 已核部分 | `audio/sound_loop.rs` | 位置、0.05 渐变、停止与重播 |
+| `SoundPriority.java` | 已核部分 | `audio/sound_priority.rs` | 分组、优先级、并发、停顿和衰减表 |
 
 ### core-content
 
@@ -174,21 +180,21 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Blocks.java` Δ | 已补待验 | `content/blocks.rs`<br>`content/block_defenses.rs` | 08 已编译装甲带速度；另补 Afflict 共用弹种、路由及来源逻辑配置 |
-| `Bullets.java` | 已核部分 | `content/bullets.rs` | 6 种内置弹和闪电碰撞 |
-| `ErekirTechTree.java` | 已核部分 | `content/erekir_tech_tree.rs`<br>`content/runtime_context.rs` | 152 节点及目标数量；另核弹种再平衡和 4 项倍率 |
-| `Fx.java` | 仅映射 | `content/fx.rs`<br>`@desktop/effect_assets.rs` | 待核定义、默认值和调用处 |
-| `Items.java` | 已核部分 | `content/items.rs` | 22 项顺序、数值、两星球列表与差集 |
+| `Blocks.java` Δ | 已补待验 | `content/blocks.rs`<br>`content/block_defenses.rs` | 418 项已核材料和消耗；另补 28 炮塔和 20 冷却剂、182 项定义延迟初始化及字段别名 |
+| `Bullets.java` | 已补待验 | `content/bullets.rs` | 6 个定义、闪电两次复制、按序初始化一次射程及脚本访问 |
+| `ErekirTechTree.java` | 已补待验 | `content/erekir_tech_tree.rs`<br>`content/runtime_context.rs` | 152 节点、116 显式目标已核；调整弹种再平衡早于模组 |
+| `Fx.java` | 已补待验 | `content/fx.rs`<br>`@desktop/render_lines.rs` | 267 项参数已核；补方波、闪电及第 46–64 项爆炸烟雾、射线和尖刺 |
+| `Items.java` | 已补待验 | `content/items.rs` | 22 项顺序和数值已核；新增脚本中的两星球列表及差集 |
 | `Liquids.java` | 已核部分 | `content/liquids.rs` | 11 项、共存和细胞液 |
 | `Loadouts.java` | 已核部分 | `content/loadouts.rs` | 4 张蓝图及读入 |
-| `Planets.java` | 已核部分 | `content/planets.rs`<br>`graphics/g3d/planet_mesh.rs` | 7 个星球、规则、网格与小行星参数 |
-| `SectorPresets.java` | 已核部分 | `content/sector_presets.rs` | 45 个预设的顺序、星球、编号和字段；续核资源接线 |
-| `SerpuloTechTree.java` | 已核部分 | `content/serpulo_tech_tree.rs` | 223 节点顺序、类型和目标数量 |
-| `StatusEffects.java` | 已核部分 | `content/status_effects.rs` | 23 项数值及延迟亲和、相反注册 |
+| `Planets.java` | 已补待验 | `content/planets.rs`<br>`graphics/g3d/planet_mesh.rs` | 7 个星球、规则、网格与小行星参数已核；新增脚本静态访问 |
+| `SectorPresets.java` | 已补待验 | `content/sector_presets.rs` | 45 个预设顺序和字段已核；新增脚本静态访问，续核资源接线 |
+| `SerpuloTechTree.java` | 已补待验 | `content/serpulo_tech_tree.rs` | 223 节点、191 显式目标和 Crawler 成本已核；调整早于模组初始化 |
+| `StatusEffects.java` | 已补待验 | `content/status_effects.rs` | 23 状态定义已核；将延迟的 7 个闭包与模组替换按真实顺序初始化 |
 | `TeamEntries.java` | 已核部分 | `content/registry.rs`<br>`ui/dialogs/database_context.rs` | 原版 load 无内置项，内容表初始为空，数据库使用该表 |
 | `TechTree.java` | 已核部分 | `content/tech_tree.rs`<br>`content/runtime_context.rs` | 节点、目标及进度保存 |
-| `UnitTypes.java` | 已核部分 | `content/unit_types.rs`<br>`content/unit_types_naval.rs` | 原版无 Segmentc 的 EntityDef，未给同步包追加 parentId |
-| `Weathers.java` | 已核部分 | `content/weathers.rs` | 6 项属性、风、声音与时长 |
+| `UnitTypes.java` | 已补待验 | `content/unit_types.rs`<br>`content/unit_types_naval.rs` | 62 个根定义、3 个导弹、控制器及主副弹顺序已核；新增脚本静态访问 |
+| `Weathers.java` | 已补待验 | `content/weathers.rs` | 6 项属性、风、声音及时长已核；新增脚本静态访问 |
 
 ### core-core
 
@@ -196,19 +202,19 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `ContentLoader.java` | 编译已过 | `core/content_loader.rs`<br>`content/registry.rs` | 11：模组内容载入、初始化和客户端加载事件分派 |
-| `Control.java` | 已补待验 | `@desktop/native_campaign.rs`<br>`@desktop/capture_save.rs` | 11 已编译战役解锁、重载、失守存档和缩放确认；续核全地图截图 |
-| `FileTree.java` | 仅映射 | `core/file_tree.rs` | 待核 `get`、`addFile` |
-| `GameState.java` | 已补待验 | `game/game_state.rs`<br>`core/logic.rs` | 10、11 已编译雾区、队伍及状态；首领栏改持有真实单位引用 |
-| `Logic.java` | 已验局部 | `core/logic.rs`<br>`core/simulation_events.rs` | 11：专服波次及轮换；战役存档、重建、死队清理与脚本分派已编译，续核脚本时序 |
-| `NetClient.java` | 已补待验 | `core/net_client.rs`<br>`@desktop/native_network.rs` | 01、11 已编译管理、聊天、连接及胜负；新增 8 种文本和二进制自定义包 |
-| `NetServer.java` Δ | 已补待验 | `core/net_server.rs`<br>`modding/script_host.rs` | 01、11 已编译管理、聊天、连接及胜负；新增 8 种文本和二进制自定义包 |
-| `PerfCounter.java` | 已补待验 | `ui/fragments/performance_fragment.rs`<br>`core/perf_counter.rs` | 原版 14 项计时与 9 项分时条，120 帧平均、100ms 刷新；独立进程面板另计 |
-| `Platform.java` | 仅映射 | `core/net_client.rs`<br>`@desktop/native_network.rs` | 待核 `write`、`loadJar` |
-| `Renderer.java` | 已补待验 | `@desktop/renderer.rs`<br>`@desktop/background_gpu.rs` | 地图和行星背景、世界泛光层、设置；待验过场、全图截图及回调 |
-| `UI.java` | 编译已过 | `ui/mod.rs`<br>`ui/notifications.rs` | 06、11：启动遮罩、异常消息、UTF-16 输入、链接及复制确认 |
-| `Version.java` | 仅映射 | `core/version.rs` | 待核 `init`、`isAtLeast` |
-| `World.java` | 已补待验 | `core/world.rs`<br>`core/sector_loader.rs` | 已核载入及施工实体，补碰撞前后顺序和寻路预载 |
+| `ContentLoader.java` | 已补待验 | `core/content_loader.rs`<br>`modding/script_host/content_loader.rs` | 11 已编译加载事件；另补两端加载、炮塔派生延后、效果 ID 和脚本查询 |
+| `Control.java` | 已补待验 | `@desktop/native_campaign.rs`<br>`@desktop/capture_save.rs` | 按局势自动开服，仅手动派发建服事件；补菜单、聊天、全图和弹窗输入优先级 |
+| `FileTree.java` | 已核部分 | `core/file_tree.rs`<br>`@desktop/audio_backend.rs` | 模组覆盖、路径转换、OGG 优先、音乐及音效按名称缓存 |
+| `GameState.java` | 编译已过 | `game/game_state.rs`<br>`core/logic.rs` | 10–12：队伍及模式、禁建边界和雾区，首领持有实际对象 |
+| `Logic.java` | 已补待验 | `core/logic.rs`<br>`core/simulation_events.rs` | 11 已验专服波次及轮换；补战役清场事件顺序、实时地块替换、暂停时间和旧图事件清理 |
+| `NetClient.java` | 已补待验 | `core/net_client.rs`<br>`@desktop/native_network.rs` | 11 已验 160.8 custom 联机；另补断线、隐藏快照、定制消息和真实玩家事件 |
+| `NetServer.java` Δ | 已补待验 | `core/net_server.rs`<br>`modding/script_host.rs` | 11 已编译；另补封禁、分队、定制包、连接事件和 Java 客户端命令注册 |
+| `PerfCounter.java` | 编译已过 | `ui/fragments/performance_fragment.rs`<br>`core/perf_counter.rs` | 13：14 项计时、9 条分时、120 帧均值和 100ms 刷新 |
+| `Platform.java` | 已补待验 | `@desktop/native_network/presence.rs`<br>`@desktop/desktop_launcher.rs` | 已核 GL 参数、文件选择和设备标识；新增 Discord 与 Steam 状态，未实连 |
+| `Renderer.java` | 已补待验 | `@desktop/renderer.rs`<br>`@desktop/background_gpu.rs`<br>`@desktop/map_screenshot.rs` | 13 实测 Maze F12 全图和镜头恢复；另补像素化前更新 Lod 及蓝图离屏矩阵 |
+| `UI.java` | 已补待验 | `ui/mod.rs`<br>`entities/world_labels.rs` | 06、11 已编译启动及消息；新增匿名世界标签和蓝图文字输入 |
+| `Version.java` | 已核部分 | `core/version.rs` | 默认值、Steam、构建子版本、自定义版和版本判定 |
+| `World.java` | 已补待验 | `core/world.rs`<br>`core/sector_loader.rs` | 碰撞及预载、取整边界、强制黑暗、战役几何供建造与雾区读取 |
 
 ### core-ctype
 
@@ -217,9 +223,9 @@
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
 | `Content.java` | 已核部分 | `ctype/content.rs`<br>`ctype/content_value.rs` | ID 比较、来源、错误状态 |
-| `ContentType.java` | 已核部分 | `ctype/content_type.rs` | 18 个序号、目录和映射 |
+| `ContentType.java` | 已补待验 | `ctype/content_type.rs` | 18 项序号和目录已核；新增脚本静态访问 |
 | `MappableContent.java` | 已核部分 | `ctype/mappable_content.rs` | 内容内部名 |
-| `UnlockableContent.java` | 已核部分 | `ctype/unlockable_content.rs`<br>`graphics/unit_icons.rs` | 图标候选、本地与主机解锁判定、数据库页 |
+| `UnlockableContent.java` | 已补待验 | `ctype/unlockable_content.rs`<br>`graphics/unit_icons.rs` | 已核图标和解锁；补数据库页等元字段及禁改字段诊断 |
 
 ### core-editor
 
@@ -227,24 +233,24 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `BannedContentDialog.java` | 仅映射 | `ui/dialogs/banned_content_dialog.rs` | 待核 `show`、`build` |
-| `DrawOperation.java` | 已补待验 | `editor/draw_operation.rs`<br>`editor/world_operation_target.rs` | 地板和覆盖层修改的事件错误向上返回 |
-| `EditorRenderer.java` | 已验局部 | `editor/editor_renderer.rs`<br>`editor/editor_sprite_cache.rs` | 11：新建石头画布及平移；分块、旋转和阴影细节待核 |
+| `BannedContentDialog.java` | 已核部分 | `ui/dialogs/banned_content_dialog.rs` | 查询、可建及隐藏条件、只批改过滤项、分类和分栏；待核输入和滚动 |
+| `DrawOperation.java` | 编译已过 | `editor/draw_operation.rs`<br>`editor/world_operation_target.rs` | 13：地板与覆盖层修改的事件错误向上返回 |
+| `EditorRenderer.java` | 已验局部 | `editor/editor_renderer.rs`<br>`editor/editor_sprite_cache.rs` | 11：Triad 石墙、阴影、浅深水和矿脉；续核层序及多格旋转 |
 | `EditorSpriteCache.java` | 编译已过 | `editor/editor_renderer.rs`<br>`editor/editor_sprite_cache.rs` | 11：地形复用、60 格分块、旋转和层序、线性阴影及隔帧刷新 |
-| `EditorTile.java` | 已补待验 | `editor/editor_tile.rs` | 地板与覆盖层事件中断后停止后续修改和发包 |
-| `EditorTool.java` | 已补待验 | `editor/editor_tool.rs` | 地板和覆盖层修改的事件错误向上返回 |
-| `MapEditor.java` | 已补待验 | `editor/map_editor.rs`<br>`editor/map_editor_renderer.rs` | 地板和覆盖层修改的事件错误向上返回 |
-| `MapEditorDialog.java` | 已验局部 | `ui/dialogs/map_editor_dialog.rs`<br>`editor/map_load_dialog.rs` | 11：桌面从主菜单进入列表、新建命名，画布和工具出现 |
-| `MapGenerateDialog.java` | 已补待验 | `ui/dialogs/map_generate_dialog.rs`<br>`maps/filters/filter.rs` | 11 已编译过滤器回调，编辑器选项及提交顺序待验 |
+| `EditorTile.java` | 已补待验 | `editor/editor_tile.rs` | 地板和覆盖层出错即停；新增编辑器加载时直接创建编辑地块 |
+| `EditorTool.java` | 编译已过 | `editor/editor_tool.rs` | 13：地板与覆盖层修改的事件错误向上返回 |
+| `MapEditor.java` | 已补待验 | `editor/map_editor.rs`<br>`@desktop/editor_maps.rs`<br>`io/save_runtime.rs` | 编辑改动错误返回，四处入口改经完整 SaveIO 读取资源、实体、标记和补丁 |
+| `MapEditorDialog.java` | 已补待验 | `ui/dialogs/map_editor_dialog.rs`<br>`editor/map_load_dialog.rs` | 11 已验列表和新建；13 已编译画笔、模式、导出；另补试玩返回及工坊 |
+| `MapGenerateDialog.java` | 编译已过 | `ui/dialogs/map_generate_dialog.rs`<br>`maps/filters/filter.rs` | 11、13：选项、镜线、滤镜回调、双缓冲预览及移动采样 |
 | `MapInfoDialog.java` | 仅映射 | `editor/map_info_dialog.rs`<br>`@desktop/map_info_editor.rs` | 待核 `setup` |
-| `MapLoadDialog.java` | 仅映射 | `editor/map_load_dialog.rs` | 待核 `rebuild` |
-| `MapLocalesDialog.java` | 仅映射 | `editor/map_locales_dialog.rs`<br>`editor/map_locales_model.rs` | 待核 `show`、`setup` |
+| `MapLoadDialog.java` | 已验局部 | `editor/map_load_dialog.rs` | 11：编辑器目录打开 Triad 并显示内置地图详情 |
+| `MapLocalesDialog.java` | 编译已过 | `editor/map_locales_dialog.rs`<br>`editor/map_locales_model.rs` | 13：语言过滤、JDK 显示名、复制导入、补词、图标、提示、滚动及输入法 |
 | `MapObjectivesCanvas.java` | 仅映射 | `editor/map_objectives_canvas.rs` | 待核 `draw`、`touchDown` |
 | `MapObjectivesDialog.java` | 编译已过 | `@desktop/map_objectives_editor.rs`<br>`editor/map_objectives_dialog.rs` | 02：首次打开脚本即接全局变量及特效库 |
 | `MapProcessorsDialog.java` | 仅映射 | `editor/map_processors_dialog.rs`<br>`editor/map_processors_context.rs` | 待核 `setup`、`rebuild` |
-| `MapResizeDialog.java` | 仅映射 | `editor/map_resize_dialog.rs`<br>`@desktop/editor_image_import.rs` | 待核 `get` |
-| `MapView.java` | 已验局部 | `editor/editor_gestures.rs`<br>`ui/dialogs/map_editor_dialog/map_view.rs` | 11：编辑器平移；图例滚动和双指缩放已编译，画笔待操作 |
-| `OperationStack.java` | 仅映射 | `editor/operation_stack.rs` | 待核 `clear`、`add` |
+| `MapResizeDialog.java` | 已核部分 | `editor/map_resize_dialog.rs`<br>`@desktop/map_resize_editor.rs` | 50–800、位移跨显示保留、无效输入沿用上次值、相同不调度；移动焦点待核 |
+| `MapView.java` | 已验局部 | `editor/editor_gestures.rs`<br>`ui/dialogs/map_editor_dialog/map_view.rs` | 11：Triad 详情、缩放及平移；画笔和建筑旋转待验 |
+| `OperationStack.java` | 已核部分 | `editor/operation_stack.rs` | 清空、撤销后截断、30 条上限和负索引撤销重做 |
 | `SectorGenerateDialog.java` | 仅映射 | `editor/sector_generate_dialog.rs`<br>`@desktop/sector_generate.rs` | 待核 `apply`、`setup` |
 | `WaveGraph.java` | 编译已过 | `editor/editor_gestures.rs`<br>`editor/wave_graph.rs` | 11：双指缩放、图例横向滚动、地图网格与笔刷预览 |
 | `WaveInfoDialog.java` | 仅映射 | `editor/wave_info_dialog.rs` | 待核 `setup`、`buildGroups` |
@@ -267,43 +273,43 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Damage.java` | 编译已过 | `entities/combat_world.rs`<br>`entities/damage.rs` | 01、07：出生冲击、穿透溅射、建筑先于状态、排除区死亡事件 |
-| `Effect.java` | 仅映射 | `entities/effect.rs`<br>`entities/decals.rs` | 待核 `init`、`create` |
-| `EntityCollisions.java` | 仅映射 | `entities/entity_collisions.rs` | 待核 `moveCheck`、`move` |
+| `Damage.java` | 已补待验 | `entities/combat_world.rs`<br>`entities/damage.rs` | 01、07 已编译出生冲击和溅射；另补激光、完全溅射取整、命中后读实际吸收属性 |
+| `Effect.java` | 已补待验 | `entities/effect.rs`<br>`entities/decals.rs` | 生命周期、注册、视口及父子顺序；另补地色和冲击尘土的视觉随机及 3.5 tick 延迟 |
+| `EntityCollisions.java` | 已补待验 | `entities/entity_collisions.rs` | 移动、逐段、腿和水碰撞已核；改按原浮点顺序计算上帧框和取整 |
 | `EntityGroup.java` | 编译已过 | `entities/player_world.rs`<br>`entities/entity_group.rs` | 11：重载迭代按当前槽取得玩家引用 |
 | `EntityIndexer.java` | 已核部分 | `entities/sync_group.rs` | 交换移除末项时按组内对象回写索引，未另建回调类 |
-| `Fires.java` | 已补待验 | `entities/fires.rs`<br>`core/logic.rs` | 保留原地块引用，火球联机创建，火焰和液池移除及创建事件 |
-| `GroupDefs.java` | 仅映射 | `entities/all_group.rs`<br>`entities/draw_group.rs` | 待核定义、默认值和调用处 |
+| `Fires.java` | 编译已过 | `entities/fires.rs`<br>`core/logic.rs` | 13：保留原地块引用、联机创建火球及火焰事件 |
+| `GroupDefs.java` | 已核部分 | `entities/all_group.rs`<br>`entities/sync_group.rs`<br>`entities/draw_group.rs` | 十组职责已定位，更新、映射、空间和绘制分开；续核创建顺序 |
 | `Leg.java` | 已核部分 | `entities/comp/legs_comp.rs` | joint、base、group、moving、stage 字段 |
 | `LegDestroyData.java` | 已核部分 | `entities/effect.rs`<br>`content/fx/data.rs` | 腿段数据与 leg_destroy 绘制；触发见 LegsComp |
 | `Lightning.java` Δ | 已核部分 | `entities/combat_world/context.rs`<br>`entities/lightning.rs` | 已核分支伤害倍率 |
-| `Mover.java` | 仅映射 | `entities/mover.rs` | 待核 `move` |
+| `Mover.java` | 已核部分 | `entities/mover.rs` | 子弹移动回调取得移动对象、时间和相对位移 |
 | `Predict.java` Δ | 已核部分 | `entities/predict.rs`<br>`type_/weapon.rs` | 速度小于 0.01 或跟随瞄准时不计算提前量 |
 | `Puddles.java` | 已补待验 | `entities/puddles.rs` | 保留原地块引用，火球联机创建，火焰和液池移除及创建事件 |
 | `Sized.java` | 已核部分 | `entities/unit_abilities.rs`<br>`entities/abilities/ability.rs` | 接口按具体对象内联 hit_size；续核各碰撞调用 |
-| `TargetPriority.java` | 仅映射 | `entities/target_priority.rs` | 待核定义、默认值和调用处 |
-| `UnitSorts.java` | 仅映射 | `entities/unit_sorts.rs` | 待核 `grouped` |
-| `Units.java` | 编译已过 | `entities/combat_world/context.rs`<br>`entities/unit_creation.rs` | 07：阵营视野、大单位八点、建筑边沿及优先级；脚本最近敌人 |
+| `TargetPriority.java` | 已核部分 | `entities/target_priority.rs` | 墙、下层、运输、普通、炮塔和核心依次为 -3 至 2 |
+| `UnitSorts.java` | 已核部分 | `entities/unit_sorts.rs` | 距离、血量、护甲、护盾、聚类排序及含水建筑加权 |
+| `Units.java` | 已补待验 | `entities/combat_world/context.rs`<br>`entities/unit_creation.rs` | 07 已编译追踪及脚本查询；新增死亡后按同型最近单位接管 |
 
 #### `core/src/mindustry/entities/abilities/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Ability.java` | 已核部分 | `entities/abilities/ability.rs`<br>`entities/unit_abilities.rs` | 默认值与主要生命周期；调度见 entities/unit_abilities.rs |
-| `ArmorPlateAbility.java` | 编译已过 | `entities/abilities/armor_plate_ability.rs`<br>`modding/patch_abilities.rs` | 09：模组护甲能力解析及内嵌补丁 |
+| `Ability.java` | 已补待验 | `entities/abilities/ability.rs`<br>`entities/unit_abilities.rs` | 默认值、主生命周期或回调次序已核；新增脚本字段读写 |
+| `ArmorPlateAbility.java` | 已补待验 | `entities/abilities/armor_plate_ability.rs`<br>`modding/patch_abilities.rs` | 图标名、UI 缩放和护甲材质缺省后缀；无头服纹理解析待核 |
 | `EmptyDataAbility.java` | 已核部分 | `entities/abilities/empty_data_ability.rs` | 默认值与主要生命周期；调度见 entities/unit_abilities.rs |
-| `EnergyFieldAbility.java` | 已核部分 | `entities/abilities/energy_field_ability.rs`<br>`entities/unit_ability_adapters.rs` | 默认值与主要生命周期；调度见 entities/unit_abilities.rs |
-| `ForceFieldAbility.java` Δ | 已补待验 | `entities/abilities/force_field_ability.rs`<br>`entities/unit_abilities.rs` | 02 已编译护盾及反弹；新增同 ID 弹按真实对象吸收和回读 |
+| `EnergyFieldAbility.java` | 已补待验 | `entities/abilities/energy_field_ability.rs`<br>`entities/unit_ability_adapters.rs` | 默认及生命周期已核；补模组内联创建状态与实际注册表 |
+| `ForceFieldAbility.java` Δ | 编译已过 | `entities/abilities/force_field_ability.rs`<br>`entities/unit_abilities.rs` | 02、12：护盾、反弹、同 ID 弹的引用和回读 |
 | `LiquidExplodeAbility.java` | 已核部分 | `entities/abilities/liquid_explode_ability.rs`<br>`ui/dialogs/content_info_dialog.rs` | 默认值与主要生命周期；调度见 entities/unit_abilities.rs |
 | `LiquidRegenAbility.java` | 已核部分 | `entities/abilities/liquid_regen_ability.rs`<br>`ui/dialogs/content_info_dialog.rs` | 默认值与主要生命周期；调度见 entities/unit_abilities.rs |
 | `MoveEffectAbility.java` | 已核部分 | `entities/abilities/move_effect_ability.rs` | 默认值与主要生命周期；调度见 entities/unit_abilities.rs |
-| `MoveLightningAbility.java` | 已核部分 | `entities/abilities/move_lightning_ability.rs`<br>`entities/unit_ability_adapters.rs` | 默认值与主要生命周期；调度见 entities/unit_abilities.rs |
+| `MoveLightningAbility.java` | 已补待验 | `entities/abilities/move_lightning_ability.rs`<br>`entities/unit_ability_adapters.rs` | 地面发电区、逐帧触发、原对象和圆环采样 |
 | `RegenAbility.java` | 已核部分 | `entities/abilities/regen_ability.rs`<br>`ui/dialogs/content_info_dialog.rs` | 默认值与主要生命周期；调度见 entities/unit_abilities.rs |
-| `RepairFieldAbility.java` | 已核部分 | `entities/abilities/repair_field_ability.rs`<br>`ui/dialogs/content_info_dialog.rs` | 默认值与主要生命周期；调度见 entities/unit_abilities.rs |
-| `ShieldArcAbility.java` | 已补待验 | `entities/unit_ability_adapters.rs`<br>`entities/unit_abilities.rs` | 02 已编译护盾及反弹；新增同 ID 弹按真实对象吸收和回读 |
+| `RepairFieldAbility.java` | 已补待验 | `entities/abilities/repair_field_ability.rs`<br>`ui/dialogs/content_info_dialog.rs` | 生命周期已核；补整数环绕 |
+| `ShieldArcAbility.java` | 编译已过 | `entities/unit_ability_adapters.rs`<br>`entities/unit_abilities.rs` | 02、12：护盾、反弹、同 ID 弹的引用和回读 |
 | `ShieldRegenFieldAbility.java` | 已核部分 | `entities/abilities/shield_regen_field_ability.rs`<br>`ui/dialogs/content_info_dialog.rs` | 默认值与主要生命周期；调度见 entities/unit_abilities.rs |
 | `SpawnDeathAbility.java` | 编译已过 | `entities/abilities/spawn_death_ability.rs`<br>`ui/dialogs/content_info_dialog.rs` | 05：按实际对象设置出生朝向 |
-| `StatusFieldAbility.java` | 已核部分 | `entities/abilities/status_field_ability.rs`<br>`ui/dialogs/content_info_dialog.rs` | 默认值与主要生命周期；调度见 entities/unit_abilities.rs |
+| `StatusFieldAbility.java` | 已补待验 | `entities/abilities/status_field_ability.rs`<br>`ui/dialogs/content_info_dialog.rs` | 默认及生命周期已核；补模组内联创建状态与实际注册表 |
 | `SuppressionFieldAbility.java` | 已核部分 | `entities/abilities/suppression_field_ability.rs`<br>`entities/unit_ability_adapters.rs` | 默认值与主要生命周期；调度见 entities/unit_abilities.rs |
 | `UnitSpawnAbility.java` | 编译已过 | `graphics/unit_renderer.rs`<br>`entities/abilities/unit_spawn_ability.rs` | 11：队伍未超上限且不在载荷中时绘制产出投影 |
 
@@ -311,30 +317,30 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `ArtilleryBulletType.java` | 仅映射 | `entities/bullet/artillery_bullet_type.rs` | 待核 `update` |
+| `ArtilleryBulletType.java` | 已核部分 | `entities/bullet/artillery_bullet_type.rs` | fslope 和 timer0 拖尾 |
 | `BasicBulletType.java` | 编译已过 | `entities/bullet/basic_bullet_type.rs` | 10：按父类及各自顺序绘制部件、拖尾和水下层次 |
-| `BombBulletType.java` | 仅映射 | `entities/bullet/bomb_bullet_type.rs` | 待核定义、默认值和调用处 |
-| `BulletType.java` Δ | 编译已过 | `entities/bullet/bullet_type.rs`<br>`entities/combat_world/context.rs` | 07、09、10：追踪和溅射、二次导弹射手、零件加载及拖尾后绘制 |
-| `ContinuousBulletType.java` | 仅映射 | `entities/bullet/continuous_bullet_type.rs` | 待核 `update`、`init` |
+| `BombBulletType.java` | 已核部分 | `entities/bullet/bomb_bullet_type.rs` | 缩放与溅射参数 |
+| `BulletType.java` Δ | 已补待验 | `entities/bullet/bullet_type.rs`<br>`entities/combat_world/context.rs` | 13 已编译命中引用；另补 8 参数网络创建、纹理载入、延迟碎片及极值 |
+| `ContinuousBulletType.java` | 已核部分 | `entities/bullet/continuous_bullet_type.rs` | 间隔、时间倍率和伤害还原 |
 | `ContinuousFlameBulletType.java` | 已核部分 | `entities/bullet/continuous_flame_bullet_type.rs` | 核对自定义绘制，不套用普通弹头绘制 |
 | `ContinuousLaserBulletType.java` | 已核部分 | `entities/bullet/continuous_laser_bullet_type.rs` | 核对自定义绘制，不套用普通弹头绘制 |
-| `EmpBulletType.java` | 编译已过 | `entities/combat_world/context.rs`<br>`ai/block_indexer.rs` | 09：范围建筑查询使用同帧炮塔索引 |
-| `EmptyBulletType.java` | 仅映射 | `entities/bullet/empty_bullet_type.rs` | 待核定义、默认值和调用处 |
-| `ExplosionBulletType.java` | 仅映射 | `entities/bullet/explosion_bullet_type.rs` | 待核定义、默认值和调用处 |
-| `FireBulletType.java` | 已补待验 | `entities/bullet/fire_bullet_type.rs` | 保留原地块引用，火球联机创建，火焰和液池移除及创建事件 |
-| `FlakBulletType.java` | 仅映射 | `entities/bullet/flak_bullet_type.rs` | 待核 `update` |
-| `InterceptorBulletType.java` | 仅映射 | `entities/bullet/interceptor_bullet_type.rs` | 待核 `update` |
+| `EmpBulletType.java` | 已补待验 | `entities/combat_world/context.rs`<br>`ai/block_indexer.rs` | 命中、吸血、电磁弹与贴附按真实单位或建筑引用回调 |
+| `EmptyBulletType.java` | 已核部分 | `entities/bullet/empty_bullet_type.rs` | 不参与碰撞 |
+| `ExplosionBulletType.java` | 已核部分 | `entities/bullet/explosion_bullet_type.rs` | 生成即消失和区域自毁 |
+| `FireBulletType.java` | 编译已过 | `entities/bullet/fire_bullet_type.rs` | 13：保留原地块引用、联机创建火球及火焰事件 |
+| `FlakBulletType.java` | 已核部分 | `entities/bullet/flak_bullet_type.rs` | 近炸引信回调 |
+| `InterceptorBulletType.java` | 已核部分 | `entities/bullet/interceptor_bullet_type.rs` | 扫掠相交和拦截 |
 | `LaserBoltBulletType.java` | 编译已过 | `entities/bullet/laser_bolt_bullet_type.rs` | 10：按父类及各自顺序绘制部件、拖尾和水下层次 |
 | `LaserBulletType.java` | 已核部分 | `entities/bullet/laser_bullet_type.rs` | 核对自定义绘制，不套用普通弹头绘制 |
-| `LightningBulletType.java` | 仅映射 | `entities/bullet/lightning_bullet_type.rs` | 待核 `init`、`calculateRange` |
+| `LightningBulletType.java` | 已核部分 | `entities/bullet/lightning_bullet_type.rs` | 射程、随机长度和伤害 |
 | `LiquidBulletType.java` | 编译已过 | `entities/bullet/liquid_bullet_type.rs` | 10：按父类及各自顺序绘制部件、拖尾和水下层次 |
-| `MassDriverBolt.java` | 仅映射 | `entities/bullet/mass_driver_bolt.rs`<br>`entities/combat_world/mass_driver.rs` | 待核 `update`、`despawned` |
-| `MissileBulletType.java` | 仅映射 | `entities/bullet/missile_bullet_type.rs` | 待核定义、默认值和调用处 |
-| `MultiBulletType.java` | 已核部分 | `entities/bullet/multi_bullet_type.rs` | 分发次数、最后返回值及 DPS 不乘重复数 |
-| `PointBulletType.java` | 已核部分 | `entities/bullet/point_bullet_type.rs` | 创建即命中，最近合规单位筛选 |
-| `PointLaserBulletType.java` | 编译已过 | `entities/bullet/point_laser_bullet_type.rs` | 10：按父类及各自顺序绘制部件、拖尾和水下层次 |
-| `RailBulletType.java` | 仅映射 | `entities/bullet/rail_bullet_type.rs` | 待核 `init`、`calculateRange` |
-| `SapBulletType.java` | 已核部分 | `entities/bullet/sap_bullet_type.rs` | 核对自定义绘制，不套用普通弹头绘制 |
+| `MassDriverBolt.java` | 已核部分 | `entities/bullet/mass_driver_bolt.rs`<br>`entities/combat_world/mass_driver.rs` | 投射轨迹、收货、物品掉落及爆炸 |
+| `MissileBulletType.java` | 已核部分 | `entities/bullet/missile_bullet_type.rs` | 初始参数和追踪 |
+| `MultiBulletType.java` | 编译已过 | `entities/bullet/multi_bullet_type.rs` | 13：真实弹体引用；已核次数、最后返回和 DPS |
+| `PointBulletType.java` | 已补待验 | `entities/bullet/point_bullet_type.rs` | 命中、吸血、电磁弹与贴附按真实单位或建筑引用回调 |
+| `PointLaserBulletType.java` | 已补待验 | `entities/bullet/point_laser_bullet_type.rs` | 命中、吸血、电磁弹与贴附按真实单位或建筑引用回调 |
+| `RailBulletType.java` | 已核部分 | `entities/bullet/rail_bullet_type.rs` | 穿透投影和特效 |
+| `SapBulletType.java` | 已补待验 | `entities/bullet/sap_bullet_type.rs` | 命中、吸血、电磁弹与贴附按真实单位或建筑引用回调 |
 | `ShrapnelBulletType.java` | 已核部分 | `entities/bullet/shrapnel_bullet_type.rs` | 核对自定义绘制，不套用普通弹头绘制 |
 | `SpaceLiquidBulletType.java` | 编译已过 | `entities/bullet/space_liquid_bullet_type.rs` | 10：按父类及各自顺序绘制部件、拖尾和水下层次 |
 
@@ -342,105 +348,105 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `BlockUnitComp.java` | 仅映射 | `entities/comp/block_unit_comp.rs`<br>`world/blocks/defense/block_unit_world.rs` | 待核 `update`、`tile` |
-| `BuilderComp.java` | 已核部分 | `entities/comp/builder_comp.rs`<br>`@desktop/native_builder_plan.rs` | 已核施工读取原计划配置；待核循环声及选择事件 |
-| `BuildingComp.java` | 已补待验 | `world/build.rs`<br>`world/blocks/logic/runtime.rs` | 08、09、11 已编译施工、感知和配置；另补多格四方向与 nearby 寻址 |
-| `BuildingTetherComp.java` | 仅映射 | `entities/comp/building_tether_comp.rs` | 待核 `update` |
-| `BulletComp.java` | 编译已过 | `entities/comp/bullet_comp.rs`<br>`entities/combat_world.rs` | 11：逻辑 targetp 支持子弹 |
-| `ChildComp.java` | 仅映射 | `entities/comp/child_comp.rs`<br>`world/blocks/units/repair_turret_parent.rs` | 待核 `update`、`add` |
-| `CrawlComp.java` | 仅映射 | `entities/comp/crawl_comp.rs`<br>`entities/unit_creation.rs` | 待核 `update`、`solidity` |
-| `DamageComp.java` | 仅映射 | `entities/comp/damage_comp.rs` | 待核定义、默认值和调用处 |
-| `DecalComp.java` | 仅映射 | `entities/comp/decal_comp.rs`<br>`entities/decals.rs` | 待核 `draw`、`clipSize` |
+| `BlockUnitComp.java` | 已核部分 | `entities/comp/block_unit_comp.rs`<br>`world/blocks/defense/turrets/runtime.rs` | 代理绑定及贴图、尺寸、队伍、弹药、生命和死亡转发 |
+| `BuilderComp.java` | 编译已过 | `entities/comp/builder_comp.rs`<br>`@desktop/native_builder_plan.rs` | 13：实际施工距离、循环声及首次施工时派发选择事件 |
+| `BuildingComp.java` | 已补待验 | `world/building.rs`<br>`world/retained_objects.rs` | 11 已编译配置；另补多格寻址、悬停标题、lastDisabler 及移除反向首链接 |
+| `BuildingTetherComp.java` | 已核部分 | `entities/comp/building_tether_comp.rs`<br>`entities/unit_world.rs` | 逐帧检查建筑引用、死亡和队伍，失效发送单位消失请求 |
+| `BulletComp.java` | 已补待验 | `entities/comp/bullet_comp.rs`<br>`entities/combat_world.rs` | 11 已编译子弹目标；另补地块与黏附真实引用，碰撞和扫格按原次序计算 |
+| `ChildComp.java` | 已核部分 | `entities/comp/child_comp.rs`<br>`entities/effect.rs` | 特效创建时记相对位移及转角，逐帧跟随父对象平移或旋转 |
+| `CrawlComp.java` | 已核部分 | `entities/comp/crawl_comp.rs`<br>`entities/unit_world.rs` | 逐格碾压敌方建筑、深水占比 0.75、固体减速与节段转角、扬尘 |
+| `DamageComp.java` | 已核部分 | `entities/comp/bullet_comp.rs`<br>`entities/combat_world.rs` | 单字段已合入 Bullet：初值 0 和空引用，发射时写入、回池复位 |
+| `DecalComp.java` | 已核部分 | `entities/comp/decal_comp.rs`<br>`entities/decals.rs` | 混色、末 2% 淡出、裁剪 2 倍图宽、池化和不序列化；30 张焦痕已接图集 |
 | `DrawComp.java` | 已核部分 | `entities/draw_group.rs`<br>`@desktop/native_draw_group.rs` | 按绘制组分派 draw 与 clipSize；续核原版缺省裁剪范围 |
-| `EffectStateComp.java` | 仅映射 | `@desktop/effects.rs`<br>`entities/effect/effect_state.rs` | 待核 `draw`、`clipSize` |
-| `ElevationMoveComp.java` | 仅映射 | `entities/comp/vel_comp.rs` | 待核 `solidity` |
-| `EntityComp.java` | 仅映射 | `entities/unit_creation.rs`<br>`entities/unit_ref.rs` | 待核 `update`、`read` |
-| `FireComp.java` | 已补待验 | `io/world_entity_sync.rs`<br>`io/world_entity_save.rs` | 05 已编译组内对象读写；改按同一地块引用的当前位置保存和同步 |
-| `HealthComp.java` | 仅映射 | `entities/comp/health_comp.rs`<br>`world/blocks/defense/block_unit_world.rs` | 待核 `update`、`isValid` |
-| `HitboxComp.java` | 仅映射 | `entities/comp/hitbox_comp.rs`<br>`entities/unit_creation.rs` | 待核 `update`、`add` |
-| `ItemsComp.java` | 仅映射 | `entities/comp/unit_comp.rs` | 待核 `update`、`itemCapacity` |
-| `LaunchCoreComp.java` | 待定位 | — | 核心升空、阴影和烟雾；未见上游主动创建，与发射过场分开 |
+| `EffectStateComp.java` | 已核部分 | `entities/effect/effect_state.rs`<br>`@desktop/native_draw_group.rs` | 绘制回写寿命、clip 和复用重置 |
+| `ElevationMoveComp.java` | 已核部分 | `entities/comp/vel_comp.rs` | 通过 VelComp 按飞行状态切换普通实体碰撞 |
+| `EntityComp.java` | 编译已过 | `entities/unit_creation.rs`<br>`entities/unit_ref.rs` | 13：玩家控制器保留原玩家对象；换控重置插值，编号仅用于传输 |
+| `FireComp.java` | 编译已过 | `io/world_entity_sync.rs`<br>`io/world_entity_save.rs` | 05、13：存档与同步使用同一地块引用当前的位置 |
+| `HealthComp.java` | 已核部分 | `entities/comp/health_comp.rs`<br>`entities/unit_world.rs` | 有效性、受击 9 tick 衰减、持续伤害阈值、回血上限、死亡事件 |
+| `HitboxComp.java` | 已补待验 | `entities/comp/hitbox_comp.rs`<br>`entities/comp/unit_comp.rs` | 添加、碰撞尺寸及位移已核；另补读档后刷新 |
+| `ItemsComp.java` | 已核部分 | `entities/comp/unit_comp.rs`<br>`entities/unit_world.rs` | 同类叠加、不同类替换、按容量钳制和逐帧 0.05 携物插值 |
+| `LaunchCoreComp.java` | 已补待验 | `entities/comp/launch_core_comp.rs`<br>`@desktop/native_draw_group.rs` | 类 11 不序列化；补分组、父对象、烟雾、图标和阴影；原版未见主动创建 |
 | `LegsComp.java` | 编译已过 | `entities/comp/legs_comp.rs`<br>`entities/unit_world.rs` | 11：死亡三次动态爆炸、腿段及延长段碎片 |
-| `MechComp.java` | 编译已过 | `io/entity_sync.rs`<br>`entities/comp/mech_comp.rs` | 02：本地单位消费同步值但保持本地位姿，插值两端归当前值 |
-| `MinerComp.java` | 已补待验 | `entities/comp/miner_comp.rs`<br>`entities/unit_world.rs` | 循环音效按当前单位和坐标派发，产量仍只记一次 |
-| `OwnerComp.java` | 仅映射 | `entities/comp/owner_comp.rs` | 待核定义、默认值和调用处 |
-| `PayloadComp.java` | 编译已过 | `entities/comp/payload_comp.rs`<br>`entities/application_tasks.rs` | 11：按规则给原对象派发销毁和销毁后回调，单位载荷无回调 |
-| `PhysicsComp.java` | 仅映射 | `entities/comp/physics_comp.rs` | 待核 `mass`、`impulse` |
-| `PlayerComp.java` | 编译已过 | `io/player_serialization.rs`<br>`entities/player_world.rs` | 01、11：交互反馈、换控事件后重读瞄准、MOTD |
+| `MechComp.java` | 已补待验 | `io/entity_sync.rs`<br>`entities/comp/mech_comp.rs` | 已核可见性与脚步绘制；另补迷雾、地色、脚步及履带视觉随机 |
+| `MinerComp.java` | 已补待验 | `entities/comp/miner_comp.rs`<br>`entities/unit_world.rs` | 13 已编译循环声；另接地面及墙矿查询 |
+| `OwnerComp.java` | 已核部分 | `entities/comp/bullet_comp.rs`<br>`entities/combat_world.rs` | 单字段已合入 Bullet：初值 0 和空引用，发射时写入、回池复位 |
+| `PayloadComp.java` | 已补待验 | `entities/comp/payload_comp.rs`<br>`entities/application_tasks.rs` | 11 已编译销毁；另补实时供需电及真实拾取、投放事件 |
+| `PhysicsComp.java` | 已核部分 | `entities/comp/physics_comp.rs`<br>`world/blocks/defense/turrets/tractor_beam_turret.rs` | 质量为命中尺寸平方乘 π，牵引炮远端冲量同步更新速度和位移 |
+| `PlayerComp.java` | 已补待验 | `io/player_serialization.rs`<br>`entities/player_world.rs` | 11 已编译交互和 MOTD；新增脚本消息重载、聊天回显与音效 |
 | `PosComp.java` | 编译已过 | `io/entity_sync.rs`<br>`io/player_serialization.rs` | 02：本地单位消费同步值但保持本地位姿，插值两端归当前值 |
 | `PosTeamDef.java` | 已核部分 | `ai/types/logic_ai.rs` | 原版为空目标定义，逻辑坐标目标用 WeaponTargetRef::Position |
 | `PowerGraphUpdaterComp.java` | 已核部分 | `core/logic.rs`<br>`world/blocks/power/runtime.rs` | 图更新已并入模拟循环，续核组内时序 |
-| `PuddleComp.java` | 已补待验 | `io/world_entity_sync.rs`<br>`io/world_entity_save.rs` | 05 已编译组内对象读写；改按同一地块引用的当前位置保存和同步 |
+| `PuddleComp.java` | 编译已过 | `io/world_entity_sync.rs`<br>`io/world_entity_save.rs` | 05、13：存档与同步使用同一地块引用当前的位置 |
 | `RotComp.java` | 编译已过 | `io/entity_sync.rs`<br>`entities/comp/rot_comp.rs` | 02：本地单位消费同步值但保持本地位姿，插值两端归当前值 |
-| `SegmentComp.java` | 仅映射 | `entities/comp/segment_comp.rs`<br>`entities/unit_world.rs` | 待核 `update`、`isHead` |
-| `ShieldComp.java` | 仅映射 | `entities/comp/shield_comp.rs`<br>`entities/unit_combat_access.rs` | 待核 `update`、`damage` |
+| `SegmentComp.java` | 编译已过 | `input/command_selection_queries.rs`<br>`entities/comp/segment_comp.rs` | 12、13：非头节选取、节段持有、速度更新顺序及邻居引用 |
+| `ShieldComp.java` | 已核部分 | `entities/comp/shield_comp.rs`<br>`entities/unit_combat_access.rs` | 先扣盾、溢出破盾、15 tick 衰减；续核状态伤害下的破盾特效和死亡同步 |
 | `ShielderComp.java` | 已核部分 | `entities/comp/bullet_comp.rs`<br>`entities/bullet/defense_adapter.rs` | 空接口的实际吸收行为在子弹与防御适配层 |
-| `StatusComp.java` | 仅映射 | `entities/comp/status_comp.rs`<br>`entities/unit_combat_access.rs` | 待核 `update`、`apply` |
+| `StatusComp.java` | 已补待验 | `entities/comp/status_comp.rs`<br>`entities/unit_world.rs` | 战役解锁、动态位域、首项移除及 NaN；续核状态伤害下的破盾和死亡同步 |
 | `SyncComp.java` | 编译已过 | `entities/unit_world.rs`<br>`entities/world_labels.rs` | 11：客户端移除单位登记 removed |
-| `TankComp.java` | 编译已过 | `entities/comp/tank_comp.rs`<br>`entities/comp/unit_comp.rs` | 10：履带扬尘和声音、可见性、逐格碾压 |
-| `TargetDummyComp.java` | 仅映射 | `entities/comp/target_dummy_comp.rs` | 待核 `update`、`rawDamage` |
-| `TeamComp.java` | 仅映射 | `entities/comp/team_comp.rs` | 待核 `cheating`、`inFogTo` |
-| `TimedComp.java` | 仅映射 | `entities/comp/timed_comp.rs`<br>`entities/comp/fire_comp.rs` | 待核 `update`、`fin` |
+| `TankComp.java` | 已补待验 | `entities/comp/tank_comp.rs`<br>`entities/comp/unit_comp.rs` | 已核可见性与脚步绘制；另补迷雾、地色、脚步及履带视觉随机 |
+| `TargetDummyComp.java` | 已核部分 | `entities/comp/target_dummy_comp.rs`<br>`entities/unit_combat_access.rs` | 允许着陆，排除空地载荷，伤害转发假人命中 |
+| `TeamComp.java` | 编译已过 | `entities/comp/team_comp.rs` | 13：大单位的迷雾判定和按当前视野显示 |
+| `TimedComp.java` | 已核部分 | `entities/comp/timed_comp.rs`<br>`entities/effect.rs` | 帧末时间截到 lifetime，按 fin 绘制，特效、弹体与发射舱到时移除 |
 | `TimedKillComp.java` | 已核部分 | `entities/unit_world.rs` | 单位更新末端限时钳制和 kill_ref；续核 fin |
-| `TimerComp.java` | 仅映射 | `entities/comp/timer_comp.rs` | 待核 `timer` |
-| `UnderwaterMoveComp.java` | 仅映射 | `entities/comp/underwater_move_comp.rs` | 待核 `draw`、`collisionLayer` |
-| `UnitComp.java` | 编译已过 | `entities/comp/unit_comp.rs`<br>`entities/unit_world.rs` | 11：换控、施工者记录及移除尾迹宽度和颜色 |
-| `UnitTetherComp.java` | 待定位 | — | 未见内置 UnitTetherc 实体；待核生成者还原与失联后移除 |
-| `VelComp.java` | 仅映射 | `entities/comp/vel_comp.rs` | 待核 `update`、`solidity` |
+| `TimerComp.java` | 已核部分 | `entities/comp/timer_comp.rs`<br>`world/building.rs` | Building 与 Bullet 共用间隔触发，遇无穷时间不触发，时间回拨重置 |
+| `UnderwaterMoveComp.java` | 已核部分 | `entities/comp/underwater_move_comp.rs` | 碰撞层 3、禁命中选中及水下绘制计划已定义；原版未发现对应实体构造，Rust 计划无消费 |
+| `UnitComp.java` | 已补待验 | `entities/comp/unit_comp.rs`<br>`entities/unit_world.rs` | 11 已编译换控和尾迹；补分段、读档重绑和真实销毁事件 |
+| `UnitTetherComp.java` | 已补待验 | `entities/comp/unit_tether_comp.rs`<br>`entities/unit_world.rs` | 读档和同步后按分组查原单位，死亡、移除或换队时移除；无内置类，不扩协议 |
+| `VelComp.java` | 编译已过 | `entities/comp/vel_comp.rs`<br>`entities/unit_world.rs` | 12、13：非头节选取、节段持有、速度更新顺序及邻居引用 |
 | `WaterCrawlComp.java` | 已核部分 | `entities/comp/unit_comp.rs`<br>`entities/comp/vel_comp.rs` | 水域碰撞、浅水与深水速率 1 和 1.3 |
-| `WaterMoveComp.java` | 仅映射 | `entities/comp/water_move_comp.rs`<br>`entities/unit_creation.rs` | 待核 `update`、`draw` |
-| `WeaponsComp.java` | 仅映射 | `entities/comp/unit_comp.rs` | 待核 `update`、`setWeaponRotation` |
-| `WorldLabelComp.java` | 编译已过 | `io/world_entity_sync.rs`<br>`io/world_entity_save.rs` | 05：同步组对象读写快照与存档，保留同 ID 引用及迟到包移除语义 |
+| `WaterMoveComp.java` | 已核部分 | `entities/comp/water_move_comp.rs`<br>`graphics/unit_renderer.rs` | 双侧液面拖尾逐帧更新，碎屑层绘制并插值地板颜色，水域碰撞 |
+| `WeaponsComp.java` | 已核部分 | `entities/comp/unit_comp.rs`<br>`entities/unit_world.rs` | 瞄准、可控性及移除时缩短自有持续弹；待核换控同步 |
+| `WorldLabelComp.java` | 编译已过 | `io/world_entity_sync.rs`<br>`io/world_entity_save.rs` | 05、12：同 ID 对象快照，定向标签沿用原连接 |
 
 #### `core/src/mindustry/entities/effect/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `ExplosionEffect.java` | 仅映射 | `entities/effect/explosion_effect.rs`<br>`content/unit_types/effects.rs` | 待核定义、默认值和调用处 |
-| `MultiEffect.java` | 仅映射 | `entities/effect.rs` | 待核 `create` |
-| `NoiseEffect.java` | 仅映射 | `entities/effect/noise_effect.rs`<br>`graphics/env_renderers.rs` | 待核 `render`、`drawNoiseLayers` |
-| `ParticleEffect.java` | 仅映射 | `entities/effect/particle_effect.rs` | 待核 `init`、`render` |
-| `RadialEffect.java` | 仅映射 | `entities/effect.rs` | 待核 `create` |
-| `SeqEffect.java` | 仅映射 | `entities/effect/seq_effect.rs` | 待核 `init`、`render` |
+| `ExplosionEffect.java` | 已核部分 | `entities/effect/explosion_effect.rs`<br>`content/unit_types/effects.rs` | 冲击圈、烟和火星参数，按 ID 与 ID+1 取向量，火星光随剩余寿命缩放 |
+| `MultiEffect.java` | 已补待验 | `entities/effect.rs` | 已核多重、嵌套、旋转及顺序；补加载时两端按父子次序注册效果 ID |
+| `NoiseEffect.java` | 已核部分 | `entities/effect/noise_effect.rs`<br>`graphics/env_renderers.rs` | 噪声滚动、分层倍率和视口 |
+| `ParticleEffect.java` | 已核部分 | `entities/effect/particle_effect.rs` | 随机长度、镜像、宽高延时插值与光照 |
+| `RadialEffect.java` | 已补待验 | `entities/effect.rs` | 已核多重、嵌套、旋转及顺序；补加载时两端按父子次序注册效果 ID |
+| `SeqEffect.java` | 已补待验 | `entities/effect/seq_effect.rs` | 已核多重、嵌套、旋转及顺序；补加载时两端按父子次序注册效果 ID |
 | `SoundEffect.java` | 已核部分 | `entities/effect.rs`<br>`modding/patch_fields.rs` | 继承子特效延迟，调度音效并调用子特效创建 |
-| `TriangleEffect.java` | 仅映射 | `entities/effect/triangle_effect.rs` | 待核 `init`、`render` |
-| `WaveEffect.java` | 仅映射 | `entities/effect/wave_effect.rs`<br>`content/unit_types.rs` | 待核 `init`、`render` |
-| `WrapEffect.java` | 仅映射 | `entities/effect.rs` | 待核 `init`、`create` |
+| `TriangleEffect.java` | 已核部分 | `entities/effect/triangle_effect.rs` | 尺寸插值、旋转与偏移，色值使用主插值、灯光使用色彩插值 |
+| `WaveEffect.java` | 已核部分 | `entities/effect/wave_effect.rs`<br>`content/unit_types.rs` | 半径、多边形旋转和光照 |
+| `WrapEffect.java` | 已补待验 | `entities/effect.rs` | 已核多重、嵌套、旋转及顺序；补加载时两端按父子次序注册效果 ID |
 
 #### `core/src/mindustry/entities/part/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `DrawPart.java` | 已补待验 | `modding/patch_draw.rs`<br>`entities/part/draw_part.rs` | 运行时构造与编辑、进度插值、颜色及动作、追加撤销 |
-| `EffectSpawnerPart.java` | 已补待验 | `modding/patch_draw.rs`<br>`entities/part/effect_spawner_part.rs` | 运行时构造与编辑、进度插值、颜色及动作、追加撤销 |
-| `FlarePart.java` | 已补待验 | `modding/patch_draw.rs`<br>`entities/part/flare_part.rs` | 运行时构造与编辑、进度插值、颜色及动作、追加撤销 |
-| `HaloPart.java` | 已补待验 | `modding/patch_draw.rs`<br>`entities/part/halo_part.rs` | 运行时构造与编辑、进度插值、颜色及动作、追加撤销 |
-| `HoverPart.java` | 已补待验 | `modding/patch_draw.rs`<br>`entities/part/hover_part.rs` | 运行时构造与编辑、进度插值、颜色及动作、追加撤销 |
-| `RegionPart.java` | 已补待验 | `modding/patch_draw.rs`<br>`entities/part/region_part.rs` | 运行时构造与编辑、进度插值、颜色及动作、追加撤销 |
-| `ShapePart.java` | 已补待验 | `modding/patch_draw.rs`<br>`entities/part/shape_part.rs` | 运行时构造与编辑、进度插值、颜色及动作、追加撤销 |
+| `DrawPart.java` | 已补待验 | `modding/patch_draw.rs`<br>`entities/part/draw_part.rs` | 12 已编译绘制补丁；另补镜像父子偏移、角度查表和热光 |
+| `EffectSpawnerPart.java` | 已补待验 | `modding/patch_draw.rs`<br>`entities/part/effect_spawner_part.rs` | 12 已编译绘制补丁；另补镜像父子偏移、角度查表和热光 |
+| `FlarePart.java` | 已补待验 | `modding/patch_draw.rs`<br>`entities/part/flare_part.rs` | 12 已编译绘制补丁；另补镜像父子偏移、角度查表和热光 |
+| `HaloPart.java` | 已补待验 | `modding/patch_draw.rs`<br>`entities/part/halo_part.rs` | 12 已编译绘制补丁；另补镜像父子偏移、角度查表和热光 |
+| `HoverPart.java` | 已补待验 | `modding/patch_draw.rs`<br>`entities/part/hover_part.rs` | 12 已编译绘制补丁；另补镜像父子偏移、角度查表和热光 |
+| `RegionPart.java` | 已补待验 | `modding/patch_draw.rs`<br>`entities/part/region_part.rs` | 12 已编译绘制补丁；另补镜像父子偏移、角度查表和热光 |
+| `ShapePart.java` | 已补待验 | `modding/patch_draw.rs`<br>`entities/part/shape_part.rs` | 12 已编译绘制补丁；另补镜像父子偏移、角度查表和热光 |
 
 #### `core/src/mindustry/entities/pattern/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `ShootAlternate.java` | 已核部分 | `entities/pattern/shoot_alternate.rs` | 已核射击变换、延迟和回调顺序；调用见武器与炮塔 |
-| `ShootBarrel.java` | 已核部分 | `entities/pattern/shoot_barrel.rs` | 已核射击变换、延迟和回调顺序；调用见武器与炮塔 |
-| `ShootHelix.java` | 已核部分 | `entities/pattern/shoot_helix.rs` | 已核射击变换、延迟和回调顺序；调用见武器与炮塔 |
-| `ShootMulti.java` | 已核部分 | `entities/pattern/shoot_multi.rs` | 已核射击变换、延迟和回调顺序；调用见武器与炮塔 |
-| `ShootPattern.java` | 已核部分 | `entities/pattern/shoot_pattern.rs` | 已核射击变换、延迟和回调顺序；调用见武器与炮塔 |
-| `ShootSine.java` | 已核部分 | `entities/pattern/shoot_sine.rs` | 已核射击变换、延迟和回调顺序；调用见武器与炮塔 |
-| `ShootSpread.java` | 已核部分 | `entities/pattern/shoot_spread.rs` | 已核射击变换、延迟和回调顺序；调用见武器与炮塔 |
-| `ShootSummon.java` | 已核部分 | `entities/pattern/shoot_summon.rs` | 已核射击变换、延迟和回调顺序；调用见武器与炮塔 |
+| `ShootAlternate.java` | 编译已过 | `entities/pattern/shoot_alternate.rs` | 12、13：解析、翻转及整数环绕 |
+| `ShootBarrel.java` | 编译已过 | `entities/pattern/shoot_barrel.rs` | 12、13：解析和残缺三元组处理 |
+| `ShootHelix.java` | 编译已过 | `entities/pattern/shoot_helix.rs` | 12、13：解析和自定义 offset 构造 |
+| `ShootMulti.java` | 编译已过 | `entities/pattern/shoot_multi.rs` | 12：8 种射击模式的解析、嵌套及默认值，已核回调顺序 |
+| `ShootPattern.java` | 已补待验 | `entities/pattern/shoot_pattern.rs` | 默认值、主生命周期或回调次序已核；新增脚本字段读写 |
+| `ShootSine.java` | 编译已过 | `entities/pattern/shoot_sine.rs` | 12：8 种射击模式的解析、嵌套及默认值，已核回调顺序 |
+| `ShootSpread.java` | 编译已过 | `entities/pattern/shoot_spread.rs` | 12：8 种射击模式的解析、嵌套及默认值，已核回调顺序 |
+| `ShootSummon.java` | 编译已过 | `entities/pattern/shoot_summon.rs` | 12：8 种射击模式的解析、嵌套及默认值，已核回调顺序 |
 
 #### `core/src/mindustry/entities/units/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `AIController.java` | 仅映射 | `entities/units/ai_controller.rs`<br>`io/entity_sync.rs` | 待核 `updateMovement`、`init` |
-| `BuildPlan.java` | 仅映射 | `entities/units/build_plan.rs` | 待核 `placeable`、`isRotation` |
-| `StatusEntry.java` | 仅映射 | `entities/units/status_entry.rs` | 待核 `set` |
-| `UnitController.java` | 仅映射 | `entities/units/unit_controller.rs` | 待核 `unit`、`hit` |
-| `WeaponMount.java` | 仅映射 | `entities/units/weapon_mount.rs` | 待核定义、默认值和调用处 |
+| `AIController.java` | 编译已过 | `entities/units/ai_controller.rs`<br>`io/entity_sync.rs` | 13：首次实际取目标、未注册场不移动，波次载入强制注册 |
+| `BuildPlan.java` | 已核部分 | `entities/units/build_plan.rs` | 拆除旋转、浅复制、原地旋转及修复、命中框、坐标配置和完成判定 |
+| `StatusEntry.java` | 已核部分 | `entities/units/status_entry.rs` | 各项倍率初值、护甲覆盖 -1 和 set 只改状态与时间 |
+| `UnitController.java` | 编译已过 | `entities/units/unit_controller.rs` | 13：玩家控制器保留原玩家对象；换控重置插值，编号仅用于传输 |
+| `WeaponMount.java` | 已核部分 | `entities/units/weapon_mount.rs` | 基础转角、装填和后坐力、允许特效、弹体和目标引用 |
 
 ### core-game
 
@@ -449,25 +455,25 @@
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
 | `AttackIndicators.java` | 已核部分 | `game/attack_indicators.rs` | 已核攻击指示更新 |
-| `CampaignRules.java` | 仅映射 | `game/campaign_rules.rs`<br>`core/campaign_runtime.rs` | 待核 `apply` |
-| `CampaignStats.java` | 仅映射 | `game/campaign_stats.rs`<br>`game/stats_json.rs` | 待核定义、默认值和调用处 |
-| `Difficulty.java` | 仅映射 | `game/difficulty.rs` | 待核 `info`、`localized` |
-| `EventType.java` | 编译已过 | `game/event_type.rs`<br>`core/simulation_events.rs` | 11：出生、销毁保留单位句柄；音乐注册和退出仍待核 |
-| `FogControl.java` | 编译已过 | `game/fog_control.rs` | 10：半径和炮击分组取整；待核无头服建筑可见 |
-| `GameStats.java` | 仅映射 | `game/game_stats.rs`<br>`game/stats_json.rs` | 待核 `getPlaced`、`getDestroyed` |
-| `Gamemode.java` | 仅映射 | `game/gamemode.rs` | 待核 `apply`、`valid` |
-| `MapMarkers.java` | 已补待验 | `game/objective_markers.rs`<br>`@desktop/native_draw_group.rs` | 世界、光照、小地图统一标记，补字体、渐变、扇形和纹理尺寸；续核 UV |
-| `MapObjectives.java` | 已补待验 | `game/objective_markers.rs`<br>`@desktop/native_draw_group.rs` | 世界、光照、小地图统一标记，补字体、渐变、扇形和纹理尺寸；续核 UV |
-| `Objectives.java` | 仅映射 | `game/objectives.rs` | 待核 `display`、`build` |
-| `Rules.java` | 编译已过 | `game/rules_json.rs`<br>`game/rules.rs` | 11：专服开局原地读取；另核默认值和队伍倍率 |
-| `Saves.java` | 仅映射 | `game/saves.rs`<br>`@desktop/capture_save.rs` | 待核 `update`、`load` |
-| `Schematic.java` | 已补待验 | `game/schematic.rs` | 排序、消耗、需求及元数据已核，补真实核心判定 |
-| `Schematics.java` | 已补待验 | `game/schematics.rs`<br>`game/schematics_generation.rs` | 选区、解锁、初始配置、旋转已核；配置后向实际队伍注册核心 |
-| `SectorInfo.java` | 仅映射 | `game/sector_info.rs`<br>`content/runtime_context.rs` | 待核 `update`、`write` |
+| `CampaignRules.java` | 已核部分 | `game/campaign_rules.rs`<br>`core/campaign_runtime.rs` | 迷雾、波次队 RTS 和计时、难度与服务端 setRules |
+| `CampaignStats.java` | 编译已过 | `game/stats_json.rs`<br>`game/campaign_stats.rs` | 13：省略全零或空表，保留非空表中的零值项 |
+| `Difficulty.java` | 已核部分 | `game/difficulty.rs` | 五档血量、刷兵、间隔、百分比与颜色 |
+| `EventType.java` | 已补待验 | `game/event_type.rs`<br>`core/simulation_events.rs` | 13 已编译建造、解锁等事件；补聊天、菜单、网络事件的玩家引用，续核存档脚本 |
+| `FogControl.java` | 编译已过 | `game/fog_control.rs` | 10：半径和炮击取整；另核无头服不写本地可见标记，续核同步与异步时序 |
+| `GameStats.java` | 编译已过 | `game/stats_json.rs`<br>`game/game_stats.rs` | 13：省略全零或空表，保留非空表中的零值项 |
+| `Gamemode.java` | 已补待验 | `game/gamemode.rs` | 脚本预连接可改主机属性，并共享模式和主机事件对象 |
+| `MapMarkers.java` | 已补待验 | `game/objective_markers.rs`<br>`@desktop/native_draw_group.rs` | 原建筑、图标与 UV，JSON 省略默认及临时值、旧标记、RPC 创建和绑定 |
+| `MapObjectives.java` | 已补待验 | `game/objective_markers.rs`<br>`@desktop/native_draw_group.rs` | 原建筑、图标与 UV，JSON 省略默认及临时值、旧标记、RPC 创建和绑定 |
+| `Objectives.java` | 已核部分 | `game/objectives.rs` | 5 类完成条件、主机解锁、父节点遮蔽及名称图标 |
+| `Rules.java` | 编译已过 | `game/rules_json.rs`<br>`game/json_fields.rs` | 13：逐字段读写、Arc 数值及非有限值、目标旧方块名迁移 |
+| `Saves.java` | 已补待验 | `game/saves.rs`<br>`@desktop/capture_save.rs` | 隐藏、槽位、备份和预览已核；重读元数据不重置世界，续验失败恢复及多槽重映射 |
+| `Schematic.java` | 已补待验 | `game/schematic.rs` | 12 已编译真实核心；另补字典标签 5 和 23、解锁及工坊订阅读写 |
+| `Schematics.java` | 已补待验 | `game/schematics.rs`<br>`game/schematics_generation.rs` | 12 已编译真实核心；另补字典标签 5 和 23、解锁及工坊订阅读写 |
+| `SectorInfo.java` | 编译已过 | `content/runtime_context.rs`<br>`game/sector_info.rs` | 12：按发射台索引判定出口，另核储量、光照、60 采样及进出口缓存 |
 | `SpawnGroup.java` | 编译已过 | `game/spawn_group.rs`<br>`ai/unit_wave_spawn_host.rs` | 03：旧单位映射、内部过滤、大小写、字符串数值及旧首领效果 |
 | `Team.java` | 编译已过 | `game/team.rs`<br>`modding/script_host/game_objects.rs` | 07：脚本读取核心、资源、AI 和队伍状态 |
-| `Teams.java` | 已补待验 | `game/teams.rs`<br>`game/team_cleanup.rs` | 10、11 已编译雾区、队伍及状态；首领栏改持有真实单位引用 |
-| `Universe.java` | 仅映射 | `game/universe.rs`<br>`core/campaign_runtime.rs` | 待核 `update`、`load` |
+| `Teams.java` | 编译已过 | `game/teams.rs`<br>`game/team_cleanup.rs` | 10–12：队伍及模式、禁建边界和雾区，首领持有实际对象 |
+| `Universe.java` | 已核部分 | `game/universe.rs`<br>`core/campaign_runtime.rs` | 公转、时钟、载入方案、照明、进出口、离线生产及入侵 |
 | `Waves.java` | 编译已过 | `game/waves.rs` | 03：模组批量录入；另核默认编组和过程式波次 |
 
 ### core-graphics
@@ -476,51 +482,51 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `BlockRenderer.java` | 已补待验 | `graphics/block_renderer.rs`<br>`@desktop/native_overlay.rs` | 按重建计划、输入状态、设置绘制被毁方块预览，含旋转和淡出 |
-| `BuildingCacheLayer.java` | 仅映射 | `graphics/building_cache_layer.rs` | 待核枚举值、顺序和使用处 |
-| `CacheLayer.java` | 仅映射 | `graphics/cache_layer.rs` | 待核 `init`、`add` |
-| `CubemapMesh.java` | 仅映射 | `@desktop/planet_gpu.rs` | 待核 `setCubemap`、`render` |
-| `DebugCollisionRenderer.java` | 仅映射 | `graphics/debug_collision_renderer.rs` | 待核 `draw` |
-| `Drawf.java` | 仅映射 | `graphics/drawf.rs` | 待核 `text`、`checkBleed` |
-| `EnvRenderers.java` | 仅映射 | `graphics/env_renderers.rs`<br>`@desktop/env_renderers_gpu.rs` | 待核 `init` |
+| `BlockRenderer.java` | 已补待验 | `graphics/block_renderer.rs`<br>`@desktop/darkness_gpu.rs`<br>`@desktop/main.rs` | 13 已编译重建预览；补持续阴影、瓦片事件清理、四叉树及离屏电网节点查询 |
+| `BuildingCacheLayer.java` | 已核部分 | `graphics/building_cache_layer.rs`<br>`graphics/block_renderer.rs`<br>`graphics/payload_renderer.rs`<br>`world/blocks/distribution/render.rs` | 核对 under 为 block−0.5、normal 为 block；建筑、载荷和堆叠传送带绘制使用缓存层 |
+| `CacheLayer.java` | 已核部分 | `graphics/cache_layer.rs`<br>`@desktop/surface_gpu.rs`<br>`@desktop/main.rs` | 9 层顺序、固定 7 插入及重排逻辑；实际绘制仍用固定 ID，动态层和自定义着色器待接 |
+| `CubemapMesh.java` | 已核部分 | `@desktop/planet_gpu.rs` | 顶点、采样、着色及回收已核；待补动态 setCubemap |
+| `DebugCollisionRenderer.java` | 已核部分 | `graphics/debug_collision_renderer.rs`<br>`input/desktop_input.rs`<br>`@desktop/main.rs` | 调试快捷键切换 drawhitboxes；单位与弹体碰撞框、实心边界、地面格框及红半径进入世界绘制 |
+| `Drawf.java` | 已补待验 | `graphics/drawf.rs`<br>`graphics/floor_renderer.rs`<br>`@desktop/main.rs` | 旋转混合、液体及灯光已核；新增按贴图比例换算热图中心及热光颜色 |
+| `EnvRenderers.java` | 已核部分 | `graphics/env_renderers.rs`<br>`@desktop/env_renderers_gpu.rs`<br>`@desktop/main.rs` | 按环境绘制水下色调、焦散、50 条光束与粒子，以及炽热四层噪声、跟随雾层的深度 |
 | `FloorRenderer.java` Δ | 已核部分 | `graphics/floor_renderer.rs`<br>`@desktop/renderer.rs` | Δ 为片元着色器精度：桌面使用 GLSL 330，移动端 lowp 与 highp 待核 |
 | `FogRenderer.java` | 编译已过 | `@desktop/native_network.rs`<br>`graphics/fog_renderer.rs` | 11：按相机和放置面板时序刷新 |
-| `IntelGpuCheck.java` | 仅映射 | `@desktop/intel_gpu_check.rs` | 待核 `init`、`wasIntel` |
-| `InverseKinematics.java` | 仅映射 | `graphics/inverse_kinematics.rs` | 待核 `solve` |
-| `Layer.java` | 已补待验 | `ui/logic/statement_editor.rs`<br>`graphics/layer.rs` | 逻辑绘图字段接入真实层和颜色选择 |
-| `LightRenderer.java` | 仅映射 | `graphics/light_renderer.rs`<br>`@desktop/light_gpu.rs` | 待核 `draw`、`add` |
-| `LoadRenderer.java` | 仅映射 | `graphics/load_renderer.rs`<br>`@desktop/load_renderer_gpu.rs` | 待核 `draw`、`dispose` |
-| `Lod.java` | 仅映射 | `graphics/lod.rs` | 待核 `update` |
-| `MenuRenderer.java` | 仅映射 | `graphics/menu_renderer.rs` | 待核 `generate`、`cache` |
+| `IntelGpuCheck.java` | 已核部分 | `@desktop/intel_gpu_check.rs`<br>`@desktop/startup_launcher.rs`<br>`@desktop/main.rs` | Windows 标记读写与缓存已有；原版创建 GL 前读取上次检测选择兼容模式，桌面先建窗口再写标记 |
+| `InverseKinematics.java` | 已核部分 | `graphics/inverse_kinematics.rs`<br>`entities/comp/legs_comp.rs` | 两种求解入口、侧向 ±1° 引导、投影和长度钳位、严格有效界限，腿部更新调用 |
+| `Layer.java` | 整体验收 | `graphics/layer.rs`<br>`ui/logic/statement_editor.rs`<br>`modding/script_host/renderer.rs` | 35 项名称、顺序与浮点值；稳定层序、逻辑选择器和脚本表逐项一致 |
+| `LightRenderer.java` | 已核部分 | `graphics/light_renderer.rs`<br>`@desktop/light_gpu.rs`<br>`@desktop/main.rs` | 规则、环境透明度与开关控制；线身与双端、区域后绘制圆光，四分之一尺寸缓冲、相加与最大值混合、环境合成 |
+| `LoadRenderer.java` | 已核部分 | `graphics/load_renderer.rs`<br>`@desktop/startup_launcher.rs`<br>`@desktop/load_renderer_gpu.rs` | 实际启动阶段驱动预览和模组名、中心图、点阵与进度，GPU 字体、星球与模板缓冲创建及释放 |
+| `Lod.java` | 已补待验 | `graphics/lod.rs`<br>`@desktop/main.rs` | 阈值与读取点已核；改为像素化取整前按完整视口更新，截图不重算 |
+| `MenuRenderer.java` | 已核部分 | `graphics/menu_renderer.rs`<br>`@desktop/main.rs` | 桌面与移动地形尺寸、六矿九机、阴影翻转和地板墙缓存；主循环接地形、飞机阴影、机体、0.3 黑色遮罩 |
 | `MinimapRenderer.java` | 已补待验 | `@desktop/native_minimap.rs`<br>`@desktop/minimap_gpu.rs` | 接入目标标记，小地图取本地化文字和实际图标 |
-| `MultiPacker.java` | 仅映射 | `@desktop/mod_atlas.rs` | 待核 `get`、`printStats` |
-| `NvGpuInfo.java` | 仅映射 | `@desktop/nv_gpu_info.rs` | 待核 `getMaxMemoryKB`、`getAvailableMemoryKB` |
-| `OverlayRenderer.java` | 已补待验 | `@desktop/native_overlay.rs`<br>`graphics/building_selection.rs` | 90% 镜头矩形外按阵营绘制指示，接入设置及迷雾门控 |
-| `Pal.java` | 仅映射 | `graphics/pal.rs` | 待核定义、默认值和调用处 |
-| `ParticleRenderer.java` | 待定位 | — | 上游实验性点精灵；先确认游戏中是否实际创建 |
-| `Pixelator.java` | 仅映射 | `graphics/pixelator.rs`<br>`@desktop/pixelator_gpu.rs` | 待核 `drawPixelate`、`register` |
-| `Shaders.java` | 仅映射 | `@desktop/construct_gpu.rs`<br>`@desktop/env_renderers_gpu.rs` | 待核 `apply`、`init` |
-| `Trail.java` | 仅映射 | `graphics/trail.rs` | 待核 `update`、`draw` |
+| `MultiPacker.java` | 已补待验 | `graphics/multi_packer.rs`<br>`graphics/unit_icons.rs`<br>`@desktop/mod_atlas.rs` | 4 页上限、图集顺序、跨内容描边、履带及单位残骸；续核非 UI 页释放和统计 |
+| `NvGpuInfo.java` | 已核部分 | `@desktop/nv_gpu_info.rs`<br>`@desktop/renderer.rs` | 缓存 NVX 扩展、总量与可用显存查询枚举；启动按 KB×1000 输出总量 |
+| `OverlayRenderer.java` | 已补待验 | `@desktop/native_overlay.rs`<br>`graphics/building_selection.rs` | 镜头外阵营标记、迷雾和设置开关；修正死亡时选框 |
+| `Pal.java` | 已核部分 | `graphics/pal.rs` | 115 个常量逐通道对齐原版 f32，含 slate、shield 透明度、suppress 倍率与别名；绘制和界面实际引用 |
+| `ParticleRenderer.java` | 已补待验 | `graphics/particle_renderer.rs`<br>`@desktop/particle_gpu.rs` | 实验点精灵容量、拖曳寿命、优先最新、异步与暂停；原版未见直接调用 |
+| `Pixelator.java` | 已核部分 | `graphics/pixelator.rs`<br>`@desktop/pixelator_gpu.rs` | 缩放、截断、半像素偏移和结束层回写 |
+| `Shaders.java` | 已补待验 | `@desktop/construct_gpu.rs`<br>`@desktop/env_renderers_gpu.rs` | 护盾、建造束和空间着色器按真实视口取值 |
+| `Trail.java` | 已核部分 | `graphics/trail.rs`<br>`entities/comp/water_move_comp.rs`<br>`content/fx.rs` | 复制字段、按 delta 插删与宽度插值、微宽跳过、四边形及末端盖；水上单位、子弹、trailFade 衰减绘制 |
 | `Voronoi.java` | 仅映射 | `graphics/voronoi.rs` | 待核 `generate`、`generateVoronoi` |
 
 #### `core/src/mindustry/graphics/g3d/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `GenericMesh.java` | 已核部分 | `graphics/g3d/planet_mesh.rs`<br>`@desktop/planet_gpu.rs` | 行星网格按类型分派，桌面保有 GPU 资源 |
-| `HexMesh.java` | 仅映射 | `graphics/g3d/planet_mesh.rs` | 待核 `preRender` |
-| `HexMesher.java` | 已核部分 | `graphics/g3d/mesh_builder.rs`<br>`graphics/g3d/planet_mesh.rs` | 行星、恒星、云层及噪声采样 |
-| `HexSkyMesh.java` | 仅映射 | `graphics/g3d/planet_mesh.rs` | 待核 `getHeight`、`getColor` |
-| `MatMesh.java` | 仅映射 | `graphics/g3d/planet_mesh.rs` | 待核 `render`、`dispose` |
-| `MeshBuilder.java` | 仅映射 | `graphics/g3d/mesh_builder.rs` | 待核 `buildIcosphere`、`buildPlanetGrid` |
-| `MultiMesh.java` | 仅映射 | `graphics/g3d/planet_mesh.rs` | 待核 `render`、`dispose` |
-| `NoiseMesh.java` | 仅映射 | `graphics/g3d/planet_mesh.rs` | 待核 `getHeight`、`getColor` |
-| `PlanetGrid.java` | 仅映射 | `graphics/g3d/planet_grid.rs` | 待核 `create`、`initialGrid` |
-| `PlanetMesh.java` | 仅映射 | `graphics/g3d/planet_mesh.rs` | 待核 `preRender`、`render` |
+| `GenericMesh.java` | 已补待验 | `graphics/g3d/planet_mesh.rs`<br>`graphics/g3d/planet_renderer.rs`<br>`@desktop/planet_gpu.rs` | 绝对半径、子网格、矩阵、云层和球体着色器；续核子矩阵解析及脚本 |
+| `HexMesh.java` | 已补待验 | `graphics/g3d/planet_mesh.rs`<br>`graphics/g3d/planet_renderer.rs`<br>`@desktop/planet_gpu.rs` | 绝对半径、子网格、矩阵、云层和球体着色器；续核子矩阵解析及脚本 |
+| `HexMesher.java` | 已补待验 | `graphics/g3d/mesh_builder.rs`<br>`@desktop/planet_gpu.rs` | 采样、发光、短索引、法线及颜色打包，逐面递归球体细分 |
+| `HexSkyMesh.java` | 已补待验 | `graphics/g3d/planet_mesh.rs`<br>`graphics/g3d/planet_renderer.rs`<br>`@desktop/planet_gpu.rs` | 绝对半径、子网格、矩阵、云层和球体着色器；续核子矩阵解析及脚本 |
+| `MatMesh.java` | 已补待验 | `graphics/g3d/planet_mesh.rs`<br>`graphics/g3d/planet_renderer.rs`<br>`@desktop/planet_gpu.rs` | 绝对半径、子网格、矩阵、云层和球体着色器；续核子矩阵解析及脚本 |
+| `MeshBuilder.java` | 已补待验 | `graphics/g3d/mesh_builder.rs`<br>`@desktop/planet_gpu.rs` | 采样、发光、短索引、法线及颜色打包，逐面递归球体细分 |
+| `MultiMesh.java` | 已补待验 | `graphics/g3d/planet_mesh.rs`<br>`graphics/g3d/planet_renderer.rs`<br>`@desktop/planet_gpu.rs` | 绝对半径、子网格、矩阵、云层和球体着色器；续核子矩阵解析及脚本 |
+| `NoiseMesh.java` | 已补待验 | `graphics/g3d/planet_mesh.rs`<br>`graphics/g3d/planet_renderer.rs`<br>`@desktop/planet_gpu.rs` | 绝对半径、子网格、矩阵、云层和球体着色器；续核子矩阵解析及脚本 |
+| `PlanetGrid.java` | 已补待验 | `graphics/g3d/planet_grid.rs` | 邻接与缓存已核；补 Ptile 属性 |
+| `PlanetMesh.java` | 已补待验 | `graphics/g3d/planet_mesh.rs`<br>`graphics/g3d/planet_renderer.rs`<br>`@desktop/planet_gpu.rs` | 绝对半径、子网格、矩阵、云层和球体着色器；续核子矩阵解析及脚本 |
 | `PlanetParams.java` | 已补待验 | `@desktop/background_gpu.rs`<br>`graphics/g3d/planet_params.rs` | 核对视角及行星参数，新接世界背景 |
-| `PlanetRenderer.java` | 已补待验 | `@desktop/planet_gpu.rs`<br>`graphics/g3d/planet_renderer.rs` | 离屏行星画面、原版阈值和强度、6 次模糊 |
-| `ShaderSphereMesh.java` | 仅映射 | `graphics/g3d/planet_mesh.rs` | 待核定义、默认值和调用处 |
-| `SunMesh.java` | 仅映射 | `graphics/g3d/planet_mesh.rs` | 待核 `getHeight`、`getColor` |
+| `PlanetRenderer.java` | 已补待验 | `@desktop/planet_gpu.rs`<br>`graphics/g3d/planet_renderer.rs` | 离屏、事件、泛光、近裁面、逆投影拾取、视锥和图标顶点 |
+| `ShaderSphereMesh.java` | 已补待验 | `graphics/g3d/planet_mesh.rs`<br>`graphics/g3d/planet_renderer.rs`<br>`@desktop/planet_gpu.rs` | 绝对半径、子网格、矩阵、云层和球体着色器；续核子矩阵解析及脚本 |
+| `SunMesh.java` | 已补待验 | `graphics/g3d/planet_mesh.rs`<br>`graphics/g3d/planet_renderer.rs`<br>`@desktop/planet_gpu.rs` | 绝对半径、子网格、矩阵、云层和球体着色器；续核子矩阵解析及脚本 |
 
 ### core-input
 
@@ -528,12 +534,12 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Binding.java` | 已核部分 | `input/binding.rs` | 固定键名和默认轴；动态模组键位仍待补 |
-| `DesktopInput.java` | 已补待验 | `input/desktop_input.rs`<br>`input/payload_input.rs` | 11 已编译 Duo 快捷键建造；另补桌面载荷按键、旋转、底部建造及重生提示 |
-| `InputHandler.java` Δ | 已补待验 | `input/payload_input.rs`<br>`input/mobile_input/movement.rs` | 11 已编译 Duo 取放；另补载荷共用请求和蓝图保存入口 |
-| `MobileInput.java` | 已补待验 | `input/payload_input.rs`<br>`input/mobile_input/movement.rs` | 共享载荷请求、单位优先级、地块点击和投放检查 |
-| `PlaceMode.java` | 仅映射 | `input/place_mode.rs` | 待核枚举值、顺序和使用处 |
-| `Placement.java` | 仅映射 | `input/placement.rs` | 待核 `unlockedNow`、`positionsValid` |
+| `Binding.java` | 已补待验 | `input/binding.rs` | 动态绑定表、模组重新绑定、轴与滚轮、脚本和设置持久化；待核布局键名和设备 |
+| `DesktopInput.java` | 已补待验 | `input/desktop_input.rs`<br>`input/payload_input.rs` | 11 已验 Duo 和 160.8 传送带建拆；另补载荷、接管、选框、命令和菜单恢复 |
+| `InputHandler.java` Δ | 已补待验 | `input/remote_control.rs`<br>`input/payload_input.rs` | 11 已验本地取放和联机建拆；另补接管、蓝图、切换过滤、特效跟随及帧输入顺序 |
+| `MobileInput.java` | 已补待验 | `input/payload_input.rs`<br>`input/mobile_input/movement.rs` | 共享载荷请求、优先级、投放间隔与设备无关更新顺序 |
+| `PlaceMode.java` | 整体验收 | `input/place_mode.rs`<br>`input/desktop_input.rs`<br>`input/mobile_input/plans.rs` | 5 项顺序和 none 缺省；桌面放拆、移动端蓝图及重建选择、绘制与复位一致 |
+| `Placement.java` | 已核部分 | `input/placement.rs` | 4 向寻路上限 1000、直线与矩形归一化、链升级、取远点、桥接运费和配置 |
 
 ### core-io
 
@@ -541,24 +547,24 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `JsonIO.java` | 仅映射 | `io/json_io.rs`<br>`io/ubjson.rs` | 待核 `read`、`write` |
-| `MapIO.java` | 已补待验 | `io/map_io.rs`<br>`editor/map_editor.rs` | 预览队伍、覆盖、无效块、核心类型、石地板和统计重置；读图在编辑器 |
+| `JsonIO.java` | 已补待验 | `game/rules_json.rs`<br>`game/json_fields.rs` | 规则按字段、Arc 非有限值、旧名称迁移；补标记及目标原型省略 |
+| `MapIO.java` | 已补待验 | `io/map_io.rs`<br>`editor/map_editor.rs` | 预览、核心、地板与整数解析；新增编辑器读档入口，续验带资源、实体及标记地图 |
 | `SaveFileReader.java` | 已核部分 | `io/save_file_reader.rs` | 迁移表与 StringMap 读取 |
-| `SaveIO.java` | 已补待验 | `io/save_io.rs`<br>`io/save_runtime.rs` | 11 已编译专服自读与 160.8 双向 Maze 存档；另改历史预览跳块及元数据编码 |
-| `SaveMeta.java` | 已补待验 | `io/save_runtime_meta.rs`<br>`io/save_meta.rs` | 时间、波次和视角按原版浮点转字符串 |
+| `SaveIO.java` | 已补待验 | `io/save_io.rs`<br>`io/save_runtime.rs` | 11 已验专服自读与 160.8 双向 Maze 存档；另改预览、元数据独立重读、备份报错 |
+| `SaveMeta.java` | 编译已过 | `io/save_runtime_meta.rs`<br>`io/save_meta.rs` | 12：按原版浮点写时间、波次和视角 |
 | `SaveOptions.java` | 已核部分 | `io/save_options.rs` | 存档选项传入现有主流程 |
 | `SavePreviewLoader.java` | 已核部分 | `@desktop/minimap_gpu.rs` | 预览载入及 GPU 资源入口 |
-| `SaveReadState.java` | 仅映射 | `io/save_runtime_meta.rs` | 待核定义、默认值和调用处 |
-| `SaveVersion.java` Δ | 已补待验 | `io/save_version.rs`<br>`io/map_io.rs` | 11 已编译 Maze 双向存档；另改代理格、旧版连续块和地块中心，待验 |
-| `TypeIO.java` Δ | 已补待验 | `io/type_io.rs`<br>`io/entity_sync.rs` | 01、02 已编译管理对象和受控单位位姿；新加地块引用及空值 -1 |
+| `SaveReadState.java` | 已核部分 | `io/save_runtime_meta.rs`<br>`io/save_runtime.rs` | 版本规则推迟解析，建筑按读取顺序传入实体阶段；预览独立 |
+| `SaveVersion.java` Δ | 编译已过 | `io/save_version.rs`<br>`io/map_io.rs` | 11 已验 Maze 双向存档；12、13：地块顺序和 v13 路径告警 |
+| `TypeIO.java` Δ | 编译已过 | `io/type_io.rs`<br>`io/entity_sync.rs` | 11 已验原版联机建拆；13：逻辑数据、图纸字典 tag 5 和地块引用 |
 
 #### `core/src/mindustry/io/versions/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `LegacyIO.java` | 已补待验 | `game/spawn_group.rs`<br>`ui/dialogs/join_dialog.rs` | 03 已编译旧单位映射；另补旧服务器列表迁移 |
+| `LegacyIO.java` | 编译已过 | `game/spawn_group.rs`<br>`ui/dialogs/join_dialog.rs` | 03、13：旧单位映射与旧服务器列表迁移 |
 | `LegacyRegionSaveVersion.java` | 已核部分 | `io/save_io.rs`<br>`io/save_runtime.rs` | v1–6 仅元数据、内容、地图、实体，v7 起自定义区 |
-| `LegacySaveVersion.java` Δ | 已补待验 | `io/save_version.rs`<br>`io/map_io.rs` | 01 已编译尺寸限制；另补代理格数据、旧版连续块、读写顺序和地块中心 |
+| `LegacySaveVersion.java` Δ | 编译已过 | `io/save_version.rs`<br>`io/map_io.rs` | 01、12：尺寸限制、旧地图连续块、代理格与读写顺序 |
 | `LegacySaveVersion2.java` | 编译已过 | `io/save_legacy.rs`<br>`io/world_entity_io.rs` | 10：旧实体类名、无提供器跳段 |
 | `Save1.java` | 已核部分 | `io/save_legacy.rs` | 读取地图时跳过旧实体 |
 | `Save10.java` | 已核部分 | `io/save_legacy.rs` | 四字节分块及 allBuildings 收尾 |
@@ -573,7 +579,7 @@
 | `Save7.java` | 编译已过 | `io/save_legacy.rs`<br>`io/world_entity_io.rs` | 10：短块无提供器跳段、同 ID 读取及建筑组收尾 |
 | `Save8.java` | 编译已过 | `io/save_legacy.rs`<br>`io/world_entity_io.rs` | 10：短块无提供器跳段、同 ID 读取及建筑组收尾 |
 | `Save9.java` | 编译已过 | `io/save_legacy.rs`<br>`io/world_entity_io.rs` | 10：短块无提供器跳段、同 ID 读取及建筑组收尾 |
-| `ShortChunkSaveVersion.java` Δ | 已补待验 | `io/save_version.rs`<br>`io/map_io.rs` | 01 已编译尺寸限制；另补代理格数据、旧版连续块、读写顺序和地块中心 |
+| `ShortChunkSaveVersion.java` Δ | 编译已过 | `io/save_version.rs`<br>`io/map_io.rs` | 01、12：尺寸限制、旧地图连续块、代理格与读写顺序 |
 
 ### core-logic
 
@@ -582,41 +588,41 @@
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
 | `ConditionOp.java` | 已核部分 | `logic/condition_op.rs` | 运算与严格比较分支 |
-| `Controllable.java` | 仅映射 | `logic/controllable.rs` | 待核 `control`、`team` |
-| `CutsceneAction.java` | 仅映射 | `logic/cutscene_action.rs` | 待核枚举值、顺序和使用处 |
-| `FetchType.java` | 仅映射 | `logic/fetch_type.rs` | 待核枚举值、顺序和使用处 |
-| `GlobalVars.java` | 已补待验 | `modding/script_host/global_vars.rs`<br>`logic/global_vars.rs` | 02、11 已编译全局文档和脚本注册；新增按原对象判断等待标识 |
-| `GlobalVarsDialog.java` | 编译已过 | `ui/dialogs/logic_dialog.rs`<br>`ui/logic/global_entries.rs` | 02：处理器和地图目标共用实时全局文档及状态别名 |
+| `Controllable.java` | 已核部分 | `logic/controllable.rs` | 两个 control 重载与所属队 |
+| `CutsceneAction.java` | 已核部分 | `logic/cutscene_action.rs` | 7 项枚举顺序及参数 |
+| `FetchType.java` | 已核部分 | `logic/fetch_type.rs` | 8 项枚举顺序及参数 |
+| `GlobalVars.java` | 已补待验 | `modding/script_host/global_vars.rs`<br>`logic/global_vars.rs` | 02、11 已编译文档和注册；补实际等待标识及音频卸载移除变量 |
+| `GlobalVarsDialog.java` | 已补待验 | `ui/dialogs/logic_dialog.rs`<br>`ui/logic/global_entries.rs` | 字体及图集、15 tick 刷新、滚动及分组；补标题、原生提示及变量显示条件 |
 | `LAccess.java` | 编译已过 | `modding/script_host/global_vars.rs`<br>`logic/l_access.rs` | 11：脚本数值转换、权限、枚举及变量访问 |
 | `LAssembler.java` | 编译已过 | `logic/l_assembler.rs` | 02：共用状态别名解析 |
-| `LCanvas.java` | 已补待验 | `ui/logic/statement_editor.rs`<br>`ui/logic/l_canvas.rs` | 颜色、对齐、绘制层及标记弹层，布尔切换和解析复制 |
-| `LCategory.java` | 仅映射 | `logic/l_category.rs` | 待核 `localized`、`description` |
-| `LDrawable.java` | 仅映射 | `logic/l_drawable.rs` | 待核 `draw`、`drawable` |
-| `LExecutor.java` | 已补待验 | `logic/unit_control.rs`<br>`logic/payload_control.rs` | 04、10、11 已编译物品、过滤器及配置；新增地板异常中断、按原对象判等待 |
-| `LLocate.java` | 仅映射 | `logic/l_locate.rs` | 待核枚举值、顺序和使用处 |
-| `LMarkerControl.java` | 仅映射 | `logic/l_marker_control.rs` | 待核枚举值、顺序和使用处 |
+| `LCanvas.java` | 已补待验 | `ui/logic/l_canvas.rs`<br>`ui/logic/l_canvas/statement_layout.rs` | 12 已编译颜色、弹层及复制；补分组换行、字体、标题、按钮命中及跳线高度 |
+| `LCategory.java` | 已补待验 | `logic/l_category.rs` | 按字体及图集排版，数值 15 tick 刷新，保留滚动；按注册顺序生成分组 |
+| `LDrawable.java` | 已核部分 | `world/blocks/logic/runtime.rs`<br>`logic/l_drawable.rs` | 权限、绘制队列、UTF-16 和变量读写在 WorldLogicHost 分派 |
+| `LExecutor.java` | 已补待验 | `logic/unit_control.rs`<br>`logic/payload_control.rs` | 11 已编译配置及子弹目标；新增引用、事件、队列等待和非特权脚本执行 |
+| `LLocate.java` | 已核部分 | `logic/l_locate.rs` | 4 项枚举顺序及参数 |
+| `LMarkerControl.java` | 已核部分 | `logic/l_marker_control.rs` | 26 项枚举顺序及参数 |
 | `LParser.java` Δ | 编译已过 | `logic/l_parser.rs` | 02：共用状态别名解析 |
-| `LPrintable.java` | 仅映射 | `logic/l_printable.rs` | 待核 `printable`、`print` |
-| `LReadable.java` | 仅映射 | `logic/l_readable.rs` | 待核 `read`、`readable` |
-| `LStatement.java` | 已补待验 | `ui/logic/statement_editor.rs`<br>`ui/logic/l_canvas.rs` | 颜色、对齐、绘制层及标记弹层，布尔切换和解析复制 |
-| `LStatements.java` | 已补待验 | `ui/logic/statement_editor.rs`<br>`ui/logic/l_canvas.rs` | 图标、指令、矿物、状态、天气及感知属性选择器，待补声音预听和精确布局 |
-| `LUnitControl.java` | 仅映射 | `logic/l_unit_control.rs` | 待核枚举值、顺序和使用处 |
+| `LPrintable.java` | 已核部分 | `world/blocks/logic/runtime.rs`<br>`logic/l_printable.rs` | 权限、绘制队列、UTF-16 和变量读写在 WorldLogicHost 分派 |
+| `LReadable.java` | 已核部分 | `world/blocks/logic/runtime.rs`<br>`logic/l_readable.rs` | 权限、绘制队列、UTF-16 和变量读写在 WorldLogicHost 分派 |
+| `LStatement.java` | 已补待验 | `ui/logic/l_canvas.rs`<br>`ui/logic/l_canvas/statement_layout.rs` | 12 已编译颜色、弹层及复制；补分组换行、字体、标题、按钮命中及跳线高度 |
+| `LStatements.java` | 已补待验 | `ui/logic/statement_editor.rs`<br>`ui/logic/l_canvas.rs` | 12 已编译图形选择；补试听、类型过滤和语句紧凑布局，53 条注册生效 |
+| `LUnitControl.java` | 已核部分 | `logic/l_unit_control.rs` | 21 项枚举顺序及参数 |
 | `LVar.java` | 编译已过 | `modding/script_host/global_vars.rs`<br>`logic/l_var.rs` | 11：脚本数值转换、权限、枚举及变量访问 |
-| `LWritable.java` | 仅映射 | `logic/l_writable.rs` | 待核 `write`、`writable` |
-| `LogicDialog.java` | 编译已过 | `ui/dialogs/logic_dialog.rs`<br>`ui/logic/global_entries.rs` | 02：处理器和地图目标共用实时全局文档及状态别名 |
-| `LogicFx.java` | 仅映射 | `logic/logic_fx.rs` | 待核 `entries`、`add` |
+| `LWritable.java` | 已核部分 | `world/blocks/logic/runtime.rs`<br>`logic/l_writable.rs` | 权限、绘制队列、UTF-16 和变量读写在 WorldLogicHost 分派 |
+| `LogicDialog.java` | 已补待验 | `ui/dialogs/logic_dialog.rs`<br>`ui/logic/global_entries.rs` | 字体及图集、15 tick 刷新、滚动及分组；补标题、原生提示及变量显示条件 |
+| `LogicFx.java` | 已核部分 | `logic/logic_fx.rs` | 33 项效果、参数和图标范围；替换保持有序键与引用 |
 | `LogicOp.java` | 已核部分 | `logic/logic_op.rs` | 运算与严格比较分支 |
-| `LogicRule.java` | 仅映射 | `logic/logic_rule.rs` | 待核枚举值、顺序和使用处 |
-| `LogicScript.java` | 仅映射 | `logic/logic_script.rs` | 待核 `run` |
-| `MessageType.java` | 仅映射 | `logic/message_type.rs` | 待核枚举值、顺序和使用处 |
-| `QueryShape.java` | 仅映射 | `logic/query_shape.rs` | 待核枚举值、顺序和使用处 |
-| `QueryType.java` | 仅映射 | `logic/query_type.rs` | 待核枚举值、顺序和使用处 |
+| `LogicRule.java` | 已核部分 | `logic/logic_rule.rs` | 31 项枚举顺序及参数 |
+| `LogicScript.java` | 已补待验 | `logic/logic_script.rs` | 已核超时、变量和停止；修正特权汇编与非特权执行区别，原版未启用 |
+| `MessageType.java` | 已核部分 | `logic/message_type.rs` | 4 项枚举顺序及参数 |
+| `QueryShape.java` | 已核部分 | `logic/query_shape.rs` | 2 项枚举顺序及参数 |
+| `QueryType.java` | 已核部分 | `logic/query_type.rs` | 3 项枚举；仅单位和建筑支持 queryable |
 | `RadarSort.java` | 已核部分 | `logic/radar_sort.rs` | 雷达排序和目标筛选 |
 | `RadarTarget.java` | 已核部分 | `logic/radar_target.rs` | 雷达排序和目标筛选 |
-| `Ranged.java` | 仅映射 | `logic/ranged.rs` | 待核 `range` |
-| `Senseable.java` | 仅映射 | `logic/senseable.rs` | 待核 `sense`、`senseObject` |
-| `Settable.java` | 仅映射 | `logic/settable.rs` | 待核 `setProp` |
-| `TileLayer.java` | 仅映射 | `logic/tile_layer.rs` | 待核枚举值、顺序和使用处 |
+| `Ranged.java` | 已核部分 | `logic/ranged.rs` | 位置、阵营及半径 |
+| `Senseable.java` | 已核部分 | `logic/senseable.rs` | 区分 NoSensed 与空对象；默认内容感知为 0 |
+| `Settable.java` | 已核部分 | `logic/settable.rs` | 三类 setProp |
+| `TileLayer.java` | 已核部分 | `logic/tile_layer.rs` | 4 项枚举；settable 排除 building |
 
 ### core-maps
 
@@ -624,12 +630,12 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Map.java` | 已补待验 | `maps/map.rs` | 旧类名前缀、缺省规则、热星球推断、滤镜回退及按真实核心另存；工坊待核 |
+| `Map.java` | 已补待验 | `maps/map.rs` | 12 已编译预览及规则；另接用户扩展名、按模组顺序装载、预览排序和工坊来源 |
 | `MapException.java` | 已核部分 | `maps/map_exception.rs` | 错误字段与消息 |
-| `MapPreviewLoader.java` | 已核部分 | `@desktop/map_preview_gpu.rs`<br>`@desktop/map_preview_textures.rs` | 地图预览加载与纹理生命周期 |
-| `Maps.java` Δ | 已补待验 | `maps/maps.rs`<br>`@server/maps.rs` | 旧类名前缀、缺省规则、热星球推断、滤镜回退及按真实核心另存；工坊待核 |
+| `MapPreviewLoader.java` | 编译已过 | `@desktop/map_preview_gpu.rs`<br>`@desktop/map_preview_textures.rs` | 13：世界载入、重置、更新和雾区前预览检查 |
+| `Maps.java` Δ | 已补待验 | `maps/maps.rs`<br>`@server/maps.rs` | 12 已编译预览及规则；另接用户扩展名、按模组顺序装载、预览排序和工坊来源 |
 | `SectorDamage.java` | 编译已过 | `maps/sector_damage.rs` | 08：两阶段离线损伤、寻路与重建，严格半径和碎石随机精度 |
-| `SectorSubmissions.java` | 仅映射 | `maps/sector_submissions.rs` | 待核 `registerSectors`、`register` |
+| `SectorSubmissions.java` | 已核部分 | `maps/sector_submissions.rs` | 46 登记、51 讨论、3 类特殊预设和敌基地链接 |
 
 #### `core/src/mindustry/maps/filters/`
 
@@ -640,11 +646,11 @@
 | `CoreSpawnFilter.java` | 已核部分 | `maps/filters/core_spawn_filter.rs` | 核心中心或全体核心格与洗牌索引 0 |
 | `DistortFilter.java` | 已核部分 | `maps/filters/distort_filter.rs` | 已核采样、阈值、目标及适用的旋转和合成保护 |
 | `EnemySpawnFilter.java` | 已核部分 | `maps/filters/enemy_spawn_filter.rs` | 核心中心或全体核心格与洗牌索引 0 |
-| `FilterOption.java` | 仅映射 | `maps/filters/filter_option.rs` | 待核 `display`、`build` |
-| `GenerateFilter.java` | 编译已过 | `maps/filters/generate_filter.rs` | 11：过滤器缓冲、地块和地图回调顺序 |
+| `FilterOption.java` | 编译已过 | `maps/filters/filter_option.rs` | 11、13：选项、镜线、滤镜回调、双缓冲预览及移动采样 |
+| `GenerateFilter.java` | 编译已过 | `maps/filters/generate_filter.rs` | 11、13：选项、镜线、滤镜回调、双缓冲预览及移动采样 |
 | `LogicFilter.java` | 编译已过 | `maps/filters/logic_filter.rs` | 10：空代码更新地图变量、跳过装配失败并保留执行错误 |
 | `MedianFilter.java` | 已核部分 | `maps/filters/median_filter.rs` | 已核采样、阈值、目标及适用的旋转和合成保护 |
-| `MirrorFilter.java` | 已核部分 | `maps/filters/mirror_filter.rs` | 已核采样、阈值、目标及适用的旋转和合成保护 |
+| `MirrorFilter.java` | 编译已过 | `maps/filters/mirror_filter.rs` | 11、13：选项、镜线、滤镜回调、双缓冲预览及移动采样 |
 | `NoiseFilter.java` | 已核部分 | `maps/filters/noise_filter.rs` | 已核采样、阈值、目标及适用的旋转和合成保护 |
 | `OreFilter.java` | 已核部分 | `maps/filters/ore_filter.rs` | 已核采样、阈值、目标及适用的旋转和合成保护 |
 | `OreMedianFilter.java` | 已核部分 | `maps/filters/ore_median_filter.rs` | 已核采样、阈值、目标及适用的旋转和合成保护 |
@@ -658,21 +664,21 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `BaseGenerator.java` | 仅映射 | `maps/generators/base_generator.rs` | 待核 `getDifficultyWall`、`generate` |
-| `BasicGenerator.java` | 编译已过 | `core/sector_loader.rs`<br>`type_/planet.rs` | 03：星区使用生成器的 defaultLoadout |
-| `BlankPlanetGenerator.java` | 仅映射 | `maps/planet/asteroid_generator.rs` | 待核 `addWeather`、`generate` |
-| `FileMapGenerator.java` | 已补待验 | `maps/generators/file_map_generator.rs` | 两端统一按模组文件树解析预设及投稿地图 |
-| `PlanetGenerator.java` | 仅映射 | `maps/generators/planet_generator.rs` | 待核 `generateSector`、`onSectorCaptured` |
-| `WorldGenerator.java` | 仅映射 | `maps/generators/world_generator.rs` | 待核 `generate`、`postGenerate` |
+| `BaseGenerator.java` | 已补待验 | `maps/generators/base_generator.rs` | 墙与矿机类型、核心和地块引用、生成滤镜、天气地貌同分次序 |
+| `BasicGenerator.java` | 已补待验 | `core/sector_loader.rs`<br>`type_/planet.rs` | 墙与矿机类型、核心和地块引用、生成滤镜、天气地貌同分次序 |
+| `BlankPlanetGenerator.java` | 已核部分 | `maps/planet/asteroid_generator.rs` | 空白世界、行星与地形生成步骤 |
+| `FileMapGenerator.java` | 编译已过 | `maps/generators/file_map_generator.rs` | 13：地块和核心引用、生成滤镜、天气与地貌同分次序 |
+| `PlanetGenerator.java` | 编译已过 | `maps/generators/planet_generator.rs` | 13：地块和核心引用、生成滤镜、天气与地貌同分次序 |
+| `WorldGenerator.java` | 已核部分 | `maps/generators/world_generator.rs` | 空白世界、行星与地形生成步骤 |
 
 #### `core/src/mindustry/maps/planet/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `AsteroidGenerator.java` | 已补待验 | `@desktop/background_gpu.rs`<br>`maps/planet/asteroid_generator.rs` | 核对视角及行星参数，新接世界背景 |
-| `ErekirPlanetGenerator.java` | 仅映射 | `maps/planet/erekir_planet_generator.rs` | 待核 `getHeight`、`getColor` |
-| `SerpuloPlanetGenerator.java` | 仅映射 | `maps/planet/serpulo_planet_generator.rs`<br>`@desktop/campaign_context.rs` | 待核 `rawHeight`、`onSectorCaptured` |
-| `TantrosPlanetGenerator.java` | 仅映射 | `maps/planet/tantros_planet_generator.rs` | 待核 `getHeight`、`getColor` |
+| `AsteroidGenerator.java` | 编译已过 | `@desktop/background_gpu.rs`<br>`maps/planet/asteroid_generator.rs` | 13：小行星生成和世界背景参数 |
+| `ErekirPlanetGenerator.java` | 已补待验 | `maps/planet/erekir_planet_generator.rs` | 发射、地形、矿脉、喷气孔、波次已核；邻矿高树按真实 TallBlock 移除 |
+| `SerpuloPlanetGenerator.java` | 已补待验 | `maps/planet/serpulo_planet_generator.rs`<br>`@desktop/campaign_context.rs` | 房间、地形、遗迹和规则已核；补噪声双精比较、地块身份及世界层写入 |
+| `TantrosPlanetGenerator.java` | 已核部分 | `maps/planet/tantros_planet_generator.rs` | 空白世界、行星与地形生成步骤 |
 
 ### core-mod
 
@@ -681,34 +687,34 @@
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
 | `ClassLoaderCloser.java` | 未实现 | `modding/mods.rs` | 与 Java 插件的类加载器关闭入口一起处理 |
-| `ClassMap.java` | 仅映射 | `modding/block_class_map.rs` | 待核定义、默认值和调用处 |
-| `ContentParser.java` Δ | 已补待验 | `modding/content_parser.rs`<br>`modding/patch_patterns.rs` | 03、09 已编译蓝图、控制器、武器及能力；另补 8 种射击模式 |
+| `ClassMap.java` | 已补待验 | `modding/content_parser.rs`<br>`modding/block_class_map.rs` | 天气、液体与阵营类型声明、文件定位和加载身份 |
+| `ContentParser.java` Δ | 已补待验 | `modding/content_parser.rs`<br>`modding/patch_patterns.rs` | 03、09 已编译蓝图、控制器和能力；新增射击模式、内联状态及初始化次序 |
 | `DataAssetCache.java` | 已核部分 | `modding/data_asset_cache.rs` | 字段及加载语义 |
-| `DataAudioLoader.java` | 仅映射 | `@desktop/asset_runtime.rs`<br>`@desktop/audio_backend.rs` | 待核 `load`、`unload` |
+| `DataAudioLoader.java` | 已补待验 | `ui/logic/l_canvas/sound_picker.rs`<br>`@desktop/audio_backend/logic_sound.rs` | 已核声音编号从 100001、流式阈值、路径和卸载；补试听、失效档案及变量移除 |
 | `DataBundleLoader.java` | 已核部分 | `modding/data_bundle_loader.rs`<br>`@desktop/asset_runtime.rs` | 多次加载的还原顺序待核 |
 | `DataImagePacker.java` Δ | 编译已过 | `@desktop/asset_runtime.rs`<br>`@desktop/renderer.rs` | 02：依据 PNG 头读取尺寸并限制解码 |
-| `DataManager.java` Δ | 编译已过 | `@desktop/map_assets_icons.rs`<br>`modding/data_manager.rs` | 02：地图图标缓存输入复用 PNG 校验 |
-| `DataPatcher.java` Δ | 已补待验 | `modding/data_patcher.rs`<br>`modding/patch_draw.rs` | 05、09 已编译共享消费者、能力、队伍及撤销；另补绘制器与部件 |
-| `Mod.java` | 未实现 | `modding/mods.rs` | 缺 Java 字节码加载与入口；脚本支持与此分开核 |
+| `DataManager.java` Δ | 已补待验 | `@desktop/map_assets_icons.rs`<br>`modding/data_manager.rs` | 02 已编译地图图标 PNG 输入；新增内容图标重建和公共描边 |
+| `DataPatcher.java` Δ | 已补待验 | `modding/data_patcher.rs`<br>`modding/patch_draw.rs` | 05、09 已编译共享消费及撤销；另补绘制器、部件和非致命报告，续核未知字段 |
+| `Mod.java` | 已补待验 | `modding/java_mod.rs`<br>`net/client_commands/java_commands.rs` | 新增 Java 模组与隐藏插件加载、初始化、命令和卸载调用；待 JVM 宿主和实际插件联调 |
 | `ModClassLoader.java` | 未实现 | `modding/mods.rs` | 缺 Java 字节码加载与入口；脚本支持与此分开核 |
 | `ModListing.java` | 已核部分 | `modding/mod_listing.rs` | 字段及加载语义 |
-| `Mods.java` | 已补待验 | `modding/mods.rs`<br>`modding/mod_source.rs` | 11 已编译加载阶段；新增错误按模组和文件分组、滚动裁剪及下载临时名处理 |
+| `Mods.java` | 已补待验 | `modding/mods.rs`<br>`modding/mod_source.rs` | 11 已编译初始化；另补依赖次序、错误分组、状态闭包、Java 宿主、图集与工坊订阅 |
 | `NoPatch.java` | 已核部分 | `modding/data_patcher.rs`<br>`modding/patch_objects.rs` | 身份字段及部分块字段禁止补丁修改；声明解析与补丁分开 |
-| `Plugin.java` | 未实现 | `modding/mods.rs` | 缺 Java 字节码加载与入口；脚本支持与此分开核 |
-| `Scripts.java` | 已补待验 | `modding/script_host/packets.rs`<br>`modding/scripts.rs` | 07 已编译对象查询；新增自定义文本及二进制包脚本处理 |
+| `Plugin.java` | 已补待验 | `modding/java_mod.rs`<br>`net/client_commands/java_commands.rs` | 新增 Java 模组与隐藏插件加载、初始化、命令和卸载调用；待 JVM 宿主和实际插件联调 |
+| `Scripts.java` | 已补待验 | `modding/scripts.rs`<br>`modding/script_host/log.rs`<br>`modding/script_host/content_fields.rs` | 07、11 已编译宿主及变量；另接逻辑数据、定制消息、Arc 即时日志和内容字段 |
 
 #### `core/src/mindustry/mod/data/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `BundleAsset.java` | 仅映射 | `modding/data/bundle_asset.rs` | 待核 `tryLoadCache`、`updateData` |
-| `ContentAsset.java` | 仅映射 | `modding/data/content_asset.rs` | 待核 `read`、`write` |
+| `BundleAsset.java` | 已补待验 | `modding/data/bundle_asset.rs` | 缓存部分加载失败时保留成功项、记错后继续刷新 |
+| `ContentAsset.java` | 已核部分 | `modding/data/content_asset.rs` | 默认单位、6 类、完整路径和覆写，短枚举及 i32 长度文本 |
 | `DataAsset.java` Δ | 编译已过 | `modding/data/data_asset.rs` | 01：路径规则及分块读取，每次至多 1 MiB |
-| `DataAssetType.java` | 仅映射 | `modding/data/data_asset_type.rs` | 待核 `create`、`localized` |
+| `DataAssetType.java` | 已核部分 | `modding/data/data_asset_type.rs` | 6 枚举的文件夹、扩展名、构造、嵌入及本地化 |
 | `ImageAsset.java` Δ | 编译已过 | `modding/data/image_asset.rs`<br>`@desktop/asset_runtime.rs` | 02：服务端推图边长上限 2000，地图和生成缓存 4000 |
-| `MusicAsset.java` | 仅映射 | `modding/data/music_asset.rs` | 待核 `getType` |
-| `PatchAsset.java` | 仅映射 | `modding/data/patch_asset.rs`<br>`service/random_uuid.rs` | 待核 `read`、`write` |
-| `SoundAsset.java` | 仅映射 | `modding/data/sound_asset.rs` | 待核 `getType` |
+| `MusicAsset.java` | 已核部分 | `modding/data/music_asset.rs` | 仅指定资源类型，复用基础读写 |
+| `PatchAsset.java` | 已补待验 | `modding/data/patch_asset.rs`<br>`service/random_uuid.rs` | 非对象显示原文，对象用最小化格式；编辑页保留原始文本 |
+| `SoundAsset.java` | 已核部分 | `modding/data/sound_asset.rs` | 仅指定资源类型，复用基础读写 |
 
 ### core-net
 
@@ -716,18 +722,18 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Administration.java` Δ | 已补待验 | `net/administration.rs`<br>`@server/config.rs` | 01、11 已编译交互过滤、名字、子网和投票；继续管理脚本事件 |
+| `Administration.java` Δ | 编译已过 | `net/administration.rs`<br>`@server/config.rs` | 11、13：交互、投票及 4 类封禁解禁事件 |
 | `ArcNetProvider.java` Δ | 编译已过 | `net/transport.rs`<br>`net/arc_net_provider.rs` | 11：1024 字节分片、首次空闲、UDP 批量、主机解析和发现应答 |
 | `BeControl.java` | 未实现 | — | 缺抢先版更新流程 |
-| `CrashHandler.java` | 仅映射 | `@server/crash_handler.rs` | 待核 `createReport`、`log` |
-| `Host.java` | 已核部分 | `net/host.rs` | 服务器信息字段及列表分组 |
-| `Net.java` | 已核部分 | `net/snapshot.rs`<br>`@desktop/native_network.rs` | 166 个消息路由、资源字段、800 字节快照及迷雾筛选；待原版互通 |
-| `NetConnection.java` | 编译已过 | `net/administration.rs`<br>`net/net_connection.rs` | 01、11：拒绝、踢出、保存时序、聊天格式及命令回调 |
-| `NetworkIO.java` | 已核部分 | `net/snapshot.rs`<br>`@desktop/native_network.rs` | writeWorld 使用 inFogTo，不替换为 isSyncHidden；资源字段及快照分组已核 |
+| `CrashHandler.java` | 已补待验 | `net/crash_handler.rs`<br>`@desktop/error_dialog.rs`<br>`@server/crash_handler.rs` | 归一错误和异常、报告、脚本和 Java 栈归因、补丁顺序、设置与断线；移动入口另核 |
+| `Host.java` | 已补待验 | `net/host.rs` | 脚本预连接可改主机属性，并共享模式和主机事件对象 |
+| `Net.java` | 已补待验 | `net/net.rs`<br>`net/snapshot.rs` | 11 已验 160.8 custom 联机；166 消息路由和 800 字节快照已核，统一双端错误处置 |
+| `NetConnection.java` | 已补待验 | `net/administration.rs`<br>`net/net_connection.rs` | 01、11、12 已编译交互和定向发送；新增脚本保留连接身份，不向同 ID 新对象发送 |
+| `NetworkIO.java` | 已验局部 | `net/snapshot.rs`<br>`@desktop/native_network.rs` | 11：原版 160.8 服允许 custom 后进 Maze，坐标、建拆和波次同步；另核雾区写入 |
 | `Packet.java` | 已核部分 | `net/packet.rs`<br>`net/rpc.rs` | 基本结构、流式进度和消息分发 |
-| `Packets.java` | 已核部分 | `net/packets.rs` | 基本结构、流式进度和消息分发 |
+| `Packets.java` | 已补待验 | `net/packets.rs`<br>`modding/script_host/packets.rs` | 消息结构已核；补握手事件中的可变字段及原地模组列表 |
 | `ServerGroup.java` | 已核部分 | `net/server_group.rs` | 服务器信息字段及列表分组 |
-| `SteamAdmin.java` | 未实现 | — | 缺 Steam 管理入口 |
+| `SteamAdmin.java` | 已补待验 | `net/steam_admin.rs`<br>`@desktop/native_network/steam_admin.rs` | 原生管理入口和开房定时刷新，未实连 Steam |
 | `Streamable.java` | 已核部分 | `net/streamable.rs` | 基本结构、流式进度和消息分发 |
 | `ValidateException.java` | 已核部分 | `net/validate_exception.rs` | 基本结构、流式进度和消息分发 |
 | `WorldReloader.java` | 编译已过 | `net/world_reloader.rs` | 11：重载前重置、玩家控制、回调和按句柄重分队 |
@@ -738,9 +744,9 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Achievement.java` | 仅映射 | `service/achievement.rs` | 待核 `complete`、`uncomplete` |
-| `GameService.java` | 仅映射 | `service/game_service.rs`<br>`service/event_registration.rs` | 待核 `init`、`trigger` |
-| `SStat.java` | 仅映射 | `service/s_stat.rs` | 待核 `get`、`max` |
+| `Achievement.java` | 已核部分 | `service/achievement.rs` | 90 项名称和顺序、25 项统计关联及门槛均已核；续验实际触发 |
+| `GameService.java` | 已补待验 | `service/building_achievements.rs`<br>`service/event_registration.rs` | 13 已编译首批事件；另接运输、建造、工厂、研究及战役成就，未写真实平台 |
+| `SStat.java` | 已核部分 | `service/s_stat.rs` | 21 个统计、增量队列与延迟检查 |
 
 ### core-type
 
@@ -748,27 +754,27 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Category.java` | 已核部分 | `type_/category.rs` | 前后枚举切换 |
+| `Category.java` | 整体验收 | `type_/category.rs`<br>`ui/fragments/placement_fragment.rs`<br>`modding/patch_meta.rs` | 10 项及名称、前后回绕，建造栏跳空回选与模组解析一致 |
 | `CellLiquid.java` | 已核部分 | `type_/cell_liquid.rs`<br>`entities/comp/puddle_comp.rs` | 气化、属性、蔓延和反应 |
 | `ErrorContent.java` | 已核部分 | `type_/error_content.rs` | 构造字段 |
-| `Item.java` | 已补待验 | `type_/item.rs` | 动画使用模拟循环全局时钟 |
-| `ItemSeq.java` | 已补待验 | `type_/item_seq.rs` | 星区与物资读取按原版键名大小写和数值转换 |
-| `ItemStack.java` | 已补待验 | `type_/item_stack.rs` | 星区与物资读取按原版键名大小写和数值转换 |
-| `Liquid.java` | 已核部分 | `type_/liquid.rs`<br>`entities/comp/puddle_comp.rs` | 气化、属性、蔓延和反应 |
-| `LiquidStack.java` | 已核部分 | `type_/liquid_stack.rs` | 比较和乘法 |
-| `MapLocales.java` | 已补待验 | `type_/map_locales.rs` | 存档与编辑器统一布尔及数值标签 |
+| `Item.java` | 已补待验 | `type_/item.rs` | 动画改用全局时钟；新增脚本字段读写 |
+| `ItemSeq.java` | 编译已过 | `type_/item_seq.rs` | 12：按原版键名和数值规则读写 |
+| `ItemStack.java` | 编译已过 | `type_/item_stack.rs` | 12：按原版键名和数值规则读写 |
+| `Liquid.java` | 已补待验 | `type_/liquid.rs`<br>`entities/comp/puddle_comp.rs` | 气化、属性、蔓延及反应已核；新增脚本字段读写 |
+| `LiquidStack.java` | 编译已过 | `type_/liquid_stack.rs` | 13：序列化省略初始水和零，读取浮点；另核比较和乘法 |
+| `MapLocales.java` | 编译已过 | `type_/map_locales.rs` | 12：存档与编辑器统一布尔及数值标签 |
 | `PayloadSeq.java` | 已核部分 | `type_/payload_seq.rs` | 新旧格式及计数 |
 | `PayloadStack.java` | 已核部分 | `type_/payload_stack.rs` | 默认项与排序 |
 | `Planet.java` | 已补待验 | `type_/planet.rs`<br>`core/sector_loader.rs` | 03 已编译初始蓝图；另补真实注册表规则与模组行星数据 |
-| `Publishable.java` | 已核部分 | `type_/publishable.rs` | 接口默认值；平台联动另核 |
-| `Sector.java` | 编译已过 | `ui/dialogs/research_dialog.rs`<br>`type_/sector.rs` | 11：战役研究取默认队核心，读取并扣除物资 |
-| `SectorDifficulty.java` | 已核部分 | `type_/sector_difficulty.rs` | 六个难度门槛 |
-| `SectorPreset.java` | 已补待验 | `type_/sector_preset.rs`<br>`modding/patch_campaign.rs` | 两端统一按模组文件树解析预设及投稿地图 |
-| `StatusEffect.java` | 已核部分 | `type_/status_effect.rs` | 周期伤害和治疗、转换叠加、统计 |
+| `Publishable.java` | 已补待验 | `type_/publishable.rs` | 接口默认值已核；接地图、蓝图和模组订阅及发布，未实连 Steam |
+| `Sector.java` | 已补待验 | `ui/dialogs/research_dialog.rs`<br>`type_/sector.rs` | 11 已编译默认队资源；另补基地、投影、光照和图标选择 |
+| `SectorDifficulty.java` | 整体验收 | `type_/sector_difficulty.rs`<br>`maps/sector_submissions.rs`<br>`type_/sector_model.rs` | 0、3、5、8、10、13；46+3 个预设及威胁分级到星球面板一致 |
+| `SectorPreset.java` | 编译已过 | `type_/sector_preset.rs`<br>`modding/patch_campaign.rs` | 13：两端统一通过模组文件树解析预设及投稿地图 |
+| `StatusEffect.java` | 已补待验 | `type_/status_effect.rs` | 免疫与缩短、战役解锁、动态位域和电击冻结事件；另补脚本读写 |
 | `TeamEntry.java` | 编译已过 | `type_/team_entry.rs`<br>`ui/dialogs/content_info_dialog.rs` | 11：真实注册表、解锁、分类、滚动和详情 |
-| `UnitType.java` | 编译已过 | `type_/unit_type.rs`<br>`content/runtime_context.rs` | 09、10：单位模板、履带及碾压，另核镜像、指令、研究和传感 |
-| `Weapon.java` | 编译已过 | `type_/weapon.rs`<br>`graphics/unit_renderer.rs` | 09：保留原射手；已核自动瞄准、交替连射与延迟 |
-| `Weather.java` | 编译已过 | `entities/weather_world.rs`<br>`io/world_entity_sync.rs` | 05：快照及存档沿用组内天气对象；已核粒子和噪声 |
+| `UnitType.java` | 已补待验 | `type_/unit_type.rs`<br>`content/runtime_context.rs` | 10 已编译履带；新增特效注册、补丁和脚本字段，旧嵌套对象身份待核 |
+| `Weapon.java` | 已补待验 | `type_/weapon.rs`<br>`graphics/unit_renderer.rs` | 09 已编译原射手；已核自动瞄准、交替连射及延迟；另补脚本字段 |
+| `Weather.java` | 已补待验 | `entities/weather_world.rs`<br>`io/world_entity_sync.rs` | 05 已编译天气对象引用；已核粒子和噪声，新增脚本字段读写 |
 
 #### `core/src/mindustry/type/unit/`
 
@@ -804,110 +810,110 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Bar.java` | 仅映射 | `ui/bar.rs` | 待核 `draw`、`reset` |
-| `BorderImage.java` | 仅映射 | `ui/dialogs/schematic_preview.rs`<br>`ui/dialogs/map_play_dialog.rs` | 边框由预览及各对话框内联；待核最近邻采样还原与透明底纹 |
-| `CoreItemsDisplay.java` | 已补待验 | `ui/core_items_display.rs` | 按实际发现顺序新增物品，四列、提示与重置 |
+| `Bar.java` | 已核部分 | `ui/bar.rs` | 构造、重设、下降闪动、插值、描边、过窄裁剪与文字 |
+| `BorderImage.java` | 已补待验 | `ui/dialogs/schematic_preview.rs`<br>`ui/dialogs/map_play_dialog.rs` | 存档预览适应尺寸、边框颜色和线宽；待核最近邻与透明底纹 |
+| `CoreItemsDisplay.java` | 已补待验 | `ui/core_items_display.rs` | 按发现顺序排四列，复用悬浮提示并更新数量、描边、背景和间距 |
 | `Displayable.java` | 已核部分 | `ui/fragments/placement_fragment.rs` | 悬停时判定单位、建筑和矿层显示资格，实时取值 |
-| `Elems.java` | 仅映射 | `ui/dialogs/settings_menu_dialog.rs` | 待核 `check` |
-| `FileChooser.java` | 仅映射 | `ui/file_chooser.rs`<br>`@ios/ios_launcher.rs` | 待核 `export`、`open` |
-| `Fonts.java` | 仅映射 | `ui/fonts.rs`<br>`ui/icon_draw.rs` | 待核 `draw`、`getUnicode` |
-| `GridImage.java` | 仅映射 | `ui/grid_image.rs` | 待核 `draw`、`setImageSize` |
-| `IntFormat.java` | 仅映射 | `ui/int_format.rs` | 待核 `get` |
-| `ItemsDisplay.java` | 仅映射 | `ui/items_display.rs` | 待核 `rebuild` |
-| `Links.java` | 仅映射 | `ui/links.rs` | 待核 `createLinks`、`getLinks` |
-| `Menus.java` Δ | 已补待验 | `ui/menus.rs`<br>`ui/menu_builder.rs` | 11 已编译输入与联机弹窗；新增原对象菜单事件及脚本派发 |
-| `Minimap.java` | 仅映射 | `ui/minimap.rs`<br>`@desktop/native_minimap.rs` | 待核 `draw`、`clicked` |
-| `MobileButton.java` | 已核部分 | `ui/fragments/menu_fragment.rs`<br>`@desktop/native_mobile_ui.rs` | 移动主菜单图标和文字按菜单布局实现，局内按钮另核 |
-| `MultiReqImage.java` | 仅映射 | `ui/multi_req_image.rs`<br>`ui/fragments/building_consumption.rs` | 待核 `add`、`act` |
-| `ReqImage.java` | 仅映射 | `ui/req_image.rs`<br>`ui/fragments/building_consumption.rs` | 待核 `draw`、`valid` |
-| `Styles.java` | 仅映射 | `ui/styles.rs` | 待核 `load`、`createFlatDown` |
-| `WarningBar.java` | 仅映射 | `ui/warning_bar.rs` | 待核 `draw` |
+| `Elems.java` | 已核部分 | `ui/dialogs/settings_menu_dialog.rs` | 设置项样式、边距、图标和文字高度 |
+| `FileChooser.java` | 已核部分 | `ui/file_chooser.rs`<br>`@ios/ios_launcher.rs` | iOS 直接写入和手工临时导出路径已核；共享端待接 |
+| `Fonts.java` | 已补待验 | `ui/fonts.rs`<br>`@desktop/native_cursor.rs` | 138 项图标已核；补 7 种光标、热点、字体大小及区分 Iconc 与 Small 图标 |
+| `GridImage.java` | 已核部分 | `ui/grid_image.rs` | 10 像素最小跳格、取整和末竖线加 1；地图视图调用 |
+| `IntFormat.java` | 已核部分 | `ui/int_format.rs` | 首次极小值、缓存、双值和转换函数 |
+| `ItemsDisplay.java` | 已补待验 | `ui/items_display.rs` | 按本地化名称、数字、箭头及行高排版，补折叠背景和滚动面板 |
+| `Links.java` | 编译已过 | `ui/links.rs` | 13：12 个链接及缺省标题 |
+| `Menus.java` Δ | 已补待验 | `ui/menus.rs`<br>`ui/menu_builder.rs` | 11 已编译输入与弹窗；新增真实玩家事件、旧菜单行宽、尺寸、裁剪及双轴滚动 |
+| `Minimap.java` | 编译已过 | `ui/minimap.rs`<br>`@desktop/native_minimap.rs` | 13：标记文字、按键、边界、触摸及焦点；已核局部坐标、UV 和缩放 |
+| `MobileButton.java` | 编译已过 | `ui/fragments/menu_fragment.rs`<br>`@desktop/native_mobile_ui.rs` | 13：主菜单图标、文字、DPI 和双轴手势滚动 |
+| `MultiReqImage.java` | 已核部分 | `ui/multi_req_image.rs`<br>`ui/fragments/building_consumption.rs` | 先更新可见项、显示首个有效项或按 delta / 60 轮转 |
+| `ReqImage.java` | 已核部分 | `ui/req_image.rs`<br>`ui/fragments/building_consumption.rs` | 勾销颜色、线偏移及建筑消费显示调用 |
+| `Styles.java` | 已补待验 | `ui/styles.rs`<br>`@desktop/native_ui_scene.rs` | 已核布局属性；补控件命中、裁切、光标切换和 Small 字体选择 |
+| `WarningBar.java` | 已核部分 | `ui/warning_bar.rs` | 斜纹、边线及加载界面调用 |
 
 #### `core/src/mindustry/ui/builder/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `MenuBuilder.java` | 仅映射 | `ui/menu_builder.rs` | 待核 `update`、`show` |
-| `MenuResult.java` | 仅映射 | `ui/menu_builder.rs` | 待核 `wasCancelled`、`is` |
-| `UiBuilder.java` | 仅映射 | `ui/menu_builder.rs` | 待核 `read`、`write` |
-| `UiDslParser.java` | 仅映射 | `ui/menu_builder.rs` | 待核 `parse`、`parseStatementsInto` |
-| `UiDslWriter.java` | 仅映射 | `ui/menu_builder.rs` | 待核 `write`、`writeEntries` |
-| `UiHotReload.java` | 未实现 | — | 桌面 MSUI 文件选择、100ms 变更合并、预览与报错未见接入 |
-| `UiKey.java` | 仅映射 | `ui/menu_builder.rs` | 待核枚举值、顺序和使用处 |
-| `UiStyleLookup.java` | 仅映射 | `ui/menu_builder.rs` | 待核 `init` |
-| `UiTreeBuilder.java` | 编译已过 | `ui/menus.rs`<br>`ui/menu_builder.rs` | 11：输入法、剪贴板、拖选、Tab、回车和动态移除失焦 |
+| `MenuBuilder.java` | 已补待验 | `ui/menu_builder.rs` | 已核样式和节点；接独立滚动表、惯性及更新后焦点，嵌套捕获待核 |
+| `MenuResult.java` | 编译已过 | `ui/menu_builder.rs`<br>`io/type_io.rs` | 13：按 Arc 原序读写、默认值、共享修改及文本呈现 |
+| `UiBuilder.java` | 已补待验 | `ui/menu_builder.rs` | 节点构造、ID 引用、增量更新、字段和控件尺寸；续核触摸滚动 |
+| `UiDslParser.java` | 已补待验 | `ui/menu_builder.rs` | 按 Java 空白、浮点格式及 ASCII 条件分词 |
+| `UiDslWriter.java` | 已补待验 | `ui/menu_builder.rs` | 按 Java 空白、浮点格式及 ASCII 条件分词 |
+| `UiHotReload.java` | 已补待验 | `ui/menus.rs`<br>`@desktop/ui_actions.rs` | 脚本调用选择 .msui 文件，变更后 100ms 刷新预览和报错 |
+| `UiKey.java` | 已核部分 | `ui/menu_builder.rs` | 节点属性顺序及样式类型映射 |
+| `UiStyleLookup.java` | 已核部分 | `ui/menu_builder.rs` | 节点属性顺序及样式类型映射 |
+| `UiTreeBuilder.java` | 已补待验 | `ui/menus.rs`<br>`ui/menu_builder.rs` | 已核样式和节点；接独立滚动表、惯性及更新后焦点，嵌套捕获待核 |
 
 #### `core/src/mindustry/ui/dialogs/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `AboutDialog.java` | 编译已过 | `ui/dialogs/about_dialog.rs` | 03：百科事件；另核地址筛选和贡献者 |
-| `AdminsDialog.java` | 仅映射 | `ui/dialogs/admins_dialog.rs` | 待核 `setup` |
-| `BansDialog.java` | 仅映射 | `ui/dialogs/bans_dialog.rs` | 待核 `setup` |
-| `BaseDialog.java` | 仅映射 | `ui/dialogs/campaign_complete_dialog.rs`<br>`ui/dialogs/full_text_dialog.rs` | 待核 `setTitleColor`、`makeButtonOverlay` |
-| `CampaignCompleteDialog.java` | 仅映射 | `ui/dialogs/campaign_complete_dialog.rs`<br>`@desktop/ui_actions.rs` | 待核 `show` |
-| `CampaignRulesDialog.java` | 仅映射 | `ui/dialogs/campaign_rules_dialog.rs` | 待核 `show`、`rebuild` |
-| `CanvasEditDialog.java` | 仅映射 | `ui/dialogs/canvas_edit_dialog.rs`<br>`@desktop/native_building_config.rs` | 待核 `draw`、`convertX` |
-| `ColorPicker.java` | 已补待验 | `ui/logic/statement_editor.rs`<br>`ui/dialogs/color_picker.rs` | 逻辑绘图字段接入真实层和颜色选择 |
-| `ContentInfoDialog.java` | 仅映射 | `ui/dialogs/content_info_dialog.rs`<br>`@desktop/native_building_config.rs` | 待核 `show` |
+| `AboutDialog.java` | 已补待验 | `ui/dialogs/about_dialog.rs` | 横竖屏尺寸、按字高换行、滚动、制作人员叠加和三列宽度 |
+| `AdminsDialog.java` | 已补待验 | `ui/dialogs/admins_dialog.rs` | 列表、命令和复制已核；补高度、滚条、拖动、图标及居中确认 |
+| `BansDialog.java` | 已补待验 | `ui/dialogs/bans_dialog.rs` | 列表、命令和复制已核；补高度、滚条、拖动、图标及居中确认 |
+| `BaseDialog.java` | 已补待验 | `ui/dialogs/campaign_complete_dialog.rs`<br>`ui/dialogs/full_text_dialog.rs` | 内容和返回按钮、可见及嵌套退出的 uiBack，排除普通确认框 |
+| `CampaignCompleteDialog.java` | 已核部分 | `ui/dialogs/campaign_complete_dialog.rs`<br>`@desktop/ui_actions.rs` | 图标、累计存档时长、1.1 秒和 6 秒动画及退出保存 |
+| `CampaignRulesDialog.java` | 已补待验 | `ui/dialogs/campaign_rules_dialog.rs` | 13 已编译提示及横竖屏；已核可见条件和难度，另补实际滚动面板 |
+| `CanvasEditDialog.java` | 已补待验 | `ui/dialogs/canvas_edit_dialog.rs`<br>`@desktop/native_building_config.rs` | 画线、填充、取色、导入、2 秒同步与关闭保存已核；补图标、命中及悬停 |
+| `ColorPicker.java` | 编译已过 | `ui/logic/statement_editor.rs`<br>`ui/dialogs/color_picker.rs` | 12：逻辑图形字段实际层次与颜色选择 |
+| `ContentInfoDialog.java` | 已补待验 | `ui/dialogs/content_info_dialog.rs`<br>`@desktop/native_building_config.rs` | 资料入口再按 F1 延迟关闭，恢复悬停、滚动条和即时折叠及命中 |
 | `CustomGameDialog.java` | 仅映射 | `ui/dialogs/custom_game_dialog.rs` | 待核 `showMap` |
-| `CustomRulesDialog.java` | 已补待验 | `ui/dialogs/custom_rules_dialog.rs`<br>`ui/dialogs/weather_dialog.rs` | 自定义行星规则传入当前内容表 |
+| `CustomRulesDialog.java` | 编译已过 | `ui/dialogs/custom_rules_dialog.rs`<br>`ui/dialogs/weather_dialog.rs` | 13：自定义行星规则使用当前内容表 |
 | `DatabaseDialog.java` | 编译已过 | `ui/dialogs/database_dialog.rs`<br>`ui/dialogs/database_context.rs` | 11：真实注册表、解锁、分类、滚动和详情 |
-| `DiscordDialog.java` | 仅映射 | `ui/dialogs/discord_dialog.rs` | 待核定义、默认值和调用处 |
-| `EditorMapsDialog.java` | 已验局部 | `ui/dialogs/editor_maps_dialog.rs`<br>`@desktop/editor_maps.rs` | 11：桌面从主菜单进入列表、新建命名，画布和工具出现 |
-| `EffectsDialog.java` | 仅映射 | `ui/dialogs/effects_dialog.rs`<br>`@desktop/effect_preview.rs` | 待核 `draw`、`show` |
+| `DiscordDialog.java` | 已补待验 | `ui/dialogs/discord_dialog.rs` | 窗口内边距、按钮、真实场景高度和触控 |
+| `EditorMapsDialog.java` | 已补待验 | `ui/dialogs/editor_maps_dialog.rs`<br>`@desktop/editor_maps.rs` | 11 已验进入列表；另补同名覆盖、工坊发布和写回 |
+| `EffectsDialog.java` | 编译已过 | `@desktop/effect_preview.rs`<br>`@desktop/render_lines.rs` | 13：效果范围预览使用统一的折线接缝 |
 | `FileChooserDialog.java` | 仅映射 | `ui/dialogs/file_chooser_dialog.rs` | 待核 `setupWidgets`、`updateFileFieldStatus` |
 | `FullTextDialog.java` | 仅映射 | `ui/dialogs/full_text_dialog.rs` | 待核 `show` |
-| `GameOverDialog.java` | 仅映射 | `@desktop/ui_actions.rs`<br>`ui/dialogs/restart_dialog.rs` | 待核 `show`、`rebuild` |
-| `HostDialog.java` | 编译已过 | `@desktop/native_network.rs`<br>`ui/dialogs/host_dialog.rs` | 11：开房、断线和提示 |
-| `IconSelectDialog.java` | 仅映射 | `ui/dialogs/icon_select_dialog.rs` | 待核 `show` |
-| `JoinDialog.java` | 已补待验 | `@desktop/native_network.rs`<br>`ui/dialogs/join_dialog.rs` | 已核列表、重连、收藏和排序；新增社区列表缓存和旧数据导入 |
-| `KeybindDialog.java` | 已核部分 | `ui/dialogs/controls_dialog.rs` | 固定键名和默认轴；动态模组键位仍待补 |
+| `GameOverDialog.java` | 已核部分 | `@desktop/ui_actions.rs`<br>`ui/dialogs/restart_dialog.rs` | 胜负、HUD 恢复、6 项延时统计、战役与联机分支、难度引导 |
+| `HostDialog.java` | 编译已过 | `ui/dialogs/host_dialog.rs`<br>`ui/dialogs/network_widgets.rs` | 13：自动建服、手动 HostEvent、端口校验及真实输入控件 |
+| `IconSelectDialog.java` | 已核部分 | `ui/dialogs/icon_select_dialog.rs` | 31 个图标、5 类内容、锁定隐藏、0 清空和按处理器原引用更新 |
+| `JoinDialog.java` | 编译已过 | `@desktop/native_network.rs`<br>`ui/dialogs/join_dialog.rs` | 11 已验进入原版服；13：社区与旧列表、预连接事件、输入法和滚条 |
+| `KeybindDialog.java` | 已补待验 | `ui/dialogs/controls_dialog.rs` | 动态绑定表、模组重新绑定、轴与滚轮、脚本和设置持久化；待核布局键名和设备 |
 | `LanguageDialog.java` | 编译已过 | `@desktop/main.rs`<br>`ui/dialogs/language_dialog.rs` | 03：语言切换同步玩家 locale；另核显示名和选择流程 |
-| `LaunchLoadoutDialog.java` | 已补待验 | `ui/dialogs/launch_loadout_dialog.rs`<br>`@desktop/native_campaign.rs` | 按真实核心计算容量 |
-| `LoadDialog.java` | 仅映射 | `ui/dialogs/load_dialog.rs`<br>`@desktop/native_ui_scene.rs` | 待核 `show`、`setup` |
+| `LaunchLoadoutDialog.java` | 编译已过 | `ui/dialogs/launch_loadout_dialog.rs`<br>`@desktop/native_campaign.rs` | 12：按真实核心类型判断蓝图及容量 |
+| `LoadDialog.java` | 编译已过 | `ui/dialogs/load_dialog.rs`<br>`@desktop/native_ui_scene.rs` | 13：搜索、拖选、模式卡、等比预览、确认及谨慎载入 |
 | `LoadoutDialog.java` | 仅映射 | `ui/dialogs/loadout_dialog.rs` | 待核 `show`、`setup` |
 | `MapListDialog.java` | 仅映射 | `ui/dialogs/map_list_dialog.rs`<br>`ui/dialogs/map_filters_dialog.rs` | 待核 `show`、`setup` |
-| `MapPlayDialog.java` | 已补待验 | `ui/dialogs/map_play_dialog.rs` | 自定义行星规则传入当前内容表 |
+| `MapPlayDialog.java` | 编译已过 | `ui/dialogs/map_play_dialog.rs` | 13：自定义行星规则使用当前内容表 |
 | `ModBrowserDialog.java` | 仅映射 | `ui/dialogs/mod_browser_dialog.rs`<br>`@desktop/mod_catalog.rs` | 待核 `draw`、`getModList` |
-| `ModsDialog.java` Δ | 已补待验 | `@desktop/mod_catalog.rs`<br>`ui/dialogs/mods_dialog.rs` | 11 已编译加载阶段；新增错误按模组和文件分组、滚动裁剪及下载临时名处理 |
-| `PaletteDialog.java` | 仅映射 | `ui/dialogs/palette_dialog.rs` | 待核 `show`、`build` |
-| `PausedDialog.java` | 仅映射 | `ui/dialogs/paused_dialog.rs`<br>`@desktop/native_building_config.rs` | 待核 `rebuild`、`showQuitConfirm` |
-| `PlanetDialog.java` | 已补待验 | `ui/dialogs/planet_dialog.rs`<br>`@desktop/native_campaign.rs` | 旧档重映射、选择持久化、镜头、新解锁公告、统计及进出口、星区列表 |
-| `ResearchDialog.java` | 编译已过 | `ui/dialogs/research_dialog.rs`<br>`type_/sector.rs` | 11：战役研究取默认队核心，读取并扣除物资 |
-| `SaveDialog.java` | 仅映射 | `ui/dialogs/save_dialog.rs`<br>`@desktop/native_ui_scene.rs` | 待核 `addSetup`、`modifyButton` |
-| `SchematicsDialog.java` | 仅映射 | `ui/dialogs/schematics_dialog.rs`<br>`@desktop/native_ui_scene.rs` | 待核 `draw`、`show` |
+| `ModsDialog.java` Δ | 已补待验 | `@desktop/mod_catalog.rs`<br>`ui/dialogs/mods_dialog.rs` | 错误详情、导入和图标；另补工坊作者、校验、预览和排除 GitHub 更新 |
+| `PaletteDialog.java` | 已补待验 | `ui/dialogs/palette_dialog.rs` | 建服和加入时 4×4 色板与回调；移除非原版强制保存 |
+| `PausedDialog.java` | 已补待验 | `ui/dialogs/paused_dialog.rs`<br>`@desktop/native_building_config.rs` | 联网和战役层次、退出确认与错误恢复，试玩返回走完整加载 |
+| `PlanetDialog.java` | 已补待验 | `ui/dialogs/planet_dialog.rs`<br>`@desktop/native_campaign.rs` | 旧档、列表、图标和发射；另改快捷键、滚轮、捏合缩放和延迟隐藏 |
+| `ResearchDialog.java` | 已补待验 | `ui/dialogs/research_dialog.rs`<br>`type_/sector.rs` | 11 已编译研究物资；另补数据库、节点详情、按键、缩放和物资面板滚动 |
+| `SaveDialog.java` | 已补待验 | `ui/dialogs/save_dialog.rs`<br>`@desktop/native_ui_scene.rs` | 列表搜索、拖选、模式卡和等比预览，统一确认及谨慎载入 |
+| `SchematicsDialog.java` | 已补待验 | `ui/dialogs/schematics_dialog.rs`<br>`@desktop/native_ui_scene.rs` | 搜索、输入法、标签与排序、双轴滚动、提示、底栏和工坊浏览分享；平台待验 |
 | `SectorSelectDialog.java` | 仅映射 | `ui/dialogs/sector_select_dialog.rs` | 待核 `show`、`rebuild` |
-| `SettingsMenuDialog.java` Δ | 已补待验 | `ui/dialogs/settings_menu_dialog.rs`<br>`@desktop/native_mobile_input.rs` | 01、03、11 已编译归档、事件、滚动及缩放确认；另补服务器列表开关 |
-| `TraceDialog.java` | 仅映射 | `ui/dialogs/trace_dialog.rs` | 待核 `show`、`copy` |
+| `SettingsMenuDialog.java` Δ | 编译已过 | `ui/dialogs/settings_menu_dialog.rs`<br>`@desktop/native_mobile_input.rs` | 01、03、11、13：设置归档、事件、截断提示及服务器列表开关 |
+| `TraceDialog.java` | 已补待验 | `ui/dialogs/trace_dialog.rs` | 列表、命令和复制已核；补高度、滚条、拖动、图标及居中确认 |
 
 #### `core/src/mindustry/ui/fragments/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `BlockConfigFragment.java` | 编译已过 | `ui/fragments/block_config_fragment.rs` | 11：计划面板与配置框配合，点击、取消、重置及发射时隐藏 |
-| `BlockInventoryFragment.java` | 仅映射 | `ui/fragments/block_inventory_fragment.rs` | 待核 `build`、`showFor` |
-| `ChatFragment.java` | 已补待验 | `ui/fragments/chat_fragment.rs`<br>`@desktop/ui_actions.rs` | ClientChatEvent 在检查标记和实际发送之间，保留脚本原对象 |
+| `BlockConfigFragment.java` | 已补待验 | `ui/fragments/block_config_fragment.rs` | 11、12 已编译计划配置及载荷连线；新增物品桥选中和配置保留原引用 |
+| `BlockInventoryFragment.java` | 已补待验 | `ui/fragments/block_inventory_fragment.rs` | 物品转移和提取事件；新增原建筑引用、即时请求快照、距离及手形判定 |
+| `ChatFragment.java` | 已补待验 | `ui/fragments/chat_fragment.rs`<br>`@desktop/ui_actions.rs` | 11 已验进原版服回显；接 Arc 文本框、150 上限、光标处替换图标、历史和移动聊天 |
 | `ConsoleFragment.java` | 已验局部 | `ui/fragments/console_fragment.rs`<br>`@desktop/native_console.rs` | 11：F8、真实宿主变量、草稿、历史、滚动、求值与 clear；移动待验 |
 | `FadeInFragment.java` | 已验局部 | `ui/mod.rs`<br>`ui/notifications.rs` | 11：启动遮罩结束后第 90 帧可见中文主菜单；40 次更新为代码对照 |
-| `HintsFragment.java` | 已补待验 | `ui/fragments/hints_fragment.rs`<br>`@desktop/native_hints.rs` | 11 已编译 WASD 提示，另改首领对象查询；余下提示需战役实测 |
-| `HudFragment.java` Δ | 已补待验 | `ui/fragments/hud_fragment/core_info.rs`<br>`@desktop/native_ui_scene.rs` | 11 已见波次及小地图；新增资源、受击警报和首领条，待核帧率等 |
-| `LoadingFragment.java` | 仅映射 | `ui/fragments/loading_fragment.rs` | 待核 `show`、`build` |
+| `HintsFragment.java` | 编译已过 | `ui/fragments/hints_fragment.rs`<br>`@desktop/native_hints.rs` | 11 已验 WASD 提示；12：按真实首领对象查询 Guardian |
+| `HudFragment.java` Δ | 已补待验 | `ui/fragments/hud_fragment.rs`<br>`ui/fragments/hud_fragment/status_info.rs`<br>`@desktop/native_ui_scene.rs` | 11 已验波次及小地图；另补核心物品、状态、载荷、首领、性能文字、移动聊天 |
+| `LoadingFragment.java` | 已核部分 | `ui/fragments/loading_fragment.rs` | 遮罩、24 高警示条、进度取整、取消键和 0.5 秒淡出；续核焦点 |
 | `MenuFragment.java` | 已验局部 | `@desktop/native_mobile_ui.rs`<br>`ui/fragments/menu_fragment.rs` | 11：中文桌面菜单背景和 6 项入口；移动菜单终端入口已编译 |
-| `MinimapFragment.java` | 仅映射 | `ui/fragments/minimap_fragment.rs`<br>`@desktop/native_minimap.rs` | 待核 `build`、`getRectBounds` |
-| `PerformanceFragment.java` | 已补待验 | `ui/fragments/performance_fragment.rs`<br>`core/perf_counter.rs` | 原版 14 项计时与 9 项分时条，120 帧平均、100ms 刷新；独立进程面板另计 |
-| `PlacementFragment.java` | 已补待验 | `@desktop/native_network.rs`<br>`ui/fragments/placement_fragment.rs` | 11 已编译载入顺序；新增核心库存栏动态容量 |
+| `MinimapFragment.java` | 编译已过 | `ui/fragments/minimap_fragment.rs`<br>`@desktop/native_minimap.rs` | 13：标记文字、按键、边界、触摸及焦点；已核局部坐标、UV 和缩放 |
+| `PerformanceFragment.java` | 编译已过 | `ui/fragments/performance_fragment.rs`<br>`core/perf_counter.rs` | 13：14 项计时、9 条分时、120 帧均值和 100ms 刷新 |
+| `PlacementFragment.java` | 已补待验 | `ui/fragments/placement_fragment.rs`<br>`@desktop/native_command_selection.rs` | 11 已编译加载顺序；补中键配置、核心库存、桌面选中类型、命令姿态快捷键及提示 |
 | `PlanConfigFragment.java` | 编译已过 | `ui/fragments/plan_config_fragment.rs` | 11：未开工原计划的配置选项、搜索、滚动、写回与悬停 |
-| `PlayerListFragment.java` | 仅映射 | `ui/fragments/player_list_fragment.rs`<br>`@desktop/ui_actions.rs` | 待核 `draw`、`build` |
+| `PlayerListFragment.java` | 已补待验 | `ui/fragments/player_list_fragment.rs`<br>`@desktop/ui_actions.rs` | 观战后显示 1 秒玩家提示 |
 
 #### `core/src/mindustry/ui/layout/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `BranchTreeLayout.java` | 仅映射 | `ui/layout/branch_tree_layout.rs` | 待核 `layout`、`getWidthOrHeightOfNode` |
-| `RadialTreeLayout.java` | 仅映射 | `ui/layout/radial_tree_layout.rs` | 待核 `layout`、`radialize` |
-| `RowTreeLayout.java` | 仅映射 | `ui/layout/row_tree_layout.rs` | 待核 `layout` |
-| `TreeLayout.java` | 仅映射 | `ui/layout/tree_layout.rs` | 待核 `layout`、`isLeaf` |
+| `BranchTreeLayout.java` | 已补待验 | `ui/layout/branch_tree_layout.rs` | 上下分行、两次遍历及间距 20 已核；右和下边界以最小正次正规数初始化 |
+| `RadialTreeLayout.java` | 已核部分 | `ui/layout/radial_tree_layout.rs` | 广度遍历，按叶数分角；起始高 2.4、步进 20.4 |
+| `RowTreeLayout.java` | 已核部分 | `ui/layout/row_tree_layout.rs` | 按层计数和序号，行距为 5 倍节点高 |
+| `TreeLayout.java` | 已核部分 | `ui/layout/tree_layout.rs` | 父子引用、叶判定、宽度缓存及尺寸 |
 
 ### core-world
 
@@ -915,17 +921,17 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Block.java` | 已补待验 | `ui/fragments/plan_config_fragment.rs`<br>`world/block.rs` | 已接计划配置选项筛选及写回，非全部方块行为 |
+| `Block.java` | 已补待验 | `ui/fragments/plan_config_fragment.rs`<br>`world/block.rs` | 已核初值及初始化；补研究、生命和容量取整、消费移除及补丁重施、计划配置 |
 | `Build.java` Δ | 编译已过 | `world/build.rs`<br>`net/construction_calls.rs` | 08、10：旋转、废墟、开拆液体、核心即时升级及特权拆除 |
 | `CachedTile.java` | 已核部分 | `world/cached_tile.rs`<br>`io/map_io.rs` | 地图预览复用；完整实体初始化待核 |
 | `ColorMapper.java` | 已核部分 | `world/color_mapper.rs` | 精确 RGBA 匹配，黑色对应空气 |
 | `DirectionalItemBuffer.java` | 已核部分 | `world/directional_item_buffer.rs` | 时间和物品两套打包、到期及回滚出队 |
-| `Edges.java` | 已补待验 | `world/edges.rs` | 半格半径像素多边形和 Arc 边顺序 |
+| `Edges.java` | 编译已过 | `world/edges.rs` | 12：半格半径像素多边形与边顺序 |
 | `ItemBuffer.java` | 已核部分 | `world/item_buffer.rs` | 时间和物品两套打包、到期及回滚出队 |
-| `Tile.java` | 已补待验 | `world/tile.rs`<br>`world/retained_objects.rs` | 地板与覆盖层事件中断后停止后续修改和发包 |
+| `Tile.java` | 已补待验 | `world/tile.rs`<br>`world/retained_objects.rs` | 13 已编译地板事件中断；另补中心身份、半格方向及地面和墙矿查找 |
 | `TileGen.java` | 已核部分 | `world/tile_gen.rs` | 重置流程 |
 | `Tiles.java` | 已核部分 | `world/tiles.rs` | 索引、临时层与火焰、积液引用 |
-| `WorldContext.java` | 已核部分 | `io/map_io.rs`<br>`io/save_runtime.rs` | 地图安装、读建筑及世界完成事件分散在地图与存档层 |
+| `WorldContext.java` | 已补待验 | `io/map_io.rs`<br>`io/save_runtime.rs` | 编辑器用非地图上下文，创建 EditorTile 并派发保存载入和规则事件 |
 | `WorldParams.java` | 已核部分 | `world/world_params.rs` | 世界参数默认值 |
 
 #### `core/src/mindustry/world/blocks/`
@@ -934,7 +940,7 @@
 | :-- | :-- | :-- | :-- |
 | `Attributes.java` | 编译已过 | `world/blocks/attributes.rs`<br>`game/rules_json.rs` | 11：注册顺序、键过滤和 Arc 值转换 |
 | `Autotiler.java` | 编译已过 | `world/blocks/autotiler.rs`<br>`world/blocks/plan_autotiler.rs` | 09：判断实物输出是否连接，另核四向和计划覆盖 |
-| `ConstructBlock.java` | 已验局部 | `world/blocks/construct_block.rs`<br>`core/world.rs` | 11：实建 Duo 中间进度、扣费及完成；另核 v1、资源及配置传递 |
+| `ConstructBlock.java` | 已补待验 | `world/blocks/construct_block.rs`<br>`core/world.rs` | 11 已验 Duo 施工、扣费及完成；另补退料、取整、寻路刷新和移除时序 |
 | `ControlBlock.java` | 已核部分 | `world/blocks/control_block.rs`<br>`world/blocks/defense/build_turret_context.rs` | 代理控制单位 |
 | `ExplosionShield.java` | 已核部分 | `world/blocks/explosion_shield.rs` | 力墙吸收路径 |
 | `ItemSelection.java` | 编译已过 | `ui/item_selection.rs`<br>`@desktop/native_tooltips.rs` | 11：选项筛选、滚动和缩放裁剪后的悬停 |
@@ -947,27 +953,27 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Accelerator.java` | 编译已过 | `@desktop/launch_render.rs`<br>`@desktop/native_ui_scene.rs` | 11：起降白色过场在 HUD 后、载入层前绘制 |
-| `LandingPad.java` | 已核部分 | `world/blocks/campaign/landing_pad.rs`<br>`world/consumers/landing_pad_liquid.rs` | 进口冷却、队列优先级及生产卸载 |
-| `LaunchPad.java` | 编译已过 | `world/blocks/logic/runtime.rs`<br>`world/blocks/campaign/launch_pad.rs` | 09：发射进度感知；另核货物、目标与移除出口 |
+| `Accelerator.java` | 已补待验 | `@desktop/launch_render.rs`<br>`@desktop/native_ui_scene.rs` | 11 已编译白色起降；新增电池不足提示和像素化隐藏 |
+| `LandingPad.java` | 已补待验 | `world/blocks/campaign/landing_pad.rs`<br>`world/consumers/landing_pad_liquid.rs` | 进口及卸载已核；增加选中悬停、阴影和液体切片 |
+| `LaunchPad.java` | 已补待验 | `world/blocks/logic/runtime.rs`<br>`world/blocks/campaign/launch_pad.rs` | 09 已编译发射感知；另补货舱轨迹、130° 及液体切片 |
 
 #### `core/src/mindustry/world/blocks/defense/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `AutoDoor.java` | 已核部分 | `world/blocks/defense/auto_door.rs`<br>`net/call.rs` | 连锁开关、地面触发与远程广播；不继承 WallBuild |
-| `BaseShield.java` | 已补待验 | `world/blocks/defense/base_shield.rs`<br>`world/blocks/defense/leaf_context.rs` | 拦截和吸收回调保留同 ID 的原弹体 |
-| `BuildTurret.java` | 已核部分 | `world/blocks/defense/build_turret.rs`<br>`world/blocks/defense/build_turret_context.rs` | 队列、原计划轮转、禁止自拆及存档字段 |
-| `Door.java` | 已核部分 | `world/blocks/defense/door.rs`<br>`world/blocks/defense/door_context.rs` | 连锁开关、地面触发与远程广播；不继承 WallBuild |
-| `ForceProjector.java` | 已补待验 | `world/blocks/defense/force_projector.rs`<br>`modding/patch_defense.rs` | 08 已编译破盾事件；另补冷却液统计及同 ID 弹吸收 |
-| `MendProjector.java` | 已补待验 | `world/blocks/defense/mend_projector.rs`<br>`modding/patch_defense.rs` | 压制、充能及治疗已核；补周期和增益展示 |
+| `AutoDoor.java` | 已补待验 | `world/blocks/defense/auto_door.rs`<br>`net/call.rs` | 连锁、地面触发及广播已核；另补 timerToggle 运行时补丁 |
+| `BaseShield.java` | 编译已过 | `world/blocks/defense/base_shield.rs`<br>`world/blocks/defense/leaf_context.rs` | 12：同 ID 弹拦截及吸收保留原对象 |
+| `BuildTurret.java` | 已补待验 | `world/blocks/defense/build_turret.rs`<br>`world/blocks/defense/build_turret_context.rs` | 已核队列、计划及存档；内部单位注册移至实际初始化时机 |
+| `Door.java` | 已补待验 | `world/blocks/defense/door.rs`<br>`world/blocks/defense/door_context.rs` | 连锁、地面触发及广播已核；另补 timerToggle 运行时补丁 |
+| `ForceProjector.java` | 已补待验 | `world/blocks/defense/force_projector.rs`<br>`modding/patch_defense.rs` | 08、12 已编译破盾及同 ID 吸收；另补雾区和 timerUse |
+| `MendProjector.java` | 已补待验 | `world/blocks/defense/mend_projector.rs`<br>`modding/patch_defense.rs` | 压制、充能和治疗已核；补周期、增益和 timerUse |
 | `OverdriveProjector.java` | 已补待验 | `world/blocks/defense/overdrive_projector.rs`<br>`modding/patch_defense.rs` | 效率与相织增益；补物品增益及消耗周期面板 |
 | `Radar.java` | 已核部分 | `world/blocks/defense/radar.rs`<br>`world/blocks/defense/leaf_context.rs` | 雾区半径、进度与保存 |
 | `RegenProjector.java` | 已补待验 | `world/blocks/defense/regen_projector.rs`<br>`world/blocks/defense/leaf_context.rs` | 首个未抑制投影仪更新共享治疗；补消耗周期面板 |
 | `ShieldWall.java` | 已核部分 | `world/blocks/defense/shield_wall.rs`<br>`modding/patch_defense.rs` | 盾值、破盾、恢复和读写 |
-| `ShockMine.java` | 已补待验 | `world/blocks/defense/shock_mine.rs`<br>`world/blocks/defense/leaf_context.rs` | 已核敌方触发及弹体；补闪电数量、伤害和颜色 |
-| `ShockwaveTower.java` | 已补待验 | `world/blocks/defense/shockwave_tower.rs`<br>`world/blocks/defense/leaf_context.rs` | 拦截和吸收回调保留同 ID 的原弹体 |
-| `TargetDummy.java` | 已核部分 | `world/blocks/defense/target_dummy.rs`<br>`ui/fragments/block_config_fragment.rs` | 配置、牵引与 DPS 显示 |
+| `ShockMine.java` | 已补待验 | `world/blocks/defense/shock_mine.rs`<br>`world/blocks/defense/leaf_context.rs` | 已核触发及弹体；补闪电数量、伤害、颜色及 timerDamage |
+| `ShockwaveTower.java` | 已补待验 | `world/blocks/defense/shockwave_tower.rs`<br>`world/blocks/defense/leaf_context.rs` | 12 已编译同 ID 拦截；另补 timerCheck |
+| `TargetDummy.java` | 已补待验 | `world/blocks/defense/target_dummy.rs`<br>`ui/fragments/block_config_fragment.rs` | 放置、移动、建造及蓝图叠加所选单位图标，补 dpsUpdateTime |
 | `Thruster.java` | 已核部分 | `world/blocks/defense/thruster.rs` | 图层和旋转 |
 | `Wall.java` | 已核部分 | `world/blocks/defense/wall.rs`<br>`modding/patch_defense.rs` | 反弹、闪光与贴图邻接 |
 
@@ -976,17 +982,17 @@
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
 | `BaseTurret.java` | 已核部分 | `world/blocks/defense/turrets/base_turret.rs`<br>`modding/patch_turrets.rs` | 初始化、激活及射程 |
-| `ContinuousLiquidTurret.java` | 已核部分 | `world/blocks/defense/turrets/continuous_liquid_turret.rs` | 液体类型与四帧门限 |
-| `ContinuousTurret.java` | 已核部分 | `world/blocks/defense/turrets/continuous_turret.rs` | 光束定位、持续及长度序列化 |
+| `ContinuousLiquidTurret.java` | 已补待验 | `world/blocks/defense/turrets/continuous_liquid_turret.rs` | 光束时序及冷却已核；新改引用实际创建的弹体而非同 ID 对象 |
+| `ContinuousTurret.java` | 编译已过 | `world/blocks/defense/turrets/continuous_turret.rs` | 13：光束保留实际创建的弹体而非同 ID 对象；已核时序及冷却 |
 | `ItemTurret.java` | 已验局部 | `world/blocks/defense/turrets/item_turret.rs`<br>`modding/patch_turrets.rs` | 11：Duo 投入 15 铜得到 30 发；另核弹药栈及 v1、v2 |
-| `LaserTurret.java` | 已核部分 | `world/blocks/defense/turrets/laser_turret.rs` | 光束时长与冷却 |
+| `LaserTurret.java` | 编译已过 | `world/blocks/defense/turrets/laser_turret.rs` | 13：光束保留实际创建的弹体而非同 ID 对象；已核时序及冷却 |
 | `LiquidTurret.java` | 编译已过 | `world/blocks/defense/turrets/runtime.rs`<br>`world/blocks/defense/turrets/liquid_turret.rs` | 08：灭火目标保留至重选；已核射击队列、冷却和同步 |
-| `PayloadAmmoTurret.java` | 已补待验 | `world/blocks/defense/turrets/payload_ammo_turret.rs` | 已核持有和卸弹；另补弹药条及感知当前弹种 |
-| `PointDefenseTurret.java` | 已补待验 | `world/blocks/defense/turrets/point_defense_turret.rs`<br>`modding/patch_turrets.rs` | 拦截和吸收回调保留同 ID 的原弹体 |
+| `PayloadAmmoTurret.java` | 编译已过 | `world/blocks/defense/turrets/payload_ammo_turret.rs` | 12：弹药条及当前弹种感知；核持有和卸载优先级 |
+| `PointDefenseTurret.java` | 已补待验 | `world/blocks/defense/turrets/point_defense_turret.rs`<br>`modding/patch_turrets.rs` | 12 已编译同 ID 拦截；另补 timerTarget |
 | `PowerTurret.java` | 已核部分 | `world/blocks/defense/turrets/power_turret.rs`<br>`modding/patch_turrets.rs` | 供电及感知 |
 | `ReloadTurret.java` | 已核部分 | `world/blocks/defense/turrets/reload_turret.rs`<br>`modding/patch_turrets.rs` | 冷却液热容和倍率 |
-| `TractorBeamTurret.java` | 已核部分 | `world/blocks/defense/turrets/tractor_beam_turret.rs` | 目标筛选、持续穿甲与牵引 |
-| `Turret.java` Δ | 编译已过 | `world/blocks/defense/turrets/runtime.rs`<br>`world/blocks/defense/turrets/turret.rs` | 08：灭火目标保留至重选；已核射击队列、冷却和同步 |
+| `TractorBeamTurret.java` | 已补待验 | `world/blocks/defense/turrets/tractor_beam_turret.rs` | 牵引与穿甲已核；修正空间叠加声音及 timerTarget |
+| `Turret.java` Δ | 已补待验 | `world/blocks/defense/turrets/runtime.rs`<br>`world/blocks/defense/turrets/turret.rs` | 08 已编译灭火目标；另补真实所有者与射手、timerTarget |
 
 #### `core/src/mindustry/world/blocks/distribution/`
 
@@ -994,62 +1000,62 @@
 | :-- | :-- | :-- | :-- |
 | `ArmoredConveyor.java` | 编译已过 | `content/blocks.rs`<br>`world/blocks/distribution/armored_conveyor.rs` | 08：速度 0.0801；另核侧入限制 |
 | `BufferedItemBridge.java` | 已核部分 | `world/blocks/distribution/buffered_item_bridge.rs`<br>`world/blocks/distribution/transport_update_refs.rs` | 缓冲、定时入桥转发及断链倾倒 |
-| `ChainedBuilding.java` | 已核部分 | `world/blocks/distribution/chained_building.rs` | 传送带使用 nextc，液体管道按 nearby 取下一格 |
-| `Conveyor.java` | 已补待验 | `world/blocks/distribution/transport_update_refs.rs`<br>`world/blocks/distribution/conveyor.rs` | 已核传递、链接与暖机；按原版浮点顺序算堵塞横移、限速和箭头速度 |
-| `DirectionBridge.java` | 仅映射 | `world/blocks/distribution/direction_bridge.rs`<br>`graphics/building_selection.rs` | 待核 `draw`、`init` |
+| `ChainedBuilding.java` | 编译已过 | `world/blocks/distribution/chained_building.rs` | 12：传送带取 nextc，管道按 nearby 取下一格 |
+| `Conveyor.java` | 编译已过 | `world/blocks/distribution/transport_update_refs.rs`<br>`world/blocks/distribution/conveyor.rs` | 12、13：堵塞和横移，读档立即步进含休眠、禁用及载荷 |
+| `DirectionBridge.java` | 编译已过 | `world/blocks/distribution/direction_bridge.rs`<br>`graphics/building_selection.rs` | 13：选中层读原建筑；核最近同队、占位和计划桥段 |
 | `DirectionLiquidBridge.java` | 编译已过 | `world/blocks/production/runtime.rs`<br>`world/blocks/distribution/direction_liquid_bridge.rs` | 08：定向液体运输；已核桥占用与输出端 |
-| `DirectionalUnloader.java` | 已补待验 | `content/blocks.rs`<br>`world/blocks/distribution/directional_unloader.rs` | 偏移及禁止从绑定核心抽取已核，另补逻辑配置 |
-| `Duct.java` | 已补待验 | `world/blocks/distribution/duct.rs`<br>`world/blocks/plan_autotiler.rs` | 7 种环境掩码、准入及进度已核；另改偶数尺寸负向寻址 |
-| `DuctBridge.java` | 已核部分 | `world/blocks/distribution/duct_bridge.rs`<br>`world/blocks/distribution/transport_update_refs.rs` | 占用和换向 |
+| `DirectionalUnloader.java` | 编译已过 | `content/blocks.rs`<br>`world/blocks/distribution/directional_unloader.rs` | 12：多格相邻寻址及移动状态，修正负向偶数尺寸边界 |
+| `Duct.java` | 编译已过 | `world/blocks/distribution/duct.rs`<br>`world/blocks/plan_autotiler.rs` | 12：多格相邻寻址及移动状态，修正负向偶数尺寸边界 |
+| `DuctBridge.java` | 编译已过 | `world/blocks/distribution/duct_bridge.rs`<br>`world/blocks/distribution/transport_update_refs.rs` | 12：多格相邻寻址及移动状态，修正负向偶数尺寸边界 |
 | `DuctJunction.java` | 已核部分 | `world/blocks/distribution/duct_junction.rs`<br>`world/blocks/distribution/render.rs` | 四向缓冲、读档和取出 |
-| `DuctRouter.java` | 已补待验 | `content/blocks.rs`<br>`world/blocks/distribution/duct_router.rs` | 侧向优先级及进度已核，另补逻辑配置 |
-| `ItemBridge.java` | 已补待验 | `world/blocks/distribution/transport_update_refs.rs`<br>`world/blocks/distribution/item_bridge.rs` | 已核传递、链接与暖机；按原版浮点顺序算堵塞横移、限速和箭头速度 |
+| `DuctRouter.java` | 编译已过 | `content/blocks.rs`<br>`world/blocks/distribution/duct_router.rs` | 12：按原版允许逻辑配置 |
+| `ItemBridge.java` | 已补待验 | `world/blocks/distribution/item_bridge.rs`<br>`world/blocks/distribution/bridge_render.rs` | 12 已编译暖机及箭头速度；补选中和配置保留原建筑及地块 |
 | `Junction.java` | 已核部分 | `world/blocks/distribution/junction.rs`<br>`world/blocks/distribution/metadata.rs` | 四向缓冲、读档和取出 |
-| `MassDriver.java` | 仅映射 | `entities/combat_world/mass_driver.rs`<br>`world/blocks/distribution/mass_driver.rs` | 待核 `updateTile`、`read` |
-| `OverflowDuct.java` | 已核部分 | `world/blocks/distribution/overflow_duct.rs`<br>`world/blocks/distribution/plan_render.rs` | 侧向优先级和进度 |
+| `MassDriver.java` | 编译已过 | `entities/combat_world/mass_driver.rs`<br>`world/blocks/distribution/mass_driver.rs` | 13：严格射程、点击边界、原物体引用与相对配置；已核队列收发和读写 |
+| `OverflowDuct.java` | 编译已过 | `world/blocks/distribution/overflow_duct.rs`<br>`world/blocks/distribution/plan_render.rs` | 12：多格相邻寻址及移动状态，修正负向偶数尺寸边界 |
 | `OverflowGate.java` | 已核部分 | `world/blocks/distribution/overflow_gate.rs`<br>`world/blocks/distribution/transfer_refs.rs` | 溢出与反转 |
 | `Router.java` | 已核部分 | `world/blocks/distribution/router.rs`<br>`world/blocks/distribution/router_control.rs` | 按物品轮询与人工控制 |
 | `Sorter.java` | 已核部分 | `world/blocks/distribution/sorter.rs`<br>`ui/fragments/block_config_fragment.rs` | 直行与两侧交替 |
-| `StackConveyor.java` | 已补待验 | `world/blocks/distribution/stack_conveyor.rs`<br>`world/blocks/construct_overwrite.rs` | 状态、邻接、转移、插值和读写已核；修正多格寻址和离图装入特效 |
-| `StackRouter.java` | 已补待验 | `content/blocks.rs`<br>`world/blocks/distribution/stack_router.rs` | 整组卸货已核，另补逻辑配置 |
+| `StackConveyor.java` | 编译已过 | `world/blocks/distribution/stack_conveyor.rs`<br>`world/blocks/construct_overwrite.rs` | 12：多格相邻寻址及移动状态，修正负向偶数尺寸边界 |
+| `StackRouter.java` | 编译已过 | `content/blocks.rs`<br>`world/blocks/distribution/stack_router.rs` | 12：按原版允许逻辑配置 |
 
 #### `core/src/mindustry/world/blocks/environment/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `AirBlock.java` | 仅映射 | `world/blocks/environment/air_block.rs` | 待核 `init`、`load` |
-| `CharacterOverlay.java` | 仅映射 | `world/blocks/environment/character_overlay.rs`<br>`ui/dialogs/map_editor_dialog/block_selection.rs` | 待核 `drawBase`、`getConfig` |
-| `Cliff.java` | 仅映射 | `world/blocks/environment/cliff.rs` | 待核 `drawBase`、`minimapColor` |
-| `ColoredFloor.java` | 仅映射 | `world/blocks/environment/colored_floor.rs`<br>`ui/dialogs/map_editor_dialog/block_selection.rs` | 待核 `init`、`buildEditorConfig` |
-| `ColoredWall.java` | 仅映射 | `world/blocks/environment/colored_wall.rs`<br>`ui/dialogs/map_editor_dialog/block_selection.rs` | 待核 `init`、`getConfig` |
-| `EmptyFloor.java` | 仅映射 | `world/blocks/environment/empty_floor.rs`<br>`graphics/floor_renderer.rs` | 待核 `drawBase` |
-| `Floor.java` | 仅映射 | `world/blocks/environment/floor.rs`<br>`graphics/floor_renderer.rs` | 待核 `init`、`load` |
-| `OreBlock.java` | 仅映射 | `world/blocks/environment/ore_block.rs` | 待核 `init`、`setup` |
-| `OverlayFloor.java` | 仅映射 | `world/blocks/environment/overlay_floor.rs` | 待核 `canPlaceOn`、`drawBase` |
-| `Prop.java` | 仅映射 | `world/blocks/environment/prop.rs` | 待核 `drawBase`、`icons` |
-| `RemoveOre.java` | 仅映射 | `world/blocks/environment/remove_ore.rs`<br>`world/blocks/environment/plan_render.rs` | 待核 `drawPlan`、`canPlaceOn` |
-| `RemoveWall.java` | 仅映射 | `world/blocks/environment/remove_wall.rs`<br>`world/blocks/environment/plan_render.rs` | 待核 `drawPlan`、`canPlaceOn` |
-| `RuneOverlay.java` | 仅映射 | `world/blocks/environment/rune_overlay.rs`<br>`ui/dialogs/map_editor_dialog/block_selection.rs` | 待核 `bytesToString`、`stringToBytes` |
-| `SeaBush.java` | 仅映射 | `world/blocks/environment/sea_bush.rs` | 待核 `drawBase` |
-| `Seaweed.java` | 仅映射 | `world/blocks/environment/seaweed.rs` | 待核 `drawBase` |
-| `ShallowLiquid.java` | 仅映射 | `world/blocks/environment/shallow_liquid.rs`<br>`world/blocks/environment/icons.rs` | 待核 `set`、`createIcons` |
-| `SpawnBlock.java` | 仅映射 | `world/blocks/environment/spawn_block.rs`<br>`graphics/floor_renderer.rs` | 待核 `drawBase` |
-| `StaticProp.java` | 仅映射 | `world/blocks/environment/static_prop.rs` | 待核定义、默认值和调用处 |
-| `StaticTree.java` | 仅映射 | `world/blocks/environment/static_tree.rs` | 待核 `drawBase` |
-| `StaticWall.java` | 仅映射 | `world/blocks/environment/static_wall.rs`<br>`graphics/block_renderer.rs` | 待核 `load`、`drawBase` |
-| `SteamVent.java` | 仅映射 | `world/blocks/environment/steam_vent.rs`<br>`world/blocks/environment/runtime.rs` | 待核 `drawMain`、`updateRender` |
-| `TallBlock.java` | 仅映射 | `world/blocks/environment/tall_block.rs` | 待核 `init`、`drawBase` |
-| `TiledFloor.java` | 仅映射 | `world/blocks/environment/tiled_floor.rs` | 待核 `load`、`state` |
-| `TiledWall.java` | 仅映射 | `world/blocks/environment/tiled_wall.rs` | 待核 `load`、`state` |
-| `TreeBlock.java` | 仅映射 | `world/blocks/environment/tree_block.rs` | 待核 `drawBase`、`drawShadow` |
-| `WobbleProp.java` | 仅映射 | `world/blocks/environment/wobble_prop.rs` | 待核 `drawBase` |
+| `AirBlock.java` | 已核部分 | `world/blocks/environment/air_block.rs` | 仅边缘绘制 |
+| `CharacterOverlay.java` | 编译已过 | `world/blocks/environment/character_overlay.rs`<br>`ui/dialogs/map_editor_dialog/block_selection.rs` | 13：配置共享及拾取；已核字符位域、符文和 UTF-16 |
+| `Cliff.java` | 已核部分 | `world/blocks/environment/cliff.rs` | 凸缘图层及地图着色 |
+| `ColoredFloor.java` | 已核部分 | `world/blocks/environment/colored_floor.rs`<br>`ui/dialogs/map_editor_dialog/block_selection.rs` | 四角平滑采样 |
+| `ColoredWall.java` | 已核部分 | `world/blocks/environment/colored_wall.rs`<br>`ui/dialogs/map_editor_dialog/block_selection.rs` | 完整 extraData 标志比较 |
+| `EmptyFloor.java` | 已核部分 | `world/blocks/environment/empty_floor.rs`<br>`graphics/floor_renderer.rs` | 仅边缘绘制 |
+| `Floor.java` | 已核部分 | `world/blocks/environment/floor.rs`<br>`graphics/floor_renderer.rs` | 混边、变体和覆盖 |
+| `OreBlock.java` | 编译已过 | `world/blocks/environment/ore_block.rs` | 13：初始化物品名；另核壁矿、图标和名称 |
+| `OverlayFloor.java` | 已核部分 | `world/blocks/environment/overlay_floor.rs` | 地面覆盖、壁矿、图标阴影和本地化 |
+| `Prop.java` | 已核部分 | `world/blocks/environment/prop.rs` | 绘制层次 |
+| `RemoveOre.java` | 已核部分 | `world/blocks/environment/remove_ore.rs`<br>`world/blocks/environment/plan_render.rs` | 清除与预览 |
+| `RemoveWall.java` | 已核部分 | `world/blocks/environment/remove_wall.rs`<br>`world/blocks/environment/plan_render.rs` | 清除与预览 |
+| `RuneOverlay.java` | 编译已过 | `world/blocks/environment/rune_overlay.rs`<br>`ui/dialogs/map_editor_dialog/block_selection.rs` | 13：配置共享及拾取；已核字符位域、符文和 UTF-16 |
+| `SeaBush.java` | 编译已过 | `world/blocks/environment/sea_bush.rs` | 13：首变体基图、阴影中心、贴墙裁切及像素标尺 |
+| `Seaweed.java` | 编译已过 | `world/blocks/environment/seaweed.rs` | 13：四角旋转、动态变形与 UV 顺序 |
+| `ShallowLiquid.java` | 已核部分 | `world/blocks/environment/shallow_liquid.rs`<br>`world/blocks/environment/icons.rs` | 液体图标混合 |
+| `SpawnBlock.java` | 已核部分 | `world/blocks/environment/spawn_block.rs`<br>`graphics/floor_renderer.rs` | 仅在编辑器显示 |
+| `StaticProp.java` | 已核部分 | `world/blocks/environment/static_prop.rs` | 绘制层次 |
+| `StaticTree.java` | 编译已过 | `world/blocks/environment/static_tree.rs` | 13：首变体基图、阴影中心、贴墙裁切及像素标尺 |
+| `StaticWall.java` | 已核部分 | `world/blocks/environment/static_wall.rs`<br>`graphics/block_renderer.rs` | 自动拼接和大型分片 |
+| `SteamVent.java` | 已核部分 | `world/blocks/environment/steam_vent.rs`<br>`world/blocks/environment/runtime.rs` | 3×3 中心索引及右上绘制位置 |
+| `TallBlock.java` | 已核部分 | `world/blocks/environment/tall_block.rs` | 图层和动态变形；待核默认区域、像素标尺及变形顺序 |
+| `TiledFloor.java` | 已补待验 | `world/blocks/environment/tiled_floor.rs` | 最大拼接与旧根刷新，服务端跳过客户端缓存 |
+| `TiledWall.java` | 已补待验 | `world/blocks/environment/tiled_wall.rs` | 最大拼接与旧根刷新，服务端跳过客户端缓存 |
+| `TreeBlock.java` | 编译已过 | `world/blocks/environment/tree_block.rs` | 13：四角旋转、动态变形与 UV 顺序 |
+| `WobbleProp.java` | 编译已过 | `world/blocks/environment/wobble_prop.rs` | 13：四角旋转、动态变形与 UV 顺序 |
 
 #### `core/src/mindustry/world/blocks/heat/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
 | `HeatBlock.java` | 已核部分 | `world/blocks/heat/heat_block.rs` | 接口与运行态热传递 |
-| `HeatConductor.java` | 已核部分 | `world/blocks/heat/heat_conductor.rs`<br>`ui/fragments/building_bars/heat.rs` | 循环隔离、接触面积、分流、预热、感知和绘制 |
+| `HeatConductor.java` | 已补待验 | `world/blocks/heat/heat_conductor.rs`<br>`ui/fragments/building_bars/heat.rs` | 循环、接触、分流和感知已核；改总进度为游戏时间 |
 | `HeatConsumer.java` | 已核部分 | `world/blocks/heat/heat_consumer.rs` | 接口与运行态热传递 |
 | `HeatProducer.java` | 编译已过 | `world/blocks/heat/heat_producer.rs`<br>`world/blocks/production/runtime.rs` | 06：热量渐变同步应用全局及局部 delta |
 
@@ -1068,8 +1074,8 @@
 | :-- | :-- | :-- | :-- |
 | `ArmoredConduit.java` | 已核部分 | `world/blocks/liquid/armored_conduit.rs`<br>`modding/liquid_content.rs` | 侧面准入和非贴邻例外 |
 | `Conduit.java` | 已核部分 | `world/blocks/liquid/conduit.rs`<br>`modding/liquid_content.rs` | 休眠、朝向、流速与转角绘制 |
-| `LiquidBlock.java` | 已核部分 | `world/blocks/liquid/liquid_block.rs`<br>`modding/liquid_content.rs` | 分片和裁剪 |
-| `LiquidBridge.java` | 已核部分 | `world/blocks/liquid/liquid_bridge.rs`<br>`world/blocks/distribution/transport_update_refs.rs` | 暖机转运及断链排液 |
+| `LiquidBlock.java` | 已补待验 | `world/blocks/liquid/liquid_block.rs`<br>`modding/liquid_content.rs` | 液体切片保留小数 UV；显示尺寸按像素取整后缩放，透明度钳制 |
+| `LiquidBridge.java` | 已补待验 | `world/blocks/liquid/liquid_bridge.rs`<br>`world/blocks/distribution/transport_update_refs.rs` | 液体切片保留小数 UV；显示尺寸按像素取整后缩放，透明度钳制 |
 | `LiquidJunction.java` | 已核部分 | `world/blocks/liquid/liquid_junction.rs`<br>`modding/liquid_content.rs` | 递归出口和停用 |
 | `LiquidRouter.java` | 已核部分 | `world/blocks/liquid/liquid_router.rs`<br>`modding/liquid_content.rs` | 混液阈值与倾倒 |
 
@@ -1078,52 +1084,52 @@
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
 | `CanvasBlock.java` | 已核部分 | `world/blocks/logic/canvas_block.rs`<br>`@desktop/logic_gpu.rs` | 位序、索引、调色板、蓝图拼接、压缩读写、上传及配置尺寸 |
-| `LogicBlock.java` Δ | 已补待验 | `world/blocks/logic/selection.rs`<br>`world/blocks/logic/lifecycle.rs` | 05、10、11 已编译链接、特权拆除和名称查询；另补属性及地图试用 |
-| `LogicDisplay.java` Δ | 已补待验 | `world/blocks/logic/logic_display.rs`<br>`@desktop/logic_payload_gpu.rs` | 08 已编译纹理；另补尺寸和统计，续核超限标签 |
+| `LogicBlock.java` Δ | 编译已过 | `world/blocks/logic/selection.rs`<br>`world/blocks/logic/lifecycle.rs` | 11、13：选择显示、原建筑 lastDisabler 引用及同步、统计和试用标记 |
+| `LogicDisplay.java` Δ | 已补待验 | `world/blocks/logic/logic_display.rs`<br>`@desktop/logic_payload_gpu.rs` | 08 已编译纹理；补普通和载荷首帧命令、拼接切片、标记、ABGR 及线形；待验字体 |
 | `MemoryBlock.java` | 已补待验 | `world/blocks/logic/memory_block.rs`<br>`logic/value_io.rs` | 10 已编译特权拆除；另补内存容量显示 |
 | `MessageBlock.java` | 编译已过 | `world/blocks/logic/message_block.rs`<br>`@desktop/native_building_config.rs` | 10、11：特权拆除、悬停；另核 UTF-16、换行、v0 数据 |
-| `SwitchBlock.java` | 编译已过 | `world/blocks/logic/switch_block.rs`<br>`ui/fragments/block_config_fragment.rs` | 10：特权拆除；已核布尔配置、状态和 v1 读写 |
-| `TileableLogicDisplay.java` | 已补待验 | `world/blocks/logic/logic_display.rs`<br>`@desktop/logic_payload_gpu.rs` | 08 已编译纹理；另补尺寸和统计，续核超限标签 |
+| `SwitchBlock.java` | 已补待验 | `world/blocks/logic/switch_block.rs`<br>`ui/fragments/block_config_fragment.rs` | 10 已编译特权拆除；新增启用叠图、点击音效与交互判定 |
+| `TileableLogicDisplay.java` | 已补待验 | `world/blocks/logic/logic_display.rs`<br>`@desktop/logic_payload_gpu.rs` | 08 已编译纹理；补普通和载荷首帧命令、拼接切片、标记、ABGR 及线形；待验字体 |
 
 #### `core/src/mindustry/world/blocks/payloads/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `BlockProducer.java` | 编译已过 | `world/blocks/logic/runtime.rs`<br>`world/blocks/payloads/block_producer.rs` | 09：按实际建筑分派进度与载荷感知；另核传送带进出及步进 |
-| `BuildPayload.java` | 编译已过 | `entities/comp/payload_comp.rs`<br>`world/blocks/payloads/build_payload.rs` | 11：按规则给原对象派发销毁和销毁后回调，单位载荷无回调 |
+| `BlockProducer.java` | 编译已过 | `ui/fragments/building_bars/payload.rs`<br>`world/blocks/payloads/block_producer.rs` | 13：悬停面板显示进度、上限、材料和载荷；嵌套计划补丁 |
+| `BuildPayload.java` | 已补待验 | `entities/comp/payload_comp.rs`<br>`world/blocks/payloads/build_payload.rs` | 11 已编译销毁；另接创建时初始化、载荷更新和读取时共用世界、帧及随机数 |
 | `Constructor.java` | 已补待验 | `graphics/building_selection.rs`<br>`world/blocks/payloads/constructor.rs` | 新加产物与装配范围高亮；前两类已核配置、消耗和计划 |
-| `Payload.java` | 仅映射 | `world/blocks/payloads/payload.rs`<br>`@desktop/native_payload_draw.rs` | 待核 `update`、`read` |
+| `Payload.java` | 已补待验 | `world/blocks/payloads/payload.rs`<br>`@desktop/native_payload_draw.rs` | 11 已编译销毁；另接多类载荷更新，已核类型、递归读写和空地块还原 |
 | `PayloadBlock.java` | 编译已过 | `world/blocks/payloads/update.rs`<br>`world/blocks/logic/runtime.rs` | 09：按实际建筑分派进度与载荷感知；另核传送带进出及步进 |
-| `PayloadConveyor.java` | 编译已过 | `world/blocks/payloads/update.rs`<br>`world/blocks/logic/runtime.rs` | 09：按实际建筑分派进度与载荷感知；另核传送带进出及步进 |
-| `PayloadDeconstructor.java` | 编译已过 | `world/blocks/logic/runtime.rs`<br>`world/blocks/payloads/payload_deconstructor.rs` | 09：按实际建筑分派进度与载荷感知；另核传送带进出及步进 |
-| `PayloadLoader.java` | 仅映射 | `world/blocks/payloads/payload_loader.rs`<br>`world/blocks/distribution/payload_transfer.rs` | 待核 `updateTile`、`read` |
-| `PayloadMassDriver.java` | 已补待验 | `world/blocks/payloads/payload_mass_driver.rs`<br>`ui/fragments/block_config_fragment.rs` | 09 已编译载荷感知；另补点选连接、断开与射程箭头 |
-| `PayloadRouter.java` | 已补待验 | `world/blocks/units/assembler_update.rs`<br>`graphics/building_selection.rs` | 11 已编译产出入路由即选出口、客户端装配音效；另补选中高亮 |
-| `PayloadSource.java` | 已补待验 | `ui/fragments/plan_config_fragment.rs`<br>`world/blocks/payloads/payload_source.rs` | 已接计划配置选项筛选及写回，非全部方块行为 |
-| `PayloadUnloader.java` | 仅映射 | `world/blocks/payloads/payload_unloader.rs`<br>`world/blocks/payloads/update_ref.rs` | 待核 `updateTile`、`outputsItems` |
-| `PayloadVoid.java` | 仅映射 | `world/blocks/payloads/payload_void.rs`<br>`world/blocks/payloads/render.rs` | 待核 `updateTile`、`draw` |
-| `UnitPayload.java` | 已核部分 | `world/blocks/payloads/unit_payload.rs`<br>`graphics/payload_renderer.rs` | 已核载荷死亡回调本身为空；续核卸载引用 |
+| `PayloadConveyor.java` | 已补待验 | `world/blocks/payloads/update.rs`<br>`world/blocks/logic/runtime.rs` | 13 已编译载荷传输；另补实际接收者更新、移动、裁剪与像素定位 |
+| `PayloadDeconstructor.java` | 已补待验 | `ui/fragments/building_bars/payload.rs`<br>`world/blocks/payloads/payload_deconstructor.rs` | 13 已编译材料和进度面板；另补按地块释放液池，续核地图外的空地块 |
+| `PayloadLoader.java` | 编译已过 | `ui/fragments/building_bars/payload.rs`<br>`world/blocks/payloads/payload_loader.rs` | 13：悬停面板显示进度、上限、材料和载荷；嵌套计划补丁 |
+| `PayloadMassDriver.java` | 已补待验 | `world/blocks/payloads/payload_mass_driver.rs`<br>`ui/fragments/block_config_fragment.rs` | 12、13 已编译连线、射手及延迟释放；另改等待队列按原地块验证 |
+| `PayloadRouter.java` | 已补待验 | `world/blocks/units/assembler_update.rs`<br>`graphics/building_selection.rs` | 13 已编译载荷传输；另补实际接收者更新、移动、裁剪与像素定位 |
+| `PayloadSource.java` | 已补待验 | `ui/fragments/plan_config_fragment.rs`<br>`world/blocks/payloads/payload_source.rs` | 配置、命令、缩放、读回及创建事件已核；新增动态补丁 |
+| `PayloadUnloader.java` | 编译已过 | `ui/fragments/building_bars/payload.rs`<br>`world/blocks/payloads/payload_unloader.rs` | 13：悬停面板显示进度、上限、材料和载荷；嵌套计划补丁 |
+| `PayloadVoid.java` | 已补待验 | `world/blocks/payloads/payload_void.rs`<br>`world/blocks/payloads/render.rs` | 消除器字段纳入动态补丁；已核移入、效率、特效、声音及消除 |
+| `UnitPayload.java` | 已核部分 | `world/blocks/payloads/unit_payload.rs`<br>`graphics/payload_renderer.rs` | 死亡回调、红色警告衰减、临时高度和阴影层次；续核卸载引用 |
 
 #### `core/src/mindustry/world/blocks/power/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
 | `Battery.java` | 已核部分 | `world/blocks/power/battery.rs`<br>`world/blocks/construct_overwrite.rs` | 替换与状态 |
-| `BeamNode.java` | 已核部分 | `world/blocks/power/beam_node.rs`<br>`ui/fragments/building_bars/power.rs` | 候选搜索、配置、放置及连接方向 |
+| `BeamNode.java` | 已补待验 | `world/blocks/power/beam_node.rs`<br>`ui/fragments/building_bars/power.rs` | 已核搜索与放置；改为共用实际载荷电网对象 |
 | `ConsumeGenerator.java` | 已核部分 | `world/blocks/power/consume_generator.rs`<br>`ui/fragments/building_bars/power.rs` | 效率、液体、燃料及存档 |
 | `HeaterGenerator.java` | 已核部分 | `world/blocks/power/heater_generator.rs`<br>`ui/fragments/building_bars/power.rs` | 效率、液体、燃料及存档 |
-| `ImpactReactor.java` | 已核部分 | `world/blocks/power/impact_reactor.rs`<br>`ui/fragments/building_bars/power.rs` | 热量、产出、爆炸、事件和绘制 |
-| `LightBlock.java` | 编译已过 | `world/blocks/power/light_block.rs`<br>`@desktop/logic_gpu.rs` | 11：逻辑改灯光颜色后刷新小地图 |
+| `ImpactReactor.java` | 已补待验 | `world/blocks/power/impact_reactor.rs`<br>`ui/fragments/building_bars/power.rs` | 地面行为已核；另接载荷更新、伤害及燃料和使用计时器补丁 |
+| `LightBlock.java` | 编译已过 | `world/blocks/power/light_block.rs`<br>`@desktop/logic_gpu.rs` | 11：颜色及小地图；另核半径、放置、读写和绘制，取色器待验 |
 | `LongPowerNode.java` | 已核部分 | `world/blocks/power/long_power_node.rs`<br>`world/blocks/distribution/plan_render.rs` | 候选搜索、配置、放置及连接方向 |
-| `NuclearReactor.java` | 已核部分 | `world/blocks/power/nuclear_reactor.rs`<br>`ui/fragments/building_bars/power.rs` | 热量、产出、爆炸、事件和绘制 |
+| `NuclearReactor.java` | 已补待验 | `world/blocks/power/nuclear_reactor.rs`<br>`ui/fragments/building_bars/power.rs` | 地面行为已核；另接载荷更新、伤害及燃料和使用计时器补丁 |
 | `PowerBlock.java` | 已核部分 | `world/blocks/power/power_block.rs` | 方块属性 |
-| `PowerDiode.java` | 已核部分 | `world/blocks/power/power_diode.rs`<br>`ui/fragments/building_bars/diode.rs` | 双网转移 |
+| `PowerDiode.java` | 已补待验 | `world/blocks/power/power_diode.rs`<br>`ui/fragments/building_bars/diode.rs` | 地面行为已核；另接携带更新、反应堆伤害及二极管取向 |
 | `PowerDistributor.java` | 已核部分 | `world/blocks/power/power_distributor.rs` | 方块属性 |
 | `PowerGenerator.java` | 已补待验 | `world/blocks/power/power_generator.rs`<br>`@desktop/map_assets_icons.rs` | 已核效率、燃料、存档；延迟点火改用原地块 |
-| `PowerGraph.java` | 已补待验 | `world/blocks/power/runtime.rs`<br>`world/blocks/power/power_graph.rs` | 非缓冲生产建筑按 shouldConsume 实时取电 |
-| `PowerNode.java` | 已核部分 | `world/blocks/power/power_node.rs`<br>`graphics/building_selection.rs` | 候选搜索、配置、放置及连接方向 |
-| `SolarGenerator.java` | 仅映射 | `world/blocks/power/solar_generator.rs`<br>`world/blocks/power/payload.rs` | 待核 `updateTile`、`setStats` |
-| `ThermalGenerator.java` | 仅映射 | `world/blocks/power/thermal_generator.rs`<br>`world/blocks/distribution/metadata.rs` | 待核 `updateTile`、`init` |
+| `PowerGraph.java` | 已补待验 | `world/blocks/power/demand.rs`<br>`world/blocks/power/runtime.rs` | 接入生产、防御、载荷实际需求及拆除断线，校正浮点计算顺序 |
+| `PowerNode.java` | 已补待验 | `world/blocks/power/power_node.rs`<br>`graphics/building_selection.rs` | 共用实际载荷电网、绘制建筑变体与旋转队色 |
+| `SolarGenerator.java` | 已核部分 | `world/blocks/power/solar_generator.rs`<br>`world/blocks/power/payload.rs` | 禁用、环境光及太阳倍率 |
+| `ThermalGenerator.java` | 已核部分 | `world/blocks/power/thermal_generator.rs`<br>`world/blocks/distribution/metadata.rs` | 地形和环境总值、液体、特效、拾取清零及贴图光 |
 | `VariableReactor.java` | 已核部分 | `world/blocks/power/variable_reactor.rs`<br>`ui/fragments/building_bars/power.rs` | 热量、产出、爆炸、事件和绘制 |
 
 #### `core/src/mindustry/world/blocks/production/`
@@ -1131,27 +1137,27 @@
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
 | `AttributeCrafter.java` | 编译已过 | `world/blocks/production/attribute_crafter.rs`<br>`ui/fragments/building_bars/crafters.rs` | 09：地形产量及效率面板，另核效率、产量及放置 |
-| `BeamDrill.java` Δ | 编译已过 | `world/blocks/production/beam_drill.rs`<br>`world/blocks/production/render.rs` | 05：两束光端点及一次 0.3 × warmup 光照；已核扫描及读写 |
-| `BurstDrill.java` | 已核部分 | `world/blocks/production/burst_drill.rs`<br>`ui/fragments/building_bars/mining.rs` | 选矿排序、预热、增压、连续或爆发产出与光效 |
-| `Drill.java` | 已核部分 | `world/blocks/production/drill.rs`<br>`ui/fragments/building_bars/mining.rs` | 选矿排序、预热、增压、连续或爆发产出与光效 |
+| `BeamDrill.java` Δ | 已补待验 | `world/blocks/production/beam_drill.rs`<br>`world/blocks/production/render.rs` | 05 已编译光束；新增首次扫描、火星角度及原建筑 0 号计时器倾倒 |
+| `BurstDrill.java` | 已补待验 | `world/blocks/production/burst_drill.rs`<br>`ui/fragments/building_bars/mining.rs` | 选矿、预热、增压和光效已核；改用原建筑 0 号计时器倾倒 |
+| `Drill.java` | 已补待验 | `world/blocks/production/drill.rs`<br>`ui/fragments/building_bars/mining.rs` | 选矿、预热、增压和光效已核；改用原建筑 0 号计时器倾倒 |
 | `Fracker.java` | 已核部分 | `world/blocks/production/fracker.rs`<br>`ui/fragments/building_bars/mining.rs` | 地形及分数、油井耗材、满仓 |
-| `GenericCrafter.java` | 已补待验 | `world/blocks/production/generic_crafter.rs`<br>`ui/fragments/building_bars/crafters.rs` | 进出料、容量、读写及感知已核；修正旋转与导管贴图方向 |
+| `GenericCrafter.java` | 已补待验 | `world/blocks/production/generic_crafter.rs`<br>`ui/fragments/building_bars/crafters.rs` | 出入和容量已核；旋转、导管方向及按原建筑 0 号计时器倾倒 |
 | `HeatCrafter.java` | 已核部分 | `world/blocks/production/heat_crafter.rs`<br>`ui/fragments/building_bars/heat.rs` | 热量、过热效率上限、状态提示和热源消费条件 |
 | `Incinerator.java` | 已核部分 | `world/blocks/production/incinerator.rs`<br>`world/blocks/production/render.rs` | 开关、吞吐和效果 |
 | `ItemIncinerator.java` | 已核部分 | `world/blocks/production/item_incinerator.rs`<br>`world/blocks/production/render.rs` | 开关、吞吐和效果 |
 | `Pump.java` | 已核部分 | `world/blocks/production/pump.rs`<br>`ui/fragments/building_bars/mining.rs` | 地形及分数、油井耗材、满仓 |
-| `Separator.java` | 已核部分 | `world/blocks/production/separator.rs`<br>`ui/fragments/building_bars/crafters.rs` | 种子及随机产物、输入缓存与存档 |
+| `Separator.java` | 已补待验 | `world/blocks/production/separator.rs`<br>`ui/fragments/building_bars/crafters.rs` | 种子、随机产物、输入缓存和存档已核；修正倾倒计时器 |
 | `SingleBlockProducer.java` | 已核部分 | `world/blocks/production/single_block_producer.rs` | 产物与载荷运行接线 |
 | `SolidPump.java` | 已核部分 | `world/blocks/production/solid_pump.rs`<br>`ui/fragments/building_bars/mining.rs` | 地形及分数、油井耗材、满仓 |
-| `WallCrafter.java` | 编译已过 | `world/blocks/production/wall_crafter.rs`<br>`ui/fragments/building_bars/mining.rs` | 09：有效墙体与百分比统计 |
+| `WallCrafter.java` | 已补待验 | `world/blocks/production/wall_crafter.rs`<br>`ui/fragments/building_bars/mining.rs` | 09 已编译墙体及统计；另改倾倒计时器和 timerUse |
 
 #### `core/src/mindustry/world/blocks/sandbox/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `ItemSource.java` | 已补待验 | `content/blocks.rs`<br>`world/blocks/sandbox/item_source.rs` | 补 logicConfigurable 初始值，核配置入口 |
+| `ItemSource.java` | 编译已过 | `content/blocks.rs`<br>`world/blocks/sandbox/item_source.rs` | 12：按原版允许逻辑配置 |
 | `ItemVoid.java` | 已核部分 | `world/blocks/sandbox/item_void.rs`<br>`modding/block_content/logistics.rs` | 独立吞吐统计不入存档 |
-| `LiquidSource.java` | 已补待验 | `content/blocks.rs`<br>`world/blocks/sandbox/liquid_source.rs` | 补 logicConfigurable 初始值，核配置入口 |
+| `LiquidSource.java` | 编译已过 | `content/blocks.rs`<br>`world/blocks/sandbox/liquid_source.rs` | 12：按原版允许逻辑配置 |
 | `LiquidVoid.java` | 已核部分 | `world/blocks/sandbox/liquid_void.rs`<br>`modding/block_content/logistics.rs` | 放置清液与吞吐统计 |
 | `PowerSource.java` | 已核部分 | `world/blocks/sandbox/power_source.rs`<br>`modding/block_content/power.rs` | 邻居更新许可及断电归零 |
 | `PowerVoid.java` | 已核部分 | `world/blocks/sandbox/power_void.rs`<br>`modding/block_content/power.rs` | 电能消耗与统计移除 |
@@ -1160,117 +1166,117 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `CoreBlock.java` Δ | 已补待验 | `world/blocks/storage/core_block.rs`<br>`world/blocks/distribution/runtime.rs` | 07、09–11 已编译受击、换队、升级和起降；新增悬停共享容量 |
-| `StorageBlock.java` | 已核部分 | `world/blocks/storage/storage_block.rs`<br>`modding/block_content/storage.rs` | 共享仓储、容量、堆栈及取出 |
-| `Unloader.java` | 已核部分 | `world/blocks/storage/unloader.rs`<br>`modding/block_content/storage.rs` | 过滤、轮询、积累卸载和版本读写 |
+| `CoreBlock.java` Δ | 已补待验 | `world/blocks/storage/core_block.rs`<br>`world/blocks/distribution/runtime.rs` | 07、09–11 已编译受击换队与升级；新增库存容量和生成单位统计卡 |
+| `StorageBlock.java` | 已补待验 | `world/blocks/storage/storage_block.rs`<br>`modding/block_content/storage.rs` | 共享仓储及容量已核；按原建筑的对面边缘产生焚烧效果 |
+| `Unloader.java` | 编译已过 | `world/blocks/storage/unloader.rs`<br>`modding/block_content/storage.rs` | 13：后进先出复用 ContainerStat 并保留 lastUsed；核筛选及读写 |
 
 #### `core/src/mindustry/world/blocks/units/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Reconstructor.java` | 已核部分 | `world/blocks/units/update_ref.rs`<br>`world/blocks/units/reconstructor.rs` | 主路径在 update_reconstructor_ref，旧同名更新文件只有注释 |
+| `Reconstructor.java` | 编译已过 | `ui/fragments/building_bars/payload.rs`<br>`world/blocks/units/reconstructor.rs` | 13：悬停面板显示进度、上限、材料和载荷；嵌套计划补丁 |
 | `RepairTower.java` | 已核部分 | `world/blocks/units/repair_tower.rs`<br>`world/blocks/units/repair_tower_render.rs` | 索敌治疗时序、配置和渲染 |
 | `RepairTurret.java` | 已核部分 | `world/blocks/units/repair_turret.rs`<br>`world/blocks/units/repair_turret_content.rs` | 索敌治疗时序、配置和渲染 |
-| `UnitAssembler.java` Δ | 已补待验 | `world/blocks/units/assembler_update.rs`<br>`graphics/building_selection.rs` | 11 已编译产出入路由即选出口、客户端装配音效；另补选中高亮 |
+| `UnitAssembler.java` Δ | 编译已过 | `ui/fragments/building_bars/payload.rs`<br>`world/blocks/units/unit_assembler.rs` | 13：悬停面板显示进度、上限、材料和载荷；嵌套计划补丁 |
 | `UnitAssemblerModule.java` | 已补待验 | `graphics/building_selection.rs`<br>`world/blocks/units/unit_assembler_module.rs` | 新加产物与装配范围高亮；前两类已核配置、消耗和计划 |
 | `UnitBlock.java` | 已核部分 | `world/blocks/units/unit_block.rs`<br>`net/call.rs` | 主更新、配置、消耗、计划、读写及事件路径 |
-| `UnitCargoLoader.java` | 已补待验 | `world/blocks/units/unit_cargo_loader.rs`<br>`net/call.rs` | readUnitId 改为跟踪单位组原对象 |
+| `UnitCargoLoader.java` | 编译已过 | `ui/fragments/building_bars/payload.rs`<br>`world/blocks/units/unit_cargo_loader.rs` | 12、13：readUnitId、进度、上限和动态补丁 |
 | `UnitCargoUnloadPoint.java` | 已核部分 | `world/blocks/units/unit_cargo_unload_point.rs`<br>`graphics/building_selection.rs` | 装卸、离线容量、配置和渲染 |
-| `UnitFactory.java` | 已补待验 | `graphics/building_selection.rs`<br>`world/blocks/units/unit_factory.rs` | 新加产物与装配范围高亮；前两类已核配置、消耗和计划 |
+| `UnitFactory.java` | 编译已过 | `ui/fragments/building_bars/payload.rs`<br>`world/blocks/units/unit_factory.rs` | 13：悬停面板显示进度、上限、材料和载荷；嵌套计划补丁 |
 
 #### `core/src/mindustry/world/consumers/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Consume.java` | 仅映射 | `world/consumers/consume.rs` | 待核 `update`、`apply` |
-| `ConsumeCoolant.java` | 仅映射 | `world/consumers/consume_coolant.rs` | 待核定义、默认值和调用处 |
-| `ConsumeItemCharged.java` | 仅映射 | `world/consumers/consume_item_charged.rs` | 待核 `itemEfficiencyMultiplier` |
-| `ConsumeItemDynamic.java` | 已核部分 | `world/consumers/consume_dynamic.rs`<br>`world/consumers/consumption_inputs.rs` | 消费分派与实际配方、载荷取值；续核扣除和展示 |
-| `ConsumeItemEfficiency.java` | 仅映射 | `world/consumers/consume_item_efficiency.rs` | 待核 `display` |
-| `ConsumeItemExplode.java` | 仅映射 | `world/consumers/consume_item_explode.rs`<br>`world/consumers/consumption_pass.rs` | 待核 `update`、`apply` |
-| `ConsumeItemExplosive.java` | 仅映射 | `world/consumers/consume_item_explosive.rs` | 待核 `itemEfficiencyMultiplier` |
-| `ConsumeItemFilter.java` | 仅映射 | `world/consumers/consume_item_filter.rs` | 待核 `update`、`apply` |
-| `ConsumeItemFlammable.java` | 仅映射 | `world/consumers/consume_item_flammable.rs` | 待核 `itemEfficiencyMultiplier` |
-| `ConsumeItemList.java` | 仅映射 | `world/consumers/consume_item_list.rs` | 待核 `setMultipliers`、`efficiencyMultiplier` |
-| `ConsumeItemRadioactive.java` | 仅映射 | `world/consumers/consume_item_radioactive.rs` | 待核 `itemEfficiencyMultiplier` |
-| `ConsumeItems.java` | 仅映射 | `world/consumers/consume_items.rs` | 待核 `apply`、`display` |
-| `ConsumeLiquid.java` | 仅映射 | `world/consumers/consume_liquid.rs` | 待核 `update`、`apply` |
-| `ConsumeLiquidBase.java` | 已核部分 | `world/consumers/consume_liquid.rs`<br>`world/consumers/consume_liquid_filter.rs` | amount、hasLiquids 和过滤条件并入具体液体消费者 |
-| `ConsumeLiquidFilter.java` | 仅映射 | `world/consumers/consume_liquid_filter.rs` | 待核 `update`、`apply` |
-| `ConsumeLiquidFlammable.java` | 仅映射 | `world/consumers/consume_liquid_flammable.rs` | 待核 `display`、`liquidEfficiencyMultiplier` |
-| `ConsumeLiquids.java` | 仅映射 | `world/consumers/consume_liquids.rs` | 待核 `update`、`apply` |
-| `ConsumeLiquidsDynamic.java` | 已核部分 | `world/consumers/consume_dynamic.rs`<br>`world/consumers/consumption_inputs.rs` | 消费分派与实际配方、载荷取值；续核扣除和展示 |
-| `ConsumePayloadDynamic.java` | 已核部分 | `world/consumers/consume_dynamic.rs`<br>`world/consumers/consumption_inputs.rs` | 消费分派与实际配方、载荷取值；续核扣除和展示 |
-| `ConsumePayloadFilter.java` | 已核部分 | `world/consumers/consume_dynamic.rs`<br>`world/consumers/consumption_inputs.rs` | 消费分派与实际配方、载荷取值；续核扣除和展示 |
-| `ConsumePayloads.java` Δ | 已核部分 | `world/consumers/consume_dynamic.rs`<br>`world/consumers/consumption_inputs.rs` | 消费分派与实际配方、载荷取值；续核扣除和展示 |
-| `ConsumePower.java` | 已补待验 | `world/blocks/power/runtime.rs`<br>`world/consumers/consume_power.rs` | 非缓冲生产建筑按 shouldConsume 实时取电 |
-| `ConsumePowerCondition.java` | 仅映射 | `world/consumers/consume_power.rs` | 待核 `requestedPower` |
-| `ConsumePowerDynamic.java` | 仅映射 | `world/consumers/consume_power.rs`<br>`world/blocks/payloads/stats.rs` | 待核 `display`、`requestedPower` |
+| `Consume.java` | 编译已过 | `world/consumers/consume.rs` | 13：逐对象保留可选性、倍率及触发顺序，续验需求格 |
+| `ConsumeCoolant.java` | 已补待验 | `world/consumers/consume_coolant.rs` | 资料面板按条件和解锁状态过滤需求，修正排列与间距 |
+| `ConsumeItemCharged.java` | 已补待验 | `world/consumers/consume_item_charged.rs` | 资料面板按条件和解锁状态过滤需求，修正排列与间距 |
+| `ConsumeItemDynamic.java` | 编译已过 | `world/consumers/consume_dynamic.rs`<br>`world/consumers/consumption_inputs.rs` | 13：逐对象保留可选性、倍率及触发顺序，续验需求格 |
+| `ConsumeItemEfficiency.java` | 已补待验 | `world/consumers/consume_item_efficiency.rs` | 资料面板按条件和解锁状态过滤需求，修正排列与间距 |
+| `ConsumeItemExplode.java` | 已核部分 | `world/consumers/consume_item_explode.rs`<br>`world/consumers/consumption_pass.rs` | 爆炸概率、伤害、特效和触发顺序 |
+| `ConsumeItemExplosive.java` | 已补待验 | `world/consumers/consume_item_explosive.rs` | 资料面板按条件和解锁状态过滤需求，修正排列与间距 |
+| `ConsumeItemFilter.java` | 已补待验 | `world/consumers/consume_item_filter.rs` | 资料面板按条件和解锁状态过滤需求，修正排列与间距 |
+| `ConsumeItemFlammable.java` | 已补待验 | `world/consumers/consume_item_flammable.rs` | 资料面板按条件和解锁状态过滤需求，修正排列与间距 |
+| `ConsumeItemList.java` | 已补待验 | `world/consumers/consume_item_list.rs` | 资料面板按条件和解锁状态过滤需求，修正排列与间距 |
+| `ConsumeItemRadioactive.java` | 已补待验 | `world/consumers/consume_item_radioactive.rs` | 资料面板按条件和解锁状态过滤需求，修正排列与间距 |
+| `ConsumeItems.java` | 编译已过 | `world/consumers/consume_items.rs` | 13：逐对象保留可选性、倍率及触发顺序，续验需求格 |
+| `ConsumeLiquid.java` | 已核部分 | `world/consumers/consume_liquid.rs` | 可用液量、过滤与实际消耗顺序 |
+| `ConsumeLiquidBase.java` | 已核部分 | `world/consumers/consume_liquid.rs`<br>`world/consumers/consume_liquid_filter.rs` | 可用液量、过滤与实际消耗顺序 |
+| `ConsumeLiquidFilter.java` | 已补待验 | `world/consumers/consume_liquid_filter.rs` | 资料面板按条件和解锁状态过滤需求，修正排列与间距 |
+| `ConsumeLiquidFlammable.java` | 已补待验 | `world/consumers/consume_liquid_flammable.rs` | 资料面板按条件和解锁状态过滤需求，修正排列与间距 |
+| `ConsumeLiquids.java` | 编译已过 | `world/consumers/consume_liquids.rs` | 13：逐对象保留可选性、倍率及触发顺序，续验需求格 |
+| `ConsumeLiquidsDynamic.java` | 编译已过 | `world/consumers/consume_dynamic.rs`<br>`world/consumers/consumption_inputs.rs` | 13：逐对象保留可选性、倍率及触发顺序，续验需求格 |
+| `ConsumePayloadDynamic.java` | 编译已过 | `world/consumers/consume_dynamic.rs`<br>`world/consumers/consumption_inputs.rs` | 13：逐对象保留可选性、倍率及触发顺序，续验需求格 |
+| `ConsumePayloadFilter.java` | 已补待验 | `world/consumers/consume_dynamic.rs`<br>`world/consumers/consumption_inputs.rs` | 按实际对象、倍率和顺序消费；补资料面板五列载荷 |
+| `ConsumePayloads.java` Δ | 已补待验 | `world/consumers/consume_dynamic.rs`<br>`world/consumers/consumption_inputs.rs` | 按实际对象、倍率和顺序消费；补资料面板五列载荷 |
+| `ConsumePower.java` | 已补待验 | `world/blocks/power/demand.rs`<br>`world/blocks/power/runtime.rs` | 逐消费对象保留可选性、倍率和触发顺序；续核需求格展示 |
+| `ConsumePowerCondition.java` | 已核部分 | `world/consumers/consume_power.rs` | 按条件判断耗电及调用顺序 |
+| `ConsumePowerDynamic.java` | 编译已过 | `world/consumers/consume_power.rs`<br>`world/blocks/payloads/stats.rs` | 13：逐对象保留可选性、倍率及触发顺序，续验需求格 |
 
 #### `core/src/mindustry/world/draw/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `DrawArcSmelt.java` | 仅映射 | `world/draw/draw_arc_smelt.rs` | 待核 `draw` |
-| `DrawBlock.java` | 已补待验 | `modding/patch_draw.rs`<br>`world/draw/draw_block.rs` | 嵌套绘制器补丁和 load_block 初始化，服务端跳过图像 |
-| `DrawBlockParts.java` | 仅映射 | `world/draw/draw_block_parts.rs` | 待核 `draw`、`load` |
-| `DrawBlurSpin.java` | 仅映射 | `world/draw/draw_blur_spin.rs` | 待核 `draw`、`load` |
-| `DrawBubbles.java` | 仅映射 | `world/draw/draw_bubbles.rs` | 待核 `draw` |
-| `DrawCells.java` | 仅映射 | `world/draw/draw_cells.rs` | 待核 `draw`、`load` |
-| `DrawCircles.java` | 仅映射 | `world/draw/draw_circles.rs` | 待核 `draw` |
-| `DrawCrucibleFlame.java` | 仅映射 | `world/draw/draw_crucible_flame.rs` | 待核 `draw` |
-| `DrawCultivator.java` | 仅映射 | `world/draw/draw_cultivator.rs` | 待核 `draw`、`load` |
-| `DrawDefault.java` | 仅映射 | `world/draw/draw_default.rs` | 待核 `draw`、`drawPlan` |
-| `DrawFade.java` | 仅映射 | `world/draw/draw_fade.rs` | 待核 `draw`、`load` |
-| `DrawFlame.java` | 仅映射 | `world/draw/draw_flame.rs` | 待核 `draw`、`load` |
-| `DrawFrames.java` | 仅映射 | `world/draw/draw_frames.rs` | 待核 `draw`、`load` |
-| `DrawGlowRegion.java` | 仅映射 | `world/draw/draw_glow_region.rs` | 待核 `draw`、`load` |
-| `DrawHeatInput.java` | 仅映射 | `world/draw/draw_heat_input.rs` | 待核 `draw`、`load` |
-| `DrawHeatOutput.java` | 仅映射 | `world/draw/draw_heat_output.rs` | 待核 `draw`、`load` |
-| `DrawHeatRegion.java` | 仅映射 | `world/draw/draw_heat_region.rs` | 待核 `draw`、`load` |
-| `DrawLiquidOutputs.java` | 仅映射 | `world/draw/draw_liquid_outputs.rs` | 待核 `draw`、`load` |
-| `DrawLiquidRegion.java` | 仅映射 | `world/draw/draw_liquid_region.rs` | 待核 `draw`、`load` |
-| `DrawLiquidTile.java` | 仅映射 | `world/draw/draw_liquid_tile.rs` | 待核 `draw`、`load` |
-| `DrawMulti.java` | 已补待验 | `modding/patch_draw.rs`<br>`world/draw/draw_multi.rs` | 嵌套绘制器补丁和 load_block 初始化，服务端跳过图像 |
-| `DrawMultiWeave.java` | 仅映射 | `world/draw/draw_multi_weave.rs` | 待核 `draw`、`load` |
-| `DrawParticles.java` | 仅映射 | `world/draw/draw_particles.rs` | 待核 `draw` |
-| `DrawPistons.java` | 仅映射 | `world/draw/draw_pistons.rs` | 待核 `draw`、`load` |
-| `DrawPlasma.java` | 仅映射 | `world/draw/draw_plasma.rs` | 待核 `draw`、`load` |
-| `DrawPower.java` | 仅映射 | `world/draw/draw_power.rs` | 待核 `draw`、`load` |
-| `DrawPulseShape.java` | 仅映射 | `world/draw/draw_pulse_shape.rs` | 待核 `draw` |
-| `DrawPumpLiquid.java` | 仅映射 | `world/draw/draw_pump_liquid.rs` | 待核 `draw`、`load` |
-| `DrawRegion.java` | 仅映射 | `world/draw/draw_region.rs` | 待核 `draw`、`load` |
-| `DrawShape.java` | 仅映射 | `world/draw/draw_shape.rs` | 待核 `draw` |
-| `DrawSideRegion.java` | 仅映射 | `world/draw/draw_side_region.rs` | 待核 `draw`、`load` |
-| `DrawSoftParticles.java` | 仅映射 | `world/draw/draw_soft_particles.rs` | 待核 `draw`、`load` |
-| `DrawSpikes.java` | 仅映射 | `world/draw/draw_spikes.rs` | 待核 `draw` |
-| `DrawTurret.java` | 已补待验 | `modding/patch_draw.rs`<br>`world/draw/draw_turret.rs` | 嵌套绘制器补丁和 load_block 初始化，服务端跳过图像 |
-| `DrawWarmupRegion.java` | 仅映射 | `world/draw/draw_warmup_region.rs` | 待核 `draw`、`load` |
-| `DrawWeave.java` | 仅映射 | `world/draw/draw_weave.rs` | 待核 `draw`、`load` |
+| `DrawArcSmelt.java` | 已补待验 | `world/draw/draw_arc_smelt.rs` | 图标、动画及预热已核；改用原角度查表、向量变换和长度步进 |
+| `DrawBlock.java` | 已补待验 | `modding/patch_draw.rs`<br>`world/draw/draw_block.rs` | 12 已编译嵌套补丁；追加和替换按实际方块校验绘制器类型，热光仅提交一次 |
+| `DrawBlockParts.java` | 编译已过 | `world/draw/draw_block_parts.rs` | 12、13：嵌套补丁，热光随贴图位置和缩放单次提交 |
+| `DrawBlurSpin.java` | 已核部分 | `world/draw/draw_blur_spin.rs` | 预热过 0.7 换模糊图，按总进度自旋，图标取普通图 |
+| `DrawBubbles.java` | 已核部分 | `world/draw/draw_bubbles.rs` | 按细节层和预热决定可见性，气泡位置与寿命按建筑 ID 取样 |
+| `DrawCells.java` | 已核部分 | `world/draw/draw_cells.rs` | 中间液面、细胞随机时间偏移和色差，半径用 slope 插值 |
+| `DrawCircles.java` | 已核部分 | `world/draw/draw_circles.rs` | 按时间错开多圈半径，描边由三次插值和预热控制 |
+| `DrawCrucibleFlame.java` | 已核部分 | `world/draw/draw_crucible_flame.rs` | 中心两色火焰、加色混合和 30 粒子，逆进度控制粒子半径 |
+| `DrawCultivator.java` | 已核部分 | `world/draw/draw_cultivator.rs` | 位置作随机种子，液面和气泡受预热影响，八边形轮廓 |
+| `DrawDefault.java` | 已补待验 | `world/draw/draw_default.rs` | 计划、完整图标及阵营色已核；炮台按旋转减 90° 绘制 |
+| `DrawFade.java` | 已核部分 | `world/draw/draw_fade.rs` | 顶部图层按总进度 3 倍周期、0.6 幅度与预热控制透明度 |
+| `DrawFlame.java` | 已核部分 | `world/draw/draw_flame.rs`<br>`world/blocks/production/render.rs` | 加载启用光源并扩裁剪半径；内外火焰、偏移与预热光照 |
+| `DrawFrames.java` | 已核部分 | `world/draw/draw_frames.rs` | 总进度按正弦或循环选帧，图标取第 0 帧；内置未直接构造 |
+| `DrawGlowRegion.java` | 已核部分 | `world/draw/draw_glow_region.rs` | 预热阈值、正弦透明度、图层及自旋与建筑朝向叠加 |
+| `DrawHeatInput.java` | 已补待验 | `world/draw/draw_heat_input.rs` | 按实际热量消费者类型、四面需求绘制 |
+| `DrawHeatOutput.java` | 已补待验 | `world/draw/draw_heat_output.rs` | 顶图常绘，仅真正供热者热量为正时发光 |
+| `DrawHeatRegion.java` | 已补待验 | `world/draw/draw_heat_region.rs` | 仅受热制造机按需求及图层发光 |
+| `DrawLiquidOutputs.java` | 已补待验 | `world/draw/draw_liquid_outputs.rs` | 12 已编译嵌套补丁；追加和替换按实际方块校验绘制器类型，热光仅提交一次 |
+| `DrawLiquidRegion.java` | 已核部分 | `world/draw/draw_liquid_region.rs` | 要求启用液体，指定液体或当前液体按容量缩放透明度 |
+| `DrawLiquidTile.java` | 已补待验 | `world/draw/draw_liquid_tile.rs`<br>`world/blocks/liquid/liquid_block.rs` | 液体切片保留小数 UV；显示尺寸按像素取整后缩放，透明度钳制 |
+| `DrawMulti.java` | 已补待验 | `modding/patch_draw.rs`<br>`world/draw/draw_multi.rs` | 12 已编译嵌套补丁；追加和替换按实际方块校验绘制器类型，热光仅提交一次 |
+| `DrawMultiWeave.java` | 已核部分 | `world/draw/draw_multi_weave.rs` | 双速反向旋转叠加脉冲发光，淡入模式省略图标 |
+| `DrawParticles.java` | 已核部分 | `world/draw/draw_particles.rs` | 按建筑 ID 生成相位、逆向开关、两种插值与多边形或圆形绘制 |
+| `DrawPistons.java` | 已补待验 | `world/draw/draw_pistons.rs` | 图标、动画及预热已核；改用原角度查表、向量变换和长度步进 |
+| `DrawPlasma.java` | 已补待验 | `world/draw/draw_plasma.rs` | 粒子和透明度已核；修正世界尺寸不二次缩放及反向插值 |
+| `DrawPower.java` | 已核部分 | `world/draw/draw_power.rs` | 电量控制混色或空满图层，非混色且有空图时提供计划及图标 |
+| `DrawPulseShape.java` | 已核部分 | `world/draw/draw_pulse_shape.rs`<br>`content/block_defenses.rs` | 按时钟变化描边，方形和四向闭合折线两个分支 |
+| `DrawPumpLiquid.java` | 已补待验 | `world/draw/draw_pump_liquid.rs` | 限定抽取泵的 liquidDrop，排除制造机输出 |
+| `DrawRegion.java` | 已核部分 | `world/draw/draw_region.rs` | 先按指定名否则按后缀取图，叠加偏移、自旋、朝向及预览旋转 |
+| `DrawShape.java` | 已核部分 | `world/draw/draw_shape.rs`<br>`content/block_defenses.rs` | 随总进度旋转的实心多边形，可按预热缩放半径，恢复原图层 |
+| `DrawSideRegion.java` | 已核部分 | `world/draw/draw_side_region.rs` | 按朝向切两套顶部图，预览同向，图标固定第一图；内置未直接构造 |
+| `DrawSoftParticles.java` | 已补待验 | `world/draw/draw_soft_particles.rs` | 粒子和透明度已核；修正世界尺寸不二次缩放及反向插值 |
+| `DrawSpikes.java` | 已补待验 | `world/draw/draw_spikes.rs` | 图标、动画及预热已核；改用原角度查表、向量变换和长度步进 |
+| `DrawTurret.java` | 已补待验 | `modding/patch_draw.rs`<br>`world/draw/draw_turret.rs` | 12 已编译嵌套补丁；追加和替换按实际方块校验绘制器类型，热光仅提交一次 |
+| `DrawWarmupRegion.java` | 已核部分 | `world/draw/draw_warmup_region.rs` | 顶部图层使用预热和全局时间正弦透明度，计划为空 |
+| `DrawWeave.java` | 已补待验 | `world/draw/draw_weave.rs` | 图标、动画及预热已核；改用原角度查表、向量变换和长度步进 |
 
 #### `core/src/mindustry/world/meta/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Attribute.java` | 仅映射 | `world/meta/attribute.rs` | 待核 `get`、`env` |
-| `BlockFlag.java` | 仅映射 | `world/meta/block_flag.rs` | 待核枚举值、顺序和使用处 |
-| `BlockGroup.java` | 仅映射 | `world/meta/block_group.rs` | 待核枚举值、顺序和使用处 |
-| `BlockStatus.java` | 仅映射 | `world/meta/block_status.rs` | 待核枚举值、顺序和使用处 |
-| `BuildVisibility.java` | 仅映射 | `world/meta/build_visibility.rs` | 待核 `visible` |
-| `Env.java` | 仅映射 | `world/meta/env.rs` | 待核定义、默认值和调用处 |
-| `Stat.java` | 仅映射 | `world/meta/stat.rs` | 待核 `localized`、`compareTo` |
-| `StatCat.java` | 仅映射 | `world/meta/stat_cat.rs` | 待核 `localized`、`compareTo` |
-| `StatUnit.java` | 仅映射 | `world/meta/stat_unit.rs` | 待核 `localized` |
-| `StatValue.java` | 仅映射 | `world/meta/stat_value.rs` | 待核 `display` |
-| `StatValues.java` | 已补待验 | `world/meta/stat_value.rs`<br>`ui/dialogs/content_info_dialog.rs` | 09 已编译属性产量和效率；另补防御投影器面板 |
-| `Stats.java` | 仅映射 | `world/meta/stats.rs`<br>`ui/dialogs/content_info_dialog.rs` | 待核 `add`、`addPercent` |
+| `Attribute.java` | 已补待验 | `world/meta/attribute.rs` | 注册顺序、88 项统计及 7 类已核；补名称显示和查找错误文本 |
+| `BlockFlag.java` | 已核部分 | `world/meta/block_flag.rs` | 18 项与逻辑可见的 10 项 |
+| `BlockGroup.java` | 整体验收 | `world/meta/block_group.rs`<br>`world/block.rs`<br>`modding/block_content_fields.rs` | 12 组含 8 个可互换组；同组、尺寸及子类替换条件和模组解析一致 |
+| `BlockStatus.java` | 已核部分 | `world/meta/block_status.rs` | 6 种状态及颜色 |
+| `BuildVisibility.java` | 已核部分 | `world/meta/build_visibility.rs` | 12 项可见条件 |
+| `Env.java` | 已核部分 | `world/meta/env.rs` | 环境位标志和掩码 |
+| `Stat.java` | 已补待验 | `world/meta/stat.rs` | 注册顺序、88 项统计及 7 类已核；补名称显示和查找错误文本 |
+| `StatCat.java` | 已补待验 | `world/meta/stat_cat.rs` | 注册顺序、88 项统计及 7 类已核；补名称显示和查找错误文本 |
+| `StatUnit.java` | 已补待验 | `world/meta/stat_unit.rs` | 27 项单位已核；补 none 单例身份和自定义图标 |
+| `StatValue.java` | 已补待验 | `world/meta/stat_value.rs` | 资料面板过滤、解锁及五列载荷；非消费展示待查 |
+| `StatValues.java` | 已补待验 | `ui/dialogs/content_info_dialog.rs`<br>`world/meta/stat_value.rs` | 武器、冷却、矿速和增幅已核；补消费、单位图标与嵌套弹即时折叠 |
+| `Stats.java` | 已核部分 | `world/meta/stats.rs`<br>`ui/dialogs/content_info_dialog.rs` | 排序、添加、移除、替换和提示 |
 
 #### `core/src/mindustry/world/modules/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
 | `BlockModule.java` | 已核部分 | `world/modules/block_module.rs` | 模块的读写及旧格式处理 |
-| `ItemModule.java` | 已补待验 | `world/modules/item_module.rs`<br>`modding/script_host/game_objects.rs` | 队列及共享复制、流量、旧档已核；新增 Java 整数环绕 |
+| `ItemModule.java` | 编译已过 | `world/modules/item_module.rs`<br>`modding/script_host/game_objects.rs` | 07、12、13：脚本读写、整数环绕和动态消耗；已核复制及共享 |
 | `LiquidModule.java` | 已核部分 | `world/modules/liquid_module.rs`<br>`world/modules/flow.rs` | 流量统计和旧档映射 |
 | `PowerModule.java` | 已核部分 | `world/modules/power_module.rs` | 电网链接及非有限值读回 |
 
@@ -1280,8 +1286,8 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `AndroidLauncher.java` | 仅映射 | `@android/android_launcher.rs`<br>`@android/jni_host.rs` | 待核 `read`、`write` |
-| `AndroidRhinoContext.java` | 仅映射 | `@android/android_rhino_context.rs` | 待核 `enter`、`AndroidContextFactory` |
+| `AndroidLauncher.java` | 已核部分 | `@android/android_launcher.rs`<br>`@android/jni_host.rs` | 已有 GLSurfaceView 和 JNI 回调；缺实际游戏客户端、JNI_OnLoad 和 Gradle 打包 |
+| `AndroidRhinoContext.java` | 已核部分 | `@android/android_rhino_context.rs` | SDK 26 分界和 KEEP_FIRST；缺 AndroidDexHost 实体和工厂 |
 
 ### desktop
 
@@ -1289,18 +1295,18 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `DesktopLauncher.java` | 仅映射 | `@desktop/desktop_launcher.rs`<br>`@desktop/native_file_dialog.rs` | 待核 `update`、`main` |
-| `ErrorDialog.java` | 未实现 | `@desktop/main.rs`<br>`@desktop/startup_launcher.rs` | 缺桌面启动失败原生消息框，应与游戏内对话框区分 |
+| `DesktopLauncher.java` | 已补待验 | `@desktop/desktop_launcher.rs`<br>`@desktop/gl_profiler.rs`<br>`@desktop/native_network/presence.rs` | 补调试级别、GL 调用及错误跟踪、参数解析和平台状态；未实连 Steam、Discord |
+| `ErrorDialog.java` | 已补待验 | `@desktop/error_dialog.rs`<br>`@desktop/startup_launcher.rs` | 启动及 GL 错误、退出码、隐藏模式和统一崩溃处理 |
 
 #### `desktop/src/mindustry/desktop/steam/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
 | `SNet.java` | 未实现 | `@desktop/main.rs` | Steam 后端未接；待核启动开关与实际调用 |
-| `SStats.java` | 未实现 | `@desktop/main.rs` | Steam 后端未接；待核启动开关与实际调用 |
-| `SUser.java` | 未实现 | `@desktop/main.rs` | Steam 后端未接；待核启动开关与实际调用 |
-| `SVars.java` | 未实现 | `@desktop/main.rs` | Steam 后端未接；待核启动开关与实际调用 |
-| `SWorkshop.java` | 未实现 | `@desktop/main.rs` | Steam 后端未接；待核启动开关与实际调用 |
+| `SStats.java` | 编译已过 | `@desktop/steam_stats.rs`<br>`service/random_uuid.rs` | 13：原生平台初始化、身份、资料、回调及统计；未实连 Steam |
+| `SUser.java` | 编译已过 | `@desktop/steam_stats.rs`<br>`service/random_uuid.rs` | 13：原生平台初始化、身份、资料、回调及统计；未实连 Steam |
+| `SVars.java` | 编译已过 | `@desktop/steam_stats.rs`<br>`service/random_uuid.rs` | 13：原生平台初始化、身份、资料、回调及统计；未实连 Steam |
+| `SWorkshop.java` | 已补待验 | `@desktop/steam_workshop.rs`<br>`@desktop/workshop_mod.rs` | 桌面工坊订阅、浏览、分享、地图和蓝图预览、模组作者与校验；未实连 |
 
 ### ios
 
@@ -1308,7 +1314,7 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `IOSLauncher.java` | 仅映射 | `@ios/ios_launcher.rs`<br>`@ios/lib.rs` | 待核 `createApplication`、`showFileChooser` |
+| `IOSLauncher.java` | 已核部分 | `@ios/ios_launcher.rs`<br>`@ios/lib.rs` | 已有 UIKit 和 GLKView 宿主；缺游戏客户端、mindustry_ios_main 与静态库链接 |
 
 ### server
 
@@ -1316,7 +1322,7 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `ServerControl.java` | 已验局部 | `@server/server_control.rs`<br>`@server/commands.rs` | 11：Maze 运行波次、存读和 gameover 轮换 Fork；43 条命令已看，待核终端与插件 |
+| `ServerControl.java` | 已补待验 | `@server/server_control.rs`<br>`@server/rule_file.rs` | 11 已验 Maze→Fork；新增应用队列、定时保存、规则迁移、管理和内存命令 |
 | `ServerLauncher.java` | 已验局部 | `@server/server_launcher.rs`<br>`@server/runtime.rs` | 11：专服启动、开图、停止及正常退出；脚本加载事件已编译 |
 
 ### annotations
@@ -1325,29 +1331,29 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Annotations.java` | 仅映射 | `entities/comp/world_label_comp.rs` | 待核 `value` |
-| `BaseProcessor.java` | 仅映射 | `entities/unit_creation.rs` | 待核 `write`、`init` |
+| `Annotations.java` | 已核部分 | `net/rpc_schema.rs`<br>`io/entity_schema.rs` | 核远程调用、实体、组及同步默认注解；Rust 用静态表承接生成结果 |
+| `BaseProcessor.java` | 已核部分 | `net/rpc_schema.rs`<br>`io/entity_schema.rs` | JDK 17 轮次与生成目录；Rust 用静态协议及实体表，不执行 Java 编译器 |
 
 #### `annotations/src/main/java/mindustry/annotations/entity/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `EntityIO.java` | 编译已过 | `io/entity_sync.rs`<br>`io/entity_save.rs` | 02：本地单位消费同步值但保持本地位姿，插值两端归当前值 |
-| `EntityProcess.java` | 编译已过 | `io/world_entity_io.rs`<br>`entities/all_group.rs` | 10：实体别名及 UnitWaterMove 映射 |
+| `EntityIO.java` | 已补待验 | `io/entity_schema.rs`<br>`io/entity_sync.rs`<br>`io/world_entity_save.rs` | 169 版、3386 字段已核；另改存档及同步共用读写实现，保留各自字段布局 |
+| `EntityProcess.java` | 编译已过 | `io/world_entity_io.rs`<br>`io/entity_schema.rs` | 10：别名及类型；核稀疏编号、去重、旧版、10 组及混组；续核自定义类和组件优先级 |
 
 #### `annotations/src/main/java/mindustry/annotations/impl/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `AssetsProcess.java` | 仅映射 | `@desktop/audio_backend.rs`<br>`@desktop/font.rs` | 待核 `process`、`processUI` |
-| `StructProcess.java` | 待定位 | — | 编译期位域布局；待按生成值核对 Rust 数据打包 |
+| `AssetsProcess.java` | 已补待验 | `ui/fonts.rs`<br>`editor/map_locale_icons.rs`<br>`@desktop/audio_backend.rs` | 205 项声音、138 图标已核；补 Small 图标使用默认字体，字符编码只查 Iconc |
+| `StructProcess.java` | 编译已过 | `ai/control_pathfinder.rs`<br>`world/tile.rs` | 13：IntraEdge 浮点符号扩展及移位；另核 16 个结构位域 |
 
 #### `annotations/src/main/java/mindustry/annotations/misc/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `LoadRegionProcessor.java` | 待定位 | — | 编译期材质区域展开；待核加载名和索引 |
-| `LogicStatementProcessor.java` | 仅映射 | `logic/l_statements.rs` | 待核 `process` |
+| `LoadRegionProcessor.java` | 已核部分 | — | 67 类 137 字段：抽核编号、尺寸索引、符文、导管、拼接屏、炮塔底座 |
+| `LogicStatementProcessor.java` | 已核部分 | `logic/l_statements.rs`<br>`logic/l_assembler.rs` | 53 条指令字段、顺序、默认值、权限和组装分派 |
 
 #### `annotations/src/main/java/mindustry/annotations/remote/`
 
@@ -1356,18 +1362,18 @@
 | `CallGenerator.java` | 已补待验 | `net/rpc_schema.rs`<br>`net/call.rs` | 签名顺序已核，补可靠及不可靠文本与二进制收发 |
 | `MethodEntry.java` | 已核部分 | `net/rpc_schema.rs` | 方向、目标、优先级、转发及不可靠标志并入 RPC 表 |
 | `RemoteProcess.java` | 已核部分 | `net/rpc_schema.rs`<br>`net/call.rs` | 166 个远程方法签名和顺序已核；待逐条核实际游戏副作用 |
-| `SerializerResolver.java` | 仅映射 | `net/rpc_schema.rs`<br>`io/type_io.rs` | 现有序列化类型表和读写器，待核扩展类型解析 |
+| `SerializerResolver.java` | 已核部分 | `net/item_transfer_calls.rs` | 两类 Itemsc 消息以整数编号从同步组解析 |
 
 #### `annotations/src/main/java/mindustry/annotations/util/`
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `AnnotationProxyMaker.java` | 待定位 | — | 编译期元素及注解处理辅助类；按生成结果核，不计游戏运行时缺口 |
-| `Selement.java` | 待定位 | — | 编译期元素及注解处理辅助类；按生成结果核，不计游戏运行时缺口 |
-| `Smethod.java` | 待定位 | — | 编译期元素及注解处理辅助类；按生成结果核，不计游戏运行时缺口 |
-| `Stype.java` | 待定位 | — | 编译期元素及注解处理辅助类；按生成结果核，不计游戏运行时缺口 |
-| `Svar.java` | 待定位 | — | 编译期元素及注解处理辅助类；按生成结果核，不计游戏运行时缺口 |
-| `TypeIOResolver.java` | 仅映射 | `net/rpc_schema.rs`<br>`io/type_io.rs` | 现有序列化类型表和读写器，待核扩展类型解析 |
+| `AnnotationProxyMaker.java` | 已核部分 | `net/rpc_schema.rs`<br>`io/entity_schema.rs` | 默认参数覆盖、枚举和类数组；Rust 以静态表承接 |
+| `Selement.java` | 已核部分 | `net/rpc_schema.rs`<br>`io/entity_schema.rs` | 源名、归属和注解筛选；对应静态协议与组件表 |
+| `Smethod.java` | 已核部分 | `net/rpc_schema.rs` | 参数顺序及去生成包前缀的方法描述；对应静态远程调用表 |
+| `Stype.java` | 已核部分 | `io/entity_schema.rs`<br>`logic/l_statements.rs` | 继承接口和排除构造器；Rust 由静态实体和逻辑表承接 |
+| `Svar.java` | 已核部分 | `io/entity_schema.rs`<br>`logic/l_statements.rs` | 修饰符、初值和声明次序；对应静态字段序列 |
+| `TypeIOResolver.java` | 已核部分 | `io/type_io.rs`<br>`io/entity_save.rs` | 客户端队列最多 20 项，配置累计超 500 保留首个越界项；存档不限长 |
 
 ### tests
 
@@ -1397,11 +1403,11 @@
 
 | Java | 状态 | Rust 切入点 | 已核范围 / 下一步 |
 | :-- | :-- | :-- | :-- |
-| `Generators.java` | 仅映射 | `@desktop/renderer.rs`<br>`graphics/block_icons.rs` | 待核 `run`、`fluid` |
+| `Generators.java` | 已补待验 | `graphics/surface_icons.rs`<br>`graphics/unit_icons.rs` | 已接 256 个悬崖遮罩、100 帧流体及 30 张焦痕；另补单位残骸三段裂纹和缺角 |
 | `HeadlessSetup.java` | 仅映射 | `@server/server_launcher.rs` | 专服已有无头启动；待核工具同线程初始化与编辑器接入 |
 | `IconConverter.java` | 待定位 | — | 开发工具：像素图标转矢量轮廓 |
-| `ImagePacker.java` | 仅映射 | `graphics/block_icons.rs`<br>`graphics/content_icons.rs` | 待核 `get`、`main` |
-| `ImageTileGenerator.java` | 仅映射 | `world/blocks/environment/tiles_generator.rs` | 待核 `generate` |
+| `ImagePacker.java` | 已核部分 | `graphics/block_icons.rs`<br>`graphics/content_icons.rs` | 图标、裂纹和飞溅气泡接入，工具资源全集待核 |
+| `ImageTileGenerator.java` | 已核部分 | `world/blocks/environment/tiles_generator.rs` | 方形整除 4、384×128 布局和 47 张切图 |
 | `MapFixer.java` | 待定位 | — | 开发工具：迁移地图名称及元数据 |
 | `SchemaGenerator.java` | 待定位 | — | 开发工具：由内容类型和默认值生成模式 |
 | `ScriptMainGenerator.java` | 仅映射 | `modding/block_class_map.rs`<br>`modding/scripts_bootstrap.js` | 脚本初始化与内容类名表已拆开；待核生成步骤 |
@@ -1411,7 +1417,7 @@
 <details>
 <summary>维护者：改完表格后在仓库根目录用 Python 3 执行以下代码</summary>
 
-按原版相对路径找漏行、重复行、多余行和无效状态。通过后只重算本文分区表；不改逐文件记录或游戏代码。更新上游时还需手动更新基准数、Δ 与发布范围。
+按原版相对路径找漏行、重复行、多余行和无效状态。通过后只重算核对总览和分区进度；不改逐文件记录或游戏代码。更新上游时还需手动更新基准数、Δ 与发布范围。
 
 ```python
 from collections import Counter, defaultdict
