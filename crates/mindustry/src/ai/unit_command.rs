@@ -72,10 +72,9 @@ impl UnitCommand {
         Ok(Self::new(id, name, icon, keybind, controller))
     }
 
-    pub fn localized<'a>(&self, bundle: &'a Bundle) -> &'a str {
-        bundle
-            .get(&format!("command.{}", self.name))
-            .expect("Unit command localization is present in the bundle")
+    pub fn localized(&self, bundle: &Bundle) -> String {
+        let key = format!("command.{}", self.name);
+        bundle.get(&key).map_or_else(|| format!("???{key}???"), str::to_owned)
     }
 
     pub fn get_icon(&self) -> Drawable {

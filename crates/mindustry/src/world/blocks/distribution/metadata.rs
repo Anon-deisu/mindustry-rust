@@ -305,17 +305,6 @@ impl LogisticsRuntime {
                     config.displayed_speed,
                     StatUnit::ITEMS_SECOND,
                 );
-                stats.add(
-                    Stat::ITEM_CAPACITY,
-                    StatValue::Sequence(vec![
-                        StatValue::Number {
-                            value: config.capacity as f32,
-                            unit: StatUnit::ITEMS,
-                            merge: false,
-                        },
-                        StatValue::Text("@unit.perSide".into()),
-                    ]),
-                );
             }
             LogisticsBlock::LiquidJunction => stats.remove(&Stat::LIQUID_CAPACITY),
             LogisticsBlock::PowerNode(config)
@@ -444,6 +433,17 @@ impl LogisticsRuntime {
         show_heat_output: bool,
     ) {
         match self.definition(reference).as_deref() {
+            Some(LogisticsBlock::Junction(config)) => {
+                stats.add(
+                    Stat::ITEM_CAPACITY,
+                    StatValue::Text(format!(
+                        "{} {} {}",
+                        strings::auto_fixed(config.capacity as f32, 2),
+                        StatUnit::ITEMS.localized(|key| bundle.get(key).unwrap().into()),
+                        StatUnit::PER_SIDE.localized(|key| bundle.get(key).unwrap().into()),
+                    )),
+                );
+            }
             Some(LogisticsBlock::MassDriver(config)) => {
                 stats.add(
                     Stat::RELOAD,

@@ -97,10 +97,9 @@ impl UnitStance {
         other.is_none_or(|command| !self.incompatible_command_bits.get(command.id))
     }
 
-    pub fn localized<'a>(&self, bundle: &'a Bundle) -> &'a str {
-        bundle
-            .get(&format!("stance.{}", self.name))
-            .expect("Unit stance localization is present in the bundle")
+    pub fn localized(&self, bundle: &Bundle) -> String {
+        let key = format!("stance.{}", self.name);
+        bundle.get(&key).map_or_else(|| format!("???{key}???"), str::to_owned)
     }
 
     pub fn get_icon(&self) -> Drawable {
@@ -202,7 +201,7 @@ pub enum UnitStanceEntry {
 impl UnitStanceEntry {
     pub fn localized(&self, bundle: &Bundle, items: &[Item]) -> String {
         match self {
-            Self::Stance(stance) => stance.localized(bundle).to_owned(),
+            Self::Stance(stance) => stance.localized(bundle),
             Self::Item(stance) => stance.localized(bundle, items),
         }
     }
